@@ -1155,7 +1155,7 @@ actor MessagesEngine: MessagesBackend {
     /// Outstanding shared-session invalidation steps owed after a remembered Sign Out or erase
     /// (round 16, item 4). Retried at every activation and launch until all parts succeed.
     struct SharedSignOutInvalidation: Equatable, Sendable {
-        var tokenRaw: Data?
+        var tokenID: ID16?
         var knownGeneration: UInt64?
         var signOutMarkNeedsPublish: Bool
         var sessionFileNeedsWrite: Bool
@@ -1170,6 +1170,10 @@ actor MessagesEngine: MessagesBackend {
     /// Active foreground Sign Out retry flushes (`flushBeforeSignOut`) currently within their wait
     /// window so only live retry flushes pass the API token fence (round 16, item 6).
     var activeSignOutRetryFlushes: Set<UUID> = []
+    /// Most recent `flushBeforeSignOut` task, kept so tests can await its completion deterministically.
+    var signOutFlushTask: Task<Void, Never>?
+    /// Tests: `publishInitialState` calls currently running. // test seam
+    var initialStatePublicationsUnderWay = 0 // test seam
     /// In-flight completion task for a remembered Sign Out intent so concurrent retries share one
     /// pass without re-entering `reconcileSessionItem()`.
     var pendingSignOutIntentTask: Task<Void, Never>?
@@ -1682,6 +1686,8 @@ actor MessagesEngine: MessagesBackend {
     }
 
     private func publishInitialState(to continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
+        initialStatePublicationsUnderWay += 1
+        defer { initialStatePublicationsUnderWay -= 1 }
         await boot()
         // Initial subscriber publication goes through the session admission gate: while
         // quarantined for a remembered Sign Out, emit only the in-progress `.loading` face

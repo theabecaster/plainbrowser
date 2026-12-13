@@ -57,6 +57,14 @@ struct ShareSender: Sendable {
         switch MessagesSessionFile.readThreeWay(files.session) {
         case .present(let current):
             guard current == session else { throw Refusal.failed(.signedOut) }
+            if current.isGenerationExhausted {
+                if case .present(let mark) = MessagesSignOutMark.readThreeWay(files.signOutMark),
+                   mark.applies(to: current, token: token)
+                {
+                    throw Refusal.failed(.signedOut)
+                }
+                throw Refusal.failed(.needsPlain)
+            }
         case .absent:
             throw Refusal.failed(.signedOut)
         case .unreadable:
@@ -64,7 +72,10 @@ struct ShareSender: Sendable {
         }
         switch MessagesSignOutMark.readThreeWay(files.signOutMark) {
         case .present(let mark):
-            if mark.applies(to: session, token: token) { throw Refusal.failed(.signedOut) }
+            guard let id = AccountLifecycle.tokenID(of: token) else {
+                throw Refusal.failed(.signedOut)
+            }
+            if mark.applies(to: session, tokenID: id) { throw Refusal.failed(.signedOut) }
         case .absent:
             break
         case .unreadable:
@@ -112,6 +123,9 @@ struct ShareSender: Sendable {
                 guard current == session, session.signedIn, session.ended == nil else {
                     open.removeBundle()
                     return .failure(.signedOut)
+                }
+                if current.isGenerationExhausted {
+                    return .failure(.needsPlain)
                 }
             case .absent:
                 open.removeBundle()

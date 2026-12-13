@@ -12762,17 +12762,19 @@ import UserNotifications
             return false
         }.count
 
-        // Release the suspended read and wait for `publishInitialState` to yield its final event.
+        // Release the suspended read and wait for `publishInitialState` to finish and deliver its
+        // final quarantine event before cancelling and draining the collector task.
         release.signal()
         try await eventually("publishInitialState finished its post-release quarantine snapshot") {
+            let underWay = await engine.initialStatePublicationsUnderWay
             let count = recorder.snapshot().filter {
                 if case .joinedKey(false) = $0 { return true }
                 return false
             }.count
-            return count > joinedKeyFalseBeforeRelease
+            return underWay == 0 && count > joinedKeyFalseBeforeRelease
         }
-        try await Task.sleep(for: .milliseconds(50))
         collector.cancel()
+        await collector.value
 
         // Inspect EVERY emitted event: zero account-bearing metadata or content may ever appear.
         let emitted = recorder.snapshot()
@@ -12943,10 +12945,14 @@ import UserNotifications
         // Release `GET /v1/account/settings`: the expired flush task must NOT start any settings
         // PUT, history POST, or profile GET/PUT while quarantined, and must keep all local data.
         await phaseServer.release("GET /v1/account/settings")
+        let expiredFlush = await device.engine.signOutFlushTask
+        let flushHandle = try #require(expiredFlush)
+        try await within("expired flush task completes") {
+            await flushHandle.value
+        }
         try await eventually("expired flush unwinds cleanly") {
             await device.engine.loopsWorkEnded
         }
-        try await Task.sleep(for: .milliseconds(100))
 
         let settingsPutsAfterRelease = await phaseServer.exact("PUT /v1/account/settings")
         let historyPostsAfterRelease = await phaseServer.exact("POST /v1/history/records")
@@ -12998,5 +13004,1007 @@ import UserNotifications
 
         try await device.engine.closeForTest()
         await device.probe.stop()
+    }
+
+    /// Round 17, item 1: with the Keychain `.session` item temporarily unreadable (owner known from
+    /// `session.json`'s stored `tokenID`) AND shared-session file writes failing, remembering Sign
+    /// Out still publishes `MessagesSignOutMark` keyed by `tokenID`. Restoring only Keychain access
+    /// before any app activation must still block notification fetch/decide and Share state/send
+    /// with zero fetches, zero network requests, Share `.signedOut`, and nothing sent.
+    @Test(.timeLimit(.minutes(2)))
+    func pendingSignOutWithUnreadableTokenAndFailedSharedWriteBlocksExtensions() async throws {
+        final class FetchCounter: Sendable {
+            private let count = Mutex(0)
+            func increment() { count.withLock { $0 += 1 } }
+            var value: Int { count.withLock { $0 } }
+        }
+
+        let phaseServer = FakeServer()
+        let anaDir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r17-1-tokenid-mark-\(UUID().uuidString)")
+        let shared = ShareSnapshotTests.folder()
+        let anaSecrets = InMemorySecretStore()
+        let anaCloud = InMemorySecretStore()
+        let benSecrets = InMemorySecretStore()
+        let benCloud = InMemorySecretStore()
+        defer {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+            anaSecrets.refusesRead = nil
+            try? FileManager.default.removeItem(at: anaDir)
+            try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent())
+        }
+
+        let ana = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: anaSecrets,
+            directory: anaDir, shared: shared, cloud: anaCloud, keyWait: 0.1
+        )
+        let ben = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: benSecrets,
+            cloud: benCloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("Ana and Ben ready and connected") {
+            let aReady = await ana.probe.account.isReady
+            let aConn = await ana.probe.connection
+            let bReady = await ben.probe.account.isReady
+            let bConn = await ben.probe.connection
+            return aReady && aConn == .connected && bReady && bConn == .connected
+        }
+
+        let anaIDString = await ana.accountID
+        let conversation = try await ben.engine.openConversation(withAccount: anaIDString)
+        let sentID = await ben.send("Token-ID mark secret", in: conversation)
+        #expect(!sentID.isEmpty)
+        try await eventually("Ana received message and published trust snapshot") {
+            let texts = await ana.texts(in: conversation)
+            let titles = ShareSnapshotTests.titles(shared, ana)
+            return texts.contains("Token-ID mark secret") && titles == ["ben"]
+        }
+
+        let convID = try #require(ID16(uuidString: conversation))
+        let anaOwnOpt = await ana.engine.own
+        let anaOwn = try #require(anaOwnOpt)
+        let benOwnOpt = await ben.engine.own
+        let benOwn = try #require(benOwnOpt)
+        let benDeviceKey = try #require(try benSecrets.deviceKey())
+
+        let preSessionBytes = try Data(contentsOf: shared.session)
+        let preSession = try #require(MessagesSessionFile.read(shared.session))
+        let anaTokenRaw = try #require(try anaSecrets.read(.session))
+        let anaTokenID = try #require(AccountLifecycle.tokenID(of: anaTokenRaw))
+        #expect(preSession.signedIn == true)
+        let preSnapshot = try #require(shared.snapshot(secrets: anaSecrets, session: preSession))
+        let convSnapshot = try #require(preSnapshot.conversation(convID))
+
+        let shareEnv = ShareSendTests.environment(shared, api: Self.base)
+        let shareSession = ShareSession(
+            environment: shareEnv, secrets: anaSecrets.view(as: .appExtension),
+            transport: phaseServer, clientHeader: ShareSendTests.sheet
+        )
+        let preShareState = shareSession.state()
+        let benTarget: ShareTarget
+        if case .ready(let targets) = preShareState, let found = targets.first(where: { $0.title == "ben" }) {
+            benTarget = found
+        } else {
+            Issue.record("expected Ben in Share targets before Sign Out, got \(preShareState)")
+            return
+        }
+
+        let pushSecret = try PushSecret.ensure(in: anaSecrets)
+        let pushPrekey = PrekeyPrivate()
+        try anaSecrets.store(pushPrekey)
+        let nowMs: UInt64 = 1_796_342_400_000
+        let pushClientID = Identifiers.makeClientID(nowMs: nowMs)
+        let pushBody = Data(#"{"t":"text","text":"Readable push secret","mentions":[]}"#.utf8)
+        let pushHeader = EnvelopeHeader(
+            envelopeClass: .message, notify: .normal, conversationID: convID,
+            membershipVersion: convSnapshot.membershipVersion, membershipHash: convSnapshot.membershipHash,
+            senderAccount: benOwn.account, senderDevice: benOwn.device,
+            recipientAccount: anaOwn.account, recipientDevice: anaOwn.device,
+            prekeyID: pushPrekey.prekeyID, clientID: pushClientID, senderTs: nowMs,
+            reply: nil, bodyLen: UInt32(pushBody.count), bodyHash: Crypto.sha256(pushBody)
+        )
+        let sealedPush = try Envelope.seal(
+            header: pushHeader, body: pushBody, deviceKey: benDeviceKey, recipientPrekey: pushPrekey.publicKey
+        )
+        let rowJSON = #"{"kind":"envelope","q":99,"seq":42,"at":1,"conversation_id":""# + convID.uuidString
+            + #"","sender_account":""# + benOwn.account.uuidString
+            + #"","sender_device":""# + benOwn.device.uuidString
+            + #"","client_id":""# + pushClientID.uuidString
+            + #"","class":"message","notify":"normal","retract_seq":null,"prekey_id":""# + Base64URL.encode(pushPrekey.prekeyID.bytes)
+            + #"","enc":""# + Base64URL.encode(sealedPush.enc.raw)
+            + #"","ct":""# + Base64URL.encode(sealedPush.ct) + #""}"#
+        let pushRow = try Wire.decode(Wire.EnvelopeRow.self, from: Data(rowJSON.utf8))
+        let pushRef = PushRef.ref(pushSecret: pushSecret, conversation: convID)
+        let fetchPushInfo: [AnyHashable: Any] = [
+            "aps": ["alert": ["loc-key": "NEW_MESSAGE"], "badge": 4, "mutable-content": 1],
+            "p": ["k": "m", "r": pushRef, "s": 42, "rs": 41, "n": 1, "w": 0, "f": 99],
+        ]
+        let inlinePushInfo: [AnyHashable: Any] = [
+            "aps": ["alert": ["loc-key": "NEW_MESSAGE"], "badge": 4, "mutable-content": 1],
+            "p": [
+                "k": "m", "r": pushRef, "s": 42, "rs": 41, "n": 1, "w": 0,
+                "e": Base64URL.encode(pushPrekey.prekeyID.bytes + sealedPush.enc.raw + sealedPush.ct),
+            ],
+        ]
+
+        // Baseline: notification opens and fetches before Sign Out.
+        let preFetchCounter = FetchCounter()
+        let preProcessor = NotificationProcessor(
+            secrets: anaSecrets.view(as: .appExtension), files: shared,
+            fetch: { q in
+                preFetchCounter.increment()
+                return q == 99 ? pushRow : nil
+            },
+            nowMs: { nowMs }
+        )
+        let preDecision = await preProcessor.decide(
+            userInfo: fetchPushInfo, presentation: PushPresentation(sound: true, passive: false)
+        )
+        if case .show(let plan) = preDecision {
+            #expect(plan.body == "Readable push secret")
+        } else {
+            Issue.record("expected readable notification before Sign Out, got \(preDecision)")
+        }
+        #expect(preFetchCounter.value == 1)
+
+        try await ana.engine.closeForTest()
+        await ana.engine.closeStore()
+        await ana.probe.stop()
+
+        // Cold-launch with Keychain `.session` unreadable (owner still known from `session.json`'s
+        // stored `tokenID`) AND shared-session file write failing (and trust.snapshot kept on disk).
+        let relaunchStore: any SecretStore = SyncedSecretStore(local: anaSecrets, cloud: anaCloud)
+        var relaunchConfig = MessagesEngineConfiguration(
+            server: .dev, directory: anaDir, clientHeader: "ios/1/1", secrets: relaunchStore,
+            transport: phaseServer, devAuthSecret: "x"
+        )
+        relaunchConfig.accountKeyWait = 0.1
+        relaunchConfig.accountKeyPoll = 0.05
+        relaunchConfig.enrollRetryDelay = nil
+        relaunchConfig.historyUploadDelay = 0.02
+        relaunchConfig.baseURL = Self.base
+        relaunchConfig.shared = shared
+        let relaunched = MessagesEngine(relaunchConfig)
+
+        anaSecrets.refusesRead = { $0 == .session }
+        await relaunched.setSessionFileWriteFails(true)
+        FileRead.FaultSeam.fail(shared.trustSnapshot)
+        await relaunched.boot()
+
+        let itemUnreadable = await relaunched.sessionItemUnreadable
+        let tokenAtBoot = await relaunched.token
+        let storedTokenID = await relaunched.session?.tokenID
+        #expect(itemUnreadable == true)
+        #expect(tokenAtBoot == nil)
+        #expect(storedTokenID == anaTokenID.hex)
+
+        // Remember Sign Out while both Keychain `.session` and shared-file writes are failing.
+        try await within("remember Sign Out with unreadable token and failed shared write") {
+            try await relaunched.signOut()
+        }
+        let quarantined = await relaunched.signOutQuarantined
+        let obligation = await relaunched.sharedSignOutInvalidation
+        #expect(quarantined == true)
+        #expect(obligation != nil)
+        #expect(try Data(contentsOf: shared.session) == preSessionBytes)
+        #expect(FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+        #expect(FileManager.default.fileExists(atPath: shared.signOutMark.path))
+        if case .present(let mark) = MessagesSignOutMark.readThreeWay(shared.signOutMark) {
+            #expect(mark.tokenID == anaTokenID)
+            #expect(mark.generation == preSession.generation)
+            #expect(mark.applies(to: preSession, token: anaTokenRaw))
+            #expect(!mark.applies(to: preSession, token: Data(repeating: 9, count: 32)))
+        } else {
+            Issue.record("expected tokenID-keyed MessagesSignOutMark on disk")
+        }
+
+        // Restore ONLY Keychain access (and trust.snapshot readability) WITHOUT activating the app:
+        // `Messages/session` is still the old signed-in file, and extensions must still refuse.
+        anaSecrets.refusesRead = nil
+        FileRead.FaultSeam.clear(shared.trustSnapshot)
+
+        let requestsBefore = await phaseServer.requests.count
+        let bundlesBefore = await phaseServer.acceptedBundles
+
+        let blockedFetchCounter = FetchCounter()
+        let blockedProcessor = NotificationProcessor(
+            secrets: anaSecrets.view(as: .appExtension), files: shared,
+            fetch: { q in
+                blockedFetchCounter.increment()
+                return q == 99 ? pushRow : nil
+            },
+            nowMs: { nowMs }
+        )
+        let fetchDecision = await blockedProcessor.decide(
+            userInfo: fetchPushInfo, presentation: PushPresentation(sound: true, passive: false)
+        )
+        let inlineDecision = await blockedProcessor.decide(
+            userInfo: inlinePushInfo, presentation: PushPresentation(sound: true, passive: false)
+        )
+        #expect(blockedFetchCounter.value == 0)
+        #expect(fetchDecision == .signedOut)
+        #expect(inlineDecision == .signedOut)
+        #expect(blockedProcessor.isSessionSignedOut == true)
+
+        #if os(iOS)
+        let original = UNMutableNotificationContent()
+        original.userInfo = fetchPushInfo
+        original.title = "ben"
+        original.body = "Readable push secret"
+        original.badge = NSNumber(value: 4)
+        original.sound = .default
+        original.interruptionLevel = .active
+        let shown = await NotificationPresenter.content(
+            for: fetchDecision, original: original, files: shared,
+            originAccount: nil, recheck: { _ in true }, isSignedOut: { blockedProcessor.isSessionSignedOut }
+        )
+        #expect(shown.title.isEmpty)
+        #expect(shown.body == NotificationChoices.genericBody)
+        #expect(shown.badge == NSNumber(value: 0))
+        #expect(shown.sound == nil)
+        #expect(shown.interruptionLevel == .passive)
+        #endif
+
+        let blockedShareState = shareSession.state()
+        #expect(blockedShareState == .signedOut)
+        let blockedShareResult = await shareSession.send(ShareSendTests.link, to: [benTarget])
+        #expect(blockedShareResult.sent.isEmpty)
+        #expect(blockedShareResult.failed.map(\.reason) == [.signedOut])
+        #expect(HandoffStore(files: shared).waitingCount == 0)
+
+        let requestsAfter = await phaseServer.requests.count
+        let bundlesAfter = await phaseServer.acceptedBundles
+        #expect(requestsAfter == requestsBefore)
+        #expect(bundlesAfter == bundlesBefore)
+
+        // Clean shutdown: restore shared writes and finish Sign Out on activation.
+        await relaunched.setSessionFileWriteFails(false)
+        await relaunched.setActive(true)
+        try await eventually("foreground retry finishes Sign Out") {
+            let state = await relaunched.accountState
+            return state == .signedOut
+        }
+        let leaving = await relaunched.leavingTask
+        await leaving?.value
+        let signOutTask = await relaunched.signOutTask
+        await signOutTask?.value
+
+        try await relaunched.closeForTest()
+        try await ben.engine.closeForTest()
+        await ben.probe.stop()
+    }
+
+    /// Round 17, item 2: unreadable `Messages/session`, unreadable `Messages/sign-out`, and an
+    /// ended session with an applicable `Messages/sign-out` mark all route message, request, and
+    /// account-update pushes with nonzero badges to `.signedOut` (generic presentation, badge 0,
+    /// zero fetches). For a normal signed-in user with NO Sign Out, a transient unreadable
+    /// `Messages/session` also fails closed to `.signedOut` (badge 0), and once the read recovers
+    /// the app's next foreground restores the badge to the real unread count.
+    @Test(.timeLimit(.minutes(2)))
+    func unreadableSharedSessionAndSignOutMarkNeverRestoreBadge() async throws {
+        final class FetchCounter: Sendable {
+            private let count = Mutex(0)
+            func increment() { count.withLock { $0 += 1 } }
+            var value: Int { count.withLock { $0 } }
+        }
+
+        #if os(iOS)
+        @MainActor
+        final class TestBadgeCenter: BadgeCenter {
+            var calls: [String] = []
+            func setBadge(_ count: Int) { calls.append("badge \(count)") }
+            func removeAllRows() { calls.append("rows") }
+        }
+
+        func assertSignedOutPresentation(
+            kind: String,
+            decision: NotificationDecision,
+            userInfo: [AnyHashable: Any],
+            category: String,
+            expectedBody: String,
+            processor: NotificationProcessor,
+            files: MessagesSharedFiles
+        ) async {
+            let original = UNMutableNotificationContent()
+            original.categoryIdentifier = category
+            original.userInfo = userInfo
+            original.title = "ben"
+            original.subtitle = "2 new"
+            original.body = "Secret notification body"
+            original.badge = NSNumber(value: 5)
+            original.sound = .default
+            original.interruptionLevel = .active
+
+            let shown = await NotificationPresenter.content(
+                for: decision,
+                original: original,
+                files: files,
+                originAccount: nil,
+                recheck: { _ in true },
+                isSignedOut: { processor.isSessionSignedOut }
+            )
+            #expect(shown.title.isEmpty, "title must be empty for \(kind)")
+            #expect(shown.subtitle.isEmpty, "subtitle must be empty for \(kind)")
+            #expect(shown.body == expectedBody, "generic body for \(kind)")
+            #expect(shown.badge == NSNumber(value: 0), "badge must be 0 for \(kind)")
+            #expect(shown.sound == nil, "sound must be nil for \(kind)")
+            #expect(shown.interruptionLevel == .passive, "passive for \(kind)")
+
+            if NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo) {
+                let accountShown = NotificationPresenter.accountUpdate(original, processor: processor)
+                #expect(accountShown.title.isEmpty)
+                #expect(accountShown.subtitle.isEmpty)
+                #expect(accountShown.body == NotificationChoices.genericBody)
+                #expect(accountShown.badge == NSNumber(value: 0))
+                #expect(accountShown.sound == nil)
+                #expect(accountShown.interruptionLevel == .passive)
+            }
+        }
+        #endif
+
+        let phaseServer = FakeServer()
+        let anaDir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r17-2-badge-failclosed-\(UUID().uuidString)")
+        let shared = ShareSnapshotTests.folder()
+        let anaSecrets = InMemorySecretStore()
+        let anaCloud = InMemorySecretStore()
+        let benSecrets = InMemorySecretStore()
+        let benCloud = InMemorySecretStore()
+        defer {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+            anaSecrets.refusesRead = nil
+            try? FileManager.default.removeItem(at: anaDir)
+            try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent())
+        }
+
+        let ana = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: anaSecrets,
+            directory: anaDir, shared: shared, cloud: anaCloud, keyWait: 0.1
+        )
+        let ben = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: benSecrets,
+            cloud: benCloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("Ana and Ben ready and connected") {
+            let aReady = await ana.probe.account.isReady
+            let aConn = await ana.probe.connection
+            let bReady = await ben.probe.account.isReady
+            let bConn = await ben.probe.connection
+            return aReady && aConn == .connected && bReady && bConn == .connected
+        }
+
+        let anaIDString = await ana.accountID
+        let conversation = try await ben.engine.openConversation(withAccount: anaIDString)
+        let firstSent = await ben.send("Unread one", in: conversation)
+        let secondSent = await ben.send("Unread two", in: conversation)
+        #expect(!firstSent.isEmpty)
+        #expect(!secondSent.isEmpty)
+        try await eventually("Ana has 2 unread messages and trust snapshot") {
+            let texts = await ana.texts(in: conversation)
+            let titles = ShareSnapshotTests.titles(shared, ana)
+            return texts.contains("Unread one") && texts.contains("Unread two") && titles == ["ben"]
+        }
+
+        let convID = try #require(ID16(uuidString: conversation))
+        let anaOwnOpt = await ana.engine.own
+        let anaOwn = try #require(anaOwnOpt)
+        let benOwnOpt = await ben.engine.own
+        let benOwn = try #require(benOwnOpt)
+        let benDeviceKey = try #require(try benSecrets.deviceKey())
+
+        let preSessionBytes = try Data(contentsOf: shared.session)
+        let preSession = try #require(MessagesSessionFile.read(shared.session))
+        let anaTokenRaw = try #require(try anaSecrets.read(.session))
+        let anaTokenID = try #require(AccountLifecycle.tokenID(of: anaTokenRaw))
+        let preSnapshot = try #require(shared.snapshot(secrets: anaSecrets, session: preSession))
+        let convSnapshot = try #require(preSnapshot.conversation(convID))
+
+        let pushSecret = try PushSecret.ensure(in: anaSecrets)
+        let pushPrekey = PrekeyPrivate()
+        try anaSecrets.store(pushPrekey)
+        let nowMs: UInt64 = 1_796_342_400_000
+        let pushClientID = Identifiers.makeClientID(nowMs: nowMs)
+        let pushBody = Data(#"{"t":"text","text":"Readable push secret","mentions":[]}"#.utf8)
+        let pushHeader = EnvelopeHeader(
+            envelopeClass: .message, notify: .normal, conversationID: convID,
+            membershipVersion: convSnapshot.membershipVersion, membershipHash: convSnapshot.membershipHash,
+            senderAccount: benOwn.account, senderDevice: benOwn.device,
+            recipientAccount: anaOwn.account, recipientDevice: anaOwn.device,
+            prekeyID: pushPrekey.prekeyID, clientID: pushClientID, senderTs: nowMs,
+            reply: nil, bodyLen: UInt32(pushBody.count), bodyHash: Crypto.sha256(pushBody)
+        )
+        let sealedPush = try Envelope.seal(
+            header: pushHeader, body: pushBody, deviceKey: benDeviceKey, recipientPrekey: pushPrekey.publicKey
+        )
+        let rowJSON = #"{"kind":"envelope","q":99,"seq":42,"at":1,"conversation_id":""# + convID.uuidString
+            + #"","sender_account":""# + benOwn.account.uuidString
+            + #"","sender_device":""# + benOwn.device.uuidString
+            + #"","client_id":""# + pushClientID.uuidString
+            + #"","class":"message","notify":"normal","retract_seq":null,"prekey_id":""# + Base64URL.encode(pushPrekey.prekeyID.bytes)
+            + #"","enc":""# + Base64URL.encode(sealedPush.enc.raw)
+            + #"","ct":""# + Base64URL.encode(sealedPush.ct) + #""}"#
+        let pushRow = try Wire.decode(Wire.EnvelopeRow.self, from: Data(rowJSON.utf8))
+        let pushRef = PushRef.ref(pushSecret: pushSecret, conversation: convID)
+
+        let messagePushInfo: [AnyHashable: Any] = [
+            "aps": ["alert": ["loc-key": "NEW_MESSAGE"], "badge": 5, "mutable-content": 1],
+            "p": ["k": "m", "r": pushRef, "s": 42, "rs": 41, "n": 1, "w": 0, "f": 99],
+        ]
+        let requestPushInfo = try NotificationsTests.requestPush(
+            pushSecret: pushSecret, from: benOwn.account, handle: "ben", in: ID16.random(), badge: 5
+        )
+        let accountUpdatePushInfo: [AnyHashable: Any] = [
+            "aps": ["alert": ["loc-key": NotificationChoices.accountUpdateKey], "badge": 5, "mutable-content": 1],
+        ]
+
+        func assertAllThreeSignedOut(label: String) async {
+            let fetchCounter = FetchCounter()
+            let processor = NotificationProcessor(
+                secrets: anaSecrets.view(as: .appExtension), files: shared,
+                fetch: { q in
+                    fetchCounter.increment()
+                    return q == 99 ? pushRow : nil
+                },
+                nowMs: { nowMs }
+            )
+            let msgDecision = await processor.decide(
+                userInfo: messagePushInfo, presentation: PushPresentation(sound: true, passive: false)
+            )
+            let reqDecision = await processor.decide(
+                userInfo: requestPushInfo, presentation: PushPresentation(sound: true, passive: false)
+            )
+            let acctDecision = await processor.decide(
+                userInfo: accountUpdatePushInfo, presentation: PushPresentation(sound: true, passive: false)
+            )
+            #expect(msgDecision == .signedOut, "message push under \(label)")
+            #expect(reqDecision == .signedOut, "request push under \(label)")
+            #expect(acctDecision == .signedOut, "account-update push under \(label)")
+            #expect(processor.isSessionSignedOut == true, "isSessionSignedOut under \(label)")
+            #expect(fetchCounter.value == 0, "zero fetches under \(label)")
+            #if os(iOS)
+            await assertSignedOutPresentation(
+                kind: "\(label) message", decision: msgDecision, userInfo: messagePushInfo,
+                category: NotificationChoices.category, expectedBody: NotificationChoices.genericBody,
+                processor: processor, files: shared
+            )
+            await assertSignedOutPresentation(
+                kind: "\(label) request", decision: reqDecision, userInfo: requestPushInfo,
+                category: NotificationChoices.requestCategory, expectedBody: NotificationChoices.requestGenericBody,
+                processor: processor, files: shared
+            )
+            await assertSignedOutPresentation(
+                kind: "\(label) account-update", decision: acctDecision, userInfo: accountUpdatePushInfo,
+                category: "", expectedBody: NotificationChoices.genericBody,
+                processor: processor, files: shared
+            )
+            #endif
+        }
+
+        // Background Ana first with NO Sign Out.
+        await ana.engine.setActive(false)
+        try await eventually("Ana offline after backgrounding") {
+            let conn = await ana.probe.connection
+            return conn == .offline
+        }
+        let quarantinedNormal = await ana.engine.signOutQuarantined
+        #expect(quarantinedNormal == false)
+        #expect(!FileManager.default.fileExists(atPath: shared.signOutMark.path))
+
+        // (d) Normal signed-in user with NO Sign Out: transient shared-file read failure fails
+        // closed to `.signedOut` (badge 0); once the read recovers, next foreground restores the
+        // badge to the real unread count (2).
+        FileRead.FaultSeam.fail(shared.session)
+        await assertAllThreeSignedOut(label: "(d) transient unreadable shared session")
+        FileRead.FaultSeam.clear(shared.session)
+
+        // Confirm extension recovers immediately once `Messages/session` is readable again.
+        let recoveredFetches = FetchCounter()
+        let recoveredProcessor = NotificationProcessor(
+            secrets: anaSecrets.view(as: .appExtension), files: shared,
+            fetch: { q in
+                recoveredFetches.increment()
+                return q == 99 ? pushRow : nil
+            },
+            nowMs: { nowMs }
+        )
+        let recoveredDecision = await recoveredProcessor.decide(
+            userInfo: messagePushInfo, presentation: PushPresentation(sound: true, passive: false)
+        )
+        if case .show(let plan) = recoveredDecision {
+            #expect(plan.body == "Readable push secret")
+        } else {
+            Issue.record("expected normal notification after read recovery, got \(recoveredDecision)")
+        }
+        #expect(recoveredFetches.value == 1)
+
+        // Drive the app's next foreground through `MessagesService` + `NotificationBadge` (+ `MessagesNotifications` on iOS).
+        let service = await MainActor.run { MessagesService(backend: ana.engine) }
+        await ana.engine.setActive(true)
+        try await eventually("foreground service reports ready, connected, and 2 unread") {
+            await MainActor.run {
+                service.account.isReady
+                    && service.connection == .connected
+                    && service.unreadCount == 2
+                    && !service.isSignOutQuarantined
+            }
+        }
+        let (restoredAccount, restoredConnection, restoredUnread, restoredQuarantined) = await MainActor.run {
+            (service.account, service.connection, service.unreadCount, service.isSignOutQuarantined)
+        }
+        let restoredBadge = NotificationBadge.rule(
+            account: restoredAccount,
+            connection: restoredConnection,
+            unread: restoredUnread,
+            signOutQuarantined: restoredQuarantined
+        )
+        #expect(restoredBadge == .set(2))
+        #if os(iOS)
+        let badgeCalls: [String] = await MainActor.run {
+            let badgeCenter = TestBadgeCenter()
+            let notifications = MessagesNotifications(
+                service: service,
+                secrets: nil,
+                environment: nil,
+                outbox: nil,
+                registerForRemote: {},
+                keepAlive: { {} },
+                open: { _ in },
+                badgeCenter: badgeCenter
+            )
+            notifications.clearIfSignedOut()
+            notifications.apply()
+            return badgeCenter.calls
+        }
+        #expect(badgeCalls == ["badge 2"])
+        #endif
+
+        await ana.engine.setActive(false)
+        try await eventually("Ana offline before (a)/(b)/(c) checks") {
+            let conn = await ana.probe.connection
+            return conn == .offline
+        }
+
+        // (a) Shared file unreadable (with sign-out mark unreadable too).
+        FileRead.FaultSeam.fail(shared.session)
+        FileRead.FaultSeam.fail(shared.signOutMark)
+        await assertAllThreeSignedOut(label: "(a) shared file unreadable")
+        FileRead.FaultSeam.clear(shared.session)
+        FileRead.FaultSeam.clear(shared.signOutMark)
+
+        // (b) Sign-out mark unreadable with readable signed-in shared session.
+        FileRead.FaultSeam.fail(shared.signOutMark)
+        await assertAllThreeSignedOut(label: "(b) sign-out mark unreadable")
+        FileRead.FaultSeam.clear(shared.signOutMark)
+
+        // (c) Ended session + applicable sign-out mark present (must evaluate mark before ended shortcut).
+        let endedSession = MessagesSessionFile(
+            signedIn: true, generation: preSession.generation,
+            accountID: preSession.accountID, deviceID: preSession.deviceID, ended: .signInAgain
+        )
+        try endedSession.write(to: shared.session)
+        let mark = MessagesSignOutMark(generation: preSession.generation, tokenID: anaTokenID)
+        #expect(mark.publish(in: shared) == true)
+        await assertAllThreeSignedOut(label: "(c) ended session + sign-out mark present")
+
+        // Restore files and shut down cleanly.
+        _ = MessagesSignOutMark.remove(in: shared, ifStill: nil)
+        try preSessionBytes.write(to: shared.session, options: [.atomic])
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+        try await ben.engine.closeForTest()
+        await ben.probe.stop()
+    }
+
+    #if os(iOS)
+    /// Round 17, item 3: if a Sign Out becomes remembered (`MessagesSignOutMark` published) while
+    /// `NotificationPresenter.content(for:...)` is suspended in `previewsShow()`, the presenter
+    /// re-checks the session and mark before starting `picture(...)`: zero picture-loader calls,
+    /// generic notification, and badge 0.
+    @Test(.timeLimit(.minutes(2)))
+    func notificationPictureDoesNotStartAfterRememberedSignOut() async throws {
+        final class OneShotGate: Sendable {
+            private struct State {
+                var signaled = false
+                var waiters: [CheckedContinuation<Void, Never>] = []
+            }
+            private let state = Mutex(State())
+            func signal() {
+                let pending = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+                    guard !s.signaled else { return [] }
+                    s.signaled = true
+                    let w = s.waiters
+                    s.waiters = []
+                    return w
+                }
+                for w in pending { w.resume() }
+            }
+            func wait() async {
+                let already = state.withLock { $0.signaled }
+                if already { return }
+                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                    let resumeNow = state.withLock { s -> Bool in
+                        if s.signaled { return true }
+                        s.waiters.append(c)
+                        return false
+                    }
+                    if resumeNow { c.resume() }
+                }
+            }
+        }
+
+        final class CallCounter: Sendable {
+            private let count = Mutex(0)
+            func increment() { count.withLock { $0 += 1 } }
+            var value: Int { count.withLock { $0 } }
+        }
+
+        let w = try NotificationsTests.World()
+        let mediaData = NotificationPictureTests.mediaBody()
+        let mediaJSON = try #require(String(data: mediaData, encoding: .utf8))
+        let sealed = try w.seal(mediaJSON, from: w.ana, in: w.dm)
+        let userInfo = w.push(sealed, k: "m", conversation: w.dm)
+
+        let openedSession = try #require(MessagesSessionFile.read(w.files.session))
+        let tokenRaw = try #require(try w.secrets.read(.session))
+        let tokenID = try #require(AccountLifecycle.tokenID(of: tokenRaw))
+
+        let processor = NotificationProcessor(
+            secrets: w.secrets.view(as: .appExtension), files: w.files,
+            fetch: { _ in nil }, nowMs: { NotificationsTests.now }
+        )
+        let decision = await processor.decide(
+            userInfo: userInfo, presentation: PushPresentation(sound: true, passive: false)
+        )
+        if case .show(let plan) = decision {
+            #expect(plan.picture != nil)
+        } else {
+            Issue.record("expected picture-bearing .show decision, got \(decision)")
+            return
+        }
+
+        struct PresentedSnapshot: Sendable {
+            let title: String
+            let subtitle: String
+            let body: String
+            let hasSound: Bool
+            let isPassive: Bool
+            let badge: Int?
+            let attachmentCount: Int
+        }
+
+        let original = UNMutableNotificationContent()
+        original.userInfo = userInfo
+        original.title = "Ana"
+        original.subtitle = "1 new"
+        original.body = "Photo"
+        original.badge = NSNumber(value: 4)
+        original.sound = .default
+        original.interruptionLevel = .active
+
+        let enteredPreviews = OneShotGate()
+        let releasePreviews = OneShotGate()
+        let pictureCalls = CallCounter()
+        nonisolated(unsafe) let capturedOriginal: UNNotificationContent = original
+        let files = w.files
+        let originAccount = w.me.id.uuidString
+
+        let presenterTask = Task<PresentedSnapshot, Never> {
+            let shown = await NotificationPresenter.content(
+                for: decision,
+                original: capturedOriginal,
+                files: files,
+                picture: { _ in
+                    pictureCalls.increment()
+                    return nil
+                },
+                originAccount: originAccount,
+                recheck: { processor.stillShows($0, session: openedSession) },
+                isSignedOut: { processor.isSessionSignedOut },
+                previewsShow: {
+                    enteredPreviews.signal()
+                    await releasePreviews.wait()
+                    return true
+                }
+            )
+            return PresentedSnapshot(
+                title: shown.title,
+                subtitle: shown.subtitle,
+                body: shown.body,
+                hasSound: shown.sound != nil,
+                isPassive: shown.interruptionLevel == .passive,
+                badge: shown.badge?.intValue,
+                attachmentCount: shown.attachments.count
+            )
+        }
+
+        try await within("presenter pauses inside previewsShow") {
+            await enteredPreviews.wait()
+        }
+        #expect(pictureCalls.value == 0)
+
+        // Remember Sign Out by publishing `MessagesSignOutMark` while suspended in `previewsShow`.
+        let mark = MessagesSignOutMark(generation: openedSession.generation, tokenID: tokenID)
+        #expect(mark.publish(in: w.files) == true)
+        #expect(processor.isSessionSignedOut == true)
+        #expect(processor.validatedSessionToken(for: openedSession) == nil)
+
+        // Resume preview authorization: picture fetch must NOT start, and output must be signed-out.
+        releasePreviews.signal()
+        let shown = await presenterTask.value
+        #expect(pictureCalls.value == 0)
+        #expect(shown.title.isEmpty)
+        #expect(shown.subtitle.isEmpty)
+        #expect(shown.body == NotificationChoices.genericBody)
+        #expect(shown.hasSound == false)
+        #expect(shown.isPassive == true)
+        #expect(shown.badge == 0)
+        #expect(shown.attachmentCount == 0)
+    }
+    #endif
+
+    /// Round 17, item 4: a signed-in shared session file at `generation == UInt64.max` must not
+    /// trap on Sign Out or relaunch; extensions treat the exhausted generation as unreadable (fail
+    /// closed), the increment saturates without reusing an old generation, Sign Out invalidation
+    /// completes, and a cold-launch retry finishes Sign Out cleanly.
+    @Test(.timeLimit(.minutes(2)))
+    func pendingSignOutHandlesMaximumSharedGeneration() async throws {
+        final class FetchCounter: Sendable {
+            private let count = Mutex(0)
+            func increment() { count.withLock { $0 += 1 } }
+            var value: Int { count.withLock { $0 } }
+        }
+
+        let phaseServer = FakeServer()
+        let anaDir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r17-4-max-gen-\(UUID().uuidString)")
+        let shared = ShareSnapshotTests.folder()
+        let anaSecrets = InMemorySecretStore()
+        let anaCloud = InMemorySecretStore()
+        let benSecrets = InMemorySecretStore()
+        let benCloud = InMemorySecretStore()
+        defer {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+            try? FileManager.default.removeItem(at: anaDir)
+            try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent())
+        }
+
+        let ana = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: anaSecrets,
+            directory: anaDir, shared: shared, cloud: anaCloud, keyWait: 0.1
+        )
+        let ben = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: benSecrets,
+            cloud: benCloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("Ana and Ben ready and connected") {
+            let aReady = await ana.probe.account.isReady
+            let aConn = await ana.probe.connection
+            let bReady = await ben.probe.account.isReady
+            let bConn = await ben.probe.connection
+            return aReady && aConn == .connected && bReady && bConn == .connected
+        }
+
+        let anaIDString = await ana.accountID
+        let conversation = try await ben.engine.openConversation(withAccount: anaIDString)
+        let sentID = await ben.send("Max generation secret", in: conversation)
+        #expect(!sentID.isEmpty)
+        try await eventually("Ana received message and published trust snapshot") {
+            let texts = await ana.texts(in: conversation)
+            let titles = ShareSnapshotTests.titles(shared, ana)
+            return texts.contains("Max generation secret") && titles == ["ben"]
+        }
+
+        let convID = try #require(ID16(uuidString: conversation))
+        let anaOwnOpt = await ana.engine.own
+        let anaOwn = try #require(anaOwnOpt)
+        let benOwnOpt = await ben.engine.own
+        let benOwn = try #require(benOwnOpt)
+        let benDeviceKey = try #require(try benSecrets.deviceKey())
+        let preSnapshotBytes = try Data(contentsOf: shared.trustSnapshot)
+        let preSession = try #require(MessagesSessionFile.read(shared.session))
+        let preSnapshot = try #require(shared.snapshot(secrets: anaSecrets, session: preSession))
+        let convSnapshot = try #require(preSnapshot.conversation(convID))
+
+        let shareEnv = ShareSendTests.environment(shared, api: Self.base)
+        let shareSession = ShareSession(
+            environment: shareEnv, secrets: anaSecrets.view(as: .appExtension),
+            transport: phaseServer, clientHeader: ShareSendTests.sheet
+        )
+        let preShareState = shareSession.state()
+        let benTarget: ShareTarget
+        if case .ready(let targets) = preShareState, let found = targets.first(where: { $0.title == "ben" }) {
+            benTarget = found
+        } else {
+            Issue.record("expected Ben in Share targets before seeding UInt64.max, got \(preShareState)")
+            return
+        }
+
+        let pushSecret = try PushSecret.ensure(in: anaSecrets)
+        let pushPrekey = PrekeyPrivate()
+        try anaSecrets.store(pushPrekey)
+        let nowMs: UInt64 = 1_796_342_400_000
+        let pushClientID = Identifiers.makeClientID(nowMs: nowMs)
+        let pushBody = Data(#"{"t":"text","text":"Readable push secret","mentions":[]}"#.utf8)
+        let pushHeader = EnvelopeHeader(
+            envelopeClass: .message, notify: .normal, conversationID: convID,
+            membershipVersion: convSnapshot.membershipVersion, membershipHash: convSnapshot.membershipHash,
+            senderAccount: benOwn.account, senderDevice: benOwn.device,
+            recipientAccount: anaOwn.account, recipientDevice: anaOwn.device,
+            prekeyID: pushPrekey.prekeyID, clientID: pushClientID, senderTs: nowMs,
+            reply: nil, bodyLen: UInt32(pushBody.count), bodyHash: Crypto.sha256(pushBody)
+        )
+        let sealedPush = try Envelope.seal(
+            header: pushHeader, body: pushBody, deviceKey: benDeviceKey, recipientPrekey: pushPrekey.publicKey
+        )
+        let rowJSON = #"{"kind":"envelope","q":99,"seq":42,"at":1,"conversation_id":""# + convID.uuidString
+            + #"","sender_account":""# + benOwn.account.uuidString
+            + #"","sender_device":""# + benOwn.device.uuidString
+            + #"","client_id":""# + pushClientID.uuidString
+            + #"","class":"message","notify":"normal","retract_seq":null,"prekey_id":""# + Base64URL.encode(pushPrekey.prekeyID.bytes)
+            + #"","enc":""# + Base64URL.encode(sealedPush.enc.raw)
+            + #"","ct":""# + Base64URL.encode(sealedPush.ct) + #""}"#
+        let pushRow = try Wire.decode(Wire.EnvelopeRow.self, from: Data(rowJSON.utf8))
+        let pushRef = PushRef.ref(pushSecret: pushSecret, conversation: convID)
+        let fetchPushInfo: [AnyHashable: Any] = [
+            "aps": ["alert": ["loc-key": "NEW_MESSAGE"], "badge": 3, "mutable-content": 1],
+            "p": ["k": "m", "r": pushRef, "s": 42, "rs": 41, "n": 1, "w": 0, "f": 99],
+        ]
+
+        // Seed a signed-in shared session file at `UInt64.max`.
+        let maxSignedIn = MessagesSessionFile(
+            signedIn: true, generation: .max, accountID: anaOwn.account, deviceID: anaOwn.device
+        )
+        try maxSignedIn.write(to: shared.session)
+
+        // Exhausted generation fails closed in extensions even before Sign Out.
+        let preExhaustedRequests = await phaseServer.requests.count
+        let preExhaustedFetches = FetchCounter()
+        let preExhaustedProcessor = NotificationProcessor(
+            secrets: anaSecrets.view(as: .appExtension), files: shared,
+            fetch: { q in
+                preExhaustedFetches.increment()
+                return q == 99 ? pushRow : nil
+            },
+            nowMs: { nowMs }
+        )
+        let preExhaustedDecision = await preExhaustedProcessor.decide(
+            userInfo: fetchPushInfo, presentation: PushPresentation(sound: true, passive: false)
+        )
+        #expect(preExhaustedDecision == .signedOut)
+        #expect(preExhaustedFetches.value == 0)
+        #expect(shareSession.state() == .signedOut)
+        let preExhaustedShareResult = await shareSession.send(ShareSendTests.link, to: [benTarget])
+        #expect(preExhaustedShareResult.sent.isEmpty)
+        #expect(HandoffStore(files: shared).waitingCount == 0)
+        let postExhaustedRequests = await phaseServer.requests.count
+        #expect(postExhaustedRequests == preExhaustedRequests)
+
+        // Defer Sign Out (fault `signouts.json`): invalidation must NOT crash on `UInt64.max + 1`,
+        // must saturate generation to `UInt64.max`, and must complete shared invalidation.
+        let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
+        let sessionURL = anaDir.appending(path: "session.json")
+        let storeURL = anaDir.appending(path: "messages.sqlite")
+        let intentURL = anaDir.appending(path: "pending-signout-intent")
+        FileRead.FaultSeam.fail(signOutsURL)
+
+        try await within("remember Sign Out at UInt64.max shared generation") {
+            try await ana.engine.signOut()
+        }
+
+        let quarantinedAfterDefer = await ana.engine.signOutQuarantined
+        let obligationAfterDefer = await ana.engine.sharedSignOutInvalidation
+        #expect(quarantinedAfterDefer == true)
+        #expect(obligationAfterDefer == nil)
+        #expect(FileManager.default.fileExists(atPath: intentURL.path))
+        let afterDeferShared = try #require(MessagesSessionFile.read(shared.session))
+        #expect(afterDeferShared.signedIn == false)
+        #expect(afterDeferShared.generation == .max)
+        #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+        #expect(!FileManager.default.fileExists(atPath: shared.signOutMark.path))
+
+        try await ana.engine.closeForTest()
+        await ana.engine.closeStore()
+        await ana.probe.stop()
+
+        // Re-seed signed-in `UInt64.max` shared file + snapshot and cold-launch again: boot's
+        // quarantine invalidation must not crash, must refuse extensions, and foreground retry must succeed.
+        try maxSignedIn.write(to: shared.session)
+        try preSnapshotBytes.write(to: shared.trustSnapshot, options: [.atomic])
+
+        let relaunchStore: any SecretStore = SyncedSecretStore(local: anaSecrets, cloud: anaCloud)
+        var relaunchConfig = MessagesEngineConfiguration(
+            server: .dev, directory: anaDir, clientHeader: "ios/1/1", secrets: relaunchStore,
+            transport: phaseServer, devAuthSecret: "x"
+        )
+        relaunchConfig.accountKeyWait = 0.1
+        relaunchConfig.accountKeyPoll = 0.05
+        relaunchConfig.enrollRetryDelay = nil
+        relaunchConfig.historyUploadDelay = 0.02
+        relaunchConfig.baseURL = Self.base
+        relaunchConfig.shared = shared
+        let relaunched = MessagesEngine(relaunchConfig)
+        await relaunched.boot()
+
+        let quarantinedAtRelaunch = await relaunched.signOutQuarantined
+        let obligationAtRelaunch = await relaunched.sharedSignOutInvalidation
+        #expect(quarantinedAtRelaunch == true)
+        #expect(obligationAtRelaunch == nil)
+        let afterRelaunchShared = try #require(MessagesSessionFile.read(shared.session))
+        #expect(afterRelaunchShared.signedIn == false)
+        #expect(afterRelaunchShared.generation == .max)
+        #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+        #expect(!FileManager.default.fileExists(atPath: shared.signOutMark.path))
+
+        // Verify extensions refuse after cold launch.
+        let blockedRequestsBefore = await phaseServer.requests.count
+        let blockedFetches = FetchCounter()
+        let blockedProcessor = NotificationProcessor(
+            secrets: anaSecrets.view(as: .appExtension), files: shared,
+            fetch: { q in
+                blockedFetches.increment()
+                return q == 99 ? pushRow : nil
+            },
+            nowMs: { nowMs }
+        )
+        let blockedDecision = await blockedProcessor.decide(
+            userInfo: fetchPushInfo, presentation: PushPresentation(sound: true, passive: false)
+        )
+        #expect(blockedDecision == .signedOut)
+        #expect(blockedFetches.value == 0)
+        #expect(shareSession.state() == .signedOut)
+        let blockedShareResult = await shareSession.send(ShareSendTests.link, to: [benTarget])
+        #expect(blockedShareResult.sent.isEmpty)
+        #expect(blockedShareResult.failed.map(\.reason) == [.signedOut])
+        #expect(HandoffStore(files: shared).waitingCount == 0)
+        let blockedRequestsAfter = await phaseServer.requests.count
+        #expect(blockedRequestsAfter == blockedRequestsBefore)
+
+        // Clear fault and activate: foreground Sign Out retry succeeds cleanly.
+        let relaunchedProbe = Probe()
+        await relaunchedProbe.attach(relaunched)
+        FileRead.FaultSeam.clear(signOutsURL)
+        await relaunched.setActive(true)
+        try await eventually("cold-launch retry completes Sign Out at UInt64.max generation") {
+            let engineState = await relaunched.accountState
+            let probeState = await relaunchedProbe.account
+            return engineState == .signedOut && probeState == .signedOut
+        }
+        let leaving = await relaunched.leavingTask
+        await leaving?.value
+        let signOutTask = await relaunched.signOutTask
+        await signOutTask?.value
+
+        let finalSignOuts = await phaseServer.exact("POST /v1/auth/sign-out")
+        let finalObligation = await relaunched.sharedSignOutInvalidation
+        let finalShared = try #require(MessagesSessionFile.read(shared.session))
+        #expect(finalSignOuts == 1)
+        #expect(finalObligation == nil)
+        #expect(finalShared.signedIn == false)
+        #expect(finalShared.generation == .max)
+        #expect(!FileManager.default.fileExists(atPath: intentURL.path))
+        #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+        #expect(!FileManager.default.fileExists(atPath: shared.signOutMark.path))
+
+        try await relaunched.closeForTest()
+        await relaunchedProbe.stop()
+        try await ben.engine.closeForTest()
+        await ben.probe.stop()
     }
 }

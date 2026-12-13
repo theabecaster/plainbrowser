@@ -2301,6 +2301,7 @@ extension MessagesEngine {
                 if profilePending == .saved { await self.syncProfile(force: true) }
             }
         }
+        signOutFlushTask = flush
         let wait = config.signOutFlushWait
         var deadline: Task<Void, Never>?
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -4268,8 +4269,9 @@ extension MessagesEngine {
         notice: MessagesSessionEnd? = nil
     ) -> (key: SessionKey, filesRemoved: Bool) {
         let erasingKey = current.key
-        let erasingTokenRaw: Data? = current.token.flatMap(Base64URL.decode)
-            ?? (try? config.secrets.read(.session)).flatMap { $0 }
+        let erasingTokenID: ID16? = current.token.flatMap(Base64URL.decode).flatMap(AccountLifecycle.tokenID(of:))
+            ?? current.stored?.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
+            ?? (try? config.secrets.readThreeWay(.session).valueOrAbsent()).flatMap { $0 }.flatMap(AccountLifecycle.tokenID(of:))
         let erasingSharedGeneration = current.sharedGeneration
         let account = current.stored.flatMap { ID16(uuidString: $0.accountID) }
         let joinedKeyHex = current.stored?.joinCheckpointKey ?? current.stored?.joinRevoked
@@ -4335,7 +4337,7 @@ extension MessagesEngine {
         Self.$bound.withValue(fresh.key) {
             emit(.joinedKey(false))
             invalidateSharedSessionForSignOut(
-                tokenRaw: erasingTokenRaw,
+                tokenID: erasingTokenID,
                 knownGeneration: erasingSharedGeneration,
                 fresh: true
             )

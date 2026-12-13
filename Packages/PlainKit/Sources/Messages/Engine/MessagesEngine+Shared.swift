@@ -27,7 +27,7 @@ extension MessagesEngine: HandoffOutbox {
         let ended = signedIn ? sharedEnded : nil
         let same = previous.map { $0.signedIn == signedIn && $0.accountID == account && $0.deviceID == device } ?? false
         if same, previous?.ended == ended {
-            s.sharedGeneration = signedIn ? previous?.generation : nil
+            s.sharedGeneration = (signedIn && previous?.isGenerationExhausted != true) ? previous?.generation : nil
             if signedIn {
                 sharedSignOutInvalidation = nil
             } else {
@@ -36,14 +36,17 @@ extension MessagesEngine: HandoffOutbox {
             }
             return true
         }
-        let generation = same ? previous?.generation ?? 0 : (previous?.generation ?? 0) + 1
+        let previousGeneration = previous?.generation ?? 0
+        let generation: UInt64 = same
+            ? previousGeneration
+            : (previousGeneration == .max ? .max : previousGeneration + 1)
         let file = MessagesSessionFile(signedIn: signedIn, generation: generation, accountID: account, deviceID: device, ended: ended)
         var wrote = false
         do {
             if sessionFileWriteFails { throw DurableFile.Failure.io(EIO) }
             try file.write(to: files.session)
             wrote = true
-            s.sharedGeneration = signedIn ? generation : nil
+            s.sharedGeneration = (signedIn && generation < .max) ? generation : nil
             if signedIn {
                 sharedSignOutInvalidation = nil
             }
@@ -103,7 +106,7 @@ extension MessagesEngine: HandoffOutbox {
     /// `pending-signout-intent` at launch) and is retried at every activation and launch until it
     /// succeeds.
     func invalidateSharedSessionForSignOut(
-        tokenRaw: Data? = nil,
+        tokenID: ID16? = nil,
         knownGeneration: UInt64? = nil,
         fresh: Bool
     ) {
@@ -111,17 +114,18 @@ extension MessagesEngine: HandoffOutbox {
             sharedSignOutInvalidation = nil
             return
         }
-        let resolvedToken = tokenRaw
-            ?? current.token.flatMap(Base64URL.decode)
-            ?? (try? config.secrets.readThreeWay(.session).valueOrAbsent()).flatMap { $0 }
-            ?? sharedSignOutInvalidation?.tokenRaw
-        let resolvedGeneration = knownGeneration
-            ?? current.sharedGeneration
-            ?? sharedSignOutInvalidation?.knownGeneration
+        let resolvedTokenID: ID16? = tokenID
+            ?? current.token.flatMap(Base64URL.decode).flatMap(AccountLifecycle.tokenID(of:))
+            ?? current.stored?.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
+            ?? (pendingSignOutIntentClearOwed ? nil : cachedPendingSignOutIntent?.tokenID.flatMap(Hex.decode).flatMap(ID16.init))
+            ?? (try? config.secrets.readThreeWay(.session).valueOrAbsent()).flatMap { $0 }.flatMap(AccountLifecycle.tokenID(of:))
+            ?? sharedSignOutInvalidation?.tokenID
+        let resolvedGeneration = (knownGeneration ?? current.sharedGeneration ?? sharedSignOutInvalidation?.knownGeneration)
+            .flatMap { $0 == .max ? nil : $0 }
         var obligation: SharedSignOutInvalidation
         if fresh || sharedSignOutInvalidation == nil {
             obligation = SharedSignOutInvalidation(
-                tokenRaw: resolvedToken,
+                tokenID: resolvedTokenID,
                 knownGeneration: resolvedGeneration,
                 signOutMarkNeedsPublish: true,
                 sessionFileNeedsWrite: true,
@@ -129,23 +133,27 @@ extension MessagesEngine: HandoffOutbox {
             )
         } else {
             obligation = sharedSignOutInvalidation!
-            if let resolvedToken { obligation.tokenRaw = resolvedToken }
+            if let resolvedTokenID { obligation.tokenID = resolvedTokenID }
             if let resolvedGeneration { obligation.knownGeneration = resolvedGeneration }
         }
 
         if obligation.signOutMarkNeedsPublish || obligation.sessionFileNeedsWrite {
             switch MessagesSessionFile.readThreeWay(files.session) {
             case .present(let file) where file.signedIn:
-                obligation.knownGeneration = file.generation
-                if let raw = obligation.tokenRaw {
-                    let mark = MessagesSignOutMark(generation: file.generation, token: raw)
+                let markGeneration: UInt64 = file.isGenerationExhausted ? 0 : file.generation
+                if !file.isGenerationExhausted {
+                    obligation.knownGeneration = file.generation
+                }
+                if let id = obligation.tokenID {
+                    let mark = MessagesSignOutMark(generation: markGeneration, tokenID: id)
                     obligation.signOutMarkNeedsPublish = !mark.publish(in: files)
                 } else {
                     obligation.signOutMarkNeedsPublish = true
                 }
             case .unreadable:
-                if let raw = obligation.tokenRaw {
-                    let mark = MessagesSignOutMark(generation: obligation.knownGeneration ?? 0, token: raw)
+                if let id = obligation.tokenID {
+                    let known = obligation.knownGeneration.flatMap { $0 == .max ? nil : $0 } ?? 0
+                    let mark = MessagesSignOutMark(generation: known, tokenID: id)
                     obligation.signOutMarkNeedsPublish = !mark.publish(in: files)
                 } else {
                     obligation.signOutMarkNeedsPublish = true
@@ -498,6 +506,7 @@ extension MessagesEngine: HandoffOutbox {
         sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
         guard let s = scope, let own = s.own,
+              generation < .max,
               s.sharedGeneration == generation,
               let originAccount = accountID.flatMap(ID16.init(uuidString:)),
               let originDevice = deviceID.flatMap(ID16.init(uuidString:)),

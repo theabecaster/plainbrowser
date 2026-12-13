@@ -19,9 +19,7 @@ public enum NotificationPresenter {
                 if let environment = MessagesSharedEnvironment.current() {
                     let secrets = KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
                     let gate = NotificationProcessor(secrets: secrets, files: environment.files, fetch: { _ in nil })
-                    if gate.isSessionSignedOut {
-                        return signedOut(original)
-                    }
+                    return accountUpdate(original, processor: gate)
                 }
                 return accountUpdate(original)
             }
@@ -32,7 +30,8 @@ public enum NotificationPresenter {
         // What a killed extension left behind goes first, whatever this push is.
         NotificationPictureLoad.sweep(NotificationPictureLoad.folder)
         // The session the push is judged under; the picture's wait is checked against it.
-        let session = MessagesSessionFile.read(environment.files.session)
+        let rawSession = MessagesSessionFile.read(environment.files.session)
+        let session = rawSession?.isGenerationExhausted == true ? nil : rawSession
         // Rows an earlier push left that show what their chat hides now (a Hide or Hide Media
         // from any device, here or synced): judged on every run, before this push's own work.
         await removeRevealing(files: environment.files, secrets: secrets, session: session)
@@ -46,9 +45,10 @@ public enum NotificationPresenter {
         let originAccount = session?.signedIn == true ? session?.accountID?.uuidString : nil
         let shown = await content(
             for: decision, original: original, files: environment.files,
-            picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets),
+            picture: NotificationPictureLoad.live(api: environment.api, token: { processor.validatedSessionToken(for: session) }),
             originAccount: originAccount,
-            recheck: { processor.stillShows($0, session: session) }
+            recheck: { processor.stillShows($0, session: session) },
+            isSignedOut: { processor.isSessionSignedOut }
         )
         // Signed out while the push was opened (its fetch, its picture): badge 0 and nothing of
         // the account, as if it had come after.
@@ -56,6 +56,13 @@ public enum NotificationPresenter {
             return signedOut(original)
         }
         return shown
+    }
+
+    static func accountUpdate(_ original: UNNotificationContent, processor: NotificationProcessor) -> UNNotificationContent {
+        if processor.isSessionSignedOut {
+            return signedOut(original)
+        }
+        return accountUpdate(original)
     }
 
     /// The moderation push (api §12b) shows only Plain's generic words, whatever came with it:
@@ -90,32 +97,62 @@ public enum NotificationPresenter {
     public static func content(
         for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles,
         picture: NotificationPictureLoad.Load? = nil, originAccount: String? = nil,
-        recheck: (@Sendable (NotificationPlan) -> Bool)? = nil
+        recheck: (@Sendable (NotificationPlan) -> Bool)? = nil,
+        isSignedOut: (@Sendable () -> Bool)? = nil,
+        previewsShow: (@Sendable () async -> Bool)? = nil
     ) async -> UNNotificationContent {
         switch decision {
         case .untouched:
             return original
         case .show(let plan):
-            guard let photo = plan.picture, let picture, await previewsShow() else {
+            func fallbackContent() async -> UNNotificationContent {
+                if isSignedOut?() == true { return signedOut(original) }
+                return await content(for: .generic, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow)
+            }
+            let wantsPicture = plan.picture != nil && picture != nil
+            let showPreviews: Bool
+            if wantsPicture {
+                if let previewsShow {
+                    showPreviews = await previewsShow()
+                } else {
+                    showPreviews = await Self.previewsShow()
+                }
+            } else {
+                showPreviews = false
+            }
+            if isSignedOut?() == true { return signedOut(original) }
+            guard let photo = plan.picture, let picture, showPreviews else {
                 // Judged again before anything of it is donated, and just before it shows
                 // (hidden messages, review rounds 1 and 2).
-                guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files, originAccount: originAccount) }
-                let shown = await content(for: plan, original: original, files: files, originAccount: originAccount)
-                guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files, originAccount: originAccount) }
+                guard recheck?(plan) ?? true else { return await fallbackContent() }
+                let shown = await content(for: plan, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow)
+                if isSignedOut?() == true { return signedOut(original) }
+                guard recheck?(plan) ?? true else { return await fallbackContent() }
                 return shown
             }
+            // Revalidate the original session and sign-out mark after `await previewsShow()` and
+            // before starting the picture fetch (round 17, item 3).
+            guard recheck?(plan) ?? true else { return await fallbackContent() }
             // The photo as the row's picture; on any failure the row is the same, as text.
             let file = await picture(photo)
             // The fetch took time: a sign-out, a block or a chat that went meanwhile is judged
             // again before anything of the message shows (security round 3, 2026-12-07).
-            guard recheck?(plan) ?? true else {
+            if isSignedOut?() == true {
                 if let file { try? FileManager.default.removeItem(at: file) }
-                return await content(for: .generic, original: original, files: files, originAccount: originAccount)
+                return signedOut(original)
             }
-            let shown = await content(for: plan, original: original, files: files, originAccount: originAccount)
             guard recheck?(plan) ?? true else {
                 if let file { try? FileManager.default.removeItem(at: file) }
-                return await content(for: .generic, original: original, files: files, originAccount: originAccount)
+                return await fallbackContent()
+            }
+            let shown = await content(for: plan, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow)
+            if isSignedOut?() == true {
+                if let file { try? FileManager.default.removeItem(at: file) }
+                return signedOut(original)
+            }
+            guard recheck?(plan) ?? true else {
+                if let file { try? FileManager.default.removeItem(at: file) }
+                return await fallbackContent()
             }
             guard let file else { return shown }
             guard let attachment = try? UNNotificationAttachment(
@@ -137,7 +174,7 @@ public enum NotificationPresenter {
             if let rebuild, let id = ids.first, recheck?(rebuild) ?? true {
                 // The same identifier replaces the row in place, passive and silent, unless the
                 // message it would show may be hidden by now (judged before and just before).
-                let rebuilt = await content(for: rebuild, original: original, files: files, originAccount: originAccount)
+                let rebuilt = await content(for: rebuild, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow)
                 if recheck?(rebuild) ?? true {
                     center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })
                     try? await center.add(UNNotificationRequest(identifier: id, content: rebuilt, trigger: nil))
@@ -151,6 +188,7 @@ public enum NotificationPresenter {
         case .nothing:
             return empty(badge: original.badge)
         case .request(let row):
+            if isSignedOut?() == true { return signedOut(original) }
             return request(row, original: original, originAccount: originAccount)
         case .signedOut:
             return signedOut(original)
@@ -242,14 +280,21 @@ public enum NotificationPresenter {
     }
 
     static func content(
-        for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles, originAccount: String? = nil
+        for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles, originAccount: String? = nil,
+        previewsShow: (@Sendable () async -> Bool)? = nil
     ) async -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
         // A mention row's own category, route and words (comment mentions, design §3); under
         // hidden previews it is an ordinary `msg` row with its ordinary card body (Codex round
         // 45, item 3).
         var previews = false
-        if plan.commentRoute != nil { previews = await previewsShow() }
+        if plan.commentRoute != nil {
+            if let previewsShow {
+                previews = await previewsShow()
+            } else {
+                previews = await Self.previewsShow()
+            }
+        }
         let route = NotificationComposer.route(for: plan, previewsShown: previews)
         let body = NotificationComposer.shownBody(for: plan, previewsShown: previews)
         c.title = plan.title

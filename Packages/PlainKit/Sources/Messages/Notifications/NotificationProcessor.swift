@@ -71,43 +71,44 @@ public struct NotificationProcessor: Sendable {
         case refused
     }
 
-    /// Three-way shared-session admission gate for notification processing (round 16, item 4):
-    /// fails closed whenever `Messages/session` is absent or unreadable, says not signed in /
-    /// ended, or `Messages/sign-out` or `Messages/session-ended` is unreadable or applies to the
-    /// session.
+    /// Three-way shared-session admission gate for notification processing (round 16, item 4;
+    /// round 17, items 1, 2 & 4): routes unreadable/exhausted `Messages/session` and applicable or
+    /// unreadable `Messages/sign-out` to `.signedOut` (badge 0, generic words, no fetch), and
+    /// evaluates `Messages/sign-out` before the ended-session shortcut.
     func activeSessionGate() -> SharedSessionGate {
         let session: MessagesSessionFile
         switch MessagesSessionFile.readThreeWay(files.session) {
         case .present(let file):
-            session = file
-        case .absent:
-            return .refused
-        case .unreadable:
-            if case .present(let mark) = MessagesSignOutMark.readThreeWay(files.signOutMark),
-               case .present(let raw) = secrets.readThreeWay(.session),
-               Crypto.sha256(raw).raw == mark.tokenHash
-            {
+            if file.isGenerationExhausted {
                 return .signedOut
             }
-            return .refused
+            session = file
+        case .absent:
+            switch MessagesSignOutMark.readThreeWay(files.signOutMark) {
+            case .absent:
+                return .refused
+            case .present, .unreadable:
+                return .signedOut
+            }
+        case .unreadable:
+            return .signedOut
         }
         guard session.signedIn else { return .signedOut }
-        if session.ended != nil { return .refused }
         switch MessagesSignOutMark.readThreeWay(files.signOutMark) {
         case .absent:
             break
         case .unreadable:
-            return .refused
+            return .signedOut
         case .present(let mark):
             switch secrets.readThreeWay(.session) {
             case .present(let raw):
-                if mark.applies(to: session, token: raw) { return .signedOut }
-            case .absent:
+                guard let id = AccountLifecycle.tokenID(of: raw) else { return .signedOut }
+                if mark.applies(to: session, tokenID: id) { return .signedOut }
+            case .absent, .unreadable:
                 return .signedOut
-            case .unreadable:
-                return .refused
             }
         }
+        if session.ended != nil { return .refused }
         switch MessagesSessionEndMark.readThreeWay(files.sessionEndMark) {
         case .absent:
             return .active(session)
@@ -130,7 +131,12 @@ public struct NotificationProcessor: Sendable {
     }
 
     public func decide(userInfo: [AnyHashable: Any], presentation: PushPresentation) async -> NotificationDecision {
-        guard let info = Self.info(userInfo: userInfo) else { return .untouched }
+        guard let info = Self.info(userInfo: userInfo) else {
+            if NotificationChoices.isAccountUpdate(category: "", userInfo: userInfo), isSessionSignedOut {
+                return .signedOut
+            }
+            return .untouched
+        }
         let filtered = info.k == .clear || info.k == .unsend
         let failure: NotificationDecision = filtered ? .nothing : .show(.generic)
 
@@ -222,6 +228,18 @@ extension NotificationProcessor {
             body: NotificationChoices.requestBody(name: contact?.name, handle: opened.handle),
             requester: opened.account, conversation: opened.conversation
         ))
+    }
+
+    /// Re-validates that `before` is still the active signed-in session (not signed out, no
+    /// applicable or unreadable sign-out/end mark, session file readable and unchanged) and returns
+    /// the current session token for a session-bound extension fetch (round 17, item 3).
+    func validatedSessionToken(for before: MessagesSessionFile?) -> Data? {
+        guard let before, !before.isGenerationExhausted,
+              case .active(let current) = activeSessionGate(),
+              current == before,
+              case .present(let raw) = secrets.readThreeWay(.session)
+        else { return nil }
+        return raw
     }
 
     /// The plan still stands after a wait (the picture's fetch, the rows' read before an unsend's

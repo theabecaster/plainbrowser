@@ -93,7 +93,7 @@ public struct MessagesSharedFiles: Sendable {
     /// The snapshot, verified against the Keychain's snapshot key and the ids the session token
     /// carries; nil fails closed (protocol §14).
     public func snapshot(secrets: any SecretStore, session: MessagesSessionFile) -> TrustSnapshot? {
-        guard session.signedIn, let account = session.accountID, let device = session.deviceID,
+        guard session.signedIn, !session.isGenerationExhausted, let account = session.accountID, let device = session.deviceID,
               let key = try? secrets.read(.snapshotKey), let file = try? Data(contentsOf: trustSnapshot)
         else { return nil }
         return TrustSnapshot.read(file: file, key: key, account: account, device: device)
@@ -131,6 +131,11 @@ public struct MessagesSessionFile: Equatable, Sendable {
     public var deviceID: ID16?
     /// Nil while the session works. Written by the app whenever its account state changes.
     public var ended: Ended?
+
+    /// True when the generation counter has reached `UInt64.max` and cannot advance further
+    /// without wrapping or reusing an earlier generation. Extensions fail closed on exhausted
+    /// generations while the app can still write the signed-out file (round 17, item 4).
+    public var isGenerationExhausted: Bool { generation == .max }
 
     public init(signedIn: Bool, generation: UInt64, accountID: ID16?, deviceID: ID16?, ended: Ended? = nil) {
         self.signedIn = signedIn
@@ -299,49 +304,60 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
 }
 
 /// `Messages/sign-out`: the app's word that Sign Out was requested locally and shared-session
-/// invalidation is in progress or owed (round 16, item 4). Only the app writes and deletes it;
-/// extensions read it via `readThreeWay` and refuse access while it applies or is unreadable.
-/// Generation `0` marks a sign-out recorded while `Messages/session` was unreadable and applies
-/// to any signed-in generation carrying the exact same token SHA-256. UTF-8 JSON, durable rename.
+/// invalidation is in progress or owed (round 16, item 4; round 17, item 1). Only the app writes
+/// and deletes it; extensions read it via `readThreeWay` and refuse access while it applies or is
+/// unreadable. Identifies the session by the owner's 16-byte token id
+/// (`AccountLifecycle.tokenID(of:)`), so the app can publish it even while Keychain `.session` is
+/// temporarily unreadable. Generation `0` marks a sign-out recorded while `Messages/session` was
+/// unreadable or exhausted and applies to any signed-in generation carrying the exact same token id.
+/// UTF-8 JSON, durable rename.
 public struct MessagesSignOutMark: Equatable, Sendable {
     public static let version: UInt64 = 1
 
     public var generation: UInt64
-    /// SHA-256 of the session token being signed out.
-    public var tokenHash: Data
+    /// 16-byte id of the session token being signed out (`AccountLifecycle.tokenID(of:)`).
+    public var tokenID: ID16
 
-    public init(generation: UInt64, token: Data) {
-        self.init(generation: generation, tokenHash: Crypto.sha256(token).raw)
+    public init(generation: UInt64, tokenID: ID16) {
+        self.generation = generation
+        self.tokenID = tokenID
     }
 
-    init(generation: UInt64, tokenHash: Data) {
-        self.generation = generation
-        self.tokenHash = tokenHash
+    public init?(generation: UInt64, token: Data) {
+        guard let tokenID = AccountLifecycle.tokenID(of: token) else { return nil }
+        self.init(generation: generation, tokenID: tokenID)
     }
 
     private struct File: Codable {
         var v: UInt64
         var generation: UInt64
-        var token_sha256: String
+        var token_id: String
     }
 
-    /// Whether the mark is about this session and this token. A mark written while
-    /// `Messages/session` was unreadable carries generation `0` and applies to any signed-in
-    /// generation carrying the exact same token SHA-256.
-    public func applies(to session: MessagesSessionFile, token: Data?) -> Bool {
-        guard session.signedIn, let token else { return false }
+    /// Whether the mark is about this session and this token id. A mark written while
+    /// `Messages/session` was unreadable or exhausted carries generation `0` and applies to any
+    /// signed-in generation carrying the exact same token id.
+    public func applies(to session: MessagesSessionFile, tokenID: ID16) -> Bool {
+        guard session.signedIn else { return false }
         guard session.generation == generation || generation == 0 else { return false }
-        return Crypto.sha256(token).raw == tokenHash
+        return tokenID == self.tokenID
+    }
+
+    /// Whether the mark is about this session and this raw session token, deriving its token id
+    /// via `AccountLifecycle.tokenID(of:)`.
+    public func applies(to session: MessagesSessionFile, token: Data?) -> Bool {
+        guard let token, let id = AccountLifecycle.tokenID(of: token) else { return false }
+        return applies(to: session, tokenID: id)
     }
 
     /// Three-way read of `Messages/sign-out` through `FileRead`.
     public static func readThreeWay(_ url: URL) -> ThreeWayRead<MessagesSignOutMark> {
         FileRead.read(at: url) { data in
             let f = try JSONDecoder().decode(File.self, from: data)
-            guard f.v == version, let hash = Data(base64Encoded: f.token_sha256), hash.count == 32 else {
+            guard f.v == version, let id = Hex.decode(f.token_id).flatMap(ID16.init) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            return MessagesSignOutMark(generation: f.generation, tokenHash: hash)
+            return MessagesSignOutMark(generation: f.generation, tokenID: id)
         }
     }
 
@@ -384,7 +400,7 @@ public struct MessagesSignOutMark: Equatable, Sendable {
     static let lockWait: Duration = .milliseconds(300)
 
     public func write(to url: URL) throws {
-        let f = File(v: Self.version, generation: generation, token_sha256: tokenHash.base64EncodedString())
+        let f = File(v: Self.version, generation: generation, token_id: tokenID.hex)
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys]
         try DurableFile.publish(try e.encode(f), at: url)

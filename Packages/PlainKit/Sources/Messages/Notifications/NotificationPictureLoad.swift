@@ -17,12 +17,16 @@ public enum NotificationPictureLoad {
     public static let folder = FileManager.default.temporaryDirectory.appending(path: "plain-pictures")
 
     public static func live(api: URL, secrets: any SecretStore, folder: URL = Self.folder) -> Load {
+        live(api: api, token: { try? secrets.read(.session) }, folder: folder)
+    }
+
+    static func live(api: URL, token: @escaping @Sendable () -> Data?, folder: URL = Self.folder) -> Load {
         let transport = URLSessionTransport()
         let client = QueueRowFetch.clientHeader()
         return { picture in
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            guard let token = try? secrets.read(.session) else { return nil }
-            return await load(picture, api: api, token: token, client: client, transport: transport, folder: folder)
+            guard let raw = token() else { return nil }
+            return await load(picture, api: api, token: raw, client: client, transport: transport, folder: folder)
         }
     }
 

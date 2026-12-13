@@ -954,7 +954,8 @@ public struct ShareSession: Sendable {
 
     public func state() -> State {
         guard case .present(let session) = MessagesSessionFile.readThreeWay(environment.files.session),
-              session.signedIn
+              session.signedIn,
+              !session.isGenerationExhausted
         else { return .signedOut }
         switch readSignOutMark(session) {
         case .present(true), .unreadable:
@@ -984,7 +985,8 @@ public struct ShareSession: Sendable {
         case .present(let mark):
             switch secrets.readThreeWay(.session) {
             case .present(let raw):
-                return .present(mark.applies(to: session, token: raw))
+                guard let id = AccountLifecycle.tokenID(of: raw) else { return .present(true) }
+                return .present(mark.applies(to: session, tokenID: id))
             case .absent:
                 return .present(true)
             case .unreadable(let error):
@@ -1101,8 +1103,13 @@ public struct ShareSession: Sendable {
             guard session.signedIn, session.accountID != nil, session.deviceID != nil else {
                 return .ended(.signedOut)
             }
-            if let ended = session.ended {
-                return .ended(ended == .banned ? .banned : .signedOut)
+            if session.isGenerationExhausted {
+                switch readSignOutMark(session) {
+                case .present(true):
+                    return .ended(.signedOut)
+                case .present(false), .absent, .unreadable:
+                    return .unreadable
+                }
             }
             let token: Data
             switch secrets.readThreeWay(.session) {
@@ -1115,13 +1122,19 @@ public struct ShareSession: Sendable {
             }
             switch MessagesSignOutMark.readThreeWay(environment.files.signOutMark) {
             case .present(let mark):
-                if mark.applies(to: session, token: token) {
+                guard let id = AccountLifecycle.tokenID(of: token) else {
+                    return .ended(.signedOut)
+                }
+                if mark.applies(to: session, tokenID: id) {
                     return .ended(.signedOut)
                 }
             case .absent:
                 break
             case .unreadable:
                 return .unreadable
+            }
+            if let ended = session.ended {
+                return .ended(ended == .banned ? .banned : .signedOut)
             }
             if let ended = heard.ended(for: session, token: token) {
                 return .ended(ended == .banned ? .banned : .signedOut)
@@ -1402,6 +1415,7 @@ extension MessagesService {
         let session: MessagesSessionFile
         switch MessagesSessionFile.readThreeWay(environment.files.session) {
         case .present(let file) where file.signedIn:
+            if file.isGenerationExhausted { return 0 }
             session = file
         case .present, .absent:
             await store.pruneExpired(nowMs: now)

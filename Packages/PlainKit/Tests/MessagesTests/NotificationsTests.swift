@@ -341,16 +341,24 @@ import Testing
 
     /// A request push as the server sends it: who asks, sealed to this device.
     static func requestPush(_ w: World, from account: ID16, handle: String, in conversation: ID16, secret: Data? = nil) throws -> [AnyHashable: Any] {
+        try requestPush(pushSecret: w.pushSecret, from: account, handle: handle, in: conversation, secret: secret)
+    }
+
+    static func requestPush(
+        pushSecret: Data, from account: ID16, handle: String, in conversation: ID16, secret: Data? = nil, badge: Int? = nil
+    ) throws -> [AnyHashable: Any] {
         var bytes = ByteWriter()
         bytes.label("plain.pushreq.v1")
-        let key = SymmetricKey(data: Crypto.hmacSHA256(key: secret ?? w.pushSecret, bytes.data).raw)
+        let key = SymmetricKey(data: Crypto.hmacSHA256(key: secret ?? pushSecret, bytes.data).raw)
         let json = #"{"a":""# + account.uuidString.lowercased() + #"","c":""# + conversation.uuidString.lowercased() + #"","h":""# + handle + #""}"#
         guard let sealed = try AES.GCM.seal(Data(json.utf8), using: key, authenticating: Data("plain.pushreq.v1".utf8)).combined else {
             throw CancellationError()
         }
+        var aps: [String: Any] = ["alert": ["body": "New friend request"], "category": "req", "thread-id": "requests", "interruption-level": "passive", "mutable-content": 1]
+        if let badge { aps["badge"] = badge }
         return [
-            "aps": ["alert": ["body": "New friend request"], "category": "req", "thread-id": "requests", "interruption-level": "passive", "mutable-content": 1],
-            "p": ["k": "r", "r": PushRef.ref(pushSecret: w.pushSecret, conversation: conversation), "s": 0, "rs": 0, "h": Base64URL.encode(sealed)],
+            "aps": aps,
+            "p": ["k": "r", "r": PushRef.ref(pushSecret: pushSecret, conversation: conversation), "s": 0, "rs": 0, "h": Base64URL.encode(sealed)],
         ]
     }
 

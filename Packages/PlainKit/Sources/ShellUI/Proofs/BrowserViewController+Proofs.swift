@@ -210,8 +210,9 @@ extension BrowserViewController {
         if isEditingAddress { endAddressEditing() }
         // A tab with its address from the start: an empty one would open the search field.
         let tab = session.tabs.newTab(url: card.url)
+        // Loading before it shows: a tab that only carries its address stays blank.
+        tab.load(card.url)
         show(tab)
-        if tab.url == nil { tab.load(card.url) }
         proofs.zoomState.openers[tab.id] = ProofOpener(conversationID: ProofConversationViewController.conversationID, messageID: message.id)
         proofs.saveZoomState()
         // After `show`: the web view is attached and carries the page's insets.

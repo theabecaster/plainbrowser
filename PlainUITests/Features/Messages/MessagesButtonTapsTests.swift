@@ -401,6 +401,30 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// A comment mention in a chat (owner, TestFlight 2026-12-13: "it opens the site comments and
+    /// the new tab but the new tab just stays white"): the thread opens over a new tab, and that
+    /// tab loads the card's page, not a blank one.
+    func testACommentMentionFromAChatLoadsItsPage() throws {
+        let script = "1@0m900"
+        let app = launch([
+            "-PlainTestComments", "shared", "-PlainTestCommentsHost", "nytimes.com",
+            "-PlainMessagesTaps", script, "-PlainMessagesTapsLink", "http://" + server.address("/a"),
+        ])
+        defer { app.terminate() }
+        let text = finish(app, runs: script)
+        let line = try XCTUnwrap(text.split(separator: "\n").first { $0 != "done" })
+        XCTAssertTrue(line.contains("tabs=2"), "the mention opened a new tab (\(line))")
+        let sheet = app.descendants(matching: .any)["siteCommentsSheet"].firstMatch
+        XCTAssertTrue(sheet.waitFor(timeout: 30), "the thread opens over the new tab (\(line))")
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.waitFor(timeout: 10), "the sheet's Done")
+        done.tap()
+        XCTAssertTrue(sheet.waitForAbsence(timeout: 10), "the sheet closes")
+        let page = app.webViews.staticTexts["Page A"].firstMatch.waitFor(timeout: 30)
+        attachScreenInUse(app, "comment-mention-page")
+        XCTAssertTrue(page, "the new tab loads the card's page, not a blank one")
+    }
+
     /// Two taps in one turn open and close Messages, a Site Comments link is sent at once, and the
     /// button opens Messages 150 ms later while iOS takes 1.5 s to answer no app (second round 31):
     /// the newer Messages choice stands (Messages stays open), while the late link still opens its

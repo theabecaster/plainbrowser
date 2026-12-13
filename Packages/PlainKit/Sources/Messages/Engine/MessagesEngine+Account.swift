@@ -1,4 +1,5 @@
 import BrowserCore
+import CryptoKit
 import Foundation
 import MessagesCore
 import PlainSQLite
@@ -1822,7 +1823,7 @@ extension MessagesEngine {
         let wasBooted = booted
         await boot()
         if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent != nil || pendingSignOutIntentClearOwed {
-            await reconcileSessionItem()
+            await reconcileSessionItem(finishPendingSignOut: true)
         }
         await retryPendingSignOut()
         await withSession(orElse: ()) {
@@ -1851,33 +1852,78 @@ extension MessagesEngine {
     /// did not go is kept, sealed, beside the pending sign-out and sent with its session first;
     /// while it waits, the device stays in the list (its removal would end that session).
     /// Durable owner of `pending-signout-intent`: the account id and session token id
-    /// (`AccountLifecycle.tokenID(of:)`) of the exact session that requested Sign Out (round 14, B1).
+    /// (`AccountLifecycle.tokenID(of:)`) of the exact session that requested Sign Out (round 14, B1),
+    /// plus consecutive transient seal-failure counts per `history_out` record id hex (round 14b).
     struct PendingSignOutIntent: Codable, Equatable, Sendable {
         var accountID: String
         var tokenID: String
+        var sealFailures: [String: Int]
+
+        init(accountID: String, tokenID: String, sealFailures: [String: Int] = [:]) {
+            self.accountID = accountID
+            self.tokenID = tokenID
+            self.sealFailures = sealFailures
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case accountID, tokenID, sealFailures
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            accountID = try container.decode(String.self, forKey: .accountID)
+            tokenID = try container.decode(String.self, forKey: .tokenID)
+            sealFailures = try container.decodeIfPresent([String: Int].self, forKey: .sealFailures) ?? [:]
+        }
+
+        func matchesOwner(_ other: PendingSignOutIntent) -> Bool {
+            accountID == other.accountID && tokenID == other.tokenID
+        }
     }
 
-    /// Thrown by `accountDataLeftovers()` when reading `history_out` fails (database/I/O error),
-    /// so Sign Out defers in progress (`.loading`) and retries on recovery rather than dropping
-    /// unsynced history rows (round 14, B4).
+    /// Thrown by `accountDataLeftovers()` when reading `history_out` fails (database/I/O error) or
+    /// sealing a `history_out` row hits a non-deterministic error under the consecutive-attempt
+    /// bound, so Sign Out defers in progress (`.loading`) and retries on recovery rather than
+    /// dropping unsynced history rows (round 14, B4; round 14b).
     enum SignOutLeftoversError: Error, Equatable, Sendable {
         case historyOutReadFailed
+        case historyOutSealFailed(sealFailures: [String: Int])
+    }
+
+    /// True when sealing a `history_out` row failed for a deterministic reason belonging to the
+    /// record or parameters themselves (the record can never be sealed on retry), rather than a
+    /// transient crypto failure (round 14b).
+    nonisolated static func isDeterministicSealFailure(_ error: any Error) -> Bool {
+        if error is AccountData.SealError {
+            return true
+        }
+        if let cryptoError = error as? CryptoKitError {
+            switch cryptoError {
+            case .incorrectKeySize, .incorrectParameterSize:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
     }
 
     func signOut() async throws {
         let wasBooted = booted
         await boot()
         let startKey = current.key
-        let hadMatchingPendingIntent = pendingSignOutIntentMatchesCurrent
         if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent != nil || pendingSignOutIntentClearOwed {
-            await reconcileSessionItem()
-        }
-        // A remembered Sign Out intent for this session already completed inside `reconcileSessionItem()`.
-        if hadMatchingPendingIntent, !pendingSignOutIntentMatchesCurrent, !hasUnresolvedSignOutState {
-            return
+            await reconcileSessionItem(finishPendingSignOut: true)
         }
         // The session changed while waiting on reconciliation: never sign out a successor session.
         guard current.key == startKey, current.live else {
+            return
+        }
+        // A remembered Sign Out intent for this session already ran (or is in flight) via `reconcileSessionItem()`.
+        if pendingSignOutIntentMatchesCurrent, !hasUnresolvedSignOutState {
+            if let running = pendingSignOutIntentTask {
+                await running.value
+            }
             return
         }
         let owner = currentSignOutIntentOwner()
@@ -1892,11 +1938,11 @@ extension MessagesEngine {
             Self.$bound.withValue(startKey) { emitAccount() }
             return
         }
-        let deferred = try await performExplicitSignOut(deferOnUnreadableHistory: true)
-        if deferred {
+        let outcome = try await performExplicitSignOut(deferOnUnreadableHistory: true)
+        if case .deferred(let updatedSealFailures) = outcome {
             if current.key == startKey, current.live, pendingSignOutIntentClears == clearsBefore {
                 if let owner {
-                    rememberPendingSignOutIntent(owner)
+                    rememberPendingSignOutIntent(owner, sealFailures: updatedSealFailures)
                 }
                 Self.$bound.withValue(startKey) { emitAccount() }
             } else {
@@ -1930,20 +1976,25 @@ extension MessagesEngine {
         }
     }
 
-    /// Runs explicit Sign Out inside `withReplacingSession`. Returns `true` when Sign Out was
+    private enum ExplicitSignOutOutcome {
+        case completed
+        case deferred(sealFailures: [String: Int]?)
+    }
+
+    /// Runs explicit Sign Out inside `withReplacingSession`. Returns `.deferred` when Sign Out was
     /// deferred before committing or erasing (unresolved boot state, fresh unreadable pending
-    /// sign-out list/Keychain inventory, or a `history_out` database read failure) so the caller
-    /// keeps the pending/in-progress face and retries on recovery.
-    private func performExplicitSignOut(deferOnUnreadableHistory: Bool) async throws -> Bool {
-        var deferred = false
+    /// sign-out list/Keychain inventory, or a `history_out` database read or transient seal failure)
+    /// so the caller keeps the pending/in-progress face and retries on recovery.
+    private func performExplicitSignOut(deferOnUnreadableHistory: Bool) async throws -> ExplicitSignOutOutcome {
+        var outcome: ExplicitSignOutOutcome = .completed
         try await withReplacingSession {
             let startKey = scope?.key ?? current.key
             if hasUnresolvedSignOutState {
-                deferred = true
+                outcome = .deferred(sealFailures: nil)
                 return startKey
             }
             if current.stored != nil, !verifyPendingSignOutReadsFresh(expectedKey: startKey) {
-                deferred = true
+                outcome = .deferred(sealFailures: nil)
                 return startKey
             }
             let held = token
@@ -1975,8 +2026,11 @@ extension MessagesEngine {
                 }
                 do {
                     leftovers = try await accountDataLeftovers()
-                } catch is SignOutLeftoversError where deferOnUnreadableHistory {
-                    deferred = true
+                } catch SignOutLeftoversError.historyOutReadFailed where deferOnUnreadableHistory {
+                    outcome = .deferred(sealFailures: nil)
+                    return startKey
+                } catch SignOutLeftoversError.historyOutSealFailed(let sealFailures) where deferOnUnreadableHistory {
+                    outcome = .deferred(sealFailures: sealFailures)
                     return startKey
                 } catch let error as MessagesError {
                     throw error
@@ -1988,7 +2042,7 @@ extension MessagesEngine {
                 throw MessagesError.server(code: "superseded")
             }
             if current.stored != nil, !verifyPendingSignOutReadsFresh(expectedKey: startKey) {
-                deferred = true
+                outcome = .deferred(sealFailures: nil)
                 return startKey
             }
             // The session check, removal capture, planning, and erase all run atomically inside the
@@ -2032,7 +2086,7 @@ extension MessagesEngine {
             }
             return erasedKey
         }
-        return deferred
+        return outcome
     }
 
     /// Completes a remembered explicit Sign Out intent once boot ownership and pending-sign-out
@@ -2057,17 +2111,17 @@ extension MessagesEngine {
     private func performPendingSignOutIntent() async {
         guard let owner = currentSignOutIntentOwner(),
               !pendingSignOutIntentClearOwed,
-              cachedPendingSignOutIntent == owner,
+              cachedPendingSignOutIntent?.matchesOwner(owner) == true,
               !hasUnresolvedSignOutState,
               current.stored != nil
         else { return }
         let originKey = current.key
         let clearsBefore = pendingSignOutIntentClears
         do {
-            let deferred = try await performExplicitSignOut(deferOnUnreadableHistory: true)
-            if deferred {
+            let outcome = try await performExplicitSignOut(deferOnUnreadableHistory: true)
+            if case .deferred(let updatedSealFailures) = outcome {
                 if current.key == originKey, current.live, pendingSignOutIntentClears == clearsBefore {
-                    rememberPendingSignOutIntent(owner)
+                    rememberPendingSignOutIntent(owner, sealFailures: updatedSealFailures)
                     Self.$bound.withValue(originKey) { emitAccount() }
                 } else {
                     Self.log.info("messages.pendingSignOut skipped re-arm after session change or clear")
@@ -2223,23 +2277,73 @@ extension MessagesEngine {
             let forget = try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget")
             return (out, forget)
         }
+        let intentOwner = currentSignOutIntentOwner()
+        let initialSealFailures: [String: Int]
+        if let intentOwner, !pendingSignOutIntentClearOwed,
+           let cached = cachedPendingSignOutIntent, cached.matchesOwner(intentOwner)
+        {
+            initialSealFailures = cached.sealFailures
+        } else {
+            initialSealFailures = [:]
+        }
+        var sealFailures = initialSealFailures
+        var failedThisAttempt: Set<String> = []
+        var deferredSealFailure = false
+        var droppedHistoryRows: [(id: Data, reason: String)] = []
+        let maxSealAttempts = max(1, FixedChoices.unsendableHistoryRowSealAttempts)
         for row in waiting.0 {
             guard let record = HistoryRecord.parse(row.plain) else {
-                Self.logDroppedHistoryOutRow(recordID: row.id, reason: "parse")
+                droppedHistoryRows.append((id: row.id, reason: "parse"))
                 continue
             }
+            let recordIDHex = Hex.encode(row.id)
             let sealed: (id: Data, blob: Data)
             do {
+                #if DEBUG
+                if let sealer = Self.historyRecordSealerOverride {
+                    sealed = try sealer(record)
+                } else {
+                    sealed = try keys.sealRecord(record)
+                }
+                #else
                 sealed = try keys.sealRecord(record)
+                #endif
             } catch {
-                Self.logDroppedHistoryOutRow(recordID: row.id, reason: "seal")
+                if Self.isDeterministicSealFailure(error) {
+                    sealFailures.removeValue(forKey: recordIDHex)
+                    droppedHistoryRows.append((id: row.id, reason: "seal"))
+                    continue
+                }
+                let attempts: Int
+                if failedThisAttempt.insert(recordIDHex).inserted {
+                    attempts = (sealFailures[recordIDHex] ?? 0) + 1
+                    sealFailures[recordIDHex] = attempts
+                } else {
+                    attempts = sealFailures[recordIDHex] ?? 1
+                }
+                if attempts >= maxSealAttempts {
+                    droppedHistoryRows.append((id: row.id, reason: "seal"))
+                    continue
+                }
+                deferredSealFailure = true
                 continue
             }
+            sealFailures.removeValue(forKey: recordIDHex)
             guard sealed.id == row.id else {
-                Self.logDroppedHistoryOutRow(recordID: row.id, reason: "idMismatch")
+                droppedHistoryRows.append((id: row.id, reason: "idMismatch"))
                 continue
             }
             left.records.append(.init(id: sealed.id, blob: sealed.blob))
+        }
+        if deferredSealFailure {
+            throw SignOutLeftoversError.historyOutSealFailed(sealFailures: sealFailures)
+        }
+        if sealFailures != initialSealFailures,
+           let activeScope = scope, activeScope.live,
+           let intentOwner, !pendingSignOutIntentClearOwed,
+           let cached = cachedPendingSignOutIntent, cached.matchesOwner(intentOwner)
+        {
+            rememberPendingSignOutIntent(intentOwner, sealFailures: sealFailures)
         }
         left.forget = waiting.1
         if let session, session.profilePending == .saved {
@@ -2254,6 +2358,9 @@ extension MessagesEngine {
             }
             let profile = ProfileSeal.Profile(name: session.profileName, photo: photo, updatedAt: nowMs)
             left.profile = try ProfileSeal.seal(profile, accountKey: key, account: own.account)
+        }
+        for dropped in droppedHistoryRows {
+            Self.logDroppedHistoryOutRow(recordID: dropped.id, reason: dropped.reason)
         }
         return left.isEmpty ? nil : left
     }
@@ -3690,7 +3797,7 @@ extension MessagesEngine {
               let intent = cachedPendingSignOutIntent,
               let owner = currentSignOutIntentOwner()
         else { return false }
-        return intent == owner
+        return intent.matchesOwner(owner)
     }
 
     func readPendingSignOutIntentThreeWay() -> ThreeWayRead<PendingSignOutIntent> {
@@ -3707,7 +3814,11 @@ extension MessagesEngine {
             else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            return PendingSignOutIntent(accountID: account.uuidString, tokenID: tokenID.hex)
+            return PendingSignOutIntent(
+                accountID: account.uuidString,
+                tokenID: tokenID.hex,
+                sealFailures: decoded.sealFailures
+            )
         }
     }
 
@@ -3744,11 +3855,22 @@ extension MessagesEngine {
         #endif
     }
 
-    func rememberPendingSignOutIntent(_ owner: PendingSignOutIntent) {
-        cachedPendingSignOutIntent = owner
+    func rememberPendingSignOutIntent(_ owner: PendingSignOutIntent, sealFailures: [String: Int]? = nil) {
+        var intent = owner
+        if let sealFailures {
+            intent.sealFailures = sealFailures
+        } else if intent.sealFailures.isEmpty,
+                  !pendingSignOutIntentClearOwed,
+                  let existing = cachedPendingSignOutIntent,
+                  existing.matchesOwner(owner),
+                  !existing.sealFailures.isEmpty
+        {
+            intent.sealFailures = existing.sealFailures
+        }
+        cachedPendingSignOutIntent = intent
         pendingSignOutIntentClearOwed = false
         do {
-            try savePendingSignOutIntent(owner)
+            try savePendingSignOutIntent(intent)
         } catch {
             Self.logFailure("messages.pendingSignOut", error)
         }

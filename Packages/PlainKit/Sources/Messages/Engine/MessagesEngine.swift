@@ -149,6 +149,21 @@ actor MessagesEngine: MessagesBackend {
         set { droppedHistoryRowLogBox.hook.withLock { $0 = newValue } }
     }
 
+    #if DEBUG
+    private final class HistoryRecordSealerOverrideBox: Sendable {
+        let hook = Mutex<(@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))?>(nil)
+    }
+
+    private static let historyRecordSealerOverrideBox = HistoryRecordSealerOverrideBox()
+
+    /// Test seam: replaces `keys.sealRecord(_:)` inside `accountDataLeftovers()` when set
+    /// (DEBUG builds only). Nil by default. // test seam
+    nonisolated static var historyRecordSealerOverride: (@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))? {
+        get { historyRecordSealerOverrideBox.hook.withLock { $0 } }
+        set { historyRecordSealerOverrideBox.hook.withLock { $0 = newValue } }
+    }
+    #endif
+
     /// Logs one line for a deterministically unsendable `history_out` row dropped during Sign Out,
     /// containing only the hex record id and public reason (`parse`, `seal`, or `idMismatch`) and no
     /// row content (round 14, B4).
@@ -1914,7 +1929,7 @@ actor MessagesEngine: MessagesBackend {
     /// without marking `session.invalid`, planning an erase, or dropping the join checkpoint; a
     /// later successful read clears it and runs the same post-read checks as boot (pending sign-out,
     /// invalid-session recovery, store open).
-    func reconcileSessionItem(duringBoot: Bool = false) async {
+    func reconcileSessionItem(duringBoot: Bool = false, finishPendingSignOut: Bool = false) async {
         if let running = reconcileTask {
             await running.value
         }
@@ -1927,7 +1942,7 @@ actor MessagesEngine: MessagesBackend {
         guard duringBoot || sessionFileUnreadable || sessionItemUnreadable || deviceKeyUnreadable
             || storeOpenUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable
             || localFilesUnreadable || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
-            || (pendingSignOutIntentMatchesCurrent && pendingSignOutIntentTask == nil)
+            || (finishPendingSignOut && pendingSignOutIntentMatchesCurrent && pendingSignOutIntentTask == nil)
         else { return }
         let task = MessagesEngine.$bound.withValue(nil) {
             LifecycleGateContext.$heldEngines.withValue([]) {
@@ -1937,7 +1952,7 @@ actor MessagesEngine: MessagesBackend {
         reconcileTask = task
         await task.value
         if reconcileTask == task { reconcileTask = nil }
-        if pendingSignOutIntentMatchesCurrent, pendingSignOutIntentTask == nil, !hasUnresolvedSignOutState, current.stored != nil {
+        if finishPendingSignOut, pendingSignOutIntentMatchesCurrent, pendingSignOutIntentTask == nil, !hasUnresolvedSignOutState, current.stored != nil {
             await finishPendingSignOutIntent()
         }
     }
@@ -2354,7 +2369,7 @@ actor MessagesEngine: MessagesBackend {
         active = value
         if value {
             if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent != nil || pendingSignOutIntentClearOwed {
-                await reconcileSessionItem()
+                await reconcileSessionItem(finishPendingSignOut: true)
             }
             // A sign-out the server never heard of, then the start's owed clean-up and ended-token
             // status checks (review M15, N15, auth §7.8), run in order so the pending retry and

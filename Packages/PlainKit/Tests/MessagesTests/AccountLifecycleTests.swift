@@ -1,4 +1,5 @@
 import BrowserCore
+import CryptoKit
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -9732,6 +9733,663 @@ import Testing
             #expect(!FileManager.default.fileExists(atPath: storeURL.path))
             #expect(pendingIDsAfter == [tokenID])
             #expect(leftovers?.records.map(\.id) == [validID])
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+        }
+    }
+
+    /// Round 14b: sealing `history_out` rows during Sign Out drops only deterministic seal failures
+    /// (`AccountData.SealError`, `CryptoKitError.incorrectKeySize` / `.incorrectParameterSize`) with
+    /// one content-free log line; non-deterministic seal errors defer Sign Out in `.loading`, keep
+    /// the row, persist per-row consecutive failure counts across relaunch, seal normally into
+    /// leftovers if a retry succeeds, and drop the row with a content-free log once it fails
+    /// `FixedChoices.unsendableHistoryRowSealAttempts` activations in a row.
+    @Test(.timeLimit(.minutes(2)))
+    func signOutSealFailuresDropOnlyDeterministicRows() async throws {
+        defer {
+            MessagesEngine.droppedHistoryRowLog = nil
+            MessagesEngine.historyRecordSealerOverride = nil
+        }
+
+        final class DroppedLogCapture: Sendable {
+            private let lines = Mutex<[String]>([])
+            func append(_ line: String) { lines.withLock { $0.append(line) } }
+            func snapshot() -> [String] { lines.withLock { $0 } }
+        }
+
+        final class CallCounter: Sendable {
+            private let count = Mutex(0)
+            @discardableResult
+            func increment() -> Int {
+                count.withLock { value in
+                    value += 1
+                    return value
+                }
+            }
+            var value: Int { count.withLock { $0 } }
+        }
+
+        #expect(FixedChoices.unsendableHistoryRowSealAttempts == 3)
+        #expect(MessagesEngine.isDeterministicSealFailure(AccountData.SealError.tooLarge) == true)
+        #expect(MessagesEngine.isDeterministicSealFailure(CryptoKitError.incorrectKeySize) == true)
+        #expect(MessagesEngine.isDeterministicSealFailure(CryptoKitError.incorrectParameterSize) == true)
+        #expect(MessagesEngine.isDeterministicSealFailure(CryptoKitError.underlyingCoreCryptoError(error: 1)) == false)
+        let legacyIntentJSON = Data(
+            #"{"accountID":"00000000-0000-0000-0000-000000000001","tokenID":"00000000000000000000000000000001"}"#.utf8
+        )
+        let decodedLegacyIntent = try JSONDecoder().decode(
+            MessagesEngine.PendingSignOutIntent.self, from: legacyIntentJSON
+        )
+        #expect(decodedLegacyIntent.sealFailures.isEmpty)
+
+        // Case (a): deterministic seal failure (`AccountData.SealError.tooLarge`) drops the row
+        // with one content-free log line and completes Sign Out.
+        do {
+            let capturedLogs = DroppedLogCapture()
+            MessagesEngine.droppedHistoryRowLog = { line in
+                capturedLogs.append(line)
+            }
+            defer {
+                MessagesEngine.droppedHistoryRowLog = nil
+                MessagesEngine.historyRecordSealerOverride = nil
+            }
+
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory
+                .appending(path: "plain-r14b-seal-deterministic-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let accountIDString = await phone.accountID
+            let accountA = try #require(ID16(uuidString: accountIDString))
+            let tokenRaw = try #require(try secrets.read(.session))
+            let tokenID = try #require(PendingSignOuts.id(of: tokenRaw))
+            let keysOpt = await phone.engine.accountDataKeys()
+            let keys = try #require(keysOpt)
+            let storeOpt = await phone.engine.store
+            let store = try #require(storeOpt)
+
+            await phaseServer.fail("/v1/history", times: 1000)
+
+            let secretText = "SECRET_DETERMINISTIC_SEAL_ROW_CONTENT"
+            let record = HistoryRecord.snapshot(.init(
+                conversation: ID16.random(),
+                seq: 1,
+                at: 1_750_000_000_000,
+                author: accountA,
+                client: ID16.random(),
+                json: Data("{\"text\":\"\(secretText)\"}".utf8)
+            ))
+            let recordPlain = try record.plaintext()
+            let recordPlainHex = Hex.encode(recordPlain)
+            let recordID = keys.recordID(of: record)
+            let recordIDHex = Hex.encode(recordID)
+
+            try await store.write { db in
+                try db.execute(
+                    sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                    arguments: [recordID, recordPlain]
+                )
+            }
+
+            MessagesEngine.historyRecordSealerOverride = { candidate in
+                if candidate == record {
+                    throw AccountData.SealError.tooLarge
+                }
+                return try keys.sealRecord(candidate)
+            }
+
+            let sessionURL = directory.appending(path: "session.json")
+            let storeURL = directory.appending(path: "messages.sqlite")
+            let intentURL = directory.appending(path: "pending-signout-intent")
+
+            try await within("Sign Out drops deterministically unsealable history_out row") {
+                try await phone.engine.signOut()
+            }
+            try await eventually("probe reaches signedOut after deterministic seal failure") {
+                let engineState = await phone.engine.accountState
+                let probeState = await phone.probe.account
+                return engineState == .signedOut && probeState == .signedOut
+            }
+            let leaving = await phone.engine.leavingTask
+            await leaving?.value
+            let signOutTask = await phone.engine.signOutTask
+            await signOutTask?.value
+
+            let engineAfter = await phone.engine.accountState
+            let probeAfter = await phone.probe.account
+            let signOutsAfter = await phaseServer.exact("POST /v1/auth/sign-out")
+            let intentAfter = await phone.engine.cachedPendingSignOutIntent
+            let leftoversAfter = try await phone.engine.readLeftovers(tokenID)
+            let pendingIDsAfter = try await phone.engine.readPendingSignOutIDs()
+            let uploadedHistory = await phaseServer.historyCount("ana")
+
+            #expect(engineAfter == .signedOut)
+            #expect(probeAfter == .signedOut)
+            #expect(signOutsAfter == 1)
+            #expect(intentAfter == nil)
+            #expect(leftoversAfter == nil)
+            #expect(pendingIDsAfter.isEmpty)
+            #expect(uploadedHistory == 0)
+            #expect(!FileManager.default.fileExists(atPath: intentURL.path))
+            #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+            #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+
+            let logs = capturedLogs.snapshot()
+            #expect(logs.count == 1)
+            let sealLine = try #require(logs.first)
+            #expect(sealLine.contains(recordIDHex))
+            #expect(sealLine.contains("seal"))
+            #expect(!sealLine.contains(secretText))
+            #expect(!sealLine.contains(recordPlainHex))
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+        }
+
+        // Case (b): transient seal failure defers Sign Out in `.loading` with row and store kept
+        // and no drop log; clearing the override and activating completes Sign Out with the row
+        // sealed into leftovers and flushed to the server.
+        do {
+            let capturedLogs = DroppedLogCapture()
+            MessagesEngine.droppedHistoryRowLog = { line in
+                capturedLogs.append(line)
+            }
+            defer {
+                MessagesEngine.droppedHistoryRowLog = nil
+                MessagesEngine.historyRecordSealerOverride = nil
+            }
+
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory
+                .appending(path: "plain-r14b-seal-transient-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let accountIDString = await phone.accountID
+            let accountA = try #require(ID16(uuidString: accountIDString))
+            let tokenRaw = try #require(try secrets.read(.session))
+            let tokenID = try #require(PendingSignOuts.id(of: tokenRaw))
+            let keysOpt = await phone.engine.accountDataKeys()
+            let keys = try #require(keysOpt)
+            let storeOpt = await phone.engine.store
+            let store = try #require(storeOpt)
+
+            await phaseServer.fail("/v1/history", times: 1000)
+
+            let record = HistoryRecord.snapshot(.init(
+                conversation: ID16.random(),
+                seq: 1,
+                at: 1_750_000_000_000,
+                author: accountA,
+                client: ID16.random(),
+                json: Data("{\"text\":\"TRANSIENT_SEAL_KEPT_ROW\"}".utf8)
+            ))
+            let recordPlain = try record.plaintext()
+            let recordID = keys.recordID(of: record)
+            let recordIDHex = Hex.encode(recordID)
+
+            try await store.write { db in
+                try db.execute(
+                    sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                    arguments: [recordID, recordPlain]
+                )
+            }
+
+            MessagesEngine.historyRecordSealerOverride = { candidate in
+                if candidate == record {
+                    throw CryptoKitError.underlyingCoreCryptoError(error: 1)
+                }
+                return try keys.sealRecord(candidate)
+            }
+
+            let sessionURL = directory.appending(path: "session.json")
+            let storeURL = directory.appending(path: "messages.sqlite")
+            let intentURL = directory.appending(path: "pending-signout-intent")
+
+            try await within("Sign Out defers on transient seal failure") {
+                try await phone.engine.signOut()
+            }
+            let engineWhileFailed = await phone.engine.accountState
+            let intentWhileFailed = await phone.engine.cachedPendingSignOutIntent
+            let signOutsWhileFailed = await phaseServer.exact("POST /v1/auth/sign-out")
+            #expect(engineWhileFailed == .loading)
+            #expect(
+                intentWhileFailed == MessagesEngine.PendingSignOutIntent(
+                    accountID: accountA.uuidString,
+                    tokenID: tokenID.hex,
+                    sealFailures: [recordIDHex: 1]
+                )
+            )
+            #expect(signOutsWhileFailed == 0)
+            try await eventually("probe shows loading after transient seal failure") {
+                let state = await phone.probe.account
+                return state == .loading
+            }
+            #expect(FileManager.default.fileExists(atPath: intentURL.path))
+            #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+            #expect(FileManager.default.fileExists(atPath: storeURL.path))
+            #expect(try secrets.read(.session) == tokenRaw)
+            #expect(try secrets.signOutTokenIDs().isEmpty)
+
+            let keptRows = try await store.read { db in
+                try Row.fetchAll(db, sql: "SELECT record_id, record FROM history_out")
+                    .map { (id: $0["record_id"] as Data, plain: $0["record"] as Data) }
+            }
+            #expect(keptRows.count == 1)
+            #expect(keptRows.first?.id == recordID)
+            #expect(keptRows.first?.plain == recordPlain)
+            #expect(capturedLogs.snapshot().isEmpty)
+
+            // Clear the override and activate: Sign Out completes with the row sealed in leftovers.
+            MessagesEngine.historyRecordSealerOverride = nil
+            await phone.engine.setActive(true)
+            try await eventually("Sign Out completes after clearing transient seal override") {
+                let engineState = await phone.engine.accountState
+                let probeState = await phone.probe.account
+                return engineState == .signedOut && probeState == .signedOut
+            }
+            let leaving = await phone.engine.leavingTask
+            await leaving?.value
+            let signOutTask = await phone.engine.signOutTask
+            await signOutTask?.value
+
+            let engineAfter = await phone.engine.accountState
+            let probeAfter = await phone.probe.account
+            let intentAfter = await phone.engine.cachedPendingSignOutIntent
+            let leftoversAfter = try await phone.engine.readLeftovers(tokenID)
+            #expect(engineAfter == .signedOut)
+            #expect(probeAfter == .signedOut)
+            #expect(intentAfter == nil)
+            #expect(!FileManager.default.fileExists(atPath: intentURL.path))
+            #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+            #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+            #expect(capturedLogs.snapshot().isEmpty)
+
+            let keptLeftovers = try #require(leftoversAfter)
+            #expect(keptLeftovers.records.map(\.id) == [recordID])
+            let sealedRow = try #require(keptLeftovers.records.first)
+            #expect(keys.openRecord(id: sealedRow.id, blob: sealedRow.blob) == .record(record))
+
+            // Allow history upload and flush pending sign-out: row reaches server and signs out once.
+            await phaseServer.fail("/v1/history", times: 0)
+            await phone.engine.retryPendingSignOut()
+            let signOutsFlushed = await phaseServer.exact("POST /v1/auth/sign-out")
+            let historyCountFlushed = await phaseServer.historyCount("ana")
+            let serverHistory = await phaseServer.history["ana"]
+            let leftoversFlushed = try await phone.engine.readLeftovers(tokenID)
+            let pendingFlushed = try await phone.engine.readPendingSignOutIDs()
+            #expect(signOutsFlushed == 1)
+            #expect(historyCountFlushed == 1)
+            let uploaded = try #require(serverHistory?.first)
+            #expect(uploaded.id == recordID)
+            #expect(keys.openRecord(id: uploaded.id, blob: uploaded.blob) == .record(record))
+            #expect(leftoversFlushed == nil)
+            #expect(pendingFlushed.isEmpty)
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+        }
+
+        // Case (c): persistent unknown seal error stays `.loading` on attempts 1 and 2 (surviving a
+        // relaunch between attempt 1 and 2 with no drop log), then drops the row with a content-free
+        // log on attempt 3 and completes Sign Out.
+        do {
+            let capturedLogs = DroppedLogCapture()
+            MessagesEngine.droppedHistoryRowLog = { line in
+                capturedLogs.append(line)
+            }
+            defer {
+                MessagesEngine.droppedHistoryRowLog = nil
+                MessagesEngine.historyRecordSealerOverride = nil
+            }
+
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory
+                .appending(path: "plain-r14b-seal-bounded-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let accountIDString = await phone.accountID
+            let accountA = try #require(ID16(uuidString: accountIDString))
+            let tokenRaw = try #require(try secrets.read(.session))
+            let tokenID = try #require(PendingSignOuts.id(of: tokenRaw))
+            let keysOpt = await phone.engine.accountDataKeys()
+            let keys = try #require(keysOpt)
+            let storeOpt = await phone.engine.store
+            let store = try #require(storeOpt)
+
+            await phaseServer.fail("/v1/history", times: 1000)
+
+            let secretText = "SECRET_BOUNDED_UNKNOWN_SEAL_ROW_CONTENT"
+            let record = HistoryRecord.snapshot(.init(
+                conversation: ID16.random(),
+                seq: 1,
+                at: 1_750_000_000_000,
+                author: accountA,
+                client: ID16.random(),
+                json: Data("{\"text\":\"\(secretText)\"}".utf8)
+            ))
+            let recordPlain = try record.plaintext()
+            let recordPlainHex = Hex.encode(recordPlain)
+            let recordID = keys.recordID(of: record)
+            let recordIDHex = Hex.encode(recordID)
+
+            try await store.write { db in
+                try db.execute(
+                    sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                    arguments: [recordID, recordPlain]
+                )
+            }
+
+            let sealerCalls = CallCounter()
+            MessagesEngine.historyRecordSealerOverride = { candidate in
+                if candidate == record {
+                    sealerCalls.increment()
+                    throw CryptoKitError.underlyingCoreCryptoError(error: 1)
+                }
+                return try keys.sealRecord(candidate)
+            }
+
+            let sessionURL = directory.appending(path: "session.json")
+            let storeURL = directory.appending(path: "messages.sqlite")
+            let intentURL = directory.appending(path: "pending-signout-intent")
+
+            // Attempt 1: stays `.loading`, keeps row, persists count 1, no drop log.
+            try await within("attempt 1 defers on unknown seal error") {
+                try await phone.engine.signOut()
+            }
+            let engineState1 = await phone.engine.accountState
+            let intent1 = await phone.engine.cachedPendingSignOutIntent
+            let signOuts1 = await phaseServer.exact("POST /v1/auth/sign-out")
+            #expect(engineState1 == .loading)
+            #expect(
+                intent1 == MessagesEngine.PendingSignOutIntent(
+                    accountID: accountA.uuidString,
+                    tokenID: tokenID.hex,
+                    sealFailures: [recordIDHex: 1]
+                )
+            )
+            #expect(signOuts1 == 0)
+            #expect(sealerCalls.value == 1)
+            try await eventually("probe shows loading after attempt 1") {
+                let state = await phone.probe.account
+                return state == .loading
+            }
+            #expect(FileManager.default.fileExists(atPath: intentURL.path))
+            #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+            #expect(FileManager.default.fileExists(atPath: storeURL.path))
+            let rowsAfterAttempt1 = try await store.read { db in
+                try Row.fetchAll(db, sql: "SELECT record_id, record FROM history_out")
+                    .map { (id: $0["record_id"] as Data, plain: $0["record"] as Data) }
+            }
+            #expect(rowsAfterAttempt1.count == 1)
+            #expect(rowsAfterAttempt1.first?.id == recordID)
+            #expect(rowsAfterAttempt1.first?.plain == recordPlain)
+            #expect(capturedLogs.snapshot().isEmpty)
+
+            // Relaunch between attempt 1 and attempt 2: persisted count survives on disk.
+            try await phone.engine.closeForTest()
+            await phone.engine.closeStore()
+            await phone.probe.stop()
+
+            let persisted1 = try JSONDecoder().decode(
+                MessagesEngine.PendingSignOutIntent.self, from: Data(contentsOf: intentURL)
+            )
+            #expect(persisted1.sealFailures[recordIDHex] == 1)
+
+            let relaunched = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            await relaunched.engine.boot()
+            let intentAfterBoot = await relaunched.engine.cachedPendingSignOutIntent
+            let stateAfterBoot = await relaunched.engine.accountState
+            #expect(intentAfterBoot == persisted1)
+            #expect(stateAfterBoot == .loading)
+            #expect(sealerCalls.value == 1)
+
+            // Attempt 2: stays `.loading`, keeps row, persists count 2, no drop log.
+            await relaunched.engine.setActive(true)
+            let engineState2 = await relaunched.engine.accountState
+            let intent2 = await relaunched.engine.cachedPendingSignOutIntent
+            let signOuts2 = await phaseServer.exact("POST /v1/auth/sign-out")
+            #expect(engineState2 == .loading)
+            #expect(
+                intent2 == MessagesEngine.PendingSignOutIntent(
+                    accountID: accountA.uuidString,
+                    tokenID: tokenID.hex,
+                    sealFailures: [recordIDHex: 2]
+                )
+            )
+            #expect(signOuts2 == 0)
+            #expect(sealerCalls.value == 2)
+            try await eventually("probe shows loading after attempt 2") {
+                let state = await relaunched.probe.account
+                return state == .loading
+            }
+            let persisted2 = try JSONDecoder().decode(
+                MessagesEngine.PendingSignOutIntent.self, from: Data(contentsOf: intentURL)
+            )
+            #expect(persisted2.sealFailures[recordIDHex] == 2)
+            let store2Opt = await relaunched.engine.store
+            let store2 = try #require(store2Opt)
+            let rowsAfterAttempt2 = try await store2.read { db in
+                try Row.fetchAll(db, sql: "SELECT record_id, record FROM history_out")
+                    .map { (id: $0["record_id"] as Data, plain: $0["record"] as Data) }
+            }
+            #expect(rowsAfterAttempt2.count == 1)
+            #expect(rowsAfterAttempt2.first?.id == recordID)
+            #expect(rowsAfterAttempt2.first?.plain == recordPlain)
+            #expect(capturedLogs.snapshot().isEmpty)
+
+            // Attempt 3: reaches bound, drops row with content-free log, and completes Sign Out.
+            await relaunched.engine.setActive(true)
+            try await eventually("Sign Out completes on attempt 3 after dropping row") {
+                let engineState = await relaunched.engine.accountState
+                let probeState = await relaunched.probe.account
+                return engineState == .signedOut && probeState == .signedOut
+            }
+            let leaving3 = await relaunched.engine.leavingTask
+            await leaving3?.value
+            let signOutTask3 = await relaunched.engine.signOutTask
+            await signOutTask3?.value
+
+            let engineState3 = await relaunched.engine.accountState
+            let probeState3 = await relaunched.probe.account
+            let signOuts3 = await phaseServer.exact("POST /v1/auth/sign-out")
+            let intent3 = await relaunched.engine.cachedPendingSignOutIntent
+            let leftovers3 = try await relaunched.engine.readLeftovers(tokenID)
+            let pending3 = try await relaunched.engine.readPendingSignOutIDs()
+            let uploaded3 = await phaseServer.historyCount("ana")
+
+            #expect(engineState3 == .signedOut)
+            #expect(probeState3 == .signedOut)
+            #expect(signOuts3 == 1)
+            #expect(intent3 == nil)
+            #expect(leftovers3 == nil)
+            #expect(pending3.isEmpty)
+            #expect(uploaded3 == 0)
+            #expect(sealerCalls.value == 3)
+            #expect(!FileManager.default.fileExists(atPath: intentURL.path))
+            #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+            #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+
+            let logs = capturedLogs.snapshot()
+            #expect(logs.count == 1)
+            let sealLine = try #require(logs.first)
+            #expect(sealLine.contains(recordIDHex))
+            #expect(sealLine.contains("seal"))
+            #expect(!sealLine.contains(secretText))
+            #expect(!sealLine.contains(recordPlainHex))
+
+            try await relaunched.engine.closeForTest()
+            await relaunched.probe.stop()
+        }
+
+        // Case (d): unknown seal error only on attempt 1, seals normally on attempt 2: Sign Out
+        // completes on attempt 2 with the row kept in leftovers (not dropped) and no drop log.
+        do {
+            let capturedLogs = DroppedLogCapture()
+            MessagesEngine.droppedHistoryRowLog = { line in
+                capturedLogs.append(line)
+            }
+            defer {
+                MessagesEngine.droppedHistoryRowLog = nil
+                MessagesEngine.historyRecordSealerOverride = nil
+            }
+
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory
+                .appending(path: "plain-r14b-seal-recover2-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let accountIDString = await phone.accountID
+            let accountA = try #require(ID16(uuidString: accountIDString))
+            let tokenRaw = try #require(try secrets.read(.session))
+            let tokenID = try #require(PendingSignOuts.id(of: tokenRaw))
+            let keysOpt = await phone.engine.accountDataKeys()
+            let keys = try #require(keysOpt)
+            let storeOpt = await phone.engine.store
+            let store = try #require(storeOpt)
+
+            await phaseServer.fail("/v1/history", times: 1000)
+
+            let record = HistoryRecord.snapshot(.init(
+                conversation: ID16.random(),
+                seq: 1,
+                at: 1_750_000_000_000,
+                author: accountA,
+                client: ID16.random(),
+                json: Data("{\"text\":\"RECOVERED_ON_ATTEMPT_2\"}".utf8)
+            ))
+            let recordPlain = try record.plaintext()
+            let recordID = keys.recordID(of: record)
+            let recordIDHex = Hex.encode(recordID)
+
+            try await store.write { db in
+                try db.execute(
+                    sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                    arguments: [recordID, recordPlain]
+                )
+            }
+
+            let sealerCalls = CallCounter()
+            MessagesEngine.historyRecordSealerOverride = { candidate in
+                if candidate == record {
+                    let call = sealerCalls.increment()
+                    if call == 1 {
+                        throw CryptoKitError.underlyingCoreCryptoError(error: 1)
+                    }
+                }
+                return try keys.sealRecord(candidate)
+            }
+
+            let sessionURL = directory.appending(path: "session.json")
+            let storeURL = directory.appending(path: "messages.sqlite")
+            let intentURL = directory.appending(path: "pending-signout-intent")
+
+            // Attempt 1: defers with count 1 and keeps the row.
+            try await within("attempt 1 defers on transient seal error") {
+                try await phone.engine.signOut()
+            }
+            let engineState1 = await phone.engine.accountState
+            let intent1 = await phone.engine.cachedPendingSignOutIntent
+            let signOuts1 = await phaseServer.exact("POST /v1/auth/sign-out")
+            #expect(engineState1 == .loading)
+            #expect(
+                intent1 == MessagesEngine.PendingSignOutIntent(
+                    accountID: accountA.uuidString,
+                    tokenID: tokenID.hex,
+                    sealFailures: [recordIDHex: 1]
+                )
+            )
+            #expect(signOuts1 == 0)
+            #expect(sealerCalls.value == 1)
+            try await eventually("probe shows loading after attempt 1 (case d)") {
+                let state = await phone.probe.account
+                return state == .loading
+            }
+            let rowsAfterAttempt1 = try await store.read { db in
+                try Row.fetchAll(db, sql: "SELECT record_id, record FROM history_out")
+                    .map { (id: $0["record_id"] as Data, plain: $0["record"] as Data) }
+            }
+            #expect(rowsAfterAttempt1.count == 1)
+            #expect(rowsAfterAttempt1.first?.id == recordID)
+            #expect(rowsAfterAttempt1.first?.plain == recordPlain)
+            #expect(capturedLogs.snapshot().isEmpty)
+
+            // Attempt 2: seals normally; Sign Out completes with the row in leftovers and no drop log.
+            await phone.engine.setActive(true)
+            try await eventually("Sign Out completes on attempt 2 after seal recovers") {
+                let engineState = await phone.engine.accountState
+                let probeState = await phone.probe.account
+                return engineState == .signedOut && probeState == .signedOut
+            }
+            let leaving2 = await phone.engine.leavingTask
+            await leaving2?.value
+            let signOutTask2 = await phone.engine.signOutTask
+            await signOutTask2?.value
+
+            let engineState2 = await phone.engine.accountState
+            let probeState2 = await phone.probe.account
+            let intent2 = await phone.engine.cachedPendingSignOutIntent
+            let leftovers2 = try await phone.engine.readLeftovers(tokenID)
+            #expect(engineState2 == .signedOut)
+            #expect(probeState2 == .signedOut)
+            #expect(intent2 == nil)
+            #expect(sealerCalls.value == 2)
+            #expect(capturedLogs.snapshot().isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: intentURL.path))
+            #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+            #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+
+            let keptLeftovers = try #require(leftovers2)
+            #expect(keptLeftovers.records.map(\.id) == [recordID])
+            let sealedRow = try #require(keptLeftovers.records.first)
+            #expect(keys.openRecord(id: sealedRow.id, blob: sealedRow.blob) == .record(record))
+
+            // Flush leftovers to the server and complete the single server sign-out.
+            await phaseServer.fail("/v1/history", times: 0)
+            await phone.engine.retryPendingSignOut()
+            let signOutsFlushed = await phaseServer.exact("POST /v1/auth/sign-out")
+            let historyCountFlushed = await phaseServer.historyCount("ana")
+            let serverHistory = await phaseServer.history["ana"]
+            let leftoversFlushed = try await phone.engine.readLeftovers(tokenID)
+            let pendingFlushed = try await phone.engine.readPendingSignOutIDs()
+            #expect(signOutsFlushed == 1)
+            #expect(historyCountFlushed == 1)
+            let uploaded = try #require(serverHistory?.first)
+            #expect(uploaded.id == recordID)
+            #expect(keys.openRecord(id: uploaded.id, blob: uploaded.blob) == .record(record))
+            #expect(leftoversFlushed == nil)
+            #expect(pendingFlushed.isEmpty)
 
             try await phone.engine.closeForTest()
             await phone.probe.stop()

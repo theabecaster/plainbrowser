@@ -49,9 +49,20 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     public var canAnswer: Bool
     /// This person's answer ("in", "late", "out"), checked on the card.
     public var answer: String?
+    /// Monotonic record revision written by the countdown effects runner (§13.4).
+    public var rev: Int
+    /// Server clock minus wall clock in seconds, so a view can place server-time `e` on wall time.
+    public var offset: Double
+    /// Per-install `accountTag` of the account that owns this record (nil on pre-L2 records).
+    public var accountTag: String?
+    /// Names of people currently marked In (only when unredacted; empty when redacted).
+    public var goingNames: [String]
+    /// Whether this countdown was sent by the signed-in account.
+    public var isMine: Bool
 
     public init(
-        key: String, conversationID: String, messageID: String, label: String?, sender: String?, start: Double, canAnswer: Bool, answer: String?
+        key: String, conversationID: String, messageID: String, label: String?, sender: String?, start: Double, canAnswer: Bool, answer: String?,
+        rev: Int = 0, offset: Double = 0, accountTag: String? = nil, goingNames: [String] = [], isMine: Bool = false
     ) {
         self.key = key
         self.conversationID = conversationID
@@ -61,12 +72,39 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         self.start = start
         self.canAnswer = canAnswer
         self.answer = answer
+        self.rev = rev
+        self.offset = offset
+        self.accountTag = accountTag
+        self.goingNames = goingNames
+        self.isMine = isMine
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        conversationID = try c.decode(String.self, forKey: .conversationID)
+        messageID = try c.decode(String.self, forKey: .messageID)
+        label = try c.decodeIfPresent(String.self, forKey: .label)
+        sender = try c.decodeIfPresent(String.self, forKey: .sender)
+        start = try c.decode(Double.self, forKey: .start)
+        canAnswer = try c.decode(Bool.self, forKey: .canAnswer)
+        answer = try c.decodeIfPresent(String.self, forKey: .answer)
+        rev = try c.decodeIfPresent(Int.self, forKey: .rev) ?? 0
+        offset = try c.decodeIfPresent(Double.self, forKey: .offset) ?? 0
+        accountTag = try c.decodeIfPresent(String.self, forKey: .accountTag)
+        goingNames = try c.decodeIfPresent([String].self, forKey: .goingNames) ?? []
+        isMine = try c.decodeIfPresent(Bool.self, forKey: .isMine) ?? false
     }
 }
 
 /// The records file. Small (two cards at most, a handful of recent ones), read whole.
 public enum CountdownActivityRecords {
-    static var url: URL? { AppGroup.containerURL?.appending(path: "countdowns.json") }
+    public static var fileURL: URL? { AppGroup.containerURL?.appending(path: "countdowns.json") }
+    static var url: URL? { fileURL }
 
     public static func read() -> [String: CountdownActivityRecord] {
         guard let url, let data = try? Data(contentsOf: url) else { return [:] }

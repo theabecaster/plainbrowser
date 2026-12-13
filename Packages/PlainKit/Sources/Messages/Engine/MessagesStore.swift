@@ -413,6 +413,81 @@ final class MessagesStore: Sendable {
                 END;
                 """)
         }
+        m.registerMigration("m19.countdown-effects") { db in
+            // Durable state for the countdown effects runner (build/l2-design-plan.md §5.4):
+            // account-scoped `countdown_local` (with rem state machine, stop intents, per-boot
+            // card sightings, and delivered-row flags), `countdown_card_local` per-card rows,
+            // and `countdown_known` so conversation-left checks (`13.4#8left`) stay true even
+            // after `clearConversation` deletes message/countdown rows on Leave Group.
+            try db.execute(sql: """
+                CREATE TABLE countdown_local_new (
+                  account_tag TEXT NOT NULL DEFAULT '',
+                  key TEXT NOT NULL,
+                  scheduled_for INTEGER,
+                  fired INTEGER NOT NULL DEFAULT 0,
+                  activity_id TEXT,
+                  activity_boot INTEGER,
+                  dismissed INTEGER NOT NULL DEFAULT 0,
+                  suppressed INTEGER NOT NULL DEFAULT 0,
+                  rem_state INTEGER NOT NULL DEFAULT 0,
+                  rem_fire_ms INTEGER,
+                  rem_arming_fire_ms INTEGER,
+                  rem_redacted INTEGER NOT NULL DEFAULT 0,
+                  rem_decided_consumed INTEGER NOT NULL DEFAULT 0,
+                  verification_end_ms INTEGER,
+                  stop_mark INTEGER NOT NULL DEFAULT 0,
+                  stop_remove_open INTEGER NOT NULL DEFAULT 0,
+                  seen_boot INTEGER,
+                  gone_boot INTEGER,
+                  delivered_end_ms INTEGER,
+                  chat_opened INTEGER NOT NULL DEFAULT 0,
+                  row_answered_nothing INTEGER NOT NULL DEFAULT 0,
+                  start_intent TEXT,
+                  PRIMARY KEY (account_tag, key)
+                ) WITHOUT ROWID;
+                INSERT INTO countdown_local_new (
+                  account_tag, key, scheduled_for, fired, activity_id, activity_boot, dismissed, suppressed
+                )
+                SELECT '', key, scheduled_for, fired, activity_id, activity_boot, dismissed, suppressed
+                FROM countdown_local;
+                DROP TABLE countdown_local;
+                ALTER TABLE countdown_local_new RENAME TO countdown_local;
+                UPDATE countdown_local SET rem_state = 4 WHERE fired = 1;
+                UPDATE countdown_local SET rem_state = 2, rem_fire_ms = scheduled_for WHERE fired = 0 AND scheduled_for IS NOT NULL;
+                CREATE TABLE countdown_card_local (
+                  account_tag TEXT NOT NULL DEFAULT '',
+                  key TEXT NOT NULL,
+                  activity_id TEXT NOT NULL,
+                  is_local INTEGER NOT NULL DEFAULT 0,
+                  seen INTEGER NOT NULL DEFAULT 0,
+                  verified INTEGER NOT NULL DEFAULT 0,
+                  ending INTEGER NOT NULL DEFAULT 0,
+                  stop_end_open INTEGER NOT NULL DEFAULT 0,
+                  seen_drain INTEGER,
+                  PRIMARY KEY (account_tag, key, activity_id)
+                ) WITHOUT ROWID;
+                CREATE TABLE countdown_known (
+                  conversation_id INTEGER NOT NULL,
+                  sender_account TEXT NOT NULL,
+                  client_id BLOB NOT NULL,
+                  created_at INTEGER NOT NULL,
+                  PRIMARY KEY (conversation_id, sender_account, client_id)
+                ) WITHOUT ROWID;
+                CREATE INDEX countdown_known_on_conversation ON countdown_known(conversation_id);
+                INSERT OR IGNORE INTO countdown_known (conversation_id, sender_account, client_id, created_at)
+                  SELECT d.conversation_id, d.sender_account, d.client_id, coalesce(m.server_at, m.sent_at, 0)
+                  FROM countdown d LEFT JOIN message m ON m.id = d.message_id;
+                CREATE TRIGGER countdown_remember_insert AFTER INSERT ON countdown BEGIN
+                  INSERT OR IGNORE INTO countdown_known (conversation_id, sender_account, client_id, created_at)
+                  VALUES (
+                    NEW.conversation_id,
+                    NEW.sender_account,
+                    NEW.client_id,
+                    coalesce((SELECT coalesce(server_at, sent_at) FROM message WHERE id = NEW.message_id), 0)
+                  );
+                END;
+                """)
+        }
         return m
     }
 

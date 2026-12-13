@@ -19,13 +19,14 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "m18.countdowns"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "m18.countdowns", "m19.countdown-effects"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
                      "message", "message_evidence", "message_edit", "reaction", "pending_effect", "draft", "attachment", "outbox", "replay",
                      "held_envelope", "receive_failure", "report_outbox", "block", "trust_state", "engine_value", "held_commit", "message_exclusion",
-                     "hidden_mark", "comment_mention", "comment_retraction", "comment_mention_removed"] {
+                     "hidden_mark", "comment_mention", "comment_retraction", "comment_mention_removed",
+                     "countdown", "countdown_event", "countdown_local", "countdown_card_local", "countdown_known", "countdown_suppressed"] {
             #expect(tables.contains(name), "missing table \(name)")
         }
         // Running the migrator again changes nothing.
@@ -94,7 +95,8 @@ import Testing
         try MessagesStore.migrator.migrate(db)
 
         let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied.last == "m18.countdowns")
+        #expect(applied.contains("m18.countdowns"))
+        #expect(applied.last == "m19.countdown-effects")
 
         let kept = try db.bootstrapRead { db in
             try Row.fetchAll(

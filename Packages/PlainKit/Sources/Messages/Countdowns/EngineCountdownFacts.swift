@@ -1,0 +1,626 @@
+import Foundation
+import MessagesCore
+import PlainSQLite
+
+// Production `CountdownFactsSource` over `MessagesEngine`, `CountdownLocalStore`, and
+// `CountdownAccountEffectsStore` (l2-design-plan §1, §5.2, §5.4; lead rulings 2026-12-13).
+// All SQLite and file I/O runs off the main thread. L3-only facts carry the §1 L2 defaults
+// (`nseMark = false`, `historyIncomplete = false`, empty intake journal, `unlocked = true` while
+// running). Zero output calls (V5).
+
+/// Engine-backed facts source consumed by `CountdownEffectsRunner`.
+public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
+    private let engine: MessagesEngine
+    private let effectsStore: CountdownAccountEffectsStore
+    private let clock: any CountdownClockLike
+    private let ensureTagSecret: Bool
+    private let foregroundProvider: (@Sendable () async -> Bool)?
+    private let openConversationProvider: (@Sendable () async -> String?)?
+
+    init(
+        engine: MessagesEngine,
+        effectsStore: CountdownAccountEffectsStore? = nil,
+        clock: any CountdownClockLike = SystemCountdownClock(),
+        ensureTagSecret: Bool = true,
+        isForeground: (@Sendable () async -> Bool)? = nil,
+        openConversationID: (@Sendable () async -> String?)? = nil
+    ) {
+        self.engine = engine
+        self.effectsStore = effectsStore ?? CountdownAccountEffectsStore(storeDirectory: engine.config.directory)
+        self.clock = clock
+        self.ensureTagSecret = ensureTagSecret
+        self.foregroundProvider = isForeground
+        self.openConversationProvider = openConversationID
+    }
+
+    public func snapshot() async -> CountdownFactsSnapshot {
+        let engineCtx = await engine.countdownEffectsContext(ensureTagSecret: ensureTagSecret)
+        let isForeground: Bool
+        if let provider = foregroundProvider {
+            isForeground = await provider()
+        } else {
+            isForeground = engineCtx.isActive
+        }
+        let openConversationID: String?
+        if let provider = openConversationProvider {
+            openConversationID = await provider()
+        } else {
+            openConversationID = engineCtx.visibleConversationID
+        }
+
+        // Fail closed to "no account" when signed out or when `.countdownTagKey` is unreadable.
+        guard let accountTag = engineCtx.signedInAccountTag,
+              !accountTag.isEmpty,
+              let store = engineCtx.store,
+              let ownAccount = engineCtx.ownAccount
+        else {
+            let signOutOpen = await effectsStore.openSignOutAccountTag(preferred: nil)
+            return CountdownFactsSnapshot(
+                signedInAccountTag: nil,
+                signOutOpenForAccountTag: signOutOpen,
+                isForeground: isForeground,
+                drainsCompleted: engineCtx.drainsCompleted,
+                openConversationID: openConversationID,
+                foldsByKey: [:],
+                localByKey: [:],
+                leftKeys: []
+            )
+        }
+
+        let sampledServerNow = clock.sampledServerNowMs()
+        let wallNowMs = clock.wallNowMs()
+        let currentBoot = clock.bootSession
+
+        let rawStoreResult = try? await store.read { db -> StoreReadResult in
+            try Self.readStoreSnapshot(
+                ownAccount: ownAccount,
+                accountTag: accountTag,
+                sampledServerNow: sampledServerNow,
+                wallNowMs: wallNowMs,
+                in: db
+            )
+        }
+        let storeResult = rawStoreResult ?? StoreReadResult()
+
+        let effectsNowMs = sampledServerNow ?? wallNowMs
+        if storeResult.hasExpiredKnown {
+            try? await CountdownLocalStore.pruneKnown(nowMs: effectsNowMs, in: store)
+        }
+        let accountEffects = await effectsStore.entry(for: accountTag, nowMs: effectsNowMs)
+        let signOutOpen = await effectsStore.openSignOutAccountTag(preferred: accountTag)
+
+        var mergedLocal = storeResult.localByKey
+        for key in accountEffects.consumed.keys {
+            var local = mergedLocal[key] ?? CountdownLocalState()
+            local.rem = .consumed
+            mergedLocal[key] = local
+        }
+        for (key, record) in accountEffects.goneBoot where record.boot == currentBoot {
+            var local = mergedLocal[key] ?? CountdownLocalState()
+            local.goneBoot = record.boot
+            mergedLocal[key] = local
+        }
+
+        return CountdownFactsSnapshot(
+            signedInAccountTag: accountTag,
+            signOutOpenForAccountTag: signOutOpen,
+            isForeground: isForeground,
+            drainsCompleted: engineCtx.drainsCompleted,
+            openConversationID: openConversationID,
+            foldsByKey: storeResult.foldsByKey,
+            localByKey: mergedLocal,
+            leftKeys: storeResult.leftKeys
+        )
+    }
+
+    public func saveLocalState(_ state: CountdownLocalState, for key: String, accountTag: String?) async {
+        guard let tag = accountTag, !tag.isEmpty, !key.isEmpty else { return }
+        let effectsNowMs = clock.sampledServerNowMs() ?? clock.wallNowMs()
+        await engine.saveCountdownLocalState(state, for: key, accountTag: tag, nowMs: effectsNowMs)
+        if state.rem == .consumed {
+            await effectsStore.recordConsumed(key: key, accountTag: tag, nowMs: effectsNowMs)
+        }
+        if let goneBoot = state.goneBoot, goneBoot == clock.bootSession {
+            await effectsStore.recordGoneBoot(key: key, boot: goneBoot, accountTag: tag, nowMs: effectsNowMs)
+        }
+    }
+
+    public func setSignOutOpen(for accountTag: String) async {
+        await effectsStore.setSignOutOpen(for: accountTag)
+    }
+
+    public func completeSignOut(for accountTag: String) async {
+        await effectsStore.completeSignOut(for: accountTag)
+    }
+
+    public func recordAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async -> CountdownAnswerOutcome {
+        let engineCtx = await engine.countdownEffectsContext(ensureTagSecret: ensureTagSecret)
+        guard engineCtx.signedInAccountTag != nil,
+              let store = engineCtx.store,
+              let ownAccount = engineCtx.ownAccount
+        else {
+            return .ignoredNotAnswerable
+        }
+
+        var target = await Self.lookupAnswerTarget(for: key, ownAccount: ownAccount, in: store)
+        if target == nil, fromRow {
+            await engine.countdownCatchUp()
+            target = await Self.lookupAnswerTarget(for: key, ownAccount: ownAccount, in: store)
+        }
+        guard let target else { return .ignoredNotAnswerable }
+        guard !target.isMine,
+              !target.isVoidOrCapped,
+              !target.unsent,
+              !target.isDeleted,
+              target.isMember,
+              !target.senderBlocked,
+              let state = target.state,
+              state.terminal == nil
+        else {
+            return .ignoredNotAnswerable
+        }
+        if let sampledNow = clock.sampledServerNowMs(), sampledNow >= state.end {
+            return .ignoredLate
+        }
+
+        do {
+            try await engine.answerCountdown(answer, messageID: target.messageID, conversationID: target.conversationID)
+            return .accepted
+        } catch {
+            if let sampledNow = clock.sampledServerNowMs(), sampledNow >= state.end {
+                return .ignoredLate
+            }
+            let engineServerNow = await engine.serverNowMs
+            if engineServerNow >= state.end {
+                return .ignoredLate
+            }
+            return .ignoredNotAnswerable
+        }
+    }
+
+    public func requestCatchUp() async {
+        await engine.countdownCatchUp()
+    }
+
+    /// Builds `CountdownPhoneContext` from `snapshot`, `clock`, and notification/Live Activity
+    /// settings (L2 default `unlocked = true` while running).
+    public func phoneContext(
+        from snapshot: CountdownFactsSnapshot,
+        notifAuth: Bool = true,
+        laAuth: Bool = true,
+        showPreviewsAlways: Bool = true,
+        unlocked: Bool = true,
+        startRefused: Bool = false
+    ) -> CountdownPhoneContext {
+        CountdownPhoneContext(
+            signedInAccountTag: snapshot.signedInAccountTag,
+            signOutOpenForAccountTag: snapshot.signOutOpenForAccountTag,
+            serverNowMs: clock.sampledServerNowMs(),
+            wallNowMs: clock.wallNowMs(),
+            bootSession: clock.bootSession,
+            isForeground: snapshot.isForeground,
+            unlocked: unlocked,
+            notifAuth: notifAuth,
+            laAuth: laAuth,
+            showPreviewsAlways: showPreviewsAlways,
+            startRefused: startRefused,
+            drainsCompleted: snapshot.drainsCompleted,
+            openConversationID: snapshot.openConversationID
+        )
+    }
+
+    // MARK: Private Store Readers (Background Queue)
+
+    private struct StoreReadResult: Sendable {
+        var foldsByKey: [String: CountdownFoldSnapshot] = [:]
+        var localByKey: [String: CountdownLocalState] = [:]
+        var leftKeys: Set<String> = []
+        var hasExpiredKnown: Bool = false
+    }
+
+    private struct AnswerTarget: Sendable {
+        var messageID: String
+        var conversationID: String
+        var isMine: Bool
+        var isVoidOrCapped: Bool
+        var isMember: Bool
+        var isDeleted: Bool
+        var senderBlocked: Bool
+        var state: CountdownTimeline.State?
+        var unsent: Bool
+    }
+
+    private nonisolated static func readStoreSnapshot(
+        ownAccount: ID16,
+        accountTag: String,
+        sampledServerNow: UInt64?,
+        wallNowMs: UInt64,
+        in db: Database
+    ) throws -> StoreReadResult {
+        let me = ownAccount.uuidString
+        let blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
+        let hiddenMarks = try Set(
+            Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark")
+                .map { "\($0["conversation"] as String)/\($0["message"] as String)" }
+        )
+        let localByKey = try CountdownLocalStore.readAll(accountTag: accountTag, in: db)
+        let legacySuppressedKeys = try String.fetchSet(
+            db,
+            sql: "SELECT DISTINCT key FROM countdown_local WHERE suppressed = 1 AND (account_tag = ? OR account_tag = '')",
+            arguments: [accountTag]
+        )
+
+        let effectsNowMs = sampledServerNow ?? wallNowMs
+        let knownCutoff = CountdownLocalStore.knownRetentionCutoff(nowMs: effectsNowMs)
+        let hasExpiredKnown = try db.int("SELECT 1 FROM countdown_known WHERE created_at <= ? LIMIT 1", [knownCutoff]) != nil
+
+        // Conversation-left keys (`13.4#8left`): covers both held countdowns (when removed or left
+        // on another device, state == 2) and unheld countdowns (after `changeGroup(.leave)` clears
+        // `message`/`countdown` rows and sets state == 3, leaving `countdown_known` /
+        // `countdown_event` intact within retention).
+        let leftConversations = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT c.id, c.server_id
+                FROM conversation c
+                WHERE c.state = ?
+                   OR (c.kind = 1 AND NOT EXISTS (
+                        SELECT 1 FROM member m JOIN contact s ON s.id = m.contact_id
+                        WHERE m.conversation_id = c.id AND s.account_id = ? AND m.left_version IS NULL
+                      ))
+                """,
+            arguments: [StoredConversationState.left.rawValue, me]
+        )
+        var leftKeys = Set<String>()
+        for conv in leftConversations {
+            let convRow: Int64 = conv["id"]
+            guard let convServerID = ID16(uuidString: conv["server_id"] as String) else { continue }
+            let targets = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT sender_account, client_id FROM countdown WHERE conversation_id = ?
+                    UNION
+                    SELECT sender_account, client_id FROM countdown_known WHERE conversation_id = ? AND created_at > ?
+                    UNION
+                    SELECT target_sender AS sender_account, target_client AS client_id FROM countdown_event WHERE conversation_id = ?
+                    """,
+                arguments: [convRow, convRow, knownCutoff, convRow]
+            )
+            for t in targets {
+                guard let sender = ID16(uuidString: t["sender_account"] as String),
+                      let client = ID16(blob: t["client_id"] as Data)
+                else { continue }
+                leftKeys.insert(CountdownBody.key(conversation: convServerID, sender: sender, clientID: client))
+            }
+        }
+
+        // Held countdown folds across conversations that hold at least one countdown row.
+        let conversations = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT DISTINCT c.id, c.server_id, c.kind, c.state, c.title, c.push_ref, c.hides_media, c.muted_until,
+                  EXISTS (
+                    SELECT 1 FROM member m JOIN contact s ON s.id = m.contact_id
+                    WHERE m.conversation_id = c.id AND s.account_id = ? AND m.left_version IS NULL
+                  ) AS is_current_member
+                FROM countdown d
+                JOIN conversation c ON c.id = d.conversation_id
+                """,
+            arguments: [me]
+        )
+
+        let recentServerCutoff: Int64? = sampledServerNow.map {
+            let window = 6 * MessagesRules.hourMs
+            return Int64(clamping: $0 > window ? $0 - window : 0)
+        }
+        let recentLocalCutoff: Int64 = {
+            let window = 6 * MessagesRules.hourMs
+            return Int64(clamping: wallNowMs > window ? wallNowMs - window : 0)
+        }()
+
+        var foldsByKey: [String: CountdownFoldSnapshot] = [:]
+        for c in conversations {
+            let convRow: Int64 = c["id"]
+            let convServerIDString: String = c["server_id"]
+            let isGroup = (c["kind"] as Int64) == 1
+            let convState = StoredConversationState(rawValue: c["state"]) ?? .active
+            let isMember = convState == .active && (!isGroup || (c["is_current_member"] as Int64) == 1)
+            let isDeleted = convState == .deleted
+            let isMuted = ((c["muted_until"] as Int64?) ?? 0) > Int64(clamping: wallNowMs)
+            let thread: String? = c["push_ref"]
+            let hidesMedia = (c["hides_media"] as Int64) == 1
+            let groupTitle: String? = c["title"]
+
+            // Non-void countdowns: when clock is sampled, bound by 6-hour server-time recency
+            // (fitting max 4 h + three +5 m + 15 m settle); when unsampled (G2), never use wall
+            // clock to drop held server-stamped rows.
+            let nonVoidIDs: [Int64]
+            if let recentServerCutoff {
+                nonVoidIDs = try Int64.fetchAll(
+                    db,
+                    sql: """
+                        SELECT d.message_id
+                        FROM countdown d JOIN message m ON m.id = d.message_id
+                        WHERE d.conversation_id = ? AND d.void = 0
+                          AND (m.server_at > ? OR (m.server_at IS NULL AND m.sent_at > ?))
+                        """,
+                    arguments: [convRow, recentServerCutoff, recentLocalCutoff]
+                )
+            } else {
+                nonVoidIDs = try Int64.fetchAll(
+                    db,
+                    sql: """
+                        SELECT d.message_id
+                        FROM countdown d JOIN message m ON m.id = d.message_id
+                        WHERE d.conversation_id = ? AND d.void = 0
+                        """,
+                    arguments: [convRow]
+                )
+            }
+
+            let reads = try MessagesEngine.readCountdowns(nonVoidIDs, conversationRow: convRow, me: me, in: db)
+            for (messageID, read) in reads {
+                var provisional = false
+                var folded = read.state
+                if folded == nil, read.origin == nil, !read.unsent, read.sender == ownAccount,
+                   try db.int("SELECT 1 FROM message WHERE id = ? AND server_at IS NULL AND state IN (0, 1)", [messageID]) != nil {
+                    let age = wallNowMs > read.sentAtMs ? wallNowMs - read.sentAtMs : 0
+                    let baseNow = sampledServerNow ?? wallNowMs
+                    let at = baseNow > age ? baseNow - age : 0
+                    folded = CountdownTimeline.fold(.init(seq: 0, at: at, durationS: read.durationS, sender: ownAccount), events: [])
+                    provisional = true
+                }
+                guard let state = folded else { continue }
+                guard let m = try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT m.body, m.kind, m.card_title, a.handle, a.display_name,
+                          EXISTS (SELECT 1 FROM block b WHERE b.account_id = a.account_id) AS blocked
+                        FROM message m JOIN contact a ON a.id = m.author_id
+                        WHERE m.id = ?
+                        """,
+                    arguments: [messageID]
+                ) else { continue }
+
+                let suppressedHere = try db.int("SELECT 1 FROM countdown_suppressed WHERE message_id = ?", [messageID]) != nil
+                let isSuppressed = suppressedHere || legacySuppressedKeys.contains(read.key)
+                let senderName = ShownName.of(name: m["display_name"], handle: (m["handle"] as String?) ?? "")
+                let title = isGroup ? (groupTitle ?? senderName) : senderName
+                let label = MessagesEngine.countdownLabel(body: m["body"], cardTitle: m["card_title"], line: read.line)
+                let isHidden = hiddenMarks.contains("\(convServerIDString)/\(read.client.uuidString)")
+                    || (hidesMedia && (m["kind"] as Int64) == StoredMessageKind.card.rawValue)
+                let isMine = read.sender == ownAccount
+                let senderBlocked = (m["blocked"] as Int64) == 1
+                let goingNames = state.answers.filter { $0.value == .going }.keys.compactMap { id -> String? in
+                    guard !blocked.contains(id.uuidString),
+                          let r = try? Row.fetchOne(db, sql: "SELECT handle, display_name FROM contact WHERE account_id = ?", arguments: [id.uuidString])
+                    else { return nil }
+                    return ShownName.of(name: r["display_name"], handle: (r["handle"] as String?) ?? "")
+                }.sorted()
+                let foldState: CountdownFoldSnapshot.State = switch state.terminal {
+                case .cancelled: .cancelled
+                case .replaced: .replaced
+                case .unsent: .unsent
+                case nil: .running
+                }
+                let durationMs = read.durationS * 1_000
+                let startServerMs = read.origin?.at ?? (state.end > durationMs ? state.end - durationMs : 0)
+                let effectiveAnswer = read.myAnswer
+                let selectionAnswer: CountdownAnswer? = (isSuppressed && foldState == .running) ? nil : effectiveAnswer
+                let senderLeft = isMine && (!isMember || isSuppressed)
+
+                foldsByKey[read.key] = CountdownFoldSnapshot(
+                    key: read.key,
+                    conversationID: convServerIDString,
+                    messageID: read.client.uuidString,
+                    thread: thread,
+                    title: title,
+                    senderName: senderName,
+                    senderAccountID: read.sender.uuidString,
+                    isGroup: isGroup,
+                    label: label,
+                    seq: read.origin?.seq ?? 0,
+                    startServerMs: startServerMs,
+                    endServerMs: state.end,
+                    state: foldState,
+                    held: true,
+                    void: false,
+                    member: isMember,
+                    deleted: isDeleted,
+                    isMine: isMine,
+                    provisional: provisional,
+                    senderLeft: senderLeft,
+                    goingNames: goingNames,
+                    effectiveAnswer: effectiveAnswer,
+                    selectionAnswer: selectionAnswer,
+                    isHidden: isHidden,
+                    isMuted: isMuted,
+                    senderBlocked: senderBlocked,
+                    isSuppressed: isSuppressed,
+                    historyIncomplete: false
+                )
+            }
+
+            // Void countdowns (stored while conversation was a request; §1.2): exposed with
+            // `void = true` so `answerable == false` and stray cards end immediately.
+            if let convServerID = ID16(uuidString: convServerIDString) {
+                let voidRows: [Row]
+                if let recentServerCutoff {
+                    voidRows = try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT d.sender_account, d.client_id, d.duration_s, d.line, m.seq, m.server_at, m.sent_at,
+                              m.state, m.body, m.kind, m.card_title, a.handle, a.display_name,
+                              EXISTS (SELECT 1 FROM block b WHERE b.account_id = a.account_id) AS blocked
+                            FROM countdown d JOIN message m ON m.id = d.message_id JOIN contact a ON a.id = m.author_id
+                            WHERE d.conversation_id = ? AND d.void = 1
+                              AND (m.server_at > ? OR (m.server_at IS NULL AND m.sent_at > ?))
+                            """,
+                        arguments: [convRow, recentServerCutoff, recentLocalCutoff]
+                    )
+                } else {
+                    voidRows = try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT d.sender_account, d.client_id, d.duration_s, d.line, m.seq, m.server_at, m.sent_at,
+                              m.state, m.body, m.kind, m.card_title, a.handle, a.display_name,
+                              EXISTS (SELECT 1 FROM block b WHERE b.account_id = a.account_id) AS blocked
+                            FROM countdown d JOIN message m ON m.id = d.message_id JOIN contact a ON a.id = m.author_id
+                            WHERE d.conversation_id = ? AND d.void = 1
+                            """,
+                        arguments: [convRow]
+                    )
+                }
+                for vr in voidRows {
+                    guard let sender = ID16(uuidString: vr["sender_account"] as String),
+                          let client = ID16(blob: vr["client_id"] as Data)
+                    else { continue }
+                    let key = CountdownBody.key(conversation: convServerID, sender: sender, clientID: client)
+                    guard foldsByKey[key] == nil else { continue }
+                    let durationS = UInt64(max(0, vr["duration_s"] as Int64))
+                    let startMs = UInt64(max(0, (vr["server_at"] as Int64?) ?? (vr["sent_at"] as Int64)))
+                    let unsent = (vr["state"] as Int64) == StoredMessageState.unsent.rawValue
+                    let senderName = ShownName.of(name: vr["display_name"], handle: (vr["handle"] as String?) ?? "")
+                    let title = isGroup ? (groupTitle ?? senderName) : senderName
+                    let line = (vr["line"] as Int64?).map { Int($0) }
+                    let label = MessagesEngine.countdownLabel(body: vr["body"], cardTitle: vr["card_title"], line: line)
+                    let isHidden = hiddenMarks.contains("\(convServerIDString)/\(client.uuidString)")
+                        || (hidesMedia && (vr["kind"] as Int64) == StoredMessageKind.card.rawValue)
+                    let isMine = sender == ownAccount
+                    foldsByKey[key] = CountdownFoldSnapshot(
+                        key: key,
+                        conversationID: convServerIDString,
+                        messageID: client.uuidString,
+                        thread: thread,
+                        title: title,
+                        senderName: senderName,
+                        senderAccountID: sender.uuidString,
+                        isGroup: isGroup,
+                        label: label,
+                        seq: UInt64(max(0, (vr["seq"] as Int64?) ?? 0)),
+                        startServerMs: startMs,
+                        endServerMs: startMs + durationS * 1_000,
+                        state: unsent ? .unsent : .running,
+                        held: true,
+                        void: true,
+                        member: isMember,
+                        deleted: isDeleted,
+                        isMine: isMine,
+                        provisional: false,
+                        senderLeft: isMine && !isMember,
+                        goingNames: [],
+                        effectiveAnswer: nil,
+                        selectionAnswer: nil,
+                        isHidden: isHidden,
+                        isMuted: isMuted,
+                        senderBlocked: (vr["blocked"] as Int64) == 1,
+                        isSuppressed: false,
+                        historyIncomplete: false
+                    )
+                }
+            }
+        }
+
+        return StoreReadResult(
+            foldsByKey: foldsByKey,
+            localByKey: localByKey,
+            leftKeys: leftKeys,
+            hasExpiredKnown: hasExpiredKnown
+        )
+    }
+
+    private nonisolated static func lookupAnswerTarget(
+        for key: String,
+        ownAccount: ID16,
+        in store: MessagesStore
+    ) async -> AnswerTarget? {
+        let me = ownAccount.uuidString
+        let raw = try? await store.read { db -> AnswerTarget? in
+            let rows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT d.message_id, d.conversation_id, d.sender_account, d.client_id, d.void,
+                      m.state AS message_state,
+                      c.server_id, c.kind, c.state AS conv_state,
+                      EXISTS (
+                        SELECT 1 FROM member mb JOIN contact s ON s.id = mb.contact_id
+                        WHERE mb.conversation_id = c.id AND s.account_id = ? AND mb.left_version IS NULL
+                      ) AS is_current_member,
+                      EXISTS (SELECT 1 FROM block b WHERE b.account_id = d.sender_account) AS sender_blocked
+                    FROM countdown d
+                    JOIN message m ON m.id = d.message_id
+                    JOIN conversation c ON c.id = d.conversation_id
+                    """,
+                arguments: [me]
+            )
+            for r in rows {
+                guard let convServerID = ID16(uuidString: r["server_id"] as String),
+                      let sender = ID16(uuidString: r["sender_account"] as String),
+                      let client = ID16(blob: r["client_id"] as Data)
+                else { continue }
+                guard CountdownBody.key(conversation: convServerID, sender: sender, clientID: client) == key else { continue }
+                let messageRowID: Int64 = r["message_id"]
+                let convRowID: Int64 = r["conversation_id"]
+                let isVoid = (r["void"] as Int64) == 1
+                let isGroup = (r["kind"] as Int64) == 1
+                let convState = StoredConversationState(rawValue: r["conv_state"]) ?? .active
+                let isMember = convState == .active && (!isGroup || (r["is_current_member"] as Int64) == 1)
+                let isDeleted = convState == .deleted
+                let unsent = (r["message_state"] as Int64) == StoredMessageState.unsent.rawValue
+                let read = isVoid ? nil : try MessagesEngine.readCountdowns([messageRowID], conversationRow: convRowID, me: me, in: db)[messageRowID]
+                return AnswerTarget(
+                    messageID: client.uuidString,
+                    conversationID: convServerID.uuidString,
+                    isMine: sender == ownAccount,
+                    isVoidOrCapped: isVoid || read == nil,
+                    isMember: isMember,
+                    isDeleted: isDeleted,
+                    senderBlocked: (r["sender_blocked"] as Int64) == 1,
+                    state: read?.state,
+                    unsent: unsent
+                )
+            }
+            return nil
+        }
+        return raw ?? nil
+    }
+}
+
+struct CountdownEngineContext: Sendable {
+    var store: MessagesStore?
+    var ownAccount: ID16?
+    var signedInAccountTag: String?
+    var isActive: Bool
+    var drainsCompleted: Int
+    var visibleConversationID: String?
+}
+
+extension MessagesEngine {
+    /// Reads session/store state and computes the per-install `accountTag` (failing closed to
+    /// `nil` whenever signed out or when `.countdownTagKey` is unreadable).
+    func countdownEffectsContext(ensureTagSecret: Bool) async -> CountdownEngineContext {
+        await boot()
+        let isSignedIn = own != nil
+            && store != nil
+            && session?.enrolled == true
+            && session?.invalid == false
+            && session?.banned == false
+            && token != nil
+        let tag: String?
+        if isSignedIn, let account = own?.account {
+            tag = ensureTagSecret
+                ? CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
+                : CountdownAccountTag.make(account: account, readingFrom: config.secrets)
+        } else {
+            tag = nil
+        }
+        return CountdownEngineContext(
+            store: isSignedIn ? store : nil,
+            ownAccount: isSignedIn ? own?.account : nil,
+            signedInAccountTag: tag,
+            isActive: active,
+            drainsCompleted: queueDrainsCompleted,
+            visibleConversationID: visibleConversation?.uuidString
+        )
+    }
+}

@@ -605,7 +605,7 @@ extension MessagesEngine {
             try db.execute(
                 sql: """
                     INSERT INTO countdown_local (key, activity_id, dismissed) VALUES (?, ?, ?)
-                    ON CONFLICT (key) DO UPDATE SET activity_id = excluded.activity_id, dismissed = max(countdown_local.dismissed, excluded.dismissed)
+                    ON CONFLICT (account_tag, key) DO UPDATE SET activity_id = excluded.activity_id, dismissed = max(countdown_local.dismissed, excluded.dismissed)
                     """,
                 arguments: [key, activityID, dismissed ? 1 : 0]
             )
@@ -622,20 +622,20 @@ extension MessagesEngine {
         try? await store.write { db in
             for (key, end) in armed {
                 try db.execute(
-                    sql: "INSERT INTO countdown_local (key, scheduled_for) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET scheduled_for = excluded.scheduled_for",
+                    sql: "INSERT INTO countdown_local (key, scheduled_for) VALUES (?, ?) ON CONFLICT (account_tag, key) DO UPDATE SET scheduled_for = excluded.scheduled_for",
                     arguments: [key, Int64(end)]
                 )
             }
             for key in cleared { try db.execute(sql: "UPDATE countdown_local SET scheduled_for = NULL WHERE key = ?", arguments: [key]) }
             for key in consumed {
                 try db.execute(
-                    sql: "INSERT INTO countdown_local (key, fired) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET fired = 1, scheduled_for = NULL",
+                    sql: "INSERT INTO countdown_local (key, fired) VALUES (?, 1) ON CONFLICT (account_tag, key) DO UPDATE SET fired = 1, scheduled_for = NULL",
                     arguments: [key]
                 )
             }
             for key in suppressed {
                 try db.execute(
-                    sql: "INSERT INTO countdown_local (key, suppressed) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET suppressed = 1",
+                    sql: "INSERT INTO countdown_local (key, suppressed) VALUES (?, 1) ON CONFLICT (account_tag, key) DO UPDATE SET suppressed = 1",
                     arguments: [key]
                 )
             }
@@ -686,6 +686,11 @@ public enum CountdownChoices {
     /// Domain-separation prefix prepended to the account ID when computing `accountTag` with the
     /// per-install `.countdownTagKey` secret (§13.3; lead ruling 2026-12-13).
     public static let accountTagDomain = "plain.countdown.account-tag.v1"
+    /// Lifetime for countdown local records (`CountdownAccountEffectsStore` consumed/gone-boot
+    /// records and `countdown_known` retention): 2 days covers the maximum 5-hour countdown
+    /// lifetime plus clock skew and offline reconnects without growing unboundedly (§14.8 R29,
+    /// plan G12, l2-design-plan §5.4).
+    public static let effectsRecordTTLMs: UInt64 = 2 * MessagesRules.dayMs
 }
 
 /// Once-only records that outlive a sign-out (§14.8 R29): consumed reminders and dismissed cards

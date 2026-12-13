@@ -133,7 +133,7 @@ let package = Package(
         // Messages' engine (docs/research/messages.md §8, "The app"): the engine and its store, link
         // cards, Site Comments, summary reports, and the code the notification and share extensions
         // run. Engine layer: Foundation and ImageIO, no UIKit, no WebKit.
-        .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts", "MessagesCore", "PlainSQLite"]),
+        .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts", "MessagesCore", "PlainSQLite", "PlainShared"]),
         // Messages' protocol core (docs/messages-protocol.md, docs/messages-api.md): keys, canonical
         // bytes, seal and open, device lists, membership and the wire models, as pure code.
         // Foundation, CryptoKit and BrowserCore (TestIsolation): no UIKit, no WebKit, no Storage. Networking and storage
@@ -200,7 +200,7 @@ let package = Package(
         // Fixtures/PostPreviews: saved page heads and oEmbed answers per platform, read from the
         // source tree (docs/research/post-previews.md); MessagesTests reads them too.
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore", "PlainTestSupport"], exclude: ["Fixtures"]),
-        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite"]),
+        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite", "PlainShared"]),
         // The protocol vectors and wire fixtures of docs/messages-fixtures as golden tests, read
         // from the repo; state and property tests of the protocol's rules. macOS.
         .testTarget(name: "MessagesCoreTests", dependencies: ["MessagesCore", "BrowserCore"]),

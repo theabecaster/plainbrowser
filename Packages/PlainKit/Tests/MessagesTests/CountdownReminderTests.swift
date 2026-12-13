@@ -194,6 +194,9 @@ import Testing
             "Messages/Countdowns/CountdownEffectPorts.swift", "Messages/Countdowns/SystemNotificationCenter.swift",
             "Messages/Countdowns/CountdownEffectLock.swift", "Messages/Countdowns/CountdownEffectsRunner.swift",
             "Messages/Countdowns/CountdownAccountTag.swift",
+            "Messages/Countdowns/CountdownLocalStore.swift", "Messages/Countdowns/CountdownAccountEffectsStore.swift",
+            "Messages/Countdowns/SystemCountdownRecordStore.swift", "Messages/Countdowns/EngineCountdownFacts.swift",
+            "PlainShared/CountdownActivity.swift",
             "../../../Plain/SystemActivityKit.swift",
         ]
         for file in files {

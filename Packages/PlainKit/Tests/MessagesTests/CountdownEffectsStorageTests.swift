@@ -1,0 +1,757 @@
+import BrowserCore
+import Darwin
+import Foundation
+@testable import Messages
+import MessagesCore
+import PlainShared
+import PlainSQLite
+import Testing
+
+/// L2 step D1 tests: `m19.countdown-effects` migration & backfill, local-state + card persistence
+/// & account scoping, `CountdownAccountEffectsStore`, `ServerTime` + `SystemCountdownClock`,
+/// `SystemCountdownRecordStore` + backward-compatible `CountdownActivityRecord`, and
+/// `EngineCountdownFacts`.
+@Suite(.serialized, .timeLimit(.minutes(3))) struct CountdownEffectsStorageTests {
+    // MARK: 1. m18 -> m19 Migration & Backfill
+
+    @Test func m18ToM19BackfillsRemindersAndMatchesFreshStore() throws {
+        let db = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(db, upTo: "m18.countdowns")
+
+        let authorAccount = ID16.random()
+        let clientID = Identifiers.makeClientID(nowMs: 1_000)
+        let conversationServerID = ID16.random()
+        try db.bootstrapWrite { db in
+            let author = try db.contactID(authorAccount, nowMs: 1_000)
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 1, 0, 1000, 1000)",
+                arguments: [conversationServerID.uuidString]
+            )
+            let convRow = db.lastInsertedRowID
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                    VALUES (?, ?, ?, 1, 1, 1, 1000, 1000, 0, 3, 'Squads')
+                    """,
+                arguments: [convRow, author, clientID.bytes]
+            )
+            let msgRow = db.lastInsertedRowID
+            try db.execute(
+                sql: """
+                    INSERT INTO countdown (message_id, conversation_id, sender_account, client_id, duration_s, line, void)
+                    VALUES (?, ?, ?, ?, 600, NULL, 0)
+                    """,
+                arguments: [msgRow, convRow, authorAccount.uuidString, clientID.bytes]
+            )
+            // Fired row: rem_state should backfill to 4 (consumed) without rem_fire_ms.
+            try db.execute(
+                sql: "INSERT INTO countdown_local (key, scheduled_for, fired, dismissed, suppressed) VALUES ('k_fired', 1111000, 1, 0, 1)"
+            )
+            // Scheduled unfired row: rem_state should backfill to 2 (armed) with rem_fire_ms = scheduled_for.
+            try db.execute(
+                sql: "INSERT INTO countdown_local (key, scheduled_for, fired, dismissed, suppressed) VALUES ('k_sched', 2222000, 0, 0, 0)"
+            )
+            // Idle row: rem_state stays 0 (none) and rem_fire_ms stays NULL.
+            try db.execute(
+                sql: "INSERT INTO countdown_local (key, scheduled_for, fired, dismissed, suppressed) VALUES ('k_idle', NULL, 0, 1, 0)"
+            )
+        }
+
+        try MessagesStore.migrator.migrate(db)
+
+        let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(applied.last == "m19.countdown-effects")
+
+        let rows = try db.bootstrapRead { db in
+            try Row.fetchAll(
+                db,
+                sql: "SELECT key, rem_state, rem_fire_ms, suppressed FROM countdown_local ORDER BY key"
+            ).map { row in
+                (
+                    key: row["key"] as String,
+                    remState: row["rem_state"] as Int64,
+                    remFireMs: row["rem_fire_ms"] as Int64?,
+                    suppressed: row["suppressed"] as Int64
+                )
+            }
+        }
+        #expect(rows.count == 3)
+        let fired = try #require(rows.first { $0.key == "k_fired" })
+        #expect(fired.remState == 4 && fired.remFireMs == nil && fired.suppressed == 1)
+        let sched = try #require(rows.first { $0.key == "k_sched" })
+        #expect(sched.remState == 2 && sched.remFireMs == 2_222_000)
+        let idle = try #require(rows.first { $0.key == "k_idle" })
+        #expect(idle.remState == 0 && idle.remFireMs == nil)
+
+        // Backfilled countdown_known preserves existing countdowns with created_at for 13.4#8left.
+        let knownCreatedAt = try db.bootstrapRead { db in
+            try Int64.fetchOne(
+                db,
+                sql: "SELECT created_at FROM countdown_known WHERE sender_account = ? AND client_id = ?",
+                arguments: [authorAccount.uuidString, clientID.bytes]
+            )
+        }
+        #expect(knownCreatedAt == 1_000)
+
+        // Reading backfilled rows through CountdownLocalStore adopts them cleanly.
+        let loaded = try db.bootstrapRead { db in
+            try CountdownLocalStore.readAll(accountTag: "acctA", in: db)
+        }
+        #expect(loaded["k_fired"]?.rem == .consumed)
+        #expect(loaded["k_sched"]?.rem == .armed)
+        #expect(loaded["k_sched"]?.remFireServerMs == 2_222_000)
+        #expect(loaded["k_idle"]?.rem == CountdownRemState.none)
+
+        // Schema of migrated m18 -> m19 store matches a fresh m19 store byte-for-byte.
+        struct SchemaEntry: Equatable, Sendable {
+            let type: String
+            let name: String
+            let table: String
+            let sql: String
+        }
+        func schema(of database: InMemoryDatabase) throws -> [SchemaEntry] {
+            try database.bootstrapRead { db in
+                try Row.fetchAll(
+                    db,
+                    sql: "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+                ).map { row in
+                    let raw: String? = row["sql"]
+                    let normalized = (raw ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    return SchemaEntry(
+                        type: row["type"] as String,
+                        name: row["name"] as String,
+                        table: row["tbl_name"] as String,
+                        sql: normalized
+                    )
+                }
+            }
+        }
+        let fresh = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(fresh)
+        #expect(try schema(of: db) == schema(of: fresh))
+    }
+
+    // MARK: 2. Local State Round Trip & Account Scoping
+
+    @Test func localStateAndCardRowsRoundTripAndAreAccountScoped() async throws {
+        let store = try MessagesStore.inMemory()
+
+        let fullState = CountdownLocalState(
+            rem: .arming(fireServerMs: 55_000),
+            remFireServerMs: 60_000,
+            remRedacted: true,
+            verificationEndServerMs: 65_000,
+            stopMark: true,
+            stopRemoveOpen: true,
+            stopEndOpen: ["card-1", "card-3"],
+            nseMark: false,
+            seenCardIDs: ["card-1", "card-2"],
+            seenBoot: 42,
+            seenDrainByCardID: ["card-1": 0, "card-2": 7],
+            goneBoot: 41,
+            endingCardIDs: ["card-1", "card-4"],
+            verifiedCardIDs: ["card-2", "card-5"],
+            startIntentCardID: "intent-1",
+            deliveredEndServerMs: 70_000,
+            chatOpened: true,
+            rowAnsweredNothing: true
+        )
+        let removingTrue = CountdownLocalState(rem: .removing(decidedConsumed: true), remFireServerMs: nil)
+        let removingFalse = CountdownLocalState(rem: .removing(decidedConsumed: false), remFireServerMs: 80_000)
+        let armedState = CountdownLocalState(rem: .armed, remFireServerMs: 90_000)
+        let consumedState = CountdownLocalState(rem: .consumed)
+
+        try await CountdownLocalStore.save(fullState, for: "k1", accountTag: "acctA", in: store)
+        try await CountdownLocalStore.save(removingTrue, for: "k2", accountTag: "acctA", in: store)
+        try await CountdownLocalStore.save(removingFalse, for: "k3", accountTag: "acctA", in: store)
+        try await CountdownLocalStore.save(armedState, for: "k4", accountTag: "acctA", in: store)
+        try await CountdownLocalStore.save(consumedState, for: "k5", accountTag: "acctA", in: store)
+
+        // Second account writes to the same key "k1" and its own key "kB" in the same store.
+        let otherAccountState = CountdownLocalState(
+            rem: .consumed,
+            stopMark: false,
+            seenCardIDs: ["card-b"],
+            seenBoot: 99,
+            seenDrainByCardID: ["card-b": 3],
+            verifiedCardIDs: ["card-b"]
+        )
+        try await CountdownLocalStore.save(otherAccountState, for: "k1", accountTag: "acctB", in: store)
+        try await CountdownLocalStore.save(armedState, for: "kB", accountTag: "acctB", in: store)
+
+        let readA = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)
+        #expect(Set(readA.keys) == ["k1", "k2", "k3", "k4", "k5"])
+        #expect(readA["k1"] == fullState)
+        #expect(readA["k2"] == removingTrue)
+        #expect(readA["k3"] == removingFalse)
+        #expect(readA["k4"] == armedState)
+        #expect(readA["k5"] == consumedState)
+
+        let readB = try await CountdownLocalStore.readAll(accountTag: "acctB", from: store)
+        #expect(Set(readB.keys) == ["k1", "kB"])
+        #expect(readB["k1"] == otherAccountState)
+        #expect(readB["kB"] == armedState)
+
+        let readC = try await CountdownLocalStore.readAll(accountTag: "acctC", from: store)
+        #expect(readC.isEmpty)
+
+        // Updating a key replaces its child card rows atomically without touching the other account.
+        let reduced = CountdownLocalState(rem: .armed, remFireServerMs: 60_000, seenCardIDs: ["card-2"], seenBoot: 42)
+        try await CountdownLocalStore.save(reduced, for: "k1", accountTag: "acctA", in: store)
+        let readAAfter = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)
+        #expect(readAAfter["k1"] == reduced)
+        let readBAfter = try await CountdownLocalStore.readAll(accountTag: "acctB", from: store)
+        #expect(readBAfter["k1"] == otherAccountState)
+    }
+
+    // MARK: 3. CountdownAccountEffectsStore
+
+    @Test func effectsStoreSurvivesStoreRemovalEnforcesTTLMigratesLegacyAndScopesAccounts() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "plain-cd-effects-\(UUID().uuidString)")
+        let storeDir = base.appending(path: "store")
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let t0: UInt64 = 10_000_000
+
+        // Seed legacy <dir>.countdowns.json before first read.
+        let legacyURL = CountdownAccountEffectsStore.legacyTombstonesURL(forStoreDirectory: storeDir)
+        let legacyJSON = """
+            {"consumed":{"k_legacy_live":\(t0 + 60_000),"k_legacy_expired":\(t0 - 1)},"dismissed":{"k_legacy_dismissed":\(t0 + 60_000)}}
+            """
+        try Data(legacyJSON.utf8).write(to: legacyURL, options: .atomic)
+
+        // Open a real SQLite store in `storeDir`.
+        let sqlStore = try MessagesStore.open(directory: storeDir)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
+
+        // First read for acctA migrates unexpired legacy consumed keys once, dropping expired & dismissed.
+        let migratedA = await effectsStore.entry(for: "acctA", nowMs: t0)
+        #expect(migratedA.consumed.keys.sorted() == ["k_legacy_live"])
+        #expect(migratedA.goneBoot.isEmpty)
+        #expect(migratedA.signOutOpen == false)
+
+        // acctB never inherits acctA's migrated legacy keys or acctA's entries.
+        let initialB = await effectsStore.entry(for: "acctB", nowMs: t0)
+        #expect(initialB.consumed.isEmpty && initialB.goneBoot.isEmpty && !initialB.signOutOpen)
+
+        // Record consumed, goneBoot, and signOutOpen across two accounts.
+        await effectsStore.recordConsumed(key: "k_a", accountTag: "acctA", nowMs: t0)
+        await effectsStore.recordGoneBoot(key: "k_gone_a", boot: 77, accountTag: "acctA", nowMs: t0)
+        await effectsStore.setSignOutOpen(for: "acctA")
+        await effectsStore.recordConsumed(key: "k_b", accountTag: "acctB", nowMs: t0)
+
+        let openTagBefore = await effectsStore.openSignOutAccountTag()
+        #expect(openTagBefore == "acctA")
+
+        // Simulate Sign Out removing store files inside `storeDir`.
+        sqlStore.close()
+        for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"] {
+            try? FileManager.default.removeItem(at: storeDir.appending(path: name))
+        }
+        #expect(!FileManager.default.fileExists(atPath: storeDir.appending(path: "messages.sqlite").path))
+
+        // Fresh store instance reading from disk sees everything intact after store removal.
+        let reloaded = CountdownAccountEffectsStore(storeDirectory: storeDir)
+        let beforeExpiry = t0 + CountdownChoices.effectsRecordTTLMs - 1
+        let reloadedA = await reloaded.entry(for: "acctA", nowMs: beforeExpiry)
+        #expect(reloadedA.signOutOpen == true)
+        #expect(reloadedA.consumed["k_a"] == t0 + CountdownChoices.effectsRecordTTLMs)
+        #expect(reloadedA.goneBoot["k_gone_a"] == CountdownGoneBootRecord(boot: 77, untilMs: t0 + CountdownChoices.effectsRecordTTLMs))
+
+        let reloadedB = await reloaded.entry(for: "acctB", nowMs: beforeExpiry)
+        #expect(reloadedB.signOutOpen == false)
+        #expect(reloadedB.consumed.keys.sorted() == ["k_b"])
+        #expect(reloadedB.goneBoot.isEmpty)
+
+        // TTL expiry at exactly t0 + effectsRecordTTLMs drops consumed and goneBoot, keeps signOutOpen.
+        let atExpiry = t0 + CountdownChoices.effectsRecordTTLMs
+        let expiredA = await reloaded.entry(for: "acctA", nowMs: atExpiry)
+        #expect(expiredA.consumed.isEmpty)
+        #expect(expiredA.goneBoot.isEmpty)
+        #expect(expiredA.signOutOpen == true)
+
+        // Closing signOutOpen clears it durably.
+        await reloaded.completeSignOut(for: "acctA")
+        let reloadedAfterClose = CountdownAccountEffectsStore(storeDirectory: storeDir)
+        let closedTag = await reloadedAfterClose.openSignOutAccountTag()
+        #expect(closedTag == nil)
+        let finalA = await reloadedAfterClose.entry(for: "acctA", nowMs: atExpiry)
+        #expect(finalA.signOutOpen == false)
+    }
+
+    // MARK: 4. ServerTime & SystemCountdownClock
+
+    @Test func serverTimeHasNoWallFallbackIsMonotonicAndResetsOnNewBootSession() throws {
+        final class ClockInputs: @unchecked Sendable {
+            private let lock = NSLock()
+            var continuousNs: UInt64 = 10_000_000_000
+            var boot: Int64 = 100
+            var wallMs: UInt64 = 5_000_000
+            var sampleCallbacks = 0
+
+            func readContinuous() -> UInt64 { lock.withLock { continuousNs } }
+            func readBoot() -> Int64 { lock.withLock { boot } }
+            func readWall() -> UInt64 { lock.withLock { wallMs } }
+            func setContinuous(_ v: UInt64) { lock.withLock { continuousNs = v } }
+            func setBoot(_ v: Int64) { lock.withLock { boot = v } }
+            func setWall(_ v: UInt64) { lock.withLock { wallMs = v } }
+            func noteSample() { lock.withLock { sampleCallbacks += 1 } }
+            func callbacks() -> Int { lock.withLock { sampleCallbacks } }
+        }
+
+        let inputs = ClockInputs()
+        let serverTime = ServerTime(
+            continuousNs: { inputs.readContinuous() },
+            bootSession: { inputs.readBoot() }
+        )
+        let clock = SystemCountdownClock(serverTime: serverTime, wallNow: { inputs.readWall() })
+        serverTime.onSample = { inputs.noteSample() }
+
+        // Before first sample: nil (no wall-clock fallback, ruling #4).
+        #expect(serverTime.bootSession == 100)
+        #expect(serverTime.sampledNowMs(wallMs: 5_000_000) == nil)
+        #expect(serverTime.serverMinusWallMs(wallMs: 5_000_000) == nil)
+        #expect(clock.sampledServerNowMs() == nil)
+        #expect(clock.serverMinusWallMs() == nil)
+        #expect(clock.wallNowMs() == 5_000_000)
+
+        // Observe sample via HTTP Date header.
+        let url = try #require(URL(string: "https://example.com"))
+        let response = try #require(HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: nil,
+            headerFields: ["Date": "Wed, 09 Dec 2026 21:43:37 GMT"]
+        ))
+        serverTime.observe(response)
+        #expect(inputs.callbacks() == 1)
+        let expectedBase: UInt64 = 1_796_852_617_000
+        #expect(serverTime.sampledNowMs(wallMs: 1) == expectedBase)
+
+        // Continuous clock advances server time; arbitrary wall jumps do not move sampledNowMs.
+        inputs.setContinuous(15_000_000_000) // +5 s
+        inputs.setWall(expectedBase + 10_000) // wall is 5 s ahead of server
+        #expect(serverTime.sampledNowMs(wallMs: 999) == expectedBase + 5_000)
+        #expect(serverTime.serverMinusWallMs(wallMs: expectedBase + 10_000) == -5_000)
+        #expect(clock.sampledServerNowMs() == expectedBase + 5_000)
+        #expect(clock.serverMinusWallMs() == -5_000)
+
+        // Monotonic high-water mark: an older server sample never moves sampledNowMs backwards.
+        serverTime.observe(serverMs: expectedBase + 2_000)
+        #expect(inputs.callbacks() == 2)
+        #expect(serverTime.sampledNowMs(wallMs: 0) == expectedBase + 5_000)
+        inputs.setContinuous(19_000_000_000) // +4 s -> 2_000 + 4_000 = 6_000 > 5_000
+        #expect(serverTime.sampledNowMs(wallMs: 0) == expectedBase + 6_000)
+
+        // New boot session resets sample and high-water mark; nil again until sampled.
+        inputs.setBoot(200)
+        inputs.setContinuous(1_000_000_000)
+        #expect(serverTime.bootSession == 200)
+        #expect(clock.bootSession == 200)
+        #expect(serverTime.sampledNowMs(wallMs: expectedBase) == nil)
+        #expect(serverTime.serverMinusWallMs(wallMs: expectedBase) == nil)
+        #expect(clock.sampledServerNowMs() == nil)
+
+        // Fresh sample in new boot session starts cleanly from the new value (old HWM cleared).
+        serverTime.observe(serverMs: 900_000)
+        #expect(serverTime.sampledNowMs(wallMs: 0) == 900_000)
+    }
+
+    // MARK: 5. SystemCountdownRecordStore & CountdownActivityRecord
+
+    @Test func recordStoreDecodesLegacyRecordsRoundTripsAndHandlesUnreadableFiles() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-records-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appending(path: "countdowns.json")
+
+        // 1. Backward-compatible decode of old JSON lacking rev, offset, accountTag, goingNames, isMine.
+        let legacyJSON = """
+            {"k1":{"key":"k1","conversationID":"c1","messageID":"m1","label":"Squads","sender":"Ana","start":1000.5,"canAnswer":true,"answer":"in"}}
+            """
+        try Data(legacyJSON.utf8).write(to: fileURL, options: .atomic)
+
+        let decodedLegacy = try JSONDecoder().decode([String: CountdownActivityRecord].self, from: Data(legacyJSON.utf8))
+        let legacyRecord = try #require(decodedLegacy["k1"])
+        #expect(legacyRecord.key == "k1" && legacyRecord.label == "Squads" && legacyRecord.sender == "Ana")
+        #expect(legacyRecord.rev == 0 && legacyRecord.offset == 0 && legacyRecord.accountTag == nil)
+        #expect(legacyRecord.goingNames.isEmpty && legacyRecord.isMine == false)
+
+        let store = SystemCountdownRecordStore(url: fileURL)
+        let unlockedLegacy = await store.isUnlocked()
+        #expect(unlockedLegacy == true)
+        let legacyRead = await store.readAll()
+        #expect(legacyRead.revCounter == 0)
+        let legacyContent = try #require(legacyRead.records["k1"])
+        #expect(legacyContent.words == .full)
+        #expect(legacyContent.label == "Squads")
+        #expect(legacyContent.senderName == "Ana")
+        #expect(legacyContent.startServerMs == 1_000_500)
+        #expect(legacyContent.serverMinusWallMs == 0)
+        #expect(legacyContent.accountTag == "")
+        #expect(legacyContent.selection == .going)
+        #expect(legacyContent.buttons == true)
+
+        // 2. Full round-trip with rev, server-minus-wall offset, accountTag, and redaction enforcement.
+        let full = CountdownRecordContent(
+            rev: 5,
+            accountTag: "tag-a",
+            key: "k-full",
+            conversationID: "c1",
+            messageID: "m1",
+            words: .full,
+            label: "Game night",
+            senderName: "Ana",
+            startServerMs: 1_700_000_500_000,
+            selection: .late,
+            buttons: true,
+            serverMinusWallMs: -3_500,
+            goingNames: ["Ben", "Cy"],
+            isMine: false
+        )
+        let redacted = CountdownRecordContent(
+            rev: 6,
+            accountTag: "tag-a",
+            key: "k-redacted",
+            conversationID: "c2",
+            messageID: "m2",
+            words: .redacted,
+            label: "Secret words must not persist",
+            senderName: "Secret sender",
+            startServerMs: 1_700_000_600_000,
+            selection: nil,
+            buttons: false,
+            serverMinusWallMs: 2_000,
+            goingNames: ["Hidden"],
+            isMine: true
+        )
+        await store.write(revCounter: 6, records: ["k-full": full, "k-redacted": redacted])
+
+        let freshStore = SystemCountdownRecordStore(url: fileURL)
+        let readBack = await freshStore.readAll()
+        #expect(readBack.revCounter == 6)
+        #expect(readBack.records["k-full"] == full)
+        let readRedacted = try #require(readBack.records["k-redacted"])
+        #expect(readRedacted.words == .redacted)
+        #expect(readRedacted.label == nil && readRedacted.senderName == nil && readRedacted.goingNames.isEmpty)
+        #expect(readRedacted.accountTag == "tag-a" && readRedacted.rev == 6 && readRedacted.isMine == true)
+        #expect(readRedacted.serverMinusWallMs == 2_000 && readRedacted.startServerMs == 1_700_000_600_000)
+
+        // Confirm redacted words never landed in the on-disk file.
+        let onDiskText = try String(contentsOf: fileURL, encoding: .utf8)
+        #expect(!onDiskText.contains("Secret words"))
+        #expect(!onDiskText.contains("Secret sender"))
+        #expect(!onDiskText.contains("Hidden"))
+
+        // 3. Unreadable due to data protection -> isUnlocked() == false and readAll() returns empty.
+        let lockedStore = SystemCountdownRecordStore(url: fileURL) { _ in
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let lockedUnlocked = await lockedStore.isUnlocked()
+        #expect(lockedUnlocked == false)
+        let lockedRead = await lockedStore.readAll()
+        #expect(lockedRead.records.isEmpty)
+
+        let posixLockedStore = SystemCountdownRecordStore(url: fileURL) { _ in
+            throw POSIXError(.EPERM)
+        }
+        let posixUnlocked = await posixLockedStore.isUnlocked()
+        #expect(posixUnlocked == false)
+        let posixRead = await posixLockedStore.readAll()
+        #expect(posixRead.records.isEmpty)
+
+        // 4. Corrupt JSON reads as empty (generic view) while container remains unlocked.
+        try Data("not-json".utf8).write(to: fileURL, options: .atomic)
+        let corruptUnlocked = await freshStore.isUnlocked()
+        #expect(corruptUnlocked == true)
+        let corruptRead = await freshStore.readAll()
+        #expect(corruptRead.records.isEmpty)
+
+        // 5. Writing empty removes the file; absent file is unlocked and reads empty.
+        await freshStore.write(revCounter: 7, records: [:])
+        #expect(!FileManager.default.fileExists(atPath: fileURL.path))
+        let emptyUnlocked = await freshStore.isUnlocked()
+        #expect(emptyUnlocked == true)
+        let emptyRead = await freshStore.readAll()
+        #expect(emptyRead.records.isEmpty)
+    }
+
+    // MARK: 6. EngineCountdownFacts
+
+    static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
+
+    private func makePerson(
+        _ name: String,
+        server: FakeServer,
+        secrets: InMemorySecretStore = InMemorySecretStore()
+    ) async throws -> (device: TestDevice, secrets: InMemorySecretStore) {
+        let d = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, sleep: Self.fastSleep)
+        try await d.signUp(name: name, handle: name)
+        await d.engine.setActive(true)
+        try await eventually("stream") {
+            let conn = await d.probe.connection
+            return conn == .connected
+        }
+        return (d, secrets)
+    }
+
+    private func makeGroup(of ana: TestDevice, with others: [TestDevice]) async throws -> String {
+        var ids = [String]()
+        for d in others {
+            let id = await d.accountID
+            ids.append(id)
+            _ = try await ana.engine.openConversation(withAccount: id)
+        }
+        let group = try await ana.engine.createGroup(name: "Game night", memberAccountIDs: ids)
+        for d in others {
+            try await eventually("the group reaches everyone") {
+                let convs = await d.probe.conversations
+                return convs.contains { $0.id == group }
+            }
+        }
+        return group
+    }
+
+    private func sendCountdown(_ d: TestDevice, _ text: String, seconds: Int, in conversation: String) async -> String {
+        let now = await d.engine.nowMs
+        let id = Identifiers.makeClientID(nowMs: now).uuidString
+        let countdown = OutgoingCountdown(durationS: seconds, words: "\(seconds / 60) min", emptyText: "On in \(seconds / 60) min")
+        await d.engine.send(OutgoingMessage(text: text, countdown: countdown), id: id, sentAt: Date(), conversationID: conversation)
+        return id
+    }
+
+    @Test func engineCountdownFactsMatchesOldPlannerInputTracksLeaveAndFailsClosedWithoutSecret() async throws {
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server)
+        let cyPair = try await makePerson("cy", server: server)
+        let ana = anaPair.device, ben = benPair.device, cy = cyPair.device
+        let group = try await makeGroup(of: ana, with: [ben, cy])
+
+        let msgID = await sendCountdown(ana, "I'm on", seconds: 600, in: group)
+        for d in [ana, ben, cy] {
+            try await eventually("countdown arrives") {
+                let items = await d.engine.messages(conversationID: group, limit: 200).items
+                return items.first { $0.id == msgID }?.countdown?.phase == .running
+            }
+        }
+
+        // Ben answers Going, Cy answers Late.
+        try await ben.engine.answerCountdown(.going, messageID: msgID, conversationID: group)
+        try await cy.engine.answerCountdown(.late, messageID: msgID, conversationID: group)
+        try await eventually("Ana sees Ben going") {
+            let items = await ana.engine.messages(conversationID: group, limit: 200).items
+            let answers = items.first { $0.id == msgID }?.countdown?.answers ?? []
+            return answers.contains { $0.person.handle == "ben" && $0.answer == .going }
+        }
+
+        let nowMs = await ben.engine.serverNowMs
+        let benClock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let anaClock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let cyClock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+
+        let benFacts = EngineCountdownFacts(engine: ben.engine, clock: benClock)
+        let anaFacts = EngineCountdownFacts(engine: ana.engine, clock: anaClock)
+        let cyFacts = EngineCountdownFacts(engine: cy.engine, clock: cyClock)
+
+        // 1. Held countdown produces the exact same fold fields as the old planner input.
+        let benOldInputs = await ben.engine.countdownReminderInputs()
+        let benOld = try #require(benOldInputs.first { $0.messageID == msgID })
+        let benSnap = await benFacts.snapshot()
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let expectedBenTag = CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets)
+        #expect(benSnap.signedInAccountTag != nil)
+        #expect(benSnap.signedInAccountTag == expectedBenTag)
+
+        let benFold = try #require(benSnap.foldsByKey[benOld.key])
+        #expect(benFold.key == benOld.key)
+        #expect(benFold.conversationID == benOld.conversationID)
+        #expect(benFold.messageID == benOld.messageID)
+        #expect(benFold.thread == benOld.thread)
+        #expect(benFold.title == benOld.title)
+        #expect(benFold.senderName == benOld.senderName)
+        #expect(benFold.senderAccountID == benOld.sender)
+        #expect(benFold.isGroup == benOld.isGroup)
+        #expect(benFold.label == benOld.label)
+        #expect(benFold.seq == benOld.seq)
+        #expect(benFold.startServerMs == benOld.startServerMs)
+        #expect(benFold.endServerMs == benOld.endServerMs)
+        #expect(benFold.isHidden == benOld.isHidden)
+        #expect(benFold.isMuted == benOld.muted)
+        #expect(benFold.isMine == benOld.isMine)
+        #expect(benFold.effectiveAnswer == benOld.myAnswer)
+        #expect(benFold.selectionAnswer == benOld.myAnswer)
+        #expect(benFold.goingNames == benOld.goingNames)
+        #expect(benFold.member == benOld.member)
+        #expect(benFold.senderBlocked == benOld.senderBlocked)
+        #expect(benFold.state == .running && benFold.held == true && benFold.void == false)
+        #expect(benFold.historyIncomplete == false)
+        #expect(!benSnap.leftKeys.contains(benOld.key))
+
+        // Lead-time gates on CountdownKeyInput match the old reminder & activity planners (5 s / 30 s).
+        let benKeyInput = CountdownKeyInput(
+            key: benFold.key,
+            fold: benFold,
+            local: benSnap.localByKey[benFold.key] ?? CountdownLocalState(),
+            conversationLeft: benSnap.leftKeys.contains(benFold.key)
+        )
+        let cfg = CountdownEffectsConfig.default
+        let ctxFull = benFacts.phoneContext(from: benSnap, showPreviewsAlways: true)
+        #expect(CountdownEffects.armable(benKeyInput, ctxFull, cfg) == true)
+        #expect(CountdownEffects.cardStartable(benKeyInput, totalLiveCards: 0, ctxFull, cfg) == true)
+
+        var ctxTenLeft = ctxFull
+        ctxTenLeft.serverNowMs = benFold.endServerMs - 10_000
+        #expect(CountdownEffects.armable(benKeyInput, ctxTenLeft, cfg) == true)
+        #expect(CountdownEffects.cardStartable(benKeyInput, totalLiveCards: 0, ctxTenLeft, cfg) == false)
+        let oldPlanTenRem = CountdownReminderPlanner.plan([benOld], serverNowMs: benFold.endServerMs - 10_000, pending: [], delivered: [])
+        let oldPlanTenCard = CountdownActivityPlanner.plan([benOld], serverNowMs: benFold.endServerMs - 10_000, live: [], canStart: true)
+        #expect(oldPlanTenRem.schedule.count == 1 && oldPlanTenCard.show.isEmpty)
+
+        var ctxFourLeft = ctxFull
+        ctxFourLeft.serverNowMs = benFold.endServerMs - 4_000
+        #expect(CountdownEffects.armable(benKeyInput, ctxFourLeft, cfg) == false)
+        #expect(CountdownEffects.cardStartable(benKeyInput, totalLiveCards: 0, ctxFourLeft, cfg) == false)
+        let oldPlanFourRem = CountdownReminderPlanner.plan([benOld], serverNowMs: benFold.endServerMs - 4_000, pending: [], delivered: [])
+        let oldPlanFourCard = CountdownActivityPlanner.plan([benOld], serverNowMs: benFold.endServerMs - 4_000, live: [], canStart: true)
+        #expect(oldPlanFourRem.schedule.isEmpty && oldPlanFourCard.show.isEmpty)
+
+        // Sender's goingNames and isMine match old planner input.
+        let anaOldInputs = await ana.engine.countdownReminderInputs()
+        let anaOld = try #require(anaOldInputs.first { $0.messageID == msgID })
+        let anaSnap = await anaFacts.snapshot()
+        let anaFold = try #require(anaSnap.foldsByKey[anaOld.key])
+        #expect(anaFold.isMine == true)
+        #expect(anaFold.goingNames == anaOld.goingNames)
+        #expect(anaFold.goingNames == ["ben"])
+
+        // Hide flips isHidden and redacts computed record.
+        let hid = await ben.engine.setHidden(true, messageID: msgID, conversationID: group)
+        #expect(hid == true)
+        let benHiddenOldInputs = await ben.engine.countdownReminderInputs()
+        let benHiddenOld = try #require(benHiddenOldInputs.first { $0.messageID == msgID })
+        let benHiddenSnap = await benFacts.snapshot()
+        let benHiddenFold = try #require(benHiddenSnap.foldsByKey[benOld.key])
+        #expect(benHiddenFold.isHidden == true && benHiddenOld.isHidden == true)
+        let benCtx = benFacts.phoneContext(from: benHiddenSnap, showPreviewsAlways: true)
+        let redactedRecord = CountdownEffects.computeRecord(benHiddenFold, benCtx, rev: 1)
+        #expect(redactedRecord.words == .redacted && redactedRecord.label == nil && redactedRecord.senderName == nil)
+
+        // recordAnswer delegates to answerCountdown and maps outcomes.
+        let senderAttempt = await anaFacts.recordAnswer(.going, for: benOld.key, fromRow: false)
+        #expect(senderAttempt == .ignoredNotAnswerable)
+        let cyAccepted = await cyFacts.recordAnswer(.going, for: benOld.key, fromRow: false)
+        #expect(cyAccepted == .accepted)
+        let cySnapAfterAnswer = await cyFacts.snapshot()
+        #expect(cySnapAfterAnswer.foldsByKey[benOld.key]?.effectiveAnswer == .going)
+
+        // Late answer past end maps to .ignoredLate.
+        cyClock.advanceServer(byMs: 700_000)
+        let cyLate = await cyFacts.recordAnswer(.late, for: benOld.key, fromRow: false)
+        #expect(cyLate == .ignoredLate)
+
+        // 2. Fail closed to "no account" when the secret is unreadable.
+        benPair.secrets.refusesRead = { $0 == .countdownTagKey }
+        let lockedSnap = await benFacts.snapshot()
+        #expect(lockedSnap.signedInAccountTag == nil)
+        #expect(lockedSnap.foldsByKey.isEmpty)
+        #expect(lockedSnap.localByKey.isEmpty)
+        benPair.secrets.refusesRead = nil
+        let recoveredSnap = await benFacts.snapshot()
+        #expect(recoveredSnap.signedInAccountTag == expectedBenTag)
+
+        // 3. conversationLeft (`leftKeys`, 13.4#8left) is true after leave — both unheld (local
+        //    Leave clears messages) and held (removed by admin keeps messages with state == 2).
+        try await ben.engine.changeGroup(conversationID: group, change: .leave)
+        let benAfterLeave = await benFacts.snapshot()
+        #expect(benAfterLeave.foldsByKey[benOld.key] == nil)
+        #expect(benAfterLeave.leftKeys.contains(benOld.key))
+
+        let cyID = await cy.accountID
+        try await ana.engine.changeGroup(conversationID: group, change: .remove([cyID]))
+        try await eventually("Cy receives removal") {
+            let s = await cyFacts.snapshot()
+            return s.leftKeys.contains(benOld.key)
+        }
+        let cyAfterRemove = await cyFacts.snapshot()
+        #expect(cyAfterRemove.leftKeys.contains(benOld.key))
+        #expect(cyAfterRemove.foldsByKey[benOld.key]?.member == false)
+
+        for d in [ana, ben, cy] { await d.engine.setActive(false) }
+    }
+
+    @Test func countdownKnownRetentionPrunesExpiredAndKeepsActiveInLeftKeys() async throws {
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let msgID = await sendCountdown(ana, "Squads", seconds: 600, in: group)
+        try await eventually("countdown arrives at Ben") {
+            let items = await ben.engine.messages(conversationID: group, limit: 200).items
+            return items.first { $0.id == msgID }?.countdown?.phase == .running
+        }
+
+        let groupID = try #require(ID16(uuidString: group))
+        let anaID = try #require(ID16(uuidString: await ana.accountID))
+        let msgClientID = try #require(ID16(uuidString: msgID))
+        let activeKey = CountdownBody.key(conversation: groupID, sender: anaID, clientID: msgClientID)
+
+        let benStore = try #require(await ben.engine.store)
+        let activeKnown = try await benStore.read { db in
+            try Row.fetchOne(
+                db,
+                sql: "SELECT conversation_id, created_at FROM countdown_known WHERE sender_account = ? AND client_id = ?",
+                arguments: [anaID.uuidString, msgClientID.bytes]
+            ).map { (convRow: $0["conversation_id"] as Int64, createdAt: UInt64(max(0, $0["created_at"] as Int64))) }
+        }
+        let known = try #require(activeKnown)
+
+        // Ben leaves without answering, so `countdown` is cleared and no `countdown_event` exists:
+        // `countdown_known` alone maps `activeKey` to `leftKeys`.
+        try await ben.engine.changeGroup(conversationID: group, change: .leave)
+
+        // Seed a second known row in the same left conversation that is past retention (plan G12).
+        let expiredClientID = ID16.random()
+        let expiredKey = CountdownBody.key(conversation: groupID, sender: anaID, clientID: expiredClientID)
+        let snapshotNowMs = known.createdAt + 1_000
+        let expiredCreatedAt = Int64(clamping: snapshotNowMs) - Int64(clamping: CountdownChoices.effectsRecordTTLMs)
+        try await benStore.write { db in
+            try db.execute(
+                sql: "INSERT INTO countdown_known (conversation_id, sender_account, client_id, created_at) VALUES (?, ?, ?, ?)",
+                arguments: [known.convRow, anaID.uuidString, expiredClientID.bytes, expiredCreatedAt]
+            )
+        }
+
+        let benClock = FakeClock(serverNowMs: snapshotNowMs, sampled: true, bootSession: 1)
+        let benFacts = EngineCountdownFacts(engine: ben.engine, clock: benClock)
+
+        // Row inside retention still maps to `leftKeys`; row past retention is excluded and pruned.
+        let snap1 = await benFacts.snapshot()
+        #expect(snap1.foldsByKey[activeKey] == nil)
+        #expect(snap1.leftKeys.contains(activeKey))
+        #expect(!snap1.leftKeys.contains(expiredKey))
+        let remainingAfterSnap1 = try await benStore.read { db in
+            try Data.fetchAll(db, sql: "SELECT client_id FROM countdown_known WHERE conversation_id = ?", arguments: [known.convRow])
+        }
+        #expect(remainingAfterSnap1 == [msgClientID.bytes])
+
+        // Once the active row reaches `CountdownChoices.effectsRecordTTLMs`, it is pruned too.
+        benClock.advanceServer(byMs: CountdownChoices.effectsRecordTTLMs - 1_000)
+        let snap2 = await benFacts.snapshot()
+        #expect(!snap2.leftKeys.contains(activeKey))
+        let remainingAfterSnap2 = try await benStore.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_known WHERE conversation_id = ?", arguments: [known.convRow])
+        }
+        #expect(remainingAfterSnap2 == 0)
+
+        for d in [ana, ben] { await d.engine.setActive(false) }
+    }
+}

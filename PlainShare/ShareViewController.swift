@@ -1463,8 +1463,9 @@ enum ShareChoices {
     static let avatarCacheBytes = 16 * 1024 * 1024
     /// Equal inset between Send's plate and the note field's top, bottom and trailing edges.
     static let plateInset: CGFloat = 5
-    /// One-line note field height: tied to `Metrics.tapTarget` (44 pt) so every foot row shares one height.
-    static let noteMinHeight: CGFloat = Metrics.tapTarget
+    /// One-line note field height: the tap target's 44 pt (`Metrics.tapTarget`, written out because
+    /// `ShareChoices` is not main-actor isolated), so every foot row shares one height.
+    static let noteMinHeight: CGFloat = 44
     /// Send's plate inside the note's field: a 34 pt circle at the default text size, concentric with `noteMinHeight`.
     static let plate: CGFloat = noteMinHeight - 2 * plateInset
     /// Note field corner radius, concentric with Send (inner radius = outer radius − inset).

@@ -2,9 +2,9 @@
 import DesignSystem
 import UIKit
 
-/// Browse for Me in the search sheet: the row right under the field, over the suggestions and
-/// apart from them (docs/state-rules.md §6). A tap reads the top results for what is typed and
-/// writes a summary on the phone.
+/// Browse for Me in the search sheet: the first item in the suggestion list while typing
+/// (docs/state-rules.md §6). A tap reads the top results for what is typed and writes a summary on
+/// the phone.
 ///
 /// Its place is kept for as long as the field is open, so the suggestions under it never move when
 /// it comes and goes: it fades in place, shown while the text would search, gone (and not
@@ -87,26 +87,6 @@ final class BrowseForMeRow: UIControl {
         let shown = query != nil
         isUserInteractionEnabled = shown
         accessibilityElementsHidden = !shown
-    }
-
-    /// Shows the row for `query`, or hides it in place (nil). Fades, never moves.
-    func show(_ query: String?, animated: Bool) {
-        guard query != self.query else { return }
-        let wasShown = self.query != nil
-        setQuery(query)
-        let shown = query != nil
-        guard shown != wasShown else { return }
-        let change = { self.alpha = shown ? 1 : 0 }
-        if animated, window != nil {
-            UIView.animate(
-                withDuration: Motion.suggestionFade, delay: 0,
-                options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction],
-                animations: change
-            )
-        } else {
-            layer.removeAllAnimations()
-            change()
-        }
     }
 }
 

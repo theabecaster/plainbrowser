@@ -640,9 +640,15 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             CFRunLoopObserverInvalidate(flushObserver)
             self.flushObserver = nil
         }
-        let list = pending ?? current
+        let next = pending
         pending = nil
-        apply(list)
+        // A favorites or Browse for Me header layout change without a new list waits for the next
+        // `show(items:)` so the header and suggestions swap in one crossfade; a Browse for Me
+        // query-only change while its place stays reserved applies at once.
+        let showFavorites = showsFavorites && hasFavorites
+        let headerLayoutChanged = showFavorites != favoritesShown || wantsBrowseReserved != browseReserved
+        if next == nil, headerLayoutChanged { return }
+        apply(next ?? current)
     }
 
     private func apply(_ suggestions: [SheetItem]) {
@@ -719,9 +725,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         // there is no text there to crossfade from.
         let fillsEmpty = shownRows.isEmpty && leavingRows.isEmpty && !wasFavoritesShown && !wasBrowseReserved
         let headerLayoutChanged = showFavorites != wasFavoritesShown || reserveBrowse != wasBrowseReserved
-        let headerVisibilityChanged = headerLayoutChanged || showBrowse != wasBrowseShown
         let previousFirstID = shownRows.first?.identity
-        let wasAtTop = isRowsAtTop
         // Where every row and header view is on screen now, mid-animation included, in `content`'s space.
         var before: [ObjectIdentifier: (frame: CGRect, alpha: CGFloat)] = [:]
         for row in shownRows + leavingRows {
@@ -778,15 +782,10 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         isApplying = true
         UIView.performWithoutAnimation {
             layoutIfNeeded()
-            content.layoutIfNeeded()
-            // Reset to the top only when the top item changes identity; when the header appears or
-            // disappears, reset only if scrolled down and the first suggestion changed too. Never
-            // animate on keystrokes.
+            // Resets to the top only when the first suggestion's identity changes; never animate on
+            // keystrokes.
             let topOffset = -rowsScroll.adjustedContentInset.top
-            let shouldReset = headerVisibilityChanged
-                ? (!wasAtTop && previousFirstID != nextFirstID)
-                : (previousFirstID != nextFirstID)
-            if shouldReset {
+            if previousFirstID != nextFirstID {
                 setRowsOffset(topOffset)
             } else {
                 clampRowsOffset()

@@ -16329,9 +16329,9 @@ Replaces the "whole rows only" rule on the search sheet:
   only) begins from anywhere in the list (including favorites and Browse for Me) only at the top of
   the list (with both `rowsScroll` and the favorites strip's horizontal pan requiring `pan` to fail,
   so sideways drags still scroll favorites), leaving rows fade in the scroll view's content
-  coordinates, and keystrokes reset `contentOffset` to the top without animation only when the first
-  visible item changes identity (on a header change, only when scrolled down and the first
-  suggestion also changed). Scrolling emits `Signposts.suggestionsScroll` once per drag begin.
+  coordinates, and `contentOffset` resets to the top only when the first suggestion's identity
+  changes (without animation on keystrokes). Scrolling emits `Signposts.suggestionsScroll` once per
+  drag begin.
 - **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
   suggestions while typing and could not reach the rest.
 - **Chosen (Messages in search):** `ControlRules.messagesInSearch` shows a 44 pt Messages button

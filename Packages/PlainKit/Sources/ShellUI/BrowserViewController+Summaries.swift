@@ -50,14 +50,15 @@ extension BrowserViewController {
     /// place opens with the first keystroke, when the list changes anyway, and then stays put
     /// whether the text reads as a search or an address, so the suggestions never move while
     /// typing. Cheap (no pass over the tabs): it runs per keystroke.
-    func updateBrowseForMe(query: String) {
+    @discardableResult
+    func updateBrowseForMe(query: String) -> Bool {
         var state = ChromeState()
         state.isEditing = true
         state.isAIAvailable = session.summaries.isAvailable
         state.queryIsSearch = Self.isSearch(query)
         let rules = ControlRules(state)
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        sheet.setBrowseForMe(reserved: state.isAIAvailable && !trimmed.isEmpty, query: rules.browseForMe ? trimmed : nil)
+        return sheet.setBrowseForMe(reserved: state.isAIAvailable && !trimmed.isEmpty, query: rules.browseForMe ? trimmed : nil)
     }
 
     /// The model's answer changed (Apple Intelligence turned on, the model ready): the entries
@@ -73,8 +74,9 @@ extension BrowserViewController {
         guard isEditingAddress else { return }
         // As `queryChanged` sees it: the page's own address, untouched, is not a query.
         let text = pill.textField.text ?? ""
-        updateBrowseForMe(query: text == pageAddress?.absoluteString ? "" : text)
-        sheet.applyHeaderNow()
+        if updateBrowseForMe(query: text == pageAddress?.absoluteString ? "" : text) {
+            sheet.applyHeaderNow()
+        }
     }
 
     /// Summarize Page, in the page menu's row with Find and Reader.

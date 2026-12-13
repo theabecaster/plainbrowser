@@ -558,7 +558,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     }
 
     /// Applies a header change now, without waiting for a new list: for changes no list follows
-    /// (the on-device model coming or going, a profile switch).
+    /// (the on-device model coming or going).
     func applyHeaderNow() {
         if let flushObserver { CFRunLoopObserverInvalidate(flushObserver); self.flushObserver = nil }
         let next = pending
@@ -598,12 +598,14 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     /// address (the row fades out in place). The place opens with the first keystroke, when the
     /// focused rows give way to suggestions anyway, and stays while typing, so the suggestions
     /// never move (docs/state-rules.md §1, principle 5).
-    func setBrowseForMe(reserved: Bool, query: String?) {
+    @discardableResult
+    func setBrowseForMe(reserved: Bool, query: String?) -> Bool {
         let visibleQuery = reserved ? query : nil
-        guard reserved != wantsBrowseReserved || visibleQuery != wantsBrowseQuery else { return }
+        guard reserved != wantsBrowseReserved || visibleQuery != wantsBrowseQuery else { return false }
         wantsBrowseReserved = reserved
         wantsBrowseQuery = visibleQuery
         scheduleFlush()
+        return true
     }
 
     /// Whether the favorites strip may show: only while the field is empty.

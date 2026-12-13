@@ -249,4 +249,105 @@ import Testing
             }).valueOrAbsent()
         }
     }
+
+    #if canImport(Security)
+    /// Round 6 Q1 (i): `KeychainSecretStore` decode paths must throw (becoming `.unreadable` in
+    /// `SecretRead`, never `.absent`) on unexpected successful result types, wrong byte lengths,
+    /// or malformed matching item names; only `errSecItemNotFound` becomes `.absent`.
+    @Test(.timeLimit(.minutes(2)))
+    func keychainAdapterDecodeFailuresReturnUnreadableNotAbsent() throws {
+        let config = KeychainConfiguration(
+            bundlePrefix: "com.example.plain",
+            appGroup: "T.app",
+            sharedGroup: "T.shared"
+        )
+        let accountAttr = kSecAttrAccount as String
+
+        // 1. `read(_:)` returning errSecSuccess with unexpected result type (non-Data or nil).
+        let stringStore = KeychainSecretStore(configuration: config, process: .app) { _ in
+            (errSecSuccess, .string("not-data"))
+        }
+        if case .unreadable(let err) = SecretRead.read(.deviceKey, from: stringStore) {
+            #expect(err as? KeychainDecodeError == .unexpectedResultType)
+        } else {
+            Issue.record("expected .unreadable(.unexpectedResultType) for string Keychain result")
+        }
+        #expect(throws: KeychainDecodeError.unexpectedResultType) {
+            _ = try stringStore.deviceKey()
+        }
+
+        let nilStore = KeychainSecretStore(configuration: config, process: .app) { _ in
+            (errSecSuccess, .none)
+        }
+        if case .unreadable(let err) = SecretRead.read(.deviceKey, from: nilStore) {
+            #expect(err as? KeychainDecodeError == .unexpectedResultType)
+        } else {
+            Issue.record("expected .unreadable(.unexpectedResultType) for nil errSecSuccess result")
+        }
+
+        // 2. `read(_:)` returning errSecSuccess with wrong byte lengths (0, 16, 33).
+        for badLength in [0, 16, 33] {
+            let badLengthStore = KeychainSecretStore(configuration: config, process: .app) { _ in
+                (errSecSuccess, .data(Data(repeating: 0xAA, count: badLength)))
+            }
+            if case .unreadable(let err) = SecretRead.read(.deviceKey, from: badLengthStore) {
+                #expect(err as? KeychainDecodeError == .badLength(badLength))
+            } else {
+                Issue.record("expected .unreadable(.badLength(\(badLength))) for wrong-length Keychain item")
+            }
+            #expect(throws: KeychainDecodeError.badLength(badLength)) {
+                _ = try badLengthStore.deviceKey()
+            }
+        }
+
+        // 3. `signOutTokenIDs()` returning errSecSuccess with unexpected result type or non-string account attr.
+        let badListTypeStore = KeychainSecretStore(configuration: config, process: .app) { _ in
+            (errSecSuccess, .string("not-rows"))
+        }
+        if case .unreadable(let err) = SecretRead.signOutTokenIDs(from: badListTypeStore) {
+            #expect(err as? KeychainDecodeError == .unexpectedResultType)
+        } else {
+            Issue.record("expected .unreadable(.unexpectedResultType) for non-array signOutTokenIDs result")
+        }
+
+        let badAttrTypeStore = KeychainSecretStore(configuration: config, process: .app) { _ in
+            (errSecSuccess, .rows([[accountAttr: .int(42)]]))
+        }
+        if case .unreadable(let err) = SecretRead.signOutTokenIDs(from: badAttrTypeStore) {
+            #expect(err as? KeychainDecodeError == .unexpectedResultType)
+        } else {
+            Issue.record("expected .unreadable(.unexpectedResultType) for non-string kSecAttrAccount")
+        }
+
+        // 4. `signOutTokenIDs()` returning a malformed matching item name.
+        for badName in ["sign-out-token.not-hex", "sign-out-token.abcd"] {
+            let malformedNameStore = KeychainSecretStore(configuration: config, process: .app) { _ in
+                (errSecSuccess, .rows([[accountAttr: .string(badName)]]))
+            }
+            if case .unreadable(let err) = SecretRead.signOutTokenIDs(from: malformedNameStore) {
+                #expect(err as? KeychainDecodeError == .malformedItemName(badName))
+            } else {
+                Issue.record("expected .unreadable(.malformedItemName) for \(badName)")
+            }
+        }
+
+        // 5. Unrelated app-group items are skipped cleanly, and ONLY `errSecItemNotFound` becomes `.absent`.
+        let unrelatedOnlyStore = KeychainSecretStore(configuration: config, process: .app) { _ in
+            (errSecSuccess, .rows([[accountAttr: .string("ended-session")]]))
+        }
+        if case .absent = SecretRead.signOutTokenIDs(from: unrelatedOnlyStore) {} else {
+            Issue.record("expected .absent when app-group contains only unrelated valid items")
+        }
+
+        let notFoundStore = KeychainSecretStore(configuration: config, process: .app) { _ in
+            (errSecItemNotFound, .none)
+        }
+        if case .absent = SecretRead.read(.deviceKey, from: notFoundStore) {} else {
+            Issue.record("expected .absent for errSecItemNotFound read")
+        }
+        if case .absent = SecretRead.signOutTokenIDs(from: notFoundStore) {} else {
+            Issue.record("expected .absent for errSecItemNotFound listing")
+        }
+    }
+    #endif
 }

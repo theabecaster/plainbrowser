@@ -280,10 +280,13 @@ public enum SecretRead {
     // MARK: Three-way reads
 
     /// Three-way read of raw secret bytes for `item` from `store`.
+    /// Only confirmed absence (`nil` from `errSecItemNotFound`) becomes `.absent`; an item with
+    /// non-32-byte data or any other error returns `.unreadable`.
     public static func read(_ item: SecretItem, from store: any SecretStore) -> ThreeWayRead<Data> {
         if let fault = FaultSeam.takeFault(for: item) { return .unreadable(fault) }
         do {
             if let data = try store.read(item) {
+                guard data.count == 32 else { return .unreadable(SecretStoreError.badLength) }
                 return .present(data)
             }
             return .absent

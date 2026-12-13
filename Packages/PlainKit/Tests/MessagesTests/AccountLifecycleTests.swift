@@ -3,6 +3,7 @@ import Foundation
 @testable import Messages
 import MessagesCore
 import PlainSQLite
+import Synchronization
 import Testing
 
 /// The account and device lifecycle of the Messages review (docs/research/messages-review-2026-12-05.md):
@@ -8022,11 +8023,26 @@ import Testing
                 let freshSessionRaw = Crypto.random32()
                 let freshSessionID = try #require(PendingSignOuts.id(of: freshSessionRaw))
                 try freshBaseKC.write(.session, freshSessionRaw)
-                freshBaseKC.refusesSignOutListing = { true }
+                // Q7: let `vault.sweep()`'s listing succeed (call 1) and fail ONLY the rebuild's
+                // listing inside `listPendingSignOuts()` -> `PendingSignOuts.readChecked` (call 2).
+                let kcListingCounts = Mutex<(calls: Int, failed: Int)>((0, 0))
+                freshBaseKC.refusesSignOutListing = {
+                    kcListingCounts.withLock { state in
+                        state.calls += 1
+                        if state.calls == 2 {
+                            state.failed += 1
+                            return true
+                        }
+                        return false
+                    }
+                }
                 let freshKC = FreshInstallSecrets(freshBaseKC, defaults: defaultsKC, directory: directory)
                 #expect(throws: SecretStoreError.keychain(-25308)) {
                     _ = try freshKC.read(.session)
                 }
+                let kcCounts = kcListingCounts.withLock { $0 }
+                #expect(kcCounts.calls == 2)
+                #expect(kcCounts.failed == 1)
                 #expect(try freshBaseKC.deviceKey() == devKeyKC)
                 #expect(defaultsKC.bool(forKey: FreshInstallSecrets.installedKey) == false)
                 #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
@@ -9097,5 +9113,418 @@ import Testing
                 await w.stop()
             }
         }
+    }
+
+    // MARK: Round 6: Q1 (ii)-(iii), Q2, Q3
+
+    /// Test-only `SecretStore` wrapper that can inject malformed raw bytes or decode errors for
+    /// `.deviceKey` and `.signOutToken` reads without modifying the backing `InMemorySecretStore`.
+    private final class MalformedSecretStore: SecretStore, @unchecked Sendable {
+        enum Override: Sendable {
+            case bytes(Data)
+            case error(any Error)
+        }
+
+        private let base: any SecretStore
+        private let lock = NSLock()
+        private var readOverrides: [SecretItem: Override] = [:]
+        private var extraSignOutIDs: [ID16] = []
+
+        init(_ base: any SecretStore) {
+            self.base = base
+        }
+
+        func setReadOverride(_ override: Override?, for item: SecretItem) {
+            lock.withLock { readOverrides[item] = override }
+        }
+
+        func setExtraSignOutIDs(_ ids: [ID16]) {
+            lock.withLock { extraSignOutIDs = ids }
+        }
+
+        func read(_ item: SecretItem) throws -> Data? {
+            if let override = lock.withLock({ readOverrides[item] }) {
+                switch override {
+                case .bytes(let data): return data
+                case .error(let error): throw error
+                }
+            }
+            return try base.read(item)
+        }
+
+        func write(_ item: SecretItem, _ value: Data) throws { try base.write(item, value) }
+        func delete(_ item: SecretItem) throws { try base.delete(item) }
+        func prekeyIDs() throws -> [ID16] { try base.prekeyIDs() }
+        func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try base.syncedAccountKeyIDs(account) }
+        func localAccountKeyAccounts() throws -> [ID16] { try base.localAccountKeyAccounts() }
+        func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try base.keptAccountKeyIDs(account) }
+        func resetProofNames() throws -> [ResetProofName] { try base.resetProofNames() }
+
+        func signOutTokenIDs() throws -> [ID16] {
+            var ids = try base.signOutTokenIDs()
+            let extra = lock.withLock { extraSignOutIDs }
+            for id in extra where !ids.contains(id) { ids.append(id) }
+            return ids.sorted { $0.hex < $1.hex }
+        }
+
+        func deleteDeviceItems() throws { try base.deleteDeviceItems() }
+    }
+
+    /// Round 6 Q1 (ii): malformed `signouts.json` + Keychain listing returning a `.signOutToken`
+    /// item with bad bytes (wrong length or mismatched id) must stay unreadable: no rebuild,
+    /// corrupt file kept unchanged, and no pending-key cleanup.
+    @Test(.timeLimit(.minutes(2)))
+    func malformedSignOutsWithBadKeychainTokenBytesNeverRebuildsOrCleansPendingKey() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r6-q1-rebuild-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let rawSecrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let badSecrets = MalformedSecretStore(SyncedSecretStore(local: rawSecrets, cloud: cloud))
+        var config = MessagesEngineConfiguration(
+            server: .dev,
+            directory: directory,
+            clientHeader: "ios/1/1",
+            secrets: badSecrets,
+            transport: phaseServer,
+            devAuthSecret: "x"
+        )
+        config.accountKeyWait = 0.1
+        config.accountKeyPoll = 0.05
+        config.enrollRetryDelay = nil
+        config.baseURL = Self.base
+        config.sleep = { _ in }
+        let engine = MessagesEngine(config)
+        let accountA = ID16.random()
+        let keyA = AccountKey()
+        try cloud.store(keyA, account: accountA)
+        try rawSecrets.storeMade(keyA, replacing: AccountKey().publicKey, account: accountA)
+        await engine.keepLocalKeyUntilSignedOut(accountA)
+
+        let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
+        let forgetURL = directory.appending(path: "forget-local-key")
+        let corruptBytes = Data("{corrupt".utf8)
+        try corruptBytes.write(to: signOutsURL, options: [.atomic])
+
+        let validToken = Crypto.random32()
+        let tokenID = try #require(PendingSignOuts.id(of: validToken))
+        var mismatchedToken = Crypto.random32()
+        while PendingSignOuts.id(of: mismatchedToken) == tokenID {
+            mismatchedToken = Crypto.random32()
+        }
+
+        // Case 1: listed `.signOutToken(tokenID)` returns wrong-length bytes (16 bytes).
+        badSecrets.setExtraSignOutIDs([tokenID])
+        badSecrets.setReadOverride(.bytes(Data(repeating: 0x11, count: 16)), for: .signOutToken(tokenID))
+        #expect(throws: SecretStoreError.badLength) {
+            _ = try PendingSignOuts.readChecked(in: directory, secrets: badSecrets)
+        }
+        await engine.forgetLocalKeyAfterSignOut()
+        #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
+        #expect(FileManager.default.fileExists(atPath: forgetURL.path))
+        #expect(try rawSecrets.localAccountKey(accountA) != nil)
+
+        // Case 2: listed `.signOutToken(tokenID)` returns 32 bytes whose hash id disagrees with `tokenID`.
+        badSecrets.setReadOverride(.bytes(mismatchedToken), for: .signOutToken(tokenID))
+        #expect(throws: SecretStoreError.badLength) {
+            _ = try PendingSignOuts.readChecked(in: directory, secrets: badSecrets)
+        }
+        await engine.forgetLocalKeyAfterSignOut()
+        #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
+        #expect(FileManager.default.fileExists(atPath: forgetURL.path))
+        #expect(try rawSecrets.localAccountKey(accountA) != nil)
+
+        // Recovery: valid 32-byte token matching `tokenID` rebuilds cleanly and keeps the key while pending.
+        badSecrets.setReadOverride(nil, for: .signOutToken(tokenID))
+        badSecrets.setExtraSignOutIDs([])
+        try rawSecrets.write(.signOutToken(tokenID), validToken)
+        let rebuilt = try PendingSignOuts.readChecked(in: directory, secrets: badSecrets)
+        #expect(rebuilt == [tokenID])
+        #expect(try PendingSignOuts.readChecked(in: directory) == [tokenID])
+        await engine.forgetLocalKeyAfterSignOut()
+        #expect(FileManager.default.fileExists(atPath: forgetURL.path))
+        #expect(try rawSecrets.localAccountKey(accountA) != nil)
+
+        try await engine.closeForTest()
+    }
+
+    /// Round 6 Q1 (iii): a malformed `.deviceKey` Keychain read at boot must be treated as
+    /// unreadable (never absent), preserving enrollment without triggering re-enrollment.
+    @Test(.timeLimit(.minutes(2)))
+    func malformedDeviceKeyAtBootNeverTriggersReEnrollment() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r6-q1-devkey-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let rawSecrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let initial = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: rawSecrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await initial.signUp(name: "ana", handle: "ana")
+        let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+        try await initial.engine.closeForTest()
+        await initial.engine.closeStore()
+        await initial.probe.stop()
+
+        // Restart with `.deviceKey` returning malformed 16-byte data: must stay enrolled and never re-enroll.
+        let badSecrets = MalformedSecretStore(SyncedSecretStore(local: rawSecrets, cloud: cloud))
+        badSecrets.setReadOverride(.bytes(Data(repeating: 0x55, count: 16)), for: .deviceKey)
+        var config = MessagesEngineConfiguration(
+            server: .dev,
+            directory: directory,
+            clientHeader: "ios/1/1",
+            secrets: badSecrets,
+            transport: phaseServer,
+            devAuthSecret: "x"
+        )
+        config.accountKeyWait = 0.1
+        config.accountKeyPoll = 0.05
+        config.enrollRetryDelay = nil
+        config.baseURL = Self.base
+        config.sleep = { _ in }
+        let restarted = MessagesEngine(config)
+        await restarted.boot()
+        await restarted.setActive(true)
+        let unreadableWhileBad = await restarted.deviceKeyUnreadable
+        let storeWhileBad = await restarted.store
+        let sessionWhileBad = await restarted.session
+        let enrollsWhileBad = await phaseServer.exact("POST /v1/devices")
+        #expect(unreadableWhileBad == true)
+        #expect(storeWhileBad == nil)
+        #expect(sessionWhileBad?.enrolled == true)
+        #expect(enrollsWhileBad == enrollsBefore)
+
+        // Restore valid device key: activation opens the existing store with zero re-enrollments.
+        badSecrets.setReadOverride(nil, for: .deviceKey)
+        await restarted.setActive(true)
+        try await eventually("device recovers to ready without re-enrollment") {
+            let state = await restarted.accountState
+            let conn = await restarted.connection
+            return state.isReady && conn == .connected
+        }
+        let unreadableAfter = await restarted.deviceKeyUnreadable
+        let storeAfter = await restarted.store
+        let enrollsAfter = await phaseServer.exact("POST /v1/devices")
+        #expect(unreadableAfter == false)
+        #expect(storeAfter != nil)
+        #expect(enrollsAfter == enrollsBefore)
+
+        try await restarted.closeForTest()
+    }
+
+    /// Round 6 Q2: explicit Sign Out while pending-sign-out list reconciliation is unresolved at
+    /// boot must not erase or skip leftovers; it remembers the Sign Out intent durably, shows the
+    /// pending/in-progress face (`.loading`) with no error, and completes automatically with
+    /// unsynced data in leftovers once foreground/launch retry resolves the read.
+    @Test(.timeLimit(.minutes(2)))
+    func explicitSignOutWhilePendingSignOutsUnreadableDefersInProgressAndCompletesWithLeftovers() async throws {
+        defer {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+        }
+
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r6-q2-signout-unresolved-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let tokenRaw = try #require(try secrets.read(.session))
+        let tokenID = try #require(PendingSignOuts.id(of: tokenRaw))
+
+        // Create unsynced settings while offline so Sign Out MUST capture them in leftovers.
+        for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
+            await phaseServer.fail(path, times: 1000)
+        }
+        try await within("queue unsynced readReceipts change") {
+            try await phone.engine.setReadReceipts(false)
+        }
+        try await phone.engine.closeForTest()
+        await phone.engine.closeStore()
+        await phone.probe.stop()
+
+        let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
+        let otherPendingID = ID16.random()
+        try PendingSignOuts.write([otherPendingID], in: directory)
+        let sessionURL = directory.appending(path: "session.json")
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let intentURL = directory.appending(path: "pending-signout-intent")
+
+        // Cold boot while `signouts.json` is unreadable.
+        FileRead.FaultSeam.fail(signOutsURL)
+        let restarted = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await restarted.engine.boot()
+        let unreadableAtBoot = await restarted.engine.pendingSignOutsUnreadable
+        let storeAtBoot = await restarted.engine.store
+        let tokenAtBoot = await restarted.engine.token
+        #expect(unreadableAtBoot == true)
+        #expect(storeAtBoot == nil)
+        #expect(tokenAtBoot == nil)
+
+        // User taps Sign Out: succeeds without error, erases nothing, enters pending/in-progress face.
+        try await within("explicit signOut defers in progress while pending list is unreadable") {
+            try await restarted.engine.signOut()
+        }
+        let stateWhilePending = await restarted.engine.accountState
+        let intentCached = await restarted.engine.cachedPendingSignOutIntent
+        #expect(stateWhilePending == .loading)
+        #expect(intentCached == true)
+        #expect(FileManager.default.fileExists(atPath: intentURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(try secrets.read(.session) == tokenRaw)
+        #expect(try secrets.signOutTokenIDs().isEmpty)
+
+        // Clear fault and run foreground retry: Sign Out completes automatically with unsynced
+        // settings captured in leftovers and the local session/store gone.
+        FileRead.FaultSeam.clear(signOutsURL)
+        await restarted.engine.setActive(true)
+        try await eventually("deferred Sign Out completes after foreground retry") {
+            let state = await restarted.probe.account
+            return state == .signedOut
+        }
+        await restarted.engine.leavingTask?.value
+        let intentAfter = await restarted.engine.cachedPendingSignOutIntent
+        let unreadableAfter = await restarted.engine.pendingSignOutsUnreadable
+        let pendingIDsAfter = try await restarted.engine.readPendingSignOutIDs()
+        let leftovers = try await restarted.engine.readLeftovers(tokenID)
+        #expect(intentAfter == false)
+        #expect(unreadableAfter == false)
+        #expect(!FileManager.default.fileExists(atPath: intentURL.path))
+        #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(pendingIDsAfter.contains(tokenID))
+        #expect(leftovers?.settings.isEmpty == false)
+
+        try await restarted.engine.closeForTest()
+        await restarted.probe.stop()
+    }
+
+    /// Round 6 Q3: a `history_out` row that cannot be decoded or sealed, or whose sealed id
+    /// disagrees with `record_id`, must cause `accountDataLeftovers()` to throw and abort Sign Out
+    /// before committing the pending token or erasing the store; once fixed, retry completes Sign
+    /// Out with the record in the leftovers.
+    @Test(.timeLimit(.minutes(2)))
+    func signOutAbortsOnBadHistoryOutRowAndCompletesWithLeftoversOnceFixed() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r6-q3-history-out-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountIDString = await phone.accountID
+        let accountA = try #require(ID16(uuidString: accountIDString))
+        let tokenRaw = try #require(try secrets.read(.session))
+        let tokenID = try #require(PendingSignOuts.id(of: tokenRaw))
+        let keysOpt = await phone.engine.accountDataKeys()
+        let keys = try #require(keysOpt)
+        let storeOpt = await phone.engine.store
+        let store = try #require(storeOpt)
+
+        for path in ["/v1/history", "/v1/auth", "/v1/devices"] {
+            await phaseServer.fail(path, times: 1000)
+        }
+
+        let validRecord = HistoryRecord.deleted(.init(
+            conversation: ID16.random(),
+            seq: 1,
+            at: 1_750_000_000_000,
+            author: accountA,
+            client: ID16.random()
+        ))
+        let validPlain = try validRecord.plaintext()
+        let validID = keys.recordID(of: validRecord)
+        let wrongID = Data(repeating: 0xAA, count: 16)
+        #expect(wrongID != validID)
+
+        let sessionURL = directory.appending(path: "session.json")
+        let storeURL = directory.appending(path: "messages.sqlite")
+
+        // 1. Undecodable `history_out.record`: `accountDataLeftovers()` throws and Sign Out defers
+        // in progress without committing the pending token or erasing the store.
+        try await store.write { db in
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [validID, Data([0xFF, 0x00, 0x01])]
+            )
+        }
+        await #expect(throws: MessagesEngine.SignOutLeftoversError.unreadableHistoryOutRow) {
+            _ = try await phone.engine.accountDataLeftovers()
+        }
+        try await within("user Sign Out defers on undecodable history_out row") {
+            try await phone.engine.signOut()
+        }
+        let stateWhileBad = await phone.engine.accountState
+        let intentWhileBad = await phone.engine.cachedPendingSignOutIntent
+        #expect(stateWhileBad == .loading)
+        #expect(intentWhileBad == true)
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(try secrets.read(.session) == tokenRaw)
+        #expect(try secrets.signOutTokenIDs().isEmpty)
+
+        // 2. Valid record bytes whose stored `record_id` disagrees with the sealed id: still throws
+        // and still refuses to erase on retry.
+        try await store.write { db in
+            try db.execute(sql: "DELETE FROM history_out")
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [wrongID, validPlain]
+            )
+        }
+        await #expect(throws: MessagesEngine.SignOutLeftoversError.unreadableHistoryOutRow) {
+            _ = try await phone.engine.accountDataLeftovers()
+        }
+        await phone.engine.reconcileSessionItem()
+        let stateWhileMismatched = await phone.engine.accountState
+        #expect(stateWhileMismatched == .loading)
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(try secrets.signOutTokenIDs().isEmpty)
+
+        // 3. Fix the row so it decodes and seals with matching id: foreground retry completes Sign
+        // Out with the record preserved in leftovers.
+        try await store.write { db in
+            try db.execute(sql: "DELETE FROM history_out")
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [validID, validPlain]
+            )
+        }
+        await phone.engine.setActive(true)
+        try await eventually("Sign Out completes once history_out row is readable") {
+            let state = await phone.probe.account
+            return state == .signedOut
+        }
+        await phone.engine.leavingTask?.value
+        let pendingIDsAfter = try await phone.engine.readPendingSignOutIDs()
+        let leftovers = try await phone.engine.readLeftovers(tokenID)
+        #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(pendingIDsAfter == [tokenID])
+        #expect(leftovers?.records.map(\.id) == [validID])
+
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
     }
 }

@@ -74,13 +74,11 @@ struct CommentsReadSession: SiteCommentsSession, Sendable {
     func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw MessagesError.notSignedIn }
 }
 
-/// The account a piece of comment work began under, known by its store: an answer that comes
-/// back after a Sign Out, or once another account is signed in, writes nothing and reports
-/// nothing to the account now signed in. Every Sign Out, Delete Account and switch of account
-/// closes the store and opens another (`eraseLocalNow`), and this holds the old one, so it is
-/// never mistaken for its successor. The session epoch is not the test: a sign-in again to the
-/// same account bumps it but keeps the store and its rows, whose work is still this account's.
+/// The session and store a piece of comment work began under: an answer that comes back after a
+/// Sign Out, a same-store session replacement, or once another account is signed in, writes
+/// nothing and reports nothing to the session now active.
 struct CommentWorkSession: Sendable {
+    let key: SessionKey
     let store: MessagesStore
 }
 
@@ -106,42 +104,58 @@ final class CommentClearFence: @unchecked Sendable {
     func unchanged(since generation: Int) -> Bool { lock.withLock { _generation == generation && _running == 0 } }
 }
 
-/// The account a request of comment work must be signed as, by its store (`MessagesEngine
+/// The session and store a request of comment work must be signed as (`MessagesEngine
 /// .sending(as:_:)`). The work holds that store for as long as its requests run, so the store
-/// is never freed and its identifier never reused meanwhile.
+/// is never freed and its identifier never reused meanwhile; `sessionKey` additionally enforces
+/// session identity across same-store replacements and storeless sessions (M2).
 enum CommentRequestAccount {
     @TaskLocal static var store: ObjectIdentifier?
+    @TaskLocal static var sessionKey: SessionKey?
 }
 
 extension MessagesEngine {
     nonisolated static func commentKey(_ id: UUID) -> String { id.uuidString.lowercased() }
 
-    /// The account comment work starts under; nil signed out.
+    /// The session and store comment work starts under; nil signed out or without a store.
     func commentWorkSession() -> CommentWorkSession? {
-        store.map { CommentWorkSession(store: $0.base) }
+        guard let s = scope, let store = s.store else { return nil }
+        return CommentWorkSession(key: s.key, store: store.base)
     }
 
-    /// The live lease-checked store for `work`, or nil once signed out or switched to another
-    /// account (or if the bound session retired).
+    /// The live lease-checked store for `work`, or nil once signed out, replaced (even same-store),
+    /// or switched to another account.
     func currentStore(for work: CommentWorkSession) -> SessionStore? {
-        guard let store = self.store, store.base === work.store else { return nil }
+        guard let s = scope, s.key == work.key, let store = s.store, store.base === work.store else { return nil }
         return store
     }
 
-    /// Still the account `work` began under: no Sign Out, no other account, since.
+    /// Still the live session `work` began under: no Sign Out, replacement, or other account since.
     func isCurrent(_ work: CommentWorkSession) -> Bool {
         currentStore(for: work) != nil
     }
 
-    /// Runs `body` with its requests bound to `work`'s account: `authorizedData` signs one only
-    /// while that account is still signed in, so a post that reaches the network after a Sign
-    /// Out or a switch of account is never sent as the account signed in now (it fails as not
-    /// signed in). Nil: no account, so nothing to bind.
+    /// Runs `body` with its requests bound to `work`'s session and store: `authorizedData` signs
+    /// one only while that session is still live, so a post that reaches the network after a Sign
+    /// Out, same-store session replacement, or switch of account is never sent as the successor
+    /// (it fails as not signed in). When `work` is nil, `sessionKey` still binds the request.
     nonisolated static func sending<T: Sendable>(
         as work: CommentWorkSession?, _ body: () async -> T
     ) async -> T {
-        guard let work else { return await body() }
-        return await CommentRequestAccount.$store.withValue(ObjectIdentifier(work.store)) { await body() }
+        await sending(as: work, sessionKey: work?.key, body)
+    }
+
+    nonisolated static func sending<T: Sendable>(
+        as work: CommentWorkSession?, sessionKey: SessionKey?, _ body: () async -> T
+    ) async -> T {
+        let key = work?.key ?? sessionKey
+        let storeID = work.map { ObjectIdentifier($0.store) }
+        return await MessagesEngine.$bound.withValue(key) {
+            await CommentRequestAccount.$sessionKey.withValue(key) {
+                await CommentRequestAccount.$store.withValue(storeID) {
+                    await body()
+                }
+            }
+        }
     }
 
     // MARK: The calls
@@ -219,49 +233,61 @@ extension MessagesEngine {
     func postComment(
         _ draft: CommentMentionDraft, post: @escaping @Sendable () async -> Result<Comment, CommentsError>
     ) async -> Result<Comment, CommentsError> {
+        await boot()
+        let originKey = Self.bound ?? current.key
         // Its own task: a sheet that closes (and cancels its work) never stops the post's answer
-        // from deciding the cards (design §2.2, edge case 17).
-        let task = Task { await self.runPost(draft, post: post) }
+        // from deciding the cards (design §2.2, edge case 17). Bound to its originating session
+        // before freezing reservations and kept through authorization, delivery, and cleanup (M2).
+        let task = Self.$bound.withValue(originKey) {
+            Task { await self.runPost(draft, originKey: originKey, post: post) }
+        }
         return await task.value
     }
 
     private func runPost(
-        _ draft: CommentMentionDraft, post: @Sendable () async -> Result<Comment, CommentsError>
+        _ draft: CommentMentionDraft, originKey: SessionKey, post: @Sendable () async -> Result<Comment, CommentsError>
     ) async -> Result<Comment, CommentsError> {
         await boot()
-        // The account that tapped Post, checked before anything is written: from here the work
-        // is bound to its store, and the request is signed only as it.
-        if let account = draft.account, session?.accountID.lowercased() != account.lowercased() {
-            return .failure(.notSignedIn)
+        return await Self.$bound.withValue(originKey) {
+            guard let liveScope = self.scope else { return .failure(.notSignedIn) }
+            // The account that tapped Post, checked before anything is written: from here the work
+            // is bound to its session and store, and the request is signed only as it.
+            if let account = draft.account, liveScope.stored?.accountID.lowercased() != account.lowercased() {
+                return .failure(.notSignedIn)
+            }
+            let key = Self.commentKey(draft.commentID)
+            let workSession = self.commentWorkSession()
+            let frozen = await self.freezeCommentMentions(draft)
+            // The reservations commit before the post is sent; not written, the post fails with
+            // today's line ("Couldn't post.") and Try Again freezes them again.
+            if frozen == .failed { return .failure(.server) }
+            if let work = self.commentMentionAfterFreeze { await work() }
+            // Signed out, replaced (even same-store), or another account while the reservations
+            // were written: the draft is that session's, and nothing is sent (the sheet keeps the words).
+            guard self.scope?.key == originKey else { return .failure(.notSignedIn) }
+            if let workSession, !self.isCurrent(workSession) { return .failure(.notSignedIn) }
+            // No rows of this comment: the post only posts, bound to the originating session key
+            // even when no store exists (M2).
+            guard case .frozen(let earlierUnknown) = frozen, let workSession else {
+                return await Self.sending(as: workSession, sessionKey: originKey, post)
+            }
+            self.commentPostsInFlight[key, default: 0] += 1
+            let result = await Self.sending(as: workSession, sessionKey: originKey, post)
+            // Signed out, replaced (even same-store), or another account meanwhile: retired work
+            // never writes under the successor's lease or touches its in-flight count.
+            guard let activeStore = self.currentStore(for: workSession) else { return result }
+            self.commentPostsInFlight[key] = (self.commentPostsInFlight[key] ?? 1) - 1
+            if self.commentPostsInFlight[key] == 0 { self.commentPostsInFlight[key] = nil }
+            switch result {
+            case .success(let comment):
+                await self.deliverCommentMentions(comment, host: draft.host)
+            case .failure(let error):
+                await self.postFailed(key, error, earlierUnknown: earlierUnknown, store: activeStore)
+            }
+            // A card whose enqueue failed, or a lost answer, leaves its row `waiting`.
+            self.scheduleCommentUpkeep()
+            return result
         }
-        let key = Self.commentKey(draft.commentID)
-        let session = commentWorkSession()
-        let frozen = await freezeCommentMentions(draft)
-        // The reservations commit before the post is sent; not written, the post fails with
-        // today's line ("Couldn't post.") and Try Again freezes them again.
-        if frozen == .failed { return .failure(.server) }
-        if let work = commentMentionAfterFreeze { await work() }
-        // Signed out, or another account, while the reservations were written: the draft is
-        // that account's, and nothing is sent (the sheet keeps the words).
-        if let session, !isCurrent(session) { return .failure(.notSignedIn) }
-        // No rows of this comment: the post only posts, as the account that tapped Post.
-        guard case .frozen(let earlierUnknown) = frozen, let session else { return await Self.sending(as: session, post) }
-        commentPostsInFlight[key, default: 0] += 1
-        let result = await Self.sending(as: session, post)
-        // Signed out or another account meanwhile: the rows went with the old store (and the
-        // count of posts in flight with them), and the answer decides nothing in the new one.
-        guard let activeStore = currentStore(for: session) else { return result }
-        commentPostsInFlight[key] = (commentPostsInFlight[key] ?? 1) - 1
-        if commentPostsInFlight[key] == 0 { commentPostsInFlight[key] = nil }
-        switch result {
-        case .success(let comment):
-            await deliverCommentMentions(comment, host: draft.host)
-        case .failure(let error):
-            await postFailed(key, error, earlierUnknown: earlierUnknown, store: activeStore)
-        }
-        // A card whose enqueue failed, or a lost answer, leaves its row `waiting`.
-        scheduleCommentUpkeep()
-        return result
     }
 
     /// Step 1: one row per recipient, upserted: the reservation, keyed by comment and recipient.
@@ -640,9 +666,17 @@ extension MessagesEngine {
     func deleteComment(_ id: UUID, host: String, tappedAt: Date, account: String? = nil) async -> CommentDeleteOutcome {
         let tap = UInt64(max(0, tappedAt.timeIntervalSince1970 * 1000))
         guard Self.withinDeleteWindow(id, tappedAtMs: tap) else { return .outsideWindow }
+        await boot()
         // Its own task, as a post's: the delete is the engine's from here, whatever the sheet does.
         // One at a time per comment: a second tap (another sheet) joins the one under way.
-        return await coalescedDelete(Self.commentKey(id)) { await self.runDelete(id, host: host, tappedAtMs: tap, account: account) }
+        // Bound to the originating session before coalescing (including task creation and completion
+        // cleanup) so an old completion after session replacement never touches the successor's
+        // `commentDeletesInFlight` or `commentDeleteTasks` (M1).
+        return await withSession(orElse: .notDeleted(.notSignedIn)) {
+            await self.coalescedDelete(Self.commentKey(id)) {
+                await self.runDelete(id, host: host, tappedAtMs: tap, account: account)
+            }
+        }
     }
 
     /// `account` (an account id), when given, is the one signed in now. Nil asks nothing.
@@ -652,20 +686,26 @@ extension MessagesEngine {
     }
 
     /// Runs `work`, the one Delete of `key` under way, or joins the one already running. The
-    /// check and the registration happen in one turn of the actor, before any suspension.
+    /// check and the registration happen in one turn of the actor, before any suspension, bound
+    /// to the originating session so completion cleanup never crosses sessions (M1).
     private func coalescedDelete(
         _ key: String, _ work: @escaping @Sendable () async -> CommentDeleteOutcome
     ) async -> CommentDeleteOutcome {
+        guard let originKey = scope?.key else { return .notDeleted(.notSignedIn) }
         if let running = commentDeleteTasks[key] {
             commentDeleteJoins += 1
             return await running.task.value
         }
         commentDeleteRun += 1
         let run = commentDeleteRun
-        let task = Task { await work() }
+        let task = Self.$bound.withValue(originKey) {
+            Task { await work() }
+        }
         commentDeleteTasks[key] = (run, task)
         let outcome = await task.value
-        if commentDeleteTasks[key]?.run == run { commentDeleteTasks[key] = nil }
+        if scope?.key == originKey, commentDeleteTasks[key]?.run == run {
+            commentDeleteTasks[key] = nil
+        }
         return outcome
     }
 
@@ -808,6 +848,12 @@ extension MessagesEngine {
     /// asks `GET …/mine` no sooner than 10 minutes after the last DELETE left. A confirmed row
     /// whose cards were not taken back yet takes them back.
     func settleCommentRetractions() async {
+        await withSession(orElse: ()) {
+            await self.performSettleCommentRetractions()
+        }
+    }
+
+    private func performSettleCommentRetractions() async {
         guard let session = commentWorkSession(), let startStore = currentStore(for: session), own != nil else { return }
         struct Pending: Sendable {
             var key: String

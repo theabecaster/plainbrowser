@@ -86,7 +86,17 @@ struct ShareSender: Sendable {
     /// bundle is left, so the app seals it afresh if the record is handed to it.
     func deliver(_ open: OpenHandoff, session: MessagesSessionFile) async -> Result<HandoffRecord.Sent, ShareFailure> {
         // An earlier attempt with no answer: the identical bytes (api §14 "Reseal rule").
-        var stored = open.bundle
+        // Unreadable bundle -> `.needsPlain` with original files untouched; never reseal or replace
+        // a bundle whose server outcome is unknown (round 6, Q6).
+        var stored: Data?
+        switch open.readBundleThreeWay() {
+        case .present(let data):
+            stored = data
+        case .absent:
+            stored = nil
+        case .unreadable:
+            return .failure(.needsPlain)
+        }
         for _ in 0..<ShareSendChoices.attempts {
             // Before sealing and before sending (protocol §14 "Generations and invalidation").
             switch MessagesSessionFile.readThreeWay(files.session) {
@@ -306,7 +316,14 @@ struct ShareSender: Sendable {
     private func uploadedPicture(for open: OpenHandoff, session: MessagesSessionFile, token: Data) async throws -> HandoffRecord.Picture? {
         let message = MessagesEngine.linkAsTextUnlessHTTPS(open.record.content.message)
         guard message.card != nil, let jpeg = message.cardImage else { return nil }
-        if let earlier = open.pictureRef { return earlier }
+        switch open.readPictureRefThreeWay() {
+        case .present(let earlier):
+            return earlier
+        case .absent:
+            break
+        case .unreadable:
+            throw Refusal.failed(.needsPlain)
+        }
         guard let size = MessagesEngine.pixelSize(jpeg) else { return nil }
         let key = Crypto.random32()
         guard let sealed = try? AttachmentCipher.seal(jpeg, key: key) else { return nil }

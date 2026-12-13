@@ -283,7 +283,8 @@ extension MessagesEngine {
                     return nil
                 }
                 guard !self.sessionFileUnreadable, !self.pendingDeletesUnreadable, !self.pendingFolderEraseUnreadable,
-                      !self.localFilesUnreadable, !self.pendingSignOutsUnreadable
+                      !self.localFilesUnreadable, !self.pendingSignOutsUnreadable,
+                      !self.pendingSignOutIntentUnreadable, !self.cachedPendingSignOutIntent
                 else {
                     throw MessagesError.server(code: "keychain")
                 }
@@ -1820,7 +1821,7 @@ extension MessagesEngine {
     func backgroundRefresh() async {
         let wasBooted = booted
         await boot()
-        if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
+        if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent { await reconcileSessionItem() }
         await retryPendingSignOut()
         await withSession(orElse: ()) {
             guard let session, session.enrolled, !session.invalid, !session.banned, store != nil else { return }
@@ -1847,12 +1848,50 @@ extension MessagesEngine {
     /// `messagesSignOutFlushWait`, so the erase never hangs on the network (sync minors). What
     /// did not go is kept, sealed, beside the pending sign-out and sent with its session first;
     /// while it waits, the device stays in the list (its removal would end that session).
+    /// Thrown by `accountDataLeftovers()` when a `history_out` row cannot be decoded or sealed, or
+    /// its sealed id disagrees with the stored `record_id`, so Sign Out aborts before committing
+    /// the pending token or erasing the store (round 6, Q3).
+    enum SignOutLeftoversError: Error, Equatable, Sendable {
+        case unreadableHistoryOutRow
+    }
+
     func signOut() async throws {
         let wasBooted = booted
         await boot()
-        if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
+        let hadPendingIntent = cachedPendingSignOutIntent
+        if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent {
+            await reconcileSessionItem()
+        }
+        // A remembered Sign Out intent already completed inside `reconcileSessionItem()`.
+        if hadPendingIntent, !cachedPendingSignOutIntent, current.stored == nil, !hasUnresolvedSignOutState {
+            return
+        }
+        // Boot ownership or pending-sign-out reconciliation is still unresolved (Q2): never proceed
+        // with `held == nil`, skip leftovers, or erase. Remember the Sign Out intent durably and
+        // show the pending/in-progress face (`.loading`) until foreground/launch retry resolves it.
+        if hasUnresolvedSignOutState {
+            rememberPendingSignOutIntent()
+            Self.$bound.withValue(current.key) { emitAccount() }
+            return
+        }
+        let deferred = try await performExplicitSignOut(deferOnUnreadableHistory: true)
+        if deferred {
+            rememberPendingSignOutIntent()
+            Self.$bound.withValue(current.key) { emitAccount() }
+        }
+    }
+
+    /// Runs explicit Sign Out inside `withReplacingSession`. Returns `true` when Sign Out was
+    /// deferred before committing or erasing (unresolved boot state or an unreadable `history_out`
+    /// row in Q2/Q3) so the caller keeps the pending/in-progress face and retries on recovery.
+    private func performExplicitSignOut(deferOnUnreadableHistory: Bool) async throws -> Bool {
+        var deferred = false
         try await withReplacingSession {
             let startKey = scope?.key ?? current.key
+            if hasUnresolvedSignOutState {
+                deferred = true
+                return startKey
+            }
             let held = token
             // A key a scan brought leaves the Keychain with Sign Out, not after it (§7.3: the phone
             // may be borrowed, and put away the moment it says signed out). What still needs it (the
@@ -1879,6 +1918,9 @@ extension MessagesEngine {
                 await flushBeforeSignOut()
                 do {
                     leftovers = try await accountDataLeftovers()
+                } catch is SignOutLeftoversError where deferOnUnreadableHistory {
+                    deferred = true
+                    return startKey
                 } catch let error as MessagesError {
                     throw error
                 } catch {
@@ -1924,6 +1966,40 @@ extension MessagesEngine {
                 }
             }
             return erasedKey
+        }
+        return deferred
+    }
+
+    /// Completes a remembered explicit Sign Out intent once boot ownership and pending-sign-out
+    /// reconciliation have resolved (Q2, Q3). Concurrent callers share the single in-flight pass.
+    func finishPendingSignOutIntent() async {
+        if let running = pendingSignOutIntentTask {
+            await running.value
+            return
+        }
+        guard cachedPendingSignOutIntent, !hasUnresolvedSignOutState, current.stored != nil else { return }
+        let task = MessagesEngine.$bound.withValue(nil) {
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task { await self.performPendingSignOutIntent() }
+            }
+        }
+        pendingSignOutIntentTask = task
+        await task.value
+        if pendingSignOutIntentTask == task { pendingSignOutIntentTask = nil }
+    }
+
+    private func performPendingSignOutIntent() async {
+        guard cachedPendingSignOutIntent, !hasUnresolvedSignOutState, current.stored != nil else { return }
+        do {
+            let deferred = try await performExplicitSignOut(deferOnUnreadableHistory: true)
+            if deferred {
+                rememberPendingSignOutIntent()
+                Self.$bound.withValue(current.key) { emitAccount() }
+            }
+        } catch {
+            Self.logFailure("messages.pendingSignOut", error)
+            rememberPendingSignOutIntent()
+            Self.$bound.withValue(current.key) { emitAccount() }
         }
     }
 
@@ -2063,7 +2139,18 @@ extension MessagesEngine {
             )
         }
         for row in waiting.0 {
-            guard let record = HistoryRecord.parse(row.plain), let sealed = try? keys.sealRecord(record), sealed.id == row.id else { continue }
+            guard let record = HistoryRecord.parse(row.plain) else {
+                throw SignOutLeftoversError.unreadableHistoryOutRow
+            }
+            let sealed: (id: Data, blob: Data)
+            do {
+                sealed = try keys.sealRecord(record)
+            } catch {
+                throw SignOutLeftoversError.unreadableHistoryOutRow
+            }
+            guard sealed.id == row.id else {
+                throw SignOutLeftoversError.unreadableHistoryOutRow
+            }
             left.records.append(.init(id: sealed.id, blob: sealed.blob))
         }
         left.forget = waiting.1
@@ -3479,6 +3566,59 @@ extension MessagesEngine {
 
     private var pendingDeletesURL: URL? { config.directory?.appending(path: "pending-deletes.json") }
     private var pendingFolderEraseURL: URL? { config.directory?.appending(path: "pending-folder-erase") }
+    private var pendingSignOutIntentURL: URL? { config.directory?.appending(path: "pending-signout-intent") }
+
+    func readPendingSignOutIntent() throws -> Bool {
+        guard let url = pendingSignOutIntentURL else { return memoryPendingSignOutIntent }
+        return try FileRead.bytes(at: url).valueOrAbsent() != nil
+    }
+
+    private func savePendingSignOutIntent(_ pending: Bool) throws {
+        guard let url = pendingSignOutIntentURL, let directory = config.directory else {
+            memoryPendingSignOutIntent = pending
+            cachedPendingSignOutIntent = pending
+            pendingSignOutIntentUnreadable = false
+            return
+        }
+        if !pending {
+            try FileRead.removeIfPresent(at: url)
+            cachedPendingSignOutIntent = false
+            pendingSignOutIntentUnreadable = false
+            return
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([1]).write(to: url, options: [.atomic])
+        cachedPendingSignOutIntent = true
+        pendingSignOutIntentUnreadable = false
+        #if os(iOS)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path
+        )
+        #endif
+    }
+
+    func rememberPendingSignOutIntent() {
+        cachedPendingSignOutIntent = true
+        pendingSignOutIntentUnreadable = false
+        do {
+            try savePendingSignOutIntent(true)
+        } catch {
+            Self.logFailure("messages.pendingSignOut", error)
+        }
+    }
+
+    func clearPendingSignOutIntent() {
+        cachedPendingSignOutIntent = false
+        memoryPendingSignOutIntent = false
+        pendingSignOutIntentUnreadable = false
+        if let url = pendingSignOutIntentURL {
+            do {
+                try FileRead.removeIfPresent(at: url)
+            } catch {
+                Self.logFailure("messages.pendingSignOut", error)
+            }
+        }
+    }
 
     func readPendingFolderErase() throws -> Bool {
         pendingFolderEraseReads += 1
@@ -3687,6 +3827,7 @@ extension MessagesEngine {
         signupTicket = nil
         pendingSwitch = nil
         endNotice = notice
+        clearPendingSignOutIntent()
         Self.$bound.withValue(fresh.key) {
             emit(.joinedKey(false))
             writeSessionFile(signedIn: false)

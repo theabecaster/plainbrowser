@@ -87,12 +87,20 @@ nonisolated enum PendingSignOuts {
     }
 
     /// Rebuilds the pending sign-out id list from durable Keychain `.signOutToken` items using
-    /// the Keychain three-way read primitive. Throws if listing or reading any item is unreadable.
+    /// the Keychain three-way read primitive. Requires valid 32-byte token bytes whose derived id
+    /// matches each listed item id; anything else (unreadable, missing, wrong length, or
+    /// mismatched id) throws so the malformed file stays untouched for retry.
     static func rebuildFromKeychain(_ secrets: any SecretStore) throws -> [ID16] {
         let listed = try secrets.readSignOutTokenIDsThreeWay().valueOrAbsent() ?? []
         var rebuilt: [ID16] = []
         for id in listed {
-            if let raw = try secrets.readThreeWay(.signOutToken(id)).valueOrAbsent(), raw.count == 32 {
+            guard let raw = try secrets.readThreeWay(.signOutToken(id)).valueOrAbsent(),
+                  raw.count == 32,
+                  PendingSignOuts.id(of: raw) == id
+            else {
+                throw SecretStoreError.badLength
+            }
+            if !rebuilt.contains(id) {
                 rebuilt.append(id)
             }
         }

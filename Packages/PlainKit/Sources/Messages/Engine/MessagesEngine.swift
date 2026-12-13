@@ -1066,6 +1066,20 @@ actor MessagesEngine: MessagesBackend {
     /// whether a booted session is an interrupted Sign Out: store open and resume wait until the
     /// pending sign-out state can be read (round 12, A8).
     var pendingSignOutsUnreadable = false
+    /// True when an explicit Sign Out could not finish yet (boot ownership or pending-sign-out
+    /// reconciliation unresolved, or an unreadable `history_out` row in leftovers): remembered
+    /// durably in `pending-signout-intent` so Sign Out shows the pending/in-progress face
+    /// (`.loading`) and completes automatically once foreground/launch retry resolves the reads
+    /// (round 6, Q2/Q3).
+    var cachedPendingSignOutIntent = false
+    /// In-memory mirror of `pending-signout-intent` when there is no folder (tests).
+    var memoryPendingSignOutIntent = false
+    /// True when reading `pending-signout-intent` failed at boot: fail closed in `.loading` and
+    /// retry in `reconcileSessionItem()`.
+    var pendingSignOutIntentUnreadable = false
+    /// In-flight completion task for a remembered Sign Out intent so concurrent retries share one
+    /// pass without re-entering `reconcileSessionItem()`.
+    var pendingSignOutIntentTask: Task<Void, Never>?
     /// In-flight `reconcileSessionItem` task so concurrent callers share one reconciliation pass.
     var reconcileTask: Task<Void, Never>?
     /// The `(account, sessionKey)` last erased by a `deleteAccountKey: true` erase, so
@@ -1560,7 +1574,8 @@ actor MessagesEngine: MessagesBackend {
         guard booted else { return .loading }
         if updateRequired { return .updateRequired }
         if sessionFileUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable
-            || localFilesUnreadable || pendingSignOutsUnreadable
+            || localFilesUnreadable || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
+            || cachedPendingSignOutIntent
         {
             return .loading
         }
@@ -1814,6 +1829,13 @@ actor MessagesEngine: MessagesBackend {
             cachedPendingFolderErase = false
             pendingFolderEraseUnreadable = true
         }
+        do {
+            cachedPendingSignOutIntent = try readPendingSignOutIntent()
+            pendingSignOutIntentUnreadable = false
+        } catch {
+            cachedPendingSignOutIntent = false
+            pendingSignOutIntentUnreadable = true
+        }
         switch readSessionFile() {
         case .loaded(let stored):
             current.stored = stored
@@ -1847,6 +1869,7 @@ actor MessagesEngine: MessagesBackend {
         endNotice = (
             pendingDelete || cachedPendingFolderErase || sessionFileUnreadable
                 || pendingDeletesUnreadable || pendingFolderEraseUnreadable || localFilesUnreadable
+                || pendingSignOutIntentUnreadable || cachedPendingSignOutIntent
         ) ? nil : current.stored?.ended
         if let hook = bootBeforeStoreOpenHookForTest { await hook() }
         await reconcileSessionItem(duringBoot: true)
@@ -1865,7 +1888,8 @@ actor MessagesEngine: MessagesBackend {
         }
         guard duringBoot || sessionFileUnreadable || sessionItemUnreadable || deviceKeyUnreadable
             || storeOpenUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable
-            || localFilesUnreadable || pendingSignOutsUnreadable
+            || localFilesUnreadable || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
+            || (cachedPendingSignOutIntent && pendingSignOutIntentTask == nil)
         else { return }
         let task = MessagesEngine.$bound.withValue(nil) {
             LifecycleGateContext.$heldEngines.withValue([]) {
@@ -1875,12 +1899,15 @@ actor MessagesEngine: MessagesBackend {
         reconcileTask = task
         await task.value
         if reconcileTask == task { reconcileTask = nil }
+        if cachedPendingSignOutIntent, pendingSignOutIntentTask == nil, !hasUnresolvedSignOutState, current.stored != nil {
+            await finishPendingSignOutIntent()
+        }
     }
 
     private func performReconcileSessionItem(duringBoot: Bool) async {
         let wasUnreadable = sessionFileUnreadable || sessionItemUnreadable || deviceKeyUnreadable
             || storeOpenUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable
-            || localFilesUnreadable || pendingSignOutsUnreadable
+            || localFilesUnreadable || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
         let startKey = current.key
         if sessionFileUnreadable {
             guard !duringBoot else { return }
@@ -1950,6 +1977,15 @@ actor MessagesEngine: MessagesBackend {
                 cachedPendingFolderErase = true
             }
         }
+        if pendingSignOutIntentUnreadable {
+            guard !duringBoot else { return }
+            do {
+                cachedPendingSignOutIntent = try readPendingSignOutIntent()
+                pendingSignOutIntentUnreadable = false
+            } catch {
+                return
+            }
+        }
         if wasUnreadable, let stored = current.stored {
             let pendingDelete = ID16(uuidString: stored.accountID).map {
                 if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
@@ -1994,6 +2030,9 @@ actor MessagesEngine: MessagesBackend {
             deviceKeyUnreadable = false
             storeOpenUnreadable = false
             pendingSignOutsUnreadable = false
+            if cachedPendingSignOutIntent {
+                clearPendingSignOutIntent()
+            }
             if wasUnreadable, current.key == startKey, current.live {
                 Self.$bound.withValue(current.key) { emitAccount() }
             }
@@ -2071,7 +2110,7 @@ actor MessagesEngine: MessagesBackend {
                     }
                 }
             }
-            if wasUnreadable, current.key == startKey, current.live {
+            if wasUnreadable, !cachedPendingSignOutIntent, current.key == startKey, current.live {
                 await Self.$bound.withValue(current.key) {
                     emitProfile()
                     emitAccount()
@@ -2240,7 +2279,7 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
-            if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
+            if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent { await reconcileSessionItem() }
             // A sign-out the server never heard of, then the start's owed clean-up and ended-token
             // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
             // status checks never race on the same token.
@@ -2289,14 +2328,21 @@ actor MessagesEngine: MessagesBackend {
     var hasUnreadableBootState: Bool {
         sessionFileUnreadable || deviceKeyUnreadable || storeOpenUnreadable
             || pendingDeletesUnreadable || pendingFolderEraseUnreadable || localFilesUnreadable
-            || pendingSignOutsUnreadable
+            || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
+    }
+
+    /// True while boot ownership (session file, token, store/device key, markers) or pending
+    /// sign-out reconciliation is unresolved, so explicit Sign Out must defer rather than proceed
+    /// with `held == nil` or skip leftovers (round 6, Q2).
+    var hasUnresolvedSignOutState: Bool {
+        hasUnreadableBootState || sessionItemUnreadable
     }
 
     /// Continues whatever the account's state needs: enrollment, then the loops.
     func resume() async {
         guard let s = scope, active, !updateRequired, !deviceKeyUnreadable, !storeOpenUnreadable,
               !pendingDeletesUnreadable, !pendingFolderEraseUnreadable, !localFilesUnreadable,
-              !pendingSignOutsUnreadable,
+              !pendingSignOutsUnreadable, !pendingSignOutIntentUnreadable, !cachedPendingSignOutIntent,
               let session = s.stored, !session.invalid, !session.banned, let token = s.token, session.handle != nil
         else { return }
         if !session.enrolled || s.store == nil {
@@ -2666,9 +2712,10 @@ actor MessagesEngine: MessagesBackend {
         let wasBooted = bootCompleted
         await boot()
         if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
-        let key = Self.bound ?? current.key
+        let key = CommentRequestAccount.sessionKey ?? Self.bound ?? current.key
         return Self.$bound.withValue(key) {
             guard let s = scope, let stored = s.stored, !stored.invalid, let token = s.token else { return nil }
+            if let requiredKey = CommentRequestAccount.sessionKey, s.key != requiredKey { return nil }
             return (key, token)
         }
     }
@@ -2677,10 +2724,12 @@ actor MessagesEngine: MessagesBackend {
         let wasBooted = bootCompleted
         await boot()
         if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
-        let key = Self.bound ?? current.key
+        let key = CommentRequestAccount.sessionKey ?? Self.bound ?? current.key
         return Self.$bound.withValue(key) {
             guard let s = scope, let stored = s.stored, stored.enrolled, !stored.invalid, let token = s.token else { return nil }
-            // A request bound to an account (comment mentions' post) is signed only as that one.
+            // A request bound to a session (comment mentions' post) is signed only as that session,
+            // including when no store exists or after a same-store session replacement (M2).
+            if let requiredKey = CommentRequestAccount.sessionKey, s.key != requiredKey { return nil }
             if let bound = CommentRequestAccount.store, s.store.map({ ObjectIdentifier($0.base) }) != bound { return nil }
             return (key, token)
         }

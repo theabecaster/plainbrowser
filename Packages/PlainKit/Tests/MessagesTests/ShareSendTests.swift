@@ -1902,6 +1902,136 @@ import Testing
 
         await w.stop()
     }
+
+    /// Transport wrapper for Q6 that records every `POST /v1/bundles` request body while
+    /// forwarding all requests to `FakeServer`.
+    actor RecordingBundleTransport: MessagesTransport {
+        private let server: FakeServer
+        private(set) var bundleBodies: [Data] = []
+
+        init(server: FakeServer) {
+            self.server = server
+        }
+
+        func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            if request.httpMethod == "POST", request.url?.path == "/v1/bundles", let body = request.httpBody {
+                bundleBodies.append(body)
+            }
+            return try await server.data(for: request)
+        }
+
+        func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+            try await server.stream(for: request)
+        }
+    }
+
+    /// Round 6 Q6: a kept-handoff retry whose stored `bundle.bin` or `picture-ref.json` is
+    /// unreadable must return `.needsPlain` with the original files untouched (never resealing,
+    /// replacing, or posting different bytes); once readable again, retry sends the identical
+    /// bundle bytes / reuses the existing picture reference.
+    @Test(.timeLimit(.minutes(2)))
+    func keptHandoffRetryWithUnreadableBundleOrPictureRefReturnsNeedsPlainAndPreservesBytes() async throws {
+        defer { FileRead.FaultSeam.clearAll() }
+
+        // Part 1: unreadable `bundle.bin` on a kept record whose earlier POST outcome is unknown.
+        let w = try await Self.world(activate: false)
+        let recorder = RecordingBundleTransport(server: w.pair.server)
+        let clock = w.pair.clock
+        let share = ShareSession(
+            environment: Self.environment(w.files),
+            secrets: w.pair.ana.secrets.view(as: .appExtension),
+            transport: recorder,
+            clientHeader: Self.sheet,
+            now: { clock.now }
+        )
+        let benList = try await Self.targets(share, count: 1)
+        let ben = try #require(benList.first { $0.title == "ben" })
+
+        await w.pair.server.fail("/v1/bundles", times: 1)
+        let first = await share.send(Self.link, to: [ben])
+        #expect(first.sent.isEmpty)
+        #expect(first.failed.map(\.reason) == [.offline])
+
+        let storeDir = HandoffStore(files: w.files).directory
+        let entries = try FileManager.default.contentsOfDirectory(at: storeDir, includingPropertiesForKeys: nil)
+        let recordDir = try #require(entries.first)
+        let bundleURL = recordDir.appending(path: HandoffStore.bundleName)
+        let originalBundle = try Data(contentsOf: bundleURL)
+        let bodiesAfterFirst = await recorder.bundleBodies
+        #expect(bodiesAfterFirst == [originalBundle])
+
+        // Fault `bundle.bin`: retry must return `.needsPlain`, keep bytes unchanged, and send no POST.
+        FileRead.FaultSeam.fail(bundleURL)
+        let retryWhileBundleUnreadable = await share.send(Self.link, to: [ben])
+        #expect(retryWhileBundleUnreadable.sent.isEmpty)
+        #expect(retryWhileBundleUnreadable.failed.map(\.reason) == [.needsPlain])
+        #expect(try Data(contentsOf: bundleURL) == originalBundle)
+        let bodiesWhileBundleUnreadable = await recorder.bundleBodies
+        #expect(bodiesWhileBundleUnreadable.count == 1)
+
+        // Recover `bundle.bin`: retry posts the exact identical bundle bytes.
+        FileRead.FaultSeam.clear(bundleURL)
+        let retryAfterBundleRecovery = await share.send(Self.link, to: [ben])
+        #expect(retryAfterBundleRecovery == ShareResult(sent: [ben], failed: []))
+        let bodiesAfterBundleRecovery = await recorder.bundleBodies
+        #expect(bodiesAfterBundleRecovery.count == 2)
+        #expect(bodiesAfterBundleRecovery[1] == originalBundle)
+        await w.stop()
+
+        // Part 2: unreadable `picture-ref.json` when resealing a kept post card.
+        let w2 = try await Self.world(activate: false)
+        let recorder2 = RecordingBundleTransport(server: w2.pair.server)
+        let clock2 = w2.pair.clock
+        let share2 = ShareSession(
+            environment: Self.environment(w2.files),
+            secrets: w2.pair.ana.secrets.view(as: .appExtension),
+            transport: recorder2,
+            clientHeader: Self.sheet,
+            now: { clock2.now }
+        )
+        let benList2 = try await Self.targets(share2, count: 1)
+        let ben2 = try #require(benList2.first { $0.title == "ben" })
+
+        let jpeg = try CardBuilderPlatformTests.picture(width: 360, height: 640)
+        let postContent = HandoffRecord.Content(url: Self.post, title: "Reel", text: "look", picture: jpeg, card: Self.postCard)
+        // Refuse the first bundle post with 400 so `bundle.bin` is removed while `picture-ref.json`
+        // and the kept record remain for retry.
+        await w2.pair.server.refuse("/v1/bundles", times: 1, status: 400, code: "malformed")
+        let firstPic = await share2.send(postContent, to: [ben2])
+        #expect(firstPic.sent.isEmpty)
+        #expect(firstPic.failed.map(\.reason) == [.needsPlain])
+
+        let storeDir2 = HandoffStore(files: w2.files).directory
+        let entries2 = try FileManager.default.contentsOfDirectory(at: storeDir2, includingPropertiesForKeys: nil)
+        let recordDir2 = try #require(entries2.first)
+        let pictureRefURL = recordDir2.appending(path: HandoffStore.pictureRefName)
+        let bundleURL2 = recordDir2.appending(path: HandoffStore.bundleName)
+        let originalPictureRef = try Data(contentsOf: pictureRefURL)
+        #expect(!FileManager.default.fileExists(atPath: bundleURL2.path))
+        let reservedAfterFirst = await w2.pair.server.reservedKinds
+        #expect(reservedAfterFirst == ["card_image"])
+
+        // Fault `picture-ref.json`: retry returns `.needsPlain`, keeps bytes unchanged, uploads no
+        // replacement picture, and sends no new bundle POST.
+        FileRead.FaultSeam.fail(pictureRefURL)
+        let retryWhilePicUnreadable = await share2.send(postContent, to: [ben2])
+        #expect(retryWhilePicUnreadable.sent.isEmpty)
+        #expect(retryWhilePicUnreadable.failed.map(\.reason) == [.needsPlain])
+        #expect(try Data(contentsOf: pictureRefURL) == originalPictureRef)
+        let reservedWhileFaulted = await w2.pair.server.reservedKinds
+        let bodiesWhilePicFaulted = await recorder2.bundleBodies
+        #expect(reservedWhileFaulted == ["card_image"])
+        #expect(bodiesWhilePicFaulted.count == 1)
+
+        // Recover `picture-ref.json`: retry reuses the preserved picture reference and succeeds.
+        FileRead.FaultSeam.clear(pictureRefURL)
+        let retryAfterPicRecovery = await share2.send(postContent, to: [ben2])
+        #expect(retryAfterPicRecovery == ShareResult(sent: [ben2], failed: []))
+        let reservedAfterRecovery = await w2.pair.server.reservedKinds
+        #expect(reservedAfterRecovery == ["card_image"])
+        #expect(try Data(contentsOf: pictureRefURL) == originalPictureRef)
+        await w2.stop()
+    }
 }
 
 /// The same send against a real server: the Go server run locally, or the dev server

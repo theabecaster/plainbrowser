@@ -92,13 +92,19 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
     private func listPendingSignOuts() throws {
         guard let directory else { return }
         var ids = try PendingSignOuts.readChecked(in: directory, secrets: base)
-        if let raw = try base.read(.session), let id = PendingSignOuts.id(of: raw) {
+        if let raw = try base.readThreeWay(.session).valueOrAbsent() {
+            guard let id = PendingSignOuts.id(of: raw) else { throw SecretStoreError.badLength }
             try base.write(.signOutToken(id), raw)
             if !ids.contains(id) { ids.append(id) }
         }
-        for id in try base.signOutTokenIDs() where !ids.contains(id) {
-            // Not a session's token (32 bytes): nothing to finish.
-            guard let raw = try base.read(.signOutToken(id)), raw.count == 32 else { continue }
+        for id in try base.readSignOutTokenIDsThreeWay().valueOrAbsent() ?? [] where !ids.contains(id) {
+            // Require valid 32-byte token bytes matching the listed id; anything else stays unreadable.
+            guard let raw = try base.readThreeWay(.signOutToken(id)).valueOrAbsent(),
+                  raw.count == 32,
+                  PendingSignOuts.id(of: raw) == id
+            else {
+                throw SecretStoreError.badLength
+            }
             ids.append(id)
         }
         try PendingSignOuts.write(ids, in: directory)

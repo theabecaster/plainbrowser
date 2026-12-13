@@ -595,14 +595,26 @@ public final class OpenHandoff: @unchecked Sendable {
 
     deinit { lock?.release() }
 
+    /// Three-way read of the bundle stored by an earlier attempt whose answer never came: `.absent`
+    /// only on confirmed missing-file errors; `.unreadable` on any I/O or injected fault so a retry
+    /// never reseals over a bundle whose server outcome is unknown (round 6, Q6).
+    func readBundleThreeWay() -> ThreeWayRead<Data> {
+        FileRead.bytes(at: folder.appending(path: HandoffStore.bundleName))
+    }
+
+    /// Three-way read of the picture ref stored by an earlier seal of this record: `.absent` only
+    /// on confirmed missing-file errors; `.unreadable` on any I/O, decode, or injected fault so a
+    /// retry never silently drops or replaces an existing picture ref (round 6, Q6).
+    func readPictureRefThreeWay() -> ThreeWayRead<HandoffRecord.Picture> {
+        FileRead.decode(HandoffRecord.Picture.self, at: folder.appending(path: HandoffStore.pictureRefName))
+    }
+
     /// The bundle stored by an earlier attempt whose answer never came: the next attempt posts
     /// these bytes again (protocol §14 "Handoff records" rule 3).
-    var bundle: Data? { try? Data(contentsOf: folder.appending(path: HandoffStore.bundleName)) }
+    var bundle: Data? { try? readBundleThreeWay().valueOrAbsent() }
 
     /// The picture an earlier seal of this record uploaded: the next seal carries the same one.
-    var pictureRef: HandoffRecord.Picture? {
-        (try? Data(contentsOf: folder.appending(path: HandoffStore.pictureRefName))).flatMap { try? JSONDecoder().decode(HandoffRecord.Picture.self, from: $0) }
-    }
+    var pictureRef: HandoffRecord.Picture? { try? readPictureRefThreeWay().valueOrAbsent() }
 
     /// Stores the uploaded picture's ref, durable before the bundle that carries it: a record
     /// with a bundle and this file is a card with its picture; with a bundle and without it, a

@@ -157,6 +157,7 @@ extension MessagesEngine {
             }) ?? []
             guard s.live, !rows.isEmpty else { break }
             var upload = [HistoryWire.Record]()
+            var uploadedIDs = [Data]()
             var broken = [Data]()
             for row in rows {
                 guard let record = HistoryRecord.parse(row.plain), let sealed = try? keys.sealRecord(record), sealed.id == row.id else {
@@ -164,6 +165,7 @@ extension MessagesEngine {
                     continue
                 }
                 upload.append(HistoryWire.Record(id: Wire.B64(sealed.id), blob: Wire.B64(sealed.blob)))
+                uploadedIDs.append(row.id)
             }
             if !upload.isEmpty {
                 do {
@@ -175,16 +177,18 @@ extension MessagesEngine {
                 }
             }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
-            let done = rows.map(\.id)
-            // Lost, they go up again later (the server keeps one copy per id); this flush stops,
-            // so the same batch is not sent again and again while writes fail.
+            // Never delete unparseable/unsealable rows here: leave them intact so Sign Out aborts
+            // rather than silently dropping unsynced history (round 6, Q3).
             if !broken.isEmpty { Self.log.error("history: \(broken.count) records could not be sealed") }
-            guard await writeStore.attempt("messages.historySent", { db -> Void in
-                for id in done { try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id]) }
-            }) != nil else {
-                retryHistoryAfterWriteFailure(flush: true)
-                return
+            if !uploadedIDs.isEmpty {
+                guard await writeStore.attempt("messages.historySent", { db -> Void in
+                    for id in uploadedIDs { try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id]) }
+                }) != nil else {
+                    retryHistoryAfterWriteFailure(flush: true)
+                    return
+                }
             }
+            if !broken.isEmpty { break }
         }
     }
 

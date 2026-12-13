@@ -3560,8 +3560,16 @@ extension MessagesEngine {
                 // Keychain does not hold) never goes here, whatever ended the session or failed
                 // on the way: the sign-out's pass settles it with the session's token
                 // (`settleUnresolvedKeys`), else this account's next enrollment here does.
-                let waiting = (try? readPendingSignOutIDs())?.isEmpty != true
-                if waiting { keepLocalKeyUntilSignedOut(account) } else { dropSettledCopies(account) }
+                // An unreadable sign-out list is neither treated as empty (never drop a local copy)
+                // nor as a kept sign-out (never schedule the key-settling pass that can remove a
+                // pending Start Fresh key): keep every key on this phone for the next sign-in.
+                do {
+                    if try readPendingSignOutIDs().isEmpty {
+                        dropSettledCopies(account)
+                    } else {
+                        keepLocalKeyUntilSignedOut(account)
+                    }
+                } catch {}
             }
         }
         signupTicket = nil

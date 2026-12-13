@@ -114,14 +114,43 @@ extension MessagesEngine: HandoffOutbox {
             sharedSignOutInvalidation = nil
             return
         }
-        let resolvedTokenID: ID16? = tokenID
-            ?? current.token.flatMap(Base64URL.decode).flatMap(AccountLifecycle.tokenID(of:))
-            ?? current.stored?.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
-            ?? (pendingSignOutIntentClearOwed ? nil : cachedPendingSignOutIntent?.tokenID.flatMap(Hex.decode).flatMap(ID16.init))
-            ?? (try? config.secrets.readThreeWay(.session).valueOrAbsent()).flatMap { $0 }.flatMap(AccountLifecycle.tokenID(of:))
-            ?? sharedSignOutInvalidation?.tokenID
-        let resolvedGeneration = (knownGeneration ?? current.sharedGeneration ?? sharedSignOutInvalidation?.knownGeneration)
-            .flatMap { $0 == .max ? nil : $0 }
+        var resolvedTokenID: ID16? = tokenID
+        if resolvedTokenID == nil {
+            let liveToken: String? = current.token
+            let rawToken: Data? = liveToken.flatMap(Base64URL.decode)
+            resolvedTokenID = rawToken.flatMap(AccountLifecycle.tokenID(of:))
+        }
+        if resolvedTokenID == nil {
+            let storedHex: String? = current.stored?.tokenID
+            let storedBytes: Data? = storedHex.flatMap(Hex.decode)
+            resolvedTokenID = storedBytes.flatMap { ID16($0) }
+        }
+        if resolvedTokenID == nil, !pendingSignOutIntentClearOwed {
+            let intentHex: String? = cachedPendingSignOutIntent?.tokenID
+            let intentBytes: Data? = intentHex.flatMap(Hex.decode)
+            resolvedTokenID = intentBytes.flatMap { ID16($0) }
+        }
+        if resolvedTokenID == nil {
+            let sessionRaw: Data?
+            switch config.secrets.readThreeWay(.session) {
+            case .present(let raw):
+                sessionRaw = raw
+            case .absent, .unreadable:
+                sessionRaw = nil
+            }
+            resolvedTokenID = sessionRaw.flatMap(AccountLifecycle.tokenID(of:))
+        }
+        if resolvedTokenID == nil {
+            resolvedTokenID = sharedSignOutInvalidation?.tokenID
+        }
+        var rawGeneration: UInt64? = knownGeneration
+        if rawGeneration == nil {
+            rawGeneration = current.sharedGeneration
+        }
+        if rawGeneration == nil {
+            rawGeneration = sharedSignOutInvalidation?.knownGeneration
+        }
+        let resolvedGeneration: UInt64? = rawGeneration.flatMap { $0 == .max ? nil : $0 }
         var obligation: SharedSignOutInvalidation
         if fresh || sharedSignOutInvalidation == nil {
             obligation = SharedSignOutInvalidation(

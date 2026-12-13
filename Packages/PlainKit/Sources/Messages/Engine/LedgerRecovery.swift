@@ -39,9 +39,14 @@ enum RecoverableLedgerFile: String, Sendable {
 
 extension MessagesEngine {
     static let ledgerDamageCountFileName = "ledger-damage-count.json"
+    static let ledgerDamageCountDamagedFileName = "ledger-damage-count.json.damaged"
 
     var ledgerDamageCountURL: URL? {
         config.directory?.appending(path: Self.ledgerDamageCountFileName)
+    }
+
+    var ledgerDamageCountDamagedURL: URL? {
+        config.directory?.appending(path: Self.ledgerDamageCountDamagedFileName)
     }
 
     func ledgerRecoveryMarkerURL(for file: RecoverableLedgerFile) -> URL? {
@@ -225,9 +230,16 @@ extension MessagesEngine {
 
     // MARK: Persisted per-file deterministic damage count (`ledger-damage-count.json`)
 
-    /// Three-way read of `ledger-damage-count.json`, distinguishing confirmed absence from I/O or
-    /// decode failure so unreadable count storage never becomes an empty map for read-modify-write.
-    func readLedgerDamageCountsThreeWay() -> ThreeWayRead<[String: Int]> {
+    private enum LedgerDamageCountRead {
+        case absent
+        case present([String: Int])
+        case damaged
+        case unreadable(any Error)
+    }
+
+    /// Reads `ledger-damage-count.json`, separating confirmed absence, deterministic corruption
+    /// (present bytes that fail to decode), and real I/O failures.
+    private func readLedgerDamageCountsState() -> LedgerDamageCountRead {
         guard let url = ledgerDamageCountURL else { return .absent }
         switch FileRead.bytes(at: url) {
         case .absent:
@@ -243,17 +255,62 @@ extension MessagesEngine {
                 }
                 return .present(sanitized)
             } catch {
-                return .unreadable(error)
+                return .damaged
             }
         }
     }
 
+    /// Three-way read of `ledger-damage-count.json`, distinguishing confirmed absence from real
+    /// I/O failures and deterministic corruption (`LedgerParseError.damaged`).
+    func readLedgerDamageCountsThreeWay() -> ThreeWayRead<[String: Int]> {
+        switch readLedgerDamageCountsState() {
+        case .absent:
+            return .absent
+        case .present(let counts):
+            return .present(counts)
+        case .damaged:
+            return .unreadable(LedgerParseError.damaged)
+        case .unreadable(let error):
+            return .unreadable(error)
+        }
+    }
+
     func readLedgerDamageCounts() -> [String: Int] {
-        switch readLedgerDamageCountsThreeWay() {
+        switch readLedgerDamageCountsState() {
         case .present(let counts):
             return counts
-        case .absent, .unreadable:
+        case .absent, .damaged, .unreadable:
             return [:]
+        }
+    }
+
+    /// Loads `ledger-damage-count.json` for read-modify-write. On deterministic corruption, moves
+    /// the corrupt file aside as `ledger-damage-count.json.damaged` (single slot, never deleted),
+    /// logs one content-free line, and restarts counts at 0. On a real I/O failure, latches
+    /// `ledgerDamageCountUnreadableThisBoot` and returns `nil`.
+    private func loadLedgerDamageCountsForUpdate() -> [String: Int]? {
+        switch readLedgerDamageCountsState() {
+        case .absent:
+            return [:]
+        case .present(let existing):
+            return existing
+        case .damaged:
+            guard let url = ledgerDamageCountURL, let damagedURL = ledgerDamageCountDamagedURL else {
+                return [:]
+            }
+            do {
+                try Self.moveDamagedLedgerAside(from: url, to: damagedURL)
+            } catch {
+                ledgerDamageCountUnreadableThisBoot = true
+                Self.logFailure("messages.ledgerRecovery", error)
+                return nil
+            }
+            Self.logLedgerRecovery(file: "ledger-damage-count.json", step: "move_aside", outcome: "reset")
+            return [:]
+        case .unreadable(let error):
+            ledgerDamageCountUnreadableThisBoot = true
+            Self.logFailure("messages.ledgerRecovery", error)
+            return nil
         }
     }
 
@@ -281,22 +338,14 @@ extension MessagesEngine {
 
     /// Records a deterministic parse failure (`LedgerParseError.damaged`) for `file`, advancing
     /// the persisted count at most once per boot per file. In-memory engines (no directory) never
-    /// count or recover. If the count file is unreadable, prohibits any advance, reset, or rewrite
-    /// for the rest of this boot so another file's persisted count is never overwritten.
+    /// count or recover. On deterministic count-file corruption, moves the corrupt file aside and
+    /// restarts counts at 0. On a real I/O failure reading the count file, prohibits any advance,
+    /// reset, or rewrite for the rest of this boot so another file's persisted count is never
+    /// overwritten.
     func recordDeterministicLedgerDamage(_ file: RecoverableLedgerFile) -> Int {
         guard config.directory != nil else { return 0 }
         guard !ledgerDamageCountUnreadableThisBoot else { return 0 }
-        let counts: [String: Int]
-        switch readLedgerDamageCountsThreeWay() {
-        case .absent:
-            counts = [:]
-        case .present(let existing):
-            counts = existing
-        case .unreadable(let error):
-            ledgerDamageCountUnreadableThisBoot = true
-            Self.logFailure("messages.ledgerRecovery", error)
-            return 0
-        }
+        guard let counts = loadLedgerDamageCountsForUpdate() else { return 0 }
         let current = max(0, counts[file.rawValue] ?? 0)
         if ledgerDamageCountedThisBoot.contains(file.rawValue) {
             return current
@@ -315,7 +364,8 @@ extension MessagesEngine {
     }
 
     /// Resets `file`'s persisted deterministic damage count to 0 after a successful strict read
-    /// or completed recovery. Never rewrites the file when existing counts are unreadable.
+    /// or completed recovery. Moves deterministically corrupt count files aside and restarts at 0;
+    /// never rewrites the file on a real I/O failure.
     func resetLedgerDamageCount(_ file: RecoverableLedgerFile) {
         _ = resetLedgerDamageCountChecked(file)
     }
@@ -323,23 +373,15 @@ extension MessagesEngine {
     private func resetLedgerDamageCountChecked(_ file: RecoverableLedgerFile) -> Bool {
         guard config.directory != nil else { return true }
         guard !ledgerDamageCountUnreadableThisBoot else { return false }
-        switch readLedgerDamageCountsThreeWay() {
-        case .absent:
+        guard var counts = loadLedgerDamageCountsForUpdate() else { return false }
+        guard counts[file.rawValue] != nil else { return true }
+        counts.removeValue(forKey: file.rawValue)
+        do {
+            try writeLedgerDamageCounts(counts)
             return true
-        case .unreadable(let error):
-            ledgerDamageCountUnreadableThisBoot = true
+        } catch {
             Self.logFailure("messages.ledgerRecovery", error)
             return false
-        case .present(var counts):
-            guard counts[file.rawValue] != nil else { return true }
-            counts.removeValue(forKey: file.rawValue)
-            do {
-                try writeLedgerDamageCounts(counts)
-                return true
-            } catch {
-                Self.logFailure("messages.ledgerRecovery", error)
-                return false
-            }
         }
     }
 

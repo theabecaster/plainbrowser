@@ -1760,4 +1760,163 @@ struct LedgerParseTests {
 
         try await boot.closeForTest()
     }
+
+    // MARK: Pass-3 review fix (corrupt damage-count file)
+
+    /// Deterministic corruption in `ledger-damage-count.json` must not wedge recovery: boot 1
+    /// moves the corrupt count file aside to `ledger-damage-count.json.damaged` (single slot) and
+    /// restarts counts at 0, boots 1–2 keep the damaged `pending-deletes.json`, and boot 3
+    /// recovers it while keeping the garbage bytes preserved in `ledger-damage-count.json.damaged`.
+    @Test func aCorruptDamageCountFileRestartsAtZeroAndRecoveryStillHappens() async throws {
+        let directory = try makeDirectory("corrupt-damage-count-recovers")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+
+        let readableAccount = ID16.random()
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let pendingDeletesDamagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let damageCountURL = directory.appending(path: MessagesEngine.ledgerDamageCountFileName)
+        let damageCountDamagedURL = directory.appending(path: MessagesEngine.ledgerDamageCountDamagedFileName)
+        let recoveryMarkerURL = directory.appending(path: RecoverableLedgerFile.pendingDeletes.recoveryMarkerFileName)
+
+        let damagedLedgerBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedLedgerBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        let garbageCountBytes = Data("{not-valid-count-json\u{00}".utf8) + Data([0xFF, 0xFE])
+        try garbageCountBytes.write(to: damageCountURL, options: [.atomic])
+
+        // Boots 1 and 2: boot 1 moves the corrupt count file aside and restarts at 1; boot 2
+        // advances to 2; both keep the damaged pending-deletes ledger untouched.
+        for expectedCount in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            let unreadable = await boot.pendingDeletesUnreadable
+            let counts = await boot.readLedgerDamageCounts()
+            #expect(unreadable == true)
+            #expect(counts == ["pending-deletes.json": expectedCount])
+            #expect((try? Data(contentsOf: pendingDeletesURL)) == damagedLedgerBytes)
+            #expect(!FileManager.default.fileExists(atPath: pendingDeletesDamagedURL.path))
+            #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+            #expect((try? Data(contentsOf: damageCountDamagedURL)) == garbageCountBytes)
+            try await boot.closeForTest()
+        }
+
+        // Boot 3: reaches threshold, recovers the ledger, rewrites readable entries, resets count,
+        // and still preserves `ledger-damage-count.json.damaged`.
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot3.boot()
+
+        let unreadable3 = await boot3.pendingDeletesUnreadable
+        let counts3 = await boot3.readLedgerDamageCounts()
+        let rewrittenDeletes = try await boot3.readPendingDeletes()
+        #expect(unreadable3 == false)
+        #expect(counts3.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: damageCountURL.path))
+        #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect((try? Data(contentsOf: pendingDeletesDamagedURL)) == damagedLedgerBytes)
+        #expect((try? Data(contentsOf: damageCountDamagedURL)) == garbageCountBytes)
+        #expect(rewrittenDeletes == [
+            readableAccount: AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: false, secretsDeleted: false),
+        ])
+
+        try await boot3.closeForTest()
+    }
+
+    /// Deterministic corruption in `ledger-damage-count.json` must not block an interrupted
+    /// recovery from completing step 5: after recovery aborts right after step 2's rename and the
+    /// count file is replaced with garbage bytes, the next boot resumes from `.damaged`, moves the
+    /// corrupt count file aside as `ledger-damage-count.json.damaged`, rewrites the ledger with
+    /// readable entries, and removes the recovery marker.
+    @Test(.timeLimit(.minutes(2)))
+    func aCorruptDamageCountFileDoesNotBlockAnInterruptedRecovery() async throws {
+        let directory = try makeDirectory("corrupt-damage-count-interrupted")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        let anaIDString = await ana.accountID
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+
+        let readableAccount = ID16.random()
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let pendingDeletesDamagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let damageCountURL = directory.appending(path: MessagesEngine.ledgerDamageCountFileName)
+        let damageCountDamagedURL = directory.appending(path: MessagesEngine.ledgerDamageCountDamagedFileName)
+        let recoveryMarkerURL = directory.appending(path: RecoverableLedgerFile.pendingDeletes.recoveryMarkerFileName)
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let sessionURL = directory.appending(path: "session.json")
+
+        let damagedLedgerBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedLedgerBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        // Boots 1 and 2 advance the damage count without recovering.
+        for expectedCount in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            let counts = await boot.readLedgerDamageCounts()
+            #expect(counts["pending-deletes.json"] == expectedCount)
+            #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+            try await boot.closeForTest()
+        }
+
+        // Boot 3 simulates a crash right after step 2's rename.
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        #if DEBUG
+        await boot3.setLedgerRecoveryAbortAfterMoveForTest { true }
+        #endif
+        await boot3.boot()
+
+        let unreadable3 = await boot3.pendingDeletesUnreadable
+        #expect(unreadable3 == true)
+        #expect(!FileManager.default.fileExists(atPath: pendingDeletesURL.path))
+        #expect((try? Data(contentsOf: pendingDeletesDamagedURL)) == damagedLedgerBytes)
+        #expect(FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+        try await boot3.closeForTest()
+
+        // Corrupt the count file with garbage bytes before the resume boot.
+        let garbageCountBytes = Data("not-valid-json-count".utf8)
+        try garbageCountBytes.write(to: damageCountURL, options: [.atomic])
+
+        // Boot 4 resumes from `.damaged`, moves the corrupt count file aside, finishes steps 3–5,
+        // removes the recovery marker, and rewrites the ledger with readable entries.
+        let boot4 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot4.boot()
+
+        let unreadable4 = await boot4.pendingDeletesUnreadable
+        let session4 = await boot4.session
+        let counts4 = await boot4.readLedgerDamageCounts()
+        let rewrittenDeletes = try await boot4.readPendingDeletes()
+        #expect(unreadable4 == false)
+        #expect(session4?.accountID == anaIDString)
+        #expect(counts4.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(!FileManager.default.fileExists(atPath: damageCountURL.path))
+        #expect((try? Data(contentsOf: pendingDeletesDamagedURL)) == damagedLedgerBytes)
+        #expect((try? Data(contentsOf: damageCountDamagedURL)) == garbageCountBytes)
+        #expect(rewrittenDeletes == [
+            readableAccount: AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: false, secretsDeleted: false),
+        ])
+
+        try await boot4.closeForTest()
+    }
 }

@@ -2116,6 +2116,10 @@ import UIKit
         let expectedListed = expectedItems.count
         let expectedTracked = Set(expectedItems.lazy.map(\.message).filter { !loadedHere.contains($0) })
         try #require(expectedListed == 2_401, "Trail Crew fixture has 2,400 gallery-only media plus soloMessage")
+        // Full workload, not a loosened check: Trail Crew's 2,400 gallery-only media share 1,200
+        // messages (two attachments each: `Self.id(400_000 + i / 2)` in `MessagesFixtures+Gallery.swift:267`),
+        // and the visit tracks messages, not attachments, so 1,200 is every one. The 2,401 listed count
+        // measures the 2,400 media, and later asserts require `mediaElsewhere == expectedTracked` exactly.
         try #require(expectedTracked.count >= 1_200, "Trail Crew fixture tracks all gallery-only media messages")
 
         let messages = MessagesViewController(model: model, style: .pane)

@@ -1934,12 +1934,7 @@ extension MessagesEngine {
         }
         try config.secrets.write(.signOutToken(id), raw)
         do {
-            var ids: [ID16]
-            do {
-                ids = try readPendingSignOutIDs()
-            } catch where Self.isCorruptPendingSignOuts(error) {
-                ids = try config.secrets.signOutTokenIDs()
-            }
+            var ids = try readPendingSignOutIDs()
             if !ids.contains(id) { ids.append(id) }
             try savePendingSignOutIDs(ids)
             return true
@@ -2232,17 +2227,25 @@ extension MessagesEngine {
         return true
     }
 
-    /// Reads the pending sign-out list, throwing on I/O errors or decode/malformed-JSON errors so
-    /// an unreadable or corrupt `signouts.json` is never treated as absent or empty.
+    /// Reads the pending sign-out list.
+    /// - Confirmed absent -> `[]`.
+    /// - I/O failure reading `signouts.json` -> throws (unreadable: keep file and retry later).
+    /// - Malformed `signouts.json` -> rebuilds from Keychain `.signOutToken` ids via the Keychain
+    ///   three-way primitive (staying unreadable and throwing if that read fails), rewrites valid
+    ///   JSON, and returns the rebuilt ids.
     func readPendingSignOutIDs() throws -> [ID16] {
         guard let directory = config.directory else { return memorySignOuts.compactMap { Hex.decode($0).flatMap(ID16.init) } }
-        return try PendingSignOuts.readChecked(in: directory)
-    }
-
-    private nonisolated static func isCorruptPendingSignOuts(_ error: any Error) -> Bool {
-        if error is DecodingError { return true }
-        if let cocoa = error as? CocoaError, cocoa.code == .fileReadCorruptFile { return true }
-        return false
+        return try PendingSignOuts.readChecked(
+            in: directory,
+            secrets: config.secrets,
+            rewrite: { ids in
+                do {
+                    try savePendingSignOutIDs(ids)
+                } catch {
+                    Self.logFailure("messages.pendingSignOut", error)
+                }
+            }
+        )
     }
 
     private func savePendingSignOutIDs(_ ids: [ID16]) throws {
@@ -3073,12 +3076,7 @@ extension MessagesEngine {
             do { try config.secrets.delete(.signOutToken(id)) } catch { firstError = error }
             saveLeftovers(nil, id: id)
             do {
-                let remaining: [ID16]
-                do {
-                    remaining = try readPendingSignOutIDs().filter { $0 != id }
-                } catch where firstError == nil && Self.isCorruptPendingSignOuts(error) {
-                    remaining = try config.secrets.signOutTokenIDs().filter { $0 != id }
-                }
+                let remaining = try readPendingSignOutIDs().filter { $0 != id }
                 try savePendingSignOutIDs(remaining)
             } catch {
                 if firstError == nil { firstError = error }

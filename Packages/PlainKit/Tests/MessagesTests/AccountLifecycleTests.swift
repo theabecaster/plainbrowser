@@ -7490,18 +7490,29 @@ import Testing
         #expect(openedLeftover.name == "Ana Pending")
         #expect(openedLeftover.photo == photoA)
 
-        // Online retry flushes the profile leftovers to the server and completes Sign Out cleanly.
+        // Online retry flushes the profile leftovers to the server once and completes Sign Out cleanly.
+        // (`phone.signUp` already wrote the initial `.kept` profile at revision 1 during enrollment.)
+        let leftoverURL = directory.appending(path: "signout-\(tokenID.hex).json")
+        #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
+        let profileWritesBeforeFlush = await phaseServer.exact("PUT /v1/account/profile")
+        let signOutsBeforeFlush = await phaseServer.exact("POST /v1/auth/sign-out")
+        #expect(profileWritesBeforeFlush == 1)
+        #expect(signOutsBeforeFlush == 0)
         for path in ["/v1/account/profile", "/v1/auth", "/v1/devices"] {
             await phaseServer.fail(path, times: 0)
         }
         await restarted.retryPendingSignOut()
-        let profileWrites = await phaseServer.exact("PUT /v1/account/profile")
+        let profileWritesAfterFlush = await phaseServer.exact("PUT /v1/account/profile")
         let signOutsAfterFlush = await phaseServer.exact("POST /v1/auth/sign-out")
-        #expect(profileWrites == 1)
+        #expect(profileWritesAfterFlush - profileWritesBeforeFlush == 1)
         #expect(signOutsAfterFlush == 1)
         let finalPending = try await restarted.readPendingSignOutIDs()
         #expect(finalPending.isEmpty)
+        let finalLeftovers = try await restarted.readLeftovers(tokenID)
+        #expect(finalLeftovers == nil)
+        #expect(!FileManager.default.fileExists(atPath: leftoverURL.path))
         let serverProfileEntry = await phaseServer.profiles["ana"]
+        #expect(serverProfileEntry?.revision == 2)
         let serverProfileBlob = try #require(serverProfileEntry?.blob)
         guard case .profile(let openedServer) = ProfileSeal.open(serverProfileBlob, accountKey: accountKey, account: accountA) else {
             Issue.record("expected flushed server profile blob to decrypt under account key")
@@ -7941,6 +7952,7 @@ import Testing
                 defer { try? FileManager.default.removeItem(at: directory) }
 
                 let secrets = InMemorySecretStore()
+                defer { secrets.refusesSignOutListing = nil }
                 let cloud = InMemorySecretStore()
                 let phone = await TestDevice.make(
                     transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
@@ -7957,34 +7969,92 @@ import Testing
                 let corruptBytes = Data("{corrupt".utf8)
                 try corruptBytes.write(to: signOutsURL, options: [.atomic])
 
+                // File-only `readChecked(in:)` (without Keychain) still reports decode failure.
                 #expect(throws: DecodingError.self) {
                     _ = try PendingSignOuts.readChecked(in: directory)
                 }
-                // `forgetLocalKeyAfterSignOut` must NOT treat corrupt `signouts.json` as empty.
+
+                // 1. I/O failure reading `signouts.json` is UNREADABLE: keep everything untouched.
+                FileRead.FaultSeam.fail(signOutsURL)
+                #expect(throws: FileRead.InjectedFaultError.self) {
+                    _ = try PendingSignOuts.readChecked(in: directory, secrets: secrets)
+                }
                 await phone.engine.forgetLocalKeyAfterSignOut()
                 #expect(FileManager.default.fileExists(atPath: forgetURL.path))
                 #expect(try secrets.localAccountKey(accountA) != nil)
                 #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
 
-                // `FreshInstallSecrets` must NOT treat corrupt `signouts.json` as empty either.
-                let suiteName = "plain-r12-b-corrupt-fresh-\(UUID().uuidString)"
-                let defaults = try #require(UserDefaults(suiteName: suiteName))
-                defer { defaults.removePersistentDomain(forName: suiteName) }
-                let freshBase = InMemorySecretStore()
-                let devKey = DeviceKey()
-                try freshBase.store(devKey)
-                try freshBase.write(.session, Crypto.random32())
-                let fresh = FreshInstallSecrets(freshBase, defaults: defaults, directory: directory)
-                #expect(throws: DecodingError.self) {
-                    _ = try fresh.read(.session)
+                let suiteIO = "plain-r12-b-io-fresh-\(UUID().uuidString)"
+                let defaultsIO = try #require(UserDefaults(suiteName: suiteIO))
+                defer { defaultsIO.removePersistentDomain(forName: suiteIO) }
+                let freshBaseIO = InMemorySecretStore()
+                let devKeyIO = DeviceKey()
+                try freshBaseIO.store(devKeyIO)
+                try freshBaseIO.write(.session, Crypto.random32())
+                let freshIO = FreshInstallSecrets(freshBaseIO, defaults: defaultsIO, directory: directory)
+                #expect(throws: FileRead.InjectedFaultError.self) {
+                    _ = try freshIO.read(.session)
                 }
-                #expect(try freshBase.deviceKey() == devKey)
-                #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == false)
+                #expect(try freshBaseIO.deviceKey() == devKeyIO)
+                #expect(defaultsIO.bool(forKey: FreshInstallSecrets.installedKey) == false)
+                #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
+                FileRead.FaultSeam.clear(signOutsURL)
+
+                // 2. Malformed `signouts.json` + unreadable Keychain `.signOutToken` listing stays
+                // UNREADABLE: keep everything untouched.
+                secrets.refusesSignOutListing = { true }
+                #expect(throws: SecretStoreError.keychain(-25308)) {
+                    _ = try PendingSignOuts.readChecked(in: directory, secrets: secrets)
+                }
+                await phone.engine.forgetLocalKeyAfterSignOut()
+                #expect(FileManager.default.fileExists(atPath: forgetURL.path))
+                #expect(try secrets.localAccountKey(accountA) != nil)
+                #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
+                secrets.refusesSignOutListing = nil
+
+                let suiteKC = "plain-r12-b-kc-fresh-\(UUID().uuidString)"
+                let defaultsKC = try #require(UserDefaults(suiteName: suiteKC))
+                defer { defaultsKC.removePersistentDomain(forName: suiteKC) }
+                let freshBaseKC = InMemorySecretStore()
+                defer { freshBaseKC.refusesSignOutListing = nil }
+                let devKeyKC = DeviceKey()
+                try freshBaseKC.store(devKeyKC)
+                let freshSessionRaw = Crypto.random32()
+                let freshSessionID = try #require(PendingSignOuts.id(of: freshSessionRaw))
+                try freshBaseKC.write(.session, freshSessionRaw)
+                freshBaseKC.refusesSignOutListing = { true }
+                let freshKC = FreshInstallSecrets(freshBaseKC, defaults: defaultsKC, directory: directory)
+                #expect(throws: SecretStoreError.keychain(-25308)) {
+                    _ = try freshKC.read(.session)
+                }
+                #expect(try freshBaseKC.deviceKey() == devKeyKC)
+                #expect(defaultsKC.bool(forKey: FreshInstallSecrets.installedKey) == false)
                 #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
 
-                // Clear corrupt file: `forgetLocalKeyAfterSignOut` now drops the settled local key.
-                try FileManager.default.removeItem(at: signOutsURL)
+                // 3. Malformed `signouts.json` + readable Keychain: rebuild from Keychain
+                // `.signOutToken` items, rewrite valid JSON, and continue (review round 31).
+                let keptRaw = Crypto.random32()
+                let keptID = try #require(PendingSignOuts.id(of: keptRaw))
+                try secrets.write(.signOutToken(keptID), keptRaw)
                 await phone.engine.forgetLocalKeyAfterSignOut()
+                #expect(FileManager.default.fileExists(atPath: forgetURL.path))
+                #expect(try secrets.localAccountKey(accountA) != nil)
+                #expect(try PendingSignOuts.readChecked(in: directory) == [keptID])
+
+                // Fresh install also recovers from a malformed `signouts.json` once Keychain is readable.
+                try corruptBytes.write(to: signOutsURL, options: [.atomic])
+                freshBaseKC.refusesSignOutListing = nil
+                #expect(try freshKC.read(.session) == nil)
+                #expect(defaultsKC.bool(forKey: FreshInstallSecrets.installedKey) == true)
+                #expect(try freshBaseKC.read(.signOutToken(freshSessionID)) == freshSessionRaw)
+                #expect(try PendingSignOuts.readChecked(in: directory) == [freshSessionID])
+
+                // Without any `.signOutToken` items, malformed `signouts.json` rebuilds to empty,
+                // removes the corrupt file, and lets `forgetLocalKeyAfterSignOut` drop the settled key.
+                try secrets.delete(.signOutToken(keptID))
+                try corruptBytes.write(to: signOutsURL, options: [.atomic])
+                await phone.engine.forgetLocalKeyAfterSignOut()
+                #expect(!FileManager.default.fileExists(atPath: signOutsURL.path))
                 #expect(!FileManager.default.fileExists(atPath: forgetURL.path))
                 #expect(try secrets.localAccountKey(accountA) == nil)
                 try await phone.engine.closeForTest()

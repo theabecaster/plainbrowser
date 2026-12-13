@@ -312,6 +312,17 @@ public enum SecretRead {
             }
         }
     }
+    /// Three-way read of durable `.signOutToken` ids from `store`.
+    /// Returns `.present(ids)` when non-empty, `.absent` ONLY when confirmed empty or
+    /// `errSecItemNotFound`, and `.unreadable(error)` on any Keychain or access error.
+    public static func signOutTokenIDs(from store: any SecretStore) -> ThreeWayRead<[ID16]> {
+        do {
+            let ids = try store.signOutTokenIDs()
+            return ids.isEmpty ? .absent : .present(ids)
+        } catch {
+            return isItemNotFound(error) ? .absent : .unreadable(error)
+        }
+    }
 }
 
 extension SecretStore {
@@ -323,5 +334,10 @@ extension SecretStore {
     /// Three-way read + decode through `SecretRead`.
     public func readThreeWay<T: Sendable>(_ item: SecretItem, decode: (Data) throws -> T) -> ThreeWayRead<T> {
         SecretRead.read(item, from: self, decode: decode)
+    }
+
+    /// Three-way read of durable `.signOutToken` ids through `SecretRead`.
+    public func readSignOutTokenIDsThreeWay() -> ThreeWayRead<[ID16]> {
+        SecretRead.signOutTokenIDs(from: self)
     }
 }

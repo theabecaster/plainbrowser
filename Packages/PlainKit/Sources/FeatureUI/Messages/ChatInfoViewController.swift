@@ -2483,7 +2483,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         // The viewer names its own photo: any of the tab's may show there.
         #if DEBUG
+        viewerOpensIssuedForTest += 1
+        lastViewerItemCountForTest = viewer.collectionViewItemCount
         onViewerPresentForTest?(UIView.inheritedAnimationDuration > 0)
+        changedForTest()
         #endif
         lease.open(viewer, holding: .viewer, from: selectedTab, animated: false)
     }
@@ -3280,6 +3283,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Called right before `lease.open` presents `MediaViewerController`, reporting whether an
     /// outer `UIView` animation block is active.
     var onViewerPresentForTest: (@MainActor (_ insideAnimation: Bool) -> Void)?
+    /// Viewer opens issued through `openViewer`, recorded before UIKit presentation completes.
+    private(set) var viewerOpensIssuedForTest = 0
+    /// Item count of the most recent `MediaViewerController` constructed by `openViewer`.
+    private(set) var lastViewerItemCountForTest = 0
     /// The tab on show has every page (none left to read, none on its way).
     var tabAtEndForTest: Bool { !planning && (tabs[selectedTab].map { $0.loaded && !$0.loading && $0.next == nil } ?? false) }
     /// Page reads on their way.

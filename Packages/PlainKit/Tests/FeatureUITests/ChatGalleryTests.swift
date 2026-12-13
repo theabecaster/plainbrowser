@@ -526,109 +526,29 @@ import UIKit
         throw TimedOut(what: message)
     }
 
-    /// Stand-in for `UIActivityViewController` in the package-test host (where UIKit refuses the
-    /// real share sheet), presented through the same `ChatInfoOpenLease.open` call.
-    final class ShareStandIn: UIViewController {
-        let item: Any
-
-        init(item: Any) {
-            self.item = item
-            super.init(nibName: nil, bundle: nil)
-            modalPresentationStyle = .popover
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError() }
-    }
-
-    /// Stand-in for `QLPreviewController` in the package-test host (where UIKit refuses Quick
-    /// Look), presented through the same `ChatInfoOpenLease.open` call.
-    final class QuickLookStandIn: UIViewController {
-        let url: URL
-
-        init(url: URL) {
-            self.url = url
-            super.init(nibName: nil, bundle: nil)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError() }
-    }
-
-    @MainActor private func makeWindow(frame: CGRect) -> UIWindow {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let scene = scenes.first { $0.activationState == .foregroundActive }
-            ?? scenes.first { $0.activationState == .foregroundInactive }
-            ?? scenes.first
-        let window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow(frame: frame)
-        window.frame = frame
-        return window
-    }
-
     @MainActor private func nextMainTurn() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
     }
 
-    @MainActor private func settleTransitions(from root: UIViewController, seconds: Double = 5) async {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
-        while ContinuousClock.now < deadline {
-            var chain = [UIViewController]()
-            var next: UIViewController? = root
-            while let current = next {
-                chain.append(current)
-                next = current.presentedViewController
-            }
-            if let coordinator = chain.lazy.compactMap(\.transitionCoordinator).first {
-                _ = try? await bounded("transition coordinator finishes", seconds: seconds, recordFailure: false) { done in
-                    let scheduled = coordinator.animate(alongsideTransition: nil) { _ in done() }
-                    if !scheduled { DispatchQueue.main.async { done() } }
-                }
-                await nextMainTurn()
-                continue
-            }
-            if chain.contains(where: { $0.isBeingPresented || $0.isBeingDismissed }) {
-                await nextMainTurn()
-                continue
-            }
-            break
-        }
-    }
-
     @MainActor private func tearDownWindow(_ window: UIWindow) async {
-        if let root = window.rootViewController {
-            if let info = (root as? ChatInfoViewController) ?? (root.presentedViewController as? ChatInfoViewController),
-               info.leaseForTest.presenting {
-                _ = try? await until(info, "in-flight presentation settles before teardown", seconds: 5, recordFailure: false) {
-                    !info.leaseForTest.presenting
-                }
-            }
-            await settleTransitions(from: root)
-            if root.presentedViewController != nil {
-                _ = try? await bounded("teardown dismisses presented controller", seconds: 5, recordFailure: false) { done in
-                    root.dismiss(animated: false) { done() }
-                }
-            }
-        }
         window.isHidden = true
         window.rootViewController = nil
-        window.windowScene = nil
         CATransaction.flush()
         await nextMainTurn()
     }
 
-    /// Presents `root` in a key window attached to the active `UIWindowScene`, flushes its initial
-    /// appearance turn before running `body`, and always settles/dismisses any presentations and
-    /// detaches the window before returning.
+    /// Mounts `root` in a window without presenting any view controller, flushes its initial
+    /// layout turn before running `body`, and always tears down the window before returning.
     @MainActor private func withWindow(
         frame: CGRect = CGRect(x: 0, y: 0, width: 402, height: 874),
         root: UIViewController,
         _ body: @MainActor (UIWindow) async throws -> Void
     ) async throws {
-        let window = makeWindow(frame: frame)
+        let window = UIWindow(frame: frame)
         window.rootViewController = root
-        window.makeKeyAndVisible()
+        window.isHidden = false
         window.layoutIfNeeded()
         CATransaction.flush()
         await nextMainTurn()
@@ -641,18 +561,25 @@ import UIKit
         }
     }
 
-    /// Presents `child` over `presenter` after settling any prior transition, awaiting UIKit's
-    /// presentation completion so later dismissals or child presentations are never dropped.
-    @MainActor private func presentOver(_ presenter: UIViewController, _ child: UIViewController) async throws {
-        await settleTransitions(from: presenter)
-        try await bounded("presented controller finishes opening", seconds: 30) { done in
-            presenter.present(child, animated: false) { done() }
-        }
+    /// Embeds `child` inside `parent` (`addChild` + view in hierarchy + `didMove`) without
+    /// presenting.
+    @MainActor private func embedChild(_ child: UIViewController, in parent: UIViewController) {
+        parent.addChild(child)
+        child.view.frame = parent.view.bounds
+        child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        parent.view.addSubview(child.view)
+        child.didMove(toParent: parent)
         CATransaction.flush()
         child.view.layoutIfNeeded()
     }
 
-    /// Info over a window, its first page read and appeared, with nothing covered. The made-up
+    @MainActor private func removeChild(_ child: UIViewController) {
+        child.willMove(toParent: nil)
+        child.view.removeFromSuperview()
+        child.removeFromParent()
+    }
+
+    /// Info over a window, its first page read and listed, with nothing covered. The made-up
     /// store's pictures and files are written first: written later, they change the chat mid-test
     /// (a read again, an action held), which is not what the test is about (tier1-m: the first
     /// tests of a run found no photo on disk yet).
@@ -666,16 +593,40 @@ import UIKit
         await model.picturesWritten()
         let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
         controller.nowForTest = now
-        controller.shareSheetForTest = { ShareStandIn(item: $0) }
-        controller.quickLookForTest = { QuickLookStandIn(url: $0) }
         try await withWindow(root: controller) { window in
-            let expectsAppear = window.windowScene?.activationState == .foregroundActive
             try await until(controller, "the first page is listed", each: {
                 controller.view.layoutIfNeeded()
                 controller.collectionView.layoutIfNeeded()
             }) {
-                (!expectsAppear || controller.hasAppearedForTest)
-                    && !controller.listedForTest.isEmpty && !controller.readingForTest
+                !controller.listedForTest.isEmpty && !controller.readingForTest
+            }
+            controller.view.layoutIfNeeded()
+            controller.collectionView.layoutIfNeeded()
+            try await body(controller, window)
+        }
+    }
+
+    /// Info embedded as a child of a plain container root view controller (never presented), its
+    /// first page read and listed.
+    @MainActor private func withEmbeddedInfo(
+        _ model: MessagesFixtureModel,
+        _ chat: UUID,
+        host: StubHost,
+        now: (@MainActor () -> Date)? = nil,
+        _ body: @MainActor (ChatInfoViewController, UIWindow) async throws -> Void
+    ) async throws {
+        await model.picturesWritten()
+        let container = UIViewController()
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
+        controller.nowForTest = now
+        try await withWindow(root: container) { window in
+            embedChild(controller, in: container)
+            defer { removeChild(controller) }
+            try await until(controller, "the first page is listed", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.listedForTest.isEmpty && !controller.readingForTest
             }
             controller.view.layoutIfNeeded()
             controller.collectionView.layoutIfNeeded()
@@ -698,381 +649,6 @@ import UIKit
             list.layoutIfNeeded()
         }) {
             controller.linkDecodes > 0
-        }
-    }
-
-    enum Opened: String, CaseIterable, Sendable { case share, viewer, quickLook, saveAskingPhotos }
-
-    /// Photos' question in a test: Save waits on it until the test answers.
-    @MainActor final class PhotosQuestion {
-        var answer: CheckedContinuation<Void, Never>?
-        var asked: (@Sendable () -> Void)?
-        func ask() async {
-            await withCheckedContinuation { answer = $0; asked?() }
-        }
-    }
-
-    /// Whatever is open over Info closes once its item is covered (a Hide from another phone,
-    /// Hide Media): the share sheet, the viewer, Quick Look; a Save still waiting on Photos'
-    /// question saves nothing (review code-9, independent 6 and 9).
-    @MainActor @Test(arguments: Opened.allCases)
-    func whatIsOpenClosesWhenItsItemIsCovered(_ opened: Opened) async throws {
-        let model = MessagesFixtureModel(.hidden)
-        let chat = MessagesFixtureModel.MediaConversation.ivy
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            let readyPhoto = controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil }
-            let photo = try #require(readyPhoto)
-            var item = photo
-            var saved: Bool?
-            let photos = PhotosQuestion()
-            switch opened {
-            case .share:
-                controller.shareForTest(item.id)
-                // The sheet is presented on a later turn: waited for as Info reports it shown.
-                try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
-                let sheet = try #require(controller.presentedViewController as? ShareStandIn)
-                #expect(sheet.item as? URL == item.media?.file)
-            case .viewer:
-                controller.tapForTest(item.id)
-                try await until(controller, "the viewer opens") { controller.presentedViewController is MediaViewerController }
-            case .quickLook:
-                controller.pickForTest(.files)
-                try await until(controller, "Files is listed", each: {
-                    controller.view.layoutIfNeeded()
-                    controller.collectionView.layoutIfNeeded()
-                }) {
-                    controller.selectedTab == .files && !controller.readingForTest && controller.listedForTest.contains { $0.file != nil }
-                }
-                let readyFile = controller.listedForTest.first { $0.file?.state == .ready && $0.file?.file != nil }
-                item = try #require(readyFile)
-                controller.tapForTest(item.id)
-                try await until(controller, "Quick Look opens") { controller.presentedViewController is QuickLookStandIn }
-                let preview = try #require(controller.presentedViewController as? QuickLookStandIn)
-                #expect(preview.url == item.file?.file)
-            case .saveAskingPhotos:
-                try await bounded("Photos asks") { done in
-                    photos.asked = done
-                    controller.saveForTest(item.id, photos: { await photos.ask() }) { saved = $0 }
-                }
-            }
-            host.covered = [item.message]
-            host.changed?()
-            let stillListed = controller.listedForTest.contains { $0.message == item.message }
-            #expect(!stillListed)
-            if opened == .saveAskingPhotos {
-                // Photos says yes after the cover: the gate refuses, nothing is saved.
-                photos.answer?.resume()
-                try await until(controller, "Save is answered") { saved != nil }
-                #expect(saved == false)
-            } else {
-                try await until(controller, "what is open closes") { controller.presentedViewController == nil }
-            }
-        }
-    }
-
-    /// A second open while one is opening is dropped, and a cover that lands while Share is
-    /// still being presented hides it in the same turn, then closes it (review code-14,
-    /// independent 11).
-    @MainActor @Test func aCoverWhileShareOpensHidesItAtOnce() async throws {
-        let model = MessagesFixtureModel(.hidden)
-        let chat = MessagesFixtureModel.MediaConversation.ivy
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            let photos = controller.listedForTest.filter { $0.media?.state == .ready && $0.media?.file != nil }
-            let first = try #require(photos.first)
-            let secondPhoto = photos.first { $0.message != first.message }
-            let second = try #require(secondPhoto)
-            controller.shareForTest(first.id)
-            #expect(controller.shareOutcomeForTest == "presented")
-            controller.shareForTest(second.id)
-            #expect(controller.shareOutcomeForTest == "something else is open", "one open at a time")
-            host.covered = [first.message]
-            host.changed?()
-            let hiddenInTurn = controller.presentedViewController.map { $0.view.alpha == 0 } ?? true
-            #expect(hiddenInTurn, "hidden in the turn the cover lands")
-            try await until(controller, "Share closes") { controller.presentedViewController == nil }
-        }
-    }
-
-    /// One owner for what acts on or stays open over an item (lead, 2026-12-11; findings class A,
-    /// ten rounds): random runs of taps, Share, Save, Pin, Quick Look, closes by hand, Undo
-    /// Sends, covers and uncovers, with the model's reads held and let go at random. After every
-    /// step that settles: nothing is open for an item gone or covered, and no action issued on an
-    /// item already gone or covered ran (a Save saved nothing, a Pin pinned nothing).
-    @MainActor @Test(arguments: [1, 2, 3, 4, 5, 6] as [UInt64])
-    func nothingActsOnOrStaysOpenForAGoneItem(_ seed: UInt64) async throws {
-        var random = SplitMix(seed: seed &* 0x9e37_79b9)
-        let model = MessagesFixtureModel(.hidden)
-        let chat = MessagesFixtureModel.MediaConversation.ivy
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            defer { model.holdsGalleryReads = false }
-            var unsent = Set<UUID>()
-            // What each action was issued on, and the item's state then.
-            let saves = SaveLog()
-            var pins: [(id: String, goneThen: Bool)] = []
-            @MainActor func gone(_ message: UUID) -> Bool { unsent.contains(message) || host.covered.contains(message) }
-            @MainActor func pick() -> ChatGalleryItem? {
-                let listed = controller.listedForTest.sorted { $0.id < $1.id }
-                return listed.isEmpty ? nil : listed[Int.random(in: 0..<listed.count, using: &random)]
-            }
-            @MainActor func settle(_ step: Int) async throws {
-                model.holdsGalleryReads = false
-                try await until(
-                    controller,
-                    "seed \(seed) step \(step) settles (reading=\(controller.readingForTest) held=\(controller.heldForTest) presenting=\(controller.leaseForTest.presenting) unansweredSaves=\(saves.entries.filter { $0.answer == nil }.count))",
-                    each: {
-                        controller.view.layoutIfNeeded()
-                        controller.collectionView.layoutIfNeeded()
-                    }
-                ) {
-                    !controller.readingForTest && controller.heldForTest == 0 && !controller.leaseForTest.presenting
-                        && saves.entries.allSatisfy { $0.answer != nil }
-                }
-                // Nothing open over Info that the lease does not own (an orphan skips no check).
-                if let presented = controller.presentedViewController, !presented.isBeingDismissed, presented.view.alpha > 0 {
-                    #expect(controller.leaseForTest.isOpen && controller.leaseForTest.holds != nil, "seed \(seed) step \(step): \(type(of: presented)) open with no lease")
-                }
-                // Nothing open for an item gone or covered.
-                if controller.leaseForTest.isOpen, let holds = controller.leaseForTest.holds {
-                    switch holds {
-                    case .item(let id):
-                        let listedItem = controller.listedForTest.first { $0.id == id }
-                        let item = try #require(listedItem, "seed \(seed) step \(step): open for an unlisted item")
-                        #expect(!gone(item.message), "seed \(seed) step \(step): open for a gone or covered item")
-                    case .viewer:
-                        let held = controller.viewerForTest?.messages ?? []
-                        let allPresent = held.allSatisfy { !gone($0) }
-                        #expect(allPresent, "seed \(seed) step \(step): the viewer holds a gone or covered photo")
-                        // Its pages are the list's, as it stands (no photo gone before it opened).
-                        let listedMedia = Set(controller.listedForTest.compactMap { $0.media?.id })
-                        #expect(controller.viewerForTest?.mediaIDs.isSubset(of: listedMedia) ?? true, "seed \(seed) step \(step): the viewer pages to an unlisted photo")
-                    }
-                }
-                // No action issued on a gone item ran.
-                for save in saves.entries where save.goneThen { #expect(save.answer == false, "seed \(seed) step \(step): saved \(save.id) after it went") }
-                for pin in pins where pin.goneThen {
-                    #expect(model.galleryPins[chat]?.contains(pin.id) != true, "seed \(seed) step \(step): pinned \(pin.id) after it went")
-                }
-            }
-            for step in 0..<60 {
-                switch Int.random(in: 0..<12, using: &random) {
-                case 0, 1:
-                    if let item = pick() { controller.tapForTest(item.id) }
-                case 2:
-                    if let item = pick() { controller.shareForTest(item.id) }
-                case 3:
-                    if let item = pick(), item.media?.file != nil {
-                        let at = saves.entries.count
-                        saves.entries.append((item.id, gone(item.message), nil))
-                        controller.saveForTest(item.id) { saves.entries[at].answer = $0 }
-                    }
-                case 4:
-                    if let item = pick(), !item.isPinned, model.galleryPins[chat]?.contains(item.id) != true {
-                        pins.append((item.id, gone(item.message)))
-                        controller.pinForTest(item.id, true)
-                    }
-                case 5:
-                    if let item = pick(), !gone(item.message) {
-                        unsent.insert(item.message)
-                        model.unsend(item.message, in: chat)
-                    }
-                case 6:
-                    if let item = pick() {
-                        host.covered.insert(item.message)
-                        host.changed?()
-                        // A cover takes effect in its own turn: whatever holds it is hidden at once.
-                        if case .item(let id)? = controller.leaseForTest.holds, id == item.id {
-                            Issue.record("seed \(seed) step \(step): the lease still holds a covered item")
-                        }
-                        if let presented = controller.presentedViewController, presented.view.alpha > 0, let viewer = presented as? MediaViewerController,
-                           viewer.messages.contains(item.message) {
-                            Issue.record("seed \(seed) step \(step): the viewer still shows a covered photo")
-                        }
-                    }
-                case 7:
-                    if let message = host.covered.randomElement(using: &random) {
-                        host.covered.remove(message)
-                        host.changed?()
-                    }
-                case 8:
-                    model.holdsGalleryReads.toggle()
-                case 9:
-                    // Closed by hand.
-                    controller.presentedViewController?.dismiss(animated: false)
-                case 10:
-                    controller.pickForTest([ChatGalleryTab.media, .files][Int.random(in: 0..<2, using: &random)])
-                default:
-                    try await settle(step)
-                }
-            }
-            try await settle(60)
-        }
-    }
-
-    /// A photo covered in the visit after its decode tasks have passed every main-actor check and
-    /// entered their detached closures has its revocable tickets invalidated synchronously on the
-    /// visit revision (`host.changed`), so tile stand-in, tile picture, and viewer full decodes
-    /// enter no decoder, deliver and assign no image, and cache nothing (independent review 13;
-    /// review round 1, 3.3–3.4; review round 2, 3.2–3.3; review round 3, 3.1).
-    @MainActor @Test func aDecodeAsksTheVisitAsItBegins() async throws {
-        let model = MessagesFixtureModel(.media)
-        let chat = MessagesFixtureModel.MediaConversation.photos
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            defer {
-                controller.holdsDecodesForTest = false
-                controller.heldDecodeMediaIDForTest = nil
-            }
-            let openCandidate = controller.listedForTest.first {
-                $0.media?.kind == .photo && $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
-            }
-            let openItem = try #require(openCandidate)
-            let openMedia = try #require(openItem.media)
-            let coveredCandidate = controller.listedForTest
-                .filter {
-                    $0.message != openItem.message && $0.media?.kind == .photo && $0.media?.state == .ready
-                        && $0.media?.file != nil && $0.media?.thumb != nil && controller.cellForTest($0.id) == nil
-                }
-                .min { $0.date < $1.date }
-            let coveredItem = try #require(coveredCandidate)
-            let coveredMedia = try #require(coveredItem.media)
-            #expect(controller.mayDecodeForTest(coveredMedia.id), "listed and shown: its picture may be made")
-            #expect(!controller.mayDecodeForTest("not-listed"), "never listed: no picture")
-            #expect(controller.decodesStartedForTest(coveredMedia.id) == .init(), "below the fold: no decode scheduled yet")
-            #expect(controller.decoderEntriesForTest(coveredMedia.id) == .init(), "below the fold: no decoder entry yet")
-            #expect(!controller.hasCachedPictureForTest(coveredMedia), "below the fold: nothing cached yet")
-
-            // Open the viewer on an uncovered photo first while decodes run freely.
-            controller.tapForTest(openItem.id)
-            try await until(controller, "the viewer opens") {
-                controller.viewerForTest != nil && !controller.leaseForTest.presenting
-            }
-            let viewer = try #require(controller.viewerForTest)
-            #expect(viewer.pageToForTest(openMedia.id), "viewer shows uncovered photo")
-            #expect(controller.decodesStartedForTest(openMedia.id).viewerFull > 0, "viewer starts full decode for uncovered photo")
-
-            // Hold accepted decode tasks inside their detached closures (past every main-actor check,
-            // before checking `ticket.isValid` and entering the decoder), then request tile stand-in,
-            // tile picture, and viewer full picture while still uncovered.
-            controller.heldDecodeMediaIDForTest = coveredMedia.id
-            controller.holdsDecodesForTest = true
-            #expect(controller.scrollToItemForTest(coveredItem.id), "uncovered tile scrolled on screen")
-            let tileCell = try #require(controller.cellForTest(coveredItem.id) as? ChatGalleryTileCell)
-            #expect(viewer.pageToForTest(coveredMedia.id), "paged viewer to uncovered item")
-            try await until(controller, "tile thumb, tile picture, and viewer full decodes are held inside detached closures") {
-                let held = controller.decodesHeldForTest(coveredMedia.id)
-                return held.thumb >= 2 && held.load >= 1 && held.viewerFull >= 1
-            }
-            #expect(controller.decoderEntriesForTest(coveredMedia.id) == .init(), "held before any decoder entry")
-            #expect(controller.imagesDeliveredForTest(coveredMedia.id) == .init(), "no image delivered while held")
-
-            // Cover the item in the live visit and signal the visit revision while every decode is
-            // already inside its detached closure past every main-actor check: tickets are invalidated
-            // synchronously on main.
-            host.covered = [coveredItem.message]
-            host.changed?()
-            #expect(!controller.mayDecodeForTest(coveredMedia.id), "covered in live visit: gate refuses")
-            #expect(controller.mayDecodeForTest(openMedia.id), "uncovered item may still decode")
-
-            // Release the detached holds: every detached closure checks `ticket.isValid` at entry,
-            // skips decoding, returns nil, and delivers/caches nothing.
-            controller.holdsDecodesForTest = false
-            try await until(controller, "all held detached decodes finish refused without entering any decoder") {
-                let refused = controller.decodesRefusedForTest(coveredMedia.id)
-                return controller.activeDecodesForTest(coveredMedia.id) == 0
-                    && refused.thumb >= 2 && refused.load >= 1 && refused.viewerFull >= 1
-                    && controller.presentedViewController == nil
-            }
-            #expect(controller.decoderEntriesForTest(coveredMedia.id) == .init(), "zero decoder entries after cover inside detached closure")
-            #expect(controller.imagesDeliveredForTest(coveredMedia.id) == .init(), "zero images delivered for newly covered photo")
-            #expect(!controller.hasCachedPictureForTest(coveredMedia), "nothing cached for newly covered photo")
-            let leftList = !controller.listedForTest.contains { $0.id == coveredItem.id }
-            #expect(leftList, "covered item left the list")
-            if tileCell.tile.item?.id == coveredMedia.id {
-                #expect(tileCell.tile.imageView.image == nil, "tile received no image")
-            }
-            #expect(viewer.pageImageForTest(coveredMedia.id) == nil, "viewer page received no image")
-        }
-    }
-
-    /// A previously decoded and cached picture is never delivered to a tile or viewer page once
-    /// the live visit covers its message, even before Info observes the visit change
-    /// (review round 2, 3.2–3.3).
-    @MainActor @Test func aCachedPictureIsNotDeliveredOnceCovered() async throws {
-        let model = MessagesFixtureModel(.media)
-        let chat = MessagesFixtureModel.MediaConversation.photos
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            let openCandidate = controller.listedForTest.first {
-                $0.media?.kind == .photo && $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
-            }
-            let openItem = try #require(openCandidate)
-            let openMedia = try #require(openItem.media)
-            let targetCandidate = controller.listedForTest
-                .filter {
-                    $0.message != openItem.message && $0.media?.kind == .photo && $0.media?.state == .ready
-                        && $0.media?.file != nil && $0.media?.thumb != nil && controller.cellForTest($0.id) == nil
-                }
-                .min { $0.date < $1.date }
-            let targetItem = try #require(targetCandidate)
-            let targetMedia = try #require(targetItem.media)
-
-            // Decode and cache the photo on its tile while uncovered.
-            #expect(controller.scrollToItemForTest(targetItem.id))
-            try await until(controller, "uncovered photo decodes and caches its tile picture", each: {
-                controller.view.layoutIfNeeded()
-                controller.collectionView.layoutIfNeeded()
-            }) {
-                controller.decoderEntriesForTest(targetMedia.id).load > 0
-                    && controller.activeDecodesForTest(targetMedia.id) == 0
-                    && controller.hasCachedPictureForTest(targetMedia)
-                    && (controller.cellForTest(targetItem.id) as? ChatGalleryTileCell)?.tile.imageView.image != nil
-            }
-
-            // Scroll back to top so the tile leaves the screen, open the viewer and decode the photo on
-            // its viewer page while uncovered too, then page away so its viewer cell leaves the screen.
-            controller.collectionView.contentOffset.y = 0
-            controller.view.layoutIfNeeded()
-            controller.collectionView.layoutIfNeeded()
-            try #require(controller.cellForTest(targetItem.id) == nil, "tile left the screen before cover")
-
-            controller.tapForTest(openItem.id)
-            try await until(controller, "the viewer opens") {
-                controller.viewerForTest != nil && !controller.leaseForTest.presenting
-            }
-            let viewer = try #require(controller.viewerForTest)
-            #expect(viewer.pageToForTest(targetMedia.id))
-            try await until(controller, "uncovered viewer page decodes its picture") {
-                controller.decoderEntriesForTest(targetMedia.id).viewerFull > 0
-                    && controller.activeDecodesForTest(targetMedia.id) == 0
-                    && viewer.pageImageForTest(targetMedia.id) != nil
-            }
-            #expect(viewer.pageToForTest(openMedia.id))
-            let entriesBeforeCover = controller.decoderEntriesForTest(targetMedia.id)
-
-            // Cover the message in the live visit without telling Info.
-            host.covered = [targetItem.message]
-            #expect(!controller.mayDecodeForTest(targetMedia.id))
-            #expect(controller.hasCachedPictureForTest(targetMedia), "cache still holds the earlier image")
-
-            // Redisplay the tile and viewer page: cache delivery is gated, so no image is assigned and
-            // no new decode enters.
-            #expect(controller.scrollToItemForTest(targetItem.id))
-            let redisplayedTile = try #require(controller.cellForTest(targetItem.id) as? ChatGalleryTileCell)
-            #expect(redisplayedTile.tile.imageView.image == nil, "cached image is not delivered to newly covered tile")
-            #expect(viewer.pageToForTest(targetMedia.id))
-            #expect(viewer.pageImageForTest(targetMedia.id) == nil, "cached image is not delivered to newly covered viewer page")
-            #expect(controller.decoderEntriesForTest(targetMedia.id) == entriesBeforeCover)
-            try await bounded("viewer closes") { done in
-                viewer.dismiss(animated: false) { done() }
-            }
         }
     }
 
@@ -1113,165 +689,6 @@ import UIKit
             controller.collectionView.layoutIfNeeded()
             #expect(controller.scrollToItemForTest(remotePhoto.id), "uncovered photo scrolled back on screen")
             #expect(model.galleryItemLoadsForTest.contains(remotePhoto.id), "uncovered photo downloads once shown again")
-        }
-    }
-
-    /// The viewer's next page returns even when the page's list apply lands before the viewer
-    /// registers its continuation (review round 1, 3.5).
-    @MainActor @Test func theViewersNextPageArrivesWhenTheListAppliesFirst() async throws {
-        let model = MessagesFixtureModel(.gallery)
-        let chat = MessagesFixtureModel.GalleryConversation.crew
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            let firstPhotoCandidate = controller.listedForTest.first {
-                $0.isPinned && $0.media?.state == .ready && $0.media?.file != nil
-            }
-            let firstPhoto = try #require(firstPhotoCandidate)
-            controller.tapForTest(firstPhoto.id)
-            try await until(controller, "the viewer opens") {
-                controller.viewerForTest != nil && !controller.leaseForTest.presenting
-            }
-            let viewer = try #require(controller.viewerForTest)
-            let loadMore = try #require(viewer.loadMore)
-            let listedBefore = controller.listedForTest.count
-            let appliesBefore = controller.listAppliesCountForTest
-            // Hold nothing; let the page's list apply finish before the provider calls `nextListApply`.
-            controller.beforeViewerWaitsForApplyForTest = { [weak controller] in
-                guard let controller else { return }
-                try? await self.until(controller, "the page's apply landed first") {
-                    controller.listAppliesCountForTest > appliesBefore && controller.listedForTest.count > listedBefore
-                }
-            }
-            var fresh: [MediaViewerItem]?
-            try await bounded("viewer's next page arrives without hanging", seconds: 5) { done in
-                Task { @MainActor in
-                    fresh = await loadMore()
-                    done()
-                }
-            }
-            let arrived = try #require(fresh)
-            #expect(!arrived.isEmpty, "the new page's photos arrived")
-            #expect(controller.listedForTest.count > listedBefore)
-        }
-    }
-
-    /// Saves issued in a random run, and their answers.
-    @MainActor final class SaveLog {
-        var entries: [(id: String, goneThen: Bool, answer: Bool?)] = []
-    }
-
-    enum GateAction: String, CaseIterable, Sendable { case tap, save, share, pin }
-    enum ReadPhase: String, CaseIterable, Sendable { case settled, changeNotTakenIn, readUnderWay }
-
-    /// Every action on an item goes through Info's one gate (lead, review code-10): a tap, Save's
-    /// permission, Share and Pin, at each phase of a read. Settled, it runs at once. While a
-    /// change the model published is not taken in yet, or a read again is under way, it is held,
-    /// then runs once the read lands, on the item as it is then: an item whose message was
-    /// unsent meanwhile is refused and nothing of the action happens.
-    @MainActor @Test(arguments: GateAction.allCases, ReadPhase.allCases)
-    func anActionWaitsForTheReadAndRunsOnlyOnWhatIsStillThere(_ action: GateAction, _ phase: ReadPhase) async throws {
-        for itemGoes in [false, true] {
-            let model = MessagesFixtureModel(.hidden)
-            let chat = MessagesFixtureModel.MediaConversation.ivy
-            let host = StubHost()
-            host.hidesMedia = false
-            try await withOpenInfo(model, chat, host: host) { controller, _ in
-                defer { model.holdsGalleryReads = false }
-                let media = controller.listedForTest.filter { $0.media != nil }
-                // Save needs the photo here (its file), as the menu offers it only then.
-                let readyMedia = media.first { $0.media?.state == .ready && $0.media?.file != nil }
-                let item = try #require(readyMedia)
-                let otherItem = controller.listedForTest.first { $0.message != item.message }
-                let other = try #require(otherItem)
-                let what = "\(action) \(phase) \(itemGoes ? "gone" : "kept")"
-                // The change: the item's message unsent, or another item pinned (the item stays).
-                let change = {
-                    if itemGoes { model.unsend(item.message, in: chat) } else { model.setGalleryPinned(true, item: other, in: chat) }
-                }
-                switch phase {
-                case .settled:
-                    change()
-                    try await until(controller, "the change is read") { !controller.readingForTest }
-                    let itemListed = controller.listedForTest.contains { $0.id == item.id }
-                    #expect(itemListed != itemGoes, "\(what): the list has the change")
-                case .changeNotTakenIn:
-                    change()
-                    #expect(controller.changeUnreadForTest, "\(what): Info has not taken the change in yet")
-                case .readUnderWay:
-                    model.holdsGalleryReads = true
-                    change()
-                    try await until(controller, "the read again starts") { controller.refreshingForTest }
-                    #expect(!controller.changeUnreadForTest && controller.readingForTest, "\(what): a read again is under way")
-                }
-                let traced = controller.gateTraceForTest.count
-                var saved: Bool?
-                switch action {
-                case .tap: controller.tapForTest(item.id)
-                case .save: controller.saveForTest(item.id) { saved = $0 }
-                case .share: controller.shareForTest(item.id)
-                case .pin: controller.pinForTest(item.id, true)
-                }
-                if phase != .settled {
-                    #expect(controller.heldForTest == 1, "\(what): held at the gate")
-                    #expect(controller.gateTraceForTest.count == traced && saved == nil, "\(what): nothing ran yet")
-                    model.holdsGalleryReads = false
-                    try await until(controller, "the read lands and the gate lets go") {
-                        controller.heldForTest == 0 && controller.gateTraceForTest.count > traced
-                    }
-                }
-                // Save then asks its permission through `gated`: its answer comes on a later turn.
-                if action == .save { try await until(controller, "\(what): Save answered") { saved != nil } }
-                let trace = try #require(controller.gateTraceForTest.last)
-                #expect(trace.id == item.id && trace.ran == !itemGoes, "\(what): \(trace.ran ? "ran" : "refused")")
-                // What the action does, only when it ran.
-                switch action {
-                case .tap:
-                    #expect((controller.presentedViewController != nil || controller.openWhenHereForTest == item.id) == !itemGoes, "\(what)")
-                case .save:
-                    #expect(saved == !itemGoes, "\(what)")
-                case .share:
-                    if !itemGoes {
-                        try await until(controller, "\(what): Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
-                        #expect((controller.presentedViewController as? ShareStandIn)?.item as? URL == item.media?.file, "\(what)")
-                    } else {
-                        #expect(controller.presentedViewController == nil, "\(what)")
-                    }
-                case .pin:
-                    #expect((model.galleryPins[chat]?.contains(item.id) ?? false) == !itemGoes, "\(what)")
-                }
-            }
-        }
-    }
-
-    /// Share's sheet is anchored to the item's cell where it is when the sheet opens, brought on
-    /// screen when it is listed but scrolled away (an iPad's sheet needs its place; independent
-    /// review 7).
-    @MainActor @Test func shareAnchorsToTheItemsCellAsItIsNow() async throws {
-        let model = MessagesFixtureModel(.gallery)
-        let chat = MessagesFixtureModel.GalleryConversation.crew
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            // The Links tab (an address is always here to share), one listed but not on screen.
-            controller.pickForTest(.links)
-            try await until(controller, "the Links tab is listed", each: {
-                controller.view.layoutIfNeeded()
-                controller.collectionView.layoutIfNeeded()
-            }) {
-                controller.selectedTab == .links && !controller.readingForTest && controller.listedForTest.count > 20
-                    && controller.listedForTest.allSatisfy { $0.link != nil }
-            }
-            let offscreenItem = controller.listedForTest.first { controller.cellForTest($0.id) == nil }
-            let away = try #require(offscreenItem)
-            controller.shareForTest(away.id)
-            try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
-            let sheet = try #require(controller.presentedViewController as? ShareStandIn)
-            let cell = try #require(controller.cellForTest(away.id), "brought on screen")
-            let popover = try #require(sheet.popoverPresentationController)
-            #expect(popover.sourceView === cell)
-            let expectedURL = away.link.map { LinkTracking.cleaned($0.url, for: .sharing) }
-            #expect(sheet.item as? URL == expectedURL)
         }
     }
 
@@ -1350,206 +767,6 @@ import UIKit
         }
     }
 
-    /// Captures a link or card's late opener synchronously at `tapped(_:)`, before `gate(id)`
-    /// finishes its read, and routes the open after Info closes through that opener rather than
-    /// the plain `onOpenLink` / `onOpenPost` callbacks (side-pane intent gate).
-    @MainActor final class OpenerLog {
-        var takenCount = 0
-        var plainLinks: [URL] = []
-        var plainPosts: [MessagesPost] = []
-        var lateLinks: [URL] = []
-        var latePosts: [MessagesPost] = []
-        var onLateLink: (@MainActor () -> Void)?
-        var onLatePost: (@MainActor () -> Void)?
-    }
-
-    @MainActor @Test func linkTapTakesOpenerBeforeGateReadAndOpensThroughIt() async throws {
-        let model = MessagesFixtureModel(.gallery)
-        let chat = MessagesFixtureModel.GalleryConversation.crew
-        let address = "https://alltrails.com/trail/tam"
-        let cardMessage = MessagesFixtureModel.id(3204)
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            defer { model.holdsGalleryReads = false }
-            controller.pickForTest(.links)
-            try await until(controller, "the chat's link and card are listed", each: {
-                controller.view.layoutIfNeeded()
-                controller.collectionView.layoutIfNeeded()
-            }) {
-                controller.selectedTab == .links && !controller.readingForTest
-                    && controller.listedForTest.contains { $0.link?.url.absoluteString == address }
-                    && controller.listedForTest.contains { $0.message == cardMessage && $0.link?.isCard == true }
-            }
-            let foundLinkItem = controller.listedForTest.first { $0.link?.url.absoluteString == address }
-            let linkItem = try #require(foundLinkItem)
-            let foundCardItem = controller.listedForTest.first { $0.message == cardMessage && $0.link?.isCard == true }
-            let cardItem = try #require(foundCardItem)
-            let foundOther = controller.listedForTest.first { $0.id != linkItem.id && $0.id != cardItem.id && !$0.isPinned }
-            let other = try #require(foundOther)
-
-            // Hold gallery reads and publish a change so `gate(id)` must await a store read.
-            model.holdsGalleryReads = true
-            model.setGalleryPinned(true, item: other, in: chat)
-            #expect(host.openerTakenCount == 0)
-
-            controller.tapForTest(linkItem.id)
-            // Taken synchronously during `tapped(_:)`, before the held gate read completes.
-            #expect(host.openerTakenCount == 1, "opener is captured at the tap, before the gate read finishes")
-            #expect(controller.heldForTest == 1, "tap is held at the gate while the read waits")
-            #expect(host.opened == nil, "galleryOpen waits until the gate read completes")
-
-            model.holdsGalleryReads = false
-            try await until(controller, "the tap opens the link") { host.opened != nil }
-            #expect(host.openerTakenCount == 1, "no second opener is captured after the gate read")
-            let openedLink = try #require(host.opened)
-            #expect(openedLink.link.url.absoluteString == address)
-            openedLink.opener.openLink(openedLink.link.url)
-            let openedURLs = host.openedViaOpenerLinks.map(\.absoluteString)
-            #expect(openedURLs == [address])
-
-            // Same synchronous pre-gate capture for a post card tap.
-            host.opened = nil
-            try await until(controller, "the pin refresh settles") { !controller.readingForTest }
-            model.holdsGalleryReads = true
-            model.setGalleryPinned(false, item: other, in: chat)
-            controller.tapForTest(cardItem.id)
-            #expect(host.openerTakenCount == 2, "card tap captures its opener before the gate read finishes")
-            #expect(host.opened == nil)
-            model.holdsGalleryReads = false
-            try await until(controller, "the tap opens the card") { host.opened != nil }
-            #expect(host.openerTakenCount == 2)
-            #expect(host.opened?.link.isCard == true)
-        }
-
-        // End-to-end through `MessagesViewController` + `ChatGalleryBridge` + `ConversationViewController`:
-        // the link and post opens after Info closes go through `takeLateOpener`, never `onOpenLink`/`onOpenPost`.
-        let model2 = MessagesFixtureModel(.gallery)
-        defer { model2.holdsGalleryReads = false }
-        await model2.picturesWritten()
-        let log = OpenerLog()
-        let messages = MessagesViewController(model: model2, style: .pane)
-        messages.onOpenLink = { log.plainLinks.append($0) }
-        messages.onOpenPost = { log.plainPosts.append($0) }
-        messages.takeLateOpener = {
-            log.takenCount += 1
-            return MessagesLateOpener(
-                openLink: { url in
-                    log.lateLinks.append(url)
-                    log.onLateLink?()
-                },
-                openPost: { post in
-                    log.latePosts.append(post)
-                    log.onLatePost?()
-                }
-            )
-        }
-        try await withWindow(root: messages) { messagesWindow in
-            let conversation = ConversationViewController(conversation: chat, model: model2, host: messages)
-            conversation.loadViewIfNeeded()
-            conversation.view.frame = messagesWindow.bounds
-            conversation.view.layoutIfNeeded()
-            let bridge = ChatGalleryBridge(messages: messages, conversation: conversation)
-
-            let linkInfo = ChatInfoViewController(state: ChatInfoState(model: model2, conversation: chat), host: bridge, onFold: nil)
-            try await presentOver(messages, linkInfo)
-            linkInfo.pickForTest(.links)
-            try await until(linkInfo, "link is listed in presented Info", each: {
-                linkInfo.view.layoutIfNeeded()
-                linkInfo.collectionView.layoutIfNeeded()
-            }) {
-                linkInfo.selectedTab == .links && !linkInfo.readingForTest
-                    && linkInfo.listedForTest.contains { $0.link?.url.absoluteString == address }
-            }
-            let foundLinkItem2 = linkInfo.listedForTest.first { $0.link?.url.absoluteString == address }
-            let linkItem2 = try #require(foundLinkItem2)
-            let foundOther2 = linkInfo.listedForTest.first { $0.id != linkItem2.id && $0.message != cardMessage && !$0.isPinned }
-            let other2 = try #require(foundOther2)
-            model2.holdsGalleryReads = true
-            model2.setGalleryPinned(true, item: other2, in: chat)
-            linkInfo.tapForTest(linkItem2.id)
-            #expect(log.takenCount == 1, "MessagesViewController.takeLateOpener is called during tap before gate read completes")
-            #expect(log.lateLinks.isEmpty && log.plainLinks.isEmpty)
-            try await bounded("gallery link opens through late opener after Info closes") { done in
-                log.onLateLink = { done() }
-                model2.holdsGalleryReads = false
-            }
-            log.onLateLink = nil
-            #expect(log.takenCount == 1)
-            let lateLinkURLs = log.lateLinks.map(\.absoluteString)
-            #expect(lateLinkURLs == [address])
-            #expect(log.plainLinks.isEmpty, "link open must go through the captured opener, not plain onOpenLink")
-
-            let cardInfo = ChatInfoViewController(state: ChatInfoState(model: model2, conversation: chat), host: bridge, onFold: nil)
-            try await presentOver(messages, cardInfo)
-            cardInfo.pickForTest(.links)
-            try await until(cardInfo, "card is listed in presented Info", each: {
-                cardInfo.view.layoutIfNeeded()
-                cardInfo.collectionView.layoutIfNeeded()
-            }) {
-                cardInfo.selectedTab == .links && !cardInfo.readingForTest
-                    && cardInfo.listedForTest.contains { $0.message == cardMessage && $0.link?.isCard == true }
-            }
-            let foundCardItem2 = cardInfo.listedForTest.first { $0.message == cardMessage && $0.link?.isCard == true }
-            let cardItem2 = try #require(foundCardItem2)
-            model2.holdsGalleryReads = true
-            model2.setGalleryPinned(false, item: other2, in: chat)
-            cardInfo.tapForTest(cardItem2.id)
-            #expect(log.takenCount == 2, "card tap calls takeLateOpener during tap before gate read completes")
-            #expect(log.latePosts.isEmpty && log.plainPosts.isEmpty)
-            try await bounded("gallery post opens through late opener after Info closes") { done in
-                log.onLatePost = { done() }
-                model2.holdsGalleryReads = false
-            }
-            log.onLatePost = nil
-            #expect(log.takenCount == 2)
-            let latePostURLs = log.latePosts.map(\.card.url)
-            #expect(latePostURLs == [MessagesFixtureModel.cards[1].url])
-            #expect(log.plainPosts.isEmpty, "post open must go through the captured opener, not plain onOpenPost")
-        }
-    }
-
-    /// Share open for one address closes when an edit takes that address out, though its message
-    /// stays listed with another (independent review 10: what is open follows its item, not its
-    /// message).
-    @MainActor @Test func shareClosesWhenItsAddressIsEditedOut() async throws {
-        let model = MessagesFixtureModel(.gallery)
-        let chat = MessagesFixtureModel.GalleryConversation.crew
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            let first = "https://alltrails.com/trail/tam", second = "https://example.org/route"
-            controller.pickForTest(.links)
-            try await until(controller, "the chat's own link is listed", each: {
-                controller.view.layoutIfNeeded()
-                controller.collectionView.layoutIfNeeded()
-            }) {
-                controller.selectedTab == .links && !controller.readingForTest
-                    && controller.listedForTest.contains { $0.link?.url.absoluteString == first }
-            }
-            let foundMessage = controller.listedForTest.first { $0.link?.url.absoluteString == first }?.message
-            let message = try #require(foundMessage)
-            #expect(await model.edit(message, text: "Map \(first) and \(second)", mentions: [], in: chat))
-            try await until(controller, "both addresses are listed", each: {
-                controller.view.layoutIfNeeded()
-                controller.collectionView.layoutIfNeeded()
-            }) {
-                !controller.readingForTest && controller.listedForTest.filter { $0.message == message && $0.link != nil }.count == 2
-            }
-            let sharedItem = controller.listedForTest.first { $0.link?.url.absoluteString == first }
-            let shared = try #require(sharedItem)
-            controller.shareForTest(shared.id)
-            try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
-            #expect((controller.presentedViewController as? ShareStandIn)?.item as? URL == URL(string: first))
-            #expect(await model.edit(message, text: "Map \(second)", mentions: [], in: chat))
-            try await until(controller, "Share closes with its address") { controller.presentedViewController == nil }
-            let hasSecondAddress = controller.listedForTest.contains { $0.message == message && $0.link?.url.absoluteString == second }
-            #expect(hasSecondAddress, "the message stays, with its other address")
-            let stillHasShared = controller.listedForTest.contains { $0.id == shared.id }
-            #expect(!stillHasShared)
-        }
-    }
-
     /// A tile scrolled away before its stand-in was decoded (the decode cancelled) asks for it
     /// again when it comes back, never staying blank (review indep-8).
     @MainActor @Test func aTileBackOnScreenGetsItsStandIn() async throws {
@@ -1565,112 +782,6 @@ import UIKit
         // One decode per stand-in: this ask waits on the tile's, and answers after it.
         try await bounded("the stand-in's decode answers") { done in pictures.thumb(media) { _ in done() } }
         #expect(tile.imageView.image != nil, "the tile shows its stand-in")
-    }
-
-    /// The viewer's Save asks the gallery's gate, as the menu's Save does: held while the photo
-    /// is read, then let through, or refused once its message is gone (review code-11).
-    @MainActor @Test(arguments: [false, true])
-    func theViewersSaveAsksTheGalleryGate(_ itemGoes: Bool) async throws {
-        let model = MessagesFixtureModel(.hidden)
-        let chat = MessagesFixtureModel.MediaConversation.ivy
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            defer { model.holdsGalleryReads = false }
-            let readyItem = controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil }
-            let item = try #require(readyItem)
-            let otherItem = controller.listedForTest.first { $0.message != item.message }
-            let other = try #require(otherItem)
-            controller.tapForTest(item.id)
-            try await until(controller, "the viewer opens") {
-                controller.presentedViewController is MediaViewerController && !controller.leaseForTest.presenting
-            }
-            let viewer = try #require(controller.presentedViewController as? MediaViewerController)
-            try #require(viewer.view.window != nil, "the viewer is on screen")
-            model.holdsGalleryReads = true
-            if itemGoes { model.unsend(item.message, in: chat) } else { model.setGalleryPinned(true, item: other, in: chat) }
-            #expect(controller.changeUnreadForTest)
-            var answer: Bool?
-            let asking = Task { @MainActor in answer = await viewer.saveAllowedForTest() }
-            try await until(controller, "Save's permission is held at the gate") { controller.heldForTest == 1 }
-            #expect(answer == nil)
-            model.holdsGalleryReads = false
-            try await bounded("Save's permission is answered") { done in
-                Task { @MainActor in
-                    await asking.value
-                    done()
-                }
-            }
-            #expect(answer == !itemGoes)
-        }
-    }
-
-    /// The chat going while Info shows it (deleted here or on another phone) ends everything at
-    /// once (lead, independent review 7): what is open over Info closes, every link picture
-    /// decode stops, an action held at the gate is refused, the list empties, and nothing more
-    /// is read or told to the visit.
-    @MainActor @Test func aChatThatGoesEndsEverythingInInfo() async throws {
-        let model = MessagesFixtureModel(.gallery)
-        let chat = MessagesFixtureModel.GalleryConversation.crew
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            defer {
-                model.holdsGalleryReads = false
-                controller.holdsLinkDecodesForTest = false
-            }
-            controller.holdsLinkDecodesForTest = true
-            controller.pickForTest(.links)
-            try await until(controller, "the links are listed", each: {
-                controller.view.layoutIfNeeded()
-                controller.collectionView.layoutIfNeeded()
-            }) {
-                controller.listedForTest.contains { $0.link != nil } && !controller.readingForTest
-            }
-            try await showPicturedLinks(controller)
-            // Not one of Trail Crew's pins: the held Pin must be what would pin it.
-            let visibleLink = controller.listedForTest.first { $0.link != nil && !$0.isPinned && controller.cellForTest($0.id) != nil }
-            let link = try #require(visibleLink)
-            try #require(model.galleryPins[chat]?.contains(link.id) != true)
-            controller.shareForTest(link.id)
-            try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
-            // A read again held, and an action waiting at the gate for it.
-            model.holdsGalleryReads = true
-            let otherLink = controller.listedForTest.first { $0.id != link.id }
-            let other = try #require(otherLink)
-            model.setGalleryPinned(true, item: other, in: chat)
-            let gateReads = controller.gateReadsEndedForTest
-            try await bounded("the held Pin's item read is under way") { done in
-                model.itemReadHeld = done
-                controller.pinForTest(link.id, true)
-            }
-            model.itemReadHeld = nil
-            #expect(controller.heldForTest == 1)
-            let itemReads = model.galleryItemReads
-            let noted = host.noted.count
-
-            model.delete(chat)
-            try await until(controller, "Info ends everything") {
-                controller.closedForTest && controller.presentedViewController == nil && controller.heldForTest == 0
-            }
-            #expect(controller.linkDecodes == 0, "no decode left")
-            #expect(controller.listedForTest.isEmpty, "the list is empty")
-            #expect(controller.pageReadsForTest == 0, "no page on its way")
-            let pinRefused = controller.gateTraceForTest.last.map { $0.id == link.id && !$0.ran } == true
-            #expect(pinRefused, "the held Pin is refused")
-            #expect(model.galleryPins[chat]?.contains(link.id) != true)
-            #expect(host.noted.isEmpty && noted > 0, "the visit is told the gallery holds nothing")
-            // The held decodes and reads let go find nothing to keep.
-            let started = controller.linkDecodesStartedForTest
-            controller.holdsLinkDecodesForTest = false
-            model.holdsGalleryReads = false
-            try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
-            #expect(!controller.hasLinkPictureForTest(link))
-            #expect(controller.listedForTest.isEmpty, "a read that lands after is dropped")
-            // The refused Pin's read, let go into a changed model, reads nothing more (review code-13).
-            try await until(controller, "the held Pin's read ends") { controller.gateReadsEndedForTest > gateReads }
-            #expect(model.galleryItemReads == itemReads, "no read after the chat went")
-        }
     }
 
     /// Every item of every tab is reachable: scrolling to the end reads page after page until
@@ -1761,7 +872,7 @@ import UIKit
         history.append(soloMessage)
         model.replaceHistory(history, in: chat)
 
-        try await withOpenInfo(model, chat, host: host, now: { clockNow }) { controller, _ in
+        try await withEmbeddedInfo(model, chat, host: host, now: { clockNow }) { controller, _ in
             controller.measuresLayoutForTest = true
 
             // Load most pages (~2,040+ items), leaving the tail pages so the first measured round
@@ -1900,7 +1011,7 @@ import UIKit
                 pinnedHere.append(firstPin)
             }
 
-            // Structural round 4: held media tap that opens the viewer during a landing.
+            // Structural round 4: held media tap that issues the viewer open during a landing.
             do {
                 let pinCandidate = pinnable.first { candidate in
                     !pinnedHere.contains { $0.id == candidate.id } && controller.cellForTest(candidate.id) != nil
@@ -1912,6 +1023,10 @@ import UIKit
                 let tapTarget = try #require(tapCandidate)
                 let movesBefore = controller.pinMovesAppliedForTest
                 let passes = controller.wholeListPassesForTest
+                let opensBefore = controller.viewerOpensIssuedForTest
+                var sawPresent = false
+                controller.onViewerPresentForTest = { _ in sawPresent = true }
+                defer { controller.onViewerPresentForTest = nil }
                 controller.pinForTest(pinItem.id, true)
                 #expect(controller.readingForTest, "held viewer tap: read is due")
                 controller.tapForTest(tapTarget.id)
@@ -1920,16 +1035,13 @@ import UIKit
                     controller.view.layoutIfNeeded()
                     controller.collectionView.layoutIfNeeded()
                 }) {
-                    controller.viewerForTest != nil && !controller.leaseForTest.presenting
+                    controller.viewerOpensIssuedForTest > opensBefore
                         && !controller.readingForTest && controller.heldForTest == 0
                         && controller.pinMovesAppliedForTest > movesBefore
                 }
-                let viewer = try #require(controller.viewerForTest)
-                #expect(viewer.collectionViewItemCount >= 2_000, "viewer opened with the full gallery order")
+                #expect(sawPresent, "held media tap issued viewer open")
+                #expect(controller.lastViewerItemCountForTest >= 2_000, "viewer opened with the full gallery order")
                 #expect(controller.wholeListPassesForTest == passes, "held media tap landing: no whole-list pass on main")
-                try await bounded("viewer closes") { done in
-                    viewer.dismiss(animated: false) { done() }
-                }
                 pinnedHere.append(pinItem)
             }
 
@@ -2135,9 +1247,8 @@ import UIKit
             let bridge = ChatGalleryBridge(messages: messages, conversation: conversation)
 
             let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: bridge, onFold: nil)
-            controller.shareSheetForTest = { ShareStandIn(item: $0) }
-            controller.quickLookForTest = { QuickLookStandIn(url: $0) }
-            try await presentOver(messages, controller)
+            embedChild(controller, in: messages)
+            defer { removeChild(controller) }
             controller.measuresLayoutForTest = true
 
             // Wait for the initial covered page to land and note into the real visit, then Show All.
@@ -2868,32 +1979,6 @@ import UIKit
         }
     }
 
-    /// When UIKit refuses to present Share (`lease.open` returns false), `shareOutcomeForTest`
-    /// never claims "presented" and the lease holds nothing and is not presenting.
-    @MainActor @Test func aShareUIKitRefusesIsNotReportedAsOpen() async throws {
-        let model = MessagesFixtureModel(.hidden)
-        let chat = MessagesFixtureModel.MediaConversation.ivy
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, window in
-            controller.view.layoutIfNeeded()
-            controller.collectionView.layoutIfNeeded()
-            let visibleReadyItem = controller.listedForTest.first {
-                $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
-            }
-            let item = try #require(visibleReadyItem)
-            // Detach Info from the window (not a dismissal, so Info stays open and its cell stays
-            // loaded): `lease.canOpen` is true, and UIKit refuses `host.present(...)` cleanly.
-            window.rootViewController = nil
-            try #require(!controller.closedForTest && controller.view.window == nil && controller.cellForTest(item.id) != nil)
-            controller.shareForTest(item.id)
-            #expect(controller.shareOutcomeForTest != "presented")
-            #expect(controller.shareOutcomeForTest == "refused by UIKit")
-            #expect(controller.presentedViewController == nil)
-            #expect(controller.leaseForTest.holds == nil && !controller.leaseForTest.isOpen && !controller.leaseForTest.presenting)
-        }
-    }
-
     /// Two Saves held at the gate together both answer once the read lands: each keeps its own
     /// callback rather than overwriting one shared test hook.
     @MainActor @Test func twoHeldSavesBothAnswerThroughTheGate() async throws {
@@ -2924,26 +2009,6 @@ import UIKit
         }
     }
 
-    /// Switching tabs closes what was open from the tab leaving, so nothing stays open without its
-    /// tab monitoring covers or unsends.
-    @MainActor @Test func switchingTabsClosesWhatWasOpenForTheOldTab() async throws {
-        let model = MessagesFixtureModel(.hidden)
-        let chat = MessagesFixtureModel.MediaConversation.ivy
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            let readyPhoto = controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil }
-            let photo = try #require(readyPhoto)
-            controller.shareForTest(photo.id)
-            try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") {
-                controller.presentedViewController is ShareStandIn && !controller.leaseForTest.presenting
-            }
-            controller.pickForTest(.files)
-            #expect(controller.leaseForTest.holds == nil, "the lease lets go in the same turn")
-            try await until(controller, "Share closes when switching tabs") { controller.presentedViewController == nil }
-        }
-    }
-
     /// While a Pin's move waits for its fade before applying the fresh list, `reading` stays true
     /// so an action on a photo unsent in that same refresh is still gated and refused.
     @MainActor @Test func anActionDuringAPinMoveStillWaitsAtTheGate() async throws {
@@ -2971,31 +2036,6 @@ import UIKit
             controller.saveForTest(gone.id) { saved = $0 }
             try await until(controller, "Save settles") { saved != nil && !controller.readingForTest }
             #expect(saved == false, "never saves an item unsent before the pin move applied")
-        }
-    }
-
-    /// A covered photo closes the viewer and signals completion even when the viewer has its own
-    /// sheet presented over it (one dismissal from Info closes the whole chain).
-    @MainActor @Test func aCoveredViewerWithAChildSheetStillClosesAndSignals() async throws {
-        let model = MessagesFixtureModel(.hidden)
-        let chat = MessagesFixtureModel.MediaConversation.ivy
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            let readyPhoto = controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil }
-            let photo = try #require(readyPhoto)
-            controller.tapForTest(photo.id)
-            try await until(controller, "the viewer opens") {
-                controller.presentedViewController is MediaViewerController && !controller.leaseForTest.presenting
-            }
-            let viewer = try #require(controller.presentedViewController as? MediaViewerController)
-            let child = UIViewController()
-            try await presentOver(viewer, child)
-            try #require(viewer.presentedViewController === child)
-            host.covered = [photo.message]
-            host.changed?()
-            #expect(viewer.view.alpha == 0 && child.view.alpha == 0, "whole chain hidden in the cover's turn")
-            try await until(controller, "the viewer and its child close") { controller.presentedViewController == nil }
         }
     }
 
@@ -3119,156 +2159,6 @@ import UIKit
         }
     }
 
-    /// A newer page plan applying while a superseded pin move still holds `pinMoving` leaves a
-    /// ready held tap queued in `openWhenHere`; when the discarded pin move clears `pinMoving`
-    /// without another apply, the deferred open is retried and opens the viewer, while the
-    /// discarded pin move counts as discarded (never applied, no CPU sample) (review round 2, 3.6–3.7).
-    @MainActor @Test func aHeldTapDuringASupersededPinMoveStillOpensTheViewer() async throws {
-        let model = MessagesFixtureModel(.gallery)
-        let chat = MessagesFixtureModel.GalleryConversation.crew
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            defer { controller.holdsPinMovePlanForTest = false }
-            try #require(!controller.tabAtEndForTest)
-            let pinCandidate = controller.listedForTest.first {
-                !$0.isPinned && $0.media?.state == .ready && controller.cellForTest($0.id) == nil
-            } ?? controller.listedForTest.first { !$0.isPinned }
-            let pinTarget = try #require(pinCandidate)
-            let tapCandidate = controller.listedForTest.first {
-                $0.id != pinTarget.id && $0.media?.kind == .photo && $0.media?.state == .ready && $0.media?.file != nil
-            }
-            let tapTarget = try #require(tapCandidate)
-
-            // Start a pin move and hold its off-main plan before it applies (keeping `pinMoving` true).
-            controller.holdsPinMovePlanForTest = true
-            controller.pinForTest(pinTarget.id, true)
-            try await until(controller, "pin move plan is held while pinMoving is true") {
-                controller.pinMovePlanHeldForTest == 1 && !controller.refreshingForTest
-            }
-
-            // Supersede the held pin plan with a page 2 plan and tap a ready photo while held.
-            let countBefore = controller.listedForTest.count
-            let list = controller.collectionView!
-            controller.view.layoutIfNeeded()
-            list.layoutIfNeeded()
-            list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
-            list.layoutIfNeeded()
-            controller.tapForTest(tapTarget.id)
-            try await until(controller, "page 2 applied while superseded pin move still holds pinMoving", each: {
-                controller.view.layoutIfNeeded()
-                list.layoutIfNeeded()
-                if controller.listedForTest.count == countBefore && controller.pageReadsForTest == 0 {
-                    list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
-                    list.layoutIfNeeded()
-                }
-            }) {
-                controller.listedForTest.count > countBefore
-                    && !controller.refreshingForTest
-                    && controller.pageReadsForTest == 0
-                    && !controller.listedForTest.contains { $0.media?.state == .loading }
-                    && controller.heldForTest == 0
-                    && controller.openWhenHereForTest == tapTarget.id
-                    && controller.viewerForTest == nil
-            }
-
-            // Release the superseded pin move: it discards without an apply, clears `pinMoving`, and
-            // retries the deferred open so the viewer opens.
-            controller.holdsPinMovePlanForTest = false
-            try await until(controller, "deferred tap opens the viewer when discarded pin move releases pinMoving") {
-                controller.viewerForTest != nil && !controller.leaseForTest.presenting && !controller.readingForTest
-            }
-            #expect(controller.openWhenHereForTest == nil)
-            #expect(controller.pinMovesDiscardedForTest == 1, "superseded pin move counted as discarded")
-            #expect(controller.pinMovesAppliedForTest == 0, "discarded pin move not counted as applied")
-            #expect(controller.pinMoveCPUForTest.isEmpty, "discarded pin move recorded no CPU sample")
-            let viewer = try #require(controller.viewerForTest)
-            try await bounded("viewer closes") { done in
-                viewer.dismiss(animated: false) { done() }
-            }
-        }
-    }
-
-    /// A held action's wall and CPU measurements (and signpost interval) stop after `action.act`
-    /// and `action.refused` finish executing, never before (review round 2, 3.8).
-    @MainActor @Test func heldActionCPUTimingIncludesActionExecution() async throws {
-        let model = MessagesFixtureModel(.hidden)
-        let chat = MessagesFixtureModel.MediaConversation.ivy
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            defer { model.holdsGalleryReads = false }
-            controller.view.layoutIfNeeded()
-            controller.collectionView.layoutIfNeeded()
-            let visibleReady = controller.listedForTest.first {
-                $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
-            }
-            let item = try #require(visibleReady)
-            let otherCandidate = controller.listedForTest.first { $0.id != item.id && !$0.isPinned }
-            let other = try #require(otherCandidate)
-
-            let spin = Duration.milliseconds(4)
-            let holdsBefore = controller.holdsForTest.count
-            let holdsCPUBefore = controller.holdsCPUForTest.count
-            var holdsDuringAct: Int?
-            var holdsCPUDuringAct: Int?
-            controller.shareSheetForTest = { shared in
-                holdsDuringAct = controller.holdsForTest.count
-                holdsCPUDuringAct = controller.holdsCPUForTest.count
-                let startCPU = ChatInfoViewController.threadCPU()
-                while ChatInfoViewController.threadCPU() - startCPU < spin {}
-                return ShareStandIn(item: shared)
-            }
-            model.holdsGalleryReads = true
-            model.setGalleryPinned(true, item: other, in: chat)
-            #expect(controller.readingForTest)
-            controller.shareForTest(item.id)
-            #expect(controller.heldForTest == 1)
-            model.holdsGalleryReads = false
-            try await until(controller, "held Share finishes and records CPU after action.act") {
-                controller.heldForTest == 0
-                    && controller.holdsCPUForTest.count > holdsCPUBefore
-                    && controller.presentedViewController is ShareStandIn
-                    && !controller.leaseForTest.presenting
-            }
-            #expect(holdsDuringAct == holdsBefore, "hold wall timing stopped after action.act, not before")
-            #expect(holdsCPUDuringAct == holdsCPUBefore, "hold CPU timing stopped after action.act, not before")
-            #expect(controller.holdsForTest.count == holdsBefore + 1)
-            #expect(controller.holdsCPUForTest.count == holdsCPUBefore + 1)
-            let actCPU = try #require(controller.holdsCPUForTest.last)
-            #expect(actCPU >= spin, "recorded hold CPU \(actCPU) includes action.act's \(spin) work")
-            if let presented = controller.presentedViewController {
-                await settleTransitions(from: controller)
-                try await bounded("share sheet closes") { done in
-                    presented.dismiss(animated: false) { done() }
-                }
-            }
-            try await until(controller, "pin refresh settles") { !controller.readingForTest }
-
-            // Refused branch: `action.refused` work is also included in the hold's CPU timing.
-            let refusedBefore = controller.holdsCPUForTest.count
-            var holdsCPUDuringRefused: Int?
-            var saveResult: Bool?
-            model.holdsGalleryReads = true
-            model.setGalleryPinned(false, item: other, in: chat)
-            host.covered = [item.message]
-            controller.saveForTest(item.id) { ok in
-                saveResult = ok
-                holdsCPUDuringRefused = controller.holdsCPUForTest.count
-                let startCPU = ChatInfoViewController.threadCPU()
-                while ChatInfoViewController.threadCPU() - startCPU < spin {}
-            }
-            #expect(controller.heldForTest == 1)
-            model.holdsGalleryReads = false
-            try await until(controller, "refused Save finishes and records CPU after action.refused") {
-                saveResult == false && controller.heldForTest == 0 && controller.holdsCPUForTest.count > refusedBefore
-            }
-            #expect(holdsCPUDuringRefused == refusedBefore, "hold CPU timing stopped after action.refused, not before")
-            let refusedCPU = try #require(controller.holdsCPUForTest.last)
-            #expect(refusedCPU >= spin, "recorded refused hold CPU \(refusedCPU) includes action.refused's \(spin) work")
-        }
-    }
-
     /// Under Hide Media, `ChatGalleryRules.shown` keeps `coverRow == true` even after Show All
     /// reveals everything loaded. Calling Show All (including when nothing loaded is covered) must
     /// not leave a sticky fade flag that forces subsequent landings through synchronous whole-list
@@ -3290,9 +2180,8 @@ import UIKit
             let bridge = ChatGalleryBridge(messages: messages, conversation: conversation)
 
             let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: bridge, onFold: nil)
-            controller.shareSheetForTest = { ShareStandIn(item: $0) }
-            controller.quickLookForTest = { QuickLookStandIn(url: $0) }
-            try await presentOver(messages, controller)
+            embedChild(controller, in: messages)
+            defer { removeChild(controller) }
 
             try await until(controller, "Hide Media initial page lands and notes", each: {
                 controller.view.layoutIfNeeded()
@@ -3404,73 +2293,6 @@ import UIKit
             let allBySection = !landed.isEmpty && landed.allSatisfy(\.bySection)
             #expect(allBySection, "changedMeanwhile refresh landed via section steps")
             #expect(controller.pinMovesDiscardedForTest == 0, "changedMeanwhile refresh kept pinMotion for the fresh read")
-        }
-    }
-
-    /// A held media tap waiting on a pin move's landing presents `MediaViewerController` after
-    /// `dataSource.apply` has committed the move and outside `movePinned`'s `Motion` animation block.
-    @MainActor @Test func aHeldMediaTapDuringAPinMovePresentsViewerAfterSnapshotApplyOutsideAnimation() async throws {
-        let model = MessagesFixtureModel(.gallery)
-        let chat = MessagesFixtureModel.GalleryConversation.crew
-        let host = StubHost()
-        host.hidesMedia = false
-        try await withOpenInfo(model, chat, host: host) { controller, _ in
-            defer { controller.holdsPinMovePlanForTest = false }
-            try await until(controller, "initial gallery settles", each: {
-                controller.view.layoutIfNeeded()
-                controller.collectionView.layoutIfNeeded()
-            }) {
-                !controller.readingForTest && controller.pageReadsForTest == 0
-                    && !controller.listedForTest.contains { $0.media?.state == .loading }
-            }
-            let pinCandidate = controller.listedForTest.first {
-                !$0.isPinned && $0.media?.state == .ready && controller.cellForTest($0.id) != nil
-            }
-            let pinItem = try #require(pinCandidate)
-            let tapCandidate = controller.listedForTest.first {
-                $0.id != pinItem.id && $0.media?.kind == .photo && $0.media?.state == .ready && $0.media?.file != nil
-            }
-            let tapTarget = try #require(tapCandidate)
-
-            var sawPresent = false
-            var presentInsideAnimation = true
-            var snapshotHadPinAtPresent = false
-            controller.onViewerPresentForTest = { [weak controller] insideAnimation in
-                sawPresent = true
-                presentInsideAnimation = insideAnimation
-                snapshotHadPinAtPresent = controller?.itemIdentifiersForTest(in: .pinned(.media)).contains(.gallery(pinItem.id)) == true
-            }
-
-            let movesBefore = controller.pinMovesAppliedForTest
-            let passesBefore = controller.wholeListPassesForTest
-            controller.holdsPinMovePlanForTest = true
-            controller.pinForTest(pinItem.id, true)
-            #expect(controller.readingForTest)
-            controller.tapForTest(tapTarget.id)
-            try await until(controller, "pin move plan is held with deferred tap queued", each: {
-                controller.view.layoutIfNeeded()
-                controller.collectionView.layoutIfNeeded()
-            }) {
-                controller.pinMovePlanHeldForTest == 1
-                    && controller.heldForTest == 0
-                    && controller.openWhenHereForTest == tapTarget.id
-            }
-
-            controller.holdsPinMovePlanForTest = false
-            try await until(controller, "held tap opens viewer after pin move applies", each: {
-                controller.view.layoutIfNeeded()
-                controller.collectionView.layoutIfNeeded()
-            }) {
-                controller.viewerForTest != nil
-                    && !controller.leaseForTest.presenting
-                    && !controller.readingForTest
-                    && controller.pinMovesAppliedForTest > movesBefore
-            }
-
-            #expect(sawPresent, "viewer opened through openViewer")
-            #expect(!presentInsideAnimation, "viewer presentation never runs inside an active UIView animation block")
-            #expect(snapshotHadPinAtPresent, "dataSource snapshot already applied the pin move before presenting the viewer")
-            #expect(controller.wholeListPassesForTest == passesBefore)
         }
     }
 

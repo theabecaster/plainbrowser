@@ -686,6 +686,7 @@
       "classes": [
         "ChatGalleryUITests",
         "ChatGalleryCaptureTests",
+        "PlainTests",
         "NewDeviceJoinTests",
         "MentionsTests",
         "MentionsPerfTests",

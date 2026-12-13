@@ -30,4 +30,16 @@ extension Signposts {
     public static let messagesCountdownTick: StaticString = "messages.countdown.tick"
     /// A bubble reached zero on screen: the ring closed and "Now" took the time's place (event).
     public static let messagesCountdownZero: StaticString = "messages.countdown.zero"
+    /// One serial pass of `CountdownEffectsRunner` (interval, with key count; event on triggers).
+    public static let messagesCountdownPass: StaticString = "messages.countdown.pass"
+    /// A Can't stop fast path or R5 wait/deadline event (message: core rule tag).
+    public static let messagesCountdownStop: StaticString = "messages.countdown.stop"
+    /// A lock-free at-once reminder removal (event, message: core rule tag).
+    public static let messagesCountdownAtOnce: StaticString = "messages.countdown.atOnce"
+    /// A delivered reminder row removed (event, message: core rule tag).
+    public static let messagesCountdownRowRemove: StaticString = "messages.countdown.rowRemove"
+    /// A Live Activity updated, retimed or redrawn (event, message: core rule tag).
+    public static let messagesCountdownActivityUpdate: StaticString = "messages.countdown.activityUpdate"
+    /// Sign-out countdown cleanup from `signOutOpen` until clean (interval/event).
+    public static let messagesCountdownSignOut: StaticString = "messages.countdown.signOut"
 }

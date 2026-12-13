@@ -15431,6 +15431,10 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
     and sign-out.
   - **No fixed debounce sleeps before a countdown pass:** passes coalesce at the engine's batch
     boundary, so a Can't acts at once.
+  - **One model tick is matched as within 2 s:** the model's time is whole ticks of server time and
+    its due window is 2 s (`World.swift` `dueWindow`); product times are millisecond readings from
+    iOS and the server that never land exactly equal. Values Plain stores itself are compared
+    exactly.
 
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 

@@ -179,7 +179,7 @@ public enum CountdownEffects {
     /// What a card's view draws right now: `nil` (generic) when locked or without a record, else
     /// the stored record with `buttons` forced off once `wallNowMs >= staleWallMs` (ports
     /// `Derived.render` and `Derived.renderCard`, §13.4, §13.9).
-    static func renderCard(
+    public static func renderCard(
         record: CountdownRecordContent?, unlocked: Bool, wallNowMs: UInt64, staleWallMs: UInt64?
     ) -> CountdownRecordContent? {
         guard unlocked, var r = record else { return nil }
@@ -380,7 +380,7 @@ public enum CountdownEffects {
             why = .consumed
         } else if ownDeliveredRow {
             why = .rang
-        } else if let n, let f, held, n >= saturatingAdd(f.endServerMs, cfg.lateReminderGraceMs) {
+        } else if let n, let f, n >= saturatingAdd(f.endServerMs, cfg.lateReminderGraceMs) {
             why = .pastGrace
         } else if !w {
             why = .notHeld
@@ -444,21 +444,15 @@ public enum CountdownEffects {
         }
 
         let mine = cardsForSignedInAccount(input, ctx)
-        let seenOrder = Dictionary(input.local.seenCardIDs.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
-        let pushed = mine.filter(\.isPushed).sorted {
-            let lhsOrder = seenOrder[$0.id] ?? Int.max
-            let rhsOrder = seenOrder[$1.id] ?? Int.max
-            if lhsOrder != rhsOrder { return lhsOrder < rhsOrder }
-            return $0.id < $1.id
-        }
-        let local = mine.filter { !$0.isPushed }
+        let pushed = mine.filter(\.isPushed).sorted { $0.id < $1.id }
+        let local = mine.filter { !$0.isPushed }.sorted { $0.id < $1.id }
 
-        // Row 3: local card under a pushed one. Row 14: extra pushed cards keep the first seen.
-        if !pushed.isEmpty {
-            for l in local { appendEnd(l.id, CountdownEffectsRule.cardLocalUnderPushed) }
+        // Row 3: local card under a pushed one. Row 14: duplicate pushed card (model order by id).
+        if !pushed.isEmpty, let l = local.first {
+            appendEnd(l.id, CountdownEffectsRule.cardLocalUnderPushed)
         }
         if pushed.count > 1 {
-            for extra in pushed.dropFirst() { appendEnd(extra.id, CountdownEffectsRule.cardSecondPushed) }
+            appendEnd(pushed[1].id, CountdownEffectsRule.cardSecondPushed)
         }
 
         // Row 7: CardKept fails (unmatched pushed cards belong to row 8; local cards always need

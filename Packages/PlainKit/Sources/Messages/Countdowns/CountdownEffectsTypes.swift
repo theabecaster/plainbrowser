@@ -216,32 +216,47 @@ public struct CountdownCardSnapshot: Hashable, Sendable {
     }
 }
 
-// MARK: - Internal Decision Types (Messages + MessagesTests)
+// MARK: - Decision & Snapshot Types
 
 /// Timing and capacity bounds for the pure decision core (ports model `Config` timing fields,
-/// `World.swift`, plus multi-countdown limits from `CountdownChoices`; §13.3, §13.4, §13.6).
-struct CountdownEffectsConfig: Hashable, Sendable {
-    var settleAfterMs: UInt64
-    var lateReminderGraceMs: UInt64
-    var minLeadReminderMs: UInt64
-    var minLeadCardMs: UInt64
-    var dueWindowMs: UInt64
-    var reminderBudget: Int
-    var maxActivities: Int
-    var stampMarginSeconds: Int64
-    var endStampOffsetSeconds: Int64
+/// `World.swift`, plus multi-countdown limits from `CountdownChoices`; §13.3, §13.4, §13.6, §13.7).
+public struct CountdownEffectsConfig: Hashable, Sendable {
+    public var settleAfterMs: UInt64
+    public var lateReminderGraceMs: UInt64
+    public var minLeadReminderMs: UInt64
+    public var minLeadCardMs: UInt64
+    public var dueWindowMs: UInt64
+    public var reminderBudget: Int
+    public var maxActivities: Int
+    public var stampMarginSeconds: Int64
+    public var endStampOffsetSeconds: Int64
+    public var stopFastPathDeadlineMs: UInt64
 
-    static let `default` = CountdownEffectsConfig(
-        settleAfterMs: UInt64(CountdownChoices.settleSeconds) * 1_000,
-        lateReminderGraceMs: CountdownChoices.lateReminderGraceMs,
-        minLeadReminderMs: CountdownChoices.reminderMinLeadMs,
-        minLeadCardMs: CountdownChoices.activityMinLeadMs,
-        dueWindowMs: CountdownChoices.dueWindowMs,
-        reminderBudget: CountdownChoices.reminderBudget,
-        maxActivities: CountdownChoices.maxActivities,
-        stampMarginSeconds: CountdownChoices.stampMarginSeconds,
-        endStampOffsetSeconds: CountdownChoices.endStampOffsetSeconds
-    )
+    public init(
+        settleAfterMs: UInt64 = UInt64(CountdownChoices.settleSeconds) * 1_000,
+        lateReminderGraceMs: UInt64 = CountdownChoices.lateReminderGraceMs,
+        minLeadReminderMs: UInt64 = CountdownChoices.reminderMinLeadMs,
+        minLeadCardMs: UInt64 = CountdownChoices.activityMinLeadMs,
+        dueWindowMs: UInt64 = CountdownChoices.dueWindowMs,
+        reminderBudget: Int = CountdownChoices.reminderBudget,
+        maxActivities: Int = CountdownChoices.maxActivities,
+        stampMarginSeconds: Int64 = CountdownChoices.stampMarginSeconds,
+        endStampOffsetSeconds: Int64 = CountdownChoices.endStampOffsetSeconds,
+        stopFastPathDeadlineMs: UInt64 = CountdownChoices.stopFastPathDeadlineMs
+    ) {
+        self.settleAfterMs = settleAfterMs
+        self.lateReminderGraceMs = lateReminderGraceMs
+        self.minLeadReminderMs = minLeadReminderMs
+        self.minLeadCardMs = minLeadCardMs
+        self.dueWindowMs = dueWindowMs
+        self.reminderBudget = reminderBudget
+        self.maxActivities = maxActivities
+        self.stampMarginSeconds = stampMarginSeconds
+        self.endStampOffsetSeconds = endStampOffsetSeconds
+        self.stopFastPathDeadlineMs = stopFastPathDeadlineMs
+    }
+
+    public static let `default` = CountdownEffectsConfig()
 }
 
 /// How a reminder removal is recorded when read back (ports model `Readback`, `Effects.swift`;
@@ -326,7 +341,7 @@ enum CountdownRemoval: CaseIterable, Hashable, Sendable {
 }
 
 /// The reminder's durable local state (ports model `Rem`, `World.swift`; §13.3, G13).
-enum CountdownRemState: Hashable, Sendable {
+public enum CountdownRemState: Hashable, Sendable {
     case none
     case arming(fireServerMs: UInt64)
     case armed
@@ -345,23 +360,23 @@ struct CountdownAtOnce: Hashable, Sendable {
 
 /// Snapshot of one pending local notification request (ports model `Request` non-ghost fields,
 /// `World.swift`; §13.3).
-struct CountdownRequestSnapshot: Hashable, Sendable {
-    var id: String
-    var key: String
+public struct CountdownRequestSnapshot: Hashable, Sendable {
+    public var id: String
+    public var key: String
     /// Parsed account tag (`nil` for legacy 2-part `countdown.<key>`).
-    var accountTag: String?
+    public var accountTag: String?
     /// Trigger's next fire date on this phone's wall clock, ms.
-    var fireWallMs: UInt64
+    public var fireWallMs: UInt64
     /// Countdown end in server time that Plain computed this add for (`userInfo[endKey]`).
-    var endServerMs: UInt64
-    var redacted: Bool
+    public var endServerMs: UInt64
+    public var redacted: Bool
     /// True when the fire moment is inside the 2 s due window (model `Request.dueOpen`).
-    var dueOpen: Bool
-    var title: String
-    var subtitle: String
-    var body: String
+    public var dueOpen: Bool
+    public var title: String
+    public var subtitle: String
+    public var body: String
 
-    init(
+    public init(
         id: String,
         key: String,
         accountTag: String? = nil,
@@ -388,18 +403,18 @@ struct CountdownRequestSnapshot: Hashable, Sendable {
 
 /// Snapshot of one delivered countdown reminder row (ports model `Phone.deliveredRow` + `deliveredEnd`
 /// and delivered body for lead ruling 2026-12-13 #2; §13.3).
-struct CountdownDeliveredRowSnapshot: Hashable, Sendable {
-    var id: String
-    var key: String
+public struct CountdownDeliveredRowSnapshot: Hashable, Sendable {
+    public var id: String
+    public var key: String
     /// Parsed account tag (`nil` for legacy 2-part `countdown.<key>`).
-    var accountTag: String?
-    var words: CountdownWordsVisibility
+    public var accountTag: String?
+    public var words: CountdownWordsVisibility
     /// End time in server ms carried in the delivered row's `userInfo` (0 if absent).
-    var endServerMs: UInt64
+    public var endServerMs: UInt64
     /// Delivered notification body text (used for `edit.deliveredRowGoes`, lead ruling #2).
-    var body: String
+    public var body: String
 
-    init(
+    public init(
         id: String,
         key: String,
         accountTag: String? = nil,
@@ -418,112 +433,254 @@ struct CountdownDeliveredRowSnapshot: Hashable, Sendable {
 
 /// In-flight notification calls for one key (ports model `Phone.nCalls` + `nseRemovalAt` queries,
 /// `World.swift` & `Effects.swift`).
-struct CountdownInFlightNotifications: Hashable, Sendable {
+public struct CountdownInFlightNotifications: Hashable, Sendable {
     /// An add call is queued with iOS (and not yet applied).
-    var hasAddInFlight: Bool = false
+    public var hasAddInFlight: Bool
     /// An unredacted add call is queued with iOS with no removal queued after it.
-    var hasUnredactedAddInFlight: Bool = false
+    public var hasUnredactedAddInFlight: Bool
     /// A removal call (app or NSE) is submitted and not yet applied (model `Phone.removalInFlight`).
-    var hasRemovalInFlight: Bool = false
+    public var hasRemovalInFlight: Bool
     /// The most recently submitted notification call for this key is a removal.
-    var lastCallIsRemoval: Bool = false
+    public var lastCallIsRemoval: Bool
+
+    public init(
+        hasAddInFlight: Bool = false,
+        hasUnredactedAddInFlight: Bool = false,
+        hasRemovalInFlight: Bool = false,
+        lastCallIsRemoval: Bool = false
+    ) {
+        self.hasAddInFlight = hasAddInFlight
+        self.hasUnredactedAddInFlight = hasUnredactedAddInFlight
+        self.hasRemovalInFlight = hasRemovalInFlight
+        self.lastCallIsRemoval = lastCallIsRemoval
+    }
 }
 
 /// Durable + derived local state for one countdown key (ports non-ghost `Phone` fields,
 /// `World.swift`; §13.3, §13.4, §13.7).
-struct CountdownLocalState: Hashable, Sendable {
-    var rem: CountdownRemState = .none
-    var remFireServerMs: UInt64?
-    var remRedacted: Bool = false
-    var verificationEndServerMs: UInt64?
-    var stopMark: Bool = false
-    var stopRemoveOpen: Bool = false
-    var stopEndOpen: [String] = []
+public struct CountdownLocalState: Hashable, Sendable {
+    public var rem: CountdownRemState
+    public var remFireServerMs: UInt64?
+    public var remRedacted: Bool
+    public var verificationEndServerMs: UInt64?
+    public var stopMark: Bool
+    public var stopRemoveOpen: Bool
+    public var stopEndOpen: [String]
     /// L3 NSE durable removal mark (real input field; caller sets `false` in L2 until L3).
-    var nseMark: Bool = false
-    var seenCardIDs: [String] = []
-    var seenBoot: Int64 = 0
+    public var nseMark: Bool
+    public var seenCardIDs: [String]
+    public var seenBoot: Int64
     /// Per card ID, the `drainsCompleted` count when Plain first saw the card (§13.4 row 8).
-    var seenDrainByCardID: [String: Int] = [:]
+    public var seenDrainByCardID: [String: Int]
     /// Boot session in which a seen card vanished without Plain's own end (§13.4 rows 11–12).
-    var goneBoot: Int64?
-    var endingCardIDs: [String] = []
-    var verifiedCardIDs: [String] = []
-    var startIntentCardID: String?
-    var deliveredEndServerMs: UInt64?
-    var chatOpened: Bool = false
-    var rowAnsweredNothing: Bool = false
+    public var goneBoot: Int64?
+    public var endingCardIDs: [String]
+    public var verifiedCardIDs: [String]
+    public var startIntentCardID: String?
+    public var deliveredEndServerMs: UInt64?
+    public var chatOpened: Bool
+    public var rowAnsweredNothing: Bool
+
+    public init(
+        rem: CountdownRemState = .none,
+        remFireServerMs: UInt64? = nil,
+        remRedacted: Bool = false,
+        verificationEndServerMs: UInt64? = nil,
+        stopMark: Bool = false,
+        stopRemoveOpen: Bool = false,
+        stopEndOpen: [String] = [],
+        nseMark: Bool = false,
+        seenCardIDs: [String] = [],
+        seenBoot: Int64 = 0,
+        seenDrainByCardID: [String: Int] = [:],
+        goneBoot: Int64? = nil,
+        endingCardIDs: [String] = [],
+        verifiedCardIDs: [String] = [],
+        startIntentCardID: String? = nil,
+        deliveredEndServerMs: UInt64? = nil,
+        chatOpened: Bool = false,
+        rowAnsweredNothing: Bool = false
+    ) {
+        self.rem = rem
+        self.remFireServerMs = remFireServerMs
+        self.remRedacted = remRedacted
+        self.verificationEndServerMs = verificationEndServerMs
+        self.stopMark = stopMark
+        self.stopRemoveOpen = stopRemoveOpen
+        self.stopEndOpen = stopEndOpen
+        self.nseMark = nseMark
+        self.seenCardIDs = seenCardIDs
+        self.seenBoot = seenBoot
+        self.seenDrainByCardID = seenDrainByCardID
+        self.goneBoot = goneBoot
+        self.endingCardIDs = endingCardIDs
+        self.verifiedCardIDs = verifiedCardIDs
+        self.startIntentCardID = startIntentCardID
+        self.deliveredEndServerMs = deliveredEndServerMs
+        self.chatOpened = chatOpened
+        self.rowAnsweredNothing = rowAnsweredNothing
+    }
 }
 
 /// Shared fold + display facts for one countdown (ports model `Fold` + account settings + sender
 /// phone fields, `World.swift`, `Derived.swift`; §13.1, §13.2, §13.6).
-struct CountdownFoldSnapshot: Hashable, Sendable {
+public struct CountdownFoldSnapshot: Hashable, Sendable {
     /// Ports model `CState` (`World.swift`).
-    enum State: UInt8, Hashable, Sendable {
+    public enum State: UInt8, Hashable, Sendable {
         case running
         case cancelled
         case replaced
         case unsent
     }
 
-    var key: String
-    var conversationID: String
-    var messageID: String
-    var thread: String?
-    var title: String
-    var senderName: String
-    var senderAccountID: String
-    var isGroup: Bool
-    var label: String
-    var seq: UInt64
-    var startServerMs: UInt64
-    var endServerMs: UInt64
-    var state: State
-    var held: Bool
-    var void: Bool
-    var member: Bool
-    var deleted: Bool
-    var isMine: Bool
-    var provisional: Bool
-    var senderLeft: Bool
-    var goingNames: [String]
+    public var key: String
+    public var conversationID: String
+    public var messageID: String
+    public var thread: String?
+    public var title: String
+    public var senderName: String
+    public var senderAccountID: String
+    public var isGroup: Bool
+    public var label: String
+    public var seq: UInt64
+    public var startServerMs: UInt64
+    public var endServerMs: UInt64
+    public var state: State
+    public var held: Bool
+    public var void: Bool
+    public var member: Bool
+    public var deleted: Bool
+    public var isMine: Bool
+    public var provisional: Bool
+    public var senderLeft: Bool
+    public var goingNames: [String]
     /// Effective answer (§13.2; model `Derived.effective`).
-    var effectiveAnswer: CountdownAnswer?
+    public var effectiveAnswer: CountdownAnswer?
     /// Selection shown on every surface (§13.7; model `Derived.selection`, journal-derived in L3).
-    var selectionAnswer: CountdownAnswer?
-    var isHidden: Bool
-    var isMuted: Bool
-    var senderBlocked: Bool
+    public var selectionAnswer: CountdownAnswer?
+    public var isHidden: Bool
+    public var isMuted: Bool
+    public var senderBlocked: Bool
     /// Suppressed by a leave or block cut without a lift (model `!lifted`, G11).
-    var isSuppressed: Bool
+    public var isSuppressed: Bool
     /// Chat history gap (§5.3, L3 input field; caller sets `false` until L3).
-    var historyIncomplete: Bool
+    public var historyIncomplete: Bool
+
+    public init(
+        key: String,
+        conversationID: String,
+        messageID: String,
+        thread: String?,
+        title: String,
+        senderName: String,
+        senderAccountID: String,
+        isGroup: Bool,
+        label: String,
+        seq: UInt64,
+        startServerMs: UInt64,
+        endServerMs: UInt64,
+        state: State,
+        held: Bool,
+        void: Bool,
+        member: Bool,
+        deleted: Bool,
+        isMine: Bool,
+        provisional: Bool,
+        senderLeft: Bool,
+        goingNames: [String],
+        effectiveAnswer: CountdownAnswer?,
+        selectionAnswer: CountdownAnswer?,
+        isHidden: Bool,
+        isMuted: Bool,
+        senderBlocked: Bool,
+        isSuppressed: Bool,
+        historyIncomplete: Bool
+    ) {
+        self.key = key
+        self.conversationID = conversationID
+        self.messageID = messageID
+        self.thread = thread
+        self.title = title
+        self.senderName = senderName
+        self.senderAccountID = senderAccountID
+        self.isGroup = isGroup
+        self.label = label
+        self.seq = seq
+        self.startServerMs = startServerMs
+        self.endServerMs = endServerMs
+        self.state = state
+        self.held = held
+        self.void = void
+        self.member = member
+        self.deleted = deleted
+        self.isMine = isMine
+        self.provisional = provisional
+        self.senderLeft = senderLeft
+        self.goingNames = goingNames
+        self.effectiveAnswer = effectiveAnswer
+        self.selectionAnswer = selectionAnswer
+        self.isHidden = isHidden
+        self.isMuted = isMuted
+        self.senderBlocked = senderBlocked
+        self.isSuppressed = isSuppressed
+        self.historyIncomplete = historyIncomplete
+    }
 }
 
 /// Environment + phone-level inputs for one decision pass (ports phone-level `Phone` fields,
 /// `World.swift`, `Derived.swift`; §13.3, §13.4, §13.6, G2).
-struct CountdownPhoneContext: Hashable, Sendable {
+public struct CountdownPhoneContext: Hashable, Sendable {
     /// Account tag of the signed-in account (`nil` when signed out).
-    var signedInAccountTag: String?
+    public var signedInAccountTag: String?
     /// Account tag whose sign-out cleanup intent is currently open (`nil` when none).
-    var signOutOpenForAccountTag: String?
+    public var signOutOpenForAccountTag: String?
     /// Monotonic server now in ms, or `nil` before the first server sample this boot (G2).
-    var serverNowMs: UInt64?
+    public var serverNowMs: UInt64?
     /// Wall clock now in ms (used only for clock offset, `staleDate`, and local card start stamp).
-    var wallNowMs: UInt64
+    public var wallNowMs: UInt64
     /// Current OS boot session (per-boot `goneBoot` and `seenBoot`, §13.4 rows 11–12).
-    var bootSession: Int64
-    var isForeground: Bool
+    public var bootSession: Int64
+    public var isForeground: Bool
     /// First-unlock status for App Group readability (L3 input field; caller sets `true` in L2).
-    var unlocked: Bool
-    var notifAuth: Bool
-    var laAuth: Bool
+    public var unlocked: Bool
+    public var notifAuth: Bool
+    public var laAuth: Bool
     /// Lock Screen preview setting (`Show Previews == .always`, §14.8 R17).
-    var showPreviewsAlways: Bool
-    var startRefused: Bool
+    public var showPreviewsAlways: Bool
+    public var startRefused: Bool
     /// Monotonic count of completed full queue drains (§13.4 row 8).
-    var drainsCompleted: Int
-    var openConversationID: String?
+    public var drainsCompleted: Int
+    public var openConversationID: String?
+
+    public init(
+        signedInAccountTag: String?,
+        signOutOpenForAccountTag: String?,
+        serverNowMs: UInt64?,
+        wallNowMs: UInt64,
+        bootSession: Int64,
+        isForeground: Bool,
+        unlocked: Bool,
+        notifAuth: Bool,
+        laAuth: Bool,
+        showPreviewsAlways: Bool,
+        startRefused: Bool,
+        drainsCompleted: Int,
+        openConversationID: String?
+    ) {
+        self.signedInAccountTag = signedInAccountTag
+        self.signOutOpenForAccountTag = signOutOpenForAccountTag
+        self.serverNowMs = serverNowMs
+        self.wallNowMs = wallNowMs
+        self.bootSession = bootSession
+        self.isForeground = isForeground
+        self.unlocked = unlocked
+        self.notifAuth = notifAuth
+        self.laAuth = laAuth
+        self.showPreviewsAlways = showPreviewsAlways
+        self.startRefused = startRefused
+        self.drainsCompleted = drainsCompleted
+        self.openConversationID = openConversationID
+    }
 }
 
 /// Full per-key snapshot bundle passed into `CountdownEffects`.
@@ -601,22 +758,56 @@ enum CountdownReach: Hashable, Sendable {
 }
 
 /// Payload to schedule a local countdown reminder notification (§13.3 steps 3–4).
-struct CountdownReminderPayload: Hashable, Sendable {
-    var id: String
-    var key: String
-    var accountTag: String
-    var fireServerMs: UInt64
-    var intervalSeconds: Double
-    var redacted: Bool
-    var endServerMs: UInt64
-    var title: String
-    var subtitle: String
-    var body: String
-    var isMine: Bool
-    var conversationID: String
-    var thread: String?
-    var senderAccountID: String
-    var seq: UInt64
+public struct CountdownReminderPayload: Hashable, Sendable {
+    public var id: String
+    public var key: String
+    public var accountTag: String
+    public var fireServerMs: UInt64
+    public var intervalSeconds: Double
+    public var redacted: Bool
+    public var endServerMs: UInt64
+    public var title: String
+    public var subtitle: String
+    public var body: String
+    public var isMine: Bool
+    public var conversationID: String
+    public var thread: String?
+    public var senderAccountID: String
+    public var seq: UInt64
+
+    public init(
+        id: String,
+        key: String,
+        accountTag: String,
+        fireServerMs: UInt64,
+        intervalSeconds: Double,
+        redacted: Bool,
+        endServerMs: UInt64,
+        title: String,
+        subtitle: String,
+        body: String,
+        isMine: Bool,
+        conversationID: String,
+        thread: String?,
+        senderAccountID: String,
+        seq: UInt64
+    ) {
+        self.id = id
+        self.key = key
+        self.accountTag = accountTag
+        self.fireServerMs = fireServerMs
+        self.intervalSeconds = intervalSeconds
+        self.redacted = redacted
+        self.endServerMs = endServerMs
+        self.title = title
+        self.subtitle = subtitle
+        self.body = body
+        self.isMine = isMine
+        self.conversationID = conversationID
+        self.thread = thread
+        self.senderAccountID = senderAccountID
+        self.seq = seq
+    }
 }
 
 /// Outside call to execute under the effect lock (ports model `Op.Kind`, `World.swift`; G13).

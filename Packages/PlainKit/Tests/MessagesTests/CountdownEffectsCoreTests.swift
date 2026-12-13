@@ -785,7 +785,7 @@ import Testing
                 == [CountdownDesired.CardEnd(id: stray.id, rule: CountdownEffectsRule.cardUnmatchedEnded)]
         )
 
-        // Row 3 (local under pushed) & Row 14 (second pushed keeps first seen).
+        // Row 3 (local under pushed) & Row 14 (second pushed by card id order).
         let pFirst = Self.card(id: "p-z", isPushed: true)
         let pSecond = Self.card(id: "p-a", isPushed: true)
         let localCard = Self.card(id: "l-1", isPushed: false)
@@ -793,12 +793,12 @@ import Testing
         dupLocal.seenCardIDs = [pFirst.id, pSecond.id]
         dupLocal.verifiedCardIDs = [localCard.id]
         let dDup = CountdownEffects.desired(
-            CountdownKeyInput(key: "k1", fold: Self.fold(), local: dupLocal, liveCards: [pSecond, pFirst, localCard]),
+            CountdownKeyInput(key: "k1", fold: Self.fold(), local: dupLocal, liveCards: [pFirst, pSecond, localCard]),
             ctx, totalLiveCards: 3, Self.cfg
         )
         #expect(dDup.ends == [
             CountdownDesired.CardEnd(id: localCard.id, rule: CountdownEffectsRule.cardLocalUnderPushed),
-            CountdownDesired.CardEnd(id: pSecond.id, rule: CountdownEffectsRule.cardSecondPushed),
+            CountdownDesired.CardEnd(id: pFirst.id, rule: CountdownEffectsRule.cardSecondPushed),
         ])
 
         // Unverified local card ended (§13.4 Stamps).
@@ -820,5 +820,68 @@ import Testing
         let leftFold = Self.fold(isMine: true, senderLeft: true, effectiveAnswer: nil, selectionAnswer: nil)
         #expect(CountdownEffects.wants(leftFold, CountdownLocalState(), ctx) == false)
         #expect(CountdownEffects.cardKept(CountdownKeyInput(key: "k1", fold: leftFold), pushed: false, ctx, Self.cfg) == false)
+    }
+
+    /// Pins Step A fix (a) (`Effects.swift` lines 203–208): rows 3 and 14 sort cards by card id
+    /// (`local.first`, `pushed[1]`), never by first-seen order. Fails on the old seen-order code.
+    @Test func rows3And14UseModelCardIDOrder() {
+        let ctx = Self.context()
+        let pZ = Self.card(id: "p-z", isPushed: true)
+        let pA = Self.card(id: "p-a", isPushed: true)
+        let lB = Self.card(id: "l-b", isPushed: false)
+        let lA = Self.card(id: "l-a", isPushed: false)
+
+        // Seen order puts p-z before p-a and l-b before l-a; model order keeps p-a and ends l-a + p-z.
+        var local = CountdownLocalState()
+        local.seenCardIDs = [pZ.id, pA.id, lB.id, lA.id]
+        local.verifiedCardIDs = [lB.id, lA.id]
+        let d = CountdownEffects.desired(
+            CountdownKeyInput(key: "k1", fold: Self.fold(), local: local, liveCards: [pZ, lB, pA, lA]),
+            ctx, totalLiveCards: 4, Self.cfg
+        )
+        #expect(d.ends == [
+            CountdownDesired.CardEnd(id: lA.id, rule: CountdownEffectsRule.cardLocalUnderPushed),
+            CountdownDesired.CardEnd(id: pZ.id, rule: CountdownEffectsRule.cardSecondPushed),
+        ])
+
+        // Three pushed cards: only pushed[1] by id ("p-b") is emitted this step (model `pushed[1]`).
+        let pC = Self.card(id: "p-c", isPushed: true)
+        let pB = Self.card(id: "p-b", isPushed: true)
+        let dThree = CountdownEffects.desired(
+            CountdownKeyInput(key: "k1", fold: Self.fold(), liveCards: [pC, pB, pA]),
+            ctx, totalLiveCards: 3, Self.cfg
+        )
+        #expect(dThree.ends == [
+            CountdownDesired.CardEnd(id: pB.id, rule: CountdownEffectsRule.cardSecondPushed),
+        ])
+    }
+
+    /// Pins Step A fix (b) (`Effects.swift` lines 169–170): `n >= end + grace` (`pastGrace`) is
+    /// checked before `!w` (`notHeld`) with no extra `held` guard. Fails on the old `held`-guarded code.
+    @Test func pastGraceCheckedBeforeNotHeldWithoutHeldGuard() {
+        let ctx = Self.context()
+
+        // Non-held fold already at end + grace -> .pastGrace (not .notHeld).
+        let unheldPastGrace = Self.fold(endServerMs: Self.nowMs - Self.cfg.lateReminderGraceMs, held: false)
+        let dPast = CountdownEffects.desired(
+            CountdownKeyInput(key: "k1", fold: unheldPastGrace),
+            ctx, totalLiveCards: 0, Self.cfg
+        )
+        #expect(dPast.request == .none(.pastGrace, atOnce: false))
+
+        // Non-held fold still within grace -> .notHeld.
+        let unheldInGrace = Self.fold(endServerMs: Self.nowMs, held: false)
+        let dInGrace = CountdownEffects.desired(
+            CountdownKeyInput(key: "k1", fold: unheldInGrace),
+            ctx, totalLiveCards: 0, Self.cfg
+        )
+        #expect(dInGrace.request == .none(.notHeld, atOnce: false))
+
+        // No fold at all -> .notHeld.
+        let dNil = CountdownEffects.desired(
+            CountdownKeyInput(key: "k1", fold: nil),
+            ctx, totalLiveCards: 0, Self.cfg
+        )
+        #expect(dNil.request == .none(.notHeld, atOnce: false))
     }
 }

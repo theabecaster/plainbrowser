@@ -190,6 +190,10 @@ import Testing
             "MessagesCore/Countdown.swift", "MessagesCore/ServerClock.swift", "Messages/Engine/MessagesEngine+Countdown.swift",
             "Messages/Engine/ServerTime.swift", "Messages/Notifications/CountdownNotifications.swift", "Messages/Notifications/CountdownReminders.swift",
             "Messages/Notifications/CountdownReminderPlanner.swift",
+            "Messages/Countdowns/CountdownEffectsTypes.swift", "Messages/Countdowns/CountdownEffects.swift",
+            "Messages/Countdowns/CountdownEffectPorts.swift", "Messages/Countdowns/SystemNotificationCenter.swift",
+            "Messages/Countdowns/CountdownEffectLock.swift", "Messages/Countdowns/CountdownEffectsRunner.swift",
+            "../../../Plain/SystemActivityKit.swift",
         ]
         for file in files {
             let text = try String(contentsOf: sources.appending(path: file), encoding: .utf8)

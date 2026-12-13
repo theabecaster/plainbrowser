@@ -772,7 +772,15 @@
         "Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Countdown.swift",
         "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectsTypes.swift",
         "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffects.swift",
-        "Packages/PlainKit/Tests/MessagesTests/CountdownEffectsCoreTests.swift"
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectPorts.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/SystemNotificationCenter.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectLock.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectsRunner.swift",
+        "Packages/PlainKit/Sources/PerfSignposts/Signposts+Countdown.swift",
+        "Plain/SystemActivityKit.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownEffectsCoreTests.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownEffectFakes.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownEffectsRunnerTests.swift"
       ],
       "classes": [
         "CountdownTests"

@@ -23,6 +23,8 @@ final class ChatInfoOpenLease {
     private(set) var tab: ChatGalleryTab?
     private(set) var presenting = false
     private var revokedWhilePresenting = false
+    /// Bumped on every `open`, so a stale presentation completion never clears a newer open.
+    private var openToken = 0
 
     /// Told when the lease ends (the viewer's pictures stop).
     var onRevoke: (() -> Void)?
@@ -45,16 +47,20 @@ final class ChatInfoOpenLease {
     @discardableResult
     func open(_ controller: UIViewController, holding holds: Holds, from tab: ChatGalleryTab, animated: Bool) -> Bool {
         guard let host, canOpen else { return false }
+        openToken += 1
+        let token = openToken
         self.holds = holds
         self.tab = tab
         presented = controller
         presenting = true
+        revokedWhilePresenting = false
         host.present(controller, animated: animated) { [weak self] in
-            guard let self else { return }
+            guard let self, self.openToken == token, self.presented != nil else { return }
             self.presenting = false
             if self.revokedWhilePresenting {
                 self.revokedWhilePresenting = false
-                self.dismissWhenStill()
+                // Next turn, after UIKit finishes tearing down the presentation transition.
+                DispatchQueue.main.async { [weak self] in self?.dismissWhenStill() }
             }
             self.onChange?()
         }
@@ -62,6 +68,7 @@ final class ChatInfoOpenLease {
             end()
             return false
         }
+        onChange?()
         return true
     }
 
@@ -82,6 +89,10 @@ final class ChatInfoOpenLease {
 
     /// Revokes the lease if what it holds no longer shows in `shownTab`.
     func check(_ shownTab: ChatGalleryTab, ids: Set<String>, left: [ChatGalleryItem]) {
+        guard isOpen else {
+            if holds != nil || tab != nil || presented != nil || presenting || revokedWhilePresenting { end() }
+            return
+        }
         if !stillHeld(in: shownTab, ids: ids, left: left) { revoke() }
     }
 
@@ -119,17 +130,24 @@ final class ChatInfoOpenLease {
             end()
             return
         }
-        let moving = chain(from: presented)
-        if let coordinator = moving.lazy.compactMap(\.transitionCoordinator).first {
-            // Asked again once the transition ends, finished or cancelled.
-            coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.dismissWhenStill() }
+        if presenting {
+            // Our presentation's end asks again on the next turn (`open`).
+            revokedWhilePresenting = true
             return
         }
-        if presenting || moving.contains(where: { $0.isBeingPresented || $0.isBeingDismissed }) {
-            // A transition with no coordinator to wait on (not animated): our presentation's end
-            // asks again (`open`); anything else, the next turn.
-            if !presenting { DispatchQueue.main.async { [weak self] in self?.dismissWhenStill() } }
-            revokedWhilePresenting = presenting
+        let moving = chain(from: presented)
+        if let coordinator = moving.lazy.compactMap(\.transitionCoordinator).first {
+            // Asked again on the next turn after the transition ends (finished or cancelled),
+            // once UIKit has cleared the coordinator itself.
+            let scheduled = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                DispatchQueue.main.async { self?.dismissWhenStill() }
+            }
+            if !scheduled { DispatchQueue.main.async { [weak self] in self?.dismissWhenStill() } }
+            return
+        }
+        if moving.contains(where: { $0.isBeingPresented || $0.isBeingDismissed }) {
+            // A transition with no coordinator to wait on (not animated): the next turn.
+            DispatchQueue.main.async { [weak self] in self?.dismissWhenStill() }
             return
         }
         let done: () -> Void = { [weak self] in self?.onChange?() }
@@ -147,6 +165,7 @@ final class ChatInfoOpenLease {
         presented = nil
         presenting = false
         revokedWhilePresenting = false
+        onChange?()
     }
 }
 #endif

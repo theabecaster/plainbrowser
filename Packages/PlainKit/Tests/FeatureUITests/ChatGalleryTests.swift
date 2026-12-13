@@ -3,7 +3,6 @@ import Foundation
 import Testing
 @testable import FeatureUI
 #if os(iOS)
-import QuickLook
 import UIKit
 #endif
 
@@ -410,8 +409,38 @@ import UIKit
                 return
             }
         }
-        Issue.record("timed out: \(what())")
-        throw TimedOut(what: what())
+        let message = what()
+        Issue.record("timed out: \(message)")
+        throw TimedOut(what: message)
+    }
+
+    /// Stand-in for `UIActivityViewController` in the package-test host (where UIKit refuses the
+    /// real share sheet), presented through the same `ChatInfoOpenLease.open` call.
+    final class ShareStandIn: UIViewController {
+        let item: Any
+
+        init(item: Any) {
+            self.item = item
+            super.init(nibName: nil, bundle: nil)
+            modalPresentationStyle = .popover
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+    }
+
+    /// Stand-in for `QLPreviewController` in the package-test host (where UIKit refuses Quick
+    /// Look), presented through the same `ChatInfoOpenLease.open` call.
+    final class QuickLookStandIn: UIViewController {
+        let url: URL
+
+        init(url: URL) {
+            self.url = url
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
     }
 
     /// Info over a window, its first page read, with nothing covered. The made-up store's
@@ -421,6 +450,8 @@ import UIKit
     @MainActor private func openInfo(_ model: MessagesFixtureModel, _ chat: UUID, host: StubHost) async throws -> (ChatInfoViewController, UIWindow) {
         await model.picturesWritten()
         let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
+        controller.shareSheetForTest = { ShareStandIn(item: $0) }
+        controller.quickLookForTest = { QuickLookStandIn(url: $0) }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
         window.makeKeyAndVisible()
@@ -472,7 +503,9 @@ import UIKit
         case .share:
             controller.shareForTest(item.id)
             // The sheet is presented on a later turn: waited for as Info reports it shown.
-            try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is UIActivityViewController }
+            try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
+            let sheet = try #require(controller.presentedViewController as? ShareStandIn)
+            #expect(sheet.item as? URL == item.media?.file)
         case .viewer:
             controller.tapForTest(item.id)
             try await until(controller, "the viewer opens") { controller.presentedViewController is MediaViewerController }
@@ -483,7 +516,9 @@ import UIKit
             }
             item = try #require(controller.listedForTest.first { $0.file?.state == .ready && $0.file?.file != nil })
             controller.tapForTest(item.id)
-            try await until(controller, "Quick Look opens") { controller.presentedViewController is QLPreviewController }
+            try await until(controller, "Quick Look opens") { controller.presentedViewController is QuickLookStandIn }
+            let preview = try #require(controller.presentedViewController as? QuickLookStandIn)
+            #expect(preview.url == item.file?.file)
         case .saveAskingPhotos:
             try await bounded("Photos asks") { done in
                 photos.asked = done
@@ -551,7 +586,11 @@ import UIKit
         }
         func settle(_ step: Int) async throws {
             model.holdsGalleryReads = false
-            try await until(controller, "seed \(seed) step \(step) settles", each: { controller.view.layoutIfNeeded() }) {
+            try await until(
+                controller,
+                "seed \(seed) step \(step) settles (reading=\(controller.readingForTest) held=\(controller.heldForTest) presenting=\(controller.leaseForTest.presenting) unansweredSaves=\(saves.entries.filter { $0.answer == nil }.count))",
+                each: { controller.view.layoutIfNeeded() }
+            ) {
                 !controller.readingForTest && controller.heldForTest == 0 && !controller.leaseForTest.presenting
                     && saves.entries.allSatisfy { $0.answer != nil }
             }
@@ -723,7 +762,8 @@ import UIKit
                 #expect(saved == !itemGoes, "\(what)")
             case .share:
                 if !itemGoes {
-                    try await until(controller, "\(what): Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is UIActivityViewController }
+                    try await until(controller, "\(what): Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
+                    #expect((controller.presentedViewController as? ShareStandIn)?.item as? URL == item.media?.file, "\(what)")
                 } else {
                     #expect(controller.presentedViewController == nil, "\(what)")
                 }
@@ -753,11 +793,12 @@ import UIKit
         }
         let away = try #require(controller.listedForTest.first { controller.cellForTest($0.id) == nil })
         controller.shareForTest(away.id)
-        try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is UIActivityViewController }
-        let sheet = try #require(controller.presentedViewController as? UIActivityViewController)
+        try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
+        let sheet = try #require(controller.presentedViewController as? ShareStandIn)
         let cell = try #require(controller.cellForTest(away.id), "brought on screen")
         let popover = try #require(sheet.popoverPresentationController)
         #expect(popover.sourceView === cell)
+        #expect(sheet.item as? URL == away.link.map { LinkTracking.cleaned($0.url, for: .sharing) })
         sheet.dismiss(animated: false)
     }
 
@@ -997,7 +1038,8 @@ import UIKit
         }
         let shared = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == first })
         controller.shareForTest(shared.id)
-        try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is UIActivityViewController }
+        try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
+        #expect((controller.presentedViewController as? ShareStandIn)?.item as? URL == URL(string: first))
         #expect(await model.edit(message, text: "Map \(second)", mentions: [], in: chat))
         try await until(controller, "Share closes with its address") { controller.presentedViewController == nil }
         #expect(controller.listedForTest.contains { $0.message == message && $0.link?.url.absoluteString == second }, "the message stays, with its other address")
@@ -1034,8 +1076,11 @@ import UIKit
         let item = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
         let other = try #require(controller.listedForTest.first { $0.message != item.message })
         controller.tapForTest(item.id)
-        try await until(controller, "the viewer opens") { controller.presentedViewController is MediaViewerController }
+        try await until(controller, "the viewer opens") {
+            controller.presentedViewController is MediaViewerController && !controller.leaseForTest.presenting
+        }
         let viewer = try #require(controller.presentedViewController as? MediaViewerController)
+        try #require(viewer.view.window != nil, "the viewer is on screen")
         model.holdsGalleryReads = true
         if itemGoes { model.unsend(item.message, in: chat) } else { model.setGalleryPinned(true, item: other, in: chat) }
         #expect(controller.changeUnreadForTest)
@@ -1075,7 +1120,7 @@ import UIKit
         let link = try #require(controller.listedForTest.first { $0.link != nil && !$0.isPinned && controller.cellForTest($0.id) != nil })
         try #require(model.galleryPins[chat]?.contains(link.id) != true)
         controller.shareForTest(link.id)
-        try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is UIActivityViewController }
+        try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
         // A read again held, and an action waiting at the gate for it.
         model.holdsGalleryReads = true
         let other = try #require(controller.listedForTest.first { $0.id != link.id })
@@ -1382,21 +1427,202 @@ import UIKit
             !controller.listedForTest.allSatisfy { $0.link == nil } && !controller.readingForTest
         }
         try await showPicturedLinks(controller)
+        let scrollY = controller.collectionView.contentOffset.y
         let links = controller.listedForTest.filter { $0.link != nil }
         let first = controller.linkDecodesStartedForTest
         host.covered = Set(links.map(\.message))
         host.changed?()
         #expect(controller.linkDecodes == 0, "the decodes stop with their items")
-        // Back while those decodes are still held.
+        // Back while those decodes are still held. Covering every link collapsed the list's height
+        // and clamped the scroll back to the top; once the rows return, scroll back to them.
         host.covered = []
         host.changed?()
-        try await until(controller, "the links ask again", each: { controller.view.layoutIfNeeded() }) {
+        try await until(controller, "the links ask again", each: {
+            controller.view.layoutIfNeeded()
+            let list = controller.collectionView!
+            let target = min(max(0, list.contentSize.height - list.bounds.height), scrollY)
+            if abs(list.contentOffset.y - target) > 1 {
+                list.contentOffset.y = target
+                controller.view.layoutIfNeeded()
+            }
+        }) {
             controller.linkDecodesStartedForTest > first && controller.linkDecodes > 0
         }
         let started = controller.linkDecodesStartedForTest
         controller.holdsLinkDecodesForTest = false
         try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
         #expect(links.contains { controller.hasLinkPictureForTest($0) }, "the pictures are there")
+    }
+
+    /// When UIKit refuses to present Share (`lease.open` returns false), `shareOutcomeForTest`
+    /// never claims "presented" and the lease holds nothing and is not presenting.
+    @MainActor @Test func aShareUIKitRefusesIsNotReportedAsOpen() async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+        let item = try #require(controller.listedForTest.first {
+            $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
+        })
+        // Detach Info from the window (not a dismissal, so Info stays open and its cell stays
+        // loaded): `lease.canOpen` is true, and UIKit refuses `host.present(...)` cleanly.
+        window.rootViewController = nil
+        try #require(!controller.closedForTest && controller.view.window == nil && controller.cellForTest(item.id) != nil)
+        controller.shareForTest(item.id)
+        #expect(controller.shareOutcomeForTest != "presented")
+        #expect(controller.shareOutcomeForTest == "refused by UIKit")
+        #expect(controller.presentedViewController == nil)
+        #expect(controller.leaseForTest.holds == nil && !controller.leaseForTest.isOpen && !controller.leaseForTest.presenting)
+    }
+
+    /// Two Saves held at the gate together both answer once the read lands: each keeps its own
+    /// callback rather than overwriting one shared test hook.
+    @MainActor @Test func twoHeldSavesBothAnswerThroughTheGate() async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer {
+            model.holdsGalleryReads = false
+            window.isHidden = true
+        }
+        let photos = controller.listedForTest.filter { $0.media?.state == .ready && $0.media?.file != nil }
+        let kept = try #require(photos.first)
+        let gone = try #require(photos.first { $0.message != kept.message })
+        model.holdsGalleryReads = true
+        model.unsend(gone.message, in: chat)
+        #expect(controller.changeUnreadForTest)
+        var firstAnswer: Bool?
+        var secondAnswer: Bool?
+        controller.saveForTest(kept.id) { firstAnswer = $0 }
+        controller.saveForTest(gone.id) { secondAnswer = $0 }
+        #expect(controller.heldForTest == 2)
+        model.holdsGalleryReads = false
+        try await until(controller, "both held Saves answer") {
+            firstAnswer != nil && secondAnswer != nil && controller.heldForTest == 0 && !controller.readingForTest
+        }
+        #expect(firstAnswer == true)
+        #expect(secondAnswer == false)
+    }
+
+    /// Switching tabs closes what was open from the tab leaving, so nothing stays open without its
+    /// tab monitoring covers or unsends.
+    @MainActor @Test func switchingTabsClosesWhatWasOpenForTheOldTab() async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        let photo = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
+        controller.shareForTest(photo.id)
+        try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") {
+            controller.presentedViewController is ShareStandIn && !controller.leaseForTest.presenting
+        }
+        controller.pickForTest(.files)
+        #expect(controller.leaseForTest.holds == nil, "the lease lets go in the same turn")
+        try await until(controller, "Share closes when switching tabs") { controller.presentedViewController == nil }
+    }
+
+    /// While a Pin's move waits for its fade before applying the fresh list, `reading` stays true
+    /// so an action on a photo unsent in that same refresh is still gated and refused.
+    @MainActor @Test func anActionDuringAPinMoveStillWaitsAtTheGate() async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer {
+            model.holdsGalleryReads = false
+            window.isHidden = true
+        }
+        controller.view.layoutIfNeeded()
+        let visible = controller.listedForTest.filter {
+            $0.media?.state == .ready && $0.media?.file != nil && !$0.isPinned && controller.cellForTest($0.id) != nil
+        }
+        let pinned = try #require(visible.first)
+        let gone = try #require(visible.first { $0.message != pinned.message })
+        controller.pinForTest(pinned.id, true)
+        model.holdsGalleryReads = true
+        model.unsend(gone.message, in: chat)
+        try await until(controller, "the pin refresh starts") { controller.refreshingForTest }
+        model.holdsGalleryReads = false
+        try await until(controller, "the pin refresh reads finish") { !controller.refreshingForTest }
+        var saved: Bool?
+        controller.saveForTest(gone.id) { saved = $0 }
+        try await until(controller, "Save settles") { saved != nil && !controller.readingForTest }
+        #expect(saved == false, "never saves an item unsent before the pin move applied")
+    }
+
+    /// A covered photo closes the viewer and signals completion even when the viewer has its own
+    /// sheet presented over it (one dismissal from Info closes the whole chain).
+    @MainActor @Test func aCoveredViewerWithAChildSheetStillClosesAndSignals() async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        let photo = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
+        controller.tapForTest(photo.id)
+        try await until(controller, "the viewer opens") {
+            controller.presentedViewController is MediaViewerController && !controller.leaseForTest.presenting
+        }
+        let viewer = try #require(controller.presentedViewController as? MediaViewerController)
+        let child = UIViewController()
+        try await bounded("child sheet presents over viewer") { done in
+            viewer.present(child, animated: false) { done() }
+        }
+        try #require(viewer.presentedViewController === child)
+        host.covered = [photo.message]
+        host.changed?()
+        #expect(viewer.view.alpha == 0 && child.view.alpha == 0, "whole chain hidden in the cover's turn")
+        try await until(controller, "the viewer and its child close") { controller.presentedViewController == nil }
+    }
+
+    /// A link covered in the visit before Info hears starts no picture decode, and once uncovered
+    /// visible link rows ask for their pictures.
+    @MainActor @Test func aLinkCoveredBeforeInfoHearsStartsNoDecode() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        controller.holdsLinkDecodesForTest = true
+        controller.pickForTest(.links)
+        try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {
+            controller.selectedTab == .links && !controller.readingForTest && controller.listedForTest.contains { $0.link != nil }
+        }
+        // Cover every link in the visit without telling Info yet, then scroll pictured rows on screen.
+        let links = controller.listedForTest.filter { $0.link != nil }
+        let beforeCover = controller.linkDecodesStartedForTest
+        host.covered = Set(links.map(\.message))
+        let list = controller.collectionView!
+        let scrollY = min(max(0, list.contentSize.height - list.bounds.height), list.contentOffset.y + list.bounds.height * 0.6)
+        list.contentOffset.y = scrollY
+        controller.view.layoutIfNeeded()
+        #expect(controller.linkDecodesStartedForTest == beforeCover && controller.linkDecodes == 0, "covered in live visit: no decode starts")
+        // Cover all pictured links (leaving plain links so scroll does not collapse) and tell Info,
+        // then uncover: the uncovered visible links ask for their pictures.
+        let pictured = links.filter { $0.link?.thumb != nil || $0.link?.imageFile != nil }
+        try #require(pictured.contains { controller.cellForTest($0.id) != nil })
+        host.covered = Set(pictured.map(\.message))
+        host.changed?()
+        #expect(controller.linkDecodes == 0)
+        host.covered = []
+        host.changed?()
+        try await until(controller, "the uncovered visible links ask for their pictures", each: { controller.view.layoutIfNeeded() }) {
+            controller.linkDecodesStartedForTest > beforeCover && controller.linkDecodes > 0
+        }
+        let started = controller.linkDecodesStartedForTest
+        controller.holdsLinkDecodesForTest = false
+        try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
+        #expect(pictured.contains { controller.hasLinkPictureForTest($0) })
     }
 
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.

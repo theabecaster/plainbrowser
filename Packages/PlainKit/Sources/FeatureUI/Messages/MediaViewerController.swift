@@ -280,8 +280,12 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         source?.viewerSetChrome(visible: true)
         source?.viewerHide(nil)
         closing = true
-        presentedViewController?.dismiss(animated: false)
-        dismiss(animated: false, completion: closed)
+        if let presenter = presentingViewController {
+            presenter.dismiss(animated: false, completion: closed)
+        } else {
+            presentedViewController?.dismiss(animated: false)
+            closed?()
+        }
     }
 
     /// Back into the bubble it came from (or, if that is off screen, shrinking away in place).

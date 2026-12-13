@@ -106,7 +106,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     private let tabsBar = ChatGalleryTabsBar()
     /// The tab on show (not `tab`: UIViewController has one, the tab bar's).
-    private(set) var selectedTab: ChatGalleryTab = .media
+    private(set) var selectedTab: ChatGalleryTab = .media {
+        didSet {
+            #if DEBUG
+            if selectedTab != oldValue { changedForTest() }
+            #endif
+        }
+    }
     private var tabs: [ChatGalleryTab: TabData] = [:] {
         didSet {
             #if DEBUG
@@ -225,6 +231,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let newRevision = model.galleryRevision(of: conversation)
         let revisionChanged = newRevision != revision
         revision = newRevision
+        #if DEBUG
+        if revisionChanged { changedForTest() }
+        #endif
         // The other tabs read again when they show (review round 1: they kept what had left).
         if revisionChanged {
             for key in Array(tabs.keys) where key != selectedTab || tabs[key]?.loading == true { tabs[key]?.stale = true }
@@ -441,6 +450,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 if tab == self.selectedTab {
                     if let moving = self.pinMotion, fresh.pinned.contains(where: { $0.id == moving }) != self.pinMotionPinned {
                         // The read still has the old pin (the op not in yet): the next read moves it.
+                        // If the item left altogether (unsent, deleted), nothing will move it.
+                        if !fresh.pinned.contains(where: { $0.id == moving }), !fresh.items.contains(where: { $0.id == moving }) {
+                            self.pinMotion = nil
+                        }
                         self.apply(animated: !Motion.prefersCrossfade)
                     } else if let moving = self.pinMotion {
                         self.pinMotion = nil
@@ -453,6 +466,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 if self.measuresLayoutForTest { self.collectionView.layoutIfNeeded() }
                 self.readAgainAppliesForTest.append(ContinuousClock.now - landed)
                 self.readAgainCPUForTest.append(Self.threadCPU() - landedCPU)
+                self.changedForTest()
                 #endif
             }
             if changedMeanwhile, tab == self.selectedTab { self.refresh(tab) }
@@ -481,6 +495,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let marks = model.summary(conversation)?.hiddenMessageIDs
         notedMarks = marks
         host?.galleryNote(Self.notes(Array(tabs.values), marks: marks, filter: host?.galleryNoteFilter()))
+        #if DEBUG
+        changedForTest()
+        #endif
     }
 
     /// Every loaded item of every tab for the visit, one entry per message: marked or not by the
@@ -511,9 +528,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         while let current = ancestor {
             if current.isBeingDismissed || current.isMovingFromParent {
                 closed = true
+                pinMoving = false
                 refuseHeld()
                 resumeListApplyWaiters()
                 if !handingOff { host?.galleryNote([]) }
+                #if DEBUG
+                changedForTest()
+                #endif
                 return
             }
             ancestor = current.parent
@@ -535,6 +556,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         afterMenuCloses = nil
         moveWaiting = false
         pinMotion = nil
+        pinMoving = false
         openWhenHere = nil
         lease.revoke()
         resumeListApplyWaiters()
@@ -550,6 +572,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         loadingIDs = []
         refuseHeld()
         if !handingOff { host?.galleryNote([]) }
+        #if DEBUG
+        changedForTest()
+        #endif
     }
 
     /// A link's tap or Show in Chat passed the item to the chat, which reports the gallery gone.
@@ -568,8 +593,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // A change the model has published that Info has not taken in yet (its observation runs
         // on a later turn) counts too: the item may be gone already (review code-10).
         if !closed, model.galleryRevision(of: conversation) != revision { return true }
-        // The list is behind the tab's data while its plan is worked out off the main thread.
-        if planning { return true }
+        // The list is behind the tab's data while its plan is worked out off the main thread, or
+        // while a Pin's move waits to apply it.
+        if planning || pinMoving { return true }
         guard let data = tabs[selectedTab] else { return false }
         return data.refreshing || data.stale
     }
@@ -651,7 +677,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         await withCheckedContinuation { continuation in
             // Answered once; an action dropped unanswered (Info gone) answers no.
             let answer = GateAnswer(continuation)
-            gate(id, refused: { answer.give(nil) }) { _, item in answer.give(item) }
+            gate(id, refused: { [weak self] in
+                answer.give(nil)
+                #if DEBUG
+                self?.changedForTest()
+                #endif
+            }) { controller, item in
+                answer.give(item)
+                #if DEBUG
+                controller.changedForTest()
+                #endif
+            }
         }
     }
 
@@ -673,6 +709,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         gateTraceForTest.append((action.id, item != nil))
         #endif
         if let item { action.act(self, item) } else { action.refused?() }
+        #if DEBUG
+        changedForTest()
+        #endif
     }
 
     /// Info closed or the chat went: every held action is refused at once, in the order it came.
@@ -904,6 +943,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #endif
         planTurn += 1
         planning = false
+        pinMoving = false
         // The whole snapshot: a Pin's move is one item moving between sections, and the tab
         // change, the visit's change and Show All crossfade or animate the list as a whole.
         var inputs = listInputs()
@@ -912,7 +952,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     /// A plan worked out off the main thread is on its way (`reading` counts it).
-    private var planning = false
+    private var planning = false {
+        didSet {
+            #if DEBUG
+            if planning != oldValue { changedForTest() }
+            #endif
+        }
+    }
     /// Bumped by every apply: a plan that lands after a newer one is dropped.
     private var planTurn = 0
 
@@ -977,6 +1023,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 if self.measuresLayoutForTest { self.collectionView.layoutIfNeeded() }
                 self.readAgainAppliesForTest.append(landing.wall + (ContinuousClock.now - started))
                 self.readAgainCPUForTest.append(landing.cpu + (Self.threadCPU() - startedCPU))
+                self.changedForTest()
             }
             #endif
         }
@@ -1006,6 +1053,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard !plan.empty else {
             dataSource.apply(plan.snapshot, animatingDifferences: false)
             resumeListApplyWaiters()
+            #if DEBUG
+            changedForTest()
+            #endif
             return
         }
         if plan.anyLoading { followTransfers() }
@@ -1066,6 +1116,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         placeTabs()
         reportFold()
         endOpenInterval()
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
+                  let item = byID[id], needsLinkPicture(item),
+                  let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell else { continue }
+            configureLine(cell, item)
+        }
+        #if DEBUG
+        changedForTest()
+        #endif
     }
 
     /// Waits for the list's next apply (or Info's end).
@@ -1138,6 +1197,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func pick(_ tab: ChatGalleryTab) {
         guard tab != self.selectedTab else { return }
         Signposts.signposter.emitEvent(Signposts.messagesGalleryTab, "\(tab.rawValue)")
+        // Anything open from the tab leaving stops being monitored once that tab is no longer on
+        // show, so it closes with the switch.
+        if lease.isOpen || lease.holds != nil || lease.presenting { lease.revoke() }
         tabs[self.selectedTab]?.offset = galleryOffset
         // Read before the new tab's list goes in: a shorter list clamps the scroll, and the
         // tabs would fall back to Info's top (captures-3).
@@ -1533,10 +1595,23 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
+    private nonisolated static func linkCacheKey(_ item: ChatGalleryItem, _ link: ChatGalleryLink) -> String {
+        item.id + "|" + (link.imageFile?.lastPathComponent ?? "thumb")
+    }
+
+    /// A visible link row has a picture source, no cached picture yet, no active decode, and is not
+    /// covered by the live visit.
+    private func needsLinkPicture(_ item: ChatGalleryItem) -> Bool {
+        guard let link = item.link, link.imageFile != nil || link.thumb != nil, linkTickets[item.id] == nil else { return false }
+        guard linkPictures.object(forKey: Self.linkCacheKey(item, link) as NSString) == nil else { return false }
+        return !(host?.galleryIsCovered(liveQuery(item)) ?? false)
+    }
+
     /// A card's picture for its row, decoded off the main thread; nil until then (the row's
     /// symbol stands in, then the row draws again).
     private func linkPicture(_ item: ChatGalleryItem, _ link: ChatGalleryLink) -> UIImage? {
-        let cacheKey = item.id + "|" + (link.imageFile?.lastPathComponent ?? "thumb")
+        guard !(host?.galleryIsCovered(liveQuery(item)) ?? false) else { return nil }
+        let cacheKey = Self.linkCacheKey(item, link)
         if let image = linkPictures.object(forKey: cacheKey as NSString) { return image }
         // One decode at a time per item: a live ticket. One cancelled (its item left, then came
         // back before it ended) no longer counts, so the item asks again (independent review 9).
@@ -1546,6 +1621,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         linkTickets[id] = ticket
         #if DEBUG
         linkDecodesStartedForTest += 1
+        changedForTest()
         #endif
         Task { [weak self] in
             #if DEBUG
@@ -1567,7 +1643,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard let self else { return }
             if self.linkTickets[id] === ticket { self.linkTickets[id] = nil }
             // Covered meanwhile: not kept.
-            guard let image, self.byID[id] != nil else { return }
+            guard let image, let listed = self.byID[id], !(self.host?.galleryIsCovered(self.liveQuery(listed)) ?? false) else { return }
             self.linkPictures.setObject(image, forKey: cacheKey as NSString, cost: Int(image.size.width * image.size.height * 9 * 4))
             self.redraw([.gallery(id)])
         }
@@ -1610,6 +1686,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // little): its picture, cancelled when it left (`didEndDisplaying`), starts again.
         if let cell = cell as? ChatGalleryTileCell, cell.cancelled, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id] {
             configureTile(cell, item)
+        }
+        // A link row kept by UIKit whose decode had stopped or skipped while covered asks again.
+        if let cell = cell as? UICollectionViewListCell, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
+           let item = byID[id], needsLinkPicture(item) {
+            configureLine(cell, item)
         }
         // Changed while its cell was prepared off screen (`redraw`): drawn as it is now.
         if !redrawOnShow.isEmpty, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), redrawOnShow.remove(id) != nil, let item = byID[id] {
@@ -1721,8 +1802,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 guard let url = file.file, lease.canOpen else { return }
                 Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "file")
                 quickLookFile = url
+                #if DEBUG
+                let preview: UIViewController
+                if let make = quickLookForTest {
+                    preview = make(url)
+                } else {
+                    let sheet = QLPreviewController()
+                    sheet.dataSource = self
+                    preview = sheet
+                }
+                #else
                 let preview = QLPreviewController()
                 preview.dataSource = self
+                #endif
                 lease.open(preview, holding: .item(item.id), from: selectedTab, animated: true)
             case .remote:
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery-file")
@@ -1985,6 +2077,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var afterMenuCloses: (() -> Void)?
     /// A move waits for the menu's close: updates meanwhile wait too (its own apply takes them in).
     private var moveWaiting = false
+    /// A Pin or Unpin's move is waiting for the menu's close or the tile's fade before applying the
+    /// fresh list (`reading` counts it, so the gate never runs on the stale list meanwhile).
+    private var pinMoving = false {
+        didSet {
+            #if DEBUG
+            if pinMoving != oldValue { changedForTest() }
+            #endif
+        }
+    }
 
     /// Pin and Unpin (design §8): the item's ink goes first (`stepFadeOut`), then it takes its
     /// place in the pinned group (or back in its month) and the gap closes, on `Motion.content`.
@@ -1992,6 +2093,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func movePinned(_ id: String) {
         guard !menuClosing else {
             moveWaiting = true
+            pinMoving = true
             afterMenuCloses = { [weak self] in self?.movePinned(id) }
             // A close whose end never comes (the interaction torn down) holds nothing for long.
             DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesGalleryMenuCloseWait) { [weak self] in
@@ -2009,8 +2111,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             return
         }
         let cell = dataSource.indexPath(for: .gallery(id)).flatMap(collectionView.cellForItem(at:))
+        let tab = selectedTab
         let move: @MainActor () -> Void = { [weak self] in
-            guard let self else { return }
+            guard let self, !self.closed, self.selectedTab == tab else { return }
             Motion.animate(spring: Motion.contentSpring) {
                 self.apply(animated: true)
                 self.collectionView.layoutIfNeeded()
@@ -2022,6 +2125,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
         }
         guard let cell else { return move() }
+        pinMoving = true
         UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
             cell.alpha = 0
         } completion: { _ in
@@ -2043,6 +2147,20 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private func save(_ item: ChatGalleryItem) {
+        #if DEBUG
+        if let stand = savesForTest {
+            return runSave(item) { _, _, allowed in await stand(allowed) }
+        }
+        #endif
+        runSave(item) { file, video, allowed in
+            await MediaSaving.save(file, video: video, allowed: allowed)
+        }
+    }
+
+    private func runSave(
+        _ item: ChatGalleryItem,
+        execute: @escaping @MainActor (_ file: URL, _ video: Bool, _ allowed: @MainActor @Sendable () async -> Bool) async -> Bool
+    ) {
         guard let media = item.media, let file = media.file else { return }
         Signposts.signposter.emitEvent(Signposts.messagesGalleryAction, "save")
         let id = item.id
@@ -2053,15 +2171,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard let self else { return false }
             return await self.gated(id) != nil
         }
-        #if DEBUG
-        let stand = savesForTest
-        #endif
         Task { [weak self] in
-            #if DEBUG
-            let saved = if let stand { await stand(allowed) } else { await MediaSaving.save(file, video: media.kind == .video, allowed: allowed) }
-            #else
-            let saved = await MediaSaving.save(file, video: media.kind == .video, allowed: allowed)
-            #endif
+            let saved = await execute(file, media.kind == .video, allowed)
             self?.viewerSay(saved ? MessagesWording.saved : MessagesWording.couldNotSave)
             if saved { Haptic.success.play(in: self?.view) }
         }
@@ -2076,6 +2187,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard let shared else {
             #if DEBUG
             shareOutcomeForTest = "nothing to share"
+            changedForTest()
             #endif
             return
         }
@@ -2085,23 +2197,32 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard let cell = liveCell(item.id) else {
             #if DEBUG
             shareOutcomeForTest = "no cell"
+            changedForTest()
             #endif
             return
         }
         guard lease.canOpen else {
             #if DEBUG
             shareOutcomeForTest = "something else is open"
+            changedForTest()
             #endif
             return
         }
-        #if DEBUG
-        shareOutcomeForTest = "presented"
-        #endif
         Signposts.signposter.emitEvent(Signposts.messagesGalleryAction, "share")
+        #if DEBUG
+        let sheet = shareSheetForTest?(shared) ?? UIActivityViewController(activityItems: [shared], applicationActivities: nil)
+        #else
         let sheet = UIActivityViewController(activityItems: [shared], applicationActivities: nil)
+        #endif
         sheet.popoverPresentationController?.sourceView = cell
         sheet.popoverPresentationController?.sourceRect = cell.bounds
+        #if DEBUG
+        let opened = lease.open(sheet, holding: .item(item.id), from: selectedTab, animated: true)
+        shareOutcomeForTest = opened ? "presented" : "refused by UIKit"
+        changedForTest()
+        #else
         lease.open(sheet, holding: .item(item.id), from: selectedTab, animated: true)
+        #endif
     }
 
     /// The cell showing the item now, brought on screen when it is listed but scrolled away.
@@ -2196,7 +2317,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Whether a link picture is kept for the item.
     func hasLinkPictureForTest(_ item: ChatGalleryItem) -> Bool {
         guard let link = item.link else { return false }
-        return linkPictures.object(forKey: (item.id + "|" + (link.imageFile?.lastPathComponent ?? "thumb")) as NSString) != nil
+        return linkPictures.object(forKey: Self.linkCacheKey(item, link) as NSString) != nil
     }
 
     /// Actions held at the gate now.
@@ -2242,6 +2363,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     var openWhenHereForTest: String? { openWhenHere }
     /// The menu's Pin or Unpin, through the gate.
     func pinForTest(_ id: String, _ pinned: Bool) { gate(id) { $0.setPinned(pinned, $1) } }
+    /// Stand-in for `UIActivityViewController` in iOS package tests (where UIKit refuses the real
+    /// sheet): presented through the same `lease.open` call.
+    var shareSheetForTest: ((Any) -> UIViewController)?
+    /// Stand-in for `QLPreviewController` in iOS package tests (where UIKit refuses Quick Look):
+    /// presented through the same `lease.open` call.
+    var quickLookForTest: ((URL) -> UIViewController)?
     /// Photos in package tests: what the real Save does with its permission (`allowed`, the gate
     /// through `gated`) in place of the photo library.
     var savesForTest: (@MainActor (_ allowed: @MainActor @Sendable () async -> Bool) async -> Bool)?
@@ -2249,13 +2376,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// answered by `done`: saved or not. `photos` stands for Photos' own question, before the
     /// permission is asked.
     func saveForTest(_ id: String, photos: (@MainActor @Sendable () async -> Void)? = nil, _ done: @escaping @MainActor (Bool) -> Void) {
-        savesForTest = { [weak self] allowed in
-            if let photos { await photos() }
-            let saved = await allowed()
-            done(saved)
-            self?.changedForTest()
-            return saved
-        }
         gate(id, refused: { [weak self] in
             done(false)
             self?.changedForTest()
@@ -2267,7 +2387,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 controller.changedForTest()
                 return
             }
-            controller.save(item)
+            controller.runSave(item) { [weak controller] _, _, allowed in
+                if let photos { await photos() }
+                let saved = await allowed()
+                done(saved)
+                controller?.changedForTest()
+                return saved
+            }
         }
     }
     /// Info closed for good (Info dismissed, or the chat gone).

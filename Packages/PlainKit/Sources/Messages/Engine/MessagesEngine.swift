@@ -190,6 +190,7 @@ actor MessagesEngine: MessagesBackend {
         case APIError.noLocalToken: kind = "no local token"
         case APIError.http(let status, let code, _, _):
             kind = "http \(status) \(publicCode(code))"
+        case LedgerParseError.damaged: kind = "damaged"
         default:
             let e = error as NSError
             kind = "\(e.domain) \(e.code)"
@@ -895,6 +896,10 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called after an upload progress callback finishes its `inSession` check.
     var uploadProgressHandledForTest: (@Sendable (Double) async -> Void)?
     func setUploadProgressHandledForTest(_ hook: (@Sendable (Double) async -> Void)?) { uploadProgressHandledForTest = hook }
+    /// Tests only: called during damaged-ledger recovery right before step 3's worst-case local
+    /// folder erase, after step 1's history flush and step 2's `.damaged` move. // test seam
+    var ledgerRecoveryBeforeEraseForTest: (@Sendable () async -> Void)? // test seam
+    func setLedgerRecoveryBeforeEraseForTest(_ hook: (@Sendable () async -> Void)?) { ledgerRecoveryBeforeEraseForTest = hook } // test seam
     var photosPublished: [String: ProfilePhotoFile]? {
         get { scope?.photosPublished }
         set { scope?.photosPublished = newValue }
@@ -1192,6 +1197,10 @@ actor MessagesEngine: MessagesBackend {
     var lifecycleGateWaiters: [CheckedContinuation<Void, Never>] = []
     /// `forget-joined-key` where there is no folder to keep it in (tests).
     var joinedToForgetInMemory: Set<String> = []
+    /// Recoverable ledger filenames whose deterministic parse failure (`LedgerParseError.damaged`)
+    /// has already been counted during this boot, so each file advances its persisted count at
+    /// most once per boot.
+    var ledgerDamageCountedThisBoot: Set<String> = []
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
     var blockChanges: Int {
@@ -1997,12 +2006,29 @@ actor MessagesEngine: MessagesBackend {
                 try? FileManager.default.removeItem(at: scratch.appending(path: name))
             }
         }
+        var needsPendingDeletesRecovery = false
         do {
             cachedPendingDeletes = try readPendingDeletes()
             pendingDeletesUnreadable = false
+        } catch LedgerParseError.damaged {
+            cachedPendingDeletes = [:]
+            pendingDeletesUnreadable = true
+            if recordDeterministicLedgerDamage(.pendingDeletes) >= FixedChoices.damagedLedgerRecoveryAttempts {
+                needsPendingDeletesRecovery = true
+            }
         } catch {
             cachedPendingDeletes = [:]
             pendingDeletesUnreadable = true
+        }
+        var needsForgetJoinedKeyRecovery = false
+        if config.directory != nil {
+            do {
+                _ = try joinedKeysToForget()
+            } catch LedgerParseError.damaged {
+                if recordDeterministicLedgerDamage(.forgetJoinedKey) >= FixedChoices.damagedLedgerRecoveryAttempts {
+                    needsForgetJoinedKeyRecovery = true
+                }
+            } catch {}
         }
         do {
             cachedPendingFolderErase = try readPendingFolderErase()
@@ -2053,6 +2079,12 @@ actor MessagesEngine: MessagesBackend {
             // and adoption while `reconcileSessionItem()` retries reading `session.json`.
             current.stored = nil
             sessionFileUnreadable = true
+        }
+        if needsPendingDeletesRecovery {
+            await recoverDamagedPendingDeletes()
+        }
+        if needsForgetJoinedKeyRecovery {
+            await recoverDamagedForgetJoinedKey()
         }
         let pendingDelete = current.stored.flatMap { ID16(uuidString: $0.accountID) }.map {
             if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }

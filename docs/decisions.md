@@ -16372,3 +16372,40 @@ item itself makes Sign Out fail visibly with the existing retryable error; it er
 remembers nothing, the same as an unreadable owner. Pinned by
 `signOutWithRefusedPendingListWriteSignsOutOnBackgroundRefreshWithoutDuplicate` and
 `signOutFailsVisiblyWhenSignOutTokenWriteFails`.
+
+## Damaged account ledgers: strict readers and 3-boot recovery (2026-12-13, account-ledger-parse)
+
+Owner chose recovery with a kept copy, 2026-12-13.
+
+- **Strict readers (`LedgerParseError.damaged`):** `readPendingDeletes()` (both current
+  `[PendingDeleteRecord]` and legacy `[String]` forms), `joinedKeysToForget()` /
+  `forgetNotedJoinedKeys()`, and `readAccountsWaitingForSignOut()` validate every non-empty entry
+  strictly. Invalid UTF-8, invalid JSON, or any malformed or wrong-length hex identifier throws the
+  content-free `LedgerParseError.damaged` for the whole file, distinct from I/O errors, instead of
+  silently dropping bad entries or rewriting the file.
+- **Per-file damage counter (`ledger-damage-count.json`):** only deterministic parse failures
+  (`LedgerParseError.damaged`) advance the persisted count in Messages' engine directory, at most
+  once per boot per file, and only for `pending-deletes.json` and `forget-joined-key` (in-memory
+  engines never recover). I/O read failures never advance or reset the count; a successful strict
+  read resets that file's count to 0.
+- **Recovery after 3 consecutive damaged boots (`FixedChoices.damagedLedgerRecoveryAttempts = 3`):**
+  on the third damaged boot for `pending-deletes.json` or `forget-joined-key`, recovery runs in this
+  exact order, logging one content-free line per step:
+  1. Best-effort flush of unsent `history_out` rows to the server via `flushHistory()` (bounded by
+     `config.signOutFlushWait`); a flush failure or absent session never blocks recovery.
+  2. Atomically move the damaged file aside as `<name>.damaged` in the same folder, byte-identical
+     and never deleted (one slot: a newer damaged copy replaces an older `.damaged`).
+  3. Apply the worst case for unknown entries: for `pending-deletes.json`, erase the local Messages
+     folder through the existing pending-delete local erase path (`performEraseLocal(deleteAccountKey: true)`),
+     leaving server data, iCloud data, Keychain account keys, and `.session` untouched by that step
+     (recording any live session token as a pending sign-out first so Sign Out still completes on
+     the server); for `forget-joined-key`, delete every `.joined` local account key not covered by
+     a valid note in the file, leaving keys covered by valid notes to the normal note logic.
+  4. Rewrite the file from the readable entries only, or remove it if none parsed.
+  5. Reset that file's damage count to 0, clear the unreadable flag, and continue launch so normal
+     use or a remembered Sign Out's retry proceeds.
+- **Waiting list (`forget-local-key`):** no automatic recovery. When damaged, callers
+  (`keepLocalKeyUntilSignedOut`, `forgetLocalKeyAfterSignOut`, `settleUnresolvedKeys`,
+  `keepUntilSignedInAgain`) keep the file untouched, skip their cleanup, and log one content-free
+  line.
+

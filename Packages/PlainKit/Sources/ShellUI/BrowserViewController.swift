@@ -306,6 +306,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         sheet.onBrowse = { [weak self] query in self?.browseForMe(query) }
         sheet.onDismiss = { [weak self] how in self?.dismissSearchSheet(how) }
         sheet.onPan = { [weak self] pan in self?.searchSheetPanned(pan) }
+        sheet.onMessages = { [weak self] in
+            guard let self else { return }
+            self.dismissSearchSheet(.messages)
+            self.messagesEntryTapped(source: "search", cause: .user)
+        }
         installSearchSheetGestures()
         sheet.onEditFavorites = { [weak self] in self?.showFavoritesEditor(editing: true) }
         // A favorite shows its site's icon, from the window's profile's stored ones.
@@ -711,7 +716,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             NSLayoutConstraint.activate(pillInSingleRow)
         } else if !pillOnTop {
             pillOnRowLeading.isActive = true
-            if beside, !open { pillBesideBar.isActive = true } else { pillSpansRow.isActive = true }
+            if beside, !open {
+                pillBesideBar.isActive = true
+            } else {
+                pillSpansRow.constant = open && sheetUI.showsMessages ? -SearchSheet.messagesRoom : 0
+                pillSpansRow.isActive = true
+            }
         }
         if hasBar, !onTop {
             NSLayoutConstraint.activate(buttonBarConstraints.filter { $0 !== barSpansRow })

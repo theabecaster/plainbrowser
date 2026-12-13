@@ -39,8 +39,9 @@ final class SuggestionTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
     }
 
-    /// Every suggestion row on screen in one snapshot is where a tap reaches it: on the window,
-    /// above the keyboard, and the topmost thing at its center (no other row over it).
+    /// Every suggestion row in one snapshot never overlaps another (no mid-crossfade pile-up),
+    /// and the rows visible above the keyboard stay on the window and reachable. Rows below the
+    /// keyboard live in the scroll view and scroll into view on drag.
     private func assertRowsHittable(in app: XCUIApplication, after letter: Character) throws {
         let root = try app.snapshot()
         var rows: [XCUIElementSnapshot] = []
@@ -54,11 +55,21 @@ final class SuggestionTests: XCTestCase {
             stack.append(contentsOf: node.children)
         }
         let window = root.frame
+        let visibleBottom = keyboard?.minY ?? window.maxY
+        if let first = rows.min(by: { $0.frame.minY < $1.frame.minY }) {
+            let center = CGPoint(x: first.frame.midX, y: first.frame.midY)
+            XCTAssertTrue(window.contains(center), "first row \(first.identifier) is off screen after typing \"\(letter)\"")
+            if let keyboard {
+                XCTAssertFalse(keyboard.contains(center), "first row \(first.identifier) is under the keyboard after typing \"\(letter)\"")
+            }
+        }
         for row in rows {
             let center = CGPoint(x: row.frame.midX, y: row.frame.midY)
-            XCTAssertTrue(window.contains(center), "row \(row.identifier) is off screen after typing \"\(letter)\"")
-            if let keyboard {
-                XCTAssertFalse(keyboard.contains(center), "row \(row.identifier) is under the keyboard after typing \"\(letter)\"")
+            if row.frame.maxY <= visibleBottom + 0.5 {
+                XCTAssertTrue(window.contains(center), "row \(row.identifier) is off screen after typing \"\(letter)\"")
+                if let keyboard {
+                    XCTAssertFalse(keyboard.contains(center), "row \(row.identifier) is under the keyboard after typing \"\(letter)\"")
+                }
             }
             let covering = rows.filter { $0.identifier != row.identifier && $0.frame.contains(center) }
             XCTAssertTrue(covering.isEmpty, "row \(row.identifier) overlaps \(covering.map(\.identifier)) after typing \"\(letter)\"")

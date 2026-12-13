@@ -33,6 +33,9 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     /// it had at rest when the sheet opened, then the one it will rest in, measured when a close
     /// or a drag starts. Nil at rest.
     var barBeside: Bool?
+    /// Whether Messages sits at the open field's trailing end (`ControlRules.messagesInSearch`),
+    /// decided once when the sheet opens so typing never resizes the field.
+    var showsMessages = false
     /// True while the resting layout is being measured (two passes, nothing shown).
     var isMeasuring = false
     /// The progress when a finger took the sheet.
@@ -94,6 +97,11 @@ extension BrowserViewController {
             ui.rest = view.window == nil || view.bounds.isEmpty ? nil : pillLayoutFrame
             // The bar keeps its resting shape while it rides up and fades.
             ui.barBeside = buttonBar.isBesidePill
+            // Decided once at open, with no later resize: before `startSession` has given the
+            // window a tab and with no launch placeholder, treat it as an empty fallback tab.
+            ui.showsMessages = currentTab == nil && launchUI.placeholder == nil
+                ? offersMessages
+                : currentRules().messagesInSearch == .shown
             ui.isLaidOutOpen = true
             ui.driver.jump(to: 0)
             updatePillRestConstraint()
@@ -202,6 +210,7 @@ extension BrowserViewController {
         let ui = sheetUI
         guard ui.isLaidOutOpen else { return }
         ui.isLaidOutOpen = false
+        ui.showsMessages = false
         ui.driver.jump(to: 0)
         sheet.setProgress(0)
         sheet.isHidden = true
@@ -259,22 +268,41 @@ extension BrowserViewController {
         let bounds = view.bounds
         let placement: SheetPlacement
         if chromeOnTop {
-            // The card around the field, down to the bottom edge; Cancel beside the field where
-            // the row has room for it (the bar's trailing buttons have faded).
+            // The card around the field, down to the bottom edge; Messages (on an empty tab) and
+            // Cancel beside the field where the row has room for them (the bar's trailing buttons
+            // have faded).
             let margin = SearchSheet.dropdownMargin
             let lane = duo.chromeLane.layoutFrame
-            let clearance = duo.topGeometry?.rowClearance.trailing ?? 0
-            let limit = min(lane.maxX - Spacing.m, bounds.width - clearance)
+            let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let clearance = isRTL
+                ? (duo.topGeometry?.rowClearance.leading ?? 0)
+                : (duo.topGeometry?.rowClearance.trailing ?? 0)
+            let available: CGFloat
+            if isRTL {
+                let limit = max(lane.minX + Spacing.m, clearance)
+                available = open.minX - margin - limit
+            } else {
+                let limit = min(lane.maxX - Spacing.m, bounds.width - clearance)
+                available = limit - open.maxX - margin
+            }
             let cancel = sheet.cancelWidth
-            let showsCancel = open.maxX + cancel + margin <= limit + 0.5
+            let fit = SearchSheetGeometry.dropdownTrailing(
+                wantsMessages: ui.showsMessages,
+                messagesWidth: SearchSheet.messagesRoom,
+                cancelWidth: cancel,
+                available: available
+            )
+            let trailing = (fit.showsMessages ? SearchSheet.messagesRoom : 0) + (fit.showsCancel ? cancel : 0)
             let top = max(0, open.minY - margin)
+            let cardX = isRTL ? open.minX - margin - trailing : open.minX - margin
             placement = SheetPlacement(
                 style: .dropdown,
                 card: CGRect(
-                    x: open.minX - margin, y: top, width: open.width + 2 * margin + (showsCancel ? cancel : 0),
+                    x: cardX, y: top, width: open.width + 2 * margin + trailing,
                     height: bounds.height - top
                 ),
-                field: open, travel: 0, closedHeight: open.maxY + margin - top, showsCancel: showsCancel
+                field: open, travel: 0, closedHeight: open.maxY + margin - top,
+                showsCancel: fit.showsCancel, showsMessages: fit.showsMessages
             )
             ui.travel = 0
             // From a sheet (an unfold while open): nothing of its move stays on the bar.
@@ -287,7 +315,7 @@ extension BrowserViewController {
             placement = SheetPlacement(
                 style: .sheet,
                 card: CGRect(x: row.minX - Spacing.m, y: top, width: row.width + 2 * Spacing.m, height: bounds.height - top),
-                field: open, travel: ui.travel, closedHeight: 0, showsCancel: false
+                field: open, travel: ui.travel, closedHeight: 0, showsCancel: false, showsMessages: ui.showsMessages
             )
         }
         ui.open = open

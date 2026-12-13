@@ -16,16 +16,20 @@ struct CountdownAnswerIntent: LiveActivityIntent {
     @Parameter(title: "Answer")
     var answer: String
 
+    @Parameter(title: "Account")
+    var accountTag: String?
+
     init() {}
 
-    init(key: String, answer: String) {
+    init(key: String, answer: String, accountTag: String? = nil) {
         self.key = key
         self.answer = answer
+        self.accountTag = accountTag
     }
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        await CountdownActivityActions.answer?(key, answer)
+        await CountdownActivityActions.answer?(key, answer, accountTag)
         return .result()
     }
 }

@@ -83,18 +83,20 @@ enum CountdownActivities {
     }
 
     /// Triggers 5–6 (l2-design-plan §5.2): a Live Activity card button (`CountdownAnswerIntent`
-    /// through `CountdownActivityActions`) routes through `CountdownEffectsRunner` before network
-    /// work so Can't / In / Late fast paths run immediately.
-    static func answer(key: String, raw: String) async {
-        guard let service, let runner, let answer = CountdownAnswer(rawValue: raw) else { return }
-        Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "activity")
+    /// through `CountdownActivityActions`) revalidates the signed-in account tag against the card's
+    /// `attributes.a` (§13.4) before routing through `CountdownEffectsRunner`.
+    static func answer(key: String, raw: String, accountTag: String?) async {
+        guard let service, let runner, let answer = CountdownAnswer(rawValue: raw),
+              let accountTag, !accountTag.isEmpty
+        else { return }
         let bg = EffectsBackgroundTask(name: "countdown.effects")
         defer { bg.end() }
-        if answer == .out {
-            await runner.handleCant(key: key, fromRow: false)
-        } else {
-            await runner.handleAnswer(answer, for: key, fromRow: false)
-        }
+        let signedInTag = await service.countdownAccountTag()
+        guard CountdownActivityRecord.matchesAccountTag(signedInTag, cardAccountTag: accountTag) else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "activity")
+        await runner.handleCardAnswer(answer, for: key, cardAccountTag: accountTag)
+        let stillSignedInTag = await service.countdownAccountTag()
+        guard CountdownActivityRecord.matchesAccountTag(stillSignedInTag, cardAccountTag: accountTag) else { return }
         _ = await service.sendDueNow(within: TimeInterval(NotificationChoices.replyWait))
         await runner.runPassAndWait()
     }

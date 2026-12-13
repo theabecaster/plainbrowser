@@ -2,6 +2,7 @@ import Foundation
 import MessagesCore
 import os
 import PerfSignposts
+import PlainShared
 
 // Serial countdown effects runner and store-facts port (plan §5.2, §5.5; §13.3, §13.4, §13.7,
 // §13.9; R5 design (b)). Runs one non-reentrant pass loop driven by a dirty flag (no fixed sleeps;
@@ -20,16 +21,20 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
     /// Countdown keys whose conversation the signed-in account has left, even when no fold is held
     /// on this phone (§13.4 row 8left, lead ruling 2026-12-13).
     public var leftKeys: Set<String>
+    /// Engine session/store/token epoch at snapshot time so mutating ops drop or undo across
+    /// account switches and re-enrollments (B2).
+    public var sessionEpoch: Int
 
     public init(
         signedInAccountTag: String? = nil, signOutOpenForAccountTag: String? = nil,
         isForeground: Bool = true, drainsCompleted: Int = 0, openConversationID: String? = nil,
         foldsByKey: [String: CountdownFoldSnapshot] = [:], localByKey: [String: CountdownLocalState] = [:],
-        leftKeys: Set<String> = []
+        leftKeys: Set<String> = [], sessionEpoch: Int = 0
     ) {
         self.signedInAccountTag = signedInAccountTag; self.signOutOpenForAccountTag = signOutOpenForAccountTag
         self.isForeground = isForeground; self.drainsCompleted = drainsCompleted; self.openConversationID = openConversationID
         self.foldsByKey = foldsByKey; self.localByKey = localByKey; self.leftKeys = leftKeys
+        self.sessionEpoch = sessionEpoch
     }
 }
 
@@ -46,9 +51,48 @@ public protocol CountdownFactsSource: Sendable {
 /// Drives the pure `CountdownEffects` decision core against the four effect ports and the per-key
 /// effect lock (plan §5.2).
 public actor CountdownEffectsRunner {
+    /// Account and session-epoch ownership captured at decision time for every mutating op (B2).
+    private struct OpOwnership: Equatable, Sendable {
+        var accountTag: String?
+        var sessionEpoch: Int
+
+        init(_ ctx: CountdownPhoneContext) {
+            self.accountTag = ctx.signedInAccountTag
+            self.sessionEpoch = ctx.sessionEpoch
+        }
+
+        init(_ facts: CountdownFactsSnapshot) {
+            self.accountTag = facts.signedInAccountTag
+            self.sessionEpoch = facts.sessionEpoch
+        }
+
+        var hasAccount: Bool {
+            guard let accountTag else { return false }
+            return !accountTag.isEmpty
+        }
+
+        func matches(_ ctx: CountdownPhoneContext) -> Bool {
+            ctx.signedInAccountTag == accountTag && ctx.sessionEpoch == sessionEpoch
+        }
+
+        func matches(_ facts: CountdownFactsSnapshot) -> Bool {
+            facts.signedInAccountTag == accountTag && facts.sessionEpoch == sessionEpoch
+        }
+
+        func matchesSignedIn(_ ctx: CountdownPhoneContext) -> Bool {
+            hasAccount && matches(ctx) && CountdownEffects.signedIn(ctx)
+        }
+
+        func matchesSignedIn(_ facts: CountdownFactsSnapshot) -> Bool {
+            hasAccount && matches(facts) && facts.signOutOpenForAccountTag != accountTag
+        }
+    }
+
     private struct WaitingTap: Sendable {
         enum Kind: Sendable { case cant, answer(CountdownAnswer?), plainReaction }
         var kind: Kind, fromRow: Bool, fired: Bool, rang: Bool
+        var expectedAccountTag: String? = nil
+        var ownership: OpOwnership? = nil
     }
 
     private enum FailedOpKey: Hashable, Sendable {
@@ -69,7 +113,7 @@ public actor CountdownEffectsRunner {
     private let config: CountdownEffectsConfig, scheduleBoundaryTimer: Bool
     private let onRuleHit: (@Sendable (String) -> Void)?
 
-    private var dirty = false, isLoopRunning = false, startRefused = false
+    private var dirty = false, isLoopRunning = false, isStopped = false, startRefused = false
     private var loopTask: Task<Void, Never>?, boundaryTask: Task<Void, Never>?, eventsTask: Task<Void, Never>?
     private var scheduledBoundary: UInt64?
     private var redrawPendingCardIDs = Set<String>(), everArmedKeys = Set<String>(), catchUpRequestedCardIDs = Set<String>()
@@ -81,6 +125,9 @@ public actor CountdownEffectsRunner {
     private var removedPendingIDsThisPass = Set<String>(), removedDeliveredIDsThisPass = Set<String>()
     private var failedOpCountsThisPass: [FailedOpKey: Int] = [:]
     private var signOutInterval: OSSignpostIntervalState?
+    /// Per-key monotonic token for the active Can't stop (mirrors model `stopLc == e.lc`, B3).
+    private var nextStopToken: Int = 1
+    private var stopTokenByKey: [String: Int] = [:]
 
     public init(
         notifications: any NotificationCenterLike, activityKit: any ActivityKitLike,
@@ -114,6 +161,7 @@ public actor CountdownEffectsRunner {
     }
 
     public func stop() {
+        isStopped = true
         boundaryTask?.cancel(); boundaryTask = nil
         eventsTask?.cancel(); eventsTask = nil
         loopTask?.cancel(); loopTask = nil
@@ -122,6 +170,7 @@ public actor CountdownEffectsRunner {
     }
 
     public func schedulePass() {
+        guard !isStopped else { return }
         dirty = true
         guard !isLoopRunning else { return }
         isLoopRunning = true
@@ -144,33 +193,83 @@ public actor CountdownEffectsRunner {
     }
     public func handleBoundary() async { triggerPass("boundary") }
 
-    public func handleCant(key: String, fromRow: Bool = false) async {
+    /// Live Activity card button tap (§13.4, §13.7): drops the tap unless `cardAccountTag`
+    /// (`attributes.a`) is non-empty and matches the currently signed-in account tag.
+    public func handleCardAnswer(_ answer: CountdownAnswer, for key: String, cardAccountTag: String?) async {
+        guard let cardAccountTag, !cardAccountTag.isEmpty else { return }
+        if answer == .out {
+            await handleCant(key: key, fromRow: false, expectedAccountTag: cardAccountTag)
+        } else {
+            await handleAnswer(answer, for: key, fromRow: false, expectedAccountTag: cardAccountTag)
+        }
+    }
+
+    public func handleCant(key: String, fromRow: Bool = false, expectedAccountTag: String? = nil) async {
+        let initialFacts = await facts.snapshot()
+        let ownership = OpOwnership(initialFacts)
+        if let expectedAccountTag {
+            guard ownership.matchesSignedIn(initialFacts),
+                  CountdownActivityRecord.matchesAccountTag(initialFacts.signedInAccountTag, cardAccountTag: expectedAccountTag)
+            else { return }
+        }
         resetPassGuards()
         let first = await cantFirstRemoval(for: key)
         if isKeyDeferredForWaitingTap(key) {
-            queueWaitingTap(WaitingTap(kind: .cant, fromRow: fromRow, fired: first.fired, rang: first.rang), for: key); return
+            queueWaitingTap(
+                WaitingTap(
+                    kind: .cant, fromRow: fromRow, fired: first.fired, rang: first.rang,
+                    expectedAccountTag: expectedAccountTag, ownership: ownership
+                ),
+                for: key
+            )
+            return
         }
-        await takeCant(key: key, fromRow: fromRow, priorFired: first.fired, priorRang: first.rang)
+        await takeCant(
+            key: key, fromRow: fromRow, priorFired: first.fired, priorRang: first.rang,
+            expectedAccountTag: expectedAccountTag, expectedOwnership: ownership
+        )
         schedulePass()
     }
 
-    public func handleAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool = false) async {
-        if answer == .out { await handleCant(key: key, fromRow: fromRow); return }
+    public func handleAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool = false, expectedAccountTag: String? = nil) async {
+        if answer == .out { await handleCant(key: key, fromRow: fromRow, expectedAccountTag: expectedAccountTag); return }
+        let initialFacts = await facts.snapshot()
+        let ownership = OpOwnership(initialFacts)
+        if let expectedAccountTag {
+            guard ownership.matchesSignedIn(initialFacts),
+                  CountdownActivityRecord.matchesAccountTag(initialFacts.signedInAccountTag, cardAccountTag: expectedAccountTag)
+            else { return }
+        }
         resetPassGuards()
         if !(waitingTaps[key]?.isEmpty ?? true) {
-            queueWaitingTap(WaitingTap(kind: .answer(answer), fromRow: fromRow, fired: false, rang: false), for: key); return
+            queueWaitingTap(
+                WaitingTap(
+                    kind: .answer(answer), fromRow: fromRow, fired: false, rang: false,
+                    expectedAccountTag: expectedAccountTag, ownership: ownership
+                ),
+                for: key
+            )
+            return
         }
-        await takeAnswer(answer, for: key, fromRow: fromRow)
+        await takeAnswer(
+            answer, for: key, fromRow: fromRow, expectedAccountTag: expectedAccountTag, expectedOwnership: ownership
+        )
         schedulePass()
     }
 
     /// A plain emoji reaction replaced any prior In/Late answer on this countdown (plan §5.2 item 6).
     public func handlePlainReaction(key: String) async {
+        let initialFacts = await facts.snapshot()
+        let ownership = OpOwnership(initialFacts)
         resetPassGuards()
         if !(waitingTaps[key]?.isEmpty ?? true) {
-            queueWaitingTap(WaitingTap(kind: .plainReaction, fromRow: false, fired: false, rang: false), for: key); return
+            queueWaitingTap(
+                WaitingTap(kind: .plainReaction, fromRow: false, fired: false, rang: false, ownership: ownership),
+                for: key
+            )
+            return
         }
-        await takePlainReaction(for: key)
+        await takePlainReaction(for: key, expectedOwnership: ownership)
         schedulePass()
     }
 
@@ -229,7 +328,7 @@ public actor CountdownEffectsRunner {
 
     private func runLoop() async {
         while dirty {
-            if Task.isCancelled { break }
+            if Task.isCancelled || isStopped { break }
             dirty = false
             await runOnePass()
         }
@@ -366,7 +465,8 @@ public actor CountdownEffectsRunner {
             serverNowMs: clock.sampledServerNowMs(), wallNowMs: clock.wallNowMs(), bootSession: clock.bootSession,
             isForeground: factsSnap.isForeground, unlocked: unlocked, notifAuth: notifSettings.authorizationAllowed,
             laAuth: laEnabled, showPreviewsAlways: notifSettings.showPreviewsAlways, startRefused: startRefused,
-            drainsCompleted: factsSnap.drainsCompleted, openConversationID: factsSnap.openConversationID
+            drainsCompleted: factsSnap.drainsCompleted, openConversationID: factsSnap.openConversationID,
+            sessionEpoch: factsSnap.sessionEpoch
         )
 
         var keySet = Set(factsSnap.foldsByKey.keys)
@@ -500,9 +600,18 @@ public actor CountdownEffectsRunner {
                     let tap = queue.removeFirst()
                     waitingTaps[key] = queue.isEmpty ? nil : queue
                     switch tap.kind {
-                    case .cant: await takeCant(key: key, fromRow: tap.fromRow, priorFired: tap.fired, priorRang: tap.rang)
-                    case .answer(let answer): await takeAnswer(answer, for: key, fromRow: tap.fromRow)
-                    case .plainReaction: await takePlainReaction(for: key)
+                    case .cant:
+                        await takeCant(
+                            key: key, fromRow: tap.fromRow, priorFired: tap.fired, priorRang: tap.rang,
+                            expectedAccountTag: tap.expectedAccountTag, expectedOwnership: tap.ownership
+                        )
+                    case .answer(let answer):
+                        await takeAnswer(
+                            answer, for: key, fromRow: tap.fromRow,
+                            expectedAccountTag: tap.expectedAccountTag, expectedOwnership: tap.ownership
+                        )
+                    case .plainReaction:
+                        await takePlainReaction(for: key, expectedOwnership: tap.ownership)
                     }
                 }
             }
@@ -524,15 +633,30 @@ public actor CountdownEffectsRunner {
         return (fired, rang)
     }
 
-    private func takeCant(key: String, fromRow: Bool, priorFired: Bool, priorRang: Bool) async {
+    private func takeCant(
+        key: String, fromRow: Bool, priorFired: Bool, priorRang: Bool,
+        expectedAccountTag: String? = nil, expectedOwnership: OpOwnership? = nil
+    ) async {
         let snap = await captureSnapshot()
         guard CountdownEffects.signedIn(snap.ctx) else { return }
+        let ownership = expectedOwnership ?? OpOwnership(snap.ctx)
+        guard ownership.matchesSignedIn(snap.ctx) else { return }
+        if let expectedAccountTag {
+            guard CountdownActivityRecord.matchesAccountTag(snap.ctx.signedInAccountTag, cardAccountTag: expectedAccountTag) else { return }
+        }
         let input = snap.input(for: key)
         let second = await cantFirstRemoval(for: key)
+        guard !isStopped else { return }
 
         let freshSnap = await captureSnapshot()
+        guard !isStopped, ownership.matchesSignedIn(freshSnap.ctx) else { return }
         let freshInput = freshSnap.inputsByKey[key] ?? input
         let ownCardIDs = CountdownEffects.cardsForSignedInAccount(freshInput, freshSnap.ctx).map(\.id)
+
+        // 1. Durably persist the stop mark and open stop intents before card ends or answer wait (R5 / B3).
+        let stopToken = nextStopToken
+        nextStopToken &+= 1
+        stopTokenByKey[key] = stopToken
 
         var local = freshInput.local
         local.stopMark = true; local.stopRemoveOpen = true; local.stopEndOpen = ownCardIDs
@@ -541,18 +665,10 @@ public actor CountdownEffectsRunner {
         let rangNow = fromRow || priorRang || second.rang || freshInput.deliveredRow != nil
         CountdownEffects.recordResult(&local, result: .removed(.fired, fired: firedNow, rang: rangNow), byOp: false)
         await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
+        guard !isStopped else { return }
 
-        let outcome = await facts.recordAnswer(.out, for: key, fromRow: fromRow)
-        if outcome == .ignoredNotAnswerable || (outcome == .ignoredLate && fromRow) {
-            if outcome == .ignoredNotAnswerable { Self.clearStop(in: &local, clearMark: true) }
-            if fromRow { local.rowAnsweredNothing = true }
-            await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
-        }
-
-        await rewriteRecordIfPresent(for: key)
-        guard local.stopMark else { return }
-
-        // R5 design (b): end every card marked 13.4#8a immediately without the lock.
+        // 2. R5 design (b): immediately issue the lock-free 13.4#8a ends for every card of `key`
+        //    and close the stop intents BEFORE answer validation, catch-up/network wait, or redraw.
         var stoppedInput = freshInput; stoppedInput.local = local
         let stopEnds = CountdownEffects.desired(
             stoppedInput, freshSnap.ctx, totalLiveCards: freshSnap.totalLiveCards, config
@@ -561,46 +677,91 @@ public actor CountdownEffectsRunner {
             emit(Signposts.messagesCountdownActivityEnd, rule: CountdownEffectsRule.cantEndsCardsFirst)
             for endItem in stopEnds {
                 try? await activityKit.end(cardID: endItem.id, timestampSeconds: endStamp(for: endItem.id, in: freshSnap.liveCards))
+                guard !isStopped else { return }
             }
         }
-        await runStopFastPath(key: key, accountTag: freshSnap.ctx.signedInAccountTag)
+        await runStopFastPath(key: key, ownership: ownership)
+        guard !isStopped else { return }
+
+        // 3. Validate and record the answer (may await DB lookup / network catch-up).
+        let outcome = await facts.recordAnswer(.out, for: key, fromRow: fromRow)
+        guard !isStopped else { return }
+        let postAnswerSnap = await captureSnapshot()
+        guard !isStopped, ownership.matchesSignedIn(postAnswerSnap.ctx) else { return }
+
+        // Model lift rule (`Reducer.swift:1525-1539`): only an unanswerable Can't lifts its own
+        // stop (after the card ends already ran); a late Can't keeps the stop.
+        let shouldLiftStop = outcome == .ignoredNotAnswerable && stopTokenByKey[key] == stopToken
+        let markRowNothing = fromRow && (outcome == .ignoredNotAnswerable || outcome == .ignoredLate)
+        if shouldLiftStop || markRowNothing {
+            if shouldLiftStop { stopTokenByKey[key] = nil }
+            let postLocal = postAnswerSnap.input(for: key).local
+            await updateLocal(postLocal, for: key, accountTag: postAnswerSnap.ctx.signedInAccountTag, onlyIfChanged: true) { updated in
+                if shouldLiftStop { Self.clearStop(in: &updated, clearMark: true) }
+                if markRowNothing { updated.rowAnsweredNothing = true }
+            }
+        }
+
+        // 4. Redraw the App Group record only after stop ends and answer settlement.
+        await rewriteRecordIfPresent(for: key, ownership: ownership)
     }
 
-    private func takeAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async {
+    private func takeAnswer(
+        _ answer: CountdownAnswer?, for key: String, fromRow: Bool,
+        expectedAccountTag: String? = nil, expectedOwnership: OpOwnership? = nil
+    ) async {
+        let preSnap = await captureSnapshot()
+        let ownership = expectedOwnership ?? OpOwnership(preSnap.ctx)
+        if let expectedOwnership, !expectedOwnership.matchesSignedIn(preSnap.ctx) { return }
+        if let expectedAccountTag {
+            guard CountdownEffects.signedIn(preSnap.ctx),
+                  CountdownActivityRecord.matchesAccountTag(preSnap.ctx.signedInAccountTag, cardAccountTag: expectedAccountTag)
+            else { return }
+        }
         emitEvent(Signposts.messagesCountdownAnswer, fromRow ? "notification" : "app")
         let outcome = await facts.recordAnswer(answer, for: key, fromRow: fromRow)
         let snap = await captureSnapshot()
-        guard let input = snap.inputsByKey[key] else { return }
+        guard ownership.matchesSignedIn(snap.ctx), let input = snap.inputsByKey[key] else { return }
+        if answer?.asksForReminder == true, outcome == .accepted { stopTokenByKey[key] = nil }
         await updateLocal(input.local, for: key, accountTag: snap.ctx.signedInAccountTag, onlyIfChanged: true) { local in
             if answer?.asksForReminder == true, outcome == .accepted, local.stopMark { Self.clearStop(in: &local, clearMark: true) }
             if outcome != .accepted, fromRow { local.rowAnsweredNothing = true }
         }
-        await syncRecordAndFastRedraw(for: key)
+        await syncRecordAndFastRedraw(for: key, ownership: ownership)
     }
 
-    private func takePlainReaction(for key: String) async {
+    private func takePlainReaction(for key: String, expectedOwnership: OpOwnership? = nil) async {
+        if let expectedOwnership {
+            let checkFacts = await facts.snapshot()
+            guard expectedOwnership.matchesSignedIn(checkFacts) else { return }
+        }
         await removeFirst(keys: [key], reach: .pending)
-        await syncRecordAndFastRedraw(for: key)
+        await syncRecordAndFastRedraw(for: key, ownership: expectedOwnership)
     }
 
-    private func runStopFastPath(key: String, accountTag: String?) async {
-        let lockKey = CountdownEffectLock.lockKey(accountTag: accountTag ?? "", key: key)
+    private func runStopFastPath(key: String, ownership: OpOwnership) async {
+        let lockKey = CountdownEffectLock.lockKey(accountTag: ownership.accountTag ?? "", key: key)
         do {
-            try await lock.withLock(key: lockKey, deadlineMs: config.stopFastPathDeadlineMs) { await self.closeStopIntentsUnderLock(key: key) }
+            try await lock.withLock(key: lockKey, deadlineMs: config.stopFastPathDeadlineMs) {
+                await self.closeStopIntentsUnderLock(key: key, ownership: ownership)
+            }
         } catch CountdownEffectLock.Failure.timedOut {
-            await stopWithoutLock(key: key)
+            await stopWithoutLock(key: key, ownership: ownership)
         } catch {}
     }
 
-    private func closeStopIntentsUnderLock(key: String) async {
+    private func closeStopIntentsUnderLock(key: String, ownership: OpOwnership) async {
         for _ in 0..<16 {
             let snap = await captureSnapshot()
-            guard let input = snap.inputsByKey[key] else { return }
+            guard ownership.matchesSignedIn(snap.ctx), let input = snap.inputsByKey[key] else { return }
             if let work = CountdownEffects.effectWork(input, snap.ctx, totalLiveCards: snap.totalLiveCards, config, scope: .stop, reach: .pending) {
                 switch work {
-                case .begin(let op, let rule): await executeOpBodyUnderLock(op, rule: rule, key: key, snapshot: snap)
-                case .now(let atOnce): await removeAtOnce(atOnce, input: input, ctx: snap.ctx, record: true, emitSignpost: true)
-                case .writeRecord, .deleteRecord: break
+                case .begin(let op, let rule):
+                    await executeOpBodyUnderLock(op, rule: rule, key: key, snapshot: snap, ownership: ownership)
+                case .now(let atOnce):
+                    await removeAtOnce(atOnce, input: input, ctx: snap.ctx, record: true, emitSignpost: true)
+                case .writeRecord, .deleteRecord:
+                    break
                 }
                 continue
             }
@@ -616,20 +777,25 @@ public actor CountdownEffectsRunner {
     }
 
     /// Stop fast path at its lock deadline (§13.7): removes and ends without the lock (`13.7.stopDeadline`).
-    private func stopWithoutLock(key: String) async {
+    private func stopWithoutLock(key: String, ownership: OpOwnership) async {
         stopLoop: for _ in 0..<16 {
             let snap = await captureSnapshot()
-            guard let input = snap.inputsByKey[key],
+            guard ownership.matchesSignedIn(snap.ctx),
+                  let input = snap.inputsByKey[key],
                   let work = CountdownEffects.effectWork(input, snap.ctx, totalLiveCards: snap.totalLiveCards, config, scope: .stop, reach: .owned)
             else { break }
             switch work {
             case .now(let atOnce):
                 await removeAtOnce(atOnce, input: input, ctx: snap.ctx, record: true, emitSignpost: true)
-                let latestLocal = (await facts.snapshot()).localByKey[key] ?? input.local
+                let latestFacts = await facts.snapshot()
+                guard ownership.matchesSignedIn(latestFacts) else { return }
+                let latestLocal = latestFacts.localByKey[key] ?? input.local
                 await updateLocal(latestLocal, for: key, accountTag: snap.ctx.signedInAccountTag) { $0.stopRemoveOpen = false }
             case .begin(.cardEnd(_, let cardID, _), _):
                 try? await activityKit.end(cardID: cardID, timestampSeconds: endStamp(for: cardID, in: snap.liveCards))
-                let latestLocal = (await facts.snapshot()).localByKey[key] ?? input.local
+                let latestFacts = await facts.snapshot()
+                guard ownership.matchesSignedIn(latestFacts) else { return }
+                let latestLocal = latestFacts.localByKey[key] ?? input.local
                 await updateLocal(latestLocal, for: key, accountTag: snap.ctx.signedInAccountTag) {
                     Self.clearCardTracking(cardID, in: &$0, clearStopEnd: true)
                 }
@@ -637,6 +803,7 @@ public actor CountdownEffectsRunner {
             }
         }
         let finalSnap = await captureSnapshot()
+        guard ownership.matchesSignedIn(finalSnap.ctx) else { return }
         if let input = finalSnap.inputsByKey[key], input.local.stopRemoveOpen || !input.local.stopEndOpen.isEmpty {
             await updateLocal(input.local, for: key, accountTag: finalSnap.ctx.signedInAccountTag) { Self.clearStop(in: &$0, clearMark: false) }
         }
@@ -686,31 +853,39 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    private func rewriteRecordIfPresent(for key: String) async {
+    private func rewriteRecordIfPresent(for key: String, ownership: OpOwnership? = nil) async {
         let snap = await captureSnapshot()
-        guard let input = snap.inputsByKey[key], let fold = input.fold, fold.held,
+        let expected = ownership ?? OpOwnership(snap.ctx)
+        guard expected.matchesSignedIn(snap.ctx),
+              let input = snap.inputsByKey[key], let fold = input.fold, fold.held,
               input.record != nil || !CountdownEffects.cardsForSignedInAccount(input, snap.ctx).isEmpty
         else { return }
         var records = snap.records
         let nextRev = snap.revCounter + 1
         records[key] = CountdownEffects.computeRecord(fold, snap.ctx, rev: nextRev)
+        let latestFacts = await facts.snapshot()
+        guard expected.matchesSignedIn(latestFacts), latestFacts.foldsByKey[key]?.held == true else { return }
         await recordStore.write(revCounter: nextRev, records: records)
     }
 
-    private func syncRecordAndFastRedraw(for key: String) async {
-        await rewriteRecordIfPresent(for: key)
+    private func syncRecordAndFastRedraw(for key: String, ownership: OpOwnership? = nil) async {
+        await rewriteRecordIfPresent(for: key, ownership: ownership)
         let snap = await captureSnapshot()
-        guard let input = snap.inputsByKey[key], !CountdownEffects.cardsForSignedInAccount(input, snap.ctx).isEmpty else { return }
+        let expected = ownership ?? OpOwnership(snap.ctx)
+        guard expected.matchesSignedIn(snap.ctx),
+              let input = snap.inputsByKey[key], !CountdownEffects.cardsForSignedInAccount(input, snap.ctx).isEmpty
+        else { return }
         let lockKey = CountdownEffectLock.lockKey(accountTag: snap.ctx.signedInAccountTag ?? "", key: key)
         try? await lock.withLock(key: lockKey, deadlineMs: config.stopFastPathDeadlineMs) {
             for _ in 0..<8 {
                 let fresh = await self.captureSnapshot()
-                guard let freshInput = fresh.inputsByKey[key],
+                guard expected.matchesSignedIn(fresh.ctx),
+                      let freshInput = fresh.inputsByKey[key],
                       case .begin(let op, let rule)? = CountdownEffects.effectWork(
                         freshInput, fresh.ctx, totalLiveCards: fresh.totalLiveCards, self.config, scope: .redraw
                       )
                 else { return }
-                await self.executeOpBodyUnderLock(op, rule: rule, key: key, snapshot: fresh)
+                await self.executeOpBodyUnderLock(op, rule: rule, key: key, snapshot: fresh, ownership: expected)
             }
         }
     }
@@ -718,44 +893,76 @@ public actor CountdownEffectsRunner {
     // MARK: Work Execution & Unified Locked-Op Scaffold (G13)
 
     private func executeWork(_ work: CountdownWork, key: String, snapshot: PassSnapshot) async {
+        let ownership = OpOwnership(snapshot.ctx)
         switch work {
         case .now(let atOnce):
             if let input = snapshot.inputsByKey[key] {
                 await removeAtOnce(atOnce, input: input, ctx: snapshot.ctx, record: true, emitSignpost: true)
             }
         case .writeRecord(let recordKey, let content):
+            guard ownership.hasAccount, content.accountTag == ownership.accountTag else { return }
             var (rev, records) = await recordStore.readAll()
+            let latestFacts = await facts.snapshot()
+            guard ownership.matchesSignedIn(latestFacts), latestFacts.foldsByKey[recordKey]?.held == true else { return }
             rev = max(rev + 1, content.rev)
             var stamped = content; stamped.rev = rev
             records[recordKey] = stamped
             await recordStore.write(revCounter: rev, records: records)
         case .deleteRecord(let recordKey):
             var (rev, records) = await recordStore.readAll()
+            let latestFacts = await facts.snapshot()
+            guard ownership.matches(latestFacts) else { return }
             if records.removeValue(forKey: recordKey) != nil { await recordStore.write(revCounter: rev, records: records) }
         case .begin(let op, let rule):
             let lockAccount = snapshot.ctx.signedInAccountTag ?? snapshot.ctx.signOutOpenForAccountTag ?? ""
             let lockKey = CountdownEffectLock.lockKey(accountTag: lockAccount, key: key)
-            try? await lock.withLock(key: lockKey) { await self.executeOpBodyUnderLock(op, rule: rule, key: key, snapshot: snapshot) }
+            try? await lock.withLock(key: lockKey) {
+                await self.executeOpBodyUnderLock(op, rule: rule, key: key, snapshot: snapshot, ownership: ownership)
+            }
         }
     }
 
-    private func executeOpBodyUnderLock(_ op: CountdownOpKind, rule: String, key: String, snapshot: PassSnapshot) async {
+    private func executeOpBodyUnderLock(
+        _ op: CountdownOpKind, rule: String, key: String, snapshot: PassSnapshot, ownership: OpOwnership
+    ) async {
         switch op {
-        case .remAdd(let payload): await executeRemAddUnderLock(payload, rule: rule, key: key)
+        case .remAdd(let payload):
+            await executeRemAddUnderLock(payload, rule: rule, key: key, ownership: ownership, isReplace: false)
         case .remRemove(_, let id, let rb, let stop, let delivered, let andThen):
-            await executeRemRemoveUnderLock(key: key, id: id, readback: rb, stop: stop, delivered: delivered, andThen: andThen, rule: rule)
+            await executeRemRemoveUnderLock(
+                key: key, id: id, readback: rb, stop: stop, delivered: delivered, andThen: andThen,
+                rule: rule, ownership: ownership
+            )
         case .rowRemove(_, let id):
+            let freshFacts = await facts.snapshot()
+            guard ownership.matches(freshFacts) else { return }
             markAndRemoveNotifications(pendingID: nil, deliveredID: id)
             emit(Signposts.messagesCountdownRowRemove, rule: rule)
         case .cardEnd(_, let cardID, let stop):
-            await executeCardEndUnderLock(key: key, cardID: cardID, stop: stop, rule: rule, fallbackCards: snapshot.liveCards)
-        case .cardStart(_, let endServerMs, let staleWallMs, let verificationStamp):
-            await executeCardStartUnderLock(key: key, endServerMs: endServerMs, staleWallMs: staleWallMs, verificationStamp: verificationStamp, rule: rule)
-        case .cardRedraw(_, let cardID, let content, let stamp, let staleWallMs):
+            await executeCardEndUnderLock(
+                key: key, cardID: cardID, stop: stop, rule: rule, fallbackCards: snapshot.liveCards, ownership: ownership
+            )
+        case .cardStart:
+            await executeCardStartUnderLock(key: key, rule: rule, ownership: ownership)
+        case .cardRedraw(_, let cardID, _, _, let fallbackStaleWallMs):
+            let freshSnap = await captureSnapshot()
+            guard ownership.matchesSignedIn(freshSnap.ctx),
+                  let card = freshSnap.liveCards.first(where: { $0.id == cardID && $0.accountTag == ownership.accountTag })
+            else { return }
+            var freshContent = card.content
+            if !card.isPushed, let fold = freshSnap.inputsByKey[key]?.fold {
+                freshContent.endServerMs = fold.endServerMs
+                if let now = freshSnap.ctx.serverNowMs { freshContent.zero = now >= fold.endServerMs }
+            }
+            let freshStamp = card.isPushed ? card.appliedStamp : freshContent.stamp
+            let freshStale = CountdownEffects.staleWallMs(freshSnap.ctx, endServerMs: freshContent.endServerMs)
+                ?? card.staleWallMs ?? fallbackStaleWallMs
             redrawPendingCardIDs.remove(cardID)
             emit(Signposts.messagesCountdownActivityUpdate, rule: rule)
             do {
-                _ = try await activityKit.update(cardID: cardID, content: content, staleWallMs: staleWallMs, timestampSeconds: stamp)
+                _ = try await activityKit.update(
+                    cardID: cardID, content: freshContent, staleWallMs: freshStale, timestampSeconds: freshStamp
+                )
                 failedOpCountsThisPass.removeValue(forKey: .cardRedraw(cardID))
             } catch {
                 redrawPendingCardIDs.insert(cardID)
@@ -764,17 +971,27 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Locked reminder add (G13): fresh snapshot -> intent write -> outside call -> read-back &
-    /// persist -> post-add second check (§13.3).
-    private func executeRemAddUnderLock(_ initialPayload: CountdownReminderPayload, rule: String, key: String) async {
-        let freshSnap = await captureSnapshot(), freshInput = freshSnap.input(for: key)
+    /// Locked reminder add (G13, B2): fresh snapshot & ownership check -> re-derive payload ->
+    /// intent write -> outside call -> post-await ownership re-check & undo if switched ->
+    /// read-back & persist -> post-add second check (§13.3).
+    private func executeRemAddUnderLock(
+        _ initialPayload: CountdownReminderPayload, rule: String, key: String, ownership: OpOwnership, isReplace: Bool
+    ) async {
+        let freshSnap = await captureSnapshot()
+        guard ownership.matchesSignedIn(freshSnap.ctx),
+              let freshInput = freshSnap.inputsByKey[key],
+              let freshFold = freshInput.fold,
+              freshFold.held
+        else { return }
         var local = freshInput.local
-        guard freshSnap.inputsByKey[key] != nil, !local.stopMark, !local.nseMark, local.rem != .consumed else { return }
-        guard let payload = recomputeAddPayload(initialPayload, input: freshInput, ctx: freshSnap.ctx) else {
-            failedOpCountsThisPass[.remAdd(key)] = CountdownChoices.maxOpFailuresPerPass
+        guard !local.stopMark, !local.nseMark, local.rem != .consumed,
+              freshSnap.ctx.notifAuth,
+              CountdownEffects.wants(freshFold, local, freshSnap.ctx)
+        else { return }
+        guard let payload = recomputeAddPayload(initialPayload, input: freshInput, ctx: freshSnap.ctx, isReplace: isReplace) else {
             return
         }
-        CountdownEffects.recordIntent(&local, op: .remAdd(payload), fold: freshInput.fold)
+        CountdownEffects.recordIntent(&local, op: .remAdd(payload), fold: freshFold)
         await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
         removedPendingIDsThisPass.remove(payload.id)
         adjustInFlightAdd(key: key, unredacted: !payload.redacted, delta: 1)
@@ -782,8 +999,20 @@ public actor CountdownEffectsRunner {
         do { try await notifications.add(payload); failed = false } catch { failed = true }
         adjustInFlightAdd(key: key, unredacted: !payload.redacted, delta: -1)
         removedPendingIDsThisPass.remove(payload.id)
+        guard !isStopped else { return }
 
         let postSnap = await captureSnapshot()
+        guard !isStopped else { return }
+        guard ownership.matchesSignedIn(postSnap.ctx) else {
+            // Ownership changed while `notifications.add` was in flight: undo any landed request at
+            // once without mutating the new account's local state (B2).
+            let landedForOldOwner = !failed || (postSnap.inputsByKey[key]?.pendingRequest?.id == payload.id)
+            if landedForOldOwner {
+                markAndRemoveNotifications(pendingID: payload.id, deliveredID: nil)
+                emit(Signposts.messagesCountdownAtOnce, rule: CountdownEffectsRule.signOutLateAddRemoved)
+            }
+            return
+        }
         var postInput = postSnap.inputsByKey[key] ?? CountdownKeyInput(key: key, local: local)
         var postLocal = postInput.local
         let landed = CountdownEffects.isPending(postInput)
@@ -810,10 +1039,12 @@ public actor CountdownEffectsRunner {
 
     private func executeRemRemoveUnderLock(
         key: String, id: String, readback: CountdownReadback, stop: Bool, delivered: Bool,
-        andThen: CountdownReminderPayload?, rule: String
+        andThen: CountdownReminderPayload?, rule: String, ownership: OpOwnership
     ) async {
         let op: CountdownOpKind = .remRemove(key: key, id: id, readback: readback, stop: stop, delivered: delivered, andThen: andThen)
-        let freshSnap = await captureSnapshot(), freshInput = freshSnap.input(for: key)
+        let freshSnap = await captureSnapshot()
+        guard ownership.matches(freshSnap.ctx) else { return }
+        let freshInput = freshSnap.input(for: key)
         var local = freshInput.local
         CountdownEffects.recordIntent(&local, op: op, fold: freshInput.fold)
         let sawFire = CountdownEffects.firedEvidence(freshInput, freshSnap.ctx)
@@ -822,6 +1053,8 @@ public actor CountdownEffectsRunner {
         emit(Signposts.messagesCountdownReminder, rule: rule)
 
         let deliveredList = await notifications.deliveredNotifications()
+        let postFacts = await facts.snapshot()
+        guard ownership.matches(postFacts) else { return }
         var postLocal = local
         let postDelivered = deliveredList.contains { $0.key == key && !removedDeliveredIDsThisPass.contains($0.id) }
         CountdownEffects.recordResult(&postLocal, result: .removed(readback, fired: sawFire, rang: postDelivered), byOp: true)
@@ -829,14 +1062,16 @@ public actor CountdownEffectsRunner {
         await facts.saveLocalState(postLocal, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
 
         if let nextPayload = andThen, postLocal.rem == .none {
-            await executeRemAddUnderLock(nextPayload, rule: CountdownEffectsRule.add, key: key)
+            await executeRemAddUnderLock(nextPayload, rule: CountdownEffectsRule.add, key: key, ownership: ownership, isReplace: true)
         }
     }
 
     private func executeCardEndUnderLock(
-        key: String, cardID: String, stop: Bool, rule: String, fallbackCards: [CountdownCardSnapshot]
+        key: String, cardID: String, stop: Bool, rule: String, fallbackCards: [CountdownCardSnapshot], ownership: OpOwnership
     ) async {
-        let freshSnap = await captureSnapshot(), freshInput = freshSnap.input(for: key)
+        let freshSnap = await captureSnapshot()
+        guard ownership.matches(freshSnap.ctx) else { return }
+        let freshInput = freshSnap.input(for: key)
         var local = freshInput.local
         let saveIntent = !local.endingCardIDs.contains(cardID)
         if saveIntent { local.endingCardIDs.append(cardID) }
@@ -851,36 +1086,65 @@ public actor CountdownEffectsRunner {
             return
         }
         let postSnap = await captureSnapshot()
+        guard ownership.matches(postSnap.ctx) else { return }
         let postInput = postSnap.inputsByKey[key] ?? CountdownKeyInput(key: key, local: local)
         var postLocal = postInput.local
         Self.clearCardTracking(cardID, in: &postLocal, clearStopEnd: stop)
         await facts.saveLocalState(postLocal, for: key, accountTag: postSnap.ctx.signedInAccountTag)
     }
 
-    private func executeCardStartUnderLock(
-        key: String, endServerMs: UInt64, staleWallMs: UInt64, verificationStamp: Int64, rule: String
-    ) async {
+    private func executeCardStartUnderLock(key: String, rule: String, ownership: OpOwnership) async {
         defer {
             if localStartInFlightKeys.remove(key) != nil, !(waitingTaps[key]?.isEmpty ?? true) {
                 dirty = true
             }
         }
-        let freshSnap = await captureSnapshot(), freshInput = freshSnap.input(for: key)
+        let freshSnap = await captureSnapshot()
+        guard ownership.matchesSignedIn(freshSnap.ctx),
+              let freshInput = freshSnap.inputsByKey[key],
+              let freshFold = freshInput.fold,
+              freshFold.held,
+              let accountTag = freshSnap.ctx.signedInAccountTag,
+              !accountTag.isEmpty,
+              !freshInput.local.stopMark,
+              CountdownEffects.cardStartable(freshInput, totalLiveCards: freshSnap.totalLiveCards, freshSnap.ctx, config)
+        else { return }
+
+        let endServerMs = freshFold.endServerMs
+        let staleWallMs = CountdownEffects.staleWallMs(freshSnap.ctx, endServerMs: endServerMs) ?? endServerMs
+        let wallPlus = freshSnap.ctx.wallNowMs.addingReportingOverflow(999)
+        let wallSecCeil = Int64(clamping: (wallPlus.overflow ? UInt64.max : wallPlus.partialValue) / 1_000)
+        let stampAdd = wallSecCeil.addingReportingOverflow(config.stampMarginSeconds)
+        let verificationStamp = stampAdd.overflow ? Int64.max : stampAdd.partialValue
+
         var local = freshInput.local
-        guard freshSnap.inputsByKey[key] != nil, let accountTag = freshSnap.ctx.signedInAccountTag, !accountTag.isEmpty, !local.stopMark else { return }
         let startIntentID = UUID().uuidString
         localStartInFlightKeys.insert(key); local.startIntentCardID = startIntentID
         let req = CountdownActivityStartRequest(
             accountTag: accountTag, key: key, endServerMs: endServerMs, staleWallMs: staleWallMs,
             initialStamp: verificationStamp - 1, startIntentID: local.startIntentCardID ?? startIntentID
         )
-        await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
+        await facts.saveLocalState(local, for: key, accountTag: accountTag)
 
         guard let started = try? await activityKit.start(req) else {
-            startRefused = true
-            failedOpCountsThisPass[.cardStart(key)] = CountdownChoices.maxOpFailuresPerPass
-            local.startIntentCardID = nil
-            await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
+            guard !isStopped else { return }
+            let failFacts = await facts.snapshot()
+            if !isStopped, ownership.matchesSignedIn(failFacts) {
+                startRefused = true
+                failedOpCountsThisPass[.cardStart(key)] = CountdownChoices.maxOpFailuresPerPass
+                local.startIntentCardID = nil
+                await facts.saveLocalState(local, for: key, accountTag: accountTag)
+            }
+            return
+        }
+        guard !isStopped else { return }
+        let afterStartSnap = await captureSnapshot()
+        guard !isStopped else { return }
+        guard ownership.matchesSignedIn(afterStartSnap.ctx) else {
+            // Ownership changed while `activityKit.start` was in flight: end the landed card at
+            // once without mutating the new account's local state (B2).
+            emit(Signposts.messagesCountdownActivityEnd, rule: CountdownEffectsRule.cardWrongAccountOrStop)
+            try? await activityKit.end(cardID: started.id, timestampSeconds: CountdownEffects.endStampSeconds(for: started, config))
             return
         }
         emit(Signposts.messagesCountdownActivityStart, rule: rule)
@@ -888,6 +1152,13 @@ public actor CountdownEffectsRunner {
         let readback = try? await activityKit.update(cardID: started.id, content: verify, staleWallMs: staleWallMs, timestampSeconds: verificationStamp)
 
         let postSnap = await captureSnapshot()
+        guard ownership.matchesSignedIn(postSnap.ctx) else {
+            // Ownership changed while verification update was in flight: end the landed card at
+            // once without mutating the new account's local state (B2).
+            emit(Signposts.messagesCountdownActivityEnd, rule: CountdownEffectsRule.cardWrongAccountOrStop)
+            try? await activityKit.end(cardID: started.id, timestampSeconds: CountdownEffects.endStampSeconds(for: readback ?? started, config))
+            return
+        }
         var postInput = postSnap.inputsByKey[key] ?? CountdownKeyInput(key: key, local: local)
         var postLocal = postInput.local
         let id = started.id, verified = readback?.content.stamp == verificationStamp
@@ -913,10 +1184,21 @@ public actor CountdownEffectsRunner {
     }
 
     private func recomputeAddPayload(
-        _ initial: CountdownReminderPayload, input: CountdownKeyInput, ctx: CountdownPhoneContext
+        _ initial: CountdownReminderPayload, input: CountdownKeyInput, ctx: CountdownPhoneContext, isReplace: Bool
     ) -> CountdownReminderPayload? {
-        var payload = initial
-        guard let n = ctx.serverNowMs, let fold = input.fold else { return payload }
+        guard let n = ctx.serverNowMs,
+              let fold = input.fold,
+              fold.held,
+              let accountTag = ctx.signedInAccountTag,
+              !accountTag.isEmpty,
+              ctx.notifAuth,
+              !input.local.stopMark,
+              !input.local.nseMark,
+              input.local.rem != .consumed,
+              CountdownEffects.wants(fold, input.local, ctx)
+        else { return nil }
+        if !isReplace, !CountdownEffects.armable(input, ctx, config) { return nil }
+
         let nextStepMs: UInt64 = max(1, config.lateGraceStepMs)
         let intervalMs: UInt64, fireServerMs: UInt64
         if n < fold.endServerMs {
@@ -928,12 +1210,24 @@ public actor CountdownEffectsRunner {
             guard nextFire < (grace.overflow ? UInt64.max : grace.partialValue) else { return nil }
             intervalMs = nextStepMs; fireServerMs = nextFire
         }
-        let redacted = payload.redacted || fold.isHidden
-        payload.fireServerMs = fireServerMs; payload.intervalSeconds = Double(intervalMs) / 1_000.0
-        payload.redacted = redacted; payload.endServerMs = fold.endServerMs; payload.title = fold.title
-        payload.subtitle = CountdownEffects.reminderSubtitle(fold, redacted: redacted)
-        payload.body = CountdownEffects.reminderBody(fold, redacted: redacted)
-        return payload
+        let redacted = initial.redacted || fold.isHidden
+        return CountdownReminderPayload(
+            id: CountdownEffects.reminderID(accountTag: accountTag, key: fold.key),
+            key: fold.key,
+            accountTag: accountTag,
+            fireServerMs: fireServerMs,
+            intervalSeconds: Double(intervalMs) / 1_000.0,
+            redacted: redacted,
+            endServerMs: fold.endServerMs,
+            title: fold.title,
+            subtitle: CountdownEffects.reminderSubtitle(fold, redacted: redacted),
+            body: CountdownEffects.reminderBody(fold, redacted: redacted),
+            isMine: fold.isMine,
+            conversationID: fold.conversationID,
+            thread: fold.thread,
+            senderAccountID: fold.senderAccountID,
+            seq: fold.seq
+        )
     }
 
     // MARK: Small Bookkeeping & Signposts

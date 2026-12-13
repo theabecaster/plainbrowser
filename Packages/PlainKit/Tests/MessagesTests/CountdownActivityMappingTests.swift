@@ -251,4 +251,86 @@ import Testing
         let skewedPhoneWallNow = Date(timeIntervalSince1970: serverEnd + 10)
         #expect(stateA.wallEnd(for: makeRecord(offset: -60)) > skewedPhoneWallNow)
     }
+
+    // MARK: 5. Account-Tag Matching & Cross-Account Card Isolation (B1, §13.4)
+
+    @Test func recordAccountTagMatchingRequiresNonEmptyExactMatch() {
+        func makeRecord(accountTag: String?) -> CountdownActivityRecord {
+            CountdownActivityRecord(
+                key: "k1", conversationID: "c1", messageID: "m1", label: "Squads", sender: "Ana",
+                start: 1_796_400_600, canAnswer: true, answer: nil, rev: 1, offset: 0, accountTag: accountTag
+            )
+        }
+
+        let recordA = makeRecord(accountTag: "acctA")
+        let recordEmpty = makeRecord(accountTag: "")
+        let recordNil = makeRecord(accountTag: nil)
+
+        // Exact non-empty match succeeds; every mismatch, empty, or nil fails closed.
+        #expect(recordA.matches(cardAccountTag: "acctA") == true)
+        #expect(recordA.matches(cardAccountTag: "acctB") == false)
+        #expect(recordA.matches(cardAccountTag: "") == false)
+        #expect(recordA.matches(cardAccountTag: nil) == false)
+
+        #expect(recordEmpty.matches(cardAccountTag: "acctA") == false)
+        #expect(recordEmpty.matches(cardAccountTag: "") == false)
+        #expect(recordEmpty.matches(cardAccountTag: nil) == false)
+
+        #expect(recordNil.matches(cardAccountTag: "acctA") == false)
+        #expect(recordNil.matches(cardAccountTag: "") == false)
+        #expect(recordNil.matches(cardAccountTag: nil) == false)
+
+        #expect(CountdownActivityRecord.matchesAccountTag("acctA", cardAccountTag: "acctA") == true)
+        #expect(CountdownActivityRecord.matchesAccountTag("acctB", cardAccountTag: "acctA") == false)
+        #expect(CountdownActivityRecord.matchesAccountTag("acctB", cardAccountTag: "") == false)
+        #expect(CountdownActivityRecord.matchesAccountTag("acctB", cardAccountTag: nil) == false)
+        #expect(CountdownActivityRecord.matchesAccountTag("", cardAccountTag: "acctA") == false)
+        #expect(CountdownActivityRecord.matchesAccountTag("", cardAccountTag: "") == false)
+        #expect(CountdownActivityRecord.matchesAccountTag(nil, cardAccountTag: "acctA") == false)
+        #expect(CountdownActivityRecord.matchesAccountTag(nil, cardAccountTag: nil) == false)
+    }
+
+    @Test func crossAccountCardRendersGenericAndDropsButtonAnswers() async throws {
+        // Account B is signed in and holds a running group countdown on shared key "k1".
+        let fold = CountdownEffectsRunnerTests.sampleFold(key: "k1", answer: .going)
+        let env = FakeCountdownEnvironment(accountTag: "acctB", serverNowMs: CountdownEffectsRunnerTests.nowMs)
+        env.facts.setFold(fold)
+        await env.runner.runPassAndWait()
+
+        let recordB = try #require(env.recordStore.record(for: "k1"))
+        #expect(recordB.accountTag == "acctB")
+        let wallNow = env.clock.wallNowMs()
+
+        // Same key: only B's card renders B's record; A's card, empty, and nil render generic (nil).
+        #expect(env.recordStore.renderCard(for: "k1", cardAccountTag: "acctB", wallNowMs: wallNow, staleWallMs: nil) == recordB)
+        #expect(env.recordStore.renderCard(for: "k1", cardAccountTag: "acctA", wallNowMs: wallNow, staleWallMs: nil) == nil)
+        #expect(env.recordStore.renderCard(for: "k1", cardAccountTag: "", wallNowMs: wallNow, staleWallMs: nil) == nil)
+        #expect(env.recordStore.renderCard(for: "k1", cardAccountTag: nil, wallNowMs: wallNow, staleWallMs: nil) == nil)
+
+        // Button taps from A's card (or empty/nil tag) are dropped without touching B's state.
+        await env.runner.handleCardAnswer(.late, for: "k1", cardAccountTag: "acctA")
+        await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: "acctA")
+        await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: "")
+        await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: nil)
+        await env.runner.waitUntilIdle()
+
+        #expect(env.facts.recordedAnswers.isEmpty)
+        #expect(env.facts.localState(for: "k1").stopMark == false)
+        #expect(env.notifications.pendingSnapshot().count == 1)
+        #expect(env.activityKit.liveSnapshot().count == 1)
+
+        // Matching account B's card tap succeeds.
+        await env.runner.handleCardAnswer(.late, for: "k1", cardAccountTag: "acctB")
+        await env.runner.waitUntilIdle()
+        #expect(env.facts.recordedAnswers.count == 1)
+        #expect(env.facts.recordedAnswers[0].answer == .late)
+        #expect(env.facts.recordedAnswers[0].key == "k1")
+
+        // Signed out: even B's card tap is dropped.
+        env.facts.mutate { $0.signedInAccountTag = nil }
+        await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: "acctB")
+        await env.runner.waitUntilIdle()
+        #expect(env.facts.recordedAnswers.count == 1)
+        #expect(env.facts.localState(for: "k1").stopMark == false)
+    }
 }

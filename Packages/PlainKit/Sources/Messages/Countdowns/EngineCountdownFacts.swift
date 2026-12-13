@@ -85,7 +85,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 openConversationID: openConversationID,
                 foldsByKey: [:],
                 localByKey: [:],
-                leftKeys: []
+                leftKeys: [],
+                sessionEpoch: engineCtx.sessionEpoch
             )
         }
 
@@ -131,7 +132,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             openConversationID: openConversationID,
             foldsByKey: storeResult.foldsByKey,
             localByKey: mergedLocal,
-            leftKeys: storeResult.leftKeys
+            leftKeys: storeResult.leftKeys,
+            sessionEpoch: engineCtx.sessionEpoch
         )
     }
 
@@ -168,7 +170,15 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         var target = await Self.lookupAnswerTarget(for: key, ownAccount: ownAccount, in: store)
         if target == nil, fromRow {
             await engine.countdownCatchUp()
-            target = await Self.lookupAnswerTarget(for: key, ownAccount: ownAccount, in: store)
+            let freshCtx = await engine.countdownEffectsContext(ensureTagSecret: ensureTagSecret)
+            guard freshCtx.signedInAccountTag == engineCtx.signedInAccountTag,
+                  freshCtx.sessionEpoch == engineCtx.sessionEpoch,
+                  let freshStore = freshCtx.store,
+                  let freshOwn = freshCtx.ownAccount
+            else {
+                return .ignoredNotAnswerable
+            }
+            target = await Self.lookupAnswerTarget(for: key, ownAccount: freshOwn, in: freshStore)
         }
         guard let target else { return .ignoredNotAnswerable }
         guard !target.isMine,
@@ -228,7 +238,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             showPreviewsAlways: showPreviewsAlways,
             startRefused: startRefused,
             drainsCompleted: snapshot.drainsCompleted,
-            openConversationID: snapshot.openConversationID
+            openConversationID: snapshot.openConversationID,
+            sessionEpoch: snapshot.sessionEpoch
         )
     }
 
@@ -670,6 +681,7 @@ struct CountdownEngineContext: Sendable {
     var isActive: Bool
     var drainsCompleted: Int
     var visibleConversationID: String?
+    var sessionEpoch: Int = 0
 }
 
 extension MessagesEngine {
@@ -697,7 +709,8 @@ extension MessagesEngine {
             signedInAccountTag: tag,
             isActive: active,
             drainsCompleted: queueDrainsCompleted,
-            visibleConversationID: visibleConversation?.uuidString
+            visibleConversationID: visibleConversation?.uuidString,
+            sessionEpoch: currentBatchEpoch
         )
     }
 }

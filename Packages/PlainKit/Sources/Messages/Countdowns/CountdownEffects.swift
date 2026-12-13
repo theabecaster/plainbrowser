@@ -1,4 +1,5 @@
 import MessagesCore
+import PlainShared
 
 // Pure countdown effects decision core (docs/research/chat-timer-plan.md §13.3, §13.4, §13.6,
 // §13.7; ported line-for-line from Packages/PlainKit/Tests/CountdownModelTests/Model/
@@ -192,8 +193,11 @@ public enum CountdownEffects {
     static func cardDrawsCurrentRecord(
         _ card: CountdownCardSnapshot, _ input: CountdownKeyInput, _ ctx: CountdownPhoneContext
     ) -> Bool {
+        let matched = input.record.flatMap {
+            CountdownActivityRecord.matchesAccountTag($0.accountTag, cardAccountTag: card.accountTag) ? $0 : nil
+        }
         let rendered = renderCard(
-            record: input.record, unlocked: ctx.unlocked, wallNowMs: ctx.wallNowMs, staleWallMs: card.staleWallMs
+            record: matched, unlocked: ctx.unlocked, wallNowMs: ctx.wallNowMs, staleWallMs: card.staleWallMs
         )
         guard let rendered else {
             return card.drawn == nil || card.drawn?.words == .generic

@@ -176,6 +176,21 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         goingNames = try c.decodeIfPresent([String].self, forKey: .goingNames) ?? []
         isMine = try c.decodeIfPresent(Bool.self, forKey: .isMine) ?? false
     }
+
+    /// True only when both tags are non-empty and equal (§13.4). Shared by the widget's record
+    /// lookup and the app's Live Activity button intent revalidation so two accounts in the same
+    /// group never render or answer each other's cards.
+    public static func matchesAccountTag(_ accountTag: String?, cardAccountTag: String?) -> Bool {
+        guard let accountTag, !accountTag.isEmpty, let cardAccountTag, !cardAccountTag.isEmpty else {
+            return false
+        }
+        return accountTag == cardAccountTag
+    }
+
+    /// True only when this record's `accountTag` is non-empty and equals `cardAccountTag` (§13.4).
+    public func matches(cardAccountTag: String?) -> Bool {
+        Self.matchesAccountTag(accountTag, cardAccountTag: cardAccountTag)
+    }
 }
 
 /// The records file. Small (two cards at most, a handful of recent ones), read whole.
@@ -189,6 +204,14 @@ public enum CountdownActivityRecords {
     }
 
     public static func record(_ key: String) -> CountdownActivityRecord? { read()[key] }
+
+    /// Returns the record for `key` only when its `accountTag` is non-empty and matches
+    /// `cardAccountTag` (`attributes.a`); otherwise returns `nil` so the card renders generically
+    /// with no label, sender, or buttons (§13.4).
+    public static func record(_ key: String, accountTag cardAccountTag: String?) -> CountdownActivityRecord? {
+        guard let record = read()[key], record.matches(cardAccountTag: cardAccountTag) else { return nil }
+        return record
+    }
 
     /// Replaces the whole set: the app writes exactly the countdowns it shows, so a record goes
     /// with its card (§14.8 G9: the label leaves the App Group at every end).
@@ -206,5 +229,5 @@ public enum CountdownActivityRecords {
 /// The card's buttons run in the app's process (`LiveActivityIntent`); the app sets this at
 /// launch, before any intent can run.
 public enum CountdownActivityActions {
-    @MainActor public static var answer: ((_ key: String, _ answer: String) async -> Void)?
+    @MainActor public static var answer: (@MainActor (_ key: String, _ answer: String, _ accountTag: String?) async -> Void)?
 }

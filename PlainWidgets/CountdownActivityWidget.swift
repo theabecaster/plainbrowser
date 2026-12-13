@@ -12,11 +12,11 @@ import WidgetKit
 struct CountdownActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CountdownActivityAttributes.self) { context in
-            CountdownLockView(key: context.attributes.c, state: context.state)
+            CountdownLockView(key: context.attributes.c, accountTag: context.attributes.a, state: context.state)
                 .padding(16)
                 .activityBackgroundTint(nil)
         } dynamicIsland: { context in
-            let record = CountdownActivityRecords.record(context.attributes.c)
+            let record = CountdownActivityRecords.record(context.attributes.c, accountTag: context.attributes.a)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     CountdownRing(record: record, state: context.state).frame(width: 36, height: 36)
@@ -28,7 +28,9 @@ struct CountdownActivityWidget: Widget {
                     CountdownTime(record: record, state: context.state).font(.title3.monospacedDigit().weight(.semibold))
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if let record, record.canAnswer, context.state.z != 1 { CountdownButtons(record: record) }
+                    if let record, record.canAnswer, context.state.z != 1 {
+                        CountdownButtons(record: record, accountTag: context.attributes.a)
+                    }
                 }
             } compactLeading: {
                 CountdownRing(record: record, state: context.state).frame(width: 18, height: 18)
@@ -44,10 +46,11 @@ struct CountdownActivityWidget: Widget {
 
 private struct CountdownLockView: View {
     let key: String
+    let accountTag: String?
     let state: CountdownActivityAttributes.ContentState
 
     var body: some View {
-        let record = CountdownActivityRecords.record(key)
+        let record = CountdownActivityRecords.record(key, accountTag: accountTag)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 CountdownRing(record: record, state: state).frame(width: 40, height: 40)
@@ -55,7 +58,9 @@ private struct CountdownLockView: View {
                 Spacer(minLength: 8)
                 CountdownTime(record: record, state: state).font(.title2.monospacedDigit().weight(.semibold))
             }
-            if let record, record.canAnswer, state.z != 1 { CountdownButtons(record: record) }
+            if let record, record.canAnswer, state.z != 1 {
+                CountdownButtons(record: record, accountTag: accountTag)
+            }
         }
     }
 }
@@ -109,6 +114,7 @@ private struct CountdownRing: View {
 
 private struct CountdownButtons: View {
     let record: CountdownActivityRecord
+    let accountTag: String?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -119,7 +125,7 @@ private struct CountdownButtons: View {
     }
 
     private func button(_ answer: String, _ title: String) -> some View {
-        Button(intent: CountdownAnswerIntent(key: record.key, answer: answer)) {
+        Button(intent: CountdownAnswerIntent(key: record.key, answer: answer, accountTag: accountTag)) {
             Text(title).font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 32)
         }
         .buttonStyle(.bordered)

@@ -222,7 +222,7 @@ public final class MessagesService {
 
     /// Returns the signed-in account's opaque countdown tag off the main thread, or nil when
     /// signed out or when the per-install secret is unreadable.
-    func countdownAccountTag() async -> String? {
+    public func countdownAccountTag() async -> String? {
         await (backend as? MessagesEngine)?.countdownAccountTag()
     }
 

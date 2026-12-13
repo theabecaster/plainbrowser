@@ -662,6 +662,9 @@ public struct CountdownPhoneContext: Hashable, Sendable {
     /// Monotonic count of completed full queue drains (§13.4 row 8).
     public var drainsCompleted: Int
     public var openConversationID: String?
+    /// Engine session/store/token epoch at snapshot time so mutating ops drop or undo across
+    /// account switches and re-enrollments (B2).
+    public var sessionEpoch: Int
 
     public init(
         signedInAccountTag: String?,
@@ -676,7 +679,8 @@ public struct CountdownPhoneContext: Hashable, Sendable {
         showPreviewsAlways: Bool,
         startRefused: Bool,
         drainsCompleted: Int,
-        openConversationID: String?
+        openConversationID: String?,
+        sessionEpoch: Int = 0
     ) {
         self.signedInAccountTag = signedInAccountTag
         self.signOutOpenForAccountTag = signOutOpenForAccountTag
@@ -691,6 +695,7 @@ public struct CountdownPhoneContext: Hashable, Sendable {
         self.startRefused = startRefused
         self.drainsCompleted = drainsCompleted
         self.openConversationID = openConversationID
+        self.sessionEpoch = sessionEpoch
     }
 }
 

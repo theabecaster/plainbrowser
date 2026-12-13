@@ -1,6 +1,7 @@
 import Foundation
 @testable import Messages
 import MessagesCore
+import PlainShared
 
 // Deterministic, controllable test fakes for the four effect ports and store-facts source
 // (plan §3.3). Compiles and runs on macOS in `MessagesTests` with zero wall-clock sleeps.
@@ -176,9 +177,14 @@ final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
     func setUnlocked(_ value: Bool) { state.withLock { $0.unlocked = value } }
     func snapshot() -> (revCounter: Int, records: [String: CountdownRecordContent]) { state.withLock { ($0.revCounter, $0.records) } }
     func record(for key: String) -> CountdownRecordContent? { state.withLock { $0.records[key] } }
-    func renderCard(for key: String, wallNowMs: UInt64, staleWallMs: UInt64?) -> CountdownRecordContent? {
+    func renderCard(
+        for key: String, cardAccountTag: String?, wallNowMs: UInt64, staleWallMs: UInt64?
+    ) -> CountdownRecordContent? {
         let (rec, unlocked) = state.withLock { ($0.records[key], $0.unlocked) }
-        return CountdownEffects.renderCard(record: rec, unlocked: unlocked, wallNowMs: wallNowMs, staleWallMs: staleWallMs)
+        let matched = rec.flatMap {
+            CountdownActivityRecord.matchesAccountTag($0.accountTag, cardAccountTag: cardAccountTag) ? $0 : nil
+        }
+        return CountdownEffects.renderCard(record: matched, unlocked: unlocked, wallNowMs: wallNowMs, staleWallMs: staleWallMs)
     }
 }
 
@@ -467,7 +473,9 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     }
 
     private func redraw(_ card: inout CountdownCardSnapshot, wallNow: UInt64) {
-        card.drawn = recordStore.renderCard(for: card.key, wallNowMs: wallNow, staleWallMs: card.staleWallMs)
+        card.drawn = recordStore.renderCard(
+            for: card.key, cardAccountTag: card.accountTag, wallNowMs: wallNow, staleWallMs: card.staleWallMs
+        )
         card.drawnWallMs = wallNow; card.isStaleAtDraw = card.staleWallMs.map { wallNow >= $0 } ?? false
     }
 
@@ -489,10 +497,12 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
 /// Deterministic store-facts fake implementing `CountdownFactsSource`.
 final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     typealias AnswerHandler = @Sendable (CountdownAnswer?, String, Bool, inout CountdownFactsSnapshot) -> CountdownAnswerOutcome
+    typealias BeforeAnswerHook = @Sendable (CountdownAnswer?, String, Bool) async -> Void
 
     private struct State {
         var snapshot: CountdownFactsSnapshot
         var customAnswerHandler: AnswerHandler? = nil
+        var beforeAnswerHook: BeforeAnswerHook? = nil
         var recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] = []
         var catchUpRequests = 0, signOutCompletions: [String] = []
     }
@@ -513,7 +523,11 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         state.withLock { if $0.snapshot.signOutOpenForAccountTag == accountTag { $0.snapshot.signOutOpenForAccountTag = nil }; $0.signOutCompletions.append(accountTag) }
     }
     func recordAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async -> CountdownAnswerOutcome {
-        state.withLock { s in
+        let hook = state.withLock { $0.beforeAnswerHook }
+        if let hook {
+            await hook(answer, key, fromRow)
+        }
+        return state.withLock { s in
             s.recordedAnswers.append((answer, key, fromRow))
             if let handler = s.customAnswerHandler { return handler(answer, key, fromRow, &s.snapshot) }
             guard var fold = s.snapshot.foldsByKey[key], fold.held, fold.state == .running,
@@ -527,6 +541,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
 
     func mutate(_ body: (inout CountdownFactsSnapshot) -> Void) { state.withLock { body(&$0.snapshot) } }
     func setAnswerHandler(_ handler: AnswerHandler?) { state.withLock { $0.customAnswerHandler = handler } }
+    func setBeforeAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.beforeAnswerHook = hook } }
     func currentSnapshot() -> CountdownFactsSnapshot { state.withLock { $0.snapshot } }
     func localState(for key: String) -> CountdownLocalState { state.withLock { $0.snapshot.localByKey[key] ?? CountdownLocalState() } }
     func setFold(_ fold: CountdownFoldSnapshot) { state.withLock { $0.snapshot.foldsByKey[fold.key] = fold } }

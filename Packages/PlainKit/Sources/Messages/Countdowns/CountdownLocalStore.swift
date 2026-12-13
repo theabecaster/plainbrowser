@@ -301,10 +301,12 @@ extension MessagesEngine {
     }
 
     /// Saves one key's `CountdownLocalState` and its card rows in one SQLite transaction, off the
-    /// main thread.
+    /// main thread, only while the open store still belongs to `accountTag`.
     func saveCountdownLocalState(_ state: CountdownLocalState, for key: String, accountTag: String, nowMs: UInt64? = nil) async {
         await boot()
-        guard let store, !accountTag.isEmpty, !key.isEmpty else { return }
+        guard let store, let account = own?.account, !accountTag.isEmpty, !key.isEmpty,
+              CountdownAccountTag.make(account: account, readingFrom: config.secrets) == accountTag
+        else { return }
         try? await CountdownLocalStore.save(state, for: key, accountTag: accountTag, nowMs: nowMs, in: store)
     }
 }

@@ -41,7 +41,9 @@ actor SystemActivityKit: ActivityKitLike {
         let content = ActivityContent(state: payload.state, staleDate: payload.staleDate)
         let activity = try Activity.request(attributes: payload.attributes, content: content, pushType: nil)
         let wallNow = currentWallMs()
-        let drawn = await renderCurrentRecord(for: request.key, wallNowMs: wallNow, staleWallMs: request.staleWallMs)
+        let drawn = await renderCurrentRecord(
+            for: request.key, accountTag: request.accountTag, wallNowMs: wallNow, staleWallMs: request.staleWallMs
+        )
         let meta = CardRenderMeta(
             drawn: drawn,
             drawnWallMs: wallNow,
@@ -92,7 +94,9 @@ actor SystemActivityKit: ActivityKitLike {
             applied = readState.w == content.stamp
         }
         if applied {
-            let drawn = await renderCurrentRecord(for: target.attributes.c, wallNowMs: wallNow, staleWallMs: effectiveStaleMs)
+            let drawn = await renderCurrentRecord(
+                for: target.attributes.c, accountTag: target.attributes.a, wallNowMs: wallNow, staleWallMs: effectiveStaleMs
+            )
             metaByID[cardID] = CardRenderMeta(
                 drawn: drawn,
                 drawnWallMs: wallNow,
@@ -149,11 +153,16 @@ actor SystemActivityKit: ActivityKitLike {
         clock?.wallNowMs() ?? CountdownActivityMapping.milliseconds(fromUnixSeconds: Date().timeIntervalSince1970)
     }
 
-    private func renderCurrentRecord(for key: String, wallNowMs: UInt64, staleWallMs: UInt64?) async -> CountdownRecordContent? {
+    private func renderCurrentRecord(
+        for key: String, accountTag: String?, wallNowMs: UInt64, staleWallMs: UInt64?
+    ) async -> CountdownRecordContent? {
         guard let recordStore else { return nil }
         let unlocked = await recordStore.isUnlocked()
         let (_, records) = await recordStore.readAll()
-        return CountdownEffects.renderCard(record: records[key], unlocked: unlocked, wallNowMs: wallNowMs, staleWallMs: staleWallMs)
+        let matched = records[key].flatMap {
+            CountdownActivityRecord.matchesAccountTag($0.accountTag, cardAccountTag: accountTag) ? $0 : nil
+        }
+        return CountdownEffects.renderCard(record: matched, unlocked: unlocked, wallNowMs: wallNowMs, staleWallMs: staleWallMs)
     }
 
     nonisolated private static func attachWatchers(

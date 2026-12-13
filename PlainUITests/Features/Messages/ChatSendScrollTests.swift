@@ -4,10 +4,13 @@ import XCTest
 
 /// A message just sent shows above the composer in a long, busy group (owner, 2026-12-10, the
 /// TestFlight build: "the message I just sent would go under the text field"). The made-up long
-/// group (`-PlainMessagesDesign scroll`): 3,000 messages read through the store's window of 60,
-/// someone writing every 1.5 s. The keyboard is up, the person reads a little above the newest
-/// message, and sends three in a row: each shows whole above the field. Debug builds. Each send's
-/// shot is attached (`send-scroll-<n>`), for the matrix's contact sheets.
+/// group (`-PlainMessagesDesign scrollQuietAfterSend`): 3,000 messages read through the store's
+/// window of 60, someone writing every 1.5 s until the first send, then the group is quiet, so
+/// each send's place is checked with nothing coming in after it (a short side pane, Duo inner
+/// screen, 2026-12-13); arrivals under the finger are the drag test's. The keyboard is up, the
+/// person reads a little above the newest message, and sends three in a row: each shows whole
+/// above the field. Debug builds. Each send's shot is attached (`send-scroll-<n>`), for the
+/// matrix's contact sheets.
 @MainActor
 final class ChatSendScrollTests: XCTestCase {
     override func setUp() async throws {
@@ -16,7 +19,7 @@ final class ChatSendScrollTests: XCTestCase {
 
     func testSendsWhileReadingAboveShowAboveTheField() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0"]
+        app.launchArguments += ["-PlainMessagesDesign", "scrollQuietAfterSend", "-PlainMessagesOpen", "conversation:0"]
         app.launch()
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
@@ -36,11 +39,17 @@ final class ChatSendScrollTests: XCTestCase {
             field.typeText(text)
             app.buttons["chat.composer.send"].firstMatch.tap()
             // Scoped to the history: the chats list behind the conversation shows the same text in its row (duo-outer, 2026-12-13).
-            let bubble = history.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            let bubble = history.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "chat.bubble.own", text))
+                .firstMatch
             XCTAssertTrue(bubble.waitFor(timeout: 5), "\(text): its bubble is there")
+            if let frame = settledFrame(of: bubble, within: 3) {
+                assertBubbleAboveComposer(frame, in: history, above: field, label: text)
+            } else {
+                XCTFail("\(text): the sent bubble never settled")
+            }
             pause(0.8)
             shot("send-scroll-\(number)", app)
-            assertBubbleAboveComposer(bubble, in: history, above: field, label: text)
         }
     }
 

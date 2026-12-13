@@ -833,7 +833,7 @@ extension MessagesEngine {
         // it is the one the server's list is signed by (key-recovery-design §7.3). A key a scan
         // brought serves only with a matching checkpoint in the live stored session and no
         // `joinRevoked` mark for it; one without (an orphan from an earlier sign-in) goes.
-        let rawLocal = try? config.secrets.localAccountKey(account)
+        let rawLocal = try config.secrets.localAccountKey(account)
         let local: LocalAccountKey?
         if let rawLocal, rawLocal.provenance == .joined, !isUsableJoinedKey(rawLocal.key.publicKey, for: account) {
             try? config.secrets.deleteLocalAccountKey(account)
@@ -865,7 +865,7 @@ extension MessagesEngine {
             accountKey = pendingKey
             replacing = false
         } else if let serverHead, serverHead.isSignedByOwnKey, accountKey?.publicKey != serverHead.list.accountKey,
-                  let kept = try? config.secrets.keptAccountKey(account, signing: serverHead.list.accountKey)
+                  let kept = try config.secrets.keptAccountKey(account, signing: serverHead.list.accountKey)
         {
             // A key kept apart (one the server may hold) signs the list: it serves again, as
             // this device's own copy.
@@ -2368,9 +2368,12 @@ extension MessagesEngine {
     /// not ended, and would be asked about at every start). The token this engine holds in memory
     /// is the session item's: one it could not write there was never adopted.
     func sweepTokens(ending: Bool = false) throws {
+        if sessionItemUnreadable {
+            throw SecretStoreError.keychain(-25308)
+        }
         let live = !ending && session.map { !$0.invalid } == true
         let session = session
-        let item = sessionItemUnreadable ? nil : (try? config.secrets.read(.session))
+        let item = try config.secrets.readThreeWay(.session).valueOrAbsent()
         try vault.sweep(holder: { Self.holder(for: $0, session: session, item: item) }, liveSession: live, nowMs: nowMs)
     }
 
@@ -2442,28 +2445,36 @@ extension MessagesEngine {
 
     /// The checkpoint a scan brought with `key`, if this session has one for it and `joinRevoked`
     /// does not name it. A session from before the key was kept with it holds it for the joined
-    /// copy's key.
-    func joinCheckpoint(for key: Bytes32) -> DeviceJoin.Checkpoint? {
-        joinCheckpoint(for: key, knownJoinedKey: nil)
-    }
-
-    func joinCheckpoint(for key: Bytes32, knownJoinedKey: Bytes32?) -> DeviceJoin.Checkpoint? {
+    /// copy's key. Throws on a Keychain read failure when resolving a legacy checkpoint's key
+    /// (`SecretRead`), so enrollment fails closed instead of bypassing replay protection.
+    func readJoinCheckpoint(for key: Bytes32, knownJoinedKey: Bytes32? = nil) throws -> DeviceJoin.Checkpoint? {
         guard let session, session.joinRevoked != key.hex,
               let version = session.joinCheckpointVersion,
               let hash = session.joinCheckpointHash.flatMap(Hex.decode).flatMap(Bytes32.init)
         else { return nil }
-        let owner: Bytes32? = if let hex = session.joinCheckpointKey {
-            Hex.decode(hex).flatMap(Bytes32.init)
+        let owner: Bytes32?
+        if let hex = session.joinCheckpointKey {
+            owner = Hex.decode(hex).flatMap(Bytes32.init)
         } else if let knownJoinedKey {
-            knownJoinedKey
-        } else if let account = ID16(uuidString: session.accountID),
-                  let local = try? config.secrets.localAccountKey(account), local.provenance == .joined {
-            local.key.publicKey
+            owner = knownJoinedKey
+        } else if let account = ID16(uuidString: session.accountID) {
+            let local = try config.secrets.localAccountKey(account)
+            owner = local?.provenance == .joined ? local?.key.publicKey : nil
         } else {
-            nil
+            owner = nil
         }
         guard owner == key else { return nil }
         return .init(version: version, listHash: hash)
+    }
+
+    /// Non-throwing legacy wrapper for `readJoinCheckpoint`. // test-only
+    func joinCheckpoint(for key: Bytes32) -> DeviceJoin.Checkpoint? {
+        joinCheckpoint(for: key, knownJoinedKey: nil)
+    }
+
+    /// Non-throwing legacy wrapper for `readJoinCheckpoint`. // test-only
+    func joinCheckpoint(for key: Bytes32, knownJoinedKey: Bytes32?) -> DeviceJoin.Checkpoint? {
+        try? readJoinCheckpoint(for: key, knownJoinedKey: knownJoinedKey)
     }
 
     /// The one check before `key` signs a list on `head` at enrollment, wherever the key came
@@ -2479,7 +2490,7 @@ extension MessagesEngine {
         _ head: SignedDeviceList, key: AccountKey, account: ID16, token: String
     ) async throws -> Bool {
         guard let s = scope else { throw MessagesError.notSignedIn }
-        guard let checkpoint = joinCheckpoint(for: key.publicKey) else { return true }
+        guard let checkpoint = try readJoinCheckpoint(for: key.publicKey) else { return true }
         do {
             guard head.isSignedByOwnKey else { throw JoinRefusal.failed }
             try await verifyJoinCheckpoint(account: account, key: key.publicKey, checkpoint: checkpoint, token: token, head: head)
@@ -2487,7 +2498,7 @@ extension MessagesEngine {
             return true
         } catch is JoinRefusal {
             try s.checkLive()
-            if (try? config.secrets.accountKey(account, signing: key.publicKey)) != nil {
+            if try config.secrets.accountKey(account, signing: key.publicKey) != nil {
                 throw MessagesError.server(code: "join_checkpoint")
             }
             return false
@@ -2655,7 +2666,7 @@ extension MessagesEngine {
             unreadable.insert(.sessionItem)
         } else {
             do {
-                sessionItemID = try config.secrets.read(.session).flatMap(AccountLifecycle.tokenID(of:))
+                sessionItemID = try config.secrets.readThreeWay(.session).valueOrAbsent().flatMap(AccountLifecycle.tokenID(of:))
             } catch {
                 sessionItemID = nil
                 unreadable.insert(.sessionItem)
@@ -2871,7 +2882,7 @@ extension MessagesEngine {
             guard lifecycleGeneration == expectedEpoch, current.stored == nil || current.stored?.invalid == true else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
-            guard let raw = try config.secrets.read(.session), AccountLifecycle.tokenID(of: raw) == id else { return }
+            guard let raw = try config.secrets.readThreeWay(.session).valueOrAbsent(), AccountLifecycle.tokenID(of: raw) == id else { return }
             if requireHeld { try vault.ensureHeld(raw) }
             if requireCheck {
                 guard let checkRaw = try vault.check(), AccountLifecycle.tokenID(of: checkRaw) == id else {
@@ -3040,7 +3051,7 @@ extension MessagesEngine {
 
         case .listOrphan(let id):
             if isCurrentSessionToken(id: id) {
-                guard (try? config.secrets.read(.signOutToken(id))) != nil else { return }
+                guard try config.secrets.readThreeWay(.signOutToken(id)).valueOrAbsent() != nil else { return }
             }
             var ids = try readPendingSignOutIDs()
             if !ids.contains(id) {
@@ -3053,7 +3064,7 @@ extension MessagesEngine {
                 throw AccountLifecycle.StaleError.vaultGenerationChanged
             }
             guard let raw = driver.rawToken(for: id) ?? tokenBytes(for: id) else { return }
-            let resolvedHolder = Self.$bound.withValue(current.key) { holder(for: raw) }
+            let resolvedHolder = try Self.$bound.withValue(current.key) { try readHolder(for: raw) }
             try vault.record(raw, .answered(word, resolvedHolder), nowMs: nowMs)
 
         case .dropPending(let id):
@@ -3215,15 +3226,15 @@ extension MessagesEngine {
         }
         guard checkSessionItem else { return }
         if deleteAccountKey {
-            if let currentItemID = (try? config.secrets.read(.session)).flatMap({ $0 }).flatMap(AccountLifecycle.tokenID(of:)) {
-                if currentItemID != expected.sessionItemTokenID
-                    && (expected.sessionFileTokenID == nil || currentItemID != expected.sessionFileTokenID)
-                {
-                    throw AccountLifecycle.StaleError.sessionChanged
-                }
+            let currentItemID = try config.secrets.readThreeWay(.session).valueOrAbsent().flatMap(AccountLifecycle.tokenID(of:))
+            if let currentItemID,
+               currentItemID != expected.sessionItemTokenID,
+               expected.sessionFileTokenID == nil || currentItemID != expected.sessionFileTokenID
+            {
+                throw AccountLifecycle.StaleError.sessionChanged
             }
         } else {
-            let currentItemID = try config.secrets.read(.session).flatMap(AccountLifecycle.tokenID(of:))
+            let currentItemID = try config.secrets.readThreeWay(.session).valueOrAbsent().flatMap(AccountLifecycle.tokenID(of:))
             if let currentItemID, currentItemID != expected.sessionItemTokenID {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
@@ -3236,7 +3247,18 @@ extension MessagesEngine {
             for raw in (try? self.vault.toCheck(nowMs: self.nowMs)) ?? [] {
                 if let id = AccountLifecycle.tokenID(of: raw) { tokens[id] = raw }
             }
-            let check = self.current.stored?.invalid == true ? (try? self.vault.check()).flatMap { $0 } : nil
+            var checkUnreadable = false
+            let check: Data?
+            if self.current.stored?.invalid == true {
+                do {
+                    check = try self.vault.check()
+                } catch {
+                    check = nil
+                    checkUnreadable = true
+                }
+            } else {
+                check = nil
+            }
             if let check, let id = AccountLifecycle.tokenID(of: check) {
                 tokens[id] = check
             }
@@ -3248,7 +3270,8 @@ extension MessagesEngine {
                 generation: self.vaultGeneration,
                 key: self.current.key,
                 account: self.current.stored?.accountID,
-                check: check
+                check: check,
+                checkUnreadable: checkUnreadable
             )
             driver.setStatusSnapshot(snapshot)
             return AccountLifecycle.StatusContext(generation: snapshot.generation, epoch: self.lifecycleGeneration)
@@ -3305,13 +3328,19 @@ extension MessagesEngine {
         await withLifecycleGateSync {
             guard self.vaultGeneration == context.generation else { return false }
             let snapshot = driver.statusSnapshot()
-            guard let raw = snapshot.tokens[id] else { return false }
+            guard let raw = snapshot.tokens[id], !snapshot.checkUnreadable else { return false }
+            let currentCheck: Data?
+            do {
+                currentCheck = try self.vault.check()
+            } catch {
+                return false
+            }
             let isActiveCheck = raw == snapshot.check
                 && self.current.key == snapshot.key
                 && self.lifecycleGeneration == context.epoch
                 && self.current.stored?.accountID == snapshot.account
                 && self.current.stored?.invalid == true
-                && (try? self.vault.check()).flatMap({ $0 }) == snapshot.check
+                && currentCheck == snapshot.check
             let word = AccountLifecycle.resolveStatusWord(from: reply, isActiveCheck: isActiveCheck)
             if case .sessionInvalid(_, _, _, let reason) = reply {
                 driver.setLastStatusEndReason(Self.sessionEndReason(reason))
@@ -3338,7 +3367,7 @@ extension MessagesEngine {
     func prepareSignOutOnServer(_ id: ID16, driver: LifecycleDriver) async throws -> AccountLifecycle.SignOutTicket? {
         try await withThrowingLifecycleGateSync {
             guard !self.signingOutIDs.contains(id) else { return nil }
-            let raw = try self.config.secrets.read(.signOutToken(id))
+            let raw = try self.config.secrets.readThreeWay(.signOutToken(id)).valueOrAbsent()
             if raw == nil {
                 guard try self.readPendingSignOutIDs().contains(id) else { return nil }
             }
@@ -4144,6 +4173,7 @@ struct LifecycleStatusSnapshot: Sendable {
     var key: SessionKey?
     var account: String?
     var check: Data?
+    var checkUnreadable: Bool = false
 }
 
 /// Bridges `MessagesEngine` to `AccountLifecycle.run`. Each transition gets its own driver so

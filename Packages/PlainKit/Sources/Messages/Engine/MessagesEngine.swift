@@ -2295,9 +2295,20 @@ actor MessagesEngine: MessagesBackend {
         return answer.reason == nil ? bare : .no
     }
 
-    /// What this phone's files say of `raw` (`ResetProofVault.Holder`).
+    /// Throwing three-way variant of `holder(for:)`: throws when `.session` is unreadable
+    /// (`sessionItemUnreadable` or `SecretRead` `.unreadable`), so `.recordAnswer` aborts/defers
+    /// rather than classifying ownership with `item: nil`.
+    func readHolder(for raw: Data) throws -> ResetProofVault.Holder {
+        if sessionItemUnreadable {
+            throw SecretStoreError.keychain(-25308)
+        }
+        let item = try config.secrets.readThreeWay(.session).valueOrAbsent()
+        return Self.holder(for: raw, session: session, item: item)
+    }
+
+    /// What this phone's files say of `raw` (`ResetProofVault.Holder`). // test-only
     func holder(for raw: Data) -> ResetProofVault.Holder {
-        Self.holder(for: raw, session: session, item: try? config.secrets.read(.session))
+        Self.holder(for: raw, session: session, item: try? config.secrets.readThreeWay(.session).valueOrAbsent())
     }
 
     /// The session's file, whether it names `raw`, and whether it names the token in the

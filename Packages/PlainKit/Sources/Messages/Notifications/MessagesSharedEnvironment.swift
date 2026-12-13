@@ -148,16 +148,32 @@ public struct MessagesSessionFile: Equatable, Sendable {
         var ended: String?
     }
 
+    /// Three-way read of `Messages/session` through `FileRead`: `.present(file)` when valid,
+    /// `.absent` ONLY on a confirmed missing file (`ENOENT` / `NSFileReadNoSuchFileError` /
+    /// `NSFileNoSuchFileError`), and `.unreadable(error)` for any I/O, permission, decode,
+    /// unsupported-version, or injected fault error.
+    public static func readThreeWay(_ url: URL) -> ThreeWayRead<MessagesSessionFile> {
+        FileRead.read(at: url) { data in
+            let f = try JSONDecoder().decode(File.self, from: data)
+            guard f.v == version else { throw CocoaError(.fileReadCorruptFile) }
+            return MessagesSessionFile(
+                signedIn: f.signed_in, generation: f.generation,
+                accountID: f.account_id.flatMap(ID16.init(uuidString:)), deviceID: f.device_id.flatMap(ID16.init(uuidString:)),
+                // A value this build does not know is still an ended session: fail closed.
+                ended: f.ended.map { Ended(rawValue: $0) ?? .signInAgain }
+            )
+        }
+    }
+
+    /// Throwing three-way read of `Messages/session`: returns `nil` ONLY when the file is
+    /// confirmed absent, and throws on any I/O, decode, unsupported-version, or fault error.
+    public static func readChecked(_ url: URL) throws -> MessagesSessionFile? {
+        try readThreeWay(url).valueOrAbsent()
+    }
+
     /// Nil when the file is missing or unreadable: an extension treats that as signed out.
     public static func read(_ url: URL) -> MessagesSessionFile? {
-        guard let data = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(File.self, from: data), f.v == version
-        else { return nil }
-        return MessagesSessionFile(
-            signedIn: f.signed_in, generation: f.generation,
-            accountID: f.account_id.flatMap(ID16.init(uuidString:)), deviceID: f.device_id.flatMap(ID16.init(uuidString:)),
-            // A value this build does not know is still an ended session: fail closed.
-            ended: f.ended.map { Ended(rawValue: $0) ?? .signInAgain }
-        )
+        try? readChecked(url)
     }
 
     public func write(to url: URL) throws {
@@ -208,11 +224,22 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
         return Crypto.sha256(token).raw == tokenHash
     }
 
+    /// Three-way read of `Messages/session-ended` through `FileRead`.
+    public static func readThreeWay(_ url: URL) -> ThreeWayRead<MessagesSessionEndMark> {
+        FileRead.read(at: url) { data in
+            let f = try JSONDecoder().decode(File.self, from: data)
+            guard f.v == version, let hash = Data(base64Encoded: f.token_sha256), hash.count == 32 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return MessagesSessionEndMark(
+                generation: f.generation, tokenHash: hash,
+                ended: MessagesSessionFile.Ended(rawValue: f.ended) ?? .signInAgain
+            )
+        }
+    }
+
     public static func read(_ url: URL) -> MessagesSessionEndMark? {
-        guard let data = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(File.self, from: data), f.v == version,
-              let hash = Data(base64Encoded: f.token_sha256), hash.count == 32
-        else { return nil }
-        return MessagesSessionEndMark(generation: f.generation, tokenHash: hash, ended: MessagesSessionFile.Ended(rawValue: f.ended) ?? .signInAgain)
+        try? readThreeWay(url).valueOrAbsent()
     }
 
     /// Publishes the mark under the mark's lock (`withLock`), so the app never removes a mark it
@@ -230,7 +257,9 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
     @discardableResult
     public static func remove(in files: MessagesSharedFiles, ifStill expected: MessagesSessionEndMark?) -> Bool {
         withLock(files) {
-            if let expected, read(files.sessionEndMark) != expected { return false }
+            if let expected {
+                guard case .present(let current) = readThreeWay(files.sessionEndMark), current == expected else { return false }
+            }
             return (try? FileManager.default.removeItem(at: files.sessionEndMark)) != nil
         } ?? false
     }

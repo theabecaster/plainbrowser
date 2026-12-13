@@ -14,7 +14,13 @@ extension MessagesEngine: HandoffOutbox {
     /// waits for the account (a ban can be lifted) rather than being dropped.
     func writeSessionFile(signedIn: Bool) {
         guard let s = scope, let files = config.shared else { return }
-        let previous = MessagesSessionFile.read(files.session)
+        let previous: MessagesSessionFile?
+        do {
+            previous = try MessagesSessionFile.readChecked(files.session)
+        } catch {
+            Self.logFailure("messages.sessionFile", error)
+            return
+        }
         let account = signedIn ? own?.account : nil, device = signedIn ? own?.device : nil
         let ended = signedIn ? sharedEnded : nil
         let same = previous.map { $0.signedIn == signedIn && $0.accountID == account && $0.deviceID == device } ?? false
@@ -59,7 +65,7 @@ extension MessagesEngine: HandoffOutbox {
     /// enrollment and a sign-out write it themselves.
     func updateSessionFileEnded() {
         guard let s = scope, let files = config.shared, let own = s.own, s.stored != nil,
-              let previous = MessagesSessionFile.read(files.session), previous.signedIn,
+              case .present(let previous) = MessagesSessionFile.readThreeWay(files.session), previous.signedIn,
               previous.accountID == own.account, previous.deviceID == own.device, previous.ended != sharedEnded
         else { return }
         writeSessionFile(signedIn: true)
@@ -71,11 +77,21 @@ extension MessagesEngine: HandoffOutbox {
     /// token goes unread. No answer (offline): it stays for the next activation, and the
     /// extension keeps saying what it heard.
     func checkSessionEndMark() async {
-        guard let s = scope, let files = config.shared, let mark = MessagesSessionEndMark.read(files.sessionEndMark) else { return }
+        guard let s = scope, let files = config.shared,
+              case .present(let mark) = MessagesSessionEndMark.readThreeWay(files.sessionEndMark)
+        else { return }
+        if sessionItemUnreadable { return }
+        let sessionFile: MessagesSessionFile?
+        do {
+            sessionFile = try MessagesSessionFile.readChecked(files.session)
+        } catch {
+            Self.logFailure("messages.sessionFile", error)
+            return
+        }
         // Only the mark that was read, under the mark's lock: one the extension wrote since is
         // left for the next pass.
         func remove() { MessagesSessionEndMark.remove(in: files, ifStill: mark) }
-        guard let token = s.token, let session = MessagesSessionFile.read(files.session),
+        guard let token = s.token, let session = sessionFile,
               mark.applies(to: session, token: Base64URL.decode(token))
         else {
             return remove()
@@ -92,14 +108,22 @@ extension MessagesEngine: HandoffOutbox {
             updateSessionFileEnded()
             // Gone only once the session file says what the server said (a write that failed
             // keeps it, and the extension keeps refusing).
-            if MessagesSessionFile.read(files.session)?.ended == sharedEnded { remove() }
+            if case .present(let currentSession) = MessagesSessionFile.readThreeWay(files.session),
+               currentSession.ended == sharedEnded
+            {
+                remove()
+            }
         } catch {
             guard s.live, s.token == token else { return }
             // The session's end, through the same path as any call's (it checks the token too).
             handleSessionError(error, token: token, asksRule: false)
             // No answer, or not now: asked again at the next activation.
             if error.isUnknownOutcome || error.status == 429 { return }
-            if MessagesSessionFile.read(files.session)?.ended == sharedEnded { remove() }
+            if case .present(let currentSession) = MessagesSessionFile.readThreeWay(files.session),
+               currentSession.ended == sharedEnded
+            {
+                remove()
+            }
         }
     }
 
@@ -239,7 +263,7 @@ extension MessagesEngine: HandoffOutbox {
         // The snapshot key: 32 random bytes in the shared Keychain group, made once.
         let key: Data
         do {
-            if let existing = try config.secrets.read(.snapshotKey) {
+            if let existing = try config.secrets.readThreeWay(.snapshotKey).valueOrAbsent() {
                 key = existing
             } else {
                 let made = Crypto.random32()

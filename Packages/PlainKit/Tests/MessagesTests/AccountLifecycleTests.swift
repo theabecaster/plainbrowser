@@ -8197,4 +8197,826 @@ import Testing
             }
         }
     }
+
+    // MARK: Round 12 Stage C: Keychain & shared/extension reads (rows 39, 40, 42, 43, 44, 46, 47, 48, 52, 53, 56, 57)
+
+    private final class HandoffCommitCapture: @unchecked Sendable {
+        private let lock = NSLock()
+        private var records: [HandoffRecord] = []
+
+        func append(_ record: HandoffRecord) {
+            lock.lock()
+            records.append(record)
+            lock.unlock()
+        }
+
+        func snapshot() -> [HandoffRecord] {
+            lock.lock()
+            defer { lock.unlock() }
+            return records
+        }
+    }
+
+    /// Table-driven round-12 Stage C test over the `FileRead` and `SecretRead` fault seams for
+    /// Keychain reads (rows 39, 40, 42, 43, 44, 46, 47, 48) and shared/extension reads (rows 52,
+    /// 53, 56, 57): each site injects unreadable, asserts nothing is erased, no marker or vault
+    /// token is cleared, no key is deleted or replaced, and no adopt/import/discard runs; then
+    /// clears the fault and asserts the flow completes cleanly.
+    @Test(.timeLimit(.minutes(2)))
+    func keychainAndSharedGroupUnreadableFaultPreservesStateAndRecovers() async throws {
+        enum Site: String, CaseIterable {
+            case recordAnswerSessionHolder        // row 39
+            case sweepTokensSessionRead           // row 40
+            case revalidateEraseDeleteAccount     // row 42
+            case finishStatusCheckCredential      // row 43
+            case enrollLocalAccountKey            // row 44
+            case enrollKeptAccountKey             // row 46
+            case joinCheckpointLegacyLocalKey     // row 47
+            case headPassesJoinCheckpointSynced   // row 48
+            case sharedWriteSessionFile           // row 52
+            case sharedCheckSessionEndMark        // row 53
+            case handoffImportSidecars            // row 56
+            case shareSessionUnreadableKeeps      // row 57
+        }
+
+        for site in Site.allCases {
+            switch site {
+            case .recordAnswerSessionHolder:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-c-holder-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                defer { secrets.refusesRead = nil }
+                let cloud = InMemorySecretStore()
+                let ana = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                let ben = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x",
+                    cloud: InMemorySecretStore(), keyWait: 0.1
+                )
+                try await ana.signUp(name: "ana", handle: "ana")
+                try await ben.signUp(name: "ben", handle: "ben")
+                try await ana.engine.closeForTest()
+
+                let benRaw = try #require(try ben.secrets.read(.session))
+                let benTokenID = try #require(PendingSignOuts.id(of: benRaw))
+                await phaseServer.endAsProof(Base64URL.encode(benRaw), of: "ben")
+
+                let vault = ResetProofVault(secrets)
+                try vault.record(benRaw, .found(.none), nowMs: 1_000)
+                let beforeEntries = try vault.entries()
+                #expect(beforeEntries[benTokenID] == ResetProofVault.Entry(.toAsk, ResetProofVault.unknownAccount))
+
+                // Hold `GET /v1/account/status` so `beginStatusCheck` finishes, then fault `.session`
+                // before `finishStatusCheck` runs `.recordAnswer` -> `readHolder(for:)`.
+                await phaseServer.hold("GET /v1/account/status")
+                let checkTask = Task { await ana.engine.checkEndedAccount() }
+                try await eventually("status check held for row 39") {
+                    let count = await phaseServer.waitingCount("GET /v1/account/status")
+                    return count > 0
+                }
+                secrets.refusesRead = { $0 == .session }
+                await phaseServer.release("GET /v1/account/status")
+                await checkTask.value
+
+                // Unreadable `.session` must abort `.recordAnswer` rather than misclassifying
+                // `fileNamesSignedIn = false` and rewriting the vault entry under Ben's account.
+                let entriesWhileFaulted = try vault.entries()
+                #expect(entriesWhileFaulted[benTokenID] == ResetProofVault.Entry(.toAsk, ResetProofVault.unknownAccount))
+                #expect(FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
+
+                // Clear fault: next pass classifies `fileNamesSignedIn = true` for Ana and drops Ben's entry.
+                secrets.refusesRead = nil
+                await ana.engine.checkEndedAccount()
+                let entriesAfter = try vault.entries()
+                #expect(entriesAfter[benTokenID] == nil)
+
+                try await ana.engine.closeForTest()
+                await ana.probe.stop()
+                try await ben.engine.closeForTest()
+                await ben.probe.stop()
+
+            case .sweepTokensSessionRead:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-c-sweep-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                defer { secrets.refusesRead = nil }
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                let pendingRaw = Crypto.random32()
+                let pendingID = try #require(PendingSignOuts.id(of: pendingRaw))
+                try secrets.write(.signOutToken(pendingID), pendingRaw)
+                try PendingSignOuts.write([pendingID], in: directory)
+
+                secrets.refusesRead = { $0 == .session }
+                await #expect(throws: (any Error).self) {
+                    try await phone.engine.sweepTokens(ending: false)
+                }
+                await phone.engine.retryPendingSignOut()
+                let signOutsWhileFaulted = await phaseServer.exact("POST /v1/auth/sign-out")
+                #expect(signOutsWhileFaulted == 0)
+                let vaultWhileFaulted = try ResetProofVault(secrets).entries()
+                #expect(vaultWhileFaulted[pendingID] == nil)
+                #expect(try secrets.read(.signOutToken(pendingID)) == pendingRaw)
+                let pendingWhileFaulted = try await phone.engine.readPendingSignOutIDs()
+                #expect(pendingWhileFaulted == [pendingID])
+
+                // Clear fault: `.retryPending` sweeps and completes cleanly.
+                secrets.refusesRead = nil
+                await phone.engine.retryPendingSignOut()
+                let signOutsAfter = await phaseServer.exact("POST /v1/auth/sign-out")
+                #expect(signOutsAfter == 1)
+                #expect(try secrets.read(.signOutToken(pendingID)) == nil)
+                let pendingAfter = try await phone.engine.readPendingSignOutIDs()
+                #expect(pendingAfter.isEmpty)
+
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .revalidateEraseDeleteAccount:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-c-reval-del-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                defer { secrets.refusesRead = nil }
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                let accountIDString = await phone.accountID
+                let accountA = try #require(ID16(uuidString: accountIDString))
+                let sessionURL = directory.appending(path: "session.json")
+                let storeURL = directory.appending(path: "messages.sqlite")
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(FileManager.default.fileExists(atPath: storeURL.path))
+
+                // Hold `POST /v1/account/delete` so the server confirms deletion, then fault `.session`
+                // before `.erase(deleteAccountKey: true)` runs `revalidateErase`.
+                await phaseServer.hold("POST /v1/account/delete")
+                let deleteTask = Task { try await phone.engine.deleteAccount() }
+                try await eventually("delete request held for row 42") {
+                    let count = await phaseServer.waitingCount("POST /v1/account/delete")
+                    return count > 0
+                }
+                secrets.refusesRead = { $0 == .session }
+                await phaseServer.release("POST /v1/account/delete")
+                _ = try await within("deleteAccount finishes with erase deferred on unreadable .session") {
+                    try await deleteTask.value
+                }
+
+                // Local files and `localErased == false` debt must remain untouched while `.session` is unreadable.
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(FileManager.default.fileExists(atPath: storeURL.path))
+                let pendingDeletesWhileFaulted = try await phone.engine.readPendingDeletes()
+                #expect(pendingDeletesWhileFaulted[accountA]?.localErased == false)
+
+                // Clear fault: next `.start` finishes local erase and clears pending-delete debt.
+                secrets.refusesRead = nil
+                await phone.engine.checkEndedAccount()
+                #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+                let pendingDeletesAfter = try await phone.engine.readPendingDeletes()
+                #expect(pendingDeletesAfter.isEmpty)
+
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .finishStatusCheckCredential:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-c-check-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                defer { secrets.refusesRead = nil }
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                let second = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x",
+                    cloud: cloud, keyWait: 0.1
+                )
+                try await within("second device signs in for row 43") {
+                    try await second.engine.signInForDevelopment(name: "ana")
+                }
+                try await eventually("second device ready for row 43") {
+                    await second.probe.account.isReady
+                }
+
+                let phoneOwn = await phone.engine.own
+                let phoneDevice = try #require(phoneOwn?.device)
+                await phaseServer.setProofOnReplace(true)
+                await phaseServer.endSessionsSilently(of: [phoneDevice], reason: "device_replaced")
+                await phone.engine.setActive(false)
+                await phone.engine.setActive(true)
+                try await eventually("phone enters signInAgain with check credential") {
+                    let state = await phone.probe.account
+                    return state == .signInAgain
+                }
+                await phone.engine.setActive(false)
+
+                let checkRaw = try #require(try secrets.read(.endedSession))
+                let checkID = try #require(PendingSignOuts.id(of: checkRaw))
+                let sessionURL = directory.appending(path: "session.json")
+                #expect(try ResetProofVault(secrets).entries()[checkID] != nil)
+
+                // Second device deletes the account so status for `checkRaw` answers `account_deleted`.
+                try await within("second device deletes account") {
+                    try await second.engine.deleteAccount()
+                }
+
+                // Hold `GET /v1/account/status`, then fault `.endedSession` before `finishStatusCheck`.
+                await phaseServer.hold("GET /v1/account/status")
+                let checkTask = Task { await phone.engine.checkEndedAccount() }
+                try await eventually("status check held for row 43") {
+                    let count = await phaseServer.waitingCount("GET /v1/account/status")
+                    return count > 0
+                }
+                secrets.refusesRead = { $0 == .endedSession }
+                await phaseServer.release("GET /v1/account/status")
+                await checkTask.value
+
+                // Must NOT misclassify `isActiveCheck = false` and drop the token from `ResetProofVault`.
+                let entriesWhileFaulted = try ResetProofVault(secrets).entries()
+                #expect(entriesWhileFaulted[checkID] != nil)
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+
+                secrets.refusesRead = nil
+                #expect(try secrets.read(.endedSession) == checkRaw)
+
+                // Clear fault: next status check confirms `account_deleted` and erases cleanly.
+                await phone.engine.checkEndedAccount()
+                #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+                let stateAfter = await phone.engine.accountState
+                #expect(stateAfter == .signedOut)
+
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+                try await second.engine.closeForTest()
+                await second.probe.stop()
+
+            case .enrollLocalAccountKey:
+                let phaseServer = FakeServer()
+                let ownerCloud = InMemorySecretStore()
+                let owner = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x",
+                    cloud: ownerCloud, keyWait: 0.1
+                )
+                try await owner.signUp(name: "ana", handle: "ana")
+                let accountIDString = await owner.accountID
+                let accountA = try #require(ID16(uuidString: accountIDString))
+                let ownerKey = try #require(try ownerCloud.accountKey(accountA))
+
+                let phoneSecrets = InMemorySecretStore()
+                let phoneCloud = InMemorySecretStore()
+                try phoneSecrets.storeMade(ownerKey, replacing: ownerKey.publicKey, account: accountA)
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: phoneSecrets,
+                    cloud: phoneCloud, keyWait: 0.05
+                )
+
+                let faultItem = SecretItem.localAccountKey(accountA)
+                defer { SecretRead.FaultSeam.clear(faultItem) }
+                let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+
+                SecretRead.FaultSeam.fail(faultItem)
+                try await within("sign-in adopts while enroll aborts on unreadable localAccountKey") {
+                    try await phone.engine.signInForDevelopment(name: "ana")
+                }
+                let stepBlocked = await phone.engine.setupStep
+                let sessionBlocked = await phone.engine.session
+                let enrollsBlocked = await phaseServer.exact("POST /v1/devices")
+                let replacesBlocked = await phaseServer.count("/v1/account/identity/replace")
+                #expect(stepBlocked != .keyMissing)
+                #expect(sessionBlocked?.enrolled == false)
+                #expect(sessionBlocked?.keyAsked != true)
+                #expect(enrollsBlocked == enrollsBefore)
+                #expect(replacesBlocked == 0)
+
+                // Clear fault: local key is intact and enrollment completes without Start Fresh.
+                SecretRead.FaultSeam.clear(faultItem)
+                #expect(try phoneSecrets.localAccountKey(accountA)?.key == ownerKey)
+                await phone.engine.retrySetup()
+                try await eventually("phone enrolls with local key after clearing fault") {
+                    await phone.probe.account.isReady
+                }
+                let enrollsAfter = await phaseServer.exact("POST /v1/devices")
+                let replacesAfter = await phaseServer.count("/v1/account/identity/replace")
+                #expect(enrollsAfter == enrollsBefore + 1)
+                #expect(replacesAfter == 0)
+
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+                try await owner.engine.closeForTest()
+                await owner.probe.stop()
+
+            case .enrollKeptAccountKey:
+                let phaseServer = FakeServer()
+                let ownerCloud = InMemorySecretStore()
+                let owner = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x",
+                    cloud: ownerCloud, keyWait: 0.1
+                )
+                try await owner.signUp(name: "ana", handle: "ana")
+                let accountIDString = await owner.accountID
+                let accountA = try #require(ID16(uuidString: accountIDString))
+                let ownerKey = try #require(try ownerCloud.accountKey(accountA))
+
+                let phoneSecrets = InMemorySecretStore()
+                let phoneCloud = InMemorySecretStore()
+                try phoneSecrets.keepAside(ownerKey, account: accountA)
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: phoneSecrets,
+                    cloud: phoneCloud, keyWait: 0.05
+                )
+
+                let faultItem = SecretItem.keptAccountKey(accountA, ownerKey.publicKey)
+                defer { SecretRead.FaultSeam.clear(faultItem) }
+                let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+
+                SecretRead.FaultSeam.fail(faultItem)
+                try await within("sign-in adopts while enroll aborts on unreadable keptAccountKey") {
+                    try await phone.engine.signInForDevelopment(name: "ana")
+                }
+                let stepBlocked = await phone.engine.setupStep
+                let sessionBlocked = await phone.engine.session
+                let enrollsBlocked = await phaseServer.exact("POST /v1/devices")
+                let replacesBlocked = await phaseServer.count("/v1/account/identity/replace")
+                #expect(stepBlocked != .keyMissing)
+                #expect(sessionBlocked?.enrolled == false)
+                #expect(sessionBlocked?.keyAsked != true)
+                #expect(enrollsBlocked == enrollsBefore)
+                #expect(replacesBlocked == 0)
+
+                // Clear fault: kept key is preserved and enrollment completes without Start Fresh.
+                SecretRead.FaultSeam.clear(faultItem)
+                #expect(try phoneSecrets.keptAccountKey(accountA, signing: ownerKey.publicKey) == ownerKey)
+                await phone.engine.retrySetup()
+                try await eventually("phone enrolls with kept key after clearing fault") {
+                    await phone.probe.account.isReady
+                }
+                let enrollsAfter = await phaseServer.exact("POST /v1/devices")
+                let replacesAfter = await phaseServer.count("/v1/account/identity/replace")
+                #expect(enrollsAfter == enrollsBefore + 1)
+                #expect(replacesAfter == 0)
+
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+                try await owner.engine.closeForTest()
+                await owner.probe.stop()
+
+            case .joinCheckpointLegacyLocalKey:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-c-legacy-cp-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let ownerCloud = InMemorySecretStore()
+                let owner = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x",
+                    cloud: ownerCloud, keyWait: 0.1
+                )
+                try await owner.signUp(name: "ana", handle: "ana")
+                let accountIDString = await owner.accountID
+                let accountA = try #require(ID16(uuidString: accountIDString))
+                let ownerKey = try #require(try ownerCloud.accountKey(accountA))
+                let ownerPin = await owner.engine.pin(of: accountA)
+                let realHead = try #require(ownerPin?.head)
+
+                let phoneSecrets = InMemorySecretStore()
+                defer { phoneSecrets.refusesRead = nil }
+                let phoneCloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: phoneSecrets,
+                    directory: directory, cloud: phoneCloud, keyWait: 0.05
+                )
+                try await within("phone signs in without key to obtain unenrolled session") {
+                    try await phone.engine.signInForDevelopment(name: "ana")
+                }
+                try await eventually("phone asks for key before legacy checkpoint setup") {
+                    let step = await phone.probe.setupStep
+                    return step == .keyMissing
+                }
+                try await phone.engine.closeForTest()
+                await phone.engine.closeStore()
+                await phone.probe.stop()
+
+                // Write a legacy checkpoint (`joinCheckpointKey == nil`) ahead of the server head
+                // (version 99) and store `ownerKey` as `.joined` locally + in iCloud Keychain.
+                let sessionURL = directory.appending(path: "session.json")
+                var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionURL))
+                stored.enrolled = false
+                stored.joinCheckpointVersion = 99
+                stored.joinCheckpointHash = Bytes32(Data(repeating: 0xAA, count: 32))!.hex
+                stored.joinCheckpointKey = nil
+                try JSONEncoder().encode(stored).write(to: sessionURL, options: [.atomic])
+                try phoneSecrets.storeJoined(ownerKey, account: accountA)
+                try phoneCloud.store(ownerKey, account: accountA)
+
+                let restarted = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: phoneSecrets,
+                    directory: directory, cloud: phoneCloud, keyWait: 0.05
+                )
+                await restarted.engine.boot()
+
+                // Direct seam check on `readJoinCheckpoint(for:)`.
+                let faultItem = SecretItem.localAccountKey(accountA)
+                defer { SecretRead.FaultSeam.clear(faultItem) }
+                SecretRead.FaultSeam.fail(faultItem)
+                await #expect(throws: SecretRead.InjectedFaultError.self) {
+                    _ = try await restarted.engine.readJoinCheckpoint(for: ownerKey.publicKey)
+                }
+                SecretRead.FaultSeam.clear(faultItem)
+
+                // Full `enroll()` path: skip line 836's read and fail the legacy checkpoint read
+                // inside `headPassesJoinCheckpoint` -> `readJoinCheckpoint`; must abort enrollment
+                // instead of bypassing replay protection and enrolling onto the older server head.
+                let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+                let gate = ReadFailureGate(skip: 1, failCount: 1)
+                phoneSecrets.refusesRead = { item in
+                    if case .localAccountKey(let id) = item, id == accountA { return gate.shouldFail() }
+                    return false
+                }
+                await #expect(throws: (any Error).self) {
+                    try await within("enroll fails closed when legacy checkpoint local key is unreadable") {
+                        try await restarted.engine.enroll(replaceKey: false)
+                    }
+                }
+                phoneSecrets.refusesRead = nil
+                let enrollsWhileBlocked = await phaseServer.exact("POST /v1/devices")
+                #expect(enrollsWhileBlocked == enrollsBefore)
+                #expect(try phoneSecrets.localAccountKey(accountA)?.key == ownerKey)
+
+                // Clear fault and set checkpoint to the real head: enrollment now completes cleanly.
+                stored.joinCheckpointVersion = realHead.list.version
+                stored.joinCheckpointHash = realHead.listHash.hex
+                try JSONEncoder().encode(stored).write(to: sessionURL, options: [.atomic])
+                try await restarted.engine.closeForTest()
+                await restarted.engine.closeStore()
+                await restarted.probe.stop()
+
+                let recovered = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: phoneSecrets,
+                    directory: directory, cloud: phoneCloud, keyWait: 0.05
+                )
+                await recovered.engine.boot()
+                try await within("enroll completes once legacy checkpoint key is readable and valid") {
+                    try await recovered.engine.enroll(replaceKey: false)
+                }
+                let enrollsAfter = await phaseServer.exact("POST /v1/devices")
+                #expect(enrollsAfter == enrollsBefore + 1)
+
+                try await recovered.engine.closeForTest()
+                await recovered.probe.stop()
+                try await owner.engine.closeForTest()
+                await owner.probe.stop()
+
+            case .headPassesJoinCheckpointSynced:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-c-cp-synced-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let ownerCloud = InMemorySecretStore()
+                let owner = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x",
+                    cloud: ownerCloud, keyWait: 0.1
+                )
+                try await owner.signUp(name: "ana", handle: "ana")
+                let accountIDString = await owner.accountID
+                let accountA = try #require(ID16(uuidString: accountIDString))
+                let ownerKey = try #require(try ownerCloud.accountKey(accountA))
+
+                // Enroll a second device so the server head advances to version 2 and
+                // `verifyJoinCheckpoint` from version 1 fetches `GET .../devices/history`.
+                let second = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x",
+                    cloud: ownerCloud, keyWait: 0.1
+                )
+                try await within("second device enrolls to bump list version") {
+                    try await second.engine.signInForDevelopment(name: "ana")
+                }
+                try await eventually("second device ready for row 48") {
+                    await second.probe.account.isReady
+                }
+
+                let phoneSecrets = InMemorySecretStore()
+                let phoneCloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: phoneSecrets,
+                    directory: directory, cloud: phoneCloud, keyWait: 0.05
+                )
+                try await within("phone signs in to get unenrolled session for row 48") {
+                    try await phone.engine.signInForDevelopment(name: "ana")
+                }
+                try await eventually("phone asks for key before checkpoint test") {
+                    let step = await phone.probe.setupStep
+                    return step == .keyMissing
+                }
+                try await phone.engine.closeForTest()
+                await phone.engine.closeStore()
+                await phone.probe.stop()
+
+                // Plant a checkpoint at version 1 with a mismatched hash so `verifyJoinCheckpoint`
+                // fetches `devices/history` and then throws `JoinRefusal.failed`.
+                let sessionURL = directory.appending(path: "session.json")
+                var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionURL))
+                stored.enrolled = false
+                stored.keyAsked = false
+                stored.joinCheckpointVersion = 1
+                stored.joinCheckpointHash = Bytes32(Data(repeating: 0xBB, count: 32))!.hex
+                stored.joinCheckpointKey = ownerKey.publicKey.hex
+                try JSONEncoder().encode(stored).write(to: sessionURL, options: [.atomic])
+                try phoneCloud.store(ownerKey, account: accountA)
+
+                let restarted = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: phoneSecrets,
+                    directory: directory, cloud: phoneCloud, keyWait: 0.05
+                )
+                await restarted.engine.boot()
+
+                let faultItem = SecretItem.syncedAccountKey(accountA, ownerKey.publicKey)
+                defer { SecretRead.FaultSeam.clear(faultItem) }
+
+                // Hold `devices/history` so line 830 succeeds, then fault `.syncedAccountKey` before
+                // `headPassesJoinCheckpoint`'s `catch is JoinRefusal` checks iCloud Keychain.
+                await phaseServer.hold("devices/history")
+                let enrollTask = Task { try await restarted.engine.enroll(replaceKey: false) }
+                try await eventually("devices/history held for row 48") {
+                    let count = await phaseServer.waitingCount("devices/history")
+                    return count > 0
+                }
+                SecretRead.FaultSeam.fail(faultItem)
+                await phaseServer.release("devices/history")
+
+                // Must throw `SecretRead.InjectedFaultError` instead of falling into `.keyMissing`.
+                await #expect(throws: SecretRead.InjectedFaultError.self) {
+                    try await enrollTask.value
+                }
+                let stepWhileFaulted = await restarted.engine.setupStep
+                let sessionWhileFaulted = await restarted.engine.session
+                #expect(stepWhileFaulted != .keyMissing)
+                #expect(sessionWhileFaulted?.keyAsked != true)
+
+                // Clear fault: `headPassesJoinCheckpoint` reads the synced key and refuses with `join_checkpoint`.
+                SecretRead.FaultSeam.clear(faultItem)
+                await #expect(throws: MessagesError.server(code: "join_checkpoint")) {
+                    try await within("headPassesJoinCheckpoint throws join_checkpoint after recovery") {
+                        try await restarted.engine.enroll(replaceKey: false)
+                    }
+                }
+
+                try await restarted.engine.closeForTest()
+                await restarted.probe.stop()
+                try await second.engine.closeForTest()
+                await second.probe.stop()
+                try await owner.engine.closeForTest()
+                await owner.probe.stop()
+
+            case .sharedWriteSessionFile:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-c-shared-write-\(UUID().uuidString)")
+                let shared = ShareSnapshotTests.folder()
+                defer {
+                    FileRead.FaultSeam.clear(shared.session)
+                    try? FileManager.default.removeItem(at: directory)
+                    try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent())
+                }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, shared: shared, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                let phoneOwn = await phone.engine.own
+                let own = try #require(phoneOwn)
+                let tokenRaw = try #require(try secrets.read(.session))
+
+                // Establish generation 5 and a pending session-end mark on disk.
+                let gen5 = MessagesSessionFile(
+                    signedIn: true, generation: 5, accountID: own.account, deviceID: own.device, ended: nil
+                )
+                try gen5.write(to: shared.session)
+                let mark = MessagesSessionEndMark(generation: 5, token: tokenRaw, ended: .signInAgain)
+                #expect(mark.publish(in: shared) == true)
+                let originalBytes = try Data(contentsOf: shared.session)
+
+                // Inject unreadable on `Messages/session`: `writeSessionFile` must abort without
+                // overwriting generation back to 1 or clearing `session-ended`.
+                FileRead.FaultSeam.fail(shared.session)
+                await phone.engine.writeSessionFile(signedIn: false)
+                #expect(try Data(contentsOf: shared.session) == originalBytes)
+                #expect(FileManager.default.fileExists(atPath: shared.sessionEndMark.path))
+
+                // Clear fault: `writeSessionFile(signedIn: false)` advances generation monotonically to 6.
+                FileRead.FaultSeam.clear(shared.session)
+                await phone.engine.writeSessionFile(signedIn: false)
+                let updated = try #require(MessagesSessionFile.read(shared.session))
+                #expect(updated.signedIn == false)
+                #expect(updated.generation == 6)
+                #expect(!FileManager.default.fileExists(atPath: shared.sessionEndMark.path))
+
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .sharedCheckSessionEndMark:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-c-end-mark-\(UUID().uuidString)")
+                let shared = ShareSnapshotTests.folder()
+                defer {
+                    FileRead.FaultSeam.clear(shared.session)
+                    try? FileManager.default.removeItem(at: directory)
+                    try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent())
+                }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, shared: shared, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                let tokenRaw = try #require(try secrets.read(.session))
+                let initialSession = try #require(MessagesSessionFile.read(shared.session))
+                let mark = MessagesSessionEndMark(generation: initialSession.generation, token: tokenRaw, ended: .banned)
+                #expect(mark.publish(in: shared) == true)
+                await phaseServer.ban("ana", rule: 1)
+
+                // Inject unreadable on `Messages/session`: `checkSessionEndMark` must preserve the
+                // extension's mark unread rather than calling `remove()`.
+                FileRead.FaultSeam.fail(shared.session)
+                await phone.engine.checkSessionEndMark()
+                #expect(FileManager.default.fileExists(atPath: shared.sessionEndMark.path))
+                let asksWhileFaulted = await phaseServer.exact("GET /v1/account/status")
+                #expect(asksWhileFaulted == 0)
+
+                // Clear fault: `checkSessionEndMark` queries status, updates `Messages/session` to
+                // `.banned`, and clears the mark.
+                FileRead.FaultSeam.clear(shared.session)
+                await phone.engine.checkSessionEndMark()
+                let asksAfter = await phaseServer.exact("GET /v1/account/status")
+                #expect(asksAfter == 1)
+                let afterSession = try #require(MessagesSessionFile.read(shared.session))
+                #expect(afterSession.ended == .banned)
+                #expect(!FileManager.default.fileExists(atPath: shared.sessionEndMark.path))
+
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .handoffImportSidecars:
+                let files = ShareSnapshotTests.folder()
+                defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
+                let store = HandoffStore(files: files)
+                let account = ID16.random()
+                let device = ID16.random()
+                let conversation = ID16.random()
+                let nowMs: UInt64 = 1_750_000_000_000
+                let clientID = Identifiers.makeClientID(nowMs: nowMs)
+                let jpegBytes = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x01, 0x02])
+                let record = HandoffRecord(
+                    clientID: clientID, generation: 2, accountID: account, deviceID: device,
+                    conversationID: conversation,
+                    content: .init(url: URL(string: "https://example.com/item"), title: "Item", text: "note", picture: jpegBytes),
+                    createdAt: nowMs
+                )
+                try store.publish(record)
+                let folder = store.directory.appending(path: clientID.uuidString, directoryHint: .isDirectory)
+                let pictureURL = folder.appending(path: HandoffStore.pictureName)
+                let bundleURL = folder.appending(path: HandoffStore.bundleName)
+                let sentURL = folder.appending(path: HandoffStore.sentName)
+                let pictureRefURL = folder.appending(path: HandoffStore.pictureRefName)
+
+                let bundleBytes = Data("sealed-bundle-bytes".utf8)
+                let expectedSent = HandoffRecord.Sent(seq: 7, acceptedAt: nowMs)
+                let expectedRef = HandoffRecord.Picture(
+                    id: ID16.random().uuidString, key: Crypto.random32(), sha256: Crypto.sha256(jpegBytes).raw,
+                    sealedSize: 512, expiresAt: nowMs + 86_400_000, width: 320, height: 240, thumb: nil
+                )
+                let validSentData = try JSONEncoder().encode(expectedSent)
+                let validRefData = try JSONEncoder().encode(expectedRef)
+                try bundleBytes.write(to: bundleURL, options: [.atomic])
+                try validSentData.write(to: sentURL, options: [.atomic])
+                try validRefData.write(to: pictureRefURL, options: [.atomic])
+
+                // Inject unreadable on each optional sidecar in turn: import must neither commit
+                // an incomplete record nor delete the handoff folder.
+                for sidecarURL in [pictureURL, bundleURL, sentURL, pictureRefURL] {
+                    defer { FileRead.FaultSeam.clear(sidecarURL) }
+                    FileRead.FaultSeam.fail(sidecarURL)
+                    let capture = HandoffCommitCapture()
+                    let count = await store.importAll(
+                        generation: 2, accountID: account, deviceID: device, nowMs: nowMs
+                    ) { rec in
+                        capture.append(rec)
+                        return true
+                    }
+                    #expect(count == 0)
+                    #expect(capture.snapshot().isEmpty)
+                    #expect(FileManager.default.fileExists(atPath: folder.path))
+                    FileRead.FaultSeam.clear(sidecarURL)
+                }
+
+                // Corrupt JSON on an existing `sent.json` is `.unreadable` (not absent): folder stays.
+                try Data("{corrupt".utf8).write(to: sentURL, options: [.atomic])
+                let corruptCapture = HandoffCommitCapture()
+                let corruptCount = await store.importAll(
+                    generation: 2, accountID: account, deviceID: device, nowMs: nowMs
+                ) { rec in
+                    corruptCapture.append(rec)
+                    return true
+                }
+                #expect(corruptCount == 0)
+                #expect(corruptCapture.snapshot().isEmpty)
+                #expect(FileManager.default.fileExists(atPath: folder.path))
+
+                // Restore valid `sent.json`: import succeeds with all 4 sidecars intact and removes folder.
+                try validSentData.write(to: sentURL, options: [.atomic])
+                let finalCapture = HandoffCommitCapture()
+                let finalCount = await store.importAll(
+                    generation: 2, accountID: account, deviceID: device, nowMs: nowMs
+                ) { rec in
+                    finalCapture.append(rec)
+                    return true
+                }
+                #expect(finalCount == 1)
+                let committed = try #require(finalCapture.snapshot().first)
+                #expect(committed.content.picture == jpegBytes)
+                #expect(committed.bundle == bundleBytes)
+                #expect(committed.sent == expectedSent)
+                #expect(committed.pictureRef == expectedRef)
+                #expect(!FileManager.default.fileExists(atPath: folder.path))
+
+            case .shareSessionUnreadableKeeps:
+                let w = try await ShareSendTests.world(activate: false)
+                defer {
+                    FileRead.FaultSeam.clear(w.files.session)
+                    w.pair.ana.secrets.refusesRead = nil
+                }
+
+                // First send fails `.offline`, keeping a locked `OpenHandoff` record on disk.
+                await w.pair.server.fail("/v1/bundles", times: 1)
+                let first = await w.share.send(ShareSendTests.link, to: [w.ben])
+                #expect(first.sent.isEmpty)
+                #expect(first.failed.map(\.reason) == [.offline])
+                #expect(w.waiting == 1)
+                let keptFolders = try FileManager.default.contentsOfDirectory(
+                    at: w.files.handoff, includingPropertiesForKeys: nil
+                ).filter { !$0.lastPathComponent.hasPrefix(".") }
+                let keptFolder = try #require(keptFolders.first)
+
+                // 1. Unreadable `Messages/session`: must NOT discard kept record or report signedOut.
+                FileRead.FaultSeam.fail(w.files.session)
+                let whileSessionUnreadable = await w.share.send(ShareSendTests.link, to: [w.ben])
+                #expect(whileSessionUnreadable.sent.isEmpty)
+                #expect(whileSessionUnreadable.failed.map(\.reason) == [.needsPlain])
+                #expect(whileSessionUnreadable.isSignedOut == false)
+                #expect(w.waiting == 1)
+                #expect(FileManager.default.fileExists(atPath: keptFolder.path))
+                FileRead.FaultSeam.clear(w.files.session)
+
+                // 2. Unreadable Keychain `.session`: must NOT discard kept record or report signedOut.
+                w.pair.ana.secrets.refusesRead = { $0 == .session }
+                let whileKeychainUnreadable = await w.share.send(ShareSendTests.link, to: [w.ben])
+                #expect(whileKeychainUnreadable.sent.isEmpty)
+                #expect(whileKeychainUnreadable.failed.map(\.reason) == [.needsPlain])
+                #expect(whileKeychainUnreadable.isSignedOut == false)
+                #expect(w.waiting == 1)
+                #expect(FileManager.default.fileExists(atPath: keptFolder.path))
+                w.pair.ana.secrets.refusesRead = nil
+
+                // 3. Clear both faults: Try Again delivers the exact same kept record cleanly.
+                let recovered = await w.share.send(ShareSendTests.link, to: [w.ben])
+                #expect(recovered == ShareResult(sent: [w.ben], failed: []))
+                #expect(w.waiting == 1)
+                #expect(FileManager.default.fileExists(atPath: keptFolder.path))
+                let imported = await w.importRecords()
+                #expect(imported == 1)
+                #expect(w.waiting == 0)
+
+                await w.stop()
+            }
+        }
+    }
 }

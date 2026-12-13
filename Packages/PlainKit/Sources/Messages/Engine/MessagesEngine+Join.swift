@@ -1085,7 +1085,7 @@ extension MessagesEngine {
     func isUsableJoinedKey(_ key: Bytes32, for account: ID16) -> Bool {
         guard let s = scope, let stored = s.stored, stored.accountID == account.uuidString else { return false }
         guard stored.joinRevoked != key.hex else { return false }
-        return joinCheckpoint(for: key, knownJoinedKey: key) != nil
+        return (try? readJoinCheckpoint(for: key, knownJoinedKey: key)) != nil
     }
 
     /// This device's own copy of `account`'s key, treating any `.joined` copy without a matching

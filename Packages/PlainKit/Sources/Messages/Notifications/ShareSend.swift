@@ -52,9 +52,23 @@ struct ShareSender: Sendable {
     /// Before each request under the session: the session file unchanged, and no refusal of
     /// this session another sheet heard meanwhile.
     private func stillCurrent(_ session: MessagesSessionFile, token: Data) throws {
-        guard MessagesSessionFile.read(files.session) == session else { throw Refusal.failed(.signedOut) }
+        switch MessagesSessionFile.readThreeWay(files.session) {
+        case .present(let current):
+            guard current == session else { throw Refusal.failed(.signedOut) }
+        case .absent:
+            throw Refusal.failed(.signedOut)
+        case .unreadable:
+            throw Refusal.failed(.needsPlain)
+        }
         if let ended = heard.ended(for: session, token: token) { throw Refusal.ended(ended) }
-        if let mark = MessagesSessionEndMark.read(files.sessionEndMark), mark.applies(to: session, token: token) { throw Refusal.ended(mark.ended) }
+        switch MessagesSessionEndMark.readThreeWay(files.sessionEndMark) {
+        case .present(let mark):
+            if mark.applies(to: session, token: token) { throw Refusal.ended(mark.ended) }
+        case .absent:
+            break
+        case .unreadable:
+            throw Refusal.failed(.needsPlain)
+        }
     }
 
     /// Seals and posts one record. On `.offline` the stored bundle stays in the record (the
@@ -65,11 +79,27 @@ struct ShareSender: Sendable {
         var stored = open.bundle
         for _ in 0..<ShareSendChoices.attempts {
             // Before sealing and before sending (protocol §14 "Generations and invalidation").
-            guard MessagesSessionFile.read(files.session) == session, session.signedIn, session.ended == nil,
-                  let token = (try? secrets.read(.session)).flatMap({ $0 })
-            else {
+            switch MessagesSessionFile.readThreeWay(files.session) {
+            case .present(let current):
+                guard current == session, session.signedIn, session.ended == nil else {
+                    open.removeBundle()
+                    return .failure(.signedOut)
+                }
+            case .absent:
                 open.removeBundle()
                 return .failure(.signedOut)
+            case .unreadable:
+                return .failure(.needsPlain)
+            }
+            let token: Data
+            switch secrets.readThreeWay(.session) {
+            case .present(let raw):
+                token = raw
+            case .absent:
+                open.removeBundle()
+                return .failure(.signedOut)
+            case .unreadable:
+                return .failure(.needsPlain)
             }
             if stored == nil {
                 // The card's picture goes up first, once: its ref is durable in the record before
@@ -91,10 +121,20 @@ struct ShareSender: Sendable {
                 guard let data = try? Wire.encode(sealed.bundle), (try? open.publishBundle(data)) != nil else { return .failure(.notSaved) }
                 stored = data
             }
-            guard let body = stored, MessagesSessionFile.read(files.session) == session else { continue }
+            guard let body = stored else { continue }
+            switch MessagesSessionFile.readThreeWay(files.session) {
+            case .present(let current) where current == session:
+                break
+            case .present, .absent:
+                continue
+            case .unreadable:
+                return .failure(.needsPlain)
+            }
             do { try stillCurrent(session, token: token) } catch Refusal.ended(let ended) {
                 open.removeBundle()
                 return .failure(ended == .banned ? .banned : .signedOut)
+            } catch Refusal.failed(.needsPlain) {
+                return .failure(.needsPlain)
             } catch { continue }
             do {
                 let (data, _) = try await api.send(api.request("POST", "/v1/bundles", token: Base64URL.encode(token), body: body))

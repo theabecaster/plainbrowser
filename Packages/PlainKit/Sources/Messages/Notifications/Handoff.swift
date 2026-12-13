@@ -292,7 +292,13 @@ public struct HandoffStore: Sendable {
 
     public init(directory: URL) {
         self.directory = directory
-        self.readRecordData = { try Data(contentsOf: $0) }
+        self.readRecordData = { url in
+            switch FileRead.bytes(at: url) {
+            case .present(let data): return data
+            case .absent: throw CocoaError(.fileReadNoSuchFile)
+            case .unreadable(let error): throw error
+            }
+        }
     }
 
     init(files: MessagesSharedFiles, readRecordData: @escaping @Sendable (URL) throws -> Data) {
@@ -428,15 +434,51 @@ public struct HandoffStore: Sendable {
                 continue
             }
             let picture = folder.appending(path: Self.pictureName)
-            if let size = (try? fm.attributesOfItem(atPath: picture.path))?[.size] as? Int, size <= Self.pictureMaxBytes {
-                record.content.picture = try? Data(contentsOf: picture)
+            switch FileRead.stat(at: picture) {
+            case .absent:
+                record.content.picture = nil
+            case .unreadable:
+                continue
+            case .present(let stat):
+                guard let size = stat.size else { continue }
+                if size <= Int64(Self.pictureMaxBytes) {
+                    switch FileRead.bytes(at: picture) {
+                    case .present(let data):
+                        record.content.picture = data
+                    case .absent:
+                        record.content.picture = nil
+                    case .unreadable:
+                        continue
+                    }
+                }
             }
             // What the extension's own send left: its sealed bundle, the server's answer, and
-            // the picture it uploaded for that bundle's card.
-            record.bundle = try? Data(contentsOf: folder.appending(path: Self.bundleName))
-            record.sent = (try? Data(contentsOf: folder.appending(path: Self.sentName))).flatMap { try? JSONDecoder().decode(HandoffRecord.Sent.self, from: $0) }
-            record.pictureRef = (try? Data(contentsOf: folder.appending(path: Self.pictureRefName)))
-                .flatMap { try? JSONDecoder().decode(HandoffRecord.Picture.self, from: $0) }
+            // the picture it uploaded for that bundle's card. Any unreadable sidecar (I/O or
+            // decode failure) preserves the folder untouched so a later pass can import it whole.
+            switch FileRead.bytes(at: folder.appending(path: Self.bundleName)) {
+            case .present(let data):
+                record.bundle = data
+            case .absent:
+                record.bundle = nil
+            case .unreadable:
+                continue
+            }
+            switch FileRead.decode(HandoffRecord.Sent.self, at: folder.appending(path: Self.sentName)) {
+            case .present(let sent):
+                record.sent = sent
+            case .absent:
+                record.sent = nil
+            case .unreadable:
+                continue
+            }
+            switch FileRead.decode(HandoffRecord.Picture.self, at: folder.appending(path: Self.pictureRefName)) {
+            case .present(let pictureRef):
+                record.pictureRef = pictureRef
+            case .absent:
+                record.pictureRef = nil
+            case .unreadable:
+                continue
+            }
             if await commit(record) {
                 try? fm.removeItem(at: folder)
                 imported += 1
@@ -909,15 +951,46 @@ public struct ShareSession: Sendable {
         })
     }
 
+    /// Three-way check of whether `session` has ended: `.present(ended)` when confirmed ended,
+    /// `.absent` when active, and `.unreadable(error)` when Keychain `.session` or `session-ended`
+    /// cannot be read (so `send` never discards kept records on transient read errors).
+    func readEnded(_ session: MessagesSessionFile) -> ThreeWayRead<MessagesSessionFile.Ended> {
+        if let ended = session.ended { return .present(ended) }
+        let token: Data
+        switch secrets.readThreeWay(.session) {
+        case .present(let raw):
+            token = raw
+        case .absent:
+            return .present(.signInAgain)
+        case .unreadable(let error):
+            return .unreadable(error)
+        }
+        if let ended = heard.ended(for: session, token: token) { return .present(ended) }
+        switch MessagesSessionEndMark.readThreeWay(environment.files.sessionEndMark) {
+        case .present(let mark):
+            return mark.applies(to: session, token: token) ? .present(mark.ended) : .absent
+        case .absent:
+            return .absent
+        case .unreadable(let error):
+            return .unreadable(error)
+        }
+    }
+
     /// Why this signed-in session cannot send: what the app wrote in the session file, no session
     /// token (the app deleted it when the server ended the session), or this extension's own mark
     /// of a refusal from the server for this very session and token (`MessagesSessionEndMark`).
     func ended(_ session: MessagesSessionFile) -> MessagesSessionFile.Ended? {
         if let ended = session.ended { return ended }
-        guard let token = (try? secrets.read(.session)).flatMap({ $0 }) else { return .signInAgain }
+        guard case .present(let token) = secrets.readThreeWay(.session) else { return .signInAgain }
         if let ended = heard.ended(for: session, token: token) { return ended }
         guard let mark = MessagesSessionEndMark.read(environment.files.sessionEndMark), mark.applies(to: session, token: token) else { return nil }
         return mark.ended
+    }
+
+    private enum CurrentSessionCheck {
+        case active(MessagesSessionFile)
+        case ended(ShareFailure)
+        case unreadable
     }
 
     /// Sends to each pick, itself: one record per recipient, durable before anything leaves, then
@@ -943,21 +1016,40 @@ public struct ShareSession: Sendable {
     ) async -> ShareResult {
         // Read again right before writing (protocol §14 "Generations and invalidation").
         // The picks were made under one session; a sign-out or another account since then ends them.
-        // A session the server ended or banned since sends nothing either.
-        var endedReason = ShareFailure.signedOut
-        func current() -> MessagesSessionFile? {
-            guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
-                  session.accountID != nil, session.deviceID != nil
-            else { return nil }
-            if let ended = ended(session) {
-                endedReason = ended == .banned ? .banned : .signedOut
-                return nil
+        // A session the server ended or banned since sends nothing either. A transient read failure
+        // on `Messages/session` or Keychain `.session` never discards kept records.
+        func current() -> CurrentSessionCheck {
+            let session: MessagesSessionFile
+            switch MessagesSessionFile.readThreeWay(environment.files.session) {
+            case .present(let file):
+                session = file
+            case .absent:
+                return .ended(.signedOut)
+            case .unreadable:
+                return .unreadable
             }
-            return targets.allSatisfy({ $0.session == session }) ? session : nil
+            guard session.signedIn, session.accountID != nil, session.deviceID != nil else {
+                return .ended(.signedOut)
+            }
+            switch readEnded(session) {
+            case .present(let ended):
+                return .ended(ended == .banned ? .banned : .signedOut)
+            case .absent:
+                break
+            case .unreadable:
+                return .unreadable
+            }
+            return targets.allSatisfy({ $0.session == session }) ? .active(session) : .ended(.signedOut)
         }
-        guard let session = current() else {
+        let session: MessagesSessionFile
+        switch current() {
+        case .active(let active):
+            session = active
+        case .ended(let reason):
             kept.discardAll()
-            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: endedReason) })
+            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: reason) })
+        case .unreadable:
+            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .needsPlain) })
         }
         // A conversation that left the snapshot since the sheet opened is gone. Only a snapshot
         // well under its size limit is complete (a full one leaves the oldest conversations out,
@@ -969,10 +1061,18 @@ public struct ShareSession: Sendable {
         var result = ShareResult(sent: [], failed: [])
         for target in targets {
             // A sign-out between two sends: the picks not yet sent are not sent.
-            if !result.sent.isEmpty || !result.failed.isEmpty, current() == nil {
-                kept.take(target.id)?.discard()
-                result.failed.append(.init(target: target, reason: endedReason))
-                continue
+            if !result.sent.isEmpty || !result.failed.isEmpty {
+                switch current() {
+                case .active:
+                    break
+                case .ended(let reason):
+                    kept.take(target.id)?.discard()
+                    result.failed.append(.init(target: target, reason: reason))
+                    continue
+                case .unreadable:
+                    result.failed.append(.init(target: target, reason: .needsPlain))
+                    continue
+                }
             }
             if let listed, !listed.contains(target.id) {
                 kept.take(target.id)?.discard()
@@ -1178,10 +1278,21 @@ extension MessagesService {
         nowMs: UInt64? = nil, store: HandoffStore
     ) async -> Int {
         let now = nowMs ?? UInt64(max(0, Date().timeIntervalSince1970 * 1000))
-        guard case .ready = account,
-              let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
-              let accountID = session.accountID, let deviceID = session.deviceID
-        else {
+        guard case .ready = account else {
+            await store.pruneExpired(nowMs: now)
+            return 0
+        }
+        let session: MessagesSessionFile
+        switch MessagesSessionFile.readThreeWay(environment.files.session) {
+        case .present(let file) where file.signedIn:
+            session = file
+        case .present, .absent:
+            await store.pruneExpired(nowMs: now)
+            return 0
+        case .unreadable:
+            return 0
+        }
+        guard let accountID = session.accountID, let deviceID = session.deviceID else {
             await store.pruneExpired(nowMs: now)
             return 0
         }

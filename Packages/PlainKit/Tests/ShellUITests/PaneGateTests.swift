@@ -2107,7 +2107,7 @@ import WebEngine
             // Yield the main actor so parallel work ending the slide early can change between tries.
             try await Task.sleep(for: .milliseconds(200))
         }
-        #expect(openSeen, "an animated open was caught in flight and settled within 5 tries")
+        try #require(openSeen, "an animated open was caught in flight and settled within 5 tries")
 
         // 2. Closing animated leaves the slide in flight; settling puts it hidden.
         let paneView = try #require(browser.sidePaneUI.controller?.view)

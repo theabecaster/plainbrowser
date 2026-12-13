@@ -58,6 +58,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (its screen gone without `endLease`) can keep the thread from trimming earlier pages until the
   thread goes. Assert the exact calls; let an orphaned lease expire with its screen.
 
+- **Launch reads: LaunchReadTests flaky under load (lead, seen in chat-send-scroll's tier 1 at
+  3c2fc3b9b on test Mac 1, 2026-12-13, pre-existing, own lane):** seven `...ReadThatFailsGoesAgain`
+  tests (content mode, cookie banners, hidden items, popups, zoom, appearance, and the retried
+  cookie-banner read reaching private tabs) failed in the macOS `swift test` phase, then passed
+  alone. Each found the stored value still nil after `readsFinished()` ("the stored choice applies
+  after the retry"). Likely cause: `readsFinished()` can return before the scheduled retry of the
+  failed read has run, which a loaded host makes visible. The chat-send-scroll lane does not touch
+  launch reads. Fix: let `readsFinished()` wait for the retry the failure scheduled.
+
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the
   first seven pages contain only blocked authors and a later page holds a visible comment, so the

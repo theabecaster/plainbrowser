@@ -16381,12 +16381,19 @@ Replaces the "whole rows only" rule on the search sheet:
 
 - **Chosen (scrolling rows):** the rows sit in a vertical `UIScrollView` (`SearchRowsScrollView`,
   `keyboardDismissMode = .none` so the rows scroll above the keyboard while the keyboard stays,
-  `delaysContentTouches = false`, cancelling touches on `SuggestionRow` controls) under the
-  fixed favorites strip and Browse for Me row, so every suggestion (up to `maxRows`) is laid out and
-  reachable. Pull-down-to-close (`.sheet` only) only begins at the top of the rows (with
-  `rowsScroll.panGestureRecognizer.require(toFail: pan)`), leaving rows fade in the scroll view's
-  content coordinates, and keystrokes reset `contentOffset` to the top without animation only when
-  the top row changes identity. Scrolling emits `Signposts.suggestionsScroll` once per drag begin.
+  `delaysContentTouches = false`, cancelling touches on `SuggestionRow` controls) filling `content`
+  from its top, with the favorites strip and Browse for Me row as the list's first items inside the
+  scroll content above `rowsStack` so they scroll with the suggestions (owner, 2026-12-13, second
+  note) and every suggestion (up to `maxRows`) is laid out and reachable. Favorites and Browse for
+  Me appear and disappear in place with `Motion.suggestionFade` (crossfading under Reduce Motion;
+  header height changes swap places on one frame without sliding). Pull-down-to-close (`.sheet`
+  only) begins from anywhere in the list (including favorites and Browse for Me) only at the top of
+  the list (with both `rowsScroll` and the favorites strip's horizontal pan requiring `pan` to fail,
+  so sideways drags still scroll favorites), leaving rows fade in the scroll view's content
+  coordinates, and `contentOffset` resets to the top only when the first suggestion's identity
+  changes (without animation on keystrokes). Scrolling emits `Signposts.suggestionsScroll` once per
+  drag begin. On a keystroke the header change waits for the new list so both change in one
+  crossfade; a change no list follows (the on-device model coming or going) applies at once.
 - **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
   suggestions while typing and could not reach the rest.
 - **Chosen (Messages in search):** `ControlRules.messagesInSearch` shows a 44 pt Messages button
@@ -16399,3 +16406,15 @@ Replaces the "whole rows only" rule on the search sheet:
   opens Messages through `messagesEntryTapped(source: "search", cause: .user)`.
 - **Why:** on an empty tab with the keyboard up the bar is hidden under the keyboard, leaving
   Messages unreachable from the start screen.
+
+## Composer: Send concentric with the field (owner, 2026-12-13)
+
+- **Chosen:** radius = Send radius + inset, circular corners (`.circular`), 40 pt one-line field
+  (`sendDiameter = 30`, `sendInset = 5`, `fieldRadius = 20`, `fieldMinHeight = 40`, text and
+  placeholder vertical inset `9.5` pt, `attachSlot` 40 pt). Applied the same concentric rule to
+  `PlainShare`'s note field (`plate = 34`, `plateInset = 5`, `noteRadius = 22`, circular corners,
+  updating corner radius as Dynamic Type scales the row) and `NoticeAppealField` (`plate = 28`,
+  `plateInset = 4`, `cornerRadius = 18`, circular corners).
+- **Why:** a 39 pt one-line field clamped the 20 pt corner to 19.5 pt and left Send 4 pt from the
+  top vs 5 pt from the bottom, and `.continuous` squircle corners can never be concentric with a
+  circular Send button (inner radius = outer radius − inset on circular arcs).

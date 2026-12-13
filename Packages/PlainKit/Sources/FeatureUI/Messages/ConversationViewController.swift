@@ -98,6 +98,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         endLease()
         #if DEBUG
         stopStillWatch()
+        stopSendWatch(publish: false)
         #endif
     }
 
@@ -2345,11 +2346,104 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func reportHold() {
-        guard Self.reportsHoldDrift else { return }
-        collectionView.accessibilityValue = "drift=\(holdDrift) changes=\(changesUnderHold) seen=\(stillDrift) rows=\(stillRowsDrift)"
-            + " moving=\(stillMovingFrames) skipped=\(stillSkipped) caught=\(motionsCaught) frames=\(stillFrames)"
-            + " cellLag=\(stillWorst.cell) offsetLag=\(stillWorst.offset) modelMove=\(stillWorst.model) eyeIndexFromEnd=\(stillWorst.fromEnd)"
-            + " events=\(stillEvents.isEmpty ? "none" : stillEvents.joined(separator: ";"))"
+        guard Self.reportsHoldDrift || (Self.reportsSendRise && publishedSendReport != nil) else { return }
+        var parts: [String] = []
+        if Self.reportsHoldDrift {
+            parts.append(
+                "drift=\(holdDrift) changes=\(changesUnderHold) seen=\(stillDrift) rows=\(stillRowsDrift)"
+                    + " moving=\(stillMovingFrames) skipped=\(stillSkipped) caught=\(motionsCaught) frames=\(stillFrames)"
+                    + " cellLag=\(stillWorst.cell) offsetLag=\(stillWorst.offset) modelMove=\(stillWorst.model) eyeIndexFromEnd=\(stillWorst.fromEnd)"
+                    + " events=\(stillEvents.isEmpty ? "none" : stillEvents.joined(separator: ";"))"
+            )
+        }
+        if Self.reportsSendRise, let send = publishedSendReport {
+            parts.append(send)
+        }
+        collectionView.accessibilityValue = parts.joined(separator: " ")
+    }
+
+    /// Per-frame measure of where the person's just-sent bubble is drawn relative to the composer's
+    /// text field over the second after a send (`-PlainReportSendRise`). The owner reported
+    /// (2026-12-10) that "the message I just sent would go under the text field", and the drag-then-
+    /// send UI test saw the sent bubble still for 150 ms at 54 pt behind the field on iPhone 18 Pro
+    /// Max (2026-12-13); XCUITest's frame reads are slow snapshots, so this samples every display
+    /// frame itself from the presentation layers (running animations, cell transforms and the scroll
+    /// offset as drawn). Positive `sendBelow` is how far below the text field's top the cell's
+    /// bottom was drawn at its worst frame; `sendAt` is that frame's time in ms since the send.
+    private(set) var sendBelow: CGFloat = 0
+    private(set) var sendAt = 0
+    private(set) var sendFrames = 0
+    private(set) var sendSeen = 0
+    private(set) var sendMissing = 0
+    private static let reportsSendRise = ProcessInfo.processInfo.arguments.contains("-PlainReportSendRise")
+    private var sendWatch: CADisplayLink?
+    private var sendWatchMessage: UUID?
+    private var sendWatchStart: ContinuousClock.Instant?
+    private var publishedSendReport: String?
+
+    /// A layer's drawn frame in `window` space from the presentation tree, falling back through
+    /// `container`'s presentation layer (for a newly added cell before its first commit) and then
+    /// the model tree when no presentation layer exists.
+    private static func drawnFrame(of layer: CALayer, in window: UIWindow, via container: CALayer? = nil) -> CGRect {
+        if let drawn = layer.presentation(), drawn.superlayer != nil, let target = window.layer.presentation() {
+            return drawn.convert(drawn.bounds, to: target)
+        }
+        if let container, let drawnContainer = container.presentation(), drawnContainer.superlayer != nil,
+           let target = window.layer.presentation() {
+            let inContainer = layer.convert(layer.bounds, to: container)
+            return drawnContainer.convert(inContainer, to: target)
+        }
+        return layer.convert(layer.bounds, to: window.layer)
+    }
+
+    private func startSendWatch(for id: UUID) {
+        guard Self.reportsSendRise else { return }
+        if sendWatch != nil { stopSendWatch(publish: true) }
+        sendBelow = 0
+        sendAt = 0
+        sendFrames = 0
+        sendSeen = 0
+        sendMissing = 0
+        sendWatchMessage = id
+        sendWatchStart = .now
+        let watch = CADisplayLink(target: self, selector: #selector(lookSend))
+        watch.add(to: .main, forMode: .common)
+        sendWatch = watch
+    }
+
+    @objc private func lookSend() {
+        guard let start = sendWatchStart else { return stopSendWatch(publish: false) }
+        let elapsed = ContinuousClock.now - start
+        let elapsedMs = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+        sendFrames += 1
+        if let id = sendWatchMessage, let window = viewIfLoaded?.window, let index = indexByMessage[id],
+           let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) {
+            let cellMaxY = Self.drawnFrame(of: cell.layer, in: window, via: collectionView.layer).maxY
+            let fieldTop = Self.drawnFrame(of: composer.textView.layer, in: window, via: composer.layer).minY
+            let below = cellMaxY - fieldTop
+            if sendSeen == 0 || below > sendBelow {
+                sendBelow = below
+                sendAt = elapsedMs
+            }
+            sendSeen += 1
+        } else {
+            sendMissing += 1
+        }
+        if elapsed >= .seconds(1) {
+            stopSendWatch(publish: true)
+        }
+    }
+
+    private func stopSendWatch(publish: Bool) {
+        let wasRunning = sendWatch != nil
+        sendWatch?.invalidate()
+        sendWatch = nil
+        sendWatchMessage = nil
+        sendWatchStart = nil
+        guard publish, wasRunning else { return }
+        let below = abs(sendBelow) < 0.05 ? 0 : Double(sendBelow)
+        publishedSendReport = "sendBelow=\(String(format: "%.1f", below)) sendAt=\(sendAt) sendFrames=\(sendFrames) sendSeen=\(sendSeen) sendMissing=\(sendMissing)"
+        reportHold()
     }
 
     /// Under a still finger, in order (at most 60, each with its frame count): each move of the
@@ -3242,6 +3336,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// (`release`).
     private func followSend(_ id: UUID) {
         sendIntervalMessage = id
+        #if DEBUG
+        startSendWatch(for: id)
+        #endif
         // A quote still looked for further back, and any pending hide/show anchor, give way to the
         // send: the user's own message wins as the one kept in sight.
         intents += 1

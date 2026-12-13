@@ -58,7 +58,7 @@ final class ChatSendScrollTests: XCTestCase {
     /// went or sprang back, the next send shows whole above the field.
     func testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "scrollQuietAfterSend", "-PlainMessagesOpen", "conversation:0", "-PlainReportHoldDrift"]
+        app.launchArguments += ["-PlainMessagesDesign", "scrollQuietAfterSend", "-PlainMessagesOpen", "conversation:0", "-PlainReportHoldDrift", "-PlainReportSendRise"]
         app.launch()
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
@@ -93,10 +93,12 @@ final class ChatSendScrollTests: XCTestCase {
         field.typeText(text)
         attachState("state-before-send", app, field: field)
         app.buttons["chat.composer.send"].firstMatch.tap()
+        print("STATE settle: send tapped")
         let bubble = history.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "chat.bubble.own", text))
             .firstMatch
         XCTAssertTrue(bubble.waitFor(timeout: 5), "its bubble is there")
+        print("STATE settle: history=\(history.frame) field=\(field.frame)")
         // Arrivals stop at the send in this world, so a settled bubble is where the send put it.
         if let frame = settledFrame(of: bubble, within: 3) {
             assertBubbleAboveComposer(frame, in: history, above: field, label: text)
@@ -176,6 +178,27 @@ final class ChatSendScrollTests: XCTestCase {
                 }
             }
         }
+        // Wait for the app's per-frame send watch (1 s after the send) to publish its report.
+        let watchDeadline = Date().addingTimeInterval(3)
+        var value = (history.value as? String) ?? ""
+        while !value.contains("sendFrames="), Date() < watchDeadline {
+            pause(0.15)
+            value = (history.value as? String) ?? ""
+        }
+        print("STATE send-watch: \(value)")
+        let sendFields = Dictionary(value.split(separator: " ").compactMap { field -> (String, Double)? in
+            let parts = field.split(separator: "=")
+            guard parts.count == 2, let number = Double(parts[1]) else { return nil }
+            return (String(parts[0]), number)
+        }, uniquingKeysWith: { $1 })
+        let sendBelow = sendFields["sendBelow"] ?? .infinity
+        let sendSeen = sendFields["sendSeen"] ?? 0
+        let sendMissing = sendFields["sendMissing"] ?? 0
+        XCTAssertGreaterThanOrEqual(
+            sendSeen, 1,
+            "the sent bubble was never on screen in the second after the send (missing=\(Int(sendMissing))): \(value)"
+        )
+        XCTAssertLessThanOrEqual(sendBelow, 0.5, "the sent bubble was drawn under the composer: \(value)")
     }
 
     /// A still finger stops the rows where the eye sees them (Codex reviews on 120de01ff and
@@ -390,11 +413,16 @@ final class ChatSendScrollTests: XCTestCase {
     /// Waits for `element`'s frame to hold steady across two reads 0.15 s apart (within 0.5 pt on
     /// every edge), returning that frame if both reads finish before `seconds` elapse, or `nil`.
     private func settledFrame(of element: XCUIElement, within seconds: TimeInterval) -> CGRect? {
-        let settleDeadline = Date().addingTimeInterval(seconds)
+        let start = Date()
+        let settleDeadline = start.addingTimeInterval(seconds)
         var frame = element.frame
+        var ms = Int(Date().timeIntervalSince(start) * 1000)
+        print("STATE settle: +\(ms)ms \(frame)")
         while Date() < settleDeadline {
             pause(0.15)
             let currentFrame = element.frame
+            ms = Int(Date().timeIntervalSince(start) * 1000)
+            print("STATE settle: +\(ms)ms \(currentFrame)")
             if Date() >= settleDeadline { return nil }
             let settled = abs(currentFrame.minX - frame.minX) <= 0.5
                 && abs(currentFrame.minY - frame.minY) <= 0.5

@@ -355,14 +355,31 @@ import Testing
 
     /// Code review 8: a reminder whose countdown left the store (deleted chat/message) goes.
     @Test func orphansRemoved() {
-        let orphan = CountdownKeyInput(
+        let orphanPending = CountdownKeyInput(
+            key: "k1", fold: nil,
+            pendingRequest: Self.pending()
+        )
+        let dPending = CountdownEffects.desired(orphanPending, Self.ctx(), totalLiveCards: 0, Self.cfg)
+        #expect(dPending.request == .none(.notHeld, atOnce: false))
+        #expect(dPending.rowGoesRule == nil)
+
+        let orphanDelivered = CountdownKeyInput(
+            key: "k1", fold: nil,
+            deliveredRow: Self.delivered()
+        )
+        let dDelivered = CountdownEffects.desired(orphanDelivered, Self.ctx(), totalLiveCards: 0, Self.cfg)
+        #expect(dDelivered.rowGoesRule == CountdownEffectsRule.rowRemoved)
+
+        // G8: when a delivered row is already present, any pending request goes at once as `.rang`
+        // (taking precedence over `.notHeld`).
+        let orphanRung = CountdownKeyInput(
             key: "k1", fold: nil,
             pendingRequest: Self.pending(),
             deliveredRow: Self.delivered()
         )
-        let d = CountdownEffects.desired(orphan, Self.ctx(), totalLiveCards: 0, Self.cfg)
-        #expect(d.request == .none(.notHeld, atOnce: false))
-        #expect(d.rowGoesRule != nil)
+        let dRung = CountdownEffects.desired(orphanRung, Self.ctx(), totalLiveCards: 0, Self.cfg)
+        #expect(dRung.request == .none(.rang, atOnce: true))
+        #expect(dRung.rowGoesRule == CountdownEffectsRule.rowRemoved)
     }
 
     /// Code review 10, R26: an armed reminder still pending across zero is kept within grace.
@@ -519,14 +536,38 @@ import Testing
         #expect(CountdownEffects.cardStartable(CountdownKeyInput(key: "k1", fold: Self.fold(answer: .late)), totalLiveCards: 0, Self.ctx(), Self.cfg) == true)
     }
 
-    /// T8: a new card needs 30 s; one already showing stays to settle.
+    /// T8: a new card needs 30 s; a verified one already showing stays to settle.
     @Test func activityMinimumLead() {
-        let f = Self.fold(endIn: 20_000)
-        let fresh = CountdownKeyInput(key: "k1", fold: f)
-        #expect(CountdownEffects.cardStartable(fresh, totalLiveCards: 0, Self.ctx(), Self.cfg) == false)
+        let fBelowLead = Self.fold(endIn: 20_000)
+        let freshBelowLead = CountdownKeyInput(key: "k1", fold: fBelowLead)
+        #expect(CountdownEffects.cardStartable(freshBelowLead, totalLiveCards: 0, Self.ctx(), Self.cfg) == false)
 
-        let live = CountdownKeyInput(key: "k1", fold: f, liveCards: [Self.liveCard(endServerMs: f.endServerMs)])
-        #expect(CountdownEffects.desired(live, Self.ctx(), totalLiveCards: 1, Self.cfg).ends.isEmpty)
+        let fEnoughLead = Self.fold(endIn: Int64(Self.cfg.minLeadCardMs))
+        let freshEnoughLead = CountdownKeyInput(key: "k1", fold: fEnoughLead)
+        #expect(CountdownEffects.cardStartable(freshEnoughLead, totalLiveCards: 0, Self.ctx(), Self.cfg) == true)
+
+        let verifiedLocal = CountdownLocalState(verifiedCardIDs: ["card-k1"])
+        let verifiedBelowLead = CountdownKeyInput(
+            key: "k1", fold: fBelowLead, local: verifiedLocal,
+            liveCards: [Self.liveCard(endServerMs: fBelowLead.endServerMs)]
+        )
+        #expect(CountdownEffects.desired(verifiedBelowLead, Self.ctx(), totalLiveCards: 1, Self.cfg).ends.isEmpty)
+
+        let verifiedEnoughLead = CountdownKeyInput(
+            key: "k1", fold: fEnoughLead, local: verifiedLocal,
+            liveCards: [Self.liveCard(endServerMs: fEnoughLead.endServerMs)]
+        )
+        #expect(CountdownEffects.desired(verifiedEnoughLead, Self.ctx(), totalLiveCards: 1, Self.cfg).ends.isEmpty)
+
+        // §13.4 Stamps: an unverified local card ends with `13.4.unverifiedEnded`.
+        let unverifiedLive = CountdownKeyInput(
+            key: "k1", fold: fBelowLead,
+            liveCards: [Self.liveCard(endServerMs: fBelowLead.endServerMs)]
+        )
+        #expect(
+            CountdownEffects.desired(unverifiedLive, Self.ctx(), totalLiveCards: 1, Self.cfg).ends
+                == [CountdownDesired.CardEnd(id: "card-k1", rule: CountdownEffectsRule.cardUnverifiedEnded)]
+        )
     }
 
     /// §13.4 rows 11–12 (lead ruling #3): swiping away a seen card records per-boot `goneBoot`

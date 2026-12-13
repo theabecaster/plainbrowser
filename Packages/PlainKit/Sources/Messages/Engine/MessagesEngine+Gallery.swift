@@ -82,7 +82,7 @@ extension MessagesEngine {
 
     // MARK: Schema
 
-    /// The gallery migration (design §4.1; `m16.gallery`, number provisional). One partial index per kind: SQLite uses a partial
+    /// The gallery migration (design §4.1; `m18.gallery`). One partial index per kind: SQLite uses a partial
     /// index only for a query that repeats its term, so `kind IN (1, 6)` would serve neither tab.
     nonisolated static let gallerySchema = """
         CREATE INDEX message_on_media ON message(conversation_id, sort_key) WHERE kind = 1;

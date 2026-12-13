@@ -258,10 +258,15 @@ extension MessagesEngine {
     /// - Parameter answered: the caller holds the server's answer for that bundle and settles
     ///   the row right after this returns: the row waits `messagesHandoffSettleWait` before the
     ///   outbox may post it, so the two never race into a post nobody needs.
+    /// - Parameter keepsDraft: a message the person did not write in the composer (a mention
+    ///   card, design §2.2 step 2): the chat's saved draft stays.
+    /// - Parameter condition: runs first in the transaction, once the conversation is found;
+    ///   false stores nothing (what it wrote commits). A mention card's recheck and claim.
     @discardableResult
     func store(
         _ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false,
-        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false
+        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false, keepsDraft: Bool = false,
+        condition: (@Sendable (Database) throws -> Bool)? = nil
     ) async -> Bool {
         // A notification's reply can be the first thing a background launch does.
         await boot()
@@ -290,13 +295,14 @@ extension MessagesEngine {
         var card: BodyEncoder.Card?
         var extras: Data?
         if let c = message.card {
+            let mention = c.commentMention.map { CardMention(page: $0.page?.absoluteString) }
             card = BodyEncoder.Card(
                 url: c.url.absoluteString, title: c.title, caption: c.caption, author: c.authorName, handle: c.handle,
-                video: c.isVideo ? true : nil, durationMs: c.durationSeconds.map { UInt64($0) * 1000 }
+                video: c.isVideo ? true : nil, durationMs: c.durationSeconds.map { UInt64($0) * 1000 }, mention: mention
             )
             extras = try? JSONEncoder().encode(StoredCardData(
                 handle: c.handle, video: c.isVideo ? true : nil, durationMs: c.durationSeconds.map { UInt64($0) * 1000 },
-                imageAspect: c.imageAspect, thumb: c.imageThumb
+                imageAspect: c.imageAspect, thumb: c.imageThumb, mention: mention != nil ? true : nil, page: mention?.page
             ))
         }
         var onServer: (up: Uploaded, file: String?, w: Int, h: Int)?
@@ -328,13 +334,14 @@ extension MessagesEngine {
             )
         }
 
-        enum Stored { case unknownConversation, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
+        enum Stored { case unknownConversation, declined, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
         // The bubble and its outbox row commit together, so a quit can neither lose the send nor
         // leave a bubble that never goes.
         // Not stored: false, and the caller keeps the words (the composer, a notification's
         // reply as the draft, the Share extension's record).
         let stored = await store.attempt("messages.storeMessage") { db -> Stored in
             guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
+            if let condition, try !condition(db) { return .declined }
             let me = try db.contactID(own.account, nowMs: now)
             try Self.replyAccepts(conversationRow: conversationRow, in: db)
             // The id was used before (a handoff record imported twice, a message already consumed).
@@ -371,7 +378,7 @@ extension MessagesEngine {
             // Until the server gives it a `seq`, it sorts after every ordered message (S5).
             try db.execute(sql: "UPDATE message SET sort_key = ? WHERE id = ?", arguments: [(Int64(1) << 62) + messageID, messageID])
             try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, ?) WHERE id = ?", arguments: [Int64(now), conversationRow])
-            try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow])
+            if !keepsDraft { try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow]) }
             let replyTarget = reply.map { ($0.client, $0.author) }
             try Self.enqueue(content(firstCard, reply: replyTarget), kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
             if let sealed {
@@ -580,13 +587,23 @@ extension MessagesEngine {
     }
 
     func unsend(messageID: String, conversationID: String) async throws {
+        try await unsendMessage(messageID: messageID, conversationID: conversationID, retracting: false)
+    }
+
+    /// - Parameter retracting: a mention card taken back because its comment was deleted within
+    ///   2 minutes (comment mentions, design §2.2 step 5, D5): the decision was made at the Delete
+    ///   tap, so the unsend may leave after the sender's 2 minutes, within the recipients' 24 hours
+    ///   (protocol §9). The one exception to the sender's rule.
+    func unsendMessage(messageID: String, conversationID: String, retracting: Bool) async throws {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
         let client = Identifiers.makeClientID(nowMs: now)
         let outcome = try await store.write { db -> MessagesError? in
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
             guard ref.author == own.account, ref.state != .unsent else { return .notAllowed }
-            guard Self.canUnsend(age: now - min(now, ref.sentAt), confirmed: ref.seq != nil) else { return .tooLate }
+            let age = now - min(now, ref.sentAt)
+            guard Self.canUnsend(age: age, confirmed: ref.seq != nil) || (retracting && age <= MessagesRules.unsendAcceptWindowMs)
+            else { return .tooLate }
             guard let seq = ref.seq else {
                 // A sealed bundle may have reached the server, or be on its way: kept, so the
                 // identical bundle goes again and gets the message's `seq`. That includes one that
@@ -689,6 +706,11 @@ extension MessagesEngine {
             return true
         }
         guard deleted == true else { return }
+        // Advance the conversation's change count as soon as the deletion commits, before
+        // attachment cleanup or `publishAll` suspends, so a waiting mention tap sees it right away
+        // (Codex round 49, item 4).
+        emit(.messagesCommitted(conversationIDs: [conversationID]))
+        if let hook = applyAfterCommit { await hook() }
         Task { await self.flushHistory() }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()

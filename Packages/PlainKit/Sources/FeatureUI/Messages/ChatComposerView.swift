@@ -58,35 +58,34 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     // MARK: Group mentions (docs/research/group-mentions-design.md §3.2, §3.3)
 
+    /// The suggestions above the field.
+    let mentionList = ComposerMentionList()
+    /// The names in the field, the suggestions and their keys (`MentionFieldController`, shared
+    /// with Site Comments' field).
+    private(set) lazy var mentionField: MentionFieldController = makeMentionField()
     /// The people `@` offers, in the order to offer them (current members but the user and
     /// anyone blocked); empty in a DM, where `@` stays a character.
-    var mentionPeople: [ChatPerson] = [] {
-        didSet { if mentionPeople != oldValue { refreshMentionSuggestions() } }
+    var mentionPeople: [ChatPerson] {
+        get { mentionField.people }
+        set { mentionField.people = newValue }
     }
     /// Whether `mentionPeople` is the conversation's answer (its members are loaded), not the
     /// empty list of a group whose members have not come yet.
-    var mentionPeopleKnown = false
-    /// The suggestions above the field.
-    let mentionList = ComposerMentionList()
+    var mentionPeopleKnown: Bool {
+        get { mentionField.peopleKnown }
+        set { mentionField.peopleKnown = newValue }
+    }
     /// The conversation's height between its header and the keyboard: the suggestions take a
     /// share of it at most.
-    var mentionRoom: () -> CGFloat = { .greatestFiniteMagnitude }
-    /// Each pick's token (the `.plainMention` value on its characters) and its person and words.
-    var mentionTokens: [String: (person: ChatPerson, name: String)] = [:]
-    /// Names taken out of the field since it was last filled, by token: Undo puts their
-    /// characters back with their token, and they are names again (design §3.3, "One unit").
-    var removedMentionTokens: [String: (person: ChatPerson, name: String)] = [:]
+    var mentionRoom: () -> CGFloat {
+        get { mentionField.room }
+        set { mentionField.room = newValue }
+    }
     /// Bumped by every change of the text or its names: a send waiting for a card compares it.
-    var revision = 0
-    /// The caret before the latest move: an arrow into a name crosses it, a tap goes to its edge.
-    var lastCaret = 0
-    /// A Backspace taking a whole name is under way (its own replace calls the delegate again).
-    var deletingMention = false
-    /// Changes the text system reported, so a programmatic replace knows whether it was one.
-    var changeCount = 0
-    var suggestInterval: OSSignpostIntervalState?
-    /// Where the `@` is whose suggestions Escape closed: they stay closed for it.
-    var dismissedMention: Int?
+    var revision: Int {
+        get { mentionField.revision }
+        set { mentionField.revision = newValue }
+    }
     private var card: PostCard?
     private var cardURL: URL?
     /// Links whose card the user dismissed: not offered again for this message.
@@ -267,8 +266,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         get { textView.text ?? "" }
         set {
             // A read-only field takes no text: a saved draft can't hide the reason (review N11).
-            mentionTokens = [:]
-            removedMentionTokens = [:]
+            mentionField.forgetTokens()
             textView.text = isReadOnly ? "" : newValue
             textView.typingAttributes = mentionBaseAttributes
             textChanged(byHand: false)
@@ -285,7 +283,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     }
 
     func textViewDidChange(_ textView: UITextView) {
-        changeCount += 1
+        mentionField.changeCount += 1
         textChanged(byHand: true)
     }
 
@@ -969,7 +967,34 @@ final class ComposerTextView: UITextView {
     @objc private func mentionDown() { _ = onMentionKey(.down) }
     @objc private func mentionPick() { _ = onMentionKey(.pick) }
     @objc private func mentionClose() { _ = onMentionKey(.close) }
+
+    /// Site Comments' field (comment-mentions design §1.6): what Copy and Cut take for a
+    /// selection (widened over every name it touches) and the words they put on the pasteboard,
+    /// each name as `@handle`. Nil: the text system's own Copy and Cut.
+    var plainCopy: ((NSRange) -> (range: NSRange, text: String))?
+    /// With `plainCopy`: Cut's removal of the range it took.
+    var plainCut: ((NSRange) -> Void)?
+
+    override func copy(_ sender: Any?) {
+        guard let plainCopy, selectedRange.length > 0 else { return super.copy(sender) }
+        pasteboard.string = plainCopy(selectedRange).text
+    }
+
+    override func cut(_ sender: Any?) {
+        guard let plainCopy, let plainCut, isEditable, selectedRange.length > 0 else { return super.cut(sender) }
+        let taken = plainCopy(selectedRange)
+        pasteboard.string = taken.text
+        plainCut(taken.range)
+    }
+
     override func paste(_ sender: Any?) {
+        // Site Comments' field: words only, always in the plain look (never part of a name).
+        if plainCopy != nil {
+            guard isEditable, let words = pasteboard.string, !words.isEmpty else { return }
+            let plain = plainTypingAttributes()
+            if !plain.isEmpty { typingAttributes = plain }
+            return insertText(words)
+        }
         guard isEditable, takesMedia(), pasteboard.holdsMedia else { return super.paste(sender) }
         // The providers say what kinds they hold; their data is read off the main thread.
         let providers = pasteboard.itemProviders

@@ -15752,6 +15752,42 @@ itself, its re-authentication and the trust policy are unchanged.
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
 
+## Site Comments: mentions of friends (owner, 2026-12-10, comment-mentions)
+
+Owner, 2026-12-09 night: "I should also be able to tag my friends in site comments and they get a
+notification from it that when tapped it opens the site comments for that page and opens a new
+tab." Design: docs/research/comment-mentions-design.md. The owner answered on 2026-12-10:
+
+- **D1, what the public sees: the friend's display name, as a mention, to everyone.** Not the
+  design's first recommendation (plain-text `@username`). So the comment carries a reference: the
+  body keeps the words `@robin` (what old builds, filters and limits read) and the server stores
+  `(comment, account, range, name)`, the name copied from the writer's phone at Post. A copied name
+  with no reference was refused: it could never be found to remove on Delete Account, a block or
+  the friend's ask, and the server could not check that the person is a friend. A name published by
+  the friend's own phone was refused: a new public profile field, published on its own.
+- **Only friends, checked by the server:** accepted both ways, no block either way, active, not
+  banned, not oneself. A mention that fails is dropped and the comment is stored with its words.
+- **Remove My Name:** anyone mentioned can remove their mention from any comment, at any time, for
+  good, from the comment's menu or the mention card's; the words `@robin` stay, plain. A block
+  either way deletes the mentions between the two for good; a ban hides them while it stands;
+  Delete Account deletes them.
+- **The person card from a mention** shows what a commenter's card shows (`@username`, and the
+  reader's own name for the person when they are friends), never the name the comment carries.
+- **D2, notify:** an end-to-end encrypted Site Comments card in the DM; no server mention push. The
+  server's record is the public mention itself, not the alert.
+- **D3, page:** the exact page, shown whole above the field, sent unless the writer removes it.
+- **D4 (not asked):** no switch to refuse mentions; mute or block the friend.
+- **D5, deleting the comment:** a Delete tapped within 2 minutes of the comment's post takes back
+  its mention cards (durably, through the existing unsend); later the friend keeps the copy.
+- **Server:** migration 0039 (provisional: after reset-extra 0037 and countdowns 0038; the reinstall hotfix needs none; set by landing order at merge). No flag: the feature is simply
+  on (owner, 2026-12-11: no feature ships switched off, and no flags or off switches unless he
+  asks for one). The `PLAIN_COMMENT_MENTIONS` flag that the lane first built is gone.
+- **Your Name in Comments (Passport, design §1.4a):** Q1 = yes (owner, 2026-12-11). Every comment
+  that shows your name (site, who wrote it, when) with Remove My Name, served only to your own
+  account (`GET /v1/comments/mentions`). It ships in the same merge as the mentions.
+- **Privacy:** both texts (design §7: the Site Comments sentences, owner 2026-12-10; the Messages
+  item's added line, owner 2026-12-11) are in `docs/privacy.md` with this merge.
+
 ## A new device's journey: Use Another Device, the Start Fresh limit and notice (2026-12-09, new-device-journey)
 
 Design: `docs/research/key-recovery-design.md` (branch `key-recovery-design`), owner rulings of
@@ -16305,3 +16341,28 @@ plainly named set per test slot on each Mac instead.
 - **Why:** deleting other phones' records from iCloud could remove live devices after restarts,
   clock skew or cache purges (found across review rounds on this lane).
 - **Cost:** dead `Device` records stay in iCloud, a few KB each, and are never shown.
+
+## Search sheet: rows scroll, Messages beside the field on an empty tab (owner, 2026-12-13)
+
+Replaces the "whole rows only" rule on the search sheet:
+
+- **Chosen (scrolling rows):** the rows sit in a vertical `UIScrollView` (`SearchRowsScrollView`,
+  `keyboardDismissMode = .none` so the rows scroll above the keyboard while the keyboard stays,
+  `delaysContentTouches = false`, cancelling touches on `SuggestionRow` controls) under the
+  fixed favorites strip and Browse for Me row, so every suggestion (up to `maxRows`) is laid out and
+  reachable. Pull-down-to-close (`.sheet` only) only begins at the top of the rows (with
+  `rowsScroll.panGestureRecognizer.require(toFail: pan)`), leaving rows fade in the scroll view's
+  content coordinates, and keystrokes reset `contentOffset` to the top without animation only when
+  the top row changes identity. Scrolling emits `Signposts.suggestionsScroll` once per drag begin.
+- **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
+  suggestions while typing and could not reach the rest.
+- **Chosen (Messages in search):** `ControlRules.messagesInSearch` shows a 44 pt Messages button
+  (`search.messages`, reusing `BarButton`'s glyph, selected face, unread dot and VoiceOver face) at
+  the open field's trailing end inside the card (between the field and Cancel in `.dropdown`, using
+  trailing room only so the top-bar pill never resizes; Cancel hides first if both do not fit, then
+  Messages if it alone does not fit) on an empty tab while focused, decided once when the sheet
+  opens (including cold launch before `startSession` with no placeholder) and fading with the
+  sheet's progress. Tapping it closes the search sheet first (`dismissSearchSheet(.messages)`) and
+  opens Messages through `messagesEntryTapped(source: "search", cause: .user)`.
+- **Why:** on an empty tab with the keyboard up the bar is hidden under the keyboard, leaving
+  Messages unreachable from the start screen.

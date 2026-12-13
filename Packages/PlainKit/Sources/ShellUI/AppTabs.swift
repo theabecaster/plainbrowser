@@ -274,6 +274,14 @@ public final class AppTabs {
     /// record stays right.
     private func performLoad(isRetry: Bool = false) async {
         guard let database = await database() else { return }
+        #if DEBUG
+        // `-PlainTestTabSessionReadFails` (Debug builds): the launch's first read fails, as a
+        // database that cannot be read does; a later read (back to the foreground) works.
+        if !isRetry, ProcessInfo.processInfo.arguments.contains("-PlainTestTabSessionReadFails") {
+            if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
+            return
+        }
+        #endif
         // A read that failed leaves the saved session alone: a write would replace it with what
         // the store holds, losing every saved tab it never got. The store keeps this launch's tabs
         // until the session is read again (`retryLoad`, `flush`): they join it then and are

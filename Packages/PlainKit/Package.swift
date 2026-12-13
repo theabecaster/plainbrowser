@@ -164,6 +164,8 @@ let package = Package(
                 "BrowserImport",
                 // Messages: the Messages screens, Site Comments and the post viewer.
                 "Messages",
+                // Comment mentions: the stored card's target a mention's tap opens.
+                "MessagesCore",
                 // Listen to Page: the voice the page sheet starts and the pill's glyph controls.
                 "Listen",
             ],
@@ -254,7 +256,7 @@ let package = Package(
         .testTarget(
             name: "ShellUITests",
             // PlainSQLite: AppTabsLoadTests puts a row the session read can't decode.
-            dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages", "PlainSQLite", "WebEngine", "ContentBlocking"]
+            dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages", "MessagesCore", "PlainSQLite", "WebEngine", "ContentBlocking"]
         ),
         // The gallery's geometry and flick rules run on macOS; its UIKit behavior and the 100-tab
         // scroll perf test run on an iOS simulator (xcodebuild), like the WebKit tests.

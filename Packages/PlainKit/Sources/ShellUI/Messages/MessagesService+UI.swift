@@ -162,6 +162,25 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func clearFailure() { failure = nil }
 
+    /// Remove My Name from an incoming mention card (comment mentions, design §1.4): Messages
+    /// sends `DELETE /v1/comments/{id}/mention` and, on the server's yes, marks the card, so its
+    /// menu no longer offers it. False on any failure: the menu says so and keeps the item.
+    /// `me`'s account, or the session's while banned (`account` names none then).
+    var removalAccount: UUID {
+        service.sessionAccountID.flatMap { UUID(uuidString: $0) } ?? me.id
+    }
+
+    func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool {
+        do {
+            // `account` is the tap's (`me.id`, read in the menu action's own turn): Messages
+            // sends the request only while it is still the one signed in.
+            try await service.removeMyName(fromComment: comment, as: account.uuidString.lowercased())
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// The conversations on screen: their threads are never let go here.
     @ObservationIgnored private var visible: Set<UUID> = []
 
@@ -631,6 +650,13 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             message.cardImageFile = card.imageFile
             message.cardThumb = card.imageThumb
+            // A mention card: the engine set `commentMention` only where the recipient rules hold
+            // (comment mentions, design §2.1: a DM, accepted, not a request, the sender not
+            // blocked; a `url` naming a comment; `mention` an object). Its menu then offers Remove
+            // My Name until it went through.
+            if let mention = card.commentMention, let named = SiteCommentLink.target(of: card.url) {
+                message.commentMention = ChatCommentMention(comment: named.comment, nameRemoved: mention.nameRemoved)
+            }
         case .media(let items, let text):
             message.text = text ?? ""
             message.media = items.map { media(item.id, $0) }

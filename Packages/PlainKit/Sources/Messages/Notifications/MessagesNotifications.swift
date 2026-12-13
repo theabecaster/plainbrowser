@@ -4,6 +4,9 @@ import Foundation
 import MessagesCore
 import Observation
 import PerfSignposts
+#if canImport(UIKit)
+import UIKit
+#endif
 import UserNotifications
 
 /// The app's side of Messages' notifications (notifications spec §4, §5): getting the device
@@ -31,6 +34,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let keepAlive: @MainActor () -> (@MainActor () -> Void)
     private let open: @MainActor (_ conversationID: String) -> Void
     private let openRequests: @MainActor () -> Void
+    /// A tap on a mention row (comment mentions, design §3): the app's pending route. Nil opens
+    /// the chat, as any row.
+    private let openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)?
     /// Shows Notices (a tap on the account update, docs/messages-api.md §12b).
     private let openNotices: @MainActor () -> Void
     /// The account update arrived while Plain is in front: Notices read again (no banner).
@@ -68,6 +74,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     ///   - keepAlive: begins a background task for an inline reply's send and returns its end.
     ///   - open: shows a conversation (a tap on its notification).
     ///   - openRequests: shows the friend requests, in Add Friends (a tap on a request's row).
+    ///   - openCommentMention: a tap on a mention row (comment mentions): the app's pending route.
     ///   - openNotices: shows Notices (a tap on the account update).
     ///   - accountUpdated: the account update arrived while Plain is in front (read Notices again).
     @discardableResult
@@ -78,6 +85,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void) = { {} },
         open: @escaping @MainActor (_ conversationID: String) -> Void,
         openRequests: @escaping @MainActor () -> Void = {},
+        openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)? = nil,
         openNotices: @escaping @MainActor () -> Void = {},
         accountUpdated: @escaping @MainActor () -> Void = {},
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
@@ -85,7 +93,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     ) -> MessagesNotifications {
         let n = MessagesNotifications(
             service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
-            keepAlive: keepAlive, open: open, openRequests: openRequests, openNotices: openNotices, accountUpdated: accountUpdated,
+            keepAlive: keepAlive, open: open, openRequests: openRequests, openCommentMention: openCommentMention,
+            openNotices: openNotices, accountUpdated: accountUpdated,
             prepareOpen: prepareOpen, prepareOpenRequests: prepareOpenRequests
         )
         current = n
@@ -93,7 +102,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         // owner's badge and delivered notifications.
         guard !TestIsolation.isActive else { return n }
         n.center.delegate = n
-        n.center.setNotificationCategories([category, requestCategory])
+        n.center.setNotificationCategories([category, commentMentionCategory, requestCategory])
         n.token = earlyToken
         n.observe()
         n.watchHandoff()
@@ -113,6 +122,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void,
         openRequests: @escaping @MainActor () -> Void = {},
+        openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)? = nil,
         openNotices: @escaping @MainActor () -> Void = {},
         accountUpdated: @escaping @MainActor () -> Void = {},
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
@@ -120,6 +130,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         resolveThread: (@MainActor (String) async -> String?)? = nil,
         badgeCenter: any BadgeCenter = SystemBadgeCenter()
     ) {
+        self.openCommentMention = openCommentMention
         self.openNotices = openNotices
         self.accountUpdated = accountUpdated
         self.badgeCenter = badgeCenter
@@ -155,6 +166,16 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             intentIdentifiers: ["INSendMessageIntent"],
             hiddenPreviewsBodyPlaceholder: NotificationChoices.genericBody,
             options: []
+        )
+    }
+
+    /// The `msg.cm` category: a mention card's row (comment mentions, design §3). No actions (a
+    /// Reply under "Mentioned you on …" would read as a public reply); `msg`'s words under hidden
+    /// previews.
+    static var commentMentionCategory: UNNotificationCategory {
+        UNNotificationCategory(
+            identifier: NotificationChoices.commentMentionCategory, actions: [], intentIdentifiers: ["INSendMessageIntent"],
+            hiddenPreviewsBodyPlaceholder: NotificationChoices.genericBody, options: []
         )
     }
 
@@ -426,8 +447,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     // `nonisolated` one, and UIKit's handler for a response raises
     // (NSInternalInconsistencyException) there. A nonisolated async `didReceive` crashed every tap
     // on a notification in TestFlight 2612070100 (2026-12-07). A main-actor `async` one does not
-    // compile: the system's objects are not Sendable. So each method reads what it needs where
-    // the system called it, and calls the handler itself, once, on the main actor.
+    // compile: the system's objects are not Sendable. So `didReceive` retains the response into a
+    // main-actor task, reads what it needs on the main actor inside the task (including UIKit's
+    // `targetScene`), and each method still calls its handler once on the main actor (Codex round
+    // 60, item 4).
 
     /// While Plain is active nothing is presented: no banner, list row or sound, for every case
     /// (§5 "Presentation override"). The app shows the message itself; the account update is
@@ -456,9 +479,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let received = ReceivedResponse(response)
+        nonisolated(unsafe) let raw = response
         nonisolated(unsafe) let done = completionHandler
         Task { @MainActor in
+            let received = ReceivedResponse(raw)
             await self.respond(to: received)
             done()
         }
@@ -471,6 +495,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let thread: String
         let action: String
         let text: String?
+        /// A mention row's tap, when its `userInfo` names one (comment mentions, design §3).
+        let commentMention: CommentMentionTap?
+        /// The scene iOS showed for the tap (`targetScene`), when UIKit provided one.
+        let sceneID: String?
         /// The moderation push: no category and no `p` (api §12b).
         let isAccountUpdate: Bool
 
@@ -483,9 +511,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             self.thread = thread
             self.action = action
             self.text = text
+            commentMention = NotificationComposer.commentMentionTap(category: category, userInfo: userInfo)
+            sceneID = nil
             isAccountUpdate = NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo)
         }
 
+        @MainActor
         init(_ response: UNNotificationResponse) {
             let content = response.notification.request.content
             isAccountUpdate = NotificationChoices.isAccountUpdate(category: content.categoryIdentifier, userInfo: content.userInfo)
@@ -494,17 +525,25 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             thread = content.threadIdentifier
             action = response.actionIdentifier
             text = (response as? UNTextInputNotificationResponse)?.userText
+            commentMention = NotificationComposer.commentMentionTap(category: content.categoryIdentifier, userInfo: content.userInfo)
+            #if canImport(UIKit)
+            sceneID = response.targetScene?.session.persistentIdentifier
+            #else
+            sceneID = nil
+            #endif
         }
 
         init(
             category: String, conversation: String? = nil, thread: String = "", action: String, text: String? = nil,
-            isAccountUpdate: Bool = false
+            commentMention: CommentMentionTap? = nil, sceneID: String? = nil, isAccountUpdate: Bool = false
         ) {
             self.category = category
             self.conversation = conversation
             self.thread = thread
             self.action = action
             self.text = text
+            self.commentMention = commentMention
+            self.sceneID = sceneID
             self.isAccountUpdate = isAccountUpdate
         }
     }
@@ -526,7 +565,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             deliver()
             return
         }
-        guard response.category == NotificationChoices.category else { return }
+        guard NotificationChoices.isMessageCategory(response.category) else { return }
+        // A mention row with a valid route goes to the app's pending route; anything else (a
+        // row without one, a build without the route) opens the chat.
+        if response.action == UNNotificationDefaultActionIdentifier, let tap = response.commentMention, let openCommentMention {
+            Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
+            openCommentMention(tap, response.sceneID)
+            return
+        }
         await handle(action: response.action, text: response.text, conversation: response.conversation, thread: response.thread)
     }
 
@@ -625,9 +671,10 @@ public final class MessagesLaunchReceiver: NSObject, UNUserNotificationCenterDel
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let received = MessagesNotifications.ReceivedResponse(response)
+        nonisolated(unsafe) let raw = response
         nonisolated(unsafe) let done = completionHandler
         Task { @MainActor in
+            let received = MessagesNotifications.ReceivedResponse(raw)
             self.start()
             await MessagesNotifications.current?.respond(to: received)
             done()

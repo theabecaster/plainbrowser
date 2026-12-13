@@ -26,6 +26,17 @@ extension AppServices {
         MessagesEntry.service = service
         // A sign-in in this process counts for the update intro at once.
         MessagesUpdateEligibility.probe = .live(service: { service })
+        // A mention row's tap (docs/research/comment-mentions-design.md §3): a new tab on the
+        // page with Site Comments at the comment, after a fresh catch-up and the check; else the
+        // chat, as any row, through the route's own chat path, so its checks hold until the chat
+        // opens (Codex code round 6, item 3).
+        let route = CommentMentionRoute(.live(
+            service: service,
+            window: { [weak self] sceneID in self?.commentMentionBrowser(sceneID: sceneID) },
+            windows: { [weak self] in self?.commentMentionBrowsers() ?? [] }
+        ))
+        // A UI test's made-up route (`-PlainTestCommentMentionTap`) keeps its place.
+        if commentMentionRoute == nil { commentMentionRoute = route }
         MessagesPushWiring.install(
             service: service,
             open: { [weak self] conversation in
@@ -37,6 +48,11 @@ extension AppServices {
                 guard let self else { return }
                 let target = self.notificationTargets.begin(frontBrowser: self.frontBrowser)
                 self.openRequestsFromNotification(service: service, target: target)
+            },
+            openCommentMention: { [weak self] tap, sceneID in
+                // A newer tap wins over one still waiting.
+                self?.notificationOpen?.cancel()
+                route.take(tap, sceneID: sceneID)
             },
             openNotices: { [weak self] in self?.openNoticesFromNotification(service: service) },
             // The account update while Plain is in front: no banner. Notices read again, and a
@@ -86,12 +102,12 @@ extension AppServices {
         }
         PassportHost.shared.prepareSignedIn = prepareMessagesAfterSign
         PassportHost.shared.prepareSignedUp = prepareMessagesAfterSign
-        // A conversation the Passport opens: capture originating browser and ticket synchronously
-        // at the person's action BEFORE any async acceptance or dismissal; delivery targets
-        // `frontBrowser` as on dev, dropping only the pane effect (signpost) if another window is
-        // in front or the originating window closed (F5, B3, C4, C5).
-        PassportHost.shared.prepareOpenConversation = { [weak self] in
-            let origin = self?.frontBrowser
+        // A conversation the Passport opens: capture originating browser (the window that shows
+        // the Passport) and ticket synchronously at the person's action BEFORE any async acceptance
+        // or dismissal; delivery targets `frontBrowser` as on dev, dropping only the pane effect
+        // (signpost) if another window is in front or the originating window closed (F5, B3, C4, C5).
+        PassportHost.shared.prepareOpenConversation = { [weak self] presenter in
+            let origin = self?.browser(for: presenter)
             let ticket = origin?.sidePaneTicket()
             return { [weak self, weak origin] id in
                 guard let browser = self?.frontBrowser else { return }
@@ -187,6 +203,7 @@ extension AppServices {
         _ conversation: String, service: MessagesService, target: NotificationTargetBinder.PendingTarget
     ) {
         notificationOpen?.cancel()
+        commentMentionRoute?.cancel()
         notificationOpen = Task { @MainActor [weak self] in
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
             @MainActor func waiting() -> Bool {
@@ -229,6 +246,7 @@ extension AppServices {
         service: MessagesService, target: NotificationTargetBinder.PendingTarget
     ) {
         notificationOpen?.cancel()
+        commentMentionRoute?.cancel()
         notificationOpen = Task { @MainActor [weak self] in
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
             @MainActor func waiting() -> Bool {
@@ -262,6 +280,83 @@ extension AppServices {
                 }
             }
         }
+    }
+
+    #if DEBUG
+    /// `-PlainTestCommentMentionTap` (UI tests): a made-up mention row's tap through the route,
+    /// at launch (a cold start, before any window) or, with `-PlainTestCommentMentionTapLater`,
+    /// each time the test posts `CommentMentionRoute.testTapNotification`.
+    func startTestCommentMentionTapIfRequested() {
+        guard let test = CommentMentionRoute.testTap else { return }
+        let route = CommentMentionRoute(CommentMentionRoute.testEnvironment(
+            target: test.target,
+            window: { [weak self] sceneID in self?.commentMentionBrowser(sceneID: sceneID) },
+            windows: { [weak self] in self?.commentMentionBrowsers() ?? [] }
+        ))
+        commentMentionRoute = route
+        guard CommentMentionRoute.testTapComesLater else { return route.take(test.tap) }
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in
+                Task { @MainActor in
+                    guard let test = CommentMentionRoute.testTap else { return }
+                    AppServices.shared.commentMentionRoute?.take(test.tap)
+                }
+            },
+            CommentMentionRoute.testTapNotification as CFString, nil, .deliverImmediately
+        )
+    }
+    #endif
+
+    /// Every browser currently attached to a connected scene, in candidate form. Retained browsers
+    /// whose scene disconnected are excluded (Codex round 60, item 1).
+    private func commentMentionCandidates() -> (
+        candidates: [CommentMentionRoute.WindowCandidate<BrowserViewController>],
+        connectedSceneIDs: Set<String>
+    ) {
+        let all = browsers.allObjects
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let connectedSceneIDs = Set(scenes.map(\.session.persistentIdentifier))
+        var candidates: [CommentMentionRoute.WindowCandidate<BrowserViewController>] = []
+        var seen: Set<ObjectIdentifier> = []
+
+        // Match each connected scene to its browser by its window's scene, then the scene delegate.
+        // Retained browsers whose scene disconnected are never candidates (Codex round 60, item 1).
+        for scene in scenes {
+            guard let browser = all.first(where: { $0.viewIfLoaded?.window?.windowScene === scene })
+                ?? (scene.delegate as? SceneDelegate)?.browser
+            else { continue }
+            guard seen.insert(ObjectIdentifier(browser)).inserted else { continue }
+            let window = browser.viewIfLoaded?.window ?? (scene.delegate as? SceneDelegate)?.window
+            candidates.append(.init(
+                window: browser,
+                sceneID: scene.session.persistentIdentifier,
+                isConnected: true,
+                isKeyWindow: window?.isKeyWindow == true,
+                isForegroundActive: scene.activationState == .foregroundActive
+            ))
+        }
+        return (candidates, connectedSceneIDs)
+    }
+
+    /// All browsers currently attached to connected scenes, so `CommentMentionRoute` records at
+    /// `take` which windows already existed (Codex round 61, item 1).
+    private func commentMentionBrowsers() -> [any CommentMentionWindow] {
+        commentMentionCandidates().candidates.map { $0.window as any CommentMentionWindow }
+    }
+
+    /// The window a comment-mention tap opens in: the tapped scene's browser, else the most
+    /// recently activated scene's, else the front-window order (key, foregroundActive, first).
+    /// Only connected scenes are candidates, and a connected target scene whose browser is not
+    /// built yet returns nil so the route waits for it (Codex round 60, items 1 and 2).
+    private func commentMentionBrowser(sceneID: String?) -> BrowserViewController? {
+        let (candidates, connectedSceneIDs) = commentMentionCandidates()
+        return CommentMentionRoute.pickWindow(
+            candidates: candidates,
+            connectedSceneIDs: connectedSceneIDs,
+            sceneID: sceneID,
+            recentSceneIDs: commentMentionScenes.activeSceneIDs()
+        )
     }
 
     // MARK: Notices
@@ -343,6 +438,8 @@ extension AppServices {
         // No toast in this open from the tap on, even one its activation, still to come, claims.
         notices?.notificationTapped(active: UIApplication.shared.applicationState == .active)
         notificationOpen?.cancel()
+        // Cancel any pending mention route so it cannot dismiss Passport later (Codex round 64, item 1).
+        commentMentionRoute?.cancel()
         notificationOpen = Task { @MainActor [weak self] in
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
             @MainActor func waiting() -> Bool {
@@ -403,6 +500,37 @@ extension AppServices {
             ?? active.first
             ?? all.first { $0.viewIfLoaded?.window?.isKeyWindow == true }
             ?? all.first
+    }
+}
+
+/// Ordered record of recently activated window scenes, newest first, used only by
+/// `CommentMentionRoute` when a tap carries no scene id or its scene has closed.
+@MainActor
+final class CommentMentionSceneHistory {
+    private struct Entry {
+        weak var scene: UIWindowScene?
+        let id: String
+    }
+
+    private var entries: [Entry] = []
+
+    /// Records `scene` as the most recently activated and drops any scenes already gone.
+    func recordActive(_ scene: UIWindowScene) {
+        let id = scene.session.persistentIdentifier
+        entries.removeAll { $0.scene == nil || $0.scene === scene || $0.id == id }
+        entries.insert(Entry(scene: scene, id: id), at: 0)
+    }
+
+    /// Drops `scene` when it disconnects, along with any scenes already gone.
+    func remove(_ scene: UIScene) {
+        let id = scene.session.persistentIdentifier
+        entries.removeAll { $0.scene == nil || $0.scene === scene || $0.id == id }
+    }
+
+    /// Persistent identifiers of still-live scenes, most recently activated first.
+    func activeSceneIDs() -> [String] {
+        entries.removeAll { $0.scene == nil }
+        return entries.map(\.id)
     }
 }
 

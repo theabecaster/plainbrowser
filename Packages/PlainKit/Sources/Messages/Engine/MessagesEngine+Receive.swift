@@ -368,6 +368,11 @@ extension MessagesEngine {
             }
             cursor = row.q
         }
+        if !touched.isEmpty {
+            // Move each touched chat's change count as soon as the rows commit, before the network
+            // acknowledgement (Codex round 46, item 1).
+            emit(.messagesCommitted(conversationIDs: touched.map(\.uuidString)))
+        }
         // A batch whose session changed leaves everything after the loop to the new account's own work.
         guard self.token == used, self.store === startStore else { return false }
         await ackCommitted(through: cursor)
@@ -377,6 +382,9 @@ extension MessagesEngine {
         // What this batch accepted goes to the account's history log, with the batches after it.
         scheduleHistoryFlush()
         if !touched.isEmpty {
+            // A mention card of a comment deleted within its window, arriving late as a copy
+            // from another of the account's phones, is taken back now (design §2.2 step 5).
+            await takeBackLateMentionCards()
             await MessagesEngine.$batchEpoch.withValue(nil) { await publishAll() }
             guard !batchIsStale, self.token == used, self.store === startStore else { return false }
             for conversation in touched { emit(.messagesChanged(conversationID: conversation.uuidString)) }
@@ -535,14 +543,30 @@ extension MessagesEngine {
             return r.conversationID
         case .block(let r):
             blockChanges += 1
-            try await store.write { db in
+            let affectedDMs = try await store.write { db -> [String] in
                 if r.blocked {
                     try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [r.accountID.uuidString, Int64(now)])
                     try Self.dropOwedAccepts(of: r.accountID.uuidString, in: db)
                 } else {
                     try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [r.accountID.uuidString])
                 }
+                let dms = try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT c.server_id FROM conversation c JOIN contact p ON p.id = c.peer_contact_id
+                        WHERE c.kind = 0 AND p.account_id = ?
+                        """,
+                    arguments: [r.accountID.uuidString]
+                )
                 try self.commitQueue(r.q, in: db)
+                return dms
+            }
+            if !affectedDMs.isEmpty {
+                // Invalidate the affected DM immediately after the block commits, before any
+                // suspension, so a waiting mention tap cannot open the blocked sender's page
+                // (Codex round 50, item 1).
+                emit(.messagesCommitted(conversationIDs: affectedDMs))
+                if let hook = applyAfterCommit { await hook() }
             }
             guard !batchIsStale else { return nil }
             // Blocked on another of the account's devices: their bubble leaves here too.

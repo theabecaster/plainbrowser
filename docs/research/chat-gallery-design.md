@@ -114,7 +114,7 @@ All reads run in the engine (`Messages` module) on its store's reader, never on 
 The UI gets small `Sendable` values page by page. No query decodes the thread; none reads more than
 one page of rows.
 
-### 4.1 Store migration `m16.gallery`
+### 4.1 Store migration `m18.gallery`
 
 ```sql
 -- Media and Files: one partial index per kind. A partial index with `kind IN (1, 6)` is not used

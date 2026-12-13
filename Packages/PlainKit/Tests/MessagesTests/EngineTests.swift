@@ -19,18 +19,105 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.gallery", "m17.gallery-pin-time"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "m18.gallery", "m19.gallery-pin-time"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
                      "message", "message_evidence", "message_edit", "reaction", "pending_effect", "draft", "attachment", "outbox", "replay",
                      "held_envelope", "receive_failure", "report_outbox", "block", "trust_state", "engine_value", "held_commit", "message_exclusion",
-                     "hidden_mark"] {
+                     "hidden_mark", "comment_mention", "comment_retraction", "comment_mention_removed"] {
             #expect(tables.contains(name), "missing table \(name)")
         }
         // Running the migrator again changes nothing.
         try MessagesStore.migrator.migrate(store.writer)
         #expect(try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) } == applied)
+    }
+
+    /// Review C1 item 10: a dev database from m16 keeps every reservation; only rows that never
+    /// had a card lose the id minted at Post (each gets a fresh one at enqueue).
+    @Test func test10d_c1_10_m17KeepsTheRowsAndClearsIdsOfCardsNeverQueued() throws {
+        let db = try InMemoryDatabase()
+        try MessagesStore.migrator.migrate(db, upTo: "m16.comment-mentions")
+        let minted = Identifiers.makeClientID(nowMs: 1_000).bytes
+        try db.bootstrapWrite { db in
+            for (account, state) in [("a", 0), ("b", 1), ("c", 2), ("d", 3), ("e", 4)] {
+                try db.execute(
+                    sql: """
+                        INSERT INTO comment_mention (comment_id, host, page, created_at, last_attempt_at, recipient_account, client_id, state, post_unknown)
+                        VALUES ('x', 'nytimes.com', NULL, 1, 2, ?, ?, ?, 1)
+                        """,
+                    arguments: [account, minted, state]
+                )
+            }
+        }
+        try MessagesStore.migrator.migrate(db)
+        let rows = try db.bootstrapRead { db in
+            try Row.fetchAll(db, sql: "SELECT recipient_account, client_id, state, post_unknown FROM comment_mention ORDER BY recipient_account")
+                .map { (account: $0["recipient_account"] as String, client: $0["client_id"] as Data?, state: $0["state"] as Int64, unknown: $0["post_unknown"] as Int64) }
+        }
+        #expect(rows.map(\.account) == ["a", "b", "c", "d", "e"])
+        #expect(rows.map(\.client) == [nil, nil, minted, nil, minted])
+        #expect(rows.map(\.state) == [0, 1, 2, 3, 4] && rows.allSatisfy { $0.unknown == 1 })
+        // A new reservation has no id; the index is back.
+        try db.bootstrapWrite { db in
+            try db.execute(sql: "INSERT INTO comment_mention (comment_id, host, created_at, last_attempt_at, recipient_account, state) VALUES ('y', 'h', 1, 1, 'a', 0)")
+        }
+        #expect(try db.bootstrapRead { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM sqlite_master WHERE name = 'comment_mention_on_recipient'") } == 1)
+    }
+
+    /// Upgrading from dev's last migration (`m17.comment-mention-client-at-enqueue`) applies
+    /// `m18.gallery` and `m19.gallery-pin-time` once, creates `gallery_pin` with `pinned_at`,
+    /// and preserves pre-existing rows.
+    @Test func upgradesFromDevsLastMigrationToTheGalleryOnes() throws {
+        let db = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(db, upTo: "m17.comment-mention-client-at-enqueue")
+        let before = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(before.last == "m17.comment-mention-client-at-enqueue")
+        #expect(!before.contains("m18.gallery") && !before.contains("m19.gallery-pin-time"))
+        let conversation = ID16.random().uuidString
+        try db.bootstrapWrite { db in
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 0, 0, 123, 456)",
+                arguments: [conversation]
+            )
+        }
+        try MessagesStore.migrator.migrate(db)
+        let after = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(after == before + ["m18.gallery", "m19.gallery-pin-time"])
+        // Running the full migrator again changes nothing: the gallery migrations apply once.
+        try MessagesStore.migrator.migrate(db)
+        #expect(try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) } == after)
+        let hasGalleryPin = try db.bootstrapRead { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'gallery_pin'")
+        }
+        #expect(hasGalleryPin == 1)
+        let columns = try db.bootstrapRead { db in
+            try Row.fetchAll(db, sql: "PRAGMA table_info(gallery_pin)").map { $0["name"] as String }
+        }
+        #expect(columns.contains("pinned_at"))
+        let item = MessagesEngine.galleryKey(message: .random(), attachment: 0)
+        try db.bootstrapWrite { db in
+            try db.execute(
+                sql: "INSERT INTO gallery_pin (conversation, item, pinned_order, local_only, pinned_at) VALUES (?, ?, 1, 0, 789)",
+                arguments: [conversation, item]
+            )
+        }
+        let pinnedAt = try db.bootstrapRead { db in
+            try Int64.fetchOne(db, sql: "SELECT pinned_at FROM gallery_pin WHERE conversation = ? AND item = ?", arguments: [conversation, item])
+        }
+        #expect(pinnedAt == 789)
+        let kept = try db.bootstrapRead { db in
+            try Row.fetchOne(db, sql: "SELECT server_id, kind, state, last_activity_at, created_at FROM conversation WHERE server_id = ?", arguments: [conversation]).map {
+                (
+                    serverID: $0["server_id"] as String, kind: $0["kind"] as Int64, state: $0["state"] as Int64,
+                    lastActivityAt: $0["last_activity_at"] as Int64, createdAt: $0["created_at"] as Int64
+                )
+            }
+        }
+        #expect(kept?.serverID == conversation)
+        #expect(kept?.kind == 0 && kept?.state == 0 && kept?.lastActivityAt == 123 && kept?.createdAt == 456)
     }
 
     /// Storage S4.3: the file is opened with `synchronous = FULL` and `secure_delete = ON`, and

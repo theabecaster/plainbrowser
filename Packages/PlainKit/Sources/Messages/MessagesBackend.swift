@@ -1,4 +1,5 @@
 import Foundation
+import MessagesCore
 
 /// What the engine tells the service. Each event carries a whole value, built off the main thread.
 enum MessagesBackendEvent: Sendable {
@@ -11,6 +12,9 @@ enum MessagesBackendEvent: Sendable {
     case blocked(Set<String>)
     /// The rule a ban names (moderation §7.4), when the account is banned and the server said.
     case bannedRule(Int?)
+    /// The session's account id, nil signed out. Kept while banned, when `account` names none:
+    /// a banned account still removes its name from comments (comment mentions, design §1.4).
+    case sessionAccountID(String?)
     case signInMethod(SignInMethod?)
     case profile(MessagesProfile)
     /// Every profile photo this device holds, the account's own included, by account id.
@@ -25,12 +29,29 @@ enum MessagesBackendEvent: Sendable {
     case setupStep(MessagesSetupStep)
     /// Why the session ended, when the server said; nil once dismissed or signed in again.
     case sessionEnd(MessagesSessionEnd?)
+    /// Incoming rows committed for these conversations: their change counts move before the
+    /// network acknowledgement so a waiting mention tap sees an unsend right away (Codex round
+    /// 46, item 1).
+    case messagesCommitted(conversationIDs: [String])
     /// Something in this conversation's messages changed: its open thread reads its window again.
     case messagesChanged(conversationID: String)
     /// How far a message's upload or download has come (0 to 1), nil once nothing moves.
     case transfer(conversationID: String, messageID: String, fraction: Double?)
     /// Who is typing in a conversation now, the first to start first; empty when nobody is.
     case typing(conversationID: String, people: [Friend])
+    /// The comments whose Delete is still being repeated (comment mentions, design §2.2 step 5).
+    case commentsDeleting(Set<UUID>)
+    /// A pending Delete was refused in the end: the comment is still there.
+    case commentDeleteRefused(UUID)
+    /// A Delete was confirmed by the server: every open sheet drops the comment and records a
+    /// tombstone without relying on `commentsDeleting` snapshots (Codex round 49, item 2).
+    case commentDeleteConfirmed(UUID)
+    /// Pending Deletes discarded by a successful Clear History and Data: open comment sheets
+    /// release their local pending-delete hiding and re-read their window (Codex round 53, item 3).
+    case commentDeletesCancelled([UUID])
+    /// A Remove My Name succeeded: open comment sheets drop that account's mention from the row
+    /// (independent round 45, item 2).
+    case commentNameRemoved(commentID: UUID, accountID: String)
     /// Use Another Device (key-recovery-design §4): whether a scan can work for this phone, the
     /// code screen's state, and the codes other devices of the account show now.
     case joinAvailability(JoinAvailability)
@@ -50,6 +71,24 @@ protocol MessagesBackend: Sendable {
 
     /// The app became active or inactive: the event stream is held only while active.
     func setActive(_ active: Bool) async
+
+    // Comment mentions (`CommentMentions.swift`; defaults below for a backend without them).
+    func postComment(
+        _ draft: CommentMentionDraft, post: @escaping @Sendable () async -> Result<Comment, CommentsError>
+    ) async -> Result<Comment, CommentsError>
+    func commentMentionCounts(accountIDs: [String], excluding commentID: UUID?) async -> [String: Int]
+    /// `account`: the account that tapped (its id), as a post's draft carries it: the request
+    /// goes only while it is signed in. Nil: the account signed in when it reaches Messages.
+    func deleteComment(_ id: UUID, host: String, tappedAt: Date, account: String?) async -> CommentDeleteOutcome
+    func removeMyName(fromComment id: UUID, account: String?) async -> Result<Void, CommentsError>
+    /// Your Name in Comments (design §1.4a): a page of the comments that show the account's name.
+    func namesInComments(cursor: String?, account: String?) async -> Result<CommentNamesPage, CommentsError>
+    func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget?
+    /// A fresh catch-up for a mention row's tap: the queue, the block list, the settings and the
+    /// history log, read now. False when the server could not be reached.
+    func commentMentionCatchUp() async -> Bool
+    /// False when the rows could not be removed.
+    func clearCommentMentions() async -> Bool
 
     /// The API host of this build's environment, and the `Plain-Client` header value.
     var apiBaseURL: URL { get }
@@ -213,4 +252,28 @@ protocol MessagesBackend: Sendable {
     /// One item as the store has it now (its message read alone), nil when it is gone.
     func galleryItem(key: String, conversationID: String) async -> GalleryItem?
     @discardableResult func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool
+}
+
+// Comment mentions (docs/research/comment-mentions-design.md). Defaults for a backend without
+// them (the fixtures): a post only posts, nothing is counted, a Delete is the sheet's own.
+extension MessagesBackend {
+    func postComment(
+        _ draft: CommentMentionDraft, post: @escaping @Sendable () async -> Result<Comment, CommentsError>
+    ) async -> Result<Comment, CommentsError> {
+        await post()
+    }
+
+    func commentMentionCounts(accountIDs: [String], excluding commentID: UUID?) async -> [String: Int] { [:] }
+
+    func deleteComment(_ id: UUID, host: String, tappedAt: Date, account: String?) async -> CommentDeleteOutcome { .outsideWindow }
+
+    func removeMyName(fromComment id: UUID, account: String?) async -> Result<Void, CommentsError> { .success(()) }
+
+    func namesInComments(cursor: String?, account: String?) async -> Result<CommentNamesPage, CommentsError> { .success(CommentNamesPage(rows: [], count: 0)) }
+
+    func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget? { nil }
+
+    func commentMentionCatchUp() async -> Bool { true }
+
+    func clearCommentMentions() async -> Bool { true }
 }

@@ -163,7 +163,11 @@ final class MessagesShellState: Observable {
     /// so the arrival can be turned around from Messages itself (the bar is under the surface).
     let surfaceShield = MessagesSurfaceShield()
     /// The card-to-tab zoom running now.
-    var zoom: TabGalleryTransition?
+    var zoom: TabGalleryTransition? {
+        didSet { if zoom == nil, oldValue != nil { onZoomEnd() } }
+    }
+    /// A zoom ended: the window may be ready for a mention row's tap again (set by the window).
+    var onZoomEnd: () -> Void = {}
     var zoomSource: MessagesZoomSource?
     /// Side-pane ticket captured when the running zoom started, used to gate its ending.
     var zoomTicket: IntentGate.Ticket?
@@ -413,7 +417,7 @@ extension BrowserViewController {
     }
 
     /// Runs `open` once whatever sheet is up has closed, and the address field has ended.
-    private func afterSheetsClose(_ open: @escaping () -> Void) {
+    func afterSheetsClose(_ open: @escaping () -> Void) {
         let root = navigationController ?? self
         if isEditingAddress { endAddressEditing() }
         guard root.presentedViewController != nil else { return open() }
@@ -1124,6 +1128,15 @@ extension BrowserViewController {
         guard state.zoom == nil, !isShowingGallery, !state.isOfferingCardToApp else { return }
         if presentedViewController != nil { return }
         let url = Self.postAddress(for: post.card)
+        // A mention card opens its kept page (comment mentions, design §3, "The card in the chat").
+        if let mention = messagesMentionCard(post), siteCommentsHooks.messages != nil {
+            let signpost = CommentMentionSignpost(source: "card")
+            // As any page asked for: over the page Messages leaves; beside it a Full Width pane
+            // gives the page its room.
+            givePageItsRoom(for: .outside, animated: false, cause: cause)
+            openSiteComments(host: mention.host, comment: mention.comment, mention: (mention.page, signpost))
+            return
+        }
         if messagesOpenSiteComment(url, cause: cause) { return }
         // iOS first: the app that claims the link opens it, as a link tapped anywhere would
         // (owner, 2026-12-08: "if a link opens to an app go to the app"). Only a universal link
@@ -1711,7 +1724,7 @@ extension BrowserViewController {
         if MessagesEntry.find == nil { MessagesEntry.find = { _, handle in _ = PassportHost.shared.present(route: .find(handle)) } }
         if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = { _ in _ = PassportHost.shared.present(route: .addFriends) } }
         if PassportHost.shared.prepareOpenConversation == nil && PassportHost.shared.onOpenConversation == nil {
-            PassportHost.shared.prepareOpenConversation = { [weak self] in
+            PassportHost.shared.prepareOpenConversation = { [weak self] _ in
                 let ticket = self?.sidePaneTicket()
                 return { [weak self] id in
                     guard let self, let ticket else { return }

@@ -1013,34 +1013,60 @@ extension MessagesEngine {
     /// the server was restored since this device last read the list (`restores` moved), a block
     /// it holds and the server lacks was lost in the restore, and goes back up. Against an older
     /// server (no `restores`) the union stays, as before.
-    func syncBlocks(token: String) async {
+    /// True when the list was read and applied by the last pass this call waited for (a mention
+    /// row's tap waits for it, comment mentions design §3 step 2); false on a failure or a list
+    /// that kept changing.
+    @discardableResult
+    func syncBlocks(token: String) async -> Bool {
         // One at a time. A caller while one runs waits for it, and for the pass it runs again
         // for that caller, so an enrollment still goes online only once the list was taken.
+        // The answer is the awaited task's own: a sync started after this one ended and before
+        // this caller resumed never changes it (review round 42).
         if let running = blocksSync {
             blocksSyncAgain = true
-            await running.value
-            return
+            let applied = await running.value
+            if let work = blocksSyncAfterWait { await work() }
+            return applied
         }
         let sync = Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.runBlocksSyncs(token: token) } }
         blocksSync = sync
-        await sync.value
+        let applied = await sync.value
+        if let work = blocksSyncAfterWait { await work() }
+        return applied
     }
 
-    private func runBlocksSyncs(token: String) async {
+    /// One read of the block list.
+    enum BlocksPass {
+        /// Read and applied.
+        case done
+        /// The blocks changed while the list was read: read again.
+        case again
+        case failed
+    }
+
+    /// True when the last pass read and applied the list.
+    private func runBlocksSyncs(token: String) async -> Bool {
         var token = token
         while true {
             blocksSyncAgain = false
             // A block or unblock made here, or a `block` row, while the list was on its way would
             // be undone by that older list: the list is read again (at most three times).
-            for _ in 0..<3 {
+            var applied = false
+            passes: for _ in 0..<3 {
                 let changes = blockChanges
-                guard await syncBlocksOnce(token: token, unless: changes) else { break }
+                switch await syncBlocksOnce(token: token, unless: changes) {
+                case .done:
+                    applied = true
+                    break passes
+                case .failed: break passes
+                case .again: continue
+                }
             }
             // Asked for while this one ran: again, under the session there is now. Ended with no
             // suspension after the check, so no caller is left waiting on a sync that is over.
             guard blocksSyncAgain, let current = self.token else {
                 blocksSync = nil
-                return
+                return applied
             }
             token = current
         }
@@ -1094,17 +1120,16 @@ extension MessagesEngine {
         blocksInFlight == 0 && blockChanges == changes
     }
 
-    /// False when it is done; true when the blocks changed while the list was read.
-    private func syncBlocksOnce(token: String, unless changes: Int) async -> Bool {
-        guard let store else { return false }
+    private func syncBlocksOnce(token: String, unless changes: Int) async -> BlocksPass {
+        guard let store else { return .failed }
         let answer: Wire.BlocksResponse
         do { answer = try await api.call("GET", "/v1/blocks", token: token) } catch {
             handleSessionError(error, token: token)
             if self.token == token { blocksSyncOwed = true }
-            return false
+            return .failed
         }
-        guard self.token == token else { return false }
-        guard blocksSettled(since: changes) else { return true }
+        guard self.token == token else { return .failed }
+        guard blocksSettled(since: changes) else { return .again }
         let server = Set(answer.accounts.map(\.uuidString))
         // This phone's blocks and the last restore it saw, in one read. A read that fails ends
         // this sync's block step: nothing is pushed, deleted or marked, and it goes again after a
@@ -1121,7 +1146,7 @@ extension MessagesEngine {
             Self.logFailure("messages.syncBlocksRead", error)
             // A late failure of a session that ended owes the new one nothing.
             if self.token == token { retryBlocksSyncLater() }
-            return false
+            return .failed
         }
         let local = held.local, seen = held.seen
         let restored = answer.restores.map { now in seen.map { now > $0 } ?? (now > 0) } ?? true
@@ -1129,7 +1154,7 @@ extension MessagesEngine {
         if restored {
             for account in local.subtracting(server) {
                 // An unblock made meanwhile is never put back from this older snapshot.
-                guard blocksSettled(since: changes) else { return true }
+                guard blocksSettled(since: changes) else { return .again }
                 do {
                     try await api.run("PUT", "/v1/blocks/\(account)", token: token)
                     pushed.insert(account)
@@ -1138,7 +1163,7 @@ extension MessagesEngine {
                     // Kept here: the next read of the list tries again.
                     if error.isUnknownOutcome {
                         if self.token == token { blocksSyncOwed = true }
-                        return false
+                        return .failed
                     }
                 }
             }
@@ -1146,7 +1171,7 @@ extension MessagesEngine {
         let now = nowMs
         let gone = restored ? [] : local.subtracting(server)
         let missing = server.subtracting(local)
-        guard blocksSettled(since: changes) else { return true }
+        guard blocksSettled(since: changes) else { return .again }
         // Not stored: the list is read again after a rest, so a block made on another phone is
         // never left out here.
         guard await store.attempt("messages.syncBlocks", { db -> Void in
@@ -1158,12 +1183,12 @@ extension MessagesEngine {
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
         }) != nil else {
             if self.token == token { retryBlocksSyncLater() }
-            return false
+            return .failed
         }
         if self.token == token { blocksSyncOwed = false }
         for account in missing.compactMap(ID16.init(uuidString:)) { await typingEnded(byBlocked: account) }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
-        return false
+        return .done
     }
 
     /// Keeps 5 prekey windows ahead (protocol §7 rule 1) and deletes private prekeys that are
@@ -2714,6 +2739,9 @@ extension MessagesEngine {
         photoCheckAt = nil
         photosPublished = [:]
         emit(.photos([:]))
+        // Comment mentions' rows went with the store (design §2.2: Sign Out and Delete Account
+        // end them); what was in memory goes too.
+        resetCommentMentions()
     }
 
     func banRule() async throws -> Int? {

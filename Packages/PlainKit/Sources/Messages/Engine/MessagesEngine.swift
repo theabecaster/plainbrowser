@@ -361,6 +361,12 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in a sweep between its read of what names the files and its removals.
     var sweepHook: (@Sendable () async -> Void)?
     func setSweepHook(_ hook: (@Sendable () async -> Void)?) { sweepHook = hook }
+    /// Tests only: called right after an applied message, history delete/unsend, local Delete
+    /// for Me, or remote block transaction commits and publishes `.messagesCommitted`, before
+    /// post-commit async work (Codex round 47, item 1; Codex round 48, item 1; Codex round 49,
+    /// item 4; Codex round 50, item 1).
+    var applyAfterCommit: (@Sendable () async -> Void)?
+    func setApplyAfterCommit(_ hook: (@Sendable () async -> Void)?) { applyAfterCommit = hook }
     /// Tests only: called in `processNow` right before each row is handled.
     var queueRowBeforeHandle: (@Sendable () async -> Void)?
     func setQueueRowBeforeHandle(_ hook: (@Sendable () async -> Void)?) { queueRowBeforeHandle = hook }
@@ -383,6 +389,10 @@ actor MessagesEngine: MessagesBackend {
     var trustReconciled: Set<String> = []
     var settingsSyncing = false
     var settingsAgain = false
+    /// Settings passes started, and the calls waiting for a pass that began after them
+    /// (`syncSettings`), each told whether that pass read the record.
+    var settingsPasses: UInt64 = 0
+    var settingsWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
     var historyFlushing = false
     var historyFlushAgain = false
     /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
@@ -392,7 +402,7 @@ actor MessagesEngine: MessagesBackend {
     var historyReadAgain = false
     /// Read passes started, and the calls waiting for a pass to end (`readHistory`).
     var historyReadPasses: UInt64 = 0
-    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
+    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
     /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
     var historyFlushScheduled = false
     /// Senders whose device lists one history pass already fetched again (review N7).
@@ -453,8 +463,11 @@ actor MessagesEngine: MessagesBackend {
     /// A block list sync is running (`syncBlocks`): one at a time, because an older list applied
     /// after a newer sync saved the restore mark would delete a block that went back up. A sync
     /// asked for meanwhile (`blocksSyncAgain`) runs when it ends.
-    var blocksSync: Task<Void, Never>?
+    var blocksSync: Task<Bool, Never>?
     var blocksSyncAgain = false
+    /// Test seam: runs in `syncBlocks` after its sync ended, before the caller gets the answer.
+    var blocksSyncAfterWait: (@Sendable () async -> Void)?
+    func setBlocksSyncAfterWait(_ work: (@Sendable () async -> Void)?) { blocksSyncAfterWait = work }
     /// A block list sync that could not finish (the network, a failed read or write): it goes
     /// again at the next connect, and after a rest when this phone's storage failed
     /// (`blocksRetry`, one at a time), until one finishes. Kept in the session file, not the
@@ -539,6 +552,92 @@ actor MessagesEngine: MessagesBackend {
     /// batch is published, with the message.
     var typingEndedInBatch: [(conversation: ID16, account: ID16)] = []
 
+    // Comment mentions (`MessagesEngine+CommentMentions`).
+    /// Tests script the comments server here; nil makes the real calls.
+    var commentsRemote: (any CommentMentionsRemote)?
+    func setCommentsRemote(_ remote: (any CommentMentionsRemote)?) { commentsRemote = remote }
+    /// The reads' client (no account), made on the first read.
+    var commentsReader: CommentsClient?
+    /// Posts of a comment under way now, by comment id: a reconcile never asks about one.
+    var commentPostsInFlight: [String: Int] = [:]
+    /// Deletes within the window under way now, by comment id: a settle never repeats one.
+    var commentDeletesInFlight: Set<String> = []
+    /// The one Delete of each comment under way (a sheet's or the upkeep's), by comment id:
+    /// another tap of Delete on the same comment (a second sheet) joins it, and the upkeep
+    /// leaves it alone, so two requests never settle one row against each other.
+    var commentDeleteTasks: [String: (run: Int, task: Task<CommentDeleteOutcome, Never>)] = [:]
+    var commentDeleteRun = 0
+    /// The Clears of comment mentions (`CommentClearFence`): read by the actor before a request
+    /// leaves, and inside a write's own transaction, so neither can come after a Clear began.
+    let commentClearFence = CommentClearFence()
+    /// Moves on as each Clear History and Data begins, before it removes anything.
+    var commentClearGeneration: Int { commentClearFence.generation }
+    /// Clears begun and not yet ended: no DELETE leaves while one runs.
+    var commentClearsRunning: Int { commentClearFence.running }
+    /// Tests run something after a Remove My Name was answered, before its mark is written.
+    var commentRemovalBeforeWrite: (@Sendable () async -> Void)?
+    func setCommentRemovalBeforeWrite(_ work: (@Sendable () async -> Void)?) { commentRemovalBeforeWrite = work }
+    /// Deletes that wait for the running Clears to end before they claim their row.
+    var commentClearWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Tests run something after a Delete's claim committed, before its request may leave.
+    var commentDeleteAfterClaim: (@Sendable () async -> Void)?
+    func setCommentDeleteAfterClaim(_ work: (@Sendable () async -> Void)?) { commentDeleteAfterClaim = work }
+    /// Tests run something after pending retractions are read, before each row's request.
+    var commentRetractionBeforeRequest: (@Sendable () async -> Void)?
+    func setCommentRetractionBeforeRequest(_ work: (@Sendable () async -> Void)?) { commentRetractionBeforeRequest = work }
+    /// Tests hold the boot here, before an enrolled store opens.
+    var bootHold: (@Sendable () async -> Void)?
+    func setBootHold(_ hold: (@Sendable () async -> Void)?) { bootHold = hold }
+    /// Tests: how many Delete taps joined one already under way.
+    var commentDeleteJoins = 0
+    /// Which publication of the pending Deletes is the latest: an older read that comes back
+    /// later, or one begun before a Sign Out, is never emitted.
+    var commentsDeletingGeneration = 0
+    /// The pending Deletes last published, with the store they were read from.
+    var commentsDeletingKnown: (store: MessagesStore, ids: Set<UUID>)?
+    /// The last read of the pending Deletes failed: the upkeep reads and publishes them again.
+    var commentsDeletingStale = false
+    /// Tests: the next reads of the pending Deletes fail while this answers true.
+    var commentsDeletingReadFails: (@Sendable () async -> Bool)?
+    func setCommentsDeletingReadFails(_ fails: (@Sendable () async -> Bool)?) { commentsDeletingReadFails = fails }
+    /// Tests: publications begun and not yet ended (emitted or dropped).
+    var commentsDeletingUnderWay = 0
+    /// Tests run something between a publication's read and its emit.
+    var commentsDeletingAfterRead: (@Sendable () async -> Void)?
+    func setCommentsDeletingAfterRead(_ work: (@Sendable () async -> Void)?) { commentsDeletingAfterRead = work }
+    /// Tests: the upkeep's check of what is owed, in place of the store's (a read that fails).
+    var commentOwedCheck: (@Sendable (MessagesStore) async throws -> Bool)?
+    func setCommentOwedCheck(_ check: (@Sendable (MessagesStore) async throws -> Bool)?) { commentOwedCheck = check }
+    /// How often the upkeep runs again while something waits and Plain is online; nil never
+    /// (tests run it by hand).
+    var commentUpkeepEvery: TimeInterval? = FixedChoices.commentMentionUnknownAfter
+    func setCommentUpkeepEvery(_ value: TimeInterval?) { commentUpkeepEvery = value }
+    var commentUpkeepTask: Task<Void, Never>?
+    /// Which armed upkeep is the current one: one that was cancelled never clears its successor.
+    var commentUpkeepRun = 0
+    /// A step asked for the upkeep while one was armed: an armed check that read before that
+    /// step's write looks again once it is done.
+    var commentUpkeepRecheck = false
+    /// A late card's take-back that the store could not record as owed (its reopen and its
+    /// unsends both failed): the upkeep stays armed for it.
+    var commentLateTakeBackOwed = false
+    /// Take-back passes running, by comment key, with whether another was asked meanwhile (it
+    /// runs after, never beside: Codex code rounds 40 and 41).
+    var commentTakeBacksRunning: [String: Bool] = [:]
+    /// A late-card scan is running, and whether another was asked meanwhile.
+    var commentLateScanRunning = false
+    var commentLateScanAgain = false
+    /// Tests: runs inside each take-back pass once it has read the cards, before any unsend.
+    var commentTakeBackAfterRead: (@Sendable () async -> Void)?
+    func setCommentTakeBackAfterRead(_ work: (@Sendable () async -> Void)?) { commentTakeBackAfterRead = work }
+    var commentUpkeepRunning = false
+    /// Tests run something between a post's answer and its cards' enqueue (a Clear, a Delete).
+    var commentMentionBeforeEnqueue: (@Sendable () async -> Void)?
+    func setCommentMentionBeforeEnqueue(_ work: (@Sendable () async -> Void)?) { commentMentionBeforeEnqueue = work }
+    /// Tests run something between a post's reservations and its request (a switch of account).
+    var commentMentionAfterFreeze: (@Sendable () async -> Void)?
+    func setCommentMentionAfterFreeze(_ work: (@Sendable () async -> Void)?) { commentMentionAfterFreeze = work }
+
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 
     deinit {
@@ -571,7 +670,10 @@ actor MessagesEngine: MessagesBackend {
     private func addContinuation(_ key: UUID, _ continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
         continuations[key] = continuation
         await boot()
+        // Pending Deletes before the account: no comment screen reads a thread without them.
+        if let deleting = await commentsDeletingForSubscriber() { continuation.yield(.commentsDeleting(deleting)) }
         continuation.yield(.account(accountState))
+        continuation.yield(.sessionAccountID(session?.accountID))
         continuation.yield(.connection(connection))
         continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
         continuation.yield(.profile(currentProfile))
@@ -624,6 +726,7 @@ actor MessagesEngine: MessagesBackend {
         emit(.account(accountState))
         emit(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
         emit(.bannedRule(session?.bannedRule))
+        emit(.sessionAccountID(session?.accountID))
         // The extensions learn of a session that ended or a ban (and its lifting) as Plain does.
         updateSessionFileEnded()
     }
@@ -725,7 +828,11 @@ actor MessagesEngine: MessagesBackend {
         }
         // The ask was on screen when Plain last ran: it is there again at once.
         if session?.enrolled != true, session?.keyAsked == true { setupStep = .keyMissing }
-        if session?.enrolled == true { await openEnrolledStore() }
+        if session?.enrolled == true {
+            if let bootHold { await bootHold() }
+            await openEnrolledStore()
+            await dropIdleCommentMentions()
+        }
     }
 
     /// Opens the store of an enrolled device and checks that it belongs to the keys in the
@@ -765,6 +872,12 @@ actor MessagesEngine: MessagesBackend {
         return try MessagesStore.inMemory()
     }
 
+    /// The store's database is on disk (open or not).
+    func storeFilesExist() -> Bool {
+        guard let directory = config.directory else { return false }
+        return FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path(percentEncoded: false))
+    }
+
     func removeStoreFiles() {
         guard let directory = config.directory else { return }
         for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"] {
@@ -787,7 +900,13 @@ actor MessagesEngine: MessagesBackend {
                     await self.checkEndedAccount()
                 }
             }
-            if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
+            if session?.banned == true, token != nil {
+                Task { _ = try? await self.banRule() }
+                // Messages does not connect while banned, so the connect's comment upkeep never
+                // runs: each activation (a relaunch's first included) runs it here, and it arms
+                // its own next run while a Delete is still pending.
+                Task { await self.commentMentionsUpkeep() }
+            }
             // The Share extension heard the server refuse the session: Plain asks it too.
             Task { await self.checkSessionEndMark() }
             // The extensions' copy, written again at each return to Plain: the Share sheet lists
@@ -1116,6 +1235,8 @@ actor MessagesEngine: MessagesBackend {
     private func boundToken() async -> String? {
         await boot()
         guard let session, session.enrolled, !session.invalid else { return nil }
+        // A request bound to an account (comment mentions' post) is signed only as that one.
+        if let bound = CommentRequestAccount.store, store.map(ObjectIdentifier.init) != bound { return nil }
         return token
     }
 }

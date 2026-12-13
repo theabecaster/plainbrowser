@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
@@ -526,6 +527,10 @@ func (s *Service) HandleBlock(w http.ResponseWriter, r *http.Request) error {
 		if tag.RowsAffected() == 0 {
 			return nil // already blocked
 		}
+		// Site Comments mentions between the two go for good.
+		if err := comments.DropMentionsBetween(ctx, tx, sess.Account, other); err != nil {
+			return err
+		}
 		// Lock 5 on both accounts' queues before their rows change.
 		if err := lockQueues(ctx, tx, sess.Account, other); err != nil {
 			return err
@@ -552,6 +557,11 @@ func (s *Service) HandleUnblock(w http.ResponseWriter, r *http.Request) error {
 	return s.blockTx(w, r, func(ctx context.Context, tx pgx.Tx, sess *auth.Session, other ids.ID, now time.Time) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM blocks WHERE blocker = $1 AND blocked = $2`, sess.Account, other)
 		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		// A mention a post stored while the block was committing was hidden
+		// by reads since; it never comes back.
+		if err := comments.DropMentionsBetween(ctx, tx, sess.Account, other); err != nil {
 			return err
 		}
 		return s.blockRow(ctx, tx, sess, other, false, now)

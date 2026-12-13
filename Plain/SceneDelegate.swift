@@ -61,6 +61,10 @@ final class AppServices {
     var messages: MessagesService?
     /// A notification's tap waiting for the window and the account (`openFromNotification`).
     var notificationOpen: Task<Void, Never>?
+    /// A mention row's tap waiting for the account, a catch-up and the window (comment mentions).
+    var commentMentionRoute: CommentMentionRoute?
+    /// Recently activated window scenes, newest first, for `CommentMentionRoute` when a tap has no scene id.
+    let commentMentionScenes = CommentMentionSceneHistory()
     /// Tracks pending notification taps from receipt and binds cold-launch taps to the first
     /// browser's initial side-pane ticket when it registers (B2).
     let notificationTargets = NotificationTargetBinder()
@@ -528,6 +532,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// The window the user is in takes App Intents' commands.
     func sceneDidBecomeActive(_ scene: UIScene) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        services.commentMentionScenes.recordActive(windowScene)
         takeCommandInbox(in: windowScene)
         launchSplash?.sceneDidBecomeActive()
         updateIntroSceneBecameActive()
@@ -743,6 +748,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// tabs, so the scene comes back to it; the app delegate closes it if the session is discarded.
     /// Intents wait in the inbox for the next window.
     func sceneDidDisconnect(_ scene: UIScene) {
+        services.commentMentionScenes.remove(scene)
         launchSplash?.sceneDidLeave()
         if showedIntro || showedUpdateIntro { IntroMusic.introSceneDisconnected() }
         UpdateIntroAttempt.shared.sceneDisconnected(self)

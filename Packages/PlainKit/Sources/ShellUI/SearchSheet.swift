@@ -76,6 +76,9 @@ struct SheetPlacement: Equatable {
     var closedHeight: CGFloat
     /// `.dropdown`: Cancel beside the field, inside the card.
     var showsCancel: Bool
+    /// Empty tab while focused: Messages beside the field, inside the card (between the field
+    /// and Cancel in `.dropdown`).
+    var showsMessages: Bool = false
 }
 
 /// The search sheet the URL pill grows into: a paper card over the dimmed page, the field at its
@@ -98,12 +101,12 @@ struct SheetPlacement: Equatable {
 ///   Animation commits, so the first list for a keystroke still shows on the next frame.
 /// - Every change starts from what is on screen, so a keystroke mid-animation retargets it.
 /// - Reduce Motion: the whole list crossfades at once.
-final class SearchSheet: UIView, UIGestureRecognizerDelegate {
+final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelegate {
     /// How the sheet was asked to close, for the signpost.
-    enum Dismissal: String { case outside, grabber, cancel, swipe, escape }
+    enum Dismissal: String { case outside, grabber, cancel, swipe, escape, messages }
 
     /// The rows' container, under the field.
-    let content = LayoutReportingView()
+    let content = UIView()
     var onPick: (SearchPick) -> Void = { _ in }
     /// A tap on the dimmed page outside the card, the grabber or Cancel: close the sheet.
     var onDismiss: (Dismissal) -> Void = { _ in }
@@ -111,6 +114,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
     var onPan: (UIPanGestureRecognizer) -> Void = { _ in }
     /// Browse for Me for what is typed (the row under the field).
     var onBrowse: (String) -> Void = { _ in }
+    /// Messages beside the field on an empty tab (owner, 2026-12-13).
+    var onMessages: () -> Void = {}
     /// "Edit Favorites" from a long press on the favorites strip.
     var onEditFavorites: () -> Void = {} {
         didSet { favoritesStrip.onEdit = onEditFavorites }
@@ -132,17 +137,17 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
     /// The sheet's handle: it says "pull me down", and a tap on it closes too.
     private let grabber = UIButton(type: .custom)
     private let grabberBar = UIView()
+    let messagesButton = BarButton.makeMessagesButton(identifier: "search.messages")
     private let cancelButton = UIButton(type: .system)
-    private let pan = UIPanGestureRecognizer()
+    let pan: UIPanGestureRecognizer
     /// Follows the keyboard's top, so the sheet lays out again when the keyboard moves.
     private let keyboardProbe = UIView()
     private(set) var placement: SheetPlacement?
     private(set) var progress: CGFloat = 0
-    private let rowsClip = PassThroughView()
+    let rowsScroll = SearchRowsScrollView()
     private let rowsStack = UIStackView()
-    private var rowsTop: NSLayoutConstraint!
     /// The rows on screen, best first.
-    private var shownRows: [SuggestionRow] = []
+    private(set) var shownRows: [SuggestionRow] = []
     /// Rows fading out where they stood, outside the stack.
     private var leavingRows: [SuggestionRow] = []
     /// Rows ready for reuse.
@@ -170,6 +175,10 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
     static let sheetRadius: CGFloat = 32
     /// The card's margin around a top bar's field.
     static let dropdownMargin: CGFloat = Spacing.s
+    /// Between the open field and the Messages button beside it: the same gap Cancel uses.
+    static let messagesGap: CGFloat = Spacing.s
+    /// The width the open field gives up when Messages sits beside it: the gap and its 44 pt tap target.
+    static let messagesRoom: CGFloat = Metrics.tapTarget + messagesGap
     /// The field's distance under the sheet's top edge (Arc Search: 16 pt); the grabber sits in it.
     static let fieldInset: CGFloat = Spacing.l
     /// Between the field and the first row.
@@ -191,9 +200,21 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
         self.isPrivate = isPrivate
         overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
         tint.backgroundColor = isPrivate ? Palette.privateSheetTint : Palette.sheetTint
+        messagesButton.isPrivate = isPrivate
+        messagesButton.setNeedsUpdateConfiguration()
     }
 
-    override init(frame: CGRect) {
+    /// Draws the Messages button's selected face, unread dot and VoiceOver value from state (`applyMessagesEntry`).
+    func setMessages(selected: Bool, unread: MessagesUnread) {
+        messagesButton.applyMessagesFace(selected: selected, unread: unread)
+    }
+
+    override convenience init(frame: CGRect) {
+        self.init(frame: frame, pan: UIPanGestureRecognizer())
+    }
+
+    init(frame: CGRect, pan: UIPanGestureRecognizer) {
+        self.pan = pan
         super.init(frame: frame)
         accessibilityIdentifier = "searchSheet"
 
@@ -219,6 +240,21 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
         grabber.addAction(UIAction { [weak self] _ in self?.onDismiss(.grabber) }, for: .touchUpInside)
         card.addSubview(grabber)
 
+        messagesButton.configurationUpdateHandler = { button in
+            let barButton = button as? BarButton
+            let isPrivate = barButton?.isPrivate == true
+            if barButton?.isActive == true {
+                button.configuration?.baseForegroundColor = isPrivate ? Palette.privateAccent : Palette.accentOnPaper
+            } else {
+                button.configuration?.baseForegroundColor = isPrivate ? Palette.privateGlyph : Palette.ink
+            }
+            button.configuration?.imageColorTransformer = nil
+        }
+        messagesButton.addAction(UIAction { [weak self] _ in self?.onMessages() }, for: .primaryActionTriggered)
+        messagesButton.isHidden = true
+        messagesButton.alpha = 0
+        card.addSubview(messagesButton)
+
         var cancel = UIButton.Configuration.plain()
         cancel.title = String(localized: "Cancel")
         cancel.baseForegroundColor = Palette.accentOnPaper
@@ -230,19 +266,18 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
         cancelButton.isHidden = true
         card.addSubview(cancelButton)
 
-        content.onLayout = { [weak self] in self?.layOutRows() }
         card.addSubview(content)
 
-        // Under the rows: the favorites sit where the first rows would while the field is empty.
+        // Above the rows: the favorites stay fixed while the field is empty.
         favoritesStrip.onPick = { [weak self] url in self?.onPick(.page(url)) }
         favoritesStrip.translatesAutoresizingMaskIntoConstraints = false
         favoritesStrip.isHidden = true
         favoritesStrip.alpha = 0
         content.addSubview(favoritesStrip)
 
-        rowsClip.clipsToBounds = true
-        rowsClip.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(rowsClip)
+        rowsScroll.delegate = self
+        rowsScroll.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(rowsScroll)
 
         browseRow.translatesAutoresizingMaskIntoConstraints = false
         browseRow.addAction(UIAction { [weak self] _ in
@@ -254,27 +289,28 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
         rowsStack.axis = .vertical
         rowsStack.spacing = 0
         rowsStack.translatesAutoresizingMaskIntoConstraints = false
-        rowsClip.addSubview(rowsStack)
+        rowsScroll.addSubview(rowsStack)
 
         keyboardProbe.isHidden = true
         keyboardProbe.translatesAutoresizingMaskIntoConstraints = false
         addSubview(keyboardProbe)
 
-        // The stack hangs from the top; rows that do not fit above the keyboard stay out.
-        rowsTop = rowsStack.topAnchor.constraint(equalTo: rowsClip.topAnchor)
-        rowsOnContent = rowsClip.topAnchor.constraint(equalTo: content.topAnchor)
-        rowsUnderBrowse = rowsClip.topAnchor.constraint(equalTo: browseRow.bottomAnchor)
+        // The rows scroll under the favorites strip (while shown) or under Browse for Me.
+        rowsOnContent = rowsScroll.topAnchor.constraint(equalTo: content.topAnchor)
+        rowsUnderBrowse = rowsScroll.topAnchor.constraint(equalTo: browseRow.bottomAnchor)
         NSLayoutConstraint.activate([
-            rowsClip.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            rowsClip.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            rowsClip.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            rowsScroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            rowsScroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            rowsScroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             rowsOnContent,
             browseRow.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             browseRow.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             browseRow.topAnchor.constraint(equalTo: content.topAnchor),
-            rowsStack.leadingAnchor.constraint(equalTo: rowsClip.leadingAnchor),
-            rowsStack.trailingAnchor.constraint(equalTo: rowsClip.trailingAnchor),
-            rowsTop,
+            rowsStack.topAnchor.constraint(equalTo: rowsScroll.contentLayoutGuide.topAnchor),
+            rowsStack.bottomAnchor.constraint(equalTo: rowsScroll.contentLayoutGuide.bottomAnchor),
+            rowsStack.leadingAnchor.constraint(equalTo: rowsScroll.contentLayoutGuide.leadingAnchor),
+            rowsStack.trailingAnchor.constraint(equalTo: rowsScroll.contentLayoutGuide.trailingAnchor),
+            rowsStack.widthAnchor.constraint(equalTo: rowsScroll.frameLayoutGuide.widthAnchor),
             favoritesStrip.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             favoritesStrip.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             favoritesStrip.topAnchor.constraint(equalTo: content.topAnchor),
@@ -291,6 +327,9 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
         pan.addTarget(self, action: #selector(panned))
         pan.delegate = self
         card.addGestureRecognizer(pan)
+        // Pull-to-close runs first at the top of the rows on a downward drag; everywhere else `pan`
+        // fails at once and the rows scroll without delay.
+        rowsScroll.panGestureRecognizer.require(toFail: pan)
 
         // A full list's rows are made now, not on the first keystroke's frame.
         spareRows = (0..<FixedChoices.maxAddressBarSuggestions).map { _ in makeRow() }
@@ -321,6 +360,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
         let inner = min(1, max(0, (p - 0.05) / 0.3))
         content.alpha = inner
         grabber.alpha = inner
+        messagesButton.alpha = inner
         cancelButton.alpha = inner
         switch placement.style {
         case .sheet:
@@ -372,11 +412,25 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
             width: Self.grabberSize.width, height: Self.grabberSize.height
         )
         let field = placement.field.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        messagesButton.isHidden = !placement.showsMessages
+        if placement.showsMessages {
+            let side = Metrics.tapTarget
+            let x = isRTL ? field.minX - Self.messagesGap - side : field.maxX + Self.messagesGap
+            let target = CGRect(x: x, y: field.midY - side / 2, width: side, height: side)
+            if messagesButton.frame != target { messagesButton.frame = target }
+        }
         cancelButton.isHidden = !placement.showsCancel
         if placement.showsCancel {
-            cancelButton.frame = CGRect(
-                x: field.maxX, y: field.minY, width: frame.width - field.maxX, height: field.height
-            )
+            let target: CGRect
+            if isRTL {
+                let right = placement.showsMessages ? messagesButton.frame.minX : field.minX
+                target = CGRect(x: 0, y: field.minY, width: max(0, right), height: field.height)
+            } else {
+                let left = placement.showsMessages ? messagesButton.frame.maxX : field.maxX
+                target = CGRect(x: left, y: field.minY, width: max(0, frame.width - left), height: field.height)
+            }
+            if cancelButton.frame != target { cancelButton.frame = target }
         }
         // The rows: under the field, down to the keyboard (or the bottom edge without one).
         let top = field.maxY + Self.fieldGap
@@ -386,23 +440,49 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
             x: Self.rowsInset, y: top, width: frame.width - 2 * Self.rowsInset, height: max(0, bottom - top)
         )
         if content.frame != area { content.frame = area }
-        setProgress(progress)
-        layOutRows()
-    }
-
-    /// Only whole rows show: the space can change under them (keyboard, fold).
-    private func layOutRows() {
-        rowsClip.layoutIfNeeded()
-        guard !isApplying else { return }
-        for row in shownRows {
-            let fits = fits(row)
-            if row.fits != fits { setFits(fits, row) }
+        if !isApplying {
+            content.layoutIfNeeded()
+            clampRowsOffset()
         }
+        setProgress(progress)
     }
 
     /// The width Cancel needs beside a top bar's field.
     var cancelWidth: CGFloat {
         ceil(cancelButton.sizeThatFits(CGSize(width: 400, height: Metrics.tapTarget)).width)
+    }
+
+    /// True while the rows are scrolled to their top (or bouncing above it).
+    var isRowsAtTop: Bool {
+        rowsScroll.contentOffset.y <= -rowsScroll.adjustedContentInset.top + 0.5
+    }
+
+    /// Keeps `rowsScroll.contentOffset.y` within its scrollable range, shifting leaving rows so
+    /// they stay put on screen. Not while a finger holds the rows or they glide or bounce: the
+    /// scroll view settles itself.
+    private func clampRowsOffset() {
+        guard !rowsScroll.isTracking, !rowsScroll.isDragging, !rowsScroll.isDecelerating else { return }
+        let topOffset = -rowsScroll.adjustedContentInset.top
+        let clamped = max(
+            topOffset,
+            min(
+                rowsScroll.contentOffset.y,
+                rowsScroll.contentSize.height - rowsScroll.bounds.height + rowsScroll.adjustedContentInset.bottom
+            )
+        )
+        setRowsOffset(clamped)
+    }
+
+    /// Sets `rowsScroll.contentOffset.y` programmatically and shifts `leavingRows` by the same delta
+    /// so rows still fading out stay where they were on screen.
+    private func setRowsOffset(_ newOffset: CGFloat) {
+        let oldOffset = rowsScroll.contentOffset.y
+        guard newOffset != oldOffset else { return }
+        rowsScroll.contentOffset = CGPoint(x: 0, y: newOffset)
+        let delta = newOffset - oldOffset
+        for row in leavingRows {
+            row.frame.origin.y += delta
+        }
     }
 
     @objc private func panned() {
@@ -411,9 +491,19 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === pan else { return true }
+        guard placement?.style == .sheet else { return false }
+        // Pull-to-close from inside the rows only starts at the top; while scrolled down, dragging
+        // down scrolls the rows back up instead.
+        let inRows = rowsScroll.bounds.contains(pan.location(in: rowsScroll))
+        guard !inRows || isRowsAtTop else { return false }
         // A drag down, more down than sideways (the favorites scroll sideways).
         let velocity = pan.velocity(in: self)
         return velocity.y > 0 && velocity.y > abs(velocity.x)
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        guard scrollView === rowsScroll else { return }
+        Signposts.signposter.emitEvent(Signposts.suggestionsScroll)
     }
 
     /// Shows `suggestions`, best first, the first one nearest the field. Applied once per run
@@ -440,14 +530,15 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
     /// Empties the list at once (the sheet has closed and is out of sight).
     func clear() {
         pending = nil
+        setRowsOffset(-rowsScroll.adjustedContentInset.top)
         guard !current.isEmpty || favoritesShown else { return }
         current = []
         UIView.performWithoutAnimation { update([], showFavorites: false, animated: false) }
     }
 
     /// The most rows the sheet keeps: a full suggestion list, or the focused field's content
-    /// (copied link, the page, recent pages, closed tabs). Rows that don't fit above the field
-    /// stay out, so this only bounds the work.
+    /// (copied link, the page, recent pages, closed tabs). Every row is laid out in the scroll
+    /// view, so this bounds the work.
     static let maxRows = max(
         FixedChoices.maxAddressBarSuggestions,
         2 + FixedChoices.focusReadingList + FixedChoices.focusRecentPages + FixedChoices.focusClosedTabs
@@ -540,7 +631,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
         // The first rows after an empty list show at once, readable on the keystroke's frame:
         // there is no text there to crossfade from.
         let fillsEmpty = shownRows.isEmpty && leavingRows.isEmpty
-        // Where every row is on screen now, mid-animation included, in the clip's space.
+        let previousFirstID = shownRows.first?.identity
+        // Where every row is on screen now, mid-animation included, in `content`'s space.
         var before: [ObjectIdentifier: (frame: CGRect, alpha: CGFloat)] = [:]
         for row in shownRows + leavingRows {
             before[ObjectIdentifier(row)] = presented(row)
@@ -577,6 +669,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
             next.append(row)
         }
         let leaving = shownRows.filter { row in row.identity.map { shownByID[$0] === row } ?? false }
+        let nextFirstID = next.first?.identity
 
         // The stack runs top to bottom, best first.
         for row in leaving { rowsStack.removeArrangedSubview(row); row.removeFromSuperview() }
@@ -585,25 +678,35 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
             rowsStack.insertArrangedSubview(row, at: position)
         }
         shownRows = next
-        rowsTop.constant = showFavorites ? FavoritesStrip.height : 0
+        rowsOnContent.constant = showFavorites ? FavoritesStrip.height : 0
         isApplying = true
-        UIView.performWithoutAnimation { layoutIfNeeded() }
+        UIView.performWithoutAnimation {
+            layoutIfNeeded()
+            // Reset to the top only when the top row changes identity; never animate on keystrokes.
+            let topOffset = -rowsScroll.adjustedContentInset.top
+            if previousFirstID != nextFirstID {
+                setRowsOffset(topOffset)
+            } else {
+                clampRowsOffset()
+            }
+        }
         isApplying = false
 
-        // Leaving rows fade out where they stand, over the stack.
+        // Leaving rows fade out where they stand, in the scroll view's content coordinates so
+        // nothing drifts while scrolling.
         for row in leaving {
-            let seen = before[ObjectIdentifier(row)] ?? (row.frame, row.alpha)
+            let seen = before[ObjectIdentifier(row)] ?? (contentFrame(of: row), row.alpha)
             row.layer.removeAllAnimations()
             row.leaveToken += 1
             row.translatesAutoresizingMaskIntoConstraints = true
             row.transform = .identity
-            row.frame = seen.frame
+            row.frame = content.convert(seen.frame, to: rowsScroll)
             row.alpha = seen.alpha
             row.isUserInteractionEnabled = false
             row.accessibilityElementsHidden = true
             row.accessibilityIdentifier = nil
             if animated {
-                rowsClip.addSubview(row)
+                rowsScroll.addSubview(row)
                 leavingRows.append(row)
             } else {
                 spareRows.append(row)
@@ -613,26 +716,24 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
         // Each staying row starts from where it is on screen; a new one from nothing, in place.
         var moves: [(SuggestionRow, CGFloat)] = []
         for row in next {
-            let target: CGFloat = fits(row) ? 1 : 0
-            row.fits = target == 1
-            row.isUserInteractionEnabled = row.fits
-            row.accessibilityElementsHidden = !row.fits
+            row.isUserInteractionEnabled = true
+            row.accessibilityElementsHidden = false
             if entering.contains(ObjectIdentifier(row)) || !animated {
                 let fades = animated && !fillsEmpty
                 row.layer.removeAllAnimations()
                 row.transform = .identity
-                row.alpha = fades ? 0 : target
-                if fades { moves.append((row, target)) }
+                row.alpha = fades ? 0 : 1
+                if fades { moves.append((row, 1)) }
                 continue
             }
             guard let seen = before[ObjectIdentifier(row)] else {
-                row.alpha = target
+                row.alpha = 1
                 continue
             }
-            let now = clipFrame(of: row)
+            let now = contentFrame(of: row)
             let offset = seen.frame.midY - now.midY
             let moved = abs(offset) > 0.5
-            if !moved, abs(seen.alpha - target) < 0.01, row.layer.animationKeys()?.isEmpty ?? true {
+            if !moved, abs(seen.alpha - 1) < 0.01, row.layer.animationKeys()?.isEmpty ?? true {
                 continue
             }
             // Its place moved on screen though its index did not (the favorites came or went):
@@ -640,10 +741,10 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
             row.layer.removeAllAnimations()
             row.transform = .identity
             row.alpha = moved ? 0 : seen.alpha
-            moves.append((row, target))
+            moves.append((row, 1))
         }
         // VoiceOver reads best first.
-        rowsStack.accessibilityElements = next.filter(\.fits)
+        rowsStack.accessibilityElements = next
 
         if !animated {
             setFavoritesShown(showFavorites, animated: false)
@@ -764,47 +865,44 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
 
     // MARK: Geometry
 
-    /// A row's frame and opacity as on screen now (mid-animation included), in the clip's space.
+    /// A row's frame and opacity as on screen now (mid-animation included), in `content`'s space.
     private func presented(_ row: SuggestionRow) -> (frame: CGRect, alpha: CGFloat) {
         let layer = row.layer.presentation() ?? row.layer
         guard let superview = row.superview else { return (.zero, 0) }
-        return (superview.convert(layer.frame, to: rowsClip), CGFloat(layer.opacity))
+        return (superview.convert(layer.frame, to: content), CGFloat(layer.opacity))
     }
 
-    /// A row's resting frame (its transform left out), in the clip's space.
-    private func clipFrame(of row: SuggestionRow) -> CGRect {
+    /// A row's resting frame (its transform left out), in `content`'s space.
+    private func contentFrame(of row: SuggestionRow) -> CGRect {
         let size = row.bounds.size
-        let center = (row.superview ?? rowsStack).convert(row.center, to: rowsClip)
+        let center = (row.superview ?? rowsStack).convert(row.center, to: content)
         return CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
     }
-
-    /// Only whole rows show: one that would be cut by the keyboard (the clip's bottom) stays out.
-    private func fits(_ row: SuggestionRow) -> Bool {
-        clipFrame(of: row).maxY <= rowsClip.bounds.height + 0.5
-    }
-
-    private func setFits(_ fits: Bool, _ row: SuggestionRow) {
-        row.fits = fits
-        row.isUserInteractionEnabled = fits
-        row.accessibilityElementsHidden = !fits
-        row.alpha = fits ? 1 : 0
-        rowsStack.accessibilityElements = shownRows.filter(\.fits)
-    }
 }
 
-/// A view that says when it has laid out its subviews.
-final class LayoutReportingView: UIView {
-    var onLayout: () -> Void = {}
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        onLayout()
+/// The rows' vertical scroll view: scrolls natively with bounce and system indicators, cancels
+/// touches on `SuggestionRow` controls so dragging on any row scrolls smoothly, and lets touches
+/// on empty space below the last row pass through.
+final class SearchRowsScrollView: UIScrollView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        alwaysBounceVertical = true
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = true
+        contentInsetAdjustmentBehavior = .never
+        keyboardDismissMode = .none
+        delaysContentTouches = false
+        canCancelContentTouches = true
+        accessibilityIdentifier = "search.rows"
     }
-}
 
-/// A container that takes no touches itself, only through its subviews: the rows' clip covers the
-/// whole sheet content, and taps on its empty space reach the favorites under it or the sheet.
-final class PassThroughView: UIView {
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        true
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
         return hit === self ? nil : hit
@@ -845,8 +943,6 @@ final class SuggestionRow: UIControl {
     private(set) var identity: String?
     private var shown: SheetItem?
     private var shownIndex = -1
-    /// Whether the row fits in the space above the field (only whole rows show).
-    var fits = true
     /// The row's index in the list (0 is the best, nearest the field); a leaving row keeps the
     /// one it had.
     var place = -1

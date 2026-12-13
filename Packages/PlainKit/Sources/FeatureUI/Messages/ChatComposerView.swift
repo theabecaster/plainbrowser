@@ -37,7 +37,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     static let fieldRadius: CGFloat = sendDiameter / 2 + sendInset
     /// One-line field height, concentric with Send so top, bottom and trailing insets match.
     static let fieldMinHeight: CGFloat = sendDiameter + 2 * sendInset
-    /// Equal top and bottom text inset; with `fieldMinHeight` it keeps one default-size line visually centred.
+    /// The smallest top and bottom text inset; with `fieldMinHeight` it keeps one default-size line visually centred.
     static let textVerticalInset: CGFloat = 9.5
 
     /// Return on the on-screen keyboard makes a new line, as in Messages; Return on a hardware
@@ -126,7 +126,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatComposerView, _) in
             view.reconcileMentions(restyle: true)
-            view.fitText()
+            view.setNeedsLayout()
         }
 
         textView.backgroundColor = .clear
@@ -323,27 +323,24 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         let font = textView.font ?? .preferredFont(forTextStyle: .body)
         let width = textView.bounds.width > 0 ? textView.bounds.width : bounds.width - 80
         let rawHeight = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let currentVertical = textView.textContainerInset.top + textView.textContainerInset.bottom
-        let lineHeight = ceil(font.lineHeight)
-        let naturalOneLine = lineHeight + 2 * Self.textVerticalInset
-        let baseFitted = ceil(rawHeight + (2 * Self.textVerticalInset - currentVertical))
-        let inset = baseFitted <= naturalOneLine && naturalOneLine < Self.fieldMinHeight
-            ? (Self.fieldMinHeight - lineHeight) / 2
-            : Self.textVerticalInset
-        if textView.textContainerInset.top != inset || textView.textContainerInset.bottom != inset {
+        let currentTop = textView.textContainerInset.top
+        let currentBottom = textView.textContainerInset.bottom
+        let top = max(Self.textVerticalInset, (Self.fieldMinHeight - ceil(font.lineHeight)) / 2)
+        let content = ceil(rawHeight - currentTop - currentBottom)
+        let bottom = max(Self.textVerticalInset, Self.fieldMinHeight - top - content)
+        if currentTop != top || currentBottom != bottom {
             var insets = textView.textContainerInset
-            insets.top = inset
-            insets.bottom = inset
+            insets.top = top
+            insets.bottom = bottom
             textView.textContainerInset = insets
         }
-        if placeholderTop.constant != inset {
-            placeholderTop.constant = inset
+        if placeholderTop.constant != top {
+            placeholderTop.constant = top
         }
-        let limit = ceil(font.lineHeight * CGFloat(FixedChoices.messagesComposerMaxLines)) + 2 * inset
-        let fitted = ceil(rawHeight + (2 * inset - currentVertical))
-        let oneLine = max(lineHeight + 2 * inset, Self.fieldMinHeight)
-        let height = min(max(fitted, oneLine), limit)
-        textView.isScrollEnabled = fitted > limit
+        let fitted = top + content + bottom
+        let limit = ceil(font.lineHeight * CGFloat(FixedChoices.messagesComposerMaxLines)) + top + Self.textVerticalInset
+        let height = min(max(fitted, Self.fieldMinHeight), limit)
+        textView.isScrollEnabled = (top + content + Self.textVerticalInset) > limit
         guard textHeight.constant != height else { return }
         textHeight.constant = height
     }

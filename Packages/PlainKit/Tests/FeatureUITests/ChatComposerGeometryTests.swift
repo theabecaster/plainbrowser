@@ -97,6 +97,14 @@ import UIKit
         let scale = window.screen.scale
         let onePixel = scale > 0 ? 1 / scale : 1.0 / 3
         #expect(abs(composer.placeholder.frame.minY - (composer.textView.frame.minY + composer.textView.textContainerInset.top)) < onePixel + 0.001)
+
+        let singleLineTop = composer.textView.textContainerInset.top
+        composer.text = "First line\nSecond line"
+        window.layoutIfNeeded()
+        window.layoutIfNeeded()
+
+        #expect(composer.field.bounds.height > 40, "second line grows the field")
+        #expect(composer.textView.textContainerInset.top == singleLineTop, "first line does not move when a second line appears")
     }
 }
 #endif

@@ -2240,7 +2240,7 @@ extension MessagesEngine {
             secrets: config.secrets,
             rewrite: { ids in
                 do {
-                    try savePendingSignOutIDs(ids)
+                    try self.savePendingSignOutIDs(ids)
                 } catch {
                     Self.logFailure("messages.pendingSignOut", error)
                 }

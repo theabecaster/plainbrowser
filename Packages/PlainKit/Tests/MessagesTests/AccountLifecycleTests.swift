@@ -8957,6 +8957,8 @@ import Testing
                 let initialSession = try #require(MessagesSessionFile.read(shared.session))
                 let mark = MessagesSessionEndMark(generation: initialSession.generation, token: tokenRaw, ended: .banned)
                 #expect(mark.publish(in: shared) == true)
+                // Only the status call may show the ban: otherwise the sign-up settings fetch, still in flight, can learn it first (403 account_banned) and the mark check never asks.
+                await phaseServer.banShowsOnlyInStatus("ana")
                 await phaseServer.ban("ana", rule: 1)
 
                 // Inject unreadable on `Messages/session`: `checkSessionEndMark` must preserve the

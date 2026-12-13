@@ -1430,6 +1430,24 @@ import UIKit
         #expect(!contextRow.isHidden, "ending the hidden visit hid the edit preview for an ordinary message")
     }
 
+    /// Sending a text in a chat with nothing hidden and no hidden visit open leaves `hiddenVisit`
+    /// untouched (`HiddenVisit()`), so `hiddenModelChanged()` keeps taking its fast exit instead of
+    /// walking the whole history on every model change.
+    @Test(.timeLimit(.minutes(1)))
+    func aSendWithNoVisitOpenLeavesTheHiddenVisitUntouched() async throws {
+        let screen = try await open(history(60))
+        let controller = screen.controller
+        try await settle(screen) { !$0.controller.measureInFlight }
+        try #require(controller.hiddenVisit == HiddenVisit(), "plain chat should open with an untouched hidden visit")
+
+        let sentID = try #require(send(screen, "On my way"))
+        #expect(controller.hiddenVisit == HiddenVisit(), "sending with no hidden visit open should leave hiddenVisit untouched")
+        try await settle(screen) { screen in
+            screen.controller.rows.last?.id.message == sentID && !screen.controller.measureInFlight
+        }
+        #expect(controller.hiddenVisit == HiddenVisit(), "hiddenVisit should stay untouched after the sent message settles")
+    }
+
     /// In a windowed long chat, a revealed hidden message near the oldest edge slides out of the
     /// loaded window as arrivals come in while its rows are still displayed on screen (or held in
     /// `rowsAfterMenu` under an open message menu) waiting for the off-main replacement measure.

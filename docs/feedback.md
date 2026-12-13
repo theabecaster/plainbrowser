@@ -215,6 +215,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     full-target runs on `dev` `6f6635143` on a test Mac. Not yet triaged.
   - **`MessagesTests` `CardBuilderPlatformTests/anInstagramShareLinkBuildsTheReelsCard`:**
     failed once in a full-target run because the card built without its picture. Not yet triaged.
+    Seen again 2026-12-13 in tier 1 (account-session-object), passed alone.
+  - **`MessagesTests` `AccountLifecycleTests/signOutSealFailuresDropOnlyDeterministicRows`:**
+    failed in a full-target `swift test` run (tier 1, lane account-session-object, 2026-12-13) and
+    passed alone. Not yet triaged.
   - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
     hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
   - **UI tests (`SwipeBackTests/testConversationContentSwipePopsOffABubble`, quarantined):**

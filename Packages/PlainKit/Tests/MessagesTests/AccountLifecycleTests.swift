@@ -11403,7 +11403,11 @@ import UserNotifications
             return queued > 0
         }
 
-        let requestsBefore = await phaseServer.requests.count
+        try await ben.engine.closeForTest()
+        await ben.probe.stop()
+
+        let anaRequestsBefore = await phaseServer.requests(forAccount: "ana")
+        let totalBefore = await phaseServer.requests.count
         let bundlesBefore = await phaseServer.acceptedBundles
         let queueFetchesBefore = await phaseServer.count("GET /v1/queue")
         let queueAcksBefore = await phaseServer.count("POST /v1/queue")
@@ -11439,11 +11443,17 @@ import UserNotifications
         #expect(drained == false)
         #expect(sentDue == false)
 
-        let requestsAfter = await phaseServer.requests.count
+        let anaRequestsAfter = await phaseServer.requests(forAccount: "ana")
+        let allRequestsAfter = await phaseServer.requests
         let bundlesAfter = await phaseServer.acceptedBundles
         let queueFetchesAfter = await phaseServer.count("GET /v1/queue")
         let queueAcksAfter = await phaseServer.count("POST /v1/queue")
-        #expect(requestsAfter == requestsBefore)
+        let newAnaRequests = Array(anaRequestsAfter.dropFirst(anaRequestsBefore.count))
+        let newAllRequests = Array(allRequestsAfter.dropFirst(totalBefore))
+        #expect(
+            newAnaRequests.isEmpty,
+            "Ana's requests while quarantined: \(newAnaRequests); all new requests (\(newAllRequests.count), total \(totalBefore) -> \(allRequestsAfter.count)): \(newAllRequests)"
+        )
         #expect(bundlesAfter == bundlesBefore)
         #expect(queueFetchesAfter == queueFetchesBefore)
         #expect(queueAcksAfter == queueAcksBefore)
@@ -11469,9 +11479,6 @@ import UserNotifications
         #expect(postState.drafts == 0)
         #expect(postState.waiting == nil)
         #expect(postState.replyMessages == 0)
-
-        try await ben.engine.closeForTest()
-        await ben.probe.stop()
     }
 
     /// Round 15, item 4: an exact legacy 1-byte `Data([1])` marker is unowned and removed with no

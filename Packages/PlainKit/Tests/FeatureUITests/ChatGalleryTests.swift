@@ -2666,6 +2666,83 @@ import UIKit
         }
     }
 
+    /// Two cells showing the same downloading file (such as old and new cells during an animated
+    /// pin move) must each own their own `ChatProgressRing` so UIKit's accessory manager never
+    /// loops moving one shared view between them; reconfiguring one cell keeps its ring.
+    @MainActor @Test func twoCellsShowingOneDownloadingFileNeverShareItsRing() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        await model.picturesWritten()
+        let fileMessageID = UUID()
+        var fileMessage = ChatMessage(id: fileMessageID, sender: model.me, isOwn: true, text: "", date: model.now)
+        fileMessage.file = ChatFile(name: "Report.pdf", mimeType: "application/pdf", byteSize: 48_000, state: .loading)
+        var history = model.messages(in: chat)
+        history.append(fileMessage)
+        model.replaceHistory(history, in: chat)
+
+        let host = StubHost()
+        host.hidesMedia = false
+        try await withOpenInfo(model, chat, host: host) { controller, window in
+            controller.pickForTest(.files)
+            try await until(controller, "the loading file is listed on Files", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.selectedTab == .files
+                    && !controller.readingForTest
+                    && controller.listedForTest.contains { $0.message == fileMessageID && $0.file?.state == .loading }
+            }
+            let loadingCandidate = controller.listedForTest.first { $0.message == fileMessageID && $0.file?.state == .loading }
+            let loadingItem = try #require(loadingCandidate)
+
+            func findRing(in view: UIView) -> ChatProgressRing? {
+                if let ring = view as? ChatProgressRing { return ring }
+                for subview in view.subviews {
+                    if let found = findRing(in: subview) { return found }
+                }
+                return nil
+            }
+
+            let container = UIView(frame: CGRect(x: 0, y: 0, width: 370, height: 160))
+            window.addSubview(container)
+            let cellA = UICollectionViewListCell(frame: CGRect(x: 0, y: 0, width: 370, height: 64))
+            let cellB = UICollectionViewListCell(frame: CGRect(x: 0, y: 72, width: 370, height: 64))
+            container.addSubview(cellA)
+            container.addSubview(cellB)
+            defer {
+                cellA.accessories = []
+                cellB.accessories = []
+                container.removeFromSuperview()
+            }
+
+            controller.configureLineForTest(cellA, loadingItem)
+            controller.configureLineForTest(cellB, loadingItem)
+
+            cellA.setNeedsLayout()
+            cellA.layoutIfNeeded()
+            let ringA = try #require(findRing(in: cellA), "cell A has a progress ring accessory")
+
+            cellB.setNeedsLayout()
+            cellB.layoutIfNeeded()
+            let ringB = try #require(findRing(in: cellB), "cell B has a progress ring accessory")
+
+            #expect(ringA !== ringB, "two cells for one downloading file must not share a ChatProgressRing")
+            let superviewA = try #require(ringA.superview, "cell A's ring is installed in a superview")
+            let superviewB = try #require(ringB.superview, "cell B's ring is installed in a superview")
+            #expect(superviewA.isDescendant(of: cellA), "cell A's ring stays inside cell A")
+            #expect(superviewB.isDescendant(of: cellB), "cell B's ring stays inside cell B")
+
+            // Reconfiguring cell A for the same item keeps its existing ring instance.
+            controller.configureLineForTest(cellA, loadingItem)
+            cellA.setNeedsLayout()
+            cellA.layoutIfNeeded()
+            let ringAAfter = try #require(findRing(in: cellA), "cell A still has a progress ring after reconfigure")
+            #expect(ringAAfter === ringA, "reconfiguring cell A reuses its existing ChatProgressRing")
+            #expect(ringAAfter.superview?.isDescendant(of: cellA) == true, "cell A's reused ring stays inside cell A")
+            #expect(ringB.superview?.isDescendant(of: cellB) == true, "reconfiguring cell A leaves cell B's ring inside cell B")
+        }
+    }
+
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.
     @MainActor final class StubHost: ChatGalleryHost {
         struct NoteCall {

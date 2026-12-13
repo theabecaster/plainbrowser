@@ -2748,15 +2748,18 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         cell.backgroundConfiguration = background
         var accessories: [UICellAccessory] = []
         if item.file?.state == .remote {
+            detachFileRing(for: cell)
             accessories.append(.customView(configuration: .init(customView: Self.accessory("arrow.down.circle", color: Palette.accentOnPaper), placement: .trailing())))
         } else if item.file?.state == .loading {
             // The chat's ring, where the download's arrow was (design §5.2).
-            let ring = fileRings[item.id] ?? ChatProgressRing(frame: CGRect(x: 0, y: 0, width: Self.fileRingSide, height: Self.fileRingSide))
-            fileRings[item.id] = ring
+            let ring = existingFileRing(in: cell) ?? ChatProgressRing(frame: CGRect(x: 0, y: 0, width: Self.fileRingSide, height: Self.fileRingSide))
+            trackFileRing(ring, for: item.id, in: cell)
             ring.set(fractions[item.id] ?? nil)
             accessories.append(.customView(configuration: .init(
                 customView: ring, placement: .trailing(), reservedLayoutWidth: .custom(Self.fileRingSide), maintainsFixedSize: true
             )))
+        } else {
+            detachFileRing(for: cell)
         }
         if item.isPinned {
             accessories.append(.customView(configuration: .init(customView: Self.accessory("pin.fill", color: Palette.inkSecondary), placement: .trailing())))
@@ -2767,10 +2770,58 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// A file row's download ring: the row's trailing glyph's room.
     static let fileRingSide: CGFloat = 28
-    /// The rings of files on their way, by item: the transfer's ticks move the same ring.
-    private var fileRings: [String: ChatProgressRing] = [:]
+    /// Live download rings per item (weak): each cell owns its own ring so two cells showing the
+    /// same item (e.g. during an animated pin move) never share one view, and transfer ticks reach
+    /// every live ring for that item.
+    private var fileRings: [String: NSHashTable<ChatProgressRing>] = [:]
+    /// Each list cell's own download ring (weak-to-weak), so reconfiguring a cell keeps its ring.
+    private let cellFileRings = NSMapTable<UICollectionViewListCell, ChatProgressRing>.weakToWeakObjects()
+    /// Which item each live ring is registered under, so a reused cell's ring leaves its old item.
+    private let fileRingItems = NSMapTable<ChatProgressRing, NSString>.weakToStrongObjects()
     /// The download rings follow `transfer(of:)` while anything listed is on its way.
     private var tracksTransfers = false
+
+    private func existingFileRing(in cell: UICollectionViewListCell) -> ChatProgressRing? {
+        guard let ring = cellFileRings.object(forKey: cell) else { return nil }
+        guard !cell.accessories.isEmpty else {
+            detachFileRing(for: cell)
+            return nil
+        }
+        return ring
+    }
+
+    private func trackFileRing(_ ring: ChatProgressRing, for id: String, in cell: UICollectionViewListCell) {
+        if let previous = fileRingItems.object(forKey: ring) {
+            let previousID = previous as String
+            if previousID != id, let old = fileRings[previousID] {
+                old.remove(ring)
+                if old.allObjects.isEmpty { fileRings.removeValue(forKey: previousID) }
+            }
+        }
+        let rings: NSHashTable<ChatProgressRing>
+        if let existing = fileRings[id] {
+            rings = existing
+        } else {
+            rings = .weakObjects()
+            fileRings[id] = rings
+        }
+        rings.add(ring)
+        cellFileRings.setObject(ring, forKey: cell)
+        fileRingItems.setObject(id as NSString, forKey: ring)
+    }
+
+    private func detachFileRing(for cell: UICollectionViewListCell) {
+        guard let ring = cellFileRings.object(forKey: cell) else { return }
+        cellFileRings.removeObject(forKey: cell)
+        if let previous = fileRingItems.object(forKey: ring) {
+            let previousID = previous as String
+            if let old = fileRings[previousID] {
+                old.remove(ring)
+                if old.allObjects.isEmpty { fileRings.removeValue(forKey: previousID) }
+            }
+            fileRingItems.removeObject(forKey: ring)
+        }
+    }
 
     /// Starts following the transfers when an item listed is on its way.
     /// Called when a listed item is on its way (`ListPlan.anyLoading`).
@@ -2798,7 +2849,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// reads nothing, and the following ends until one starts.
     private func updateTransfers() {
         let loading = loadingIDs.compactMap { byID[$0] }.filter(Self.isLoading)
-        fileRings = fileRings.filter { id, _ in loading.contains { $0.id == id && $0.file != nil } }
+        let loadingFiles = Set(loading.lazy.filter { $0.file != nil }.map(\.id))
+        fileRings = fileRings.filter { id, rings in
+            loadingFiles.contains(id) && !rings.allObjects.isEmpty
+        }
         guard !loading.isEmpty else {
             tracksTransfers = false
             fractions = [:]
@@ -2807,7 +2861,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var fractions: [String: Double?] = [:]
         for item in loading { fractions[item.id] = model.transfer(of: item.message) }
         self.fractions = fractions
-        for (id, ring) in fileRings { if let fraction = fractions[id] { ring.set(fraction) } }
+        for (id, rings) in fileRings {
+            guard let fraction = fractions[id] else { continue }
+            for ring in rings.allObjects { ring.set(fraction) }
+        }
         for indexPath in collectionView.indexPathsForVisibleItems {
             guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let fraction = fractions[id],
                   let cell = collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell else { continue }
@@ -3763,6 +3820,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The cell showing the item now, if it is on screen.
     func cellForTest(_ id: String) -> UICollectionViewCell? {
         dataSource.indexPath(for: .gallery(id)).flatMap(collectionView.cellForItem(at:))
+    }
+    /// Configures a file or link row cell as the list's `line` registration does.
+    func configureLineForTest(_ cell: UICollectionViewListCell, _ item: ChatGalleryItem) {
+        configureLine(cell, item)
     }
     /// Whether a link picture is kept for the item.
     func hasLinkPictureForTest(_ item: ChatGalleryItem) -> Bool {

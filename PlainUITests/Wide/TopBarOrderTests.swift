@@ -51,6 +51,7 @@ final class TopBarOrderTests: XCTestCase {
     /// arriving, Back and Forward, the collapse and the regrow, the switcher, a new tab and a tab
     /// switch, a layout switch, a rotation.
     func testBackLeadsForwardThroughEveryTransition() throws {
+        try skipIfDuoRotation()
         let app = try launch("above")
         check(app, after: "launch")
         app.go(to: server.address("/opener"), heading: "Opener Page")
@@ -110,19 +111,7 @@ final class TopBarOrderTests: XCTestCase {
         }
     }
 
-    /// Settings > Tab Layout > `choice`, then Done (as DuoTests).
     private func chooseTabLayout(_ app: XCUIApplication, _ choice: String) {
-        let more = app.buttons["more"]
-        (more.exists ? more : app.buttons["sideTabs.more"]).tap()
-        let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitFor(timeout: 3))
-        settings.tap()
-        let layout = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tab Layout'")).firstMatch
-        XCTAssertTrue(layout.waitFor(timeout: 3), "Tab Layout is in Settings")
-        layout.tap()
-        let option = app.buttons[choice]
-        XCTAssertTrue(option.waitFor(timeout: 2), "\"\(choice)\" is not a Tab Layout choice")
-        option.tap()
-        app.buttons["Done"].tap()
+        app.chooseTabLayout(choice)
     }
 }

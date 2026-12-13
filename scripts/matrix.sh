@@ -74,6 +74,7 @@ ROWS=(
   "duo-inner-portrait-dark|iPhone-Duo|Open+Rotate Right|large|dark|normal|"
   "se-dark|iPhone-SE-3rd-generation|portrait|large|dark|normal|"
   "17-motion|iPhone-17|portrait|large|light|reduce|"
+  "duo-inner-motion|iPhone-Duo|Open|large|light|reduce|"
   "17-contrast|iPhone-17|portrait|large|light|contrast|"
   "17-dark-contrast|iPhone-17|portrait|large|dark|contrast|"
   "17-ax5|iPhone-17|portrait|accessibility-extra-extra-extra-large|light|normal|"
@@ -86,6 +87,7 @@ ROWS=(
   # (window:<orientation>:<width>x<height>, `-PlainWindowSize`, Windowed Apps on).
   "ipad-mini|iPad-mini-A20-Pro|portrait|large|light|normal|quick"
   "ipad-mini-land|iPad-mini-A20-Pro|landscape|large|light|normal|"
+  "ipad-mini-motion|iPad-mini-A20-Pro|portrait|large|light|reduce|"
   "ipad-air|iPad-Air-11-inch-M4|portrait|large|light|normal|"
   "ipad-air-land|iPad-Air-11-inch-M4|landscape|large|light|normal|"
   "ipad-pro|iPad-Pro-13-inch-M5-12GB|portrait|large|light|normal|"
@@ -148,10 +150,12 @@ pick_shots() {
       (( area > best_area )) && { best=$f; best_area=$area; }
     done
     [[ -n $best ]] || best=$(ls -S $dir/$base@*.png | head -1)
+    # -auto-orient: a screenshot carries its screen's orientation as metadata (the Duo open is a
+    # portrait buffer marked RightTop); the sheets drew it sideways without it.
     if [[ -n $crop && $best == *@2560x1440.png ]]; then
-      magick $best -crop $crop +repage $dir/$base.png
+      magick $best -auto-orient -crop $crop +repage $dir/$base.png
     else
-      magick $best $dir/$base.png
+      magick $best -auto-orient $dir/$base.png
     fi
     [[ -n $crop && ${best:t} != *@2560x1440.png ]] && foreign=1
     rm -f $dir/$base@*.png(N)

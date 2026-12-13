@@ -164,6 +164,9 @@ public enum PassportRoute: Sendable, Equatable {
     /// Add Friends with a username typed and looked up ("Add @leo" in a comment's menu, New
     /// Message's last row).
     case find(String)
+    /// Notices (docs/research/mod-notices-design.md §4), over the Passport's first screen: the
+    /// toast's Show and the account push. A banned account opens it over its ban notice.
+    case notices
 }
 
 /// The Passport as one object: the sign-up flow, the signed-in screen, the sheets over it and
@@ -171,7 +174,7 @@ public enum PassportRoute: Sendable, Equatable {
 @MainActor
 @Observable
 public final class PassportCoordinator {
-    enum Route: Hashable { case addFriends, profile }
+    enum Route: Hashable { case addFriends, profile, notices }
     /// The sheet's first screen: the Passport's home, or Add Friends when a Messages control
     /// opened it (its Done closes the sheet).
     enum Root: Equatable { case home, addFriends }
@@ -204,13 +207,43 @@ public final class PassportCoordinator {
     /// People Nearby's drop-down on the home (docs/research/nearby.md); nil where the host has no
     /// radio for it.
     public var nearby: PassportNearby?
+    /// The account's Notices; nil where the host has none (no Messages, or a build without them).
+    public var notices: NoticesCenter?
 
     /// A conversation to open: the host closes the Passport and shows it.
     @ObservationIgnored public var onOpenConversation: ((String) -> Void)?
+    /// Captures originating browser and side-pane ticket synchronously at the person's action,
+    /// BEFORE any async work (`service.accept`, `service.add`) or dismissal (B3).
+    @ObservationIgnored public var prepareOpenConversation: (() -> (@MainActor (_ conversationID: String) -> Void))?
+    /// Delivers a conversation with a prepared closure after dismissing the Passport (wired by
+    /// `PassportHost`; B3).
+    @ObservationIgnored var onDeliverPreparedConversation: ((_ id: String, _ deliver: @escaping @MainActor (String) -> Void) -> Void)?
+    /// A web page Notices links to (the support page, the rules): the host closes the Passport
+    /// and opens it in a tab. Nil leaves it to the system.
+    @ObservationIgnored public var onOpenURL: ((URL) -> Void)?
+
+    /// Notices' links: in a tab of Plain's, the Passport closing first, where the host can.
+    var noticesOpenURL: OpenURLAction {
+        OpenURLAction { [weak self] url in
+            guard let open = self?.onOpenURL else { return .systemAction }
+            open(url)
+            return .handled
+        }
+    }
     /// A new account finished its print.
     @ObservationIgnored public var onSignedUp: (() -> Void)?
+    /// Captures originating browser and side-pane ticket synchronously when sign-up starts,
+    /// BEFORE async handle save, print hold, notification permission, or dismissal.
+    @ObservationIgnored public var prepareSignedUp: (() -> (@MainActor () -> Void)?)?
+    /// Delivers a prepared sign-up closure after dismissing the Passport (wired by `PassportHost`).
+    @ObservationIgnored var onDeliverPreparedSignedUp: ((@escaping @MainActor () -> Void) -> Void)?
     /// An existing account signed in.
     @ObservationIgnored public var onSignedIn: (() -> Void)?
+    /// Captures originating browser and side-pane ticket synchronously when sign-in starts,
+    /// BEFORE async authentication, readiness wait, notification permission, or dismissal.
+    @ObservationIgnored public var prepareSignedIn: (() -> (@MainActor () -> Void)?)?
+    /// Delivers a prepared sign-in closure after dismissing the Passport (wired by `PassportHost`).
+    @ObservationIgnored var onDeliverPreparedSignedIn: ((@escaping @MainActor () -> Void) -> Void)?
     /// Report… and Block on a request, without accepting it (review M17): the host shows
     /// safety's sheet or confirmation over the Passport. Nil: the request's menu leaves it out.
     @ObservationIgnored public var onReportRequest: ((FriendRequest) -> Void)?
@@ -230,6 +263,21 @@ public final class PassportCoordinator {
         self.entries = entries
         flow = PassportFlow(service: service, authorizer: authorizer, environment: environment, music: music)
         home = PassportHomeModel(service: service, authorizer: authorizer, environment: environment)
+        flow.prepareSignedIn = { [weak self] in self?.prepareSignedIn?() }
+        flow.onDeliverPreparedSignedIn = { [weak self] deliver in
+            guard let self else { return }
+            // A link or Add Friends that waited for the sign-in comes first; else the host takes over.
+            if !self.resumePendingAdd(), !self.resumePendingRoute() {
+                if let handle = self.onDeliverPreparedSignedIn { handle(deliver) } else { deliver() }
+            }
+        }
+        flow.prepareSignedUp = { [weak self] in self?.prepareSignedUp?() }
+        flow.onDeliverPreparedSignedUp = { [weak self] deliver in
+            guard let self else { return }
+            if !self.resumePendingAdd(), !self.resumePendingRoute() {
+                if let handle = self.onDeliverPreparedSignedUp { handle(deliver) } else { deliver() }
+            }
+        }
         flow.onSignedIn = { [weak self] in
             guard let self else { return }
             // A link or Add Friends that waited for the sign-in comes first; else the host takes over.
@@ -238,6 +286,13 @@ public final class PassportCoordinator {
         flow.onSignedUp = { [weak self] in
             guard let self else { return }
             if !self.resumePendingAdd(), !self.resumePendingRoute() { self.onSignedUp?() }
+        }
+        home.prepareOpenConversation = { [weak self] in
+            self?.prepareConversationDelivery() ?? { [weak self] id in self?.onOpenConversation?(id) }
+        }
+        home.onDeliverPreparedConversation = { [weak self] id, deliver in
+            guard let self else { return }
+            if let handle = self.onDeliverPreparedConversation { handle(id, deliver) } else { deliver(id) }
         }
         home.onOpenConversation = { [weak self] id in self?.onOpenConversation?(id) }
     }
@@ -305,6 +360,23 @@ public final class PassportCoordinator {
     }
 
     public func open(_ route: PassportRoute) {
+        if route == .notices {
+            // Any session of the account, banned too; signed out there is nothing to show.
+            guard notices != nil, service.account.account != nil || service.account == .banned else { return }
+            Signposts.signposter.emitEvent(Signposts.passportLink, "notices")
+            root = .home
+            path = [.notices]
+            // Nothing the Passport presents stays over it (review 125-2, 133-4), as for the ban notice.
+            found = nil
+            showsScanner = false
+            showsMyCode = false
+            showsJoinCode = false
+            pendingJoinText = nil
+            scansAfterJoinAllow = false
+            joinAllow = nil
+            entry = nil
+            return
+        }
         guard service.account.account?.handle != nil else {
             pendingRoute = route
             return
@@ -328,7 +400,8 @@ public final class PassportCoordinator {
     /// The account was banned while the Passport was up: everything over its first screen goes,
     /// so the notice and its Sign Out and Delete Account are what shows (review M16).
     func showBanNotice() {
-        path = []
+        // Notices stays: a banned account can read them and appeal (api §12b).
+        path = path.filter { $0 == .notices }
         root = .home
         found = nil
         showsScanner = false
@@ -417,11 +490,26 @@ public final class PassportCoordinator {
         await PassportNotificationsAsk.shared.refresh()
     }
 
-    /// A found card or the scanner's row led to a conversation.
-    func open(conversation id: String) {
+    /// Captures a prepared conversation delivery closure synchronously at the person's action,
+    /// BEFORE any async acceptance, lookup, or dismissal (B3).
+    public func prepareConversationDelivery() -> (@MainActor (String) -> Void)? {
+        prepareOpenConversation?()
+    }
+
+    /// A found card, Add Friends, or the scanner's row led to a conversation. When `deliver` was
+    /// captured before async work, it is carried through dismissal without recapturing a ticket (B3).
+    func open(conversation id: String, deliver: (@MainActor (String) -> Void)? = nil) {
         found = nil
         showsScanner = false
         showsMyCode = false
+        if let deliver {
+            if let onDeliverPreparedConversation {
+                onDeliverPreparedConversation(id, deliver)
+            } else {
+                deliver(id)
+            }
+            return
+        }
         onOpenConversation?(id)
     }
 }

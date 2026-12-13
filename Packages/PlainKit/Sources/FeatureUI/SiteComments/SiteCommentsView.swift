@@ -64,6 +64,7 @@ public struct SiteCommentsView: View {
                 openConversation: { conversation in
                     if let message = model.onMessageFriend { message(conversation) } else { model.person = nil }
                 },
+                prepareOpenConversation: model.prepareMessageFriend,
                 // A mentioned person's card reports nobody: Plain reports the comment's writer,
                 // from the comment's menu.
                 report: !shown.isMention && model.canReport(shown.comment) ? { model.reportFromCard(shown) } : nil,

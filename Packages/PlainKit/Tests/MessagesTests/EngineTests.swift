@@ -212,16 +212,21 @@ import Testing
     /// No answer from the server: the outbox waits 0.5, 1, 2 s and sends the same bundle again
     /// until it is taken. One message arrives.
     @Test func outboxRetriesWithBackoff() async throws {
+        #expect((1...3).map { MessagesEngine.outboxDelay(attempts: $0) } == [0.5, 1, 2])
         let pair = try await Pair.make()
         await pair.server.fail("/v1/bundles", times: 3)
         _ = await pair.ana.send("eventually", in: pair.conversation)
         #expect(await pair.ana.item("eventually", in: pair.conversation)?.delivery == .sending)
         try await eventually("delivered after the retries") { await pair.ben.texts(in: pair.conversation) == ["eventually"] }
         try await eventually("sent") { await pair.ana.item("eventually", in: pair.conversation)?.delivery ?? .sending >= .sent }
-        // The outbox's own waits, in order (a few milliseconds pass between scheduling and waiting).
-        let waits = pair.sleeps.all.map { ($0 * 10).rounded() / 10 }.filter { [0.5, 1, 2].contains($0) }
-        #expect(waits.contains(0.5) && waits.contains(1) && waits.contains(2))
-        #expect(waits.firstIndex(of: 0.5)! < waits.firstIndex(of: 2)!)
+        // The outbox's own waits, in order. Real time passing between scheduling and waiting (and the
+        // other device advancing the shared clock) only shortens recorded waits, so each step uses a
+        // downward-tolerant window.
+        let sleeps = pair.sleeps.all
+        let first = try #require(sleeps.firstIndex { $0 > 0.05 && $0 <= 0.55 }, "expected a 0.5s backoff wait in \(sleeps)")
+        let second = try #require(sleeps.firstIndex { $0 > 0.55 && $0 <= 1.05 }, "expected a 1s backoff wait in \(sleeps)")
+        let third = try #require(sleeps.firstIndex { $0 > 1.55 && $0 <= 2.05 }, "expected a 2s backoff wait in \(sleeps)")
+        #expect(first < second && second < third, "expected 0.5s, 1s, 2s backoff waits in order in \(sleeps)")
         #expect(await pair.server.count("POST /v1/bundles") >= 4)
         #expect(await pair.ana.probe.unsent == 0)
         await pair.stop()
@@ -499,7 +504,7 @@ import Testing
         _ = await pair.ana.send("gone soon", in: pair.conversation)
         try await eventually("sent") { await pair.ana.item("gone soon", in: pair.conversation)?.delivery ?? .sending >= .sent }
         let account = try #require(ID16(uuidString: await pair.ana.accountID))
-        await pair.ana.engine.signOut()
+        try await pair.ana.engine.signOut()
         try await eventually("signed out") { await pair.ana.probe.account == .signedOut }
         try await eventually("lists emptied") { await pair.ana.probe.conversations.isEmpty }
         #expect(try pair.ana.secrets.read(.session) == nil)
@@ -539,7 +544,7 @@ import Testing
         // A conversation this device does not know keeps the record.
         #expect(await pair.ana.engine.enqueueHandoff(clientID: Identifiers.makeClientID(nowMs: pair.clock.now).uuidString, message: shared, conversationID: ID16.random().uuidString, createdAt: Date()) == false)
 
-        await pair.ana.engine.signOut()
+        try await pair.ana.engine.signOut()
         let after = try #require(MessagesSessionFile.read(files.session))
         #expect(!after.signedIn && after.generation > session.generation && after.accountID == nil)
         #expect(!FileManager.default.fileExists(atPath: files.trustSnapshot.path))

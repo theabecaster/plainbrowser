@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import Foundation
 import Messages
 import MessagesCore
@@ -64,7 +65,12 @@ import UIKit
         /// What the person started in the window (a tap, a key, Back, a link they followed).
         var actions = 0
         var commentMentionActions: Int { actions }
+        /// The window's side-pane intent gate (captures tap-time tickets for the pane gate).
+        var paneGate = IntentGate()
+        func sidePaneTicket() -> IntentGate.Ticket { paneGate.ticket() }
         var opened: [CommentMentionTarget] = []
+        /// The pane causes passed to `openCommentMention`.
+        var openedCauses: [PaneCause] = []
         /// What the check in the opening turn said.
         var checks: [Bool] = []
         /// The opening turn waits (a sheet giving way) until `runDeferred`.
@@ -73,8 +79,9 @@ import UIKit
 
         func openCommentMention(
             _ target: CommentMentionTarget, check: @escaping @MainActor () -> Bool, otherwise: @escaping @MainActor () -> Void,
-            signpost: CommentMentionSignpost
+            signpost: CommentMentionSignpost, cause: PaneCause
         ) {
+            openedCauses.append(cause)
             let turn: @MainActor () -> Void = { [weak self] in
                 guard let self else { return }
                 let valid = check()
@@ -96,12 +103,15 @@ import UIKit
         /// The chat path's opening: what its check said; where it went (nil: Messages) goes to
         /// `onChat`.
         var chatChecks: [Bool] = []
+        /// The pane causes passed to `openCommentMentionChat`.
+        var chatCauses: [PaneCause] = []
         var onChat: (@MainActor (String?) -> Void)?
         /// The chat path's opening turn waits (a sheet giving way) until `runDeferredChats`.
         var defersChat = false
         private(set) var deferredChats: [@MainActor () -> Void] = []
 
-        func openCommentMentionChat(conversationID: String?, check: @escaping @MainActor () -> Bool) {
+        func openCommentMentionChat(conversationID: String?, check: @escaping @MainActor () -> Bool, cause: PaneCause) {
+            chatCauses.append(cause)
             let turn: @MainActor () -> Void = { [weak self] in
                 guard let self else { return }
                 let valid = check()
@@ -1490,6 +1500,113 @@ import UIKit
         try await settled(route)
         #expect(script.window?.opened.count == 1)
         #expect(!script.requestedSceneIDs.isEmpty && script.requestedSceneIDs.allSatisfy { $0 == nil })
+    }
+
+    // MARK: Pane gate
+
+    @Test func routeCapturesTapTimePaneTicketForCommentAndChatOpens() async throws {
+        for caughtUp in [true, false] {
+            let script = Script()
+            let window = try #require(script.window)
+            window.isReadyForCommentMention = true
+            script.caughtUp = nil
+            script.heldAnswer = caughtUp
+            let tapTicket = window.paneGate.ticket()
+
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            try await eventually("\(caughtUp): catching up") { script.log == ["catchUp"] }
+
+            // A user side-pane change while catch-up awaits invalidates the tap-time ticket.
+            window.paneGate.request()
+            script.gate.open()
+            try await settled(route)
+
+            if caughtUp {
+                let cause = try #require(window.openedCauses.first)
+                if case .late(let ticket, let door) = cause {
+                    #expect(ticket == tapTicket)
+                    #expect(!window.paneGate.isCurrent(ticket))
+                    #expect("\(door)" == "commentMention")
+                } else {
+                    Issue.record("expected .late cause for comment open")
+                }
+            } else {
+                let cause = try #require(window.chatCauses.first)
+                if case .late(let ticket, let door) = cause {
+                    #expect(ticket == tapTicket)
+                    #expect(!window.paneGate.isCurrent(ticket))
+                    #expect("\(door)" == "commentMention.chat")
+                } else {
+                    Issue.record("expected .late cause for chat open")
+                }
+            }
+        }
+    }
+
+    @Test func fallbackWindowReceivesItsOwnTapTimePaneTicket() async throws {
+        for caughtUp in [true, false] {
+            let script = Script()
+            script.caughtUp = nil
+            script.heldAnswer = caughtUp
+            let tapped = Window()
+            tapped.isReadyForCommentMention = true
+            let fallback = Window()
+            fallback.isReadyForCommentMention = true
+            fallback.paneGate.request()
+            let fallbackTapTicket = fallback.paneGate.ticket()
+            var fallbackChats: [String?] = []
+            fallback.onChat = { fallbackChats.append($0) }
+            var tappedConnected = true
+            script.openWindows = { tappedConnected ? [tapped, fallback] : [fallback] }
+            script.windowForScene = { sceneID in
+                let connected: Set<String> = tappedConnected ? ["scene-1", "scene-2"] : ["scene-2"]
+                let candidates = [
+                    CommentMentionRoute.WindowCandidate(
+                        window: tapped, sceneID: "scene-1", isConnected: tappedConnected,
+                        isKeyWindow: true, isForegroundActive: true
+                    ),
+                    CommentMentionRoute.WindowCandidate(
+                        window: fallback, sceneID: "scene-2", isConnected: true,
+                        isKeyWindow: false, isForegroundActive: true
+                    ),
+                ]
+                return CommentMentionRoute.pickWindow(
+                    candidates: candidates, connectedSceneIDs: connected,
+                    sceneID: sceneID, recentSceneIDs: ["scene-2"]
+                )
+            }
+
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap(), sceneID: "scene-1")
+            try await eventually("\(caughtUp): catching up") { script.log == ["catchUp"] }
+
+            fallback.paneGate.request()
+            tappedConnected = false
+            script.gate.open()
+            try await settled(route)
+
+            if caughtUp {
+                let cause = try #require(fallback.openedCauses.first)
+                if case .late(let ticket, let door) = cause {
+                    #expect(ticket == fallbackTapTicket)
+                    #expect(!fallback.paneGate.isCurrent(ticket))
+                    #expect("\(door)" == "commentMention")
+                } else {
+                    Issue.record("expected .late cause for fallback comment open")
+                }
+            } else {
+                #expect(fallbackChats == [tap().conversationID])
+                let cause = try #require(fallback.chatCauses.first)
+                if case .late(let ticket, let door) = cause {
+                    #expect(ticket == fallbackTapTicket)
+                    #expect(!fallback.paneGate.isCurrent(ticket))
+                    #expect("\(door)" == "commentMention.chat")
+                } else {
+                    Issue.record("expected .late cause for fallback chat open")
+                }
+            }
+        }
     }
 }
 #endif

@@ -143,10 +143,53 @@ actor FakeServer: MessagesTransport {
     /// The account, by name, of each session another device ended: a later deletion turns its
     /// reason into `account_deleted` (auth §7.7, review N15).
     private var endedAccount: [String: String] = [:]
+    /// Sessions a Start Fresh ends get "proof" (auth §7.8) while this is on: the
+    /// tests choose which Start Fresh starts a run.
+    private(set) var proofOnReplace = false
+    func setProofOnReplace(_ on: Bool) { proofOnReplace = on }
+    /// The next push unregistration answers, then ends its session as a Start Fresh elsewhere
+    /// would: the sign-out right after it meets a session already gone.
+    private(set) var endsOnPushUnregister = false
+    func setEndsOnPushUnregister(_ on: Bool) { endsOnPushUnregister = on }
+    private(set) var dropsReasonOnProof = false
+    func setDropsReasonOnProof(_ on: Bool) { dropsReasonOnProof = on }
+    /// The server no longer knows why a token's session ended (its row went after 90 days): it
+    /// answers a bare session_invalid.
+    func forgetEnded(_ token: String) {
+        ended[token] = nil
+        proofTokens.remove(token)
+        endedAccount[token] = nil
+    }
+    /// A token of an earlier run, whose first Start Fresh ended its session: the server names it
+    /// a proof for `name`'s account, as `endSessions` does with `proofOnReplace`.
+    func endAsProof(_ token: String, of name: String) {
+        ended[token] = "device_replaced"
+        proofTokens.insert(token)
+        endedAccount[token] = name
+    }
+    /// Tokens whose session_invalid answer says "proof": true.
+    private(set) var proofTokens: Set<String> = [] {
+        didSet { for t in proofTokens.subtracting(oldValue) { provedAt[t] = nextProofMs() } }
+    }
+    /// When each proof's session ended (`ended_ms`): the server's clock, each later than the last,
+    /// as the real server's Start Freshes are.
+    private(set) var provedAt: [String: UInt64] = [:]
+    private var lastProofMs: UInt64 = 0
+    private func nextProofMs() -> UInt64 {
+        lastProofMs = max(nowMs(), lastProofMs + 1)
+        return lastProofMs
+    }
+    /// Each Start Fresh's `ended` list as sent (nil: absent).
+    private(set) var replaceEnded: [[String]?] = []
     /// Devices whose session signed out: listed as dormant and signed out.
     private(set) var signedOut: Set<ID16> = []
     /// Banned accounts, by name, with their rule.
     var banned: [String: Int] = [:]
+    /// Accounts whose ban shows only in the status answer: nothing else is refused, so no
+    /// refusal starts a status ask of the phone's own (tests that hold status answers).
+    private var statusOnlyBans: Set<String> = []
+    /// A broken server: the status call itself refuses these banned accounts (`account_banned`).
+    private var statusRefusals: Set<String> = []
     /// Each account's settings record (api §4B) and history log (api §4C), by account name.
     private(set) var settings: [String: (revision: UInt64, blob: Data)] = [:]
     private(set) var history: [String: [(pos: UInt64, id: Data, blob: Data)]] = [:]
@@ -187,6 +230,10 @@ actor FakeServer: MessagesTransport {
     // Scripting.
     /// Requests whose path contains the key fail in transport, this many times.
     var failures: [String: Int] = [:]
+    /// Answers given as they are (200), by path: a body the real server never sends.
+    var rawAnswers: [String: Data] = [:]
+    func answerRaw(_ path: String, _ body: Data) { rawAnswers[path] = body }
+    var timeouts: [String: Int] = [:]
     /// Requests whose path contains the key are applied, then their answer is lost.
     var lostAnswers: [String: Int] = [:]
     /// Requests whose method and path contain the key answer this status with this error code, this many times.
@@ -236,6 +283,8 @@ actor FakeServer: MessagesTransport {
     func setUnread(_ account: String, _ summary: [String: Any]) { unreadSummaries[account] = summary }
 
     func fail(_ path: String, times: Int) { failures[path] = times }
+    /// The next `times` requests whose path contains `path` time out on a working connection.
+    func timeOut(_ path: String, times: Int) { timeouts[path] = times }
     /// Requests from one account whose path contains the key fail in transport, this many times.
     private(set) var accountFailures: [String: [String: Int]] = [:]
     func fail(_ path: String, times: Int, of name: String) { accountFailures[name, default: [:]][path] = times }
@@ -264,6 +313,9 @@ actor FakeServer: MessagesTransport {
     /// The server takes the request, then answers 200 with a body that is not JSON.
     func garble(_ path: String, times: Int) { garbled[path] = times }
     private var garbled: [String: Int] = [:]
+    /// Scripted 200 JSON bodies for `GET /v1/account/status`, consumed in FIFO order.
+    private var scriptedStatuses: [Data] = []
+    func answerStatus(_ json: String) { scriptedStatuses.append(Data(json.utf8)) }
     /// The next request to `path` is taken, and answered as refused: a server lying about it.
     private var lies: [String: (Int, String)] = [:]
     func takeAndRefuse(_ path: String, status: Int, code: String) { lies[path] = (status, code) }
@@ -580,16 +632,18 @@ actor FakeServer: MessagesTransport {
 
     /// Requests whose path contains a key are answered at once (the answer is what the server
     /// holds now) and the answer waits, undelivered, until it is released: a slow network.
-    private var heldAnswerPaths: Set<String> = []
+    /// From that account's devices alone, when named.
+    private var heldAnswerPaths: [String: String?] = [:]
     private var waitingAnswers: [String: [CheckedContinuation<Void, Never>]] = [:]
-    func holdAnswers(_ path: String) { heldAnswerPaths.insert(path) }
+    func holdAnswers(_ path: String) { heldAnswerPaths[path] = .some(nil) }
+    func holdAnswers(_ path: String, of name: String? = nil, _ held: Bool) { heldAnswerPaths[path] = held ? .some(name) : nil }
     func releaseAnswers(_ path: String) {
-        heldAnswerPaths.remove(path)
+        heldAnswerPaths[path] = nil
         for c in waitingAnswers.removeValue(forKey: path) ?? [] { c.resume() }
     }
     func answersWaiting(_ path: String) -> Int { waitingAnswers[path]?.count ?? 0 }
     /// New answers go at once again; the ones already held stay held until released.
-    func stopHoldingAnswers(_ path: String) { heldAnswerPaths.remove(path) }
+    func stopHoldingAnswers(_ path: String) { heldAnswerPaths[path] = nil }
 
     // MARK: Transport
 
@@ -613,7 +667,7 @@ actor FakeServer: MessagesTransport {
         }
         let answer = try await answer(request)
         let path = request.url?.path ?? ""
-        if let key = heldAnswerPaths.first(where: { path.contains($0) }) {
+        if let key = heldAnswerPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waitingAnswers[key, default: []].append($0) }
         }
         return answer
@@ -623,6 +677,9 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if let raw = rawAnswers[path] {
+            return (raw, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+        }
         if let client = request.value(forHTTPHeaderField: "Plain-Client") { requestsBy[client, default: []].append("\(method) \(path)") }
         if let key = heldPaths.first(where: { "\(method) \(path)".contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }
@@ -649,6 +706,10 @@ actor FakeServer: MessagesTransport {
         for (key, left) in failures where left > 0 && path.contains(key) {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)
+        }
+        for (key, left) in timeouts where left > 0 && path.contains(key) {
+            timeouts[key] = left - 1
+            throw URLError(.timedOut)
         }
         if let name = session(request)?.name {
             for (key, left) in accountFailures[name] ?? [:] where left > 0 && path.contains(key) {
@@ -797,17 +858,32 @@ actor FakeServer: MessagesTransport {
                 "session_token": token, "session_expires_at": 1_896_464_800_000, "created": created, "account": accountJSON(accounts[name]!),
             ])
         }
+        // The real server signs out a session that is already gone with 204, as one it ends now
+        // (auth/account.go HandleSignOut): it tells nothing of why (review rx-code5).
+        if method == "POST", path == "/v1/auth/sign-out",
+           let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), ended[auth] != nil
+        {
+            return (204, nil)
+        }
         if let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let reason = ended[auth] {
+            if proofTokens.contains(auth), let name = endedAccount[auth], let id = accounts[name]?.id {
+                // A server that leaves the reason out of a proof (review rx-adv10).
+                let at = provedAt[auth] ?? 0
+                if dropsReasonOnProof { return (401, ["error": "session_invalid", "message": "", "proof": true, "account": id.uuidString, "ended_ms": at]) }
+                return (401, ["error": "session_invalid", "message": "", "reason": reason, "proof": true, "account": id.uuidString, "ended_ms": at])
+            }
             return (401, ["error": "session_invalid", "message": "", "reason": reason])
         }
         guard let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let session = sessions[auth],
               var me = accounts[session.name]
         else { return error(401, "session_invalid") }
         if method == "GET", path == "/v1/account/status" {
+            if !scriptedStatuses.isEmpty { return (200, scriptedStatuses.removeFirst()) }
+            if banned[session.name] != nil, statusRefusals.contains(session.name) { return error(403, "account_banned") }
             if let rule = banned[session.name] { return (200, ["state": "banned", "rule": rule]) }
             return (200, ["state": "active"])
         }
-        if banned[session.name] != nil { return error(403, "account_banned") }
+        if banned[session.name] != nil, !statusOnlyBans.contains(session.name) { return error(403, "account_banned") }
 
         switch (method, parts.count >= 2 ? parts[1] : "") {
         case ("GET", "account") where path == "/v1/account/joins/status":
@@ -879,6 +955,7 @@ actor FakeServer: MessagesTransport {
         case ("POST", "devices") where path == "/v1/devices", ("POST", "account") where path == "/v1/account/identity/replace":
             // A new device under the account (or a replaced key): the list as sent, bound.
             guard let device = (body["device_id"] as? String).flatMap(ID16.init(uuidString:)) else { return error(400, "malformed") }
+            if path.hasSuffix("replace") { replaceEnded.append(body["ended"] as? [String]) }
             // A repeat from the device the session is bound to (a lost answer retried) changes nothing.
             if session.device == device { return (200, ["version": Self.listVersion(me.list)]) }
             if signedByRetiredKey(body["list"]) { return error(400, "bad_signature") }
@@ -961,6 +1038,11 @@ actor FakeServer: MessagesTransport {
             sessions[auth] = nil
             return (204, nil)
         case ("DELETE", "devices") where path == "/v1/devices/me/push":
+            // A Start Fresh elsewhere lands between this and the sign-out (review rx-code5).
+            if endsOnPushUnregister, let device = session.device {
+                endsOnPushUnregister = false
+                endSessions(of: [device], except: nil, reason: "device_replaced")
+            }
             return (204, nil)
         case ("GET", "account") where path == "/v1/account/settings":
             guard session.device != nil else { return error(403, "device_required") }
@@ -1395,6 +1477,7 @@ extension FakeServer {
         for (token, s) in sessions where token != except {
             if let d = s.device, devices.contains(d) {
                 ended[token] = reason
+                if reason == "device_replaced", proofOnReplace { proofTokens.insert(token) }
                 endedAccount[token] = s.name
                 sessions[token] = nil
                 // Its open stream ends with `revoked`, as the server's does (api §6).
@@ -1416,6 +1499,8 @@ extension FakeServer {
     }
 
     func ban(_ name: String, rule: Int) { banned[name] = rule }
+    func banShowsOnlyInStatus(_ name: String) { statusOnlyBans.insert(name) }
+    func statusRefusesTheBan(_ name: String) { statusRefusals.insert(name) }
     func unban(_ name: String) { banned[name] = nil }
 }
 

@@ -204,6 +204,7 @@ final class SearchSheetTests: XCTestCase {
     /// Turning the phone with the sheet open lays it out again: the field stays on screen at the
     /// top, inside its card, and turning back restores it.
     func testRotationWhileOpenLaysOutAgain() throws {
+        try skipIfDuoRotation()
         let app = try launch()
         let field = focus(app)
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }

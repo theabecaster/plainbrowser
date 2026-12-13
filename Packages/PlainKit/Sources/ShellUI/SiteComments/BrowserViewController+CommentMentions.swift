@@ -70,26 +70,42 @@ extension BrowserViewController: CommentMentionWindow {
     /// Messages on a phone, the address field), then the page loads as content arriving from
     /// outside Plain in a regular tab with no opener (the window's fallback on screen, else a new
     /// tab; from the private side the window changes mode first), then the thread opens over it
-    /// at the comment. Beside the page (the side pane) Messages stays.
+    /// at the comment. Beside the page (the side pane) Messages stays, stepping out of Full Width
+    /// when `cause` is still current.
     public func openCommentMention(
         _ target: CommentMentionTarget, check: @escaping @MainActor () -> Bool, otherwise: @escaping @MainActor () -> Void,
-        signpost: CommentMentionSignpost
+        signpost: CommentMentionSignpost, cause: PaneCause
     ) {
         guard let url = target.page ?? URL(string: "https://\(target.host)/") else { return otherwise() }
+        let root = navigationController ?? self
+        let hasSheet = root.presentedViewController != nil
+        let effectiveCause: PaneCause = switch cause {
+        case .user where hasSheet: .late(sidePaneUI.ticket(), door: "commentMention")
+        case .user, .late: cause
+        }
         let open = { [weak self] in
             guard let self else { return }
             // The check again, in the turn that opens the tab.
             guard check() else { return otherwise() }
-            if self.isShowingGallery { self.dismissGalleryFading() }
-            self.hideMessagesSurface(animated: false)
-            self.endAddressEditing()
-            let tab = self.tabForArrivingContent(private: false)
-            tab.load(url)
-            tab.markArrivedFromOutside()
-            self.siteCommentsUI.mentionOpen = signpost
-            self.showSiteComments(host: target.host, openAt: target.comment)
+            let openContent = {
+                if self.isShowingGallery { self.dismissGalleryFading() }
+                self.endAddressEditing()
+                let tab = self.tabForArrivingContent(private: false)
+                tab.load(url)
+                tab.markArrivedFromOutside()
+                self.siteCommentsUI.mentionOpen = signpost
+                self.showSiteComments(host: target.host, openAt: target.comment)
+            }
+            switch effectiveCause {
+            case .user:
+                self.givePageItsRoom(for: .outside, animated: false, cause: effectiveCause)
+                openContent()
+            case .late(let ticket, let door):
+                self.sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: openContent, pane: {
+                    self.givePageItsRoom(for: .outside, animated: false, cause: .late(ticket, door: door))
+                })
+            }
         }
-        let root = navigationController ?? self
         if let sheet = root.presentedViewController, !sheet.isBeingDismissed {
             root.dismiss(animated: true, completion: open)
         } else if let sheet = root.presentedViewController, let transition = sheet.transitionCoordinator {
@@ -102,10 +118,18 @@ extension BrowserViewController: CommentMentionWindow {
 
     /// A mention row's chat path: as a notification's tap (`openMessagesFromNotification`), with
     /// the route's check again in the turn that opens the chat, once a sheet has given way.
-    public func openCommentMentionChat(conversationID: String?, check: @escaping @MainActor () -> Bool) {
+    public func openCommentMentionChat(conversationID: String?, check: @escaping @MainActor () -> Bool, cause: PaneCause) {
+        let deferredCause: PaneCause = switch cause {
+        case .user: .late(sidePaneUI.ticket(), door: "commentMention.chat")
+        case .late: cause
+        }
         afterSheetsClose { [weak self] in
             guard let self, check() else { return }
-            if let conversationID { self.openMessages(conversationID: conversationID) } else { self.showMessages() }
+            if let conversationID {
+                _ = self.openMessages(conversationID: conversationID, cause: deferredCause)
+            } else {
+                _ = self.showMessages(cause: deferredCause)
+            }
         }
     }
 

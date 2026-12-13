@@ -240,6 +240,14 @@ public final class MessagesService {
         try await backend.authorizedData(for: request)
     }
 
+    /// Sends `request` with any session's token, bound or not and banned too (the account's own
+    /// Notices, docs/messages-api.md §12b). Throws `.notSignedIn` with no session, a transport's
+    /// `URLError` as it is (no connection or a timeout: the caller tells them apart), `.offline`
+    /// for any other transport failure; a 401 ends the session as for Messages' own calls.
+    public nonisolated func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await backend.accountData(for: request)
+    }
+
     // MARK: Account
 
     /// The nonce for `ASAuthorizationAppleIDRequest.nonce` (docs/messages-auth.md §4.2). Hash it
@@ -267,7 +275,7 @@ public final class MessagesService {
 
     /// Signs out and removes Messages' data and keys from this device. Offline, the data goes at
     /// once and the server is told when Plain next can reach it (review M15).
-    public func signOut() async { await backend.signOut() }
+    public func signOut() async throws { try await backend.signOut() }
 
     /// Sets Messages up again on this iPhone with a new account key, after the person chose to
     /// (`setupStep == .keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh:
@@ -788,3 +796,7 @@ public final class MessagesThread {
         return true
     }
 }
+
+/// Notices' live transport (docs/messages-api.md §12b): Messages' session, any of the
+/// account's. In this file: a `Sendable` conformance must sit beside the class.
+extension MessagesService: NoticesTransport {}

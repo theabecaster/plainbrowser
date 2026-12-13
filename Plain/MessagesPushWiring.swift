@@ -11,9 +11,16 @@ enum MessagesPushWiring {
     ///   - open: shows a conversation (a tap on its notification).
     ///   - openRequests: shows the friend requests (a tap on a request's notification).
     ///   - openCommentMention: a mention row's tap (comment mentions): the pending route.
+    ///   - openNotices: shows Notices (a tap on the account update).
+    ///   - accountUpdated: the account update arrived while Plain is in front.
     static func install(
         service: MessagesService, open: @escaping @MainActor (_ conversationID: String) -> Void,
-        openRequests: @escaping @MainActor () -> Void, openCommentMention: @escaping @MainActor (CommentMentionTap, String?) -> Void
+        openRequests: @escaping @MainActor () -> Void,
+        openCommentMention: @escaping @MainActor (CommentMentionTap, String?) -> Void,
+        openNotices: @escaping @MainActor () -> Void,
+        accountUpdated: @escaping @MainActor () -> Void,
+        prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
+        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil
     ) {
         // The fixtures service has no account on a server: nothing shared, nothing registered.
         let environment = MessagesService.wantsFixtures ? nil : MessagesSharedEnvironment.current(
@@ -31,7 +38,11 @@ enum MessagesPushWiring {
             },
             open: open,
             openRequests: openRequests,
-            openCommentMention: openCommentMention
+            openCommentMention: openCommentMention,
+            openNotices: openNotices,
+            accountUpdated: accountUpdated,
+            prepareOpen: prepareOpen,
+            prepareOpenRequests: prepareOpenRequests
         )
     }
 }

@@ -55,7 +55,11 @@ extension BrowserViewController {
     /// A Your Name in Comments row tapped (design §1.4a): a tab at the site's root, the comment
     /// sheet at the comment. The Passport and its list give way first (`openCommentMention`).
     func openCommentFromPassport(_ target: CommentMentionTarget) {
-        openCommentMention(target, check: { true }, otherwise: {}, signpost: CommentMentionSignpost(source: "passport"))
+        let ticket = sidePaneTicket()
+        openCommentMention(
+            target, check: { true }, otherwise: {}, signpost: CommentMentionSignpost(source: "passport"),
+            cause: .late(ticket, door: "passport.commentMention")
+        )
     }
 
     /// Shows the Passport over this window.
@@ -83,6 +87,16 @@ extension BrowserViewController {
     /// `-PlainPassport <scenario>`: the Passport on a scripted account (`PassportHost.startDebug`).
     func startPassportIfRequested() {
         PassportHost.shared.debugOpenComment = { [weak self] target in self?.openCommentFromPassport(target) }
+        // Notices' links in a tab here, as the app's own wiring does (AppMessages.swift).
+        if PassportHost.debugScenario != nil, PassportHost.shared.prepareOpenURL == nil && PassportHost.shared.onOpenURL == nil {
+            PassportHost.shared.prepareOpenURL = { [weak self] _ in
+                let ticket = self?.sidePaneTicket()
+                return { [weak self] url in
+                    guard let self, let ticket else { return }
+                    self.open(externalURL: url, cause: .late(ticket, door: "passport.url"))
+                }
+            }
+        }
         PassportHost.shared.startDebug { [weak self] in self?.navigationController ?? self }
     }
     #endif

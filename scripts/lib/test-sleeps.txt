@@ -12,6 +12,8 @@
 1 Packages/PlainKit/Tests/FeatureUITests/MessagesNewPhoneUITests.swift
 4 Packages/PlainKit/Tests/FeatureUITests/MessagesSafetyTests.swift
 4 Packages/PlainKit/Tests/FeatureUITests/MessagesUITests.swift
+2 Packages/PlainKit/Tests/FeatureUITests/NoticesCenterTests.swift
+2 Packages/PlainKit/Tests/FeatureUITests/NoticesLedgerModelTests.swift
 5 Packages/PlainKit/Tests/FeatureUITests/Passport/AddFriendsModelTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportCardPresenceTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportFlowOrderTests.swift
@@ -32,7 +34,7 @@
 5 Packages/PlainKit/Tests/ListenTests/ListenPlayerTests.swift
 22 Packages/PlainKit/Tests/MessagesTests/AcceptProofTests.swift
 11 Packages/PlainKit/Tests/MessagesTests/AccountDataTests.swift
-2 Packages/PlainKit/Tests/MessagesTests/AccountLifecycleTests.swift
+3 Packages/PlainKit/Tests/MessagesTests/AccountLifecycleTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/CardBuilderPlatformTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/DeliveryTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/EngineSupport.swift
@@ -100,7 +102,7 @@
 2 Packages/PlainKit/Tests/WebEngineTests/DownloadListTests.swift
 2 Packages/PlainKit/Tests/WebEngineTests/EdgeCaseTests.swift
 3 Packages/PlainKit/Tests/WebEngineTests/FaviconServiceTests.swift
-10 Packages/PlainKit/Tests/WebEngineTests/HiddenItemsTests.swift
+8 Packages/PlainKit/Tests/WebEngineTests/HiddenItemsTests.swift
 4 Packages/PlainKit/Tests/WebEngineTests/PoolTests.swift
 1 Packages/PlainKit/Tests/WebEngineTests/PopupTests.swift
 4 Packages/PlainKit/Tests/WebEngineTests/PrivacySeamTests.swift

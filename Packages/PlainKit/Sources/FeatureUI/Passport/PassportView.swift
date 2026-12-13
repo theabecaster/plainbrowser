@@ -93,6 +93,13 @@ public struct PassportView: View {
                     switch route {
                     case .addFriends: AddFriendsView(coordinator: coordinator)
                     case .profile: ProfileEditView(coordinator: coordinator)
+                    case .notices:
+                        if let notices = coordinator.notices {
+                            NoticesView(center: notices, environment: coordinator.environment) {
+                                coordinator.path.removeAll { $0 == .notices }
+                            }
+                            .environment(\.openURL, coordinator.noticesOpenURL)
+                        }
                     }
                 }
                 .keyboardFittedPage()
@@ -399,6 +406,19 @@ struct PassportHomeView: View {
                     .paperRows()
                 }
 
+                // Notices: only while the account has an entry (design §4); no row, no empty state,
+                // for everyone else. No count or dot: the toast told what was new.
+                if let notices = coordinator.notices, notices.showsRow {
+                    Section {
+                        NavigationLink(value: PassportCoordinator.Route.notices) {
+                            row(NoticeWording.title, Glyph.notices.rawValue)
+                        }
+                        .accessibilityIdentifier("passportNotices")
+                    }
+                    .paperRows()
+                    .transition(.opacity)
+                }
+
                 if !coordinator.entries.isEmpty || notificationsValue != nil {
                     Section {
                         ForEach(coordinator.entries.filter { $0.isShown?() ?? true }) { entry in
@@ -551,6 +571,12 @@ struct PassportHomeView: View {
         // On showing and on coming back from the Settings app. The app's own notification: a
         // presented sheet in a hosting controller does not get a dependable `scenePhase`.
         .task { await coordinator.refreshNotifications() }
+        // Notices read again on showing (at most every 30 s), so the row is current. The row
+        // comes and goes on Motion.quick; under Reduce Motion the rows take their places at once
+        // and the change crossfades (docs/ui-motion.md §4.4).
+        .task { await coordinator.notices?.refresh() }
+        .animation(reduceMotion ? nil : Motion.quick, value: coordinator.notices?.showsRow)
+        .crossfadesUnderReduceMotion(coordinator.notices?.showsRow ?? false)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await coordinator.refreshNotifications() }
         }
@@ -783,7 +809,10 @@ private struct ScanRow: View {
             .accessibilityElement(children: .combine)
             HStack(spacing: 0) {
                 RowButton(title: scan.requestID != nil ? AddFriendsWording.accept : AddFriendsWording.message,
-                          style: scan.requestID != nil ? .filled : .plain) { Task { await home.answerScan() } }
+                          style: scan.requestID != nil ? .filled : .plain) {
+                    let deliver = home.prepareOpenConversation?()
+                    Task { await home.answerScan(preparedDelivery: deliver) }
+                }
                     .accessibilityIdentifier("passportScanAdd")
                 if scan.requestID != nil {
                     Button { home.dismissScan() } label: {
@@ -881,6 +910,9 @@ struct MyCodeView: View {
 /// request's ••• has them.
 struct FoundCardOutside {
     var openConversation: (String) -> Void
+    /// Optional synchronous capture hook run BEFORE `model.act` awaits, returning the delivery
+    /// closure invoked once a conversation id is ready (B3).
+    var prepareOpenConversation: (() -> (@MainActor (String) -> Void))? = nil
     /// Report… for what the person was met through (their comment); nil leaves it out.
     var report: (() -> Void)?
     /// Block @ana; nil leaves it out.
@@ -957,9 +989,19 @@ struct FoundCardView: View {
                 case .tryAgain?:
                     Task { await model.check() }
                 default:
+                    // Capture originating browser and ticket synchronously at the tap, BEFORE
+                    // `model.act` awaits network work (B3).
+                    let preparedOutside = outside?.prepareOpenConversation?()
+                    let preparedCoordinator = outside == nil ? coordinator?.prepareConversationDelivery() : nil
                     Task {
                         guard let conversation = await model.act(n: n) else { return }
-                        if let outside { outside.openConversation(conversation) } else { coordinator?.open(conversation: conversation) }
+                        if let preparedOutside {
+                            preparedOutside(conversation)
+                        } else if let outside {
+                            outside.openConversation(conversation)
+                        } else {
+                            coordinator?.open(conversation: conversation, deliver: preparedCoordinator)
+                        }
                     }
                 }
             } label: {

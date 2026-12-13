@@ -25,17 +25,20 @@ import UIKit
     /// tap, up to and through the turn that opens the tab or the chat (a sheet giving way
     /// included), drops the route.
     var commentMentionActions: Int { get }
+    /// The window's current side-pane intent ticket, captured at the tap (or when a window created
+    /// after the tap first appears) so deferred opens go through the pane gate.
+    func sidePaneTicket() -> IntentGate.Ticket
     /// Opens the comment: whatever covers the window gives way, then a regular tab on `target`'s
     /// page with the sheet at the comment. `check` runs again in the turn that opens the tab;
     /// false runs `otherwise` (the chat path, or nothing for a route cancelled meanwhile).
     func openCommentMention(
         _ target: CommentMentionTarget, check: @escaping @MainActor () -> Bool, otherwise: @escaping @MainActor () -> Void,
-        signpost: CommentMentionSignpost
+        signpost: CommentMentionSignpost, cause: PaneCause
     )
     /// The chat path: the address field ends and whatever sheet is up gives way, then the chat
     /// (`conversationID`), else Messages (or, signed out, the Passport behind it). `check` runs
     /// again in the turn that opens it; false opens nothing.
-    func openCommentMentionChat(conversationID: String?, check: @escaping @MainActor () -> Bool)
+    func openCommentMentionChat(conversationID: String?, check: @escaping @MainActor () -> Bool, cause: PaneCause)
 }
 
 /// `comments.mention.open`, from the tap until the comment is on screen (design §5): ended once,
@@ -237,48 +240,60 @@ import UIKit
         @MainActor private final class Entry {
             weak var window: (any CommentMentionWindow)?
             let actions: Int
+            let ticket: IntentGate.Ticket
             var state: AnyHashable?
             var watched = false
 
-            init(_ window: any CommentMentionWindow, actions: Int) {
+            init(_ window: any CommentMentionWindow, actions: Int, ticket: IntentGate.Ticket) {
                 self.window = window
                 self.actions = actions
+                self.ticket = ticket
                 if window.isReadyForCommentMention { state = window.commentMentionMark }
             }
         }
 
         private struct WeakWindow {
             weak var window: (any CommentMentionWindow)?
+            let ticket: IntentGate.Ticket
         }
 
         // Key baselines by window identity so falling back after the tapped scene closes takes a
         // fresh baseline from the new window instead of comparing across windows (Codex round 60,
         // item 3).
         private var entries: [ObjectIdentifier: Entry] = [:]
-        // Record which windows already existed at `take` (by identity) so only pre-existing
-        // fallback windows take their own action count; windows created after the tap count from
-        // zero (Codex round 61, item 1).
+        // Record which windows already existed at `take` (by identity) along with each window's
+        // side-pane ticket at the tap so only pre-existing fallback windows take their own action
+        // count (windows created after the tap count from zero; Codex round 61, item 1) and every
+        // pre-existing window keeps its tap-time pane ticket.
         private var existingAtTap: [ObjectIdentifier: WeakWindow] = [:]
 
         init(_ window: (any CommentMentionWindow)?, existing: [any CommentMentionWindow]) {
             for candidate in existing {
-                existingAtTap[ObjectIdentifier(candidate)] = WeakWindow(window: candidate)
+                let id = ObjectIdentifier(candidate)
+                if existingAtTap[id]?.window !== candidate {
+                    existingAtTap[id] = WeakWindow(window: candidate, ticket: candidate.sidePaneTicket())
+                }
             }
             if let window {
-                existingAtTap[ObjectIdentifier(window)] = WeakWindow(window: window)
+                let id = ObjectIdentifier(window)
+                if existingAtTap[id]?.window !== window {
+                    existingAtTap[id] = WeakWindow(window: window, ticket: window.sidePaneTicket())
+                }
             }
             watch(window)
         }
 
-        /// Whether `window` already existed when the tap was taken (Codex round 61, item 1).
-        private func existedAtTap(_ window: any CommentMentionWindow) -> Bool {
-            guard let tracked = existingAtTap[ObjectIdentifier(window)]?.window else { return false }
-            return tracked === window
+        /// The tap-time entry for `window` if it already existed when the tap was taken (Codex round 61, item 1).
+        private func preexistingAtTap(_ window: any CommentMentionWindow) -> WeakWindow? {
+            guard let entry = existingAtTap[ObjectIdentifier(window)], let tracked = entry.window, tracked === window else {
+                return nil
+            }
+            return entry
         }
 
         /// The baseline entry for `window`, creating a fresh one when `window` is first seen.
-        /// Pre-existing windows take their own action count; windows created after the tap count
-        /// from zero (Codex round 61, item 1).
+        /// Pre-existing windows take their own action count and tap-time pane ticket; windows
+        /// created after the tap count from zero and take their ticket on first sight (Codex round 61, item 1).
         private func entry(for window: any CommentMentionWindow) -> Entry {
             let id = ObjectIdentifier(window)
             if let existing = entries[id], let tracked = existing.window, tracked === window {
@@ -286,11 +301,19 @@ import UIKit
             }
             entries = entries.filter { $0.value.window != nil }
             existingAtTap = existingAtTap.filter { $0.value.window != nil }
-            let actions = existedAtTap(window) ? window.commentMentionActions : 0
-            let fresh = Entry(window, actions: actions)
+            let preexisting = preexistingAtTap(window)
+            let actions = preexisting != nil ? window.commentMentionActions : 0
+            let ticket = preexisting?.ticket ?? window.sidePaneTicket()
+            let fresh = Entry(window, actions: actions, ticket: ticket)
             entries[id] = fresh
             attachReadyWatch(to: fresh, window: window)
             return fresh
+        }
+
+        /// The side-pane ticket captured for `window` at the tap (or on first sight for a window
+        /// created after the tap), passed through the pane gate when the route opens there.
+        func ticket(for window: any CommentMentionWindow) -> IntentGate.Ticket {
+            entry(for: window).ticket
         }
 
         /// Asks `window` for its ready turn, once, while what they were doing is still unknown.
@@ -426,6 +449,7 @@ import UIKit
         handed = (generation, signpost)
         let changedAt = checkedAt
         let chat = ChatPath(tap: tap, sceneID: sceneID, baseline: baseline, signpost: signpost, generation: generation, bound: true)
+        let ticket = baseline.ticket(for: window)
         window.openCommentMention(
             target,
             check: { [weak self, weak window, environment] in
@@ -450,7 +474,8 @@ import UIKit
                 self.handed = nil
                 self.startChatPath(chat)
             },
-            signpost: signpost
+            signpost: signpost,
+            cause: .late(ticket, door: "commentMention")
         )
     }
 
@@ -507,6 +532,7 @@ import UIKit
         let tap = chat.tap, generation = chat.generation, baseline = chat.baseline, bound = chat.bound
         let listed = sameAccount(tap) && environment.chatPlace(tap) == .chats
         handed = (generation, signpost)
+        let ticket = baseline.ticket(for: window)
         window.openCommentMentionChat(
             conversationID: listed ? tap.conversationID : nil,
             check: { [weak self, weak window, environment] in
@@ -518,7 +544,8 @@ import UIKit
                 }
                 signpost.end("chat")
                 return true
-            }
+            },
+            cause: .late(ticket, door: "commentMention.chat")
         )
     }
 

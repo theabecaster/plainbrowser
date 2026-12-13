@@ -4,6 +4,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Sign Out whose folder-erase marker cannot be written reports success while leaving the session usable (account-session-object Codex review round 4, minor, 2026-12-12):** Sign Out whose folder-erase marker cannot be written reports success but leaves the session usable; it should disable the live session and retry, or report the failure. Fix: disable the live session and schedule a retry while retaining durable ownership evidence, or report the local Sign Out failure to the caller.
+
+- **Blocking test gate silently releases on timeout (account-session-object Codex review round 4, adversarial finding 5, pre-existing, 2026-12-12):** `BlockingGate.wait()` in `MediaTests.swift` discards the semaphore timeout result, and `replacingSessionDuringPreparationWritesNothingIntoSuccessorsAttachments` treats an absent post-finalization observation as empty, so a slow host can lose the intended interleaving without failing. Fix: record and assert explicit `BlockingGate` release (failing on timeout), and separately assert that the post-finalization observation executed with the successor directory installed.
+
 - **Send Later shares pending across the update are not sent (lead, account-session-object, 2026-12-12):** a Send Later share pending across the update is not sent: records written by the previous build carry no account or device, so Plain never imports them and they expire. Product follow-up: decide whether to show or recover them.
 
 - **Delete or Undo pressed before a new send reaches the engine is lost (account-session-object Codex review round 3, adversarial finding 6, pre-existing, 2026-12-12):** a Delete or Undo pressed before a new send's save task reaches the engine is lost and the send goes out; the bubble stays visible (no hidden state). Fix: give the service and engine one send ownership token created with the optimistic bubble, or serialize per client id until the engine acknowledges the admission.

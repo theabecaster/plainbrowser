@@ -250,7 +250,7 @@ import Testing
         let baseSession = AccountLifecycle.State.Session(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true)
         let abortPlan: [AccountLifecycle.PlannedStep] = [.init(.fail(.unreadableState), onFailure: .abort)]
 
-        // signIn and confirmSwitch depend on all seven durable facts.
+        // signIn and confirmSwitch depend on all eight durable facts.
         for fact in AccountLifecycle.Fact.allCases {
             let sameAccountState = AccountLifecycle.State(session: baseSession, sessionItemTokenID: Self.t1, unreadable: [fact])
             #expect(
@@ -1080,6 +1080,58 @@ import Testing
                 #expect(ownerlessEraseIdx < ownerlessWriteIdx)
             }
         }
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func unreadableSessionFileBlocksOpenAndAdoptionWithoutPlanningErase() {
+        // R4-C1 / R4-A1: an unreadable or undecodable `session.json` (unknown ownership) must
+        // NEVER be classified as ownerless local files and must NEVER plan `.erase` or delete
+        // `.session` in `owed`/`.start`, while still blocking store open and session adoption.
+        let unreadableSession = AccountLifecycle.State(
+            session: nil,
+            sessionItemTokenID: Self.t1,
+            localFiles: .init(
+                sessionFilePresent: true,
+                sessionFileAccount: nil,
+                storeFilesPresent: true,
+                profilePhotoPresent: true
+            ),
+            unreadable: [.sessionFile],
+            sessionEpoch: 2
+        )
+        #expect(!AccountLifecycle.hasOwnerlessLocalFiles(in: unreadableSession))
+        #expect(AccountLifecycle.hasPendingFolderErase(in: unreadableSession))
+        #expect(AccountLifecycle.owed(unreadableSession).isEmpty)
+        #expect(AccountLifecycle.plan(unreadableSession, .start).isEmpty)
+        #expect(
+            AccountLifecycle.plan(unreadableSession, .signIn(account: Self.b, tokenID: Self.t2))
+                == [.init(.fail(.unreadableState), onFailure: .abort)]
+        )
+        #expect(
+            AccountLifecycle.plan(unreadableSession, .confirmSwitch(to: Self.b, tokenID: Self.t2))
+                == [.init(.fail(.unreadableState), onFailure: .abort)]
+        )
+        #expect(
+            AccountLifecycle.plan(unreadableSession, .signOut)
+                == [.init(.fail(.unreadableState), onFailure: .abort)]
+        )
+
+        // Even without `.sessionFile` in `unreadable`, local files are NOT ownerless unless
+        // `session.json` is positively verified absent (`sessionFilePresent == false`).
+        let presentSessionFile = AccountLifecycle.State(
+            session: nil,
+            localFiles: .init(
+                sessionFilePresent: true,
+                sessionFileAccount: Self.a,
+                storeFilesPresent: true,
+                profilePhotoPresent: true
+            ),
+            sessionEpoch: 2
+        )
+        #expect(!AccountLifecycle.hasOwnerlessLocalFiles(in: presentSessionFile))
+        #expect(!AccountLifecycle.owed(presentSessionFile).contains {
+            if case .erase = $0.step { true } else { false }
+        })
     }
 
     @Test func startWithAccountOnlyDebtAndOtherAccountsProofNeverWipesVault() {

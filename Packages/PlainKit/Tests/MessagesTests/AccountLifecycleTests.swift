@@ -3614,11 +3614,22 @@ import Testing
         try await cora.engine.closeForTest()
         _ = try await phoneA.engine.openConversation(withAccount: await cora.accountID)
         try await phoneA.engine.closeForTest()
+        await phoneA.engine.closeStore()
         await phoneA.probe.stop()
 
-        // Leave A's `messages.sqlite` in place while removing `session.json` (no pending-folder-erase marker).
+        // Move A's store files aside while B signs in (ownerless store files without `session.json`
+        // are otherwise legitimately erased on adoption), then plant A's `messages.sqlite` beside
+        // B's unenrolled session with no `pending-folder-erase` marker to exercise defense in depth.
+        let savedStoreDir = FileManager.default.temporaryDirectory.appending(path: "plain-c6-saved-store-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: savedStoreDir) }
+        try FileManager.default.createDirectory(at: savedStoreDir, withIntermediateDirectories: true)
+        for name in MessagesEngine.storeFileNames {
+            let src = directory.appending(path: name)
+            if FileManager.default.fileExists(atPath: src.path) {
+                try FileManager.default.moveItem(at: src, to: savedStoreDir.appending(path: name))
+            }
+        }
         try FileManager.default.removeItem(at: directory.appending(path: "session.json"))
-        #expect(FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
 
         let phoneB = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x",
@@ -3630,6 +3641,15 @@ import Testing
         }
         let accountB = try #require(ID16(uuidString: await phoneB.accountID))
         #expect(accountB != accountA)
+
+        for name in MessagesEngine.storeFileNames {
+            let src = savedStoreDir.appending(path: name)
+            if FileManager.default.fileExists(atPath: src.path) {
+                try FileManager.default.moveItem(at: src, to: directory.appending(path: name))
+            }
+        }
+        #expect(FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "pending-folder-erase").path))
 
         // Both explicit and implicit `openStore` reject A's database.
         await #expect(throws: MessagesError.server(code: "store_account_mismatch")) {
@@ -3998,7 +4018,8 @@ import Testing
             try await within("second confirmation returns without error") { try await second.value }
             try await within("racing cancel returns cleanly") { await cancel.value }
             let waiterCount = await phone.engine.lifecycleGateWaiters.count
-            let cancelled = await phone.engine.claimingSwitches[pendingB.id]?.cancelled
+            let claimingEntry = await phone.engine.claimingSwitches[pendingB.id]
+            let cancelled = claimingEntry?.cancelled
             #expect(waiterCount == 1)
             #expect(cancelled == true)
         } catch {
@@ -5648,7 +5669,8 @@ import Testing
             try await within("racing cancel marks claimed switch cancelled") {
                 await phone.engine.cancelAccountSwitch()
             }
-            let cancelledFlag = await phone.engine.claimingSwitches[pendingB.id]?.cancelled
+            let claimingEntry = await phone.engine.claimingSwitches[pendingB.id]
+            let cancelledFlag = claimingEntry?.cancelled
             #expect(cancelledFlag == true)
         } catch {
             if gateHeld {
@@ -5714,5 +5736,232 @@ import Testing
 
         try await phone.engine.closeForTest()
         await phone.probe.stop()
+    }
+
+    /// R4-C1 / R4-A1: a transient read failure of `session.json` at cold start (only the FIRST read
+    /// fails, later reads succeed) must NOT classify local files as ownerless or erase the account;
+    /// unknown ownership blocks store open and adoption while unreadable, and activation +
+    /// `checkEndedAccount()` recover the session with database, outbox, attachments, profile photo,
+    /// and session all intact and ready.
+    @Test(.timeLimit(.minutes(2)))
+    func aTransientSessionFileReadFailureAtColdStartPreservesAccountAndLocalData() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r4-session-read-fail-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sampleDir = FileManager.default.temporaryDirectory.appending(path: "plain-r4-sample-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: sampleDir) }
+        try FileManager.default.createDirectory(at: sampleDir, withIntermediateDirectories: true)
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let ben = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ben.signUp(name: "ben", handle: "ben")
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        let tokenA = try #require(await phone.engine.token)
+        let tokenARaw = try #require(try secrets.read(.session))
+
+        // Populate database (sentinel + DM), profile photo, outbox row, and outgoing attachment file.
+        let friend = try await phone.engine.lookUp(handle: "ben")
+        let dm = try await phone.engine.openConversation(withAccount: friend.id)
+        let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x04, 0x03, 0x02, 0x01])
+        try await within("set A profile photo") {
+            try await phone.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: photoA))
+        }
+        try await eventually("A profile photo emitted") {
+            await phone.probe.profile.photoJPEG == photoA
+        }
+        let initialStore = try #require(await phone.engine.store)
+        try await initialStore.write { db in
+            try db.setEngineValue("test.r4ColdStartMarker", Data("survived-r4".utf8))
+        }
+
+        // Hold uploads and bundle posts so queued outbox rows and the outgoing attachment file
+        // remain on disk and in SQLite across restarts and activations.
+        await phaseServer.hold("POST /v1/attachments")
+        await phaseServer.holdBundles(of: "ana", true)
+        try await phone.engine.closeForTest()
+
+        let textMsgID = await phone.send("queued-outbox-text", in: dm)
+        let textClientID = try #require(ID16(uuidString: textMsgID))
+        let samplePayload = Data("r4-attachment-payload".utf8)
+        let sampleFile = sampleDir.appending(path: "notes.txt")
+        try samplePayload.write(to: sampleFile)
+        let fileMsgID = Identifiers.makeClientID(nowMs: await phone.engine.nowMs).uuidString
+        let fileClientID = try #require(ID16(uuidString: fileMsgID))
+        let storedFile = await phone.engine.send(
+            OutgoingMessage(text: "queued-file", attachments: [OutgoingAttachment(kind: .file, file: sampleFile, name: "notes.txt")]),
+            id: fileMsgID, sentAt: Date(), conversationID: dm
+        )
+        #expect(storedFile)
+
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        let profilePhotoFile = directory.appending(path: "profile-photo.jpg")
+        let outgoingDir = directory.appending(path: "Attachments/Outgoing")
+        let outgoingFilesBefore = try FileManager.default.contentsOfDirectory(atPath: outgoingDir.path)
+        #expect(outgoingFilesBefore.count == 1)
+        let attachmentFile = outgoingDir.appending(path: outgoingFilesBefore[0])
+        #expect(try Data(contentsOf: attachmentFile) == samplePayload)
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+
+        try await phone.engine.closeForTest()
+        await phone.engine.closeStore()
+        await phone.probe.stop()
+
+        func makeColdDevice(readFailures: Int) async -> TestDevice {
+            let store: any SecretStore = SyncedSecretStore(local: secrets, cloud: cloud)
+            var config = MessagesEngineConfiguration(
+                server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: store,
+                transport: phaseServer, devAuthSecret: "x"
+            )
+            config.accountKeyWait = 0.1
+            config.accountKeyPoll = 0.05
+            config.enrollRetryDelay = nil
+            config.historyUploadDelay = 0.02
+            config.baseURL = Self.base
+            config.typingWait = { _ in try? await Task.sleep(for: .milliseconds(10)) }
+            let engine = MessagesEngine(config)
+            await engine.setSessionFileReadFailuresRemaining(readFailures)
+            let probe = Probe()
+            await probe.attach(engine)
+            return TestDevice(engine: engine, probe: probe, secrets: secrets)
+        }
+
+        do {
+            // 1. Cold start where ONLY the first `session.json` read fails; later reads succeed.
+            let restarted = await makeColdDevice(readFailures: 1)
+            await restarted.engine.boot()
+
+            // Immediately after the failed boot read: unknown ownership, never ownerless erase.
+            #expect(await restarted.engine.sessionFileUnreadable == true)
+            #expect(await restarted.engine.cachedPendingFolderErase == false)
+            #expect(await restarted.engine.accountState == .loading)
+            #expect(await restarted.engine.hasPendingFolderErase() == true)
+            await #expect(throws: MessagesError.server(code: "keychain")) {
+                _ = try await restarted.engine.openStore()
+            }
+            #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+            #expect(FileManager.default.fileExists(atPath: storeFile.path))
+            #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+            #expect(FileManager.default.fileExists(atPath: attachmentFile.path))
+
+            // Later reads succeed: run `checkEndedAccount()` and activation.
+            await restarted.engine.checkEndedAccount()
+            await restarted.engine.setActive(true)
+            try await eventually("recovered account ready and connected") {
+                let ready = await restarted.probe.account.isReady
+                let connected = await restarted.probe.connection == .connected
+                return ready && connected
+            }
+
+            #expect(await restarted.engine.sessionFileUnreadable == false)
+            #expect(await restarted.engine.hasPendingFolderErase() == false)
+            #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "pending-folder-erase").path))
+            let recoveredSession = await restarted.engine.session
+            #expect(recoveredSession?.accountID == accountA.uuidString)
+            #expect(await restarted.engine.token == tokenA)
+            #expect(try secrets.read(.session) == tokenARaw)
+            #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+            #expect(FileManager.default.fileExists(atPath: storeFile.path))
+            #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+            #expect(FileManager.default.fileExists(atPath: attachmentFile.path))
+            #expect(try Data(contentsOf: attachmentFile) == samplePayload)
+            #expect(await restarted.engine.ownPhoto() == photoA)
+
+            let recoveredStore = try #require(await restarted.engine.store)
+            let dbFacts = try await recoveredStore.read { db -> (Data?, Int64, Int64, Int64) in
+                let marker = try db.engineValue("test.r4ColdStartMarker")
+                let msgs = try db.int(
+                    "SELECT count(*) FROM message WHERE client_id IN (?, ?)",
+                    [textClientID.bytes, fileClientID.bytes]
+                ) ?? -1
+                let outbox = try db.int(
+                    "SELECT count(*) FROM outbox WHERE client_id IN (?, ?)",
+                    [textClientID.bytes, fileClientID.bytes]
+                ) ?? -1
+                let atts = try db.int("SELECT count(*) FROM attachment") ?? -1
+                return (marker, msgs, outbox, atts)
+            }
+            #expect(dbFacts.0 == Data("survived-r4".utf8))
+            #expect(dbFacts.1 == 2)
+            #expect(dbFacts.2 == 2)
+            #expect(dbFacts.3 == 1)
+
+            try await restarted.engine.closeForTest()
+            await restarted.engine.closeStore()
+            await restarted.probe.stop()
+
+            // 2. Cold start going straight into `setActive(true)` with only the first read failing.
+            let coldActive = await makeColdDevice(readFailures: 1)
+            await coldActive.engine.setActive(true)
+            await coldActive.engine.checkEndedAccount()
+            try await eventually("cold setActive recovers account ready and connected") {
+                let ready = await coldActive.probe.account.isReady
+                let connected = await coldActive.probe.connection == .connected
+                return ready && connected
+            }
+            #expect(await coldActive.engine.sessionFileUnreadable == false)
+            let coldSession = await coldActive.engine.session
+            #expect(coldSession?.accountID == accountA.uuidString)
+            #expect(await coldActive.engine.token == tokenA)
+            #expect(await coldActive.engine.ownPhoto() == photoA)
+            #expect(FileManager.default.fileExists(atPath: attachmentFile.path))
+
+            try await coldActive.engine.closeForTest()
+            await coldActive.engine.closeStore()
+            await coldActive.probe.stop()
+
+            // 3. Persistent read failure blocks store open AND adoption without planning an erase.
+            let blocked = await makeColdDevice(readFailures: 100)
+            await blocked.engine.boot()
+            await blocked.engine.checkEndedAccount()
+            #expect(await blocked.engine.sessionFileUnreadable == true)
+            await #expect(throws: MessagesError.server(code: "keychain")) {
+                _ = try await blocked.engine.openStore()
+            }
+            await #expect(throws: MessagesError.server(code: "keychain")) {
+                try await blocked.engine.signInForDevelopment(name: "cora")
+            }
+            #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+            #expect(FileManager.default.fileExists(atPath: storeFile.path))
+            #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+            #expect(FileManager.default.fileExists(atPath: attachmentFile.path))
+            #expect(try secrets.read(.session) == tokenARaw)
+
+            await blocked.engine.setSessionFileReadFailuresRemaining(0)
+            await blocked.engine.setActive(true)
+            await blocked.engine.checkEndedAccount()
+            try await eventually("blocked engine recovers once session.json becomes readable") {
+                let ready = await blocked.probe.account.isReady
+                let connected = await blocked.probe.connection == .connected
+                return ready && connected
+            }
+            let unblockedSession = await blocked.engine.session
+            #expect(unblockedSession?.accountID == accountA.uuidString)
+            #expect(await blocked.engine.ownPhoto() == photoA)
+            #expect(FileManager.default.fileExists(atPath: attachmentFile.path))
+
+            try await blocked.engine.closeForTest()
+            await blocked.probe.stop()
+        } catch {
+            await phaseServer.release("POST /v1/attachments")
+            await phaseServer.holdBundles(of: "ana", false)
+            await ben.probe.stop()
+            throw error
+        }
+
+        await phaseServer.release("POST /v1/attachments")
+        await phaseServer.holdBundles(of: "ana", false)
+        try await ben.engine.closeForTest()
+        await ben.probe.stop()
     }
 }

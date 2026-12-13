@@ -261,6 +261,18 @@ extension MessagesEngine {
     /// observes that cancellation already won, rolling back any partial transaction work.
     struct AdmissionCancelled: Error {}
 
+    /// Parses a client ID string at the send/store boundary and increments the test counter seam (zero allocations).
+    private func parseSendClientID(_ id: String) -> ID16? { // test seam
+        sendClientIDParsesForTest &+= 1 // test seam
+        return ID16(uuidString: id)
+    }
+
+    /// Parses a conversation ID string at the send/store boundary and increments the test counter seam (zero allocations).
+    private func parseSendConversationID(_ conversationID: String) -> ID16? { // test seam
+        sendConversationIDParsesForTest &+= 1 // test seam
+        return ID16(uuidString: conversationID)
+    }
+
     @discardableResult
     func sendOutcome(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> SendStoreOutcome {
         await withSession(orElse: .failed) {
@@ -268,7 +280,10 @@ extension MessagesEngine {
             // its first message while Plain was closed): the queue first, then once more. Whether it
             // was here is read before the first try: the stream may store it just after that try, so
             // a look afterwards would find it and give up.
-            guard let s = scope, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID) else { return .failed }
+            guard let s = scope,
+                  let client = parseSendClientID(id),
+                  let conversation = parseSendConversationID(conversationID)
+            else { return .failed }
             // Register admission ownership synchronously before the first suspension (including any
             // boot wait) so Delete / Undo Send arriving during boot, conversation, mentions, or
             // draft read cancels the send before anything commits (C1/A1, C6, A6).
@@ -347,8 +362,8 @@ extension MessagesEngine {
         uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false, admission existingAdmission: PendingAdmissions.Handle? = nil
     ) async -> SendStoreOutcome {
         // Reuse the admission handle's parsed ids instead of reparsing UUID strings (C7).
-        guard let client = existingAdmission?.client ?? ID16(uuidString: id),
-              let conversation = existingAdmission?.conversation ?? ID16(uuidString: conversationID)
+        guard let client = existingAdmission?.client ?? parseSendClientID(id),
+              let conversation = existingAdmission?.conversation ?? parseSendConversationID(conversationID)
         else { return .failed }
         return await storeParsedOutcome(
             message, client: client, conversation: conversation, conversationID: conversationID,

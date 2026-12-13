@@ -253,6 +253,7 @@ actor MessagesEngine: MessagesBackend {
         carry(old, new)
         old.retire()
         current = new
+        sessionFileUnreadable = false
         sessionItemUnreadable = false
         Self.$bound.withValue(new.key) {
             for conversation in shownTyping { emit(.typing(conversationID: conversation.uuidString, people: [])) }
@@ -299,6 +300,10 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
+    /// Tests: fails the next `n` reads of `session.json` (0 = normal reads) so transient
+    /// cold-start read failures are exercised without mutating file permissions (R4-C1/A1).
+    var sessionFileReadFailuresRemaining = 0 // test seam
+    func setSessionFileReadFailuresRemaining(_ count: Int) { sessionFileReadFailuresRemaining = count } // test seam
     /// Tests: removing `session.json` fails, so unfinished delete cleanup is exercised (F5).
     var sessionFileRemoveFails = false
     func setSessionFileRemoveFails(_ value: Bool) { sessionFileRemoveFails = value }
@@ -324,6 +329,9 @@ actor MessagesEngine: MessagesBackend {
     func setPendingFolderEraseReadFails(_ value: Bool) { pendingFolderEraseReadFails = value }
     /// Tests: counts `readPendingFolderErase()` calls to verify planner and executor share one read (A3).
     var pendingFolderEraseReads = 0
+    /// Tests: counts client/conversation UUID parses at the `sendOutcome` / `storeOutcome` boundary (R3-C7, R4-A3).
+    var sendClientIDParsesForTest = 0 // test seam
+    var sendConversationIDParsesForTest = 0 // test seam
     var store: SessionStore? {
         get { scope?.store }
         set { scope?.store = newValue }
@@ -985,6 +993,10 @@ actor MessagesEngine: MessagesBackend {
     /// Last known non-delete folder erase obligation, kept synced with disk so `accountState` and
     /// boot never surface an interrupted switch or erase as live or "Sign in again".
     var cachedPendingFolderErase = false
+    /// True when reading or decoding `session.json` failed rather than confirming absence (R4-C1/A1).
+    /// While true, local file ownership is unknown: store open and adoption stay blocked, no erase
+    /// is planned, and `reconcileSessionItem()` retries reading `session.json`.
+    var sessionFileUnreadable = false
     /// True when the Keychain `.session` read threw rather than returning absent (F2).
     /// While true, the session's standing is unknown (not ended) and `.sessionItem` is reported
     /// unreadable to `AccountLifecycle`.
@@ -1316,6 +1328,7 @@ actor MessagesEngine: MessagesBackend {
     var accountState: MessagesAccountState {
         guard booted else { return .loading }
         if updateRequired { return .updateRequired }
+        if sessionFileUnreadable { return .loading }
         guard let session else { return .signedOut }
         if cachedPendingFolderErase { return .signedOut }
         if let account = ID16(uuidString: session.accountID),
@@ -1408,22 +1421,77 @@ actor MessagesEngine: MessagesBackend {
 
     static let storeFileNames = ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"]
 
+    /// Result of reading `session.json`, distinguishing verified absence from read/decode failure
+    /// so unreadable ownership evidence is never treated as ownerless local files (R4-C1/A1).
+    enum SessionFileRead: Equatable {
+        case absent
+        case loaded(StoredSession)
+        case unreadable
+    }
+
+    private static func isNoSuchFile(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError {
+            return true
+        }
+        if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(POSIXErrorCode.ENOENT.rawValue) {
+            return true
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            return isNoSuchFile(underlying)
+        }
+        return false
+    }
+
+    /// Reads and decodes `session.json` (or `memorySession` when there is no folder), returning
+    /// `.absent` only on verified non-existence (ENOENT / `NSFileReadNoSuchFileError`).
+    func readSessionFile() -> SessionFileRead {
+        if sessionFileReadFailuresRemaining > 0 {
+            sessionFileReadFailuresRemaining -= 1
+            return .unreadable
+        }
+        guard let sessionURL else {
+            guard let memorySession else { return .absent }
+            guard let decoded = try? JSONDecoder().decode(StoredSession.self, from: memorySession),
+                  ID16(uuidString: decoded.accountID) != nil
+            else {
+                return .unreadable
+            }
+            return .loaded(decoded)
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: sessionURL)
+        } catch {
+            return Self.isNoSuchFile(error) ? .absent : .unreadable
+        }
+        guard let decoded = try? JSONDecoder().decode(StoredSession.self, from: data),
+              ID16(uuidString: decoded.accountID) != nil
+        else {
+            return .unreadable
+        }
+        return .loaded(decoded)
+    }
+
     /// Inspects Messages' folder for `session.json`, store files (`messages.sqlite`, sidecars,
     /// `Attachments`), and `profile-photo.jpg` so `AccountLifecycle.owed` and `.erase` verify
-    /// complete folder absence (design §13 [r30, r31], A5).
-    func localFilesState() -> AccountLifecycle.LocalFiles {
+    /// complete folder absence (design §13 [r30, r31], A5, R4-C1/A1).
+    func localFilesState(sessionFileRead: SessionFileRead? = nil) -> AccountLifecycle.LocalFiles {
+        let read = sessionFileRead ?? readSessionFile()
         let sessionFilePresent: Bool
-        let sessionData: Data?
-        if let sessionURL {
-            sessionFilePresent = FileManager.default.fileExists(atPath: sessionURL.path)
-            sessionData = sessionFilePresent ? (try? Data(contentsOf: sessionURL)) : nil
-        } else {
-            sessionFilePresent = memorySession != nil
-            sessionData = memorySession
+        let sessionFileAccount: ID16?
+        switch read {
+        case .absent:
+            sessionFilePresent = false
+            sessionFileAccount = nil
+        case .loaded(let stored):
+            sessionFilePresent = true
+            sessionFileAccount = ID16(uuidString: stored.accountID)
+        case .unreadable:
+            // Unreadable or undecodable `session.json` is never treated as verified absent.
+            sessionFilePresent = true
+            sessionFileAccount = nil
         }
-        let sessionFileAccount = sessionData
-            .flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
-            .flatMap { ID16(uuidString: $0.accountID) }
         let storeFilesPresent: Bool
         if let directory = config.directory {
             storeFilesPresent = Self.storeFileNames.contains {
@@ -1475,35 +1543,49 @@ actor MessagesEngine: MessagesBackend {
         }
         cachedPendingDeletes = (try? readPendingDeletes()) ?? [:]
         cachedPendingFolderErase = (try? readPendingFolderErase()) ?? true
-        let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
-        current.stored = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
-        // Treat ownerless Messages files (profile-photo.jpg, store, attachments with no session
-        // file) as an owed folder erase at boot so adoption and store open verify clearance (C4/A4).
-        if current.stored == nil, localFilesState().anyPresent {
-            cachedPendingFolderErase = true
+        switch readSessionFile() {
+        case .loaded(let stored):
+            current.stored = stored
+            sessionFileUnreadable = false
+        case .absent:
+            current.stored = nil
+            sessionFileUnreadable = false
+            // Treat ownerless Messages files (profile-photo.jpg, store, attachments with verified
+            // absent session file) as an owed folder erase at boot so adoption and store open
+            // verify clearance (C4/A4, R4-C1/A1).
+            if localFilesState(sessionFileRead: .absent).anyPresent {
+                cachedPendingFolderErase = true
+            }
+        case .unreadable:
+            // Unknown ownership: never classify as ownerless or plan an erase; block store open
+            // and adoption while `reconcileSessionItem()` retries reading `session.json`.
+            current.stored = nil
+            sessionFileUnreadable = true
         }
         let pendingDelete = current.stored.flatMap { ID16(uuidString: $0.accountID) }.map {
             if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
             return false
         } ?? false
-        endNotice = (pendingDelete || cachedPendingFolderErase) ? nil : current.stored?.ended
+        endNotice = (pendingDelete || cachedPendingFolderErase || sessionFileUnreadable) ? nil : current.stored?.ended
         if let hook = bootBeforeStoreOpenHookForTest { await hook() }
         await reconcileSessionItem(duringBoot: true)
     }
 
-    /// Reads Keychain `.session` and reconciles it with the loaded session (design §7 F2).
+    /// Reads `session.json` (when previously unreadable) and Keychain `.session`, reconciling them
+    /// with the loaded session (design §7 F2, R4-C1/A1).
     /// Used by `bootOnce`, `setActive(true)`, `backgroundRefresh`, and before lifecycle admission.
-    /// A read failure leaves `token` nil and marks `sessionItemUnreadable = true` without marking
-    /// `session.invalid` or dropping the join checkpoint; a later successful read clears it and
-    /// runs the same post-read checks as boot (pending sign-out, invalid-session recovery, store open).
+    /// A read failure leaves `token` nil and marks `sessionFileUnreadable` / `sessionItemUnreadable`
+    /// without marking `session.invalid`, planning an erase, or dropping the join checkpoint; a
+    /// later successful read clears it and runs the same post-read checks as boot (pending sign-out,
+    /// invalid-session recovery, store open).
     func reconcileSessionItem(duringBoot: Bool = false) async {
         if let running = reconcileTask {
             await running.value
         }
-        guard duringBoot || sessionItemUnreadable else { return }
+        guard duringBoot || sessionFileUnreadable || sessionItemUnreadable else { return }
         let task = MessagesEngine.$bound.withValue(nil) {
             LifecycleGateContext.$heldEngines.withValue([]) {
-                Task { await self.performReconcileSessionItem() }
+                Task { await self.performReconcileSessionItem(duringBoot: duringBoot) }
             }
         }
         reconcileTask = task
@@ -1511,9 +1593,30 @@ actor MessagesEngine: MessagesBackend {
         if reconcileTask == task { reconcileTask = nil }
     }
 
-    private func performReconcileSessionItem() async {
-        let wasUnreadable = sessionItemUnreadable
+    private func performReconcileSessionItem(duringBoot: Bool) async {
+        let wasUnreadable = sessionFileUnreadable || sessionItemUnreadable
         let startKey = current.key
+        if sessionFileUnreadable {
+            guard !duringBoot else { return }
+            switch readSessionFile() {
+            case .unreadable:
+                return
+            case .absent:
+                sessionFileUnreadable = false
+                current.stored = nil
+                if localFilesState(sessionFileRead: .absent).anyPresent {
+                    cachedPendingFolderErase = true
+                }
+            case .loaded(let stored):
+                sessionFileUnreadable = false
+                current.stored = stored
+                let pendingDelete = ID16(uuidString: stored.accountID).map {
+                    if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
+                    return false
+                } ?? false
+                endNotice = (pendingDelete || cachedPendingFolderErase) ? nil : stored.ended
+            }
+        }
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
         // phone) goes now.
         forgetNotedJoinedKeys()
@@ -1527,6 +1630,9 @@ actor MessagesEngine: MessagesBackend {
         if cachedPendingFolderErase || sessionAwaitsDeleteErase {
             sessionItemUnreadable = false
             do { try Self.$bound.withValue(current.key) { try sweepTokens() } } catch { Self.logFailure("messages.resetProof", error) }
+            if wasUnreadable, current.key == startKey, current.live {
+                Self.$bound.withValue(current.key) { emitAccount() }
+            }
             return
         }
         // Read apart from a failure: only a token that is surely gone says the session is over.
@@ -1541,7 +1647,12 @@ actor MessagesEngine: MessagesBackend {
         // steps below and later may destroy it is in the vault first. A failure is tried again
         // by each of those steps, which destroy nothing without it.
         do { try Self.$bound.withValue(current.key) { try sweepTokens() } } catch { Self.logFailure("messages.resetProof", error) }
-        guard current.stored != nil else { return }
+        guard current.stored != nil else {
+            if wasUnreadable, current.key == startKey, current.live {
+                Self.$bound.withValue(current.key) { emitAccount() }
+            }
+            return
+        }
         switch read {
         case .failure:
             // Keychain could not be read: standing is unknown, not ended (F2). Keep `token` nil
@@ -1585,7 +1696,11 @@ actor MessagesEngine: MessagesBackend {
             if current.stored?.enrolled != true, current.stored?.keyAsked == true { current.setupStep = .keyMissing }
             if current.stored?.enrolled == true, current.store == nil { await openEnrolledStore() }
             if wasUnreadable, current.key == startKey, current.live {
-                Self.$bound.withValue(current.key) { emitAccount() }
+                await Self.$bound.withValue(current.key) {
+                    emitProfile()
+                    emitAccount()
+                    await publishAll()
+                }
             }
         }
     }
@@ -1715,7 +1830,7 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
-            if wasBooted { await reconcileSessionItem() }
+            if wasBooted || sessionFileUnreadable { await reconcileSessionItem() }
             // A sign-out the server never heard of, then the start's owed clean-up and ended-token
             // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
             // status checks never race on the same token.
@@ -2113,7 +2228,7 @@ actor MessagesEngine: MessagesBackend {
     private func anySessionToken() async -> (SessionKey, String)? {
         let wasBooted = bootCompleted
         await boot()
-        if wasBooted { await reconcileSessionItem() }
+        if wasBooted || sessionFileUnreadable { await reconcileSessionItem() }
         let key = Self.bound ?? current.key
         return Self.$bound.withValue(key) {
             guard let s = scope, let stored = s.stored, !stored.invalid, let token = s.token else { return nil }
@@ -2124,7 +2239,7 @@ actor MessagesEngine: MessagesBackend {
     private func boundSessionToken() async -> (SessionKey, String)? {
         let wasBooted = bootCompleted
         await boot()
-        if wasBooted { await reconcileSessionItem() }
+        if wasBooted || sessionFileUnreadable { await reconcileSessionItem() }
         let key = Self.bound ?? current.key
         return Self.$bound.withValue(key) {
             guard let s = scope, let stored = s.stored, stored.enrolled, !stored.invalid, let token = s.token else { return nil }

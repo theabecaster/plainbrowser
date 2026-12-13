@@ -1974,9 +1974,11 @@ import UniformTypeIdentifiers
         await ben.probe.stop()
     }
 
-    /// R2-A-minor & R3-C7 / R3-A-minor1: verifies the single-table `PendingAdmissions` value-handle
-    /// mutual-exclusion state machine and pins `storeOutcome` reusing `existingAdmission`'s parsed
-    /// `client` and `conversation` `ID16` values without reparsing UUID strings.
+    /// R2-A-minor & R3-C7 / R3-A-minor1 / R4-A3: verifies the single-table `PendingAdmissions`
+    /// value-handle mutual-exclusion state machine, pins `storeOutcome` reusing `existingAdmission`'s
+    /// parsed `ID16` values without reparsing UUID strings, and asserts via the engine's UUID-parse
+    /// counter seam that `sendOutcome` (both ordinary text send and unknown-conversation retry after
+    /// `drainQueue()`) parses client ID and conversation ID exactly once each.
     @Test(.timeLimit(.minutes(2)))
     func pendingAdmissionsMutualExclusionAndStoreOutcomeReusesParsedIDs() async throws {
         // 1. Direct state-machine invariants on `PendingAdmissions`.
@@ -2030,6 +2032,8 @@ import UniformTypeIdentifiers
         let admissionTable = PendingAdmissions()
         let handle = admissionTable.register(client: clientID, conversation: conversationID)
 
+        let storeClientBefore = await pair.ana.engine.sendClientIDParsesForTest
+        let storeConvBefore = await pair.ana.engine.sendConversationIDParsesForTest
         let reusedOutcome = try await within("storeOutcome reuses parsed IDs from admission handle") {
             await pair.ana.engine.storeOutcome(
                 OutgoingMessage(text: "reused-parsed-ids"),
@@ -2040,8 +2044,10 @@ import UniformTypeIdentifiers
         }
         #expect(reusedOutcome == .stored)
         #expect(admissionTable.count == 0)
+        #expect(await pair.ana.engine.sendClientIDParsesForTest == storeClientBefore)
+        #expect(await pair.ana.engine.sendConversationIDParsesForTest == storeConvBefore)
 
-        // Without an admission handle, invalid UUID strings must fail.
+        // Without an admission handle, invalid UUID strings must fail after parsing client ID once.
         let unparsedOutcome = try await within("storeOutcome without handle rejects invalid UUIDs") {
             await pair.ana.engine.storeOutcome(
                 OutgoingMessage(text: "should-fail"),
@@ -2051,6 +2057,7 @@ import UniformTypeIdentifiers
             )
         }
         #expect(unparsedOutcome == .failed)
+        #expect(await pair.ana.engine.sendClientIDParsesForTest == storeClientBefore + 1)
 
         let store = try #require(await pair.ana.engine.store)
         let storedText = try await store.read { db in
@@ -2062,6 +2069,72 @@ import UniformTypeIdentifiers
         }
         #expect(storedText == "reused-parsed-ids")
 
+        // 3. Ordinary text send through `sendOutcome` parses client ID and conversation ID once each.
+        let ordinaryClientID = Identifiers.makeClientID(nowMs: await pair.ana.engine.nowMs + 1)
+        let anaClientBefore = await pair.ana.engine.sendClientIDParsesForTest
+        let anaConvBefore = await pair.ana.engine.sendConversationIDParsesForTest
+        let ordinaryOutcome = try await within("ordinary text send through sendOutcome") {
+            await pair.ana.engine.sendOutcome(
+                OutgoingMessage(text: "ordinary-text-send"),
+                id: ordinaryClientID.uuidString,
+                sentAt: Date(),
+                conversationID: pair.conversation
+            )
+        }
+        #expect(ordinaryOutcome == .stored)
+        #expect(await pair.ana.engine.sendClientIDParsesForTest - anaClientBefore == 1)
+        #expect(await pair.ana.engine.sendConversationIDParsesForTest - anaConvBefore == 1)
+        let ordinaryBody = try await store.read { db in
+            try String.fetchOne(
+                db,
+                sql: "SELECT body FROM message WHERE client_id = ?",
+                arguments: [ordinaryClientID.bytes]
+            )
+        }
+        #expect(ordinaryBody == "ordinary-text-send")
+
+        // 4. Unknown-conversation retry through `sendOutcome` (initial miss -> `drainQueue()` ->
+        // second `storeParsedOutcome`) still parses client ID and conversation ID exactly once each.
+        let cora = await TestDevice.make(
+            transport: pair.server, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        try await cora.signUp(name: "cora", handle: "cora")
+        try await cora.engine.closeForTest()
+        let benAccountID = await pair.ben.accountID
+        let unknownDM = try await within("cora opens DM while ben is closed") {
+            try await cora.engine.openConversation(withAccount: benAccountID)
+        }
+        let unknownDMID = try #require(ID16(uuidString: unknownDM))
+        let benStore = try #require(await pair.ben.engine.store)
+        let knownBeforeRetry = try await benStore.read { db in try db.conversationRowID(unknownDMID) != nil }
+        #expect(!knownBeforeRetry, "ben must not know the conversation before sendOutcome's drain retry")
+
+        let retryClientID = Identifiers.makeClientID(nowMs: await pair.ben.engine.nowMs + 2)
+        let benClientBefore = await pair.ben.engine.sendClientIDParsesForTest
+        let benConvBefore = await pair.ben.engine.sendConversationIDParsesForTest
+        let queueBefore = await pair.server.exact("GET /v1/queue")
+        let retryOutcome = try await within("unknown-conversation retry through sendOutcome") {
+            await pair.ben.engine.sendOutcome(
+                OutgoingMessage(text: "unknown-conv-retry"),
+                id: retryClientID.uuidString,
+                sentAt: Date(),
+                conversationID: unknownDM
+            )
+        }
+        #expect(retryOutcome == .stored)
+        #expect(await pair.server.exact("GET /v1/queue") > queueBefore, "unknown-conversation retry must run drainQueue()")
+        #expect(await pair.ben.engine.sendClientIDParsesForTest - benClientBefore == 1)
+        #expect(await pair.ben.engine.sendConversationIDParsesForTest - benConvBefore == 1)
+        let retryBody = try await benStore.read { db in
+            try String.fetchOne(
+                db,
+                sql: "SELECT body FROM message WHERE client_id = ?",
+                arguments: [retryClientID.bytes]
+            )
+        }
+        #expect(retryBody == "unknown-conv-retry")
+
+        await cora.probe.stop()
         await pair.stop()
     }
 }

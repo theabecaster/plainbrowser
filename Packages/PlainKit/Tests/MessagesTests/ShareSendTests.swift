@@ -1306,9 +1306,10 @@ import Testing
 
             let carla = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
             let benOther = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
+            // Keep `shared: nil` during setup so no engine boots on `files` before the upgraded build.
             let preUpdate = await TestDevice.make(
                 transport: server, baseURL: Pair.base, secret: "x", secrets: phoneSecrets, directory: directory,
-                now: { clock.now }, shared: files, cloud: phoneCloud
+                now: { clock.now }, shared: nil, cloud: phoneCloud
             )
             try await carla.signUp(name: "carla", handle: "carla")
             try await benOther.signUp(name: "ben", handle: "ben")
@@ -1336,16 +1337,28 @@ import Testing
             if await benOther.probe.requests.contains(where: { $0.id == group }) {
                 try await benOther.engine.accept(requestID: group)
             }
-            let anaSession = try #require(MessagesSessionFile.read(files.session))
-            let anaDevice = try #require(anaSession.deviceID)
+            let anaOwn = await preUpdate.engine.own
+            let anaDevice = try #require(anaOwn?.device)
             try await preUpdate.engine.closeForTest()
+            await preUpdate.engine.closeStore()
             await preUpdate.probe.stop()
+
+            // Construct genuinely pre-update App Group storage directly without any prior engine
+            // boot on `files`: A's persisted shared session file, A's no-provenance legacy record,
+            // and NO historical `legacy-handoff-owner` marker (R4-C2/A2).
+            let preUpdateGeneration: UInt64 = 1
+            try MessagesSessionFile(
+                signedIn: true, generation: preUpdateGeneration, accountID: anaAccount, deviceID: anaDevice
+            ).write(to: files.session)
+            let legacyOwnerMarker = files.root.appending(path: "legacy-handoff-owner")
+            try? FileManager.default.removeItem(at: legacyOwnerMarker)
+            #expect(!FileManager.default.fileExists(atPath: legacyOwnerMarker.path))
 
             // Pre-update legacy record (no `account_id`, no `device_id`) waiting in `Handoff/`.
             let handoffStore = HandoffStore(files: files)
             let legacyID = Identifiers.makeClientID(nowMs: clock.now)
             let legacyJSON = Data(
-                #"{"client_id":"\#(legacyID.uuidString)","conversation_id":"\#(groupID.uuidString)","created_at":\#(clock.now),"generation":\#(anaSession.generation),"text":"ana legacy","v":1}"#.utf8
+                #"{"client_id":"\#(legacyID.uuidString)","conversation_id":"\#(groupID.uuidString)","created_at":\#(clock.now),"generation":\#(preUpdateGeneration),"text":"ana legacy","v":1}"#.utf8
             )
             let legacyDir = handoffStore.directory.appending(path: legacyID.uuidString, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
@@ -1360,6 +1373,8 @@ import Testing
             )
             let service = MessagesService(backend: upgraded.engine)
             try await eventually("Ana service ready") { await MainActor.run { service.account.isReady } }
+            let anaSession = try #require(MessagesSessionFile.read(files.session))
+            #expect(anaSession.generation == preUpdateGeneration)
             let sameAccountImport = try await within("same account does not import or delete legacy record") {
                 await service.importHandoff(environment: Self.environment(files), outbox: upgraded.engine, cards: nil, nowMs: clock.now)
             }
@@ -1488,9 +1503,11 @@ import Testing
 
         let carla = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
         let benOther = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
+        // Keep `shared: nil` through A's launch and direct switch A -> B so no prior engine boot
+        // ever publishes a historical `legacy-handoff-owner` marker into `files` before B restarts.
         let phone = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: phoneSecrets, directory: directory,
-            now: { clock.now }, shared: files, cloud: phoneCloud
+            now: { clock.now }, shared: nil, cloud: phoneCloud
         )
         try await carla.signUp(name: "carla", handle: "carla")
         try await benOther.signUp(name: "ben", handle: "ben")
@@ -1518,17 +1535,6 @@ import Testing
         if await benOther.probe.requests.contains(where: { $0.id == group }) {
             try await benOther.engine.accept(requestID: group)
         }
-        let anaSession = try #require(MessagesSessionFile.read(files.session))
-
-        // Account A leaves a pre-update legacy record (no `account_id`, no `device_id`) in `Handoff/`.
-        let handoffStore = HandoffStore(files: files)
-        let legacyAnaGenID = Identifiers.makeClientID(nowMs: clock.now)
-        let legacyAnaGenDir = handoffStore.directory.appending(path: legacyAnaGenID.uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: legacyAnaGenDir, withIntermediateDirectories: true)
-        try Data(
-            #"{"client_id":"\#(legacyAnaGenID.uuidString)","conversation_id":"\#(groupID.uuidString)","created_at":\#(clock.now),"generation":\#(anaSession.generation),"text":"ana legacy gen","v":1}"#.utf8
-        ).write(to: legacyAnaGenDir.appending(path: HandoffStore.recordName))
-        try Data().write(to: legacyAnaGenDir.appending(path: HandoffStore.lockName))
 
         // Direct account switch A -> B on the same device.
         let benKey = try #require(try benOther.secrets.accountKey(benAccount))
@@ -1543,28 +1549,53 @@ import Testing
         await phone.engine.setActive(true)
         _ = await carla.send("hi ben", in: group)
         try await eventually("Ben has shared group after switch") { await phone.texts(in: group).contains("hi ben") }
-        let benSession = try #require(MessagesSessionFile.read(files.session))
+        let benOwn = await phone.engine.own
+        let benDevice = try #require(benOwn?.device)
         try await phone.engine.closeForTest()
+        await phone.engine.closeStore()
         await phone.probe.stop()
 
-        // Also plant a legacy record whose `generation` matches B's current session file generation,
-        // proving even a matching generation without explicit provenance is never claimed on restart.
+        // Construct genuinely pre-update App Group storage directly before B cold-restarts:
+        // B's persisted shared session at generation 2, A's no-provenance record at generation 1,
+        // a no-provenance record matching B's generation 2, and NO historical `legacy-handoff-owner`
+        // marker (R4-C2/A2: restoring the removed owner-marker migration would claim ownership for B
+        // and import the matching-generation record on restart).
+        let anaGeneration: UInt64 = 1
+        let benGeneration: UInt64 = 2
+        try MessagesSessionFile(
+            signedIn: true, generation: benGeneration, accountID: benAccount, deviceID: benDevice
+        ).write(to: files.session)
+        let legacyOwnerMarker = files.root.appending(path: "legacy-handoff-owner")
+        try? FileManager.default.removeItem(at: legacyOwnerMarker)
+        #expect(!FileManager.default.fileExists(atPath: legacyOwnerMarker.path))
+
+        let handoffStore = HandoffStore(files: files)
+        let legacyAnaGenID = Identifiers.makeClientID(nowMs: clock.now)
+        let legacyAnaGenDir = handoffStore.directory.appending(path: legacyAnaGenID.uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: legacyAnaGenDir, withIntermediateDirectories: true)
+        try Data(
+            #"{"client_id":"\#(legacyAnaGenID.uuidString)","conversation_id":"\#(groupID.uuidString)","created_at":\#(clock.now),"generation":\#(anaGeneration),"text":"ana legacy gen","v":1}"#.utf8
+        ).write(to: legacyAnaGenDir.appending(path: HandoffStore.recordName))
+        try Data().write(to: legacyAnaGenDir.appending(path: HandoffStore.lockName))
+
         let legacyBenGenID = Identifiers.makeClientID(nowMs: clock.now + 1)
         let legacyBenGenDir = handoffStore.directory.appending(path: legacyBenGenID.uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: legacyBenGenDir, withIntermediateDirectories: true)
         try Data(
-            #"{"client_id":"\#(legacyBenGenID.uuidString)","conversation_id":"\#(groupID.uuidString)","created_at":\#(clock.now),"generation":\#(benSession.generation),"text":"matching gen legacy","v":1}"#.utf8
+            #"{"client_id":"\#(legacyBenGenID.uuidString)","conversation_id":"\#(groupID.uuidString)","created_at":\#(clock.now),"generation":\#(benGeneration),"text":"matching gen legacy","v":1}"#.utf8
         ).write(to: legacyBenGenDir.appending(path: HandoffStore.recordName))
         try Data().write(to: legacyBenGenDir.appending(path: HandoffStore.lockName))
         #expect(handoffStore.waitingCount == 2)
 
-        // Cold restart as B on the same folder, Keychain, and App Group container.
+        // Cold restart as B on the same folder, Keychain, and pre-update App Group container.
         let restarted = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: phoneSecrets, directory: directory,
             now: { clock.now }, shared: files, cloud: phoneCloud
         )
         let service = MessagesService(backend: restarted.engine)
         try await eventually("restarted Ben service ready") { await MainActor.run { service.account.isReady } }
+        let restartedSession = try #require(MessagesSessionFile.read(files.session))
+        #expect(restartedSession.generation == benGeneration)
         await restarted.engine.setActive(true)
 
         let importedOnRestart = try await within("cold-restarted Ben must not import or delete legacy records") {

@@ -1770,7 +1770,7 @@ extension MessagesEngine {
     func backgroundRefresh() async {
         let wasBooted = booted
         await boot()
-        if wasBooted { await reconcileSessionItem() }
+        if wasBooted || sessionFileUnreadable { await reconcileSessionItem() }
         await retryPendingSignOut()
         await withSession(orElse: ()) {
             guard let session, session.enrolled, !session.invalid, !session.banned, store != nil else { return }
@@ -1800,7 +1800,7 @@ extension MessagesEngine {
     func signOut() async throws {
         let wasBooted = booted
         await boot()
-        if wasBooted { await reconcileSessionItem() }
+        if wasBooted || sessionFileUnreadable { await reconcileSessionItem() }
         try await withReplacingSession {
             let startKey = scope?.key ?? current.key
             let held = token
@@ -2476,9 +2476,11 @@ extension MessagesEngine {
     }
 
     /// True while a deleted account, an incomplete non-delete folder erase, or ownerless local
-    /// Messages files still owe local file erasure in Messages' folder (or when either marker
-    /// cannot be read), so `openStore()` and enrollment refuse (design §13 [r31], C6/A5, C4/A4).
+    /// Messages files still owe local file erasure in Messages' folder, or when `session.json` or
+    /// either marker cannot be read, so `openStore()` and enrollment refuse (design §13 [r31],
+    /// C6/A5, C4/A4, R4-C1/A1).
     func hasPendingFolderErase() -> Bool {
+        if sessionFileUnreadable { return true }
         let pendingFolderErase: Bool
         do {
             pendingFolderErase = try readPendingFolderErase()
@@ -2493,11 +2495,27 @@ extension MessagesEngine {
         } catch {
             return true
         }
+        let sessionFileRead = readSessionFile()
+        var unreadable: Set<AccountLifecycle.Fact> = []
+        switch sessionFileRead {
+        case .unreadable:
+            unreadable.insert(.sessionFile)
+        case .loaded(let onDisk) where current.stored == nil:
+            let onDiskAccount = ID16(uuidString: onDisk.accountID)
+            let isExpectedDelete = onDiskAccount.map { account in
+                guard let record = pendingDeletes[account] else { return false }
+                return !(record.scope == .accountOnly && record.localErased)
+            } == true
+            if !isExpectedDelete { unreadable.insert(.sessionFile) }
+        default:
+            break
+        }
         let state = AccountLifecycle.State(
             session: storedSessionSnapshot(),
             pendingDeletes: pendingDeletes,
             pendingFolderErase: pendingFolderErase,
-            localFiles: localFilesState()
+            localFiles: localFilesState(sessionFileRead: sessionFileRead),
+            unreadable: unreadable
         )
         return AccountLifecycle.hasPendingFolderErase(in: state)
     }
@@ -2506,6 +2524,17 @@ extension MessagesEngine {
     /// failure in `unreadable` rather than treating an unavailable item as absent.
     func lifecycleState() -> AccountLifecycle.State {
         var unreadable: Set<AccountLifecycle.Fact> = []
+
+        let sessionFileRead: SessionFileRead
+        if sessionFileUnreadable {
+            sessionFileRead = .unreadable
+            unreadable.insert(.sessionFile)
+        } else {
+            sessionFileRead = readSessionFile()
+            if sessionFileRead == .unreadable {
+                unreadable.insert(.sessionFile)
+            }
+        }
 
         let sessionItemID: ID16?
         if sessionItemUnreadable {
@@ -2575,6 +2604,18 @@ extension MessagesEngine {
             unreadable.insert(.pendingFolderErase)
         }
 
+        if !unreadable.contains(.sessionFile), current.stored == nil, case .loaded(let onDisk) = sessionFileRead {
+            let onDiskAccount = ID16(uuidString: onDisk.accountID)
+            let isExpectedLeftoverDelete = !unreadable.contains(.pendingDeletes) && onDiskAccount.map { account in
+                guard let record = pendingDeletes[account] else { return false }
+                return !(record.scope == .accountOnly && record.localErased)
+            } == true
+            let isExpectedLeftoverErase = !unreadable.contains(.pendingFolderErase) && pendingFolderErase
+            if !isExpectedLeftoverDelete, !isExpectedLeftoverErase {
+                unreadable.insert(.sessionFile)
+            }
+        }
+
         return AccountLifecycle.State(
             session: storedSession,
             sessionItemTokenID: sessionItemID,
@@ -2585,7 +2626,7 @@ extension MessagesEngine {
             liveTokens: liveTokens,
             pendingDeletes: pendingDeletes,
             pendingFolderErase: pendingFolderErase,
-            localFiles: localFilesState(),
+            localFiles: localFilesState(sessionFileRead: sessionFileRead),
             unreadable: unreadable,
             sessionEpoch: lifecycleGeneration,
             vaultGeneration: vaultGeneration
@@ -2751,10 +2792,12 @@ extension MessagesEngine {
                     if scope == .accountOnly, current.stored != nil, !markerPresent {
                         verifiedLocalErased = true
                     } else {
+                        let sessionFileRead = readSessionFile()
                         let checkState = AccountLifecycle.State(
                             session: storedSessionSnapshot(),
                             pendingDeletes: deletes,
-                            localFiles: localFilesState()
+                            localFiles: localFilesState(sessionFileRead: sessionFileRead),
+                            unreadable: sessionFileRead == .unreadable ? [.sessionFile] : []
                         )
                         verifiedLocalErased = AccountLifecycle.isLocallyErased(
                             for: account,
@@ -2776,10 +2819,12 @@ extension MessagesEngine {
         case .confirmLocalErased(let account):
             var deletes = try readPendingDeletes()
             guard var record = deletes[account] else { return }
+            let sessionFileRead = readSessionFile()
             let state = AccountLifecycle.State(
                 session: storedSessionSnapshot(),
                 pendingDeletes: deletes,
-                localFiles: localFilesState()
+                localFiles: localFilesState(sessionFileRead: sessionFileRead),
+                unreadable: sessionFileRead == .unreadable ? [.sessionFile] : []
             )
             guard AccountLifecycle.isLocallyErased(for: account, record: record, in: state) else { return }
             record.localErased = true
@@ -2904,10 +2949,21 @@ extension MessagesEngine {
             if let firstError { throw firstError }
 
         case .revalidateErase(let expected):
-            try revalidateErase(expected, deleteAccountKey: false, checkSessionItem: true)
+            try revalidateErase(
+                expected,
+                deleteAccountKey: false,
+                checkSessionItem: true,
+                plannedPendingFolderErase: driver.plannedPendingFolderErase() == true
+            )
 
         case .erase(let deleteAccountKey, let expected, let checkSessionItem, let pendingDeleteAccounts):
-            try revalidateErase(expected, deleteAccountKey: deleteAccountKey, checkSessionItem: checkSessionItem)
+            try revalidateErase(
+                expected,
+                deleteAccountKey: deleteAccountKey,
+                checkSessionItem: checkSessionItem,
+                pendingDeleteAccounts: pendingDeleteAccounts,
+                plannedPendingFolderErase: driver.plannedPendingFolderErase() == true
+            )
             // Persist an outstanding folder-erase obligation durably BEFORE removing any ownership
             // evidence for every erase that leaves the folder (Sign Out, switch, delete). If the
             // marker write fails, abort the erase step (keeping the session) per the planner's
@@ -2988,7 +3044,9 @@ extension MessagesEngine {
     private func revalidateErase(
         _ expected: AccountLifecycle.EraseExpectation,
         deleteAccountKey: Bool,
-        checkSessionItem: Bool = true
+        checkSessionItem: Bool = true,
+        pendingDeleteAccounts: [ID16] = [],
+        plannedPendingFolderErase: Bool = false
     ) throws {
         guard lifecycleGeneration == expected.sessionEpoch else {
             throw AccountLifecycle.StaleError.sessionChanged
@@ -2997,6 +3055,31 @@ extension MessagesEngine {
         let currentFileTokenID = current.stored?.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
         guard currentAccount == expected.account, currentFileTokenID == expected.sessionFileTokenID else {
             throw AccountLifecycle.StaleError.sessionChanged
+        }
+        // Re-read the on-disk session file owner immediately before any destructive erase: abort
+        // if `session.json` cannot be read or is owned by an account the plan did not expect (R4-C1/A1).
+        switch readSessionFile() {
+        case .absent:
+            break
+        case .unreadable:
+            throw AccountLifecycle.StaleError.sessionChanged
+        case .loaded(let onDisk):
+            guard let onDiskAccount = ID16(uuidString: onDisk.accountID) else {
+                throw AccountLifecycle.StaleError.sessionChanged
+            }
+            let expectedOnDisk: Bool
+            if let expectedAccount = expected.account {
+                expectedOnDisk = (onDiskAccount == expectedAccount)
+            } else if deleteAccountKey, pendingDeleteAccounts.contains(onDiskAccount) {
+                expectedOnDisk = true
+            } else if !deleteAccountKey, plannedPendingFolderErase {
+                expectedOnDisk = true
+            } else {
+                expectedOnDisk = false
+            }
+            guard expectedOnDisk else {
+                throw AccountLifecycle.StaleError.sessionChanged
+            }
         }
         guard checkSessionItem else { return }
         if deleteAccountKey {

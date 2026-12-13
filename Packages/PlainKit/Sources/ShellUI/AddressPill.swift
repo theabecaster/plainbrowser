@@ -2906,6 +2906,11 @@ final class HostLabel: UILabel {
         watchTraits()
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { syncDisplayScale(forceRedraw: false) }
+    }
+
     /// Every trait that changes the line's pixels draws it again: it is this label's own drawing
     /// (`Canvas`), not UIKit's, so nothing else would (and a copy of it, `snapshot`, follows).
     /// A new screen's scale (a window moved to another display) is the label's scale and theirs.
@@ -2915,17 +2920,25 @@ final class HostLabel: UILabel {
             UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self, UITraitDisplayGamut.self, UITraitUserInterfaceLevel.self,
         ]
         registerForTraitChanges(traits) { (label: HostLabel, _) in
-            let scale = label.traitCollection.displayScale
-            if scale > 0, label.contentScaleFactor != scale {
-                label.contentScaleFactor = scale
-                label.invalidateIntrinsicContentSize()
-            }
-            label.lastFit = nil
-            label.lastShape = nil
-            label.partText = nil
-            label.setNeedsDisplay()
+            label.syncDisplayScale(forceRedraw: true)
             label.onTraitRedraw?()
         }
+    }
+
+    /// Syncs `contentScaleFactor` to the trait collection's display scale, clearing cached
+    /// drawings and asking to draw again when the scale changes (or always when `forceRedraw`).
+    private func syncDisplayScale(forceRedraw: Bool) {
+        let scale = traitCollection.displayScale
+        let scaleChanged = scale > 0 && contentScaleFactor != scale
+        if scaleChanged {
+            contentScaleFactor = scale
+            invalidateIntrinsicContentSize()
+        }
+        guard scaleChanged || forceRedraw else { return }
+        lastFit = nil
+        lastShape = nil
+        partText = nil
+        setNeedsDisplay()
     }
 
     var hostLength: Int? {

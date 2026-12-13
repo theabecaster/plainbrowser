@@ -103,10 +103,10 @@ struct SheetPlacement: Equatable {
 /// - Reduce Motion: the whole list crossfades at once.
 final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelegate {
     /// How the sheet was asked to close, for the signpost.
-    enum Dismissal: String { case outside, grabber, cancel, swipe, escape }
+    enum Dismissal: String { case outside, grabber, cancel, swipe, escape, messages }
 
     /// The rows' container, under the field.
-    let content = LayoutReportingView()
+    let content = UIView()
     var onPick: (SearchPick) -> Void = { _ in }
     /// A tap on the dimmed page outside the card, the grabber or Cancel: close the sheet.
     var onDismiss: (Dismissal) -> Void = { _ in }
@@ -204,9 +204,9 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         messagesButton.setNeedsUpdateConfiguration()
     }
 
-    /// Draws the Messages button's unread dot and VoiceOver value from state (`applyMessagesEntry`).
-    func setMessages(unread: MessagesUnread) {
-        messagesButton.applyMessagesFace(selected: false, unread: unread)
+    /// Draws the Messages button's selected face, unread dot and VoiceOver value from state (`applyMessagesEntry`).
+    func setMessages(selected: Bool, unread: MessagesUnread) {
+        messagesButton.applyMessagesFace(selected: selected, unread: unread)
     }
 
     override convenience init(frame: CGRect) {
@@ -241,8 +241,13 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         card.addSubview(grabber)
 
         messagesButton.configurationUpdateHandler = { button in
-            let isPrivate = (button as? BarButton)?.isPrivate == true
-            button.configuration?.baseForegroundColor = isPrivate ? Palette.privateGlyph : Palette.ink
+            let barButton = button as? BarButton
+            let isPrivate = barButton?.isPrivate == true
+            if barButton?.isActive == true {
+                button.configuration?.baseForegroundColor = isPrivate ? Palette.privateAccent : Palette.accentOnPaper
+            } else {
+                button.configuration?.baseForegroundColor = isPrivate ? Palette.privateGlyph : Palette.ink
+            }
             button.configuration?.imageColorTransformer = nil
         }
         messagesButton.addAction(UIAction { [weak self] _ in self?.onMessages() }, for: .primaryActionTriggered)
@@ -454,6 +459,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === pan else { return true }
+        guard placement?.style == .sheet else { return false }
         // Pull-to-close only starts at the top of the rows; while scrolled down, dragging down
         // scrolls the rows back up instead.
         guard isRowsAtTop else { return false }
@@ -646,7 +652,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         isApplying = true
         UIView.performWithoutAnimation {
             layoutIfNeeded()
-            rowsScroll.layoutIfNeeded()
             // Reset to the top only when the top row changes identity; never animate on keystrokes.
             let topOffset = -rowsScroll.adjustedContentInset.top
             if previousFirstID != nextFirstID {
@@ -855,7 +860,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
 
 /// The rows' vertical scroll view: scrolls natively with bounce and system indicators, cancels
 /// touches on `SuggestionRow` controls so dragging on any row scrolls smoothly, and lets touches
-/// on empty space below the last row pass through (`PassThroughView` behaviour).
+/// on empty space below the last row pass through.
 final class SearchRowsScrollView: UIScrollView {
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -863,7 +868,8 @@ final class SearchRowsScrollView: UIScrollView {
         showsHorizontalScrollIndicator = false
         showsVerticalScrollIndicator = true
         contentInsetAdjustmentBehavior = .never
-        keyboardDismissMode = .interactive
+        keyboardDismissMode = .none
+        delaysContentTouches = false
         canCancelContentTouches = true
         accessibilityIdentifier = "search.rows"
     }
@@ -875,25 +881,6 @@ final class SearchRowsScrollView: UIScrollView {
         true
     }
 
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
-        return hit === self ? nil : hit
-    }
-}
-
-/// A view that says when it has laid out its subviews.
-final class LayoutReportingView: UIView {
-    var onLayout: () -> Void = {}
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        onLayout()
-    }
-}
-
-/// A container that takes no touches itself, only through its subviews: the rows' clip covers the
-/// whole sheet content, and taps on its empty space reach the favorites under it or the sheet.
-final class PassThroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
         return hit === self ? nil : hit

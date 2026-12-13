@@ -102,7 +102,7 @@ extension BrowserViewController {
         pill.setMessages(.hidden, unread: unread)
         let selected = rules.messagesButtonSelected
         buttonBar.setMessages(selected: selected, unread: unread)
-        sheet.setMessages(unread: unread)
+        sheet.setMessages(selected: selected, unread: unread)
         if let item = barItems[.messages] {
             // The system bar's item keeps one image: selected is the system's own look
             // (`isSelected`). Changing the item's image makes the bar rebuild its button, and the

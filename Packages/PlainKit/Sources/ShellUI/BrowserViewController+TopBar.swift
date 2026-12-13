@@ -23,13 +23,9 @@ final class TopBarLayout {
     var pill: [NSLayoutConstraint] = []
     /// The pill between the two button capsules (only with the bar in the view).
     var pillBetweenButtons: [NSLayoutConstraint] = []
-    /// The pill as the open search sheet's field: room kept beside it for Cancel (and Messages on
-    /// an empty tab), clear of the lane's end and of the status corner (constants set in
-    /// `updateTopPillOpenRoom`).
+    /// The pill as the open search sheet's field: room kept beside it for Cancel, clear of the
+    /// lane's end and of the status corner (constants set in `applyTopBarPlacement`).
     var pillOpen: [NSLayoutConstraint] = []
-    /// Caps the top bar's pill width (`FixedChoices.topBarPillMaxWidth`, less Messages' room while
-    /// open on an empty tab).
-    var pillMaxWidth: NSLayoutConstraint!
     /// The buttons spanning the row, their capsules at its ends.
     var bar: [NSLayoutConstraint] = []
     /// The strip's top under the bar, from the root view's top.
@@ -160,12 +156,11 @@ extension BrowserViewController {
         // (`TopChromeGeometry.rowClearance` is in screen x), whatever the layout direction.
         let pillClearLeading = pill.leftAnchor.constraint(greaterThanOrEqualTo: view.leftAnchor)
         let pillClearTrailing = pill.rightAnchor.constraint(lessThanOrEqualTo: view.rightAnchor)
-        top.pillMaxWidth = pill.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(FixedChoices.topBarPillMaxWidth))
         top.pill = [
             top.pillTop,
             centered,
             fill,
-            top.pillMaxWidth,
+            pill.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(FixedChoices.topBarPillMaxWidth)),
             pill.leadingAnchor.constraint(greaterThanOrEqualTo: lane.leadingAnchor, constant: margin),
             pill.trailingAnchor.constraint(lessThanOrEqualTo: lane.trailingAnchor, constant: -margin),
             pillClearLeading,
@@ -319,21 +314,9 @@ extension BrowserViewController {
         let clearance = geometry.rowClearance
         for constraint in top.leadingClearance { Self.set(constraint, clearance.leading) }
         for constraint in top.trailingClearance { Self.set(constraint, -clearance.trailing) }
-        updateTopPillOpenRoom(geometry: geometry)
-    }
-
-    /// Keeps room beside the open top-bar field for Cancel and, on an empty tab, the Messages button.
-    func updateTopPillOpenRoom(geometry: TopChromeGeometry? = nil) {
-        let top = duo.top
-        guard top.pillOpen.count == 2 else { return }
-        let messages = sheetUI.isLaidOutOpen && sheetUI.showsMessages ? SearchSheet.messagesRoom : 0
-        Self.set(top.pillMaxWidth, CGFloat(FixedChoices.topBarPillMaxWidth) - messages)
-        let trailingRoom = sheet.cancelWidth + SearchSheet.dropdownMargin + messages
-        let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let rowClearance = (geometry ?? duo.topGeometry)?.rowClearance
-        let clearance = isRTL ? (rowClearance?.leading ?? 0) : (rowClearance?.trailing ?? 0)
-        Self.set(top.pillOpen[0], -(Spacing.m + trailingRoom))
-        Self.set(top.pillOpen[1], -(clearance + trailingRoom))
+        let cancelRoom = sheet.cancelWidth + SearchSheet.dropdownMargin
+        Self.set(top.pillOpen[0], -(Spacing.m + cancelRoom))
+        Self.set(top.pillOpen[1], -(clearance.trailing + cancelRoom))
     }
 
     /// The rail's first row sits on the top bar's row where the status zone beside it is empty
@@ -483,7 +466,6 @@ extension BrowserViewController {
         if top.pillOpen.first?.isActive != field {
             field ? NSLayoutConstraint.activate(top.pillOpen) : NSLayoutConstraint.deactivate(top.pillOpen)
         }
-        updateTopPillOpenRoom()
     }
 
     /// The layout switched between the top bar and the bottom row (a fold, an unfold, a rotation

@@ -120,8 +120,9 @@ final class ButtonBar: UIView {
             var configuration = UIButton.Configuration.plain()
             configuration.image = UIImage(systemName: kind.symbol)
             // Two bubbles are wider than the other glyphs: a size smaller, so the row reads even.
-            let size: CGFloat = kind == .messages ? 17 : 19
-            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: size, weight: .medium)
+            configuration.preferredSymbolConfigurationForImage = kind == .messages
+                ? BarButton.messagesSymbolConfiguration
+                : UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
             let button = BarButton(configuration: configuration)
             button.accessibilityLabel = kind.title
             button.accessibilityIdentifier = kind.identifier

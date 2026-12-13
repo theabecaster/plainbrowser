@@ -36,9 +36,6 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     /// Whether Messages sits at the open field's trailing end (`ControlRules.messagesInSearch`),
     /// decided once when the sheet opens so typing never resizes the field.
     var showsMessages = false
-    /// The sheet opened at launch before `startSession` gave the window a tab: once the session
-    /// lands on an empty fallback tab (and nothing was typed yet), `showsMessages` is read once.
-    var awaitsSessionForMessages = false
     /// True while the resting layout is being measured (two passes, nothing shown).
     var isMeasuring = false
     /// The progress when a finger took the sheet.
@@ -100,8 +97,11 @@ extension BrowserViewController {
             ui.rest = view.window == nil || view.bounds.isEmpty ? nil : pillLayoutFrame
             // The bar keeps its resting shape while it rides up and fades.
             ui.barBeside = buttonBar.isBesidePill
-            ui.showsMessages = currentRules().messagesInSearch == .shown
-            ui.awaitsSessionForMessages = currentTab == nil && launchUI.placeholder == nil
+            // Decided once at open, with no later resize: before `startSession` has given the
+            // window a tab and with no launch placeholder, treat it as an empty fallback tab.
+            ui.showsMessages = currentTab == nil && launchUI.placeholder == nil
+                ? offersMessages
+                : currentRules().messagesInSearch == .shown
             ui.isLaidOutOpen = true
             ui.driver.jump(to: 0)
             updatePillRestConstraint()
@@ -211,7 +211,6 @@ extension BrowserViewController {
         guard ui.isLaidOutOpen else { return }
         ui.isLaidOutOpen = false
         ui.showsMessages = false
-        ui.awaitsSessionForMessages = false
         ui.driver.jump(to: 0)
         sheet.setProgress(0)
         sheet.isHidden = true
@@ -278,17 +277,22 @@ extension BrowserViewController {
             let clearance = isRTL
                 ? (duo.topGeometry?.rowClearance.leading ?? 0)
                 : (duo.topGeometry?.rowClearance.trailing ?? 0)
-            let messages = ui.showsMessages ? SearchSheet.messagesRoom : 0
-            let cancel = sheet.cancelWidth
-            let showsCancel: Bool
+            let available: CGFloat
             if isRTL {
                 let limit = max(lane.minX + Spacing.m, clearance)
-                showsCancel = open.minX - messages - cancel - margin >= limit - 0.5
+                available = open.minX - margin - limit
             } else {
                 let limit = min(lane.maxX - Spacing.m, bounds.width - clearance)
-                showsCancel = open.maxX + messages + cancel + margin <= limit + 0.5
+                available = limit - open.maxX - margin
             }
-            let trailing = messages + (showsCancel ? cancel : 0)
+            let cancel = sheet.cancelWidth
+            let fit = SearchSheetGeometry.dropdownTrailing(
+                wantsMessages: ui.showsMessages,
+                messagesWidth: SearchSheet.messagesRoom,
+                cancelWidth: cancel,
+                available: available
+            )
+            let trailing = (fit.showsMessages ? SearchSheet.messagesRoom : 0) + (fit.showsCancel ? cancel : 0)
             let top = max(0, open.minY - margin)
             let cardX = isRTL ? open.minX - margin - trailing : open.minX - margin
             placement = SheetPlacement(
@@ -298,7 +302,7 @@ extension BrowserViewController {
                     height: bounds.height - top
                 ),
                 field: open, travel: 0, closedHeight: open.maxY + margin - top,
-                showsCancel: showsCancel, showsMessages: ui.showsMessages
+                showsCancel: fit.showsCancel, showsMessages: fit.showsMessages
             )
             ui.travel = 0
             // From a sheet (an unfold while open): nothing of its move stays on the bar.

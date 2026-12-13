@@ -308,7 +308,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         sheet.onPan = { [weak self] pan in self?.searchSheetPanned(pan) }
         sheet.onMessages = { [weak self] in
             guard let self else { return }
-            self.dismissSearchSheet(.cancel)
+            self.dismissSearchSheet(.messages)
             self.messagesEntryTapped(source: "search", cause: .user)
         }
         installSearchSheetGestures()

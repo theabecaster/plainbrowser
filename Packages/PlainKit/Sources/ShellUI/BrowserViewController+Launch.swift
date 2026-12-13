@@ -212,11 +212,7 @@ extension BrowserViewController {
                 updateStartScreen()
                 // Not under a sheet that came up meanwhile (a Passport link at launch): its
                 // keyboard would cover the sheet on a wide screen.
-                if !isEditingAddress, presentedViewController == nil {
-                    beginAddressEditing()
-                } else if isEditingAddress {
-                    sheetUI.awaitsSessionForMessages = true
-                }
+                if !isEditingAddress, presentedViewController == nil { beginAddressEditing() }
             }
         } else if restored != nil, currentTab === restored, isEditingAddress, launchOpensSearch,
                   (pill.textField.text ?? "").isEmpty {
@@ -224,17 +220,6 @@ extension BrowserViewController {
             // build): the restored tab shows through behind it, as a fresh search over it.
             launchUI.isFreshSearch = true
             updateStartScreen()
-        }
-        if sheetUI.awaitsSessionForMessages {
-            sheetUI.awaitsSessionForMessages = false
-            if sheetUI.isLaidOutOpen, isEditingAddress, (pill.textField.text ?? "").isEmpty {
-                let shows = currentRules().messagesInSearch == .shown
-                if shows != sheetUI.showsMessages {
-                    sheetUI.showsMessages = shows
-                    updatePillRestConstraint()
-                    view.setNeedsLayout()
-                }
-            }
         }
         updateButtons()
     }

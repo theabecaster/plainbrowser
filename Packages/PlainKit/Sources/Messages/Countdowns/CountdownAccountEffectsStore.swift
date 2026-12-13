@@ -102,16 +102,28 @@ public actor CountdownAccountEffectsStore {
     private final class StorageBox: @unchecked Sendable {
         private let lock = NSLock()
         private var memoryFile = StoreFile()
+        #if DEBUG
         private var failWrites = false
+        #endif
         private var nextGeneration: UInt64 = 0
         private var accountGenerations: [String: UInt64] = [:]
         private var globalGeneration: UInt64 = 0
+        #if DEBUG
         private var beforeRecordWriteHook: (@Sendable () async -> Void)?
+        #endif
+
+        private var writesForcedToFail: Bool {
+            #if DEBUG
+            failWrites
+            #else
+            false
+            #endif
+        }
 
         func withLock<R>(_ body: (inout StoreFile, Bool) throws -> R) rethrows -> R {
             lock.lock()
             defer { lock.unlock() }
-            return try body(&memoryFile, failWrites)
+            return try body(&memoryFile, writesForcedToFail)
         }
 
         func withGenerationLock<R>(
@@ -126,7 +138,7 @@ public actor CountdownAccountEffectsStore {
             defer { lock.unlock() }
             return try body(
                 &memoryFile,
-                failWrites,
+                writesForcedToFail,
                 { tag in max(self.accountGenerations[tag] ?? 0, self.globalGeneration) },
                 { tag in
                     self.nextGeneration &+= 1
@@ -145,6 +157,7 @@ public actor CountdownAccountEffectsStore {
             return max(accountGenerations[accountTag] ?? 0, globalGeneration)
         }
 
+        #if DEBUG
         func setFailWrites(_ value: Bool) {
             lock.lock()
             defer { lock.unlock() }
@@ -162,6 +175,7 @@ public actor CountdownAccountEffectsStore {
             defer { lock.unlock() }
             beforeRecordWriteHook = hook
         }
+        #endif
     }
 
     public nonisolated let url: URL?
@@ -192,6 +206,7 @@ public actor CountdownAccountEffectsStore {
         legacyURL = storeDirectory.map(Self.legacyTombstonesURL(forStoreDirectory:))
     }
 
+    #if DEBUG
     /// Test-only fault injection: causes writes to fail with `.writeFailed`.
     nonisolated func setFailWrites(_ value: Bool) {
         storage.setFailWrites(value)
@@ -202,6 +217,7 @@ public actor CountdownAccountEffectsStore {
     nonisolated func setBeforeRecordWriteHook(_ hook: (@Sendable () async -> Void)?) {
         storage.setBeforeRecordWriteHook(hook)
     }
+    #endif
 
     /// Current in-memory per-account generation counter, bumped whenever Sign Out opens or
     /// completes so an in-flight save started before Sign Out cannot recreate erased history
@@ -263,9 +279,11 @@ public actor CountdownAccountEffectsStore {
     ) async {
         guard !accountTag.isEmpty, !Self.isWildcardSignOutTag(accountTag), !key.isEmpty else { return }
         let readGeneration = expectedGeneration ?? storage.generation(for: accountTag)
+        #if DEBUG
         if let hook = storage.getBeforeRecordWriteHook() {
             await hook()
         }
+        #endif
         storage.withGenerationLock { memoryFile, failWrites, currentGeneration, _ in
             guard currentGeneration(accountTag) == readGeneration else { return }
             var file = Self.loadFileLossy(url: url, memoryFile: memoryFile)
@@ -315,9 +333,11 @@ public actor CountdownAccountEffectsStore {
     ) async {
         guard !accountTag.isEmpty, !Self.isWildcardSignOutTag(accountTag), !key.isEmpty else { return }
         let readGeneration = expectedGeneration ?? storage.generation(for: accountTag)
+        #if DEBUG
         if let hook = storage.getBeforeRecordWriteHook() {
             await hook()
         }
+        #endif
         storage.withGenerationLock { memoryFile, failWrites, currentGeneration, _ in
             guard currentGeneration(accountTag) == readGeneration else { return }
             var file = Self.loadFileLossy(url: url, memoryFile: memoryFile)
@@ -469,7 +489,9 @@ public actor CountdownAccountEffectsStore {
         failWrites: Bool,
         verify: (StoreFile) -> Bool
     ) throws {
+        #if DEBUG
         if failWrites { throw PersistenceError.writeFailed }
+        #endif
         guard let url else {
             memoryFile = file
             guard verify(memoryFile) else { throw PersistenceError.readbackMismatch }

@@ -651,10 +651,12 @@ extension MessagesEngine {
         )
     }
 
+    #if DEBUG
     /// Overrides the pre-attach buffer cap for tests (L2 r2 part G follow-up 2).
     func setCountdownEffectsBufferLimit(_ limit: Int) {
         countdownEffectsBufferLimit = max(1, limit)
     }
+    #endif
 
     private nonisolated static func normalizedSignOutTag(_ tag: String?) -> String {
         if let tag, !tag.isEmpty { return tag }
@@ -829,11 +831,16 @@ extension MessagesEngine {
 
     private func enqueueCountdownEffect(_ event: PendingCountdownEffect) {
         let wasNeedingFullReconcile = needsFullReconcile
+        #if DEBUG
+        let bufferLimit = countdownEffectsBufferLimit
+        #else
+        let bufferLimit = CountdownChoices.maxBufferedEffectsBeforeAttach
+        #endif
         Self.appendBufferedCountdownEffect(
             event,
             to: &pendingCountdownEffects,
             needsFullReconcile: &needsFullReconcile,
-            limit: countdownEffectsBufferLimit
+            limit: bufferLimit
         )
         if needsFullReconcile, !wasNeedingFullReconcile || !event.isRetainedOnOverflow {
             countdownReconcileEpoch &+= 1

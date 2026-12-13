@@ -32,7 +32,9 @@ public final class CountdownEffectLock: @unchecked Sendable {
     public init(lockDirectory: URL? = nil) { self.lockDirectory = lockDirectory }
 
     public func isLocked(key: String) -> Bool { mutex.withLock { held.contains(key) } }
+    #if DEBUG
     func waiterCount(key: String) -> Int { mutex.withLock { waiters[key]?.count ?? 0 } }
+    #endif
 
     public func withLock<T: Sendable>(
         key: String,

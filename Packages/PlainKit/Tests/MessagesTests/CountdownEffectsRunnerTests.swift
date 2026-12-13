@@ -281,7 +281,10 @@ import Testing
         let env = Self.makeEnv()
         env.notifications.failAllAdds = true
 
-        await env.runner.runPassAndWait()
+        let failPass = try await awaitBounded("failedReminderAdd: runPassAndWait while failAllAdds is true") {
+            await env.runner.runPassAndWait()
+        }
+        guard failPass != nil else { return }
 
         #expect(env.notifications.pendingSnapshot().isEmpty)
         let refused = await env.runner.isStartRefused
@@ -294,7 +297,10 @@ import Testing
 
         // Once the persistent OS error clears, a later pass retries the reminder add cleanly.
         env.notifications.failAllAdds = false
-        await env.runner.runPassAndWait()
+        let recoveryPass = try await awaitBounded("failedReminderAdd: runPassAndWait after failAllAdds clears") {
+            await env.runner.runPassAndWait()
+        }
+        guard recoveryPass != nil else { return }
         #expect(env.notifications.pendingSnapshot().count == 1)
         #expect(env.activityKit.liveSnapshot().count == 1)
     }
@@ -302,12 +308,15 @@ import Testing
     /// 8. When reminder adds persistently fail and card start fails in the same pass, `startRefused`
     /// is set and holds across non-foreground passes (which still retry the reminder) until
     /// `handleForeground`.
-    @Test func refusedCardStartWaitsForNextForeground() async {
+    @Test func refusedCardStartWaitsForNextForeground() async throws {
         let env = Self.makeEnv()
         env.notifications.failAllAdds = true
         env.activityKit.failNextStart = true
 
-        await env.runner.runPassAndWait()
+        let failPass = try await awaitBounded("refusedCardStart: runPassAndWait while failAllAdds is true") {
+            await env.runner.runPassAndWait()
+        }
+        guard failPass != nil else { return }
 
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.activityKit.liveSnapshot().isEmpty)
@@ -318,7 +327,10 @@ import Testing
         // A non-foreground trigger retries the reminder once OS adds recover, keeping card start suppressed.
         env.notifications.failAllAdds = false
         await env.runner.handleDrained()
-        await env.runner.waitUntilIdle()
+        let drainIdle = try await awaitBounded("refusedCardStart: waitUntilIdle after handleDrained") {
+            await env.runner.waitUntilIdle()
+        }
+        guard drainIdle != nil else { return }
 
         #expect(env.notifications.pendingSnapshot().count == 1)
         #expect(env.activityKit.liveSnapshot().isEmpty)
@@ -326,8 +338,14 @@ import Testing
         #expect(refusedAfterDrain == true)
 
         // Foreground clears `startRefused` and starts the local card.
-        await env.runner.handleForeground()
-        await env.runner.waitUntilIdle()
+        let fgDone = try await awaitBounded("refusedCardStart: handleForeground") {
+            await env.runner.handleForeground()
+        }
+        guard fgDone != nil else { return }
+        let fgIdle = try await awaitBounded("refusedCardStart: waitUntilIdle after handleForeground") {
+            await env.runner.waitUntilIdle()
+        }
+        guard fgIdle != nil else { return }
 
         let refusedAfterForeground = await env.runner.isStartRefused
         #expect(refusedAfterForeground == false)
@@ -403,16 +421,42 @@ import Testing
         }
     }
 
-    /// B2.1: switching accounts (or bumping session epoch) while a reminder add waits on the
-    /// effect lock drops account A's stale add instead of arming under account B or mixing words.
+    /// B2.1 / L2 r2 H3: switching accounts (or bumping session epoch) while a reminder add waits
+    /// on the effect lock drops account A's stale add instead of arming under account B or
+    /// re-running an add across a session-epoch boundary.
     @Test func accountSwitchDuringLockWaitDropsReminderAdd() async throws {
+        struct HeldLockBox: Sendable {
+            let holder: Task<Void, any Error>
+            let release: AsyncStream<Void>.Continuation
+        }
+        final class FlagBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            func mark() { lock.lock(); defer { lock.unlock() }; value = true }
+            func isSet() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
+        }
+
         let foldA = Self.sampleFold(key: "k1", label: "AcctA Secret", answer: .going)
         let env = Self.makeEnv(fold: foldA)
         let lockKey = CountdownEffectLock.lockKey(accountTag: Self.account, key: "k1")
 
-        let held = try await Self.holdLock(env.lock, key: lockKey)
+        let heldOpt = try await awaitBounded("B2.1 acct-switch holdLock acquires k1") {
+            let h = try await Self.holdLock(env.lock, key: lockKey)
+            return HeldLockBox(holder: h.holder, release: h.release)
+        }
+        guard let held = heldOpt else { return }
+        var heldReleased = false
+        defer {
+            if !heldReleased {
+                held.release.yield()
+                held.release.finish()
+            }
+        }
         await env.runner.schedulePass()
-        await Self.waitForLockWaiter(env.lock, key: lockKey)
+        let waiter1 = try await awaitBounded("B2.1 acct-switch pass waits on k1 lock") {
+            await Self.waitForLockWaiter(env.lock, key: lockKey)
+        }
+        guard waiter1 != nil else { return }
 
         // Account switches to acctB (unanswered on the same key "k1") during the lock wait.
         let foldB = Self.sampleFold(key: "k1", label: "AcctB Secret", answer: nil)
@@ -423,10 +467,21 @@ import Testing
             s.localByKey = [:]
         }
 
+        heldReleased = true
         held.release.yield()
         held.release.finish()
-        try await held.holder.value
-        await env.runner.waitUntilIdle()
+        let holder1Done = try await awaitBounded("B2.1 acct-switch lock holder completes") {
+            try await withTaskCancellationHandler {
+                try await held.holder.value
+            } onCancel: {
+                held.holder.cancel()
+            }
+        }
+        guard holder1Done != nil else { return }
+        let idle1 = try await awaitBounded("B2.1 acct-switch runner idle") {
+            await env.runner.waitUntilIdle()
+        }
+        guard idle1 != nil else { return }
 
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.notifications.removalsSubmitted == 0)
@@ -434,26 +489,88 @@ import Testing
         #expect(env.facts.localState(for: "k1").rem == .none)
 
         // Same accountTag after a re-enrollment (sessionEpoch bumped) also drops the stale add.
+        // Keep the replacement fold fully eligible (same account tag, answered In, armed with a
+        // matching pending reminder) so ONLY the session-epoch check can stop epoch 0's add.
         let envEpoch = Self.makeEnv(fold: foldA)
-        let heldEpoch = try await Self.holdLock(envEpoch.lock, key: lockKey)
+        let heldEpochOpt = try await awaitBounded("B2.1 epoch-only holdLock acquires k1") {
+            let h = try await Self.holdLock(envEpoch.lock, key: lockKey)
+            return HeldLockBox(holder: h.holder, release: h.release)
+        }
+        guard let heldEpoch = heldEpochOpt else { return }
+        var heldEpochReleased = false
+        defer {
+            if !heldEpochReleased {
+                heldEpoch.release.yield()
+                heldEpoch.release.finish()
+            }
+        }
         await envEpoch.runner.schedulePass()
-        await Self.waitForLockWaiter(envEpoch.lock, key: lockKey)
+        let waiter2 = try await awaitBounded("B2.1 epoch-only pass waits on k1 lock") {
+            await Self.waitForLockWaiter(envEpoch.lock, key: lockKey)
+        }
+        guard waiter2 != nil else { return }
 
+        let foldReenrolled = Self.sampleFold(key: "k1", label: "Reenrolled", answer: .going)
+        let reenrolledRemID = CountdownEffects.reminderID(accountTag: Self.account, key: "k1")
+        try await envEpoch.notifications.add(CountdownReminderPayload(
+            id: reenrolledRemID, key: "k1", accountTag: Self.account,
+            fireServerMs: foldReenrolled.endServerMs, intervalSeconds: 600,
+            redacted: false, endServerMs: foldReenrolled.endServerMs,
+            title: foldReenrolled.title, subtitle: CountdownWords.now, body: foldReenrolled.label,
+            isMine: false, conversationID: foldReenrolled.conversationID,
+            thread: foldReenrolled.thread, senderAccountID: foldReenrolled.senderAccountID,
+            seq: foldReenrolled.seq
+        ))
         envEpoch.facts.mutate { s in
             s.sessionEpoch += 1
-            s.foldsByKey = ["k1": Self.sampleFold(key: "k1", label: "Reenrolled", answer: nil)]
-            s.localByKey = [:]
+            s.foldsByKey = ["k1": foldReenrolled]
+            s.localByKey = [
+                "k1": CountdownLocalState(
+                    rem: .armed,
+                    remFireServerMs: foldReenrolled.endServerMs,
+                    seenBoot: envEpoch.clock.bootSession
+                )
+            ]
         }
 
+        let addAttemptsBeforeRelease = envEpoch.notifications.addAttempts
+        let savedArming = FlagBox()
+        envEpoch.facts.setOnSaveLocalHook { local, _, _ in
+            if case .arming = local.rem {
+                savedArming.mark()
+            }
+        }
+        defer { envEpoch.facts.setOnSaveLocalHook(nil) }
+        envEpoch.clearRulesHit()
+
+        heldEpochReleased = true
         heldEpoch.release.yield()
         heldEpoch.release.finish()
-        try await heldEpoch.holder.value
-        await envEpoch.runner.waitUntilIdle()
+        let holder2Done = try await awaitBounded("B2.1 epoch-only lock holder completes") {
+            try await withTaskCancellationHandler {
+                try await heldEpoch.holder.value
+            } onCancel: {
+                heldEpoch.holder.cancel()
+            }
+        }
+        guard holder2Done != nil else { return }
+        let idle2 = try await awaitBounded("B2.1 epoch-only runner idle") {
+            await envEpoch.runner.waitUntilIdle()
+        }
+        guard idle2 != nil else { return }
 
-        #expect(envEpoch.notifications.pendingSnapshot().isEmpty)
+        // Epoch 0's stale add must be dropped strictly by `sessionEpoch`: zero extra add calls,
+        // no `.arming` intent written, no `13.3#1` emitted, and epoch 1's armed reminder intact.
+        #expect(envEpoch.notifications.addAttempts == addAttemptsBeforeRelease)
+        #expect(savedArming.isSet() == false)
         #expect(envEpoch.notifications.removalsSubmitted == 0)
         #expect(!envEpoch.rulesHit.contains(CountdownEffectsRule.armed))
-        #expect(envEpoch.facts.localState(for: "k1").rem == .none)
+        #expect(envEpoch.facts.localState(for: "k1").rem == .armed)
+        let pendingEpoch = envEpoch.notifications.pendingSnapshot()
+        #expect(pendingEpoch.count == 1)
+        #expect(pendingEpoch.first?.id == reenrolledRemID)
+        #expect(pendingEpoch.first?.accountTag == Self.account)
+        #expect(pendingEpoch.first?.body == "Reenrolled")
     }
 
     /// B2.2: switching accounts while a deferred reminder add is in flight immediately undoes the
@@ -510,16 +627,41 @@ import Testing
         #expect(env.facts.localState(for: "k1").rem == .none)
     }
 
-    /// B2.4: a card start whose ownership changes during the lock wait is dropped, and a deferred
-    /// card start that lands after an account switch is ended at once without mutating B's state.
+    /// B2.4 / L2 r2 H4: a deferred card start that lands after an account switch is ended at once
+    /// by the immediate ownership-loss undo path (while background passes are held so ordinary
+    /// reconciliation cannot run), emitting row 8a (`13.4#8a`, `Model/Effects.swift:195-196`)
+    /// without running verification update or mutating B's state; and a card start whose ownership
+    /// changes during the lock wait is dropped completely.
     @Test func cardStartUnderSwitchedAccountIsDroppedOrEnded() async throws {
-        // Part A: account switches while `activityKit.start` is suspended -> landed card ended at once.
+        struct HeldLockBox: Sendable {
+            let holder: Task<Void, any Error>
+            let release: AsyncStream<Void>.Continuation
+        }
+
+        // Part A: account switches while `activityKit.start` is suspended -> immediate undo ends
+        // the landed card right after `start` returns, before any reconciliation pass runs.
         let env = Self.makeEnv()
         env.activityKit.deferCalls = true
+        defer {
+            env.activityKit.deferCalls = false
+            env.activityKit.orphanPendingContinuations()
+        }
         await env.runner.schedulePass()
-        await env.activityKit.waitForQueuedCalls(atLeast: 1)
+        let queued = try await awaitBounded("B2.4 deferred card start queued") {
+            await env.activityKit.waitForQueuedCalls(atLeast: 1)
+        }
+        guard queued != nil else { return }
         let inFlight = await env.runner.isLocalStartInFlight(for: "k1")
         #expect(inFlight == true)
+        #expect(env.notifications.pendingSnapshot().count == 1)
+        #expect(env.recordStore.record(for: "k1")?.accountTag == Self.account)
+
+        // Hold background passes BEFORE releasing `start` so no reconciliation step or follow-up
+        // pass runs after `executeCardStartUnderLock` finishes.
+        await env.runner.setPassesHeld(true)
+        let passesBeforeReturn = await env.runner.passesRunCount
+        env.clearRulesHit()
+        env.activityKit.clearUpdateCalls()
 
         env.facts.mutate { s in
             s.signedInAccountTag = "acctB"
@@ -529,11 +671,41 @@ import Testing
         }
 
         env.activityKit.deferCalls = false
-        #expect(env.activityKit.applyNextCall())
-        await env.runner.waitUntilIdle()
+        let appliedStart = env.activityKit.applyNextCall()
+        #expect(appliedStart)
+        let undoIdle = try await awaitBounded("B2.4 immediate ownership-loss undo completes with passes held") {
+            await env.runner.waitUntilIdle()
+        }
+        guard undoIdle != nil else {
+            await env.runner.setPassesHeld(false)
+            return
+        }
 
+        // Assert while `passesHeld == true`: no extra pass or reconciliation ran (acctA's foreign
+        // reminder and record are still untouched), yet the landed card was ended immediately by
+        // the ownership-loss undo path with row 8a (`13.4#8a`), before verification update.
+        let passesAfterUndo = await env.runner.passesRunCount
+        #expect(passesAfterUndo == passesBeforeReturn)
+        let inFlightAfter = await env.runner.isLocalStartInFlight(for: "k1")
+        #expect(inFlightAfter == false)
+        #expect(env.notifications.pendingSnapshot().count == 1)
+        #expect(env.recordStore.record(for: "k1")?.accountTag == Self.account)
         #expect(env.activityKit.liveSnapshot().isEmpty)
+        #expect(env.activityKit.updateCalls.isEmpty)
         #expect(env.rulesHit.contains(CountdownEffectsRule.cardWrongAccountOrStop))
+        #expect(!env.rulesHit.contains(CountdownEffectsRule.cardStart))
+        #expect(env.facts.localState(for: "k1").verifiedCardIDs.isEmpty)
+        #expect(env.facts.localState(for: "k1").seenCardIDs.isEmpty)
+
+        // Releasing passes allows ordinary reconciliation to clean up acctA's remaining artifacts.
+        await env.runner.setPassesHeld(false)
+        let cleanupIdle = try await awaitBounded("B2.4 post-release pass cleans remaining acctA artifacts") {
+            await env.runner.waitUntilIdle()
+        }
+        guard cleanupIdle != nil else { return }
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+        #expect(env.recordStore.record(for: "k1") == nil)
         #expect(env.facts.localState(for: "k1").verifiedCardIDs.isEmpty)
         #expect(env.facts.localState(for: "k1").seenCardIDs.isEmpty)
 
@@ -562,9 +734,23 @@ import Testing
         try await envLockWait.recordStore.write(revCounter: 1, records: ["k1": record])
 
         let lockKey = CountdownEffectLock.lockKey(accountTag: Self.account, key: "k1")
-        let held = try await Self.holdLock(envLockWait.lock, key: lockKey)
+        let heldOpt = try await awaitBounded("B2.4 lock-wait holdLock acquires k1") {
+            let h = try await Self.holdLock(envLockWait.lock, key: lockKey)
+            return HeldLockBox(holder: h.holder, release: h.release)
+        }
+        guard let held = heldOpt else { return }
+        var heldReleased = false
+        defer {
+            if !heldReleased {
+                held.release.yield()
+                held.release.finish()
+            }
+        }
         await envLockWait.runner.schedulePass()
-        await Self.waitForLockWaiter(envLockWait.lock, key: lockKey)
+        let waiter = try await awaitBounded("B2.4 lock-wait pass waits on k1 lock") {
+            await Self.waitForLockWaiter(envLockWait.lock, key: lockKey)
+        }
+        guard waiter != nil else { return }
 
         envLockWait.facts.mutate { s in
             s.signedInAccountTag = "acctB"
@@ -573,11 +759,23 @@ import Testing
             s.localByKey = [:]
         }
 
+        heldReleased = true
         held.release.yield()
         held.release.finish()
-        try await held.holder.value
-        await envLockWait.runner.waitUntilIdle()
+        let holderDone = try await awaitBounded("B2.4 lock-wait holder completes") {
+            try await withTaskCancellationHandler {
+                try await held.holder.value
+            } onCancel: {
+                held.holder.cancel()
+            }
+        }
+        guard holderDone != nil else { return }
+        let idleB = try await awaitBounded("B2.4 lock-wait runner idle") {
+            await envLockWait.runner.waitUntilIdle()
+        }
+        guard idleB != nil else { return }
 
+        #expect(envLockWait.activityKit.startAttempts == 0)
         #expect(envLockWait.activityKit.liveSnapshot().isEmpty)
         #expect(!envLockWait.rulesHit.contains(CountdownEffectsRule.cardStart))
         #expect(envLockWait.facts.localState(for: "k1").verifiedCardIDs.isEmpty)
@@ -726,45 +924,162 @@ import Testing
         }
     }
 
-    /// L2 r1 #6a: In then Can't on one key with In's `recordAnswer` stalled ends with the stop
-    /// still set (earlier In resuming after a newer Can't must never clear the newer Can't's stop).
+    /// L2 r1 #6a / r2 H2: In then Can't on one key with In's `recordAnswer` stalled keeps the
+    /// final shared answer `.out` (no out-of-order overwrite on release) AND keeps the local stop
+    /// set (earlier In resuming after a newer Can't never clears Can't's stop or arms effects).
     @Test func inThenCantWithStalledInAnswerEndsWithStopSet() async throws {
+        // Subcase 1: earlier In stalls BEFORE writing to facts; newer Can't writes `.out` first,
+        // and releasing the stale In must not overwrite `.out` or append `.going` after `.out`.
         let env = Self.makeEnv(fold: Self.sampleFold(answer: nil))
-        await env.runner.runPassAndWait()
+        let initPass1 = try await awaitBounded("stalled-In subcase 1 initial pass") {
+            await env.runner.runPassAndWait()
+        }
+        guard initPass1 != nil else { return }
 
+        let beforeGate = OneShotGate()
         let (enteredStream, enteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
         env.facts.setBeforeAnswerHook { answer, _, _ in
-            guard answer == .going else { return }
+            guard answer == .going, beforeGate.claim() else { return }
             let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
             enteredCont.yield(releaseCont)
             enteredCont.finish()
             for await _ in releaseStream { break }
         }
+        defer { env.facts.setBeforeAnswerHook(nil) }
 
         let inTask = Task { await env.runner.handleAnswer(.going, for: "k1") }
-        var iter = enteredStream.makeAsyncIterator()
-        let nextCont = await iter.next()
+        let nextContOpt = try await awaitBounded("stalled-In enters beforeAnswerHook") {
+            var iter = enteredStream.makeAsyncIterator()
+            return await iter.next()
+        }
+        guard let nextCont = nextContOpt else {
+            inTask.cancel()
+            return
+        }
         let releaseIn = try #require(nextCont)
+        var inReleased = false
+        defer {
+            if !inReleased {
+                releaseIn.yield()
+                releaseIn.finish()
+            }
+        }
+        env.facts.setBeforeAnswerHook(nil)
 
-        // Newer Can't arrives while earlier In's answer is stalled.
-        await env.runner.handleCant(key: "k1")
+        // Newer Can't arrives while earlier In's answer is stalled before write.
+        let cantDone1 = try await awaitBounded("stalled-In subcase 1 handleCant") {
+            await env.runner.handleCant(key: "k1")
+        }
+        guard cantDone1 != nil else { return }
+        let midAnswers1 = env.facts.recordedAnswers.map { $0.answer }
+        #expect(midAnswers1 == [.out])
+        #expect(env.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == .out)
+        #expect(env.facts.currentSnapshot().foldsByKey["k1"]?.selectionAnswer == .out)
         #expect(env.facts.localState(for: "k1").stopMark == true)
         #expect(env.activityKit.liveSnapshot().isEmpty)
         #expect(env.notifications.pendingSnapshot().isEmpty)
 
-        // Release earlier In: it must NOT clear Can't's stop or arm a reminder/card.
+        // Release earlier In: stale sequence is rejected (no overwrite of `.out`), stop stays set.
+        inReleased = true
         releaseIn.yield()
         releaseIn.finish()
-        await inTask.value
-        await env.runner.waitUntilIdle()
+        let inDone1 = try await awaitBounded("stalled-In subcase 1 inTask finishes") {
+            await withTaskCancellationHandler {
+                await inTask.value
+            } onCancel: {
+                inTask.cancel()
+            }
+        }
+        guard inDone1 != nil else { return }
+        let idle1 = try await awaitBounded("stalled-In subcase 1 runner idle") {
+            await env.runner.waitUntilIdle()
+        }
+        guard idle1 != nil else { return }
 
-        #expect(env.facts.localState(for: "k1").stopMark == true)
+        let finalAnswers1 = env.facts.recordedAnswers.map { $0.answer }
+        #expect(finalAnswers1 == [.out])
         #expect(env.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == .out)
         #expect(env.facts.currentSnapshot().foldsByKey["k1"]?.selectionAnswer == .out)
-        #expect(env.facts.recordedAnswers.last?.answer == .out)
+        #expect(env.facts.localState(for: "k1").stopMark == true)
         #expect(env.activityKit.liveSnapshot().isEmpty)
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.recordStore.record(for: "k1") == nil)
+
+        // Subcase 2: earlier In writes `.going` first (accepted) and stalls BEFORE `takeAnswer`
+        // acquires the per-key state fence; newer Can't writes `.out` and sets `stopMark`; when
+        // earlier In resumes with `.accepted`, `takeAnswer`'s newer-tap guard must keep `stopMark`.
+        let env2 = Self.makeEnv(fold: Self.sampleFold(answer: nil))
+        let initPass2 = try await awaitBounded("stalled-In subcase 2 initial pass") {
+            await env2.runner.runPassAndWait()
+        }
+        guard initPass2 != nil else { return }
+
+        let afterGate = OneShotGate()
+        let (afterStream, afterCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        env2.facts.setAfterAnswerHook { answer, _, _ in
+            guard answer == .going, afterGate.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            afterCont.yield(releaseCont)
+            afterCont.finish()
+            for await _ in releaseStream { break }
+        }
+        defer { env2.facts.setAfterAnswerHook(nil) }
+
+        let inTask2 = Task { await env2.runner.handleAnswer(.going, for: "k1") }
+        let nextCont2Opt = try await awaitBounded("stalled-In enters afterAnswerHook") {
+            var iter = afterStream.makeAsyncIterator()
+            return await iter.next()
+        }
+        guard let nextCont2 = nextCont2Opt else {
+            inTask2.cancel()
+            return
+        }
+        let releaseIn2 = try #require(nextCont2)
+        var in2Released = false
+        defer {
+            if !in2Released {
+                releaseIn2.yield()
+                releaseIn2.finish()
+            }
+        }
+        env2.facts.setAfterAnswerHook(nil)
+
+        let answersBeforeCant = env2.facts.recordedAnswers.map { $0.answer }
+        #expect(answersBeforeCant == [.going])
+
+        let cantDone2 = try await awaitBounded("stalled-In subcase 2 handleCant") {
+            await env2.runner.handleCant(key: "k1")
+        }
+        guard cantDone2 != nil else { return }
+        let answersAfterCant = env2.facts.recordedAnswers.map { $0.answer }
+        #expect(answersAfterCant == [.going, .out])
+        #expect(env2.facts.localState(for: "k1").stopMark == true)
+
+        // Release earlier In carrying `.accepted`: answers stay `[.going, .out]` and stop stays set.
+        in2Released = true
+        releaseIn2.yield()
+        releaseIn2.finish()
+        let inDone2 = try await awaitBounded("stalled-In subcase 2 inTask2 finishes") {
+            await withTaskCancellationHandler {
+                await inTask2.value
+            } onCancel: {
+                inTask2.cancel()
+            }
+        }
+        guard inDone2 != nil else { return }
+        let idle2 = try await awaitBounded("stalled-In subcase 2 runner idle") {
+            await env2.runner.waitUntilIdle()
+        }
+        guard idle2 != nil else { return }
+
+        let finalAnswers2 = env2.facts.recordedAnswers.map { $0.answer }
+        #expect(finalAnswers2 == [.going, .out])
+        #expect(env2.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == .out)
+        #expect(env2.facts.currentSnapshot().foldsByKey["k1"]?.selectionAnswer == .out)
+        #expect(env2.facts.localState(for: "k1").stopMark == true)
+        #expect(env2.activityKit.liveSnapshot().isEmpty)
+        #expect(env2.notifications.pendingSnapshot().isEmpty)
+        #expect(env2.recordStore.record(for: "k1") == nil)
     }
 
     /// L2 r1 #6b: a reminder removal (`executeRemRemoveUnderLock`) completing after a concurrent
@@ -1552,14 +1867,20 @@ import Testing
         // Part 2 (F4b): failed App Group record delete keeps sign-out open across passes and
         // relaunch until deletion succeeds.
         let envFail = Self.makeEnv()
-        await envFail.runner.runPassAndWait()
+        let failInitPass = try await awaitBounded("failedRecordDelete: initial runPassAndWait") {
+            await envFail.runner.runPassAndWait()
+        }
+        guard failInitPass != nil else { return }
         #expect(envFail.recordStore.record(for: "k1") != nil)
         #expect(envFail.notifications.pendingSnapshot().count == 1)
         #expect(envFail.activityKit.liveSnapshot().count == 1)
 
         envFail.recordStore.failDeletes = true
         await envFail.runner.handleSignOut(accountTag: Self.account)
-        await envFail.runner.waitUntilIdle()
+        let signOutFailIdle = try await awaitBounded("failedRecordDelete: waitUntilIdle after handleSignOut with failDeletes") {
+            await envFail.runner.waitUntilIdle()
+        }
+        guard signOutFailIdle != nil else { return }
 
         // Reminders & cards are gone, but record delete failed -> sign-out MUST stay open!
         #expect(envFail.notifications.pendingSnapshot().isEmpty)
@@ -1571,14 +1892,20 @@ import Testing
         // Relaunch while deletion still fails -> still stays open without completing.
         let runner2 = await envFail.simulateProcessRelaunch()
         await runner2.handleLaunch()
-        await runner2.waitUntilIdle()
+        let relaunchFailIdle = try await awaitBounded("failedRecordDelete: waitUntilIdle after relaunch with failDeletes") {
+            await runner2.waitUntilIdle()
+        }
+        guard relaunchFailIdle != nil else { return }
         #expect(envFail.facts.currentSnapshot().signOutOpenForAccountTag == Self.account)
         #expect(envFail.facts.signOutCompletions.isEmpty)
 
         // Once App Group deletion recovers, the next pass deletes the record and completes sign-out.
         envFail.recordStore.failDeletes = false
         await runner2.handleLaunch()
-        await runner2.waitUntilIdle()
+        let recoveryIdle = try await awaitBounded("failedRecordDelete: waitUntilIdle after record delete recovery") {
+            await runner2.waitUntilIdle()
+        }
+        guard recoveryIdle != nil else { return }
         #expect(envFail.recordStore.snapshot().records.isEmpty)
         #expect(envFail.facts.currentSnapshot().signOutOpenForAccountTag == nil)
         #expect(envFail.facts.signOutCompletions == [Self.account])
@@ -2389,7 +2716,10 @@ import Testing
 
         // Make every record store write/delete fail persistently.
         env.recordStore.failWrites = true
-        await env.runner.runPassAndWait()
+        let failPass = try await awaitBounded("failingRecordStore: runPassAndWait while failWrites is true") {
+            await env.runner.runPassAndWait()
+        }
+        guard failPass != nil else { return }
 
         // 1. Card end and delivered row removal ran BEFORE any failing record write.
         #expect(env.activityKit.liveSnapshot().isEmpty)
@@ -2406,8 +2736,14 @@ import Testing
         // 3. Once the record store recovers, the next trigger retries and writes the records cleanly.
         env.activityKit.setBeforeEndHook(nil)
         env.recordStore.failWrites = false
-        await env.runner.handleForeground()
-        await env.runner.waitUntilIdle()
+        let fgDone = try await awaitBounded("failingRecordStore: handleForeground after record store recovery") {
+            await env.runner.handleForeground()
+        }
+        guard fgDone != nil else { return }
+        let recoveryIdle = try await awaitBounded("failingRecordStore: waitUntilIdle after record store recovery") {
+            await env.runner.waitUntilIdle()
+        }
+        guard recoveryIdle != nil else { return }
 
         #expect(env.recordStore.record(for: "z-end") == nil)
         #expect(env.recordStore.record(for: "a-write-1") != nil)

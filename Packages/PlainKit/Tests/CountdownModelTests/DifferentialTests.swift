@@ -46,6 +46,175 @@ import Testing
         }
     }
 
+    private struct ProductWaitingTap: Equatable, Sendable {
+        var fired: Bool
+        var rang: Bool
+        var fromRow: Bool
+    }
+
+    private struct ProductPhoneTracker: Sendable {
+        var waiting: [ProductWaitingTap] = []
+        var queueOpActive = false
+        var queueOpSawFire = false
+        var fastOpActive = false
+        var fastOpSawFire = false
+    }
+
+    private struct ProductPreEventSnapshot: Sendable {
+        var pendingTap: ProductWaitingTap? = nil
+        var waitingCountBefore = 0
+        var hadPendingRequest = false
+        var requestWasDue = false
+        var hadOwnDeliveredRow = false
+        var queueOpPhaseBefore: UInt8? = nil
+        var queueOpIsRemRemoveBefore = false
+        var fastOpPhaseBefore: UInt8? = nil
+        var fastOpIsRemRemoveBefore = false
+        var firedEvidenceBefore = false
+    }
+
+    /// Product-side shadow tracker for multi-step reminder calls (`waiting` taps across a local
+    /// card start, `.remRemove` phase 0 -> phase 2, and `.remAdd` fire-while-in-flight). Derives
+    /// every `fired`, `rang`, and `pending` input strictly from `ProductMapping.ProductBundle` and
+    /// `CountdownEffects` (plus the tap event's `fromRow`), never from model `waiting.fired`,
+    /// `waiting.rang`, or `op.sawFire` (L2 r1 F3 / r2 H1).
+    private struct ProductWalkTracker: Sendable {
+        var phones: [ProductPhoneTracker]
+        var pre: [ProductPreEventSnapshot]
+
+        init(phoneCount: Int) {
+            self.phones = Array(repeating: ProductPhoneTracker(), count: phoneCount)
+            self.pre = Array(repeating: ProductPreEventSnapshot(), count: phoneCount)
+        }
+
+        func peekWaiting(phone p: Int) -> ProductWaitingTap? {
+            phones[p].waiting.first
+        }
+
+        func opSawFire(phone p: Int, isFast: Bool) -> Bool {
+            isFast ? phones[p].fastOpSawFire : phones[p].queueOpSawFire
+        }
+
+        mutating func recordBefore(_ w: World, event ev: Ev, cfg: Config) {
+            for i in pre.indices { pre[i] = ProductPreEventSnapshot() }
+            for p in w.phones.indices where phones[p].queueOpActive || phones[p].fastOpActive {
+                let bundle = ProductMapping.mapPhone(w, phone: p, cfg)
+                pre[p].hadOwnDeliveredRow = CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
+                if let req = bundle.main.pendingRequest {
+                    pre[p].hadPendingRequest = true
+                    if let serverNow = bundle.ctx.serverNowMs,
+                       let fv = CountdownEffects.fireViewServerMs(req, bundle.ctx) {
+                        pre[p].requestWasDue = fv <= serverNow
+                    }
+                }
+            }
+
+            switch ev {
+            case .tap(let p, let v), .notifTap(let p, let v):
+                let fromRow: Bool = if case .notifTap = ev { true } else { false }
+                let bundle = ProductMapping.mapPhone(w, phone: p, cfg)
+                let pRang = (v == .cant) && CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
+                var stoppedInput = bundle.main
+                stoppedInput.local.stopMark = true
+                let pHasFirst: Bool = if v == .cant,
+                    case .now? = CountdownEffects.effectWork(
+                        stoppedInput, bundle.ctx, totalLiveCards: 0, bundle.cfg, scope: .atOnce, reach: .owned
+                    ) { true } else { false }
+                let pFired = pHasFirst && CountdownEffects.firedEvidence(bundle.main, bundle.ctx)
+                pre[p].pendingTap = ProductWaitingTap(fired: pFired, rang: pRang, fromRow: fromRow)
+                pre[p].waitingCountBefore = w.phones[p].waiting.count
+
+            case .appStep(let p):
+                if let op = w.phones[p].op {
+                    pre[p].queueOpPhaseBefore = op.phase
+                    if op.phase == 0, case .remRemove = op.kind {
+                        let bundle = ProductMapping.mapPhone(w, phone: p, cfg)
+                        pre[p].queueOpIsRemRemoveBefore = true
+                        pre[p].firedEvidenceBefore = CountdownEffects.firedEvidence(bundle.main, bundle.ctx)
+                    }
+                }
+
+            case .fastStep(let p):
+                if let op = w.phones[p].fastOp {
+                    pre[p].fastOpPhaseBefore = op.phase
+                    if op.phase == 0, case .remRemove = op.kind {
+                        let bundle = ProductMapping.mapPhone(w, phone: p, cfg)
+                        pre[p].fastOpIsRemRemoveBefore = true
+                        pre[p].firedEvidenceBefore = CountdownEffects.firedEvidence(bundle.main, bundle.ctx)
+                    }
+                }
+
+            default:
+                break
+            }
+        }
+
+        mutating func recordAfter(_ w: World, event ev: Ev, cfg: Config) {
+            switch ev {
+            case .tap(let p, _), .notifTap(let p, _):
+                if w.phones[p].waiting.count > pre[p].waitingCountBefore, let tap = pre[p].pendingTap {
+                    phones[p].waiting.append(tap)
+                }
+
+            case .takeTap(let p):
+                if !phones[p].waiting.isEmpty { phones[p].waiting.removeFirst() }
+
+            case .crash(let p), .reboot(let p), .crashAfterFirstRemoval(let p), .readThenCrash(let p):
+                phones[p].waiting.removeAll()
+                phones[p].queueOpActive = false
+                phones[p].queueOpSawFire = false
+                phones[p].fastOpActive = false
+                phones[p].fastOpSawFire = false
+
+            case .appStep(let p):
+                if pre[p].queueOpPhaseBefore == nil {
+                    if w.phones[p].op != nil {
+                        phones[p].queueOpActive = true
+                        phones[p].queueOpSawFire = false
+                    }
+                } else if pre[p].queueOpPhaseBefore == 0 {
+                    if pre[p].queueOpIsRemRemoveBefore && pre[p].firedEvidenceBefore {
+                        phones[p].queueOpSawFire = true
+                    }
+                } else if pre[p].queueOpPhaseBefore == 2 {
+                    phones[p].queueOpActive = w.phones[p].op != nil
+                    phones[p].queueOpSawFire = false
+                }
+
+            case .fastStep(let p):
+                if pre[p].fastOpPhaseBefore == nil {
+                    if w.phones[p].fastOp != nil {
+                        phones[p].fastOpActive = true
+                        phones[p].fastOpSawFire = false
+                    }
+                } else if pre[p].fastOpPhaseBefore == 0 {
+                    if pre[p].fastOpIsRemRemoveBefore && pre[p].firedEvidenceBefore {
+                        phones[p].fastOpSawFire = true
+                    }
+                } else if pre[p].fastOpPhaseBefore == 2 {
+                    phones[p].fastOpActive = w.phones[p].fastOp != nil
+                    phones[p].fastOpSawFire = false
+                }
+
+            default:
+                break
+            }
+
+            // Detect a due pending request firing while an op is in flight strictly from product state.
+            for p in w.phones.indices where (phones[p].queueOpActive || phones[p].fastOpActive) && pre[p].hadPendingRequest {
+                let bundleAfter = ProductMapping.mapPhone(w, phone: p, cfg)
+                if bundleAfter.main.pendingRequest == nil {
+                    let deliveredAppeared = !pre[p].hadOwnDeliveredRow
+                        && CountdownEffects.hasOwnDeliveredRow(bundleAfter.main, bundleAfter.ctx)
+                    if pre[p].requestWasDue || deliveredAppeared {
+                        if phones[p].queueOpActive { phones[p].queueOpSawFire = true }
+                        if phones[p].fastOpActive { phones[p].fastOpSawFire = true }
+                    }
+                }
+            }
+        }
+    }
+
     struct Stats: Sendable {
         var walksRun = 0
         var statesCompared = 0
@@ -293,13 +462,14 @@ import Testing
         var step = 0
         var cov = Coverage()
         var stats = Stats()
+        var tracker = ProductWalkTracker(phoneCount: w.phones.count)
         var mismatch: Mismatch?
         var report = Report(name: "F2-other-account")
 
         let drove = Explorer.drive(&w, cfg, goals: goals, cov: &cov, label: "F2-other-account") { hook in
             let ok = observePrefixHook(
                 hook, cfg: cfg, label: "F2-other-account", checkTolerance: true,
-                step: &step, trace: &trace, mismatch: &mismatch, stats: &stats
+                step: &step, trace: &trace, tracker: &tracker, mismatch: &mismatch, stats: &stats
             )
             if ok, case .after(let updated, _) = hook {
                 Explorer.check(updated, cfg, trace, eventual: false, into: &report)
@@ -374,10 +544,11 @@ import Testing
         var noCardsTrace = trace
         var noCardsCov = cov
         var noCardsStep = step
+        var noCardsTracker = tracker
         let swiped = Explorer.drive(&wNoCards, cfg, goals: [.event(.swipe(0, cardID))], cov: &noCardsCov, label: "F2-other-account-swipe") { hook in
             observePrefixHook(
                 hook, cfg: cfg, label: "F2-other-account-swipe", checkTolerance: true,
-                step: &noCardsStep, trace: &noCardsTrace, mismatch: &mismatch, stats: &stats
+                step: &noCardsStep, trace: &noCardsTrace, tracker: &noCardsTracker, mismatch: &mismatch, stats: &stats
             )
         }
         #expect(swiped)
@@ -390,10 +561,11 @@ import Testing
         var fgTrace = noCardsTrace
         var fgCov = noCardsCov
         var fgStep = noCardsStep
+        var fgTracker = noCardsTracker
         let launched = Explorer.drive(&wNoCardsFg, cfg, goals: [.event(.launch(0))], cov: &fgCov, label: "F2-other-account-launch") { hook in
             observePrefixHook(
                 hook, cfg: cfg, label: "F2-other-account-launch", checkTolerance: true,
-                step: &fgStep, trace: &fgTrace, mismatch: &mismatch, stats: &stats
+                step: &fgStep, trace: &fgTrace, tracker: &fgTracker, mismatch: &mismatch, stats: &stats
             )
         }
         #expect(launched)
@@ -453,6 +625,102 @@ import Testing
             clockShift: clockShift
         )
         #expect(foreignRemoved == .none)
+
+        // L2 r2 H1: deterministic reachable trace exercising `.remAdd` fire-while-in-flight where
+        // Hide clears the delivered row before phase 2 (`w.firedEvidence == false`, `op.sawFire == true`),
+        // proving `ProductWalkTracker` derives `fired` strictly from product state and matches `.consumed`.
+        //
+        // Step & queue count: storing `.extend` inside `.queueRead(0)` immediately runs the
+        // post-event lock-free `.atOnce` pass (`Reducer.swift:747-749`), which queues `.remove(at: 2)`
+        // for the obsolete `.early` request and sets `rem = .none` without consuming an `.appStep(0)`.
+        // Therefore only 3 `.appStep(0)` steps precede `.tick` (a 4th while `op.phase == 1` would
+        // force `Explorer.drive` to drain `nCalls` and finish `remAdd` early as helper steps).
+        // `.hide(0)` then clears `deliveredRow` and appends `.remove(at: 3)` behind the unredacted
+        // `.add`, giving exactly 3 queued `nCalls` (`[.remove(at: 2), .add, .remove(at: 3)]`) for
+        // the 3 `.nApply(0)` goals before the final `remAdd` phase-2 `.appStep(0)`.
+        let (_, p0In, p0Prefix) = Explorer.seeds(cfg)[2]
+        var wAdd = p0In
+        var traceAdd = p0Prefix
+        var stepAdd = 0
+        var covAdd = Coverage()
+        var statsAdd = Stats()
+        var trackerAdd = ProductWalkTracker(phoneCount: wAdd.phones.count)
+        var mismatchAdd: Mismatch?
+        let droveFireDuringAdd = Explorer.drive(
+            &wAdd, cfg,
+            goals: [
+                .event(.tick),         // t: 0 -> 1; nCalls=[]
+                .event(.tick),         // t: 1 -> 2; nCalls=[]
+                .event(.extend),       // server end 3 -> 5; nCalls=[]
+                .event(.readStart(0)), // nCalls=[]
+                .event(.queueRead(0)), // stores .extend; post-event .atOnce(.early) -> nCalls=[.remove(at: 2)], rem=.none
+                .event(.appStep(0)),   // reconcile verificationEnd (3 -> 5); nCalls=[.remove(at: 2)]
+                .event(.appStep(0)),   // begin(.remAdd) for end=5 (phase 0); nCalls=[.remove(at: 2)]
+                .event(.appStep(0)),   // remAdd phase 0 -> phase 1; nCalls=[.remove(at: 2), .add(at: 2)]
+                .event(.tick),         // t: 2 -> 3 (op phase 1, nCalls all at t=2); nCalls=[.remove(at: 2), .add(at: 2)]
+                .event(.fire(0)),      // old req fires at t=3: op.sawFire=true, deliveredRow=.full; nCalls=[.remove(at: 2), .add(at: 2)]
+                .event(.hide(0)),      // (helper .fire(1) runs first) clears deliveredRow -> nCalls=[.remove(at: 2), .add(at: 2), .remove(at: 3)]
+                .event(.nApply(0)),    // applies .remove(at: 2) -> nCalls=[.add(at: 2), .remove(at: 3)]
+                .event(.nApply(0)),    // applies .add(at: 2) (request fire=6, op.phase=2) -> nCalls=[.remove(at: 3)]
+                .event(.nApply(0)),    // applies .remove(at: 3) (request=nil) -> nCalls=[]
+                Explorer.Goal("p0 finishes remAdd phase 2 after mid-add fire and hide") { w, ev in
+                    guard ev == .appStep(0),
+                          let op = w.phones[0].op,
+                          op.phase == 2,
+                          case .remAdd = op.kind,
+                          op.sawFire,
+                          w.phones[0].deliveredRow == nil,
+                          !w.firedEvidence(0)
+                    else { return false }
+                    return true
+                },
+            ],
+            cov: &covAdd,
+            label: "H1-fire-during-remAdd-with-hide"
+        ) { hook in
+            observePrefixHook(
+                hook, cfg: cfg, label: "H1-fire-during-remAdd-with-hide", checkTolerance: true,
+                step: &stepAdd, trace: &traceAdd, tracker: &trackerAdd, mismatch: &mismatchAdd, stats: &statsAdd
+            )
+        }
+        #expect(droveFireDuringAdd)
+        #expect(mismatchAdd == nil, "\(mismatchAdd?.description ?? "")")
+        #expect(wAdd.phones[0].rem == .consumed)
+        #expect(statsAdd.resultChecks > 0)
+
+        // L2 r2 H1: deterministic reachable trace exercising `.takeTap(0)` for a Can't queued behind
+        // an in-flight local card start, proving product waiting-tap derivation matches the model.
+        var localCfg = Config()
+        localCfg.tierB = false
+        localCfg.budget = ExplorerTests.walkBudget
+        let (_, heldSeed, heldPrefix) = Explorer.seeds(localCfg)[1]
+        var wTake = heldSeed
+        var traceTake = heldPrefix
+        var stepTake = 0
+        var covTake = Coverage()
+        var statsTake = Stats()
+        var trackerTake = ProductWalkTracker(phoneCount: wTake.phones.count)
+        var mismatchTake: Mismatch?
+        let droveTakeTap = Explorer.drive(
+            &wTake, localCfg,
+            goals: [
+                .event(.tap(0, .inn)),
+                Explorer.Goal("p0 taps cant while card start in flight") { w, ev in
+                    w.startInFlight(0) && ev == .tap(0, .cant)
+                },
+                .event(.takeTap(0)),
+            ],
+            cov: &covTake,
+            label: "H1-waiting-cant-takeTap"
+        ) { hook in
+            observePrefixHook(
+                hook, cfg: localCfg, label: "H1-waiting-cant-takeTap", checkTolerance: true,
+                step: &stepTake, trace: &traceTake, tracker: &trackerTake, mismatch: &mismatchTake, stats: &statsTake
+            )
+        }
+        #expect(droveTakeTap)
+        #expect(mismatchTake == nil, "\(mismatchTake?.description ?? "")")
+        #expect(statsTake.resultChecks > 0)
     }
 
     // MARK: Walk Driver
@@ -467,6 +735,7 @@ import Testing
             stats.walksRun += 1
             var w = seed
             var trace = prefix
+            var tracker = ProductWalkTracker(phoneCount: w.phones.count)
 
             // Step 0: compare the seed state itself.
             stats.statesCompared += 1
@@ -489,12 +758,15 @@ import Testing
                 // where the model calls them, before mutating `w`.
                 if let m = compareEventWrites(
                     w, event: ev, cfg: cfg, label: label, rngSeed: rngSeed,
-                    walkIndex: walkIdx, stepIndex: step, trace: trace, stats: &stats
+                    walkIndex: walkIdx, stepIndex: step, trace: trace,
+                    tracker: tracker, stats: &stats
                 ) {
                     return m
                 }
 
+                tracker.recordBefore(w, event: ev, cfg: cfg)
                 w.apply(ev, cfg, &stats.modelCov)
+                tracker.recordAfter(w, event: ev, cfg: cfg)
                 trace.append(ev)
                 stats.statesCompared += 1
 
@@ -520,6 +792,7 @@ import Testing
         var w = seed
         var trace = prefix
         var step = 0
+        var tracker = ProductWalkTracker(phoneCount: w.phones.count)
         var mismatch: Mismatch?
 
         // Step 0: compare the seed state itself.
@@ -538,7 +811,7 @@ import Testing
         let drove = Explorer.drive(&w, cfg, goals: goals, cov: &prefixCov, label: label) { hook in
             observePrefixHook(
                 hook, cfg: cfg, label: label, checkTolerance: checkTolerance,
-                step: &step, trace: &trace, mismatch: &mismatch, stats: &stats
+                step: &step, trace: &trace, tracker: &tracker, mismatch: &mismatch, stats: &stats
             )
         }
         stats.modelCov.hits.formUnion(prefixCov.hits)
@@ -550,7 +823,7 @@ import Testing
             Explorer.settlePhone(&w, cfg, phone: 0, cov: &settleCov, label: label) { hook in
                 observePrefixHook(
                     hook, cfg: cfg, label: label, checkTolerance: checkTolerance,
-                    step: &step, trace: &trace, mismatch: &mismatch, stats: &stats
+                    step: &step, trace: &trace, tracker: &tracker, mismatch: &mismatch, stats: &stats
                 )
             }
             stats.modelCov.hits.formUnion(settleCov.hits)
@@ -560,20 +833,24 @@ import Testing
 
     private func observePrefixHook(
         _ hook: Explorer.DriveHook, cfg: Config, label: String, checkTolerance: Bool,
-        step: inout Int, trace: inout [Ev], mismatch: inout Mismatch?, stats: inout Stats
+        step: inout Int, trace: inout [Ev], tracker: inout ProductWalkTracker,
+        mismatch: inout Mismatch?, stats: inout Stats
     ) -> Bool {
         switch hook {
         case .before(let current, let ev):
             step += 1
             if let m = compareEventWrites(
                 current, event: ev, cfg: cfg, label: label, rngSeed: 0,
-                walkIndex: 0, stepIndex: step, trace: trace, stats: &stats
+                walkIndex: 0, stepIndex: step, trace: trace,
+                tracker: tracker, stats: &stats
             ) {
                 mismatch = m
                 return false
             }
+            tracker.recordBefore(current, event: ev, cfg: cfg)
             return true
         case .after(let updated, let ev):
+            tracker.recordAfter(updated, event: ev, cfg: cfg)
             trace.append(ev)
             stats.statesCompared += 1
             for p in updated.phones.indices {
@@ -655,18 +932,19 @@ import Testing
                    bundle.main, bundle.ctx, bundle.cfg, reach: ProductMapping.mapReach(reach)
                ) {
                 stats.productRulesHit.insert(pRawAtOnce.why.rule)
-                // L2 r1 F3: derive fired/rang independently on each side from its own state.
-                let mRes: World.CallResult = .removed(
-                    mAtOnce.why.readback, fired: w.firedEvidence(p), rang: ph.deliveredRow != nil
-                )
-                let pRes: CountdownCallResult = .removed(
-                    pRawAtOnce.why.readback,
-                    fired: CountdownEffects.firedEvidence(bundle.main, bundle.ctx),
-                    rang: CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
-                )
+                // L2 r1 F3 / r2 H1: derive fired/rang independently on each side from its own state.
+                let mFired = w.firedEvidence(p)
+                let mRang = ph.deliveredRow != nil
+                let mRes: World.CallResult = .removed(mAtOnce.why.readback, fired: mFired, rang: mRang)
+                let pFired = CountdownEffects.firedEvidence(bundle.main, bundle.ctx)
+                let pRang = CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
+                let pRes: CountdownCallResult = .removed(pRawAtOnce.why.readback, fired: pFired, rang: pRang)
                 let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: mRes, byOp: false, cfg)
                 let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: false, clockShift: clockShift)
                 stats.resultChecks += 1
+                if mFired != pFired || mRang != pRang {
+                    return fail("recordResultInputs(atOnce \(reach))", model: "fired=\(mFired), rang=\(mRang)", product: "fired=\(pFired), rang=\(pRang)")
+                }
                 if mRem != pRem {
                     return fail("recordResult(atOnce \(reach))", model: "\(mRem)", product: "\(pRem)")
                 }
@@ -895,7 +1173,7 @@ import Testing
     private func compareEventWrites(
         _ w: World, event ev: Ev, cfg: Config, label: String,
         rngSeed: UInt64, walkIndex: Int, stepIndex: Int, trace: [Ev],
-        stats: inout Stats
+        tracker: ProductWalkTracker, stats: inout Stats
     ) -> Mismatch? {
         func fail(_ p: Int, _ check: String, model: String, product: String) -> Mismatch {
             Mismatch(
@@ -912,8 +1190,8 @@ import Testing
             if let op = ph.op {
                 guard op.phase == 2 else { return nil }
                 return compareOpFinishWrites(
-                    w, phone: p, op: op, bundle: bundle, clockShift: clockShift,
-                    cfg: cfg, fail: fail, stats: &stats
+                    w, phone: p, op: op, isFast: false, bundle: bundle, clockShift: clockShift,
+                    cfg: cfg, tracker: tracker, fail: fail, stats: &stats
                 )
             }
             guard let work = w.queueWork(p, cfg) else { return nil }
@@ -925,14 +1203,15 @@ import Testing
                 if mRec != pRec { return fail(p, "event.reconciled", model: "\(mRec)", product: "\(pRec)") }
                 for r in pRec.rulesHit { stats.productRulesHit.insert(r) }
             case .signOutFinish:
-                // L2 r1 F3: derive fired independently on each side from its own state.
-                let mRes: World.CallResult = .removed(.fired, fired: w.firedEvidence(p), rang: false)
-                let pRes: CountdownCallResult = .removed(
-                    .fired, fired: CountdownEffects.firedEvidence(bundle.main, bundle.ctx), rang: false
-                )
+                // L2 r1 F3 / r2 H1: derive fired independently on each side from its own state.
+                let mFired = w.firedEvidence(p)
+                let pFired = CountdownEffects.firedEvidence(bundle.main, bundle.ctx)
+                let mRes: World.CallResult = .removed(.fired, fired: mFired, rang: false)
+                let pRes: CountdownCallResult = .removed(.fired, fired: pFired, rang: false)
                 let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: mRes, byOp: false, cfg)
                 let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: false, clockShift: clockShift)
                 stats.resultChecks += 1
+                if mFired != pFired { return fail(p, "event.signOutFinish.callResultInputs", model: "fired=\(mFired)", product: "fired=\(pFired)") }
                 if mRem != pRem { return fail(p, "event.signOutFinish.recordResult", model: "\(mRem)", product: "\(pRem)") }
             case .begin(let kind, _):
                 switch kind {
@@ -955,8 +1234,8 @@ import Testing
             if let op = ph.fastOp {
                 guard op.phase == 2 else { return nil }
                 return compareOpFinishWrites(
-                    w, phone: p, op: op, bundle: bundle, clockShift: clockShift,
-                    cfg: cfg, fail: fail, stats: &stats
+                    w, phone: p, op: op, isFast: true, bundle: bundle, clockShift: clockShift,
+                    cfg: cfg, tracker: tracker, fail: fail, stats: &stats
                 )
             }
             if case .begin(let kind, _)? = w.effectWork(p, cfg, .stop), case .remRemove = kind {
@@ -973,7 +1252,7 @@ import Testing
             let clockShift = w.now(p).map { $0 - w.server.now } ?? 0
             let bundle = ProductMapping.mapPhone(w, phone: p, cfg)
 
-            // L2 r1 F3: derive first-removal, fired, and rang independently on each side.
+            // L2 r1 F3 / r2 H1: derive first-removal, fired, and rang independently on each side.
             var stoppedModel = w
             stoppedModel.phones[p].stopMark = true
             let mHasFirstRemoval: Bool = if case .now? = stoppedModel.effectWork(p, cfg, .atOnce, reach: .owned) { true } else { false }
@@ -993,6 +1272,9 @@ import Testing
             let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: false, clockShift: clockShift)
 
             stats.resultChecks += 1
+            if mFired != pFired || mRang != pRang {
+                return fail(p, "event.cant.callResultInputs", model: "fired=\(mFired), rang=\(mRang)", product: "fired=\(pFired), rang=\(pRang)")
+            }
             if mRem != pRem { return fail(p, "event.cant.recordResult", model: "\(mRem)", product: "\(pRem)") }
 
         case .takeTap(let p):
@@ -1001,7 +1283,8 @@ import Testing
             let clockShift = w.now(p).map { $0 - w.server.now } ?? 0
             let bundle = ProductMapping.mapPhone(w, phone: p, cfg)
 
-            // L2 r1 F3: derive first-removal, fired, and rang independently on each side.
+            // L2 r1 F3 / r2 H1: derive first-removal, fired, and rang strictly from each side's
+            // own state (product reads its own arrival-time observation, never model `waiting`).
             var stoppedModel = w
             stoppedModel.phones[p].stopMark = true
             let mHasFirstRemoval: Bool = if case .now? = stoppedModel.effectWork(p, cfg, .atOnce, reach: .owned) { true } else { false }
@@ -1010,17 +1293,23 @@ import Testing
             let mRes: World.CallResult = .removed(.fired, fired: mFired, rang: mRang)
             let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: mRes, byOp: false, cfg)
 
+            guard let pWaiting = tracker.peekWaiting(phone: p) else {
+                return fail(p, "event.takeTapCant.productWaitingMissing", model: "\(waiting)", product: "nil")
+            }
             var stoppedInput = bundle.main
             stoppedInput.local.stopMark = true
             let pHasFirstRemoval: Bool = if case .now? = CountdownEffects.effectWork(
                 stoppedInput, bundle.ctx, totalLiveCards: 0, bundle.cfg, scope: .atOnce, reach: .owned
             ) { true } else { false }
-            let pFired = waiting.fired || (pHasFirstRemoval && CountdownEffects.firedEvidence(bundle.main, bundle.ctx))
-            let pRang = waiting.fromRow || waiting.rang || CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
+            let pFired = pWaiting.fired || (pHasFirstRemoval && CountdownEffects.firedEvidence(bundle.main, bundle.ctx))
+            let pRang = pWaiting.fromRow || pWaiting.rang || CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
             let pRes: CountdownCallResult = .removed(.fired, fired: pFired, rang: pRang)
             let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: false, clockShift: clockShift)
 
             stats.resultChecks += 1
+            if mFired != pFired || mRang != pRang {
+                return fail(p, "event.takeTapCant.callResultInputs", model: "fired=\(mFired), rang=\(mRang)", product: "fired=\(pFired), rang=\(pRang)")
+            }
             if mRem != pRem { return fail(p, "event.takeTapCant.recordResult", model: "\(mRem)", product: "\(pRem)") }
 
         default:
@@ -1030,42 +1319,56 @@ import Testing
     }
 
     private func compareOpFinishWrites(
-        _ w: World, phone p: Int, op: Op, bundle: ProductMapping.ProductBundle,
-        clockShift: Int, cfg: Config,
+        _ w: World, phone p: Int, op: Op, isFast: Bool, bundle: ProductMapping.ProductBundle,
+        clockShift: Int, cfg: Config, tracker: ProductWalkTracker,
         fail: (Int, String, String, String) -> Mismatch,
         stats: inout Stats
     ) -> Mismatch? {
         let ph = w.phones[p]
         switch op.kind {
         case .remAdd:
-            // L2 r1 F3: derive pending and fired independently on each side from its own state.
+            // L2 r1 F3 / r2 H1: derive pending and fired strictly from each side's own state
+            // (product uses its own tracked fire observation and `firedEvidence`, never `op.sawFire`).
             let mLanded = w.pending(p)
-            let mRes: World.CallResult = .added(
-                pending: mLanded, failed: op.failed, fired: op.sawFire || w.firedEvidence(p)
-            )
+            let mFired = op.sawFire || w.firedEvidence(p)
+            let mRes: World.CallResult = .added(pending: mLanded, failed: op.failed, fired: mFired)
             let pLanded = CountdownEffects.isPending(bundle.main)
-            let pRes: CountdownCallResult = .added(
-                pending: pLanded, failed: op.failed,
-                fired: op.sawFire || CountdownEffects.firedEvidence(bundle.main, bundle.ctx)
-            )
+            let pFired = tracker.opSawFire(phone: p, isFast: isFast) || CountdownEffects.firedEvidence(bundle.main, bundle.ctx)
+            let pRes: CountdownCallResult = .added(pending: pLanded, failed: op.failed, fired: pFired)
             let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: mRes, byOp: true, cfg)
             let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: true, clockShift: clockShift)
             stats.resultChecks += 1
+            if mLanded != pLanded || mFired != pFired {
+                return fail(
+                    p, "event.remAdd.callResultInputs",
+                    "pending=\(mLanded), fired=\(mFired)",
+                    "pending=\(pLanded), fired=\(pFired)"
+                )
+            }
             if mRem != pRem { return fail(p, "event.remAdd.recordResult", "\(mRem)", "\(pRem)") }
             if pLanded && pRem == .armed {
                 stats.productRulesHit.insert(CountdownEffectsRule.armed)
                 if ph.everArmed { stats.productRulesHit.insert(CountdownEffectsRule.rearmed) }
             }
         case .remRemove(let rb, _, _, let andThen):
-            // L2 r1 F3: derive rang independently on each side from its own state.
-            let mRes: World.CallResult = .removed(rb, fired: op.sawFire, rang: ph.deliveredRow != nil)
-            let pRes: CountdownCallResult = .removed(
-                ProductMapping.mapReadback(rb), fired: op.sawFire,
-                rang: CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
-            )
+            // L2 r1 F3 / r2 H1: derive fired and rang strictly from each side's own state
+            // (product uses phase-0 `CountdownEffects.firedEvidence`, never `op.sawFire`).
+            let mFired = op.sawFire
+            let mRang = ph.deliveredRow != nil
+            let mRes: World.CallResult = .removed(rb, fired: mFired, rang: mRang)
+            let pFired = tracker.opSawFire(phone: p, isFast: isFast)
+            let pRang = CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
+            let pRes: CountdownCallResult = .removed(ProductMapping.mapReadback(rb), fired: pFired, rang: pRang)
             let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: mRes, byOp: true, cfg)
             let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: true, clockShift: clockShift)
             stats.resultChecks += 1
+            if mFired != pFired || mRang != pRang {
+                return fail(
+                    p, "event.remRemove.callResultInputs",
+                    "fired=\(mFired), rang=\(mRang)",
+                    "fired=\(pFired), rang=\(pRang)"
+                )
+            }
             if mRem != pRem { return fail(p, "event.remRemove.recordResult", "\(mRem)", "\(pRem)") }
             if let t = andThen, mRem == .none, !ph.stopMark, !ph.nseMark {
                 var afterModel = w

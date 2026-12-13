@@ -12,10 +12,13 @@ import PlainSQLite
 public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     private final class HookBox: @unchecked Sendable {
         private let lock = NSLock()
+        #if DEBUG
         private var beforeEngineAnswerHook: (@Sendable () async -> Void)?
         private var beforeEffectsStoreWriteHook: (@Sendable () async -> Void)?
+        #endif
         private var hiddenKeys: Set<String> = []
 
+        #if DEBUG
         func getBeforeEngineAnswerHook() -> (@Sendable () async -> Void)? {
             lock.lock(); defer { lock.unlock() }
             return beforeEngineAnswerHook
@@ -35,6 +38,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             lock.lock(); defer { lock.unlock() }
             beforeEffectsStoreWriteHook = hook
         }
+        #endif
 
         func isHidden(for key: String) -> Bool {
             lock.lock(); defer { lock.unlock() }
@@ -60,6 +64,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     private let openConversationProvider: (@Sendable () async -> String?)?
     private let hooks = HookBox()
 
+    #if DEBUG
     /// Test-only hook invoked after DB lookup and immediately before `engine.answerCountdown(...)`.
     func setBeforeEngineAnswerHook(_ hook: (@Sendable () async -> Void)?) {
         hooks.setBeforeEngineAnswerHook(hook)
@@ -69,6 +74,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     func setBeforeEffectsStoreWriteHook(_ hook: (@Sendable () async -> Void)?) {
         hooks.setBeforeEffectsStoreWriteHook(hook)
     }
+    #endif
 
     init(
         engine: MessagesEngine,
@@ -212,9 +218,11 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         let effectsNowMs = sampledServerNow ?? clock.wallNowMs()
         let savedToEngine = await engine.saveCountdownLocalState(state, for: key, accountTag: tag, nowMs: sampledServerNow)
         guard savedToEngine else { return }
+        #if DEBUG
         if let hook = hooks.getBeforeEffectsStoreWriteHook() {
             await hook()
         }
+        #endif
         if state.rem == .consumed {
             await effectsStore.recordConsumed(key: key, accountTag: tag, nowMs: effectsNowMs, expectedGeneration: writeGen)
         }
@@ -283,9 +291,11 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             return .ignoredLate
         }
 
+        #if DEBUG
         if let hook = hooks.getBeforeEngineAnswerHook() {
             await hook()
         }
+        #endif
 
         do {
             try await engine.answerCountdown(

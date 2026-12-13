@@ -272,9 +272,11 @@ actor MessagesEngine: MessagesBackend {
     /// Ordered countdown triggers buffered while no runner is attached or while attach replay /
     /// serial delivery is in flight (L2 r1 #15).
     var pendingCountdownEffects: [PendingCountdownEffect] = []
+    #if DEBUG
     /// Hard total cap on `pendingCountdownEffects` before lossless overflow compaction triggers;
     /// injectable for tests (defaults to `CountdownChoices.maxBufferedEffectsBeforeAttach`).
     var countdownEffectsBufferLimit: Int = CountdownChoices.maxBufferedEffectsBeforeAttach
+    #endif
     /// Set when `pendingCountdownEffects` overflows `countdownEffectsBufferLimit`; survives detach
     /// and runner replacement, and clears only after `handleFullReconcile()` completes on an
     /// attached runner with no newer overflow (L2 r2 part G follow-up 2).
@@ -426,9 +428,11 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in `applyBody` right after its committing write returns.
     var applyAfterWrite: (@Sendable () async -> Void)?
     func setApplyAfterWrite(_ hook: (@Sendable () async -> Void)?) { applyAfterWrite = hook }
+    #if DEBUG
     /// Tests only: called in `removeStoreFiles` right before removing store files on disk (L2 r1 #5).
     var beforeRemoveStoreFiles: (@Sendable () -> Void)?
     func setBeforeRemoveStoreFiles(_ hook: (@Sendable () -> Void)?) { beforeRemoveStoreFiles = hook }
+    #endif
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.
@@ -920,7 +924,9 @@ actor MessagesEngine: MessagesBackend {
     }
 
     func removeStoreFiles() {
+        #if DEBUG
         beforeRemoveStoreFiles?()
+        #endif
         guard let directory = config.directory else { return }
         for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"] {
             try? FileManager.default.removeItem(at: directory.appending(path: name))

@@ -309,10 +309,20 @@ public actor CountdownEffectsRunner {
     /// Sign-out account tags whose durable open/close write failed and must be retried on the next
     /// trigger without dropping recovery work (L2 r1 #5).
     private var pendingSignOutRecoveryTags = Set<String>()
+    #if DEBUG
     /// Test-only gate pausing scheduled background passes so tests can observe lock-free triggers
     /// (`hide.atOnce`, leave's `removeFirst`) before any pass runs (L2 r1 F5).
     private var passesHeld = false
+    #endif
     private(set) var passesRunCount = 0
+
+    private var passesAreHeld: Bool {
+        #if DEBUG
+        passesHeld
+        #else
+        false
+        #endif
+    }
 
     public init(
         notifications: any NotificationCenterLike, activityKit: any ActivityKitLike,
@@ -333,6 +343,7 @@ public actor CountdownEffectsRunner {
     public func isLocalStartInFlight(for key: String) -> Bool { localStartInFlightKeys.contains(key) }
     public var scheduledBoundaryServerMs: UInt64? { scheduledBoundary }
     public var isStartRefused: Bool { startRefused }
+    #if DEBUG
     var pendingSignOutRecoveryCount: Int { pendingSignOutRecoveryTags.count }
 
     /// Test-only gate: holds or resumes scheduled background passes without blocking lock-free
@@ -344,6 +355,7 @@ public actor CountdownEffectsRunner {
             loopTask = Task { await self.runLoop() }
         }
     }
+    #endif
 
     public func startObservingActivityEvents() {
         eventsTask?.cancel()
@@ -379,7 +391,7 @@ public actor CountdownEffectsRunner {
     public func schedulePass() {
         guard !isStopped else { return }
         dirty = true
-        guard !passesHeld, !isLoopRunning else { return }
+        guard !passesAreHeld, !isLoopRunning else { return }
         isLoopRunning = true
         loopTask = Task { await self.runLoop() }
     }
@@ -700,14 +712,16 @@ public actor CountdownEffectsRunner {
         }
 
         emitEvent(Signposts.messagesCountdownPass, "fullReconcile")
+        #if DEBUG
         guard !passesHeld else {
             schedulePass()
             return false
         }
+        #endif
         let passesBefore = passesRunCount
         schedulePass()
         await waitUntilIdle()
-        return !isStopped && !Task.isCancelled && !passesHeld && passesRunCount > passesBefore
+        return !isStopped && !Task.isCancelled && !passesAreHeld && passesRunCount > passesBefore
     }
 
     public func handleActivityEvent(_ event: CountdownActivityEvent) async {
@@ -759,12 +773,12 @@ public actor CountdownEffectsRunner {
             isLoopRunning = false
             loopTask = nil
         }
-        while dirty && !passesHeld {
+        while dirty && !passesAreHeld {
             if Task.isCancelled || isStopped { break }
             dirty = false
             passesRunCount += 1
             await runOnePass()
-            if dirty && !passesHeld && !Task.isCancelled && !isStopped {
+            if dirty && !passesAreHeld && !Task.isCancelled && !isStopped {
                 await Task.yield()
             }
         }
@@ -807,6 +821,7 @@ public actor CountdownEffectsRunner {
             guard ranFirst else { break }
             stepCount += 1
         }
+        if shouldAbortPass() { return }
         snap = await closeSignOutIfClean(snap)
 
         // Step 5: multi-countdown budget/room + scope .pass until quiescent. Card ends and
@@ -844,6 +859,7 @@ public actor CountdownEffectsRunner {
             }
             break
         }
+        if shouldAbortPass() { return }
         if snap.ctx.signOutOpenForAccountTag != nil {
             snap = await closeSignOutIfClean(snap)
         }
@@ -912,6 +928,9 @@ public actor CountdownEffectsRunner {
 
     private func shouldAbortPass() -> Bool {
         if Task.isCancelled { return true }
+        #if DEBUG
+        if passesHeld { dirty = true; return true }
+        #endif
         if hasReadyWaitingTaps() { dirty = true; return true }
         return false
     }
@@ -1030,6 +1049,9 @@ public actor CountdownEffectsRunner {
 
     private func performStep(_ work: CountdownWork, key: String, snap: inout PassSnapshot) async {
         await executeWork(work, key: key, snapshot: snap)
+        #if DEBUG
+        guard !passesHeld else { dirty = true; return }
+        #endif
         let nextSnap = await captureSnapshot()
         snap = await reconcileAll(nextSnap)
     }
@@ -2273,7 +2295,7 @@ public actor CountdownEffectsRunner {
         guard !isStopped else { return }
         guard ownership.matchesSignedIn(afterStartSnap.ctx) else {
             // Ownership changed while `activityKit.start` was in flight: end the landed card at
-            // once without mutating the new account's local state (B2).
+            // once without mutating the new account's local state (Model/Effects.swift:195-196, row 8a).
             emit(Signposts.messagesCountdownActivityEnd, rule: CountdownEffectsRule.cardWrongAccountOrStop)
             try? await activityKit.end(cardID: started.id, timestampSeconds: CountdownEffects.endStampSeconds(for: started, config))
             return
@@ -2285,7 +2307,7 @@ public actor CountdownEffectsRunner {
         let postSnap = await captureSnapshot()
         guard ownership.matchesSignedIn(postSnap.ctx) else {
             // Ownership changed while verification update was in flight: end the landed card at
-            // once without mutating the new account's local state (B2).
+            // once without mutating the new account's local state (Model/Effects.swift:195-196, row 8a).
             emit(Signposts.messagesCountdownActivityEnd, rule: CountdownEffectsRule.cardWrongAccountOrStop)
             try? await activityKit.end(cardID: started.id, timestampSeconds: CountdownEffects.endStampSeconds(for: readback ?? started, config))
             return

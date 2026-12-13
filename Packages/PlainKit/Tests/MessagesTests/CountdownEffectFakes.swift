@@ -633,6 +633,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         var snapshot: CountdownFactsSnapshot
         var customAnswerHandler: AnswerHandler? = nil
         var beforeAnswerHook: BeforeAnswerHook? = nil
+        var afterAnswerHook: BeforeAnswerHook? = nil
         var onSaveLocalHook: OnSaveLocalHook? = nil
         var customCatchUpHandler: CatchUpHandler? = nil
         var beforeCatchUpHook: BeforeCatchUpHook? = nil
@@ -691,7 +692,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         if let hook {
             await hook(answer, key, fromRow)
         }
-        return state.withLock { s in
+        let outcome: CountdownAnswerOutcome = state.withLock { s in
             if let expectedOwnership, !expectedOwnership.matchesSignedIn(s.snapshot) {
                 return .ignoredNotAnswerable
             }
@@ -714,6 +715,11 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
             if answer?.asksForReminder == true { fold.isSuppressed = false }
             s.snapshot.foldsByKey[key] = fold; return .accepted
         }
+        let afterHook = state.withLock { $0.afterAnswerHook }
+        if let afterHook {
+            await afterHook(answer, key, fromRow)
+        }
+        return outcome
     }
     @discardableResult
     func requestCatchUp() async -> Bool {
@@ -735,6 +741,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     func mutate(_ body: (inout CountdownFactsSnapshot) -> Void) { state.withLock { body(&$0.snapshot) } }
     func setAnswerHandler(_ handler: AnswerHandler?) { state.withLock { $0.customAnswerHandler = handler } }
     func setBeforeAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.beforeAnswerHook = hook } }
+    func setAfterAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.afterAnswerHook = hook } }
     func setOnSaveLocalHook(_ hook: OnSaveLocalHook?) { state.withLock { $0.onSaveLocalHook = hook } }
     func setCatchUpHandler(_ handler: CatchUpHandler?) { state.withLock { $0.customCatchUpHandler = handler } }
     func setBeforeCatchUpHook(_ hook: BeforeCatchUpHook?) { state.withLock { $0.beforeCatchUpHook = hook } }

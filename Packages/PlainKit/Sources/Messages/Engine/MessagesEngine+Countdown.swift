@@ -26,9 +26,14 @@ extension MessagesEngine {
     // MARK: Storing (inside the apply or send transaction)
 
     /// A text or card message just stored: its countdown member, if it carries a valid one.
-    /// `void`: stored while the chat was a request (§14 P15), never a countdown.
+    /// `void`: stored while the chat was a request (§14 P15), never a countdown. When
+    /// `createdAtServerMs` is supplied (sampled server time, ms) and the message has no `server_at`
+    /// yet, stamps the new `countdown_known` row in the same server-time clock that retention
+    /// compares against; when `nil`, leaves `created_at` `NULL` until `server_at` or a sampled
+    /// clock arrives.
     nonisolated static func recordCountdown(
-        _ body: Data, messageID: Int64, conversationRow: Int64, sender: ID16, client: ID16, in db: Database
+        _ body: Data, messageID: Int64, conversationRow: Int64, sender: ID16, client: ID16,
+        createdAtServerMs: UInt64? = nil, in db: Database
     ) throws {
         guard let c = CountdownBody.countdown(inBody: body) else { return }
         let state = try db.int("SELECT state FROM conversation WHERE id = ?", [conversationRow]) ?? 0
@@ -42,6 +47,16 @@ extension MessagesEngine {
                 state == StoredConversationState.request.rawValue ? 1 : 0,
             ]
         )
+        if let createdAtServerMs {
+            try db.execute(
+                sql: """
+                    UPDATE countdown_known
+                    SET created_at = ?
+                    WHERE conversation_id = ? AND sender_account = ? AND client_id = ? AND created_at IS NULL
+                    """,
+                arguments: [Int64(clamping: createdAtServerMs), conversationRow, sender.uuidString, client.bytes]
+            )
+        }
     }
 
     /// A text message that carries a `countdown_change`: kept as an event when its reply header

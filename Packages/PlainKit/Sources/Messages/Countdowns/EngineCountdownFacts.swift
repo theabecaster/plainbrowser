@@ -82,10 +82,10 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         }
         let storeResult = rawStoreResult ?? StoreReadResult()
 
-        let effectsNowMs = sampledServerNow ?? wallNowMs
-        if storeResult.hasExpiredKnown {
-            try? await CountdownLocalStore.pruneKnown(nowMs: effectsNowMs, in: store)
+        if let sampledServerNow, storeResult.hasUnstampedKnown || storeResult.hasExpiredKnown {
+            try? await CountdownLocalStore.stampAndPruneKnown(nowMs: sampledServerNow, in: store)
         }
+        let effectsNowMs = sampledServerNow ?? wallNowMs
         let accountEffects = await effectsStore.entry(for: accountTag, nowMs: effectsNowMs)
         let signOutOpen = await effectsStore.openSignOutAccountTag(preferred: accountTag)
 
@@ -115,8 +115,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
 
     public func saveLocalState(_ state: CountdownLocalState, for key: String, accountTag: String?) async {
         guard let tag = accountTag, !tag.isEmpty, !key.isEmpty else { return }
-        let effectsNowMs = clock.sampledServerNowMs() ?? clock.wallNowMs()
-        await engine.saveCountdownLocalState(state, for: key, accountTag: tag, nowMs: effectsNowMs)
+        let sampledServerNow = clock.sampledServerNowMs()
+        let effectsNowMs = sampledServerNow ?? clock.wallNowMs()
+        await engine.saveCountdownLocalState(state, for: key, accountTag: tag, nowMs: sampledServerNow)
         if state.rem == .consumed {
             await effectsStore.recordConsumed(key: key, accountTag: tag, nowMs: effectsNowMs)
         }
@@ -215,6 +216,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         var foldsByKey: [String: CountdownFoldSnapshot] = [:]
         var localByKey: [String: CountdownLocalState] = [:]
         var leftKeys: Set<String> = []
+        var hasUnstampedKnown: Bool = false
         var hasExpiredKnown: Bool = false
     }
 
@@ -250,15 +252,28 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             arguments: [accountTag]
         )
 
-        let effectsNowMs = sampledServerNow ?? wallNowMs
-        let knownCutoff = CountdownLocalStore.knownRetentionCutoff(nowMs: effectsNowMs)
-        let hasExpiredKnown = try db.int("SELECT 1 FROM countdown_known WHERE created_at <= ? LIMIT 1", [knownCutoff]) != nil
+        // Only compute `countdown_known` retention against sampled server time (ms); when the
+        // clock is unsampled (G2), never filter or prune `countdown_known` with the wall clock.
+        let knownCutoff = sampledServerNow.map { CountdownLocalStore.knownRetentionCutoff(nowMs: $0) }
+        let hasUnstampedKnown: Bool
+        let hasExpiredKnown: Bool
+        if let knownCutoff {
+            hasUnstampedKnown = try db.int("SELECT 1 FROM countdown_known WHERE created_at IS NULL LIMIT 1") != nil
+            hasExpiredKnown = try db.int(
+                "SELECT 1 FROM countdown_known WHERE created_at IS NOT NULL AND created_at <= ? LIMIT 1",
+                [knownCutoff]
+            ) != nil
+        } else {
+            hasUnstampedKnown = false
+            hasExpiredKnown = false
+        }
 
-        // Conversation-left keys (`13.4#8left`): covers both held countdowns (when removed or left
-        // on another device, state == 2) and unheld countdowns (after `changeGroup(.leave)` clears
-        // `message`/`countdown` rows and sets state == 3, leaving `countdown_known` /
-        // `countdown_event` intact within retention).
-        let leftConversations = try Row.fetchAll(
+        // Conversation-left keys (`13.4#8left`): covers held countdowns (when removed or left on
+        // another device, state == 2), unheld countdowns once the echoed leave commit lands
+        // (`member.left_version IS NOT NULL`), and local `changeGroup(.leave)` immediately before
+        // the echoed commit arrives (persisted in `membership_change` at `c.send_version >
+        // c.membership_version` with `ownAccount` absent from `members`).
+        let leftConversationRows = try Row.fetchAll(
             db,
             sql: """
                 SELECT c.id, c.server_id
@@ -271,21 +286,60 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 """,
             arguments: [StoredConversationState.left.rawValue, me]
         )
+        var leftConversationByID: [Int64: String] = [:]
+        for conv in leftConversationRows {
+            leftConversationByID[conv["id"] as Int64] = conv["server_id"] as String
+        }
+        let pendingSendGroupRows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT c.id, c.server_id, mc.change
+                FROM conversation c
+                JOIN membership_change mc
+                  ON mc.conversation_id = c.id AND mc.version = c.send_version
+                WHERE c.kind = 1 AND c.send_version > c.membership_version
+                """
+        )
+        for row in pendingSendGroupRows {
+            let convRow: Int64 = row["id"]
+            guard leftConversationByID[convRow] == nil,
+                  let change = row["change"] as Data?,
+                  let (commitBytes, sig) = SignedBlob.decode(change),
+                  let signed = try? SignedCommit(c: commitBytes, sig: sig),
+                  !signed.commit.members.contains(where: { $0.account == ownAccount })
+            else { continue }
+            leftConversationByID[convRow] = row["server_id"] as String
+        }
         var leftKeys = Set<String>()
-        for conv in leftConversations {
-            let convRow: Int64 = conv["id"]
-            guard let convServerID = ID16(uuidString: conv["server_id"] as String) else { continue }
-            let targets = try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT sender_account, client_id FROM countdown WHERE conversation_id = ?
-                    UNION
-                    SELECT sender_account, client_id FROM countdown_known WHERE conversation_id = ? AND created_at > ?
-                    UNION
-                    SELECT target_sender AS sender_account, target_client AS client_id FROM countdown_event WHERE conversation_id = ?
-                    """,
-                arguments: [convRow, convRow, knownCutoff, convRow]
-            )
+        for (convRow, convServerIDString) in leftConversationByID {
+            guard let convServerID = ID16(uuidString: convServerIDString) else { continue }
+            let targets: [Row]
+            if let knownCutoff {
+                targets = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT sender_account, client_id FROM countdown WHERE conversation_id = ?
+                        UNION
+                        SELECT sender_account, client_id FROM countdown_known
+                          WHERE conversation_id = ? AND (created_at IS NULL OR created_at > ?)
+                        UNION
+                        SELECT target_sender AS sender_account, target_client AS client_id FROM countdown_event WHERE conversation_id = ?
+                        """,
+                    arguments: [convRow, convRow, knownCutoff, convRow]
+                )
+            } else {
+                targets = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT sender_account, client_id FROM countdown WHERE conversation_id = ?
+                        UNION
+                        SELECT sender_account, client_id FROM countdown_known WHERE conversation_id = ?
+                        UNION
+                        SELECT target_sender AS sender_account, target_client AS client_id FROM countdown_event WHERE conversation_id = ?
+                        """,
+                    arguments: [convRow, convRow, convRow]
+                )
+            }
             for t in targets {
                 guard let sender = ID16(uuidString: t["sender_account"] as String),
                       let client = ID16(blob: t["client_id"] as Data)
@@ -525,6 +579,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             foldsByKey: foldsByKey,
             localByKey: localByKey,
             leftKeys: leftKeys,
+            hasUnstampedKnown: hasUnstampedKnown,
             hasExpiredKnown: hasExpiredKnown
         )
     }

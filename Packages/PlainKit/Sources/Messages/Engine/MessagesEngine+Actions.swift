@@ -363,6 +363,7 @@ extension MessagesEngine {
         }
 
         enum Stored { case unknownConversation, declined, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
+        let sampledServerNow = ServerTime.shared.sampledNowMs()
         // The bubble and its outbox row commit together, so a quit can neither lose the send nor
         // leave a bubble that never goes.
         // Not stored: false, and the caller keeps the words (the composer, a notification's
@@ -409,7 +410,10 @@ extension MessagesEngine {
             if !keepsDraft { try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow]) }
             let replyTarget = reply.map { ($0.client, $0.author) }
             let outgoing = content(firstCard, reply: replyTarget)
-            try Self.recordCountdown(outgoing.body, messageID: messageID, conversationRow: conversationRow, sender: own.account, client: client, in: db)
+            try Self.recordCountdown(
+                outgoing.body, messageID: messageID, conversationRow: conversationRow, sender: own.account, client: client,
+                createdAtServerMs: sampledServerNow, in: db
+            )
             try Self.enqueue(outgoing, kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
             if let sealed {
                 try db.execute(

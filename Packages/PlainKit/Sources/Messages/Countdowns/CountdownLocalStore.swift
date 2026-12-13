@@ -98,8 +98,9 @@ enum CountdownLocalStore {
     }
 
     /// Saves one key's `CountdownLocalState` and replaces its `countdown_card_local` rows for
-    /// `accountTag` inside the caller's transaction. When `nowMs` is provided, also prunes
-    /// `countdown_known` rows past `CountdownChoices.effectsRecordTTLMs` (plan G12).
+    /// `accountTag` inside the caller's transaction. When sampled server time `nowMs` is provided,
+    /// also stamps any unstamped `countdown_known` rows and prunes rows past
+    /// `CountdownChoices.effectsRecordTTLMs` (plan G12); skips when `nowMs` is `nil` (unsampled).
     nonisolated static func save(
         _ state: CountdownLocalState,
         for key: String,
@@ -219,6 +220,7 @@ enum CountdownLocalStore {
             )
         }
         if let nowMs {
+            try stampUnstampedKnown(nowMs: nowMs, in: db)
             try pruneKnown(nowMs: nowMs, in: db)
         }
     }
@@ -230,14 +232,41 @@ enum CountdownLocalStore {
         Int64(clamping: nowMs) - Int64(clamping: CountdownChoices.effectsRecordTTLMs)
     }
 
-    /// Deletes `countdown_known` rows past `CountdownChoices.effectsRecordTTLMs` (plan G12).
-    nonisolated static func pruneKnown(nowMs: UInt64, in db: Database) throws {
-        let cutoff = knownRetentionCutoff(nowMs: nowMs)
-        try db.execute(sql: "DELETE FROM countdown_known WHERE created_at <= ?", arguments: [cutoff])
+    /// Stamps `countdown_known` rows recorded while the clock was unsampled (`created_at IS NULL`)
+    /// with the sampled server time (ms). Skips when `nowMs` is `nil` (clock unsampled, G2).
+    nonisolated static func stampUnstampedKnown(nowMs: UInt64?, in db: Database) throws {
+        guard let nowMs else { return }
+        try db.execute(
+            sql: "UPDATE countdown_known SET created_at = ? WHERE created_at IS NULL",
+            arguments: [Int64(clamping: nowMs)]
+        )
     }
 
-    static func pruneKnown(nowMs: UInt64, in store: MessagesStore) async throws {
+    /// Deletes `countdown_known` rows past `CountdownChoices.effectsRecordTTLMs` (plan G12) using
+    /// sampled server time (ms). Skips completely when `nowMs` is `nil` (clock unsampled, G2);
+    /// unstamped rows (`created_at IS NULL`) are never pruned.
+    nonisolated static func pruneKnown(nowMs: UInt64?, in db: Database) throws {
+        guard let nowMs else { return }
+        let cutoff = knownRetentionCutoff(nowMs: nowMs)
+        try db.execute(
+            sql: "DELETE FROM countdown_known WHERE created_at IS NOT NULL AND created_at <= ?",
+            arguments: [cutoff]
+        )
+    }
+
+    static func pruneKnown(nowMs: UInt64?, in store: MessagesStore) async throws {
+        guard let nowMs else { return }
         try await store.write { db in
+            try Self.pruneKnown(nowMs: nowMs, in: db)
+        }
+    }
+
+    /// Stamps any unstamped `countdown_known` rows and prunes expired rows in one transaction.
+    /// Skips completely when `nowMs` is `nil` (clock unsampled, G2).
+    static func stampAndPruneKnown(nowMs: UInt64?, in store: MessagesStore) async throws {
+        guard let nowMs else { return }
+        try await store.write { db in
+            try Self.stampUnstampedKnown(nowMs: nowMs, in: db)
             try Self.pruneKnown(nowMs: nowMs, in: db)
         }
     }

@@ -754,4 +754,183 @@ import Testing
 
         for d in [ana, ben] { await d.engine.setActive(false) }
     }
+
+    @Test func countdownKnownRetentionUsesOneClockAndSkipsPruneWhenUnsampled() async throws {
+        // 1. Direct store retention boundaries and server_at reconciliation.
+        let store = try MessagesStore.inMemory()
+        let now: UInt64 = 1_797_000_000_000
+        let authorAccount = ID16.random()
+        let incomingClient = Identifiers.makeClientID(nowMs: now)
+        let outgoingClient = Identifiers.makeClientID(nowMs: now + 1)
+        let convServerID = ID16.random()
+
+        let convRow = try await store.write { db -> Int64 in
+            let author = try db.contactID(authorAccount, nowMs: now)
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 1, 0, ?, ?)",
+                arguments: [convServerID.uuidString, Int64(clamping: now), Int64(clamping: now)]
+            )
+            let conv = db.lastInsertedRowID
+            // Incoming countdown stamped with server_at = now.
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                    VALUES (?, ?, ?, 1, 1, 1, ?, ?, 0, 3, 'Squads')
+                    """,
+                arguments: [conv, author, incomingClient.bytes, Int64(clamping: now - 10 * MessagesRules.dayMs), Int64(clamping: now)]
+            )
+            let incomingMsg = db.lastInsertedRowID
+            try db.execute(
+                sql: "INSERT INTO countdown (message_id, conversation_id, sender_account, client_id, duration_s, line, void) VALUES (?, ?, ?, ?, 600, NULL, 0)",
+                arguments: [incomingMsg, conv, authorAccount.uuidString, incomingClient.bytes]
+            )
+            // Outgoing countdown before server acceptance: sent_at is 10 days behind server time,
+            // server_at is NULL -> created_at starts NULL (never polluted with wall clock).
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                    VALUES (?, ?, ?, 2, 2, 1, ?, NULL, 0, 0, 'Outgoing')
+                    """,
+                arguments: [conv, author, outgoingClient.bytes, Int64(clamping: now - 10 * MessagesRules.dayMs)]
+            )
+            let outgoingMsg = db.lastInsertedRowID
+            try db.execute(
+                sql: "INSERT INTO countdown (message_id, conversation_id, sender_account, client_id, duration_s, line, void) VALUES (?, ?, ?, ?, 600, NULL, 0)",
+                arguments: [outgoingMsg, conv, authorAccount.uuidString, outgoingClient.bytes]
+            )
+            return conv
+        }
+
+        let initialStamps = try await store.read { db -> (incoming: Int64?, outgoingPresent: Bool, outgoing: Int64?) in
+            let inc = try Row.fetchOne(
+                db,
+                sql: "SELECT created_at FROM countdown_known WHERE conversation_id = ? AND client_id = ?",
+                arguments: [convRow, incomingClient.bytes]
+            ).flatMap { $0["created_at"] as Int64? }
+            let outRow = try Row.fetchOne(
+                db,
+                sql: "SELECT created_at FROM countdown_known WHERE conversation_id = ? AND client_id = ?",
+                arguments: [convRow, outgoingClient.bytes]
+            )
+            return (inc, outRow != nil, outRow.flatMap { $0["created_at"] as Int64? })
+        }
+        #expect(initialStamps.incoming == Int64(clamping: now))
+        #expect(initialStamps.outgoingPresent == true)
+        #expect(initialStamps.outgoing == nil)
+
+        // When the server accepts the outgoing message, server_at updates countdown_known.created_at.
+        try await store.write { db in
+            try db.execute(
+                sql: "UPDATE message SET server_at = ? WHERE conversation_id = ? AND client_id = ?",
+                arguments: [Int64(clamping: now), convRow, outgoingClient.bytes]
+            )
+        }
+        let settledOutgoing = try await store.read { db in
+            try Int64.fetchOne(
+                db,
+                sql: "SELECT created_at FROM countdown_known WHERE conversation_id = ? AND client_id = ?",
+                arguments: [convRow, outgoingClient.bytes]
+            )
+        }
+        #expect(settledOutgoing == Int64(clamping: now))
+
+        // Unsampled clock (nowMs == nil) never prunes.
+        try await CountdownLocalStore.pruneKnown(nowMs: nil, in: store)
+        try await CountdownLocalStore.save(CountdownLocalState(rem: .armed), for: "k-unsampled", accountTag: "acctA", nowMs: nil, in: store)
+        let afterUnsampled = try await store.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_known WHERE conversation_id = ?", arguments: [convRow])
+        }
+        #expect(afterUnsampled == 2)
+
+        // Row created at `now` survives a prune at `now + 1 day`.
+        try await CountdownLocalStore.pruneKnown(nowMs: now + MessagesRules.dayMs, in: store)
+        let afterOneDay = try await store.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_known WHERE conversation_id = ?", arguments: [convRow])
+        }
+        #expect(afterOneDay == 2)
+
+        // Row goes at `now + 2 days + 1 ms`.
+        try await CountdownLocalStore.pruneKnown(nowMs: now + 2 * MessagesRules.dayMs + 1, in: store)
+        let afterTwoDaysPlusOneMs = try await store.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_known WHERE conversation_id = ?", arguments: [convRow])
+        }
+        #expect(afterTwoDaysPlusOneMs == 0)
+
+        // 2. EngineCountdownFacts with an unsampled clock never falls back to a skewed wall clock
+        //    to filter or prune `countdown_known`; once sampled, retention runs in sampled server ms.
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let msgID = await sendCountdown(ana, "Ranked", seconds: 600, in: group)
+        try await eventually("countdown arrives at Ben") {
+            let items = await ben.engine.messages(conversationID: group, limit: 200).items
+            return items.first { $0.id == msgID }?.countdown?.phase == .running
+        }
+
+        let groupID = try #require(ID16(uuidString: group))
+        let anaID = try #require(ID16(uuidString: await ana.accountID))
+        let msgClientID = try #require(ID16(uuidString: msgID))
+        let activeKey = CountdownBody.key(conversation: groupID, sender: anaID, clientID: msgClientID)
+        let benStore = try #require(await ben.engine.store)
+        let createdAt = try #require(try await benStore.read { db in
+            try Int64.fetchOne(
+                db,
+                sql: "SELECT created_at FROM countdown_known WHERE sender_account = ? AND client_id = ?",
+                arguments: [anaID.uuidString, msgClientID.bytes]
+            ).map { UInt64(max(0, $0)) }
+        })
+
+        try await ben.engine.changeGroup(conversationID: group, change: .leave)
+
+        // Unsampled clock with wall time 10 days ahead: snapshot and saveLocalState do not prune.
+        let benClock = FakeClock(
+            serverNowMs: createdAt,
+            wallOffsetMs: 10 * Int64(MessagesRules.dayMs),
+            sampled: false,
+            bootSession: 1
+        )
+        let benFacts = EngineCountdownFacts(engine: ben.engine, clock: benClock)
+        let unsampledSnap = await benFacts.snapshot()
+        #expect(unsampledSnap.leftKeys.contains(activeKey))
+        await benFacts.saveLocalState(CountdownLocalState(rem: .armed), for: activeKey, accountTag: unsampledSnap.signedInAccountTag)
+        let countWhileUnsampled = try await benStore.read { db in
+            try Int.fetchOne(
+                db,
+                sql: "SELECT count(*) FROM countdown_known WHERE sender_account = ? AND client_id = ?",
+                arguments: [anaID.uuidString, msgClientID.bytes]
+            )
+        }
+        #expect(countWhileUnsampled == 1)
+
+        // Once sampled: survives at createdAt + 1 day, pruned at createdAt + 2 days + 1 ms.
+        benClock.sample()
+        benClock.advanceServer(byMs: MessagesRules.dayMs)
+        let oneDaySnap = await benFacts.snapshot()
+        #expect(oneDaySnap.leftKeys.contains(activeKey))
+        let countAtOneDay = try await benStore.read { db in
+            try Int.fetchOne(
+                db,
+                sql: "SELECT count(*) FROM countdown_known WHERE sender_account = ? AND client_id = ?",
+                arguments: [anaID.uuidString, msgClientID.bytes]
+            )
+        }
+        #expect(countAtOneDay == 1)
+
+        benClock.advanceServer(byMs: MessagesRules.dayMs + 1)
+        let expiredSnap = await benFacts.snapshot()
+        #expect(!expiredSnap.leftKeys.contains(activeKey))
+        let countAfterExpiry = try await benStore.read { db in
+            try Int.fetchOne(
+                db,
+                sql: "SELECT count(*) FROM countdown_known WHERE sender_account = ? AND client_id = ?",
+                arguments: [anaID.uuidString, msgClientID.bytes]
+            )
+        }
+        #expect(countAfterExpiry == 0)
+
+        for d in [ana, ben] { await d.engine.setActive(false) }
+    }
 }

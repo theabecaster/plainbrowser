@@ -470,12 +470,12 @@ final class MessagesStore: Sendable {
                   conversation_id INTEGER NOT NULL,
                   sender_account TEXT NOT NULL,
                   client_id BLOB NOT NULL,
-                  created_at INTEGER NOT NULL,
+                  created_at INTEGER,
                   PRIMARY KEY (conversation_id, sender_account, client_id)
                 ) WITHOUT ROWID;
                 CREATE INDEX countdown_known_on_conversation ON countdown_known(conversation_id);
                 INSERT OR IGNORE INTO countdown_known (conversation_id, sender_account, client_id, created_at)
-                  SELECT d.conversation_id, d.sender_account, d.client_id, coalesce(m.server_at, m.sent_at, 0)
+                  SELECT d.conversation_id, d.sender_account, d.client_id, m.server_at
                   FROM countdown d LEFT JOIN message m ON m.id = d.message_id;
                 CREATE TRIGGER countdown_remember_insert AFTER INSERT ON countdown BEGIN
                   INSERT OR IGNORE INTO countdown_known (conversation_id, sender_account, client_id, created_at)
@@ -483,8 +483,16 @@ final class MessagesStore: Sendable {
                     NEW.conversation_id,
                     NEW.sender_account,
                     NEW.client_id,
-                    coalesce((SELECT coalesce(server_at, sent_at) FROM message WHERE id = NEW.message_id), 0)
+                    (SELECT server_at FROM message WHERE id = NEW.message_id)
                   );
+                END;
+                CREATE TRIGGER countdown_remember_server_at AFTER UPDATE OF server_at ON message
+                  WHEN NEW.server_at IS NOT NULL BEGIN
+                  UPDATE countdown_known
+                  SET created_at = NEW.server_at
+                  WHERE conversation_id = NEW.conversation_id
+                    AND client_id = NEW.client_id
+                    AND sender_account = (SELECT account_id FROM contact WHERE id = NEW.author_id);
                 END;
                 """)
         }

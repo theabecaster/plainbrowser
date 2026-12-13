@@ -326,6 +326,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) var lastMeasureRanOnMainForTests: Bool?
     /// Tests: called after each set of rows shows.
     var onRowsShownForTests: ((ConversationViewController) -> Void)?
+    /// Tests: called on the main actor whenever a measure ends with nothing queued.
+    var onMeasureSettledForTests: (() -> Void)?
     /// Tests: where the last animated scroll of this screen was sent (a package test has no display
     /// to run UIKit's animation, so it lands the scroll itself).
     private(set) var lastScrollTarget: CGFloat?
@@ -1059,6 +1061,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 shownGeneration = generation
                 if settleWatched(Self.watched(watchedIDs, in: messages)) {
                     measure(measuredMessages, width: measuredWidth)
+                } else {
+                    #if DEBUG
+                    if !measureInFlight, !measureQueued { onMeasureSettledForTests?() }
+                    #endif
                 }
                 return
             }
@@ -1074,6 +1080,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             shownGeneration = generation
             if settleWatched(Self.watched(watchedIDs, in: messages)) {
                 measure(measuredMessages, width: measuredWidth)
+            } else {
+                #if DEBUG
+                if !measureInFlight, !measureQueued { onMeasureSettledForTests?() }
+                #endif
             }
             return
         } else if let splice = measureSendTail(
@@ -1182,6 +1192,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             } else if self.measureQueued || generation != self.measureGeneration {
                 self.measureQueued = false
                 self.measure(self.measuredMessages, width: self.measuredWidth)
+            } else {
+                #if DEBUG
+                if !self.measureInFlight, !self.measureQueued { self.onMeasureSettledForTests?() }
+                #endif
             }
         }
     }
@@ -1245,6 +1259,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         acceptName: String?, expanded: Set<UUID>, editsShown: Set<UUID>
     ) -> TailSplice? {
         guard !sendsInFlight.isEmpty, !messages.isEmpty,
+              !measureInFlight, !measureQueued, shownGeneration == measureGeneration - 1,
               layoutEpoch == shownLayoutEpoch, inputsVersion == shownInputsVersion,
               !menuHoldsRows, coverMovesRunning == 0, rowsAfterMenu == nil,
               coverMoves.isEmpty, hiddenAnchor == nil, !animateNextLayout else { return nil }

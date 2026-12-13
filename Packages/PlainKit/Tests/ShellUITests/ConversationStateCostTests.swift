@@ -134,8 +134,84 @@ import UIKit
         #expect(done(), "\(what) did not happen")
     }
 
+    /// Resumes one checked continuation at most once, either when the awaited event fires or when
+    /// the 30 s hang guard expires.
+    @MainActor
+    private final class EventWaiter {
+        private var continuation: CheckedContinuation<Bool, Never>?
+        private var timeout: Task<Void, Never>?
+        private var cleanup: (@MainActor () -> Void)?
+        private var result: Bool?
+
+        func wait(timeout seconds: Duration = .seconds(30), cleanup: @escaping @MainActor () -> Void) async -> Bool {
+            if let result {
+                cleanup()
+                return result
+            }
+            self.cleanup = cleanup
+            if Task.isCancelled {
+                finish(false)
+                return false
+            }
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                    if let result = self.result {
+                        let cleanup = self.cleanup
+                        self.cleanup = nil
+                        cleanup?()
+                        continuation.resume(returning: result)
+                        return
+                    }
+                    self.continuation = continuation
+                    self.timeout = Task { @MainActor [weak self] in
+                        // A 30 s hang guard for an event-driven wait: resumes the continuation once
+                        // if the callback never fires, with no polling loop.
+                        try? await Task.sleep(for: seconds)
+                        guard !Task.isCancelled else { return }
+                        self?.finish(false)
+                    }
+                }
+            } onCancel: {
+                Task { @MainActor in self.finish(false) }
+            }
+        }
+
+        func signal() {
+            finish(true)
+        }
+
+        private func finish(_ succeeded: Bool) {
+            guard result == nil else { return }
+            result = succeeded
+            timeout?.cancel()
+            timeout = nil
+            let cleanup = self.cleanup
+            self.cleanup = nil
+            cleanup?()
+            let continuation = self.continuation
+            self.continuation = nil
+            continuation?.resume(returning: succeeded)
+        }
+    }
+
+    private static func isQuiet(_ controllers: [ConversationViewController]) -> Bool {
+        controllers.allSatisfy { !$0.measureInFlight && !$0.measureQueuedForTests }
+    }
+
     private func quiet(_ screen: Screen) async throws {
-        try await until("the screen's measures ending") { !screen.controller.measureInFlight }
+        let controllers = [screen.controller] + screen.others.map(\.0)
+        if !Self.isQuiet(controllers) {
+            let waiter = EventWaiter()
+            for controller in controllers {
+                controller.onMeasureSettledForTests = {
+                    if Self.isQuiet(controllers) { waiter.signal() }
+                }
+            }
+            let settled = await waiter.wait {
+                for controller in controllers { controller.onMeasureSettledForTests = nil }
+            }
+            #expect(settled, "the screen's measures ending did not happen")
+        }
         // What follows the rows on the main thread (a read the change set off, a free) has no
         // event: the pause lets it run. No check here depends on time; the CPU it takes counts.
         try await Task.sleep(for: .milliseconds(30))
@@ -329,6 +405,7 @@ import UIKit
                 let text = "On my way \(step)"
                 var shown: ContinuousClock.Instant?
                 var shownCPU: Double?
+                let bubbleWaiter = EventWaiter()
                 // The newest rows only: a walk of 3,000 here would count.
                 controller.onRowsShownForTests = { controller in
                     guard shown == nil else { return }
@@ -353,6 +430,7 @@ import UIKit
                     else { return }
                     shown = .now
                     shownCPU = Self.cpu()
+                    bubbleWaiter.signal()
                 }
                 defer { controller.onRowsShownForTests = nil }
                 controller.composer.text = text
@@ -366,7 +444,12 @@ import UIKit
                 loopPasses.begin(at: start)
                 controller.composer.send()
                 let afterSync = Self.cpu()
-                try await until("the bubble") { shown != nil }
+                if shown == nil {
+                    let arrived = await bubbleWaiter.wait { controller.onRowsShownForTests = nil }
+                    #expect(arrived, "the bubble did not happen")
+                } else {
+                    controller.onRowsShownForTests = nil
+                }
                 let atBubble = max(afterSync, shownCPU ?? Self.cpu())
                 try await quiet(screen)
                 let end = Self.cpu()

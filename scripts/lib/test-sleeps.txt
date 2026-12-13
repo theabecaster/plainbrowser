@@ -84,7 +84,7 @@
 1 Packages/PlainKit/Tests/ShellUITests/AddressBarDataTests.swift
 3 Packages/PlainKit/Tests/ShellUITests/CommentMentionRouteTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/CommentMentionsLiveTests.swift
-2 Packages/PlainKit/Tests/ShellUITests/ConversationStateCostTests.swift
+3 Packages/PlainKit/Tests/ShellUITests/ConversationStateCostTests.swift
 3 Packages/PlainKit/Tests/ShellUITests/FeatureTipsTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/MessagesAdapterTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/PagePopoverMotionTests.swift

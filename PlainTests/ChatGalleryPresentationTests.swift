@@ -386,10 +386,28 @@ final class ChatGalleryPresentationTests: XCTestCase {
     /// Sends, covers and uncovers, with the model's reads held and let go at random. After every
     /// step that settles: nothing is open for an item gone or covered, and no action issued on an
     /// item already gone or covered ran (a Save saved nothing, a Pin pinned nothing).
-    func testNothingActsOnOrStaysOpenForAGoneItem() async throws {
-        for seed in [1, 2, 3, 4, 5, 6] as [UInt64] {
-            try await runNothingActsOnOrStaysOpenForAGoneItem(seed)
-        }
+    func testNothingActsOnOrStaysOpenForAGoneItemSeed1() async throws {
+        try await runNothingActsOnOrStaysOpenForAGoneItem(1)
+    }
+
+    func testNothingActsOnOrStaysOpenForAGoneItemSeed2() async throws {
+        try await runNothingActsOnOrStaysOpenForAGoneItem(2)
+    }
+
+    func testNothingActsOnOrStaysOpenForAGoneItemSeed3() async throws {
+        try await runNothingActsOnOrStaysOpenForAGoneItem(3)
+    }
+
+    func testNothingActsOnOrStaysOpenForAGoneItemSeed4() async throws {
+        try await runNothingActsOnOrStaysOpenForAGoneItem(4)
+    }
+
+    func testNothingActsOnOrStaysOpenForAGoneItemSeed5() async throws {
+        try await runNothingActsOnOrStaysOpenForAGoneItem(5)
+    }
+
+    func testNothingActsOnOrStaysOpenForAGoneItemSeed6() async throws {
+        try await runNothingActsOnOrStaysOpenForAGoneItem(6)
     }
 
     private func runNothingActsOnOrStaysOpenForAGoneItem(_ seed: UInt64) async throws {

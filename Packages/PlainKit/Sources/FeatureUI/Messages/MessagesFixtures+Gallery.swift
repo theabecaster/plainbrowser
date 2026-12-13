@@ -19,14 +19,10 @@ extension MessagesFixtureModel {
     public func galleryPage(_ tab: ChatGalleryTab, in conversation: UUID, after cursor: ChatGalleryCursor?, includeHidden: Bool) async -> ChatGalleryPage {
         if holdsGalleryReads { await withCheckedContinuation { heldGalleryReads.append($0) } }
         galleryReads += 1
-        let all = await Self.galleryItemsOffMain(
-            tab, history: history[conversation] ?? [], only: galleryOnly[conversation] ?? [], pins: Set(galleryPins[conversation] ?? []),
-            includeHidden: includeHidden
+        return await Self.galleryPageOffMain(
+            tab, history: history[conversation] ?? [], only: galleryOnly[conversation] ?? [], pins: galleryPins[conversation] ?? [],
+            after: cursor, includeHidden: includeHidden
         )
-        let start = Int(cursor?.row ?? 0)
-        guard start < all.count else { return ChatGalleryPage(items: [], next: nil) }
-        let end = min(all.count, start + Self.galleryPageSize)
-        return ChatGalleryPage(items: Array(all[start..<end]), next: end < all.count ? ChatGalleryCursor(sortKey: 0, row: Int64(end), position: 0) : nil)
     }
 
     public func galleryPinned(_ tab: ChatGalleryTab, in conversation: UUID, includeHidden: Bool) async -> [ChatGalleryItem] {
@@ -163,15 +159,24 @@ extension MessagesFixtureModel {
         }
     }
 
-    /// A chat's items of a tab, newest first, worked out off the main thread from the chat's
-    /// values as they are now, as the store reads and maps its rows off it: a page read never
-    /// holds the main thread for the whole gallery (Trail Crew's 3,000), so the gate and landing
+    /// One page of a chat's items for a tab, newest first, sliced off the main thread from the
+    /// chat's values as they are now, as the store reads and maps each page off it: the main
+    /// thread receives only this page (at most `galleryPageSize`) and its next cursor, so the
+    /// full gallery (Trail Crew's 3,000) is built and freed off main and the gate and landing
     /// timings measure Info, not the made-up store.
     @concurrent
-    nonisolated static func galleryItemsOffMain(
-        _ tab: ChatGalleryTab, history: [ChatMessage], only: [ChatGalleryItem], pins: Set<String>, includeHidden: Bool
-    ) async -> [ChatGalleryItem] {
-        galleryItems(tab, history: history, only: only, pins: pins).filter { includeHidden || !$0.isHidden }
+    nonisolated static func galleryPageOffMain(
+        _ tab: ChatGalleryTab, history: [ChatMessage], only: [ChatGalleryItem], pins: [String],
+        after cursor: ChatGalleryCursor?, includeHidden: Bool
+    ) async -> ChatGalleryPage {
+        let all = galleryItems(tab, history: history, only: only, pins: Set(pins)).filter { includeHidden || !$0.isHidden }
+        let start = Int(cursor?.row ?? 0)
+        guard start < all.count else { return ChatGalleryPage(items: [], next: nil) }
+        let end = min(all.count, start + galleryPageSize)
+        return ChatGalleryPage(
+            items: Array(all[start..<end]),
+            next: end < all.count ? ChatGalleryCursor(sortKey: 0, row: Int64(end), position: 0) : nil
+        )
     }
 
     /// The pinned items of a tab, last pinned first, off the main thread too.

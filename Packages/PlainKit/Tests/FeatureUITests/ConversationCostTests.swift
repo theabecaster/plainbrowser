@@ -39,8 +39,38 @@ import UIKit
         return sorted[sorted.count / 2]
     }
 
-    private static func report(_ name: String, _ count: Int, _ values: [Double]) {
-        print("COST \(name) n=\(count) ms=\(String(format: "%.2f", median(values)))")
+    private static func report(_ name: String, _ count: Int, _ values: [Double], pass: Int? = nil) {
+        let passField = pass.map { " pass=\($0)" } ?? ""
+        print("COST \(name) n=\(count)\(passField) ms=\(String(format: "%.2f", median(values)))")
+    }
+
+    private struct SweepSamples {
+        var main: [Double] = []
+        var visible: [Double] = []
+        var change: [Double] = []
+        var continuation: [Double] = []
+        var transfers: [Double] = []
+        var onMain = 0
+        var offMain = 0
+        var longPlans = 0
+    }
+
+    private static func formatList(_ values: [Double]) -> String {
+        "[" + values.map { String(format: "%.1f", $0) }.joined(separator: ",") + "]"
+    }
+
+    private static func reportParts(_ mode: String, count: Int, pass: Int, _ samples: SweepSamples) {
+        print(
+            "COST window.\(mode).parts n=\(count) pass=\(pass)"
+                + " main=\(String(format: "%.2f", median(samples.main)))"
+                + " change=\(String(format: "%.2f", median(samples.change)))"
+                + " continuation=\(String(format: "%.2f", median(samples.continuation)))"
+                + " transfers=\(String(format: "%.2f", median(samples.transfers)))"
+                + " mainAll=\(formatList(samples.main))"
+                + " changeAll=\(formatList(samples.change))"
+                + " continuationAll=\(formatList(samples.continuation))"
+                + " onMain=\(samples.onMain) offMain=\(samples.offMain) longPlans=\(samples.longPlans)"
+        )
     }
 
     // MARK: Rows
@@ -264,46 +294,80 @@ import UIKit
     }
 
     /// Where the on-main measure crosses 4 ms per arrival (lead ruling, 2026-12-13): one message
-    /// coming in across history sizes from 10 to 180, measured on the main thread
+    /// coming in across history sizes from 10 to 180 (`PLAIN_SWEEP_COUNTS`, comma-separated;
+    /// repeated `PLAIN_SWEEP_REPEATS` times, default 1), measured on the main thread
     /// (`measureWindowForTests = 10_000`) and off it (`measureWindowForTests = 0`), interleaved
     /// per arrival so host noise hits both alike. Printed for the record in `FixedChoices` and
     /// `docs/decisions.md`.
+    /// - `lastModelChange`: `modelChanged()` — header, composer, typing, hidden covers, mentions, and `measure` (inline work in on mode; task launch in off mode).
+    /// - `lastContinuation`: off-main measure return — swaps `measureCache`, runs `apply(plan)`, and settles watched sends/retries.
+    /// - `lastTransfers`: `updateTransfers()` — reads `transfer(of:)` for watched on-screen moving messages and updates visible cells' rings.
     @Test func theMainThreadsCostOfMeasuringOnItByHistorySize() async throws {
-        let counts = [10, 20, 30, 40, 50, 60, 80, 100, 120, 150, 180]
+        let defaultCounts = [10, 20, 30, 40, 50, 60, 80, 100, 120, 150, 180]
+        let env = ProcessInfo.processInfo.environment
+        let parsedCounts = env["PLAIN_SWEEP_COUNTS"]?
+            .split(separator: ",")
+            .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            .filter { $0 > 0 }
+        let counts = parsedCounts.flatMap { $0.isEmpty ? nil : $0 } ?? defaultCounts
+        let repeats = max(1, env["PLAIN_SWEEP_REPEATS"].flatMap { Int($0.trimmingCharacters(in: .whitespaces)) } ?? 1)
         let arrivals = 7
         for count in counts {
             let all = Self.history(count + arrivals)
-            var shown = Array(all.prefix(count))
-            let onScreen = try await open(shown)
-            onScreen.controller.measureWindowForTests = 10_000
-            let offScreen = try await open(shown)
-            offScreen.controller.measureWindowForTests = 0
-            var onMain: [Double] = [], offMain: [Double] = []
-            var onVisible: [Double] = [], offVisible: [Double] = []
-            for step in 0..<arrivals {
-                shown = Array(shown.dropFirst()) + [all[count + step]]
-                for (screen, isOffMain) in [(onScreen, false), (offScreen, true)] {
-                    let start = ContinuousClock.now
-                    screen.model.replaceHistory(shown, in: conversation)
-                    try await settle(screen, showing: shown)
-                    let shownAt = try #require(screen.controller.lastShownAt)
-                    let visible = Self.milliseconds(shownAt - start)
-                    let change = Self.milliseconds(screen.controller.lastModelChange)
-                    let apply = isOffMain ? Self.milliseconds(screen.controller.lastContinuation) : 0
-                    let main = change + apply + Self.milliseconds(screen.controller.lastTransfers)
-                    if isOffMain {
-                        offMain.append(main)
-                        offVisible.append(visible)
-                    } else {
-                        onMain.append(main)
-                        onVisible.append(visible)
+            for pass in 1...repeats {
+                var shown = Array(all.prefix(count))
+                let onScreen = try await open(shown)
+                onScreen.controller.measureWindowForTests = 10_000
+                let offScreen = try await open(shown)
+                offScreen.controller.measureWindowForTests = 0
+                var on = SweepSamples()
+                var off = SweepSamples()
+                for step in 0..<arrivals {
+                    shown = Array(shown.dropFirst()) + [all[count + step]]
+                    for (screen, isOffMain) in [(onScreen, false), (offScreen, true)] {
+                        let onMainBefore = screen.controller.onMainMeasuresForTests
+                        let offMainBefore = screen.controller.offMainMeasuresForTests
+                        let longPlansBefore = screen.controller.longPlansMadeHereForTests
+                        let start = ContinuousClock.now
+                        screen.model.replaceHistory(shown, in: conversation)
+                        try await settle(screen, showing: shown)
+                        let shownAt = try #require(screen.controller.lastShownAt)
+                        let visible = Self.milliseconds(shownAt - start)
+                        let change = Self.milliseconds(screen.controller.lastModelChange)
+                        let continuation = isOffMain ? Self.milliseconds(screen.controller.lastContinuation) : 0
+                        let transfers = Self.milliseconds(screen.controller.lastTransfers)
+                        let main = change + continuation + transfers
+                        let onMainDelta = screen.controller.onMainMeasuresForTests - onMainBefore
+                        let offMainDelta = screen.controller.offMainMeasuresForTests - offMainBefore
+                        let longPlansDelta = screen.controller.longPlansMadeHereForTests - longPlansBefore
+                        if isOffMain {
+                            off.main.append(main)
+                            off.visible.append(visible)
+                            off.change.append(change)
+                            off.continuation.append(continuation)
+                            off.transfers.append(transfers)
+                            off.onMain += onMainDelta
+                            off.offMain += offMainDelta
+                            off.longPlans += longPlansDelta
+                        } else {
+                            on.main.append(main)
+                            on.visible.append(visible)
+                            on.change.append(change)
+                            on.continuation.append(continuation)
+                            on.transfers.append(transfers)
+                            on.onMain += onMainDelta
+                            on.offMain += offMainDelta
+                            on.longPlans += longPlansDelta
+                        }
                     }
                 }
+                Self.report("window.on.main", count, on.main, pass: pass)
+                Self.report("window.off.main", count, off.main, pass: pass)
+                Self.report("window.on.visible", count, on.visible, pass: pass)
+                Self.report("window.off.visible", count, off.visible, pass: pass)
+                Self.reportParts("on", count: count, pass: pass, on)
+                Self.reportParts("off", count: count, pass: pass, off)
             }
-            Self.report("window.on.main", count, onMain)
-            Self.report("window.off.main", count, offMain)
-            Self.report("window.on.visible", count, onVisible)
-            Self.report("window.off.visible", count, offVisible)
         }
     }
 

@@ -438,6 +438,8 @@ extension AppServices {
         // No toast in this open from the tap on, even one its activation, still to come, claims.
         notices?.notificationTapped(active: UIApplication.shared.applicationState == .active)
         notificationOpen?.cancel()
+        // Cancel any pending mention route so it cannot dismiss Passport later (Codex round 64, item 1).
+        commentMentionRoute?.cancel()
         notificationOpen = Task { @MainActor [weak self] in
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
             @MainActor func waiting() -> Bool {

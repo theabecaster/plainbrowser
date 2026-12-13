@@ -81,6 +81,25 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     and Hide Media covers; hidden arrivals; unread and new-below state; seen faces. Bound: arrival
     to shown at 3,000 within one frame (16.7 ms) of 60.
 
+- **Duo outer screen: a send tap after a keyboard drag did nothing, once (chat-send-scroll
+  matrix, 2026-12-13, not reproduced):** `ChatSendScrollTests/
+  testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows`, row duo-outer, at eb4c72c16. After
+  the keyboard drag and release, the test tapped the field and typed, and the send tap was
+  synthesized. Yet the text stayed in the field with the send arrow showing, and no keyboard was
+  on screen. XCUITest still listed a Keyboard element at {0,418,466,245} right after the release.
+  The rerun and five more runs did not reproduce it. In each of those runs, the field had focus at
+  the send and Send was hittable. The only button at Send's centre was `chat.composer.send`. The
+  test now prints `STATE` lines (keyboards, windows, field focus, what covers Send) around that
+  send, so the next hit carries its evidence in the row's xcodebuild.log. A guess with no support
+  yet: UIKit's interactive keyboard dismissal stuck halfway.
+- **UI tests: bubble queries not scoped to the history (found in chat-send-scroll, 2026-12-13,
+  for ci-green):** `app.descendants(matching: .any)` with `label CONTAINS <text>` can match the
+  chats list's row, which stays in the hierarchy behind the pushed conversation and shows the
+  last message. On duo-outer this made a placement check read the row's frame (y=5) instead of the
+  bubble's. chat-send-scroll scoped its own tests to `chat.messages`. Still unscoped:
+  GroupSeenTests.swift:26 and 110–112, KeyboardReturnTests.swift:126, MentionsTests.swift:179,
+  MessageHoldTests.swift:26–28 and 99, PostPreviewCaptureTests.swift:29.
+
 - **Tests: process-global state held across an await (lead, for ci-green, found in
   chat-send-scroll's sweep, 2026-12-13, pre-existing):** Swift Testing runs suites of one target
   in parallel on the main actor. Global state a test sets and holds across an `await` leaks into

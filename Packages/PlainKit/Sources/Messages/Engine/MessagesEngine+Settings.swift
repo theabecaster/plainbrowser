@@ -413,17 +413,20 @@ extension MessagesEngine {
             // A device that held its Read Receipts switch Off before the account kept it: Off
             // becomes the account's (On is the default and needs no write).
             let receiptsOff = (try? await store.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0
-            let outcome = await settingsRound(pending: persisted, known: await knownSettings(), keys: keys, token: token, receiptsOff: receiptsOff)
+            let outcome = await settingsRound(
+                pending: persisted, known: await knownSettings(), keys: keys, token: token, receiptsOff: receiptsOff, mayEvictPins: true
+            )
             guard self.token == token else { return }
             switch outcome {
             case .read(let record, let revision):
                 await adoptSettings(record, revision: revision)
                 return
-            case .wrote(let record, let revision, let evicted):
-                // A hide the full record could not take stays on this phone before it leaves the
-                // pending list (review round 1: the mirror would drop it). Not kept: everything
-                // stays pending and goes again (each operation is idempotent).
-                guard await keepOverflow(persisted, missingFrom: record, evicted: evicted) else { return }
+            case .wrote(let record, let revision, _):
+                // A hide or gallery pin from `persisted` the full record could not take stays on
+                // this phone before it leaves the pending list (review round 1: the mirror would
+                // drop it). Evicted pins were already persisted `local_only` before the PUT. Not
+                // kept: everything stays pending and goes again (each operation is idempotent).
+                guard await keepOverflow(persisted, missingFrom: record) else { return }
                 // Only operations that were stored count; one added for an older device's switch
                 // was not. Only what was written leaves the pending list; a change made meanwhile
                 // stays.
@@ -449,12 +452,13 @@ extension MessagesEngine {
         /// Nothing to write: the record as read, to apply.
         case read([String: Any], revision: UInt64)
         /// The operations went on top: the record as written, plus any synced gallery pins moved
-        /// to `local_only` so the record still seals.
+        /// to `local_only` before the write so the record still seals.
         case wrote([String: Any], revision: UInt64, evictedPins: [EvictedGalleryPin] = [])
         /// Another device wrote first: read again.
         case conflict
         /// Left alone (a newer Plain's record; one this device cannot read or that is older than
-        /// the one it applied, with nothing to write; too large to seal).
+        /// the one it applied, with nothing to write; too large to seal; evicted pins could not be
+        /// stored locally).
         case skipped
         case failed(APIError)
     }
@@ -462,8 +466,13 @@ extension MessagesEngine {
     /// One read of the account's settings record and, with operations, one write of them on top.
     /// `known`: the record as this device last applied it. Used by the sync and by a sign-out's
     /// leftovers, sent after the phone's data is gone (`flushLeftovers`).
+    /// `mayEvictPins`: when true (normal sync), sealing past the blob limit evicts the newest
+    /// synced gallery pins after persisting them `local_only` locally before the PUT; when false
+    /// (sign-out leftovers, where no local database exists), pins in the record as read are never
+    /// evicted—only leftover ops that add gallery pins are dropped to retry sealing.
     func settingsRound(
-        pending persisted: [SettingsOp], known last: [String: Any]?, keys: AccountData.Keys, token: String, receiptsOff: Bool
+        pending persisted: [SettingsOp], known last: [String: Any]?, keys: AccountData.Keys, token: String, receiptsOff: Bool,
+        mayEvictPins: Bool = true
     ) async -> SettingsRound {
         let read: SettingsWire.Read
         do { read = try await api.call("GET", "/v1/account/settings", token: token) } catch { return .failed(error) }
@@ -502,27 +511,62 @@ extension MessagesEngine {
         // lower one. Set before applying ops so size-budgeted ops (gallery pins) measure the
         // exact serialized record that will be sealed.
         record["gen"] = max(Self.generation(record), known) + 1
+        let baseRecord = record
         for op in pending { Self.apply(op, to: &record) }
         var evicted = [EvictedGalleryPin]()
         let blob: Data
         do {
             blob = try keys.sealSettings(Self.settingsData(record))
         } catch AccountData.SealError.tooLarge {
-            var sealed: Data?
-            while let victim = Self.evictNewestGalleryPin(from: &record) {
-                evicted.append(victim)
-                let data = Self.settingsData(record)
-                if AccountData.settingsCanSeal(jsonBytes: data.count) {
-                    sealed = try? keys.sealSettings(data)
-                    break
+            if mayEvictPins {
+                var sealed: Data?
+                while let victim = Self.evictNewestGalleryPin(from: &record) {
+                    evicted.append(victim)
+                    let data = Self.settingsData(record)
+                    if AccountData.settingsCanSeal(jsonBytes: data.count) {
+                        sealed = try? keys.sealSettings(data)
+                        break
+                    }
+                }
+                guard let sealed else {
+                    Self.log.error("settings too large to seal")
+                    return .skipped
+                }
+                // Persist evicted pins as `local_only` before the PUT leaves, so a lost response
+                // or process exit after the server accepts the write never drops them.
+                guard self.token == token, await keepEvictedGalleryPins(evicted, after: persisted.count), self.token == token else {
+                    Self.log.error("could not keep \(evicted.count) evicted gallery pins locally; skipping settings write")
+                    return .skipped
+                }
+                Self.log.error("settings too large to seal; moved \(evicted.count) gallery pins to local-only")
+                blob = sealed
+            } else {
+                // Eviction is disallowed (sign-out leftovers: no local database to retain
+                // displaced pins). Never remove pins that were in the record as read: drop only
+                // leftover ops that add gallery pins (and any earlier unpin of the same item
+                // superseded by a later add), re-apply the rest to the record as read, and seal.
+                var lastPinOn = [String: Bool]()
+                for op in pending {
+                    if case .galleryPin(let c, let i, let on, _) = op { lastPinOn[c + "/" + i] = on }
+                }
+                let reduced = pending.filter { op in
+                    guard case .galleryPin(let c, let i, let on, _) = op else { return true }
+                    if on { return false }
+                    return lastPinOn[c + "/" + i] == false
+                }
+                guard reduced.count < pending.count, !reduced.isEmpty else {
+                    Self.log.error("settings too large to seal")
+                    return .skipped
+                }
+                record = baseRecord
+                for op in reduced { Self.apply(op, to: &record) }
+                do {
+                    blob = try keys.sealSettings(Self.settingsData(record))
+                } catch {
+                    Self.log.error("settings too large to seal")
+                    return .skipped
                 }
             }
-            guard let sealed else {
-                Self.log.error("settings too large to seal")
-                return .skipped
-            }
-            Self.log.error("settings too large to seal; moved \(evicted.count) gallery pins to local-only")
-            blob = sealed
         } catch {
             Self.log.error("settings too large to seal")
             return .skipped
@@ -652,12 +696,52 @@ extension MessagesEngine {
         await publishAll()
     }
 
-    /// Makes this phone's Hide Media and hidden marks the record's (with what is pending on top,
-    /// as the caller applied it). Marks kept on this phone only stay. Returns the chats whose
-    /// hidden state changed, for their threads to read again.
-    /// Hides among `ops` (the last word on each message) that `record` does not hold, because it
-    /// was full: kept on this phone only (`local_only`), so mirroring the record never shows a
-    /// message the user hid.
+    /// Moves synced gallery pins that a settings write is about to evict to `local_only` on this
+    /// phone in one store transaction before the PUT leaves, so a lost response or process exit
+    /// after the server accepts the write never loses them (review round 3). False when the write
+    /// fails or no store is open.
+    func keepEvictedGalleryPins(_ evicted: [EvictedGalleryPin], after persistedCount: Int) async -> Bool {
+        guard !evicted.isEmpty else { return true }
+        guard let store else { return false }
+        let ordered = Array(evicted.reversed())
+        return await store.attempt("messages.keepEvictedGalleryPins") { db -> Void in
+            try Self.keepGalleryPinsLocalOnly(ordered, after: persistedCount, in: db)
+        } != nil
+    }
+
+    /// Stores gallery pins as `local_only = 1` (preserving each pin's `pinned_at` and existing
+    /// `pinned_order`), skipping any item with a newer `.galleryPin` operation in `settings.pending`
+    /// past `persistedCount`. Idempotent.
+    private nonisolated static func keepGalleryPinsLocalOnly(
+        _ pins: [EvictedGalleryPin], after persistedCount: Int, in db: Database
+    ) throws {
+        guard !pins.isEmpty else { return }
+        // A pin or unpin of the same item noted after these went (still pending) is newer:
+        // it decides, not this one (review round 3: an unpin made meanwhile came back).
+        let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+        var newer = Set<String>()
+        for op in pending.dropFirst(persistedCount) {
+            if case .galleryPin(let c, let i, _, _) = op { newer.insert(c + "/" + i) }
+        }
+        for pin in pins where !newer.contains(pin.conversation + "/" + pin.item) {
+            // One this phone shows already keeps its place (the pin made it); only a new row
+            // goes to the end.
+            let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
+            try db.execute(
+                sql: """
+                    INSERT INTO gallery_pin (conversation, item, pinned_order, local_only, pinned_at) VALUES (?, ?, ?, 1, ?)
+                    ON CONFLICT (conversation, item) DO UPDATE SET
+                      local_only = 1,
+                      pinned_at = coalesce(excluded.pinned_at, gallery_pin.pinned_at)
+                    """,
+                arguments: [pin.conversation, pin.item, order, pin.at.flatMap(Int64.init(exactly:))]
+            )
+        }
+    }
+
+    /// Hides and gallery pins among `ops` (the last word on each item) that `record` does not
+    /// hold, because it was full: kept on this phone only (`local_only`), so mirroring the record
+    /// never drops what the user hid or pinned. Also accepts any `evicted` pins idempotently.
     /// False when they could not be kept.
     func keepOverflow(_ ops: [SettingsOp], missingFrom record: [String: Any], evicted: [EvictedGalleryPin] = []) async -> Bool {
         var last: [String: (conversation: String, message: String, on: Bool)] = [:]
@@ -676,9 +760,11 @@ extension MessagesEngine {
         let pins = (record["gallery_pins"] as? [String: Any]) ?? [:]
         let missingPins = lastPins.values.filter { $0.on && !((pins[$0.conversation] as? [String])?.contains($0.item) ?? false) }
             .sorted { $0.index < $1.index }
+            .map { EvictedGalleryPin(conversation: $0.conversation, item: $0.item, at: $0.at) }
         let missingKeys = Set(missingPins.map { $0.conversation + "/" + $0.item })
         let evictedPins = Array(evicted.filter { !missingKeys.contains($0.conversation + "/" + $0.item) }.reversed())
-        guard !missing.isEmpty || !missingPins.isEmpty || !evictedPins.isEmpty else { return true }
+        let localPins = missingPins + evictedPins
+        guard !missing.isEmpty || !localPins.isEmpty else { return true }
         guard let store else { return false }
         return await store.attempt("messages.keepOverflow") { db -> Void in
             for mark in missing {
@@ -686,42 +772,13 @@ extension MessagesEngine {
                     sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [mark.conversation, mark.message]
                 )
             }
-            // A pin or unpin of the same item noted after these went (still pending) is newer:
-            // it decides, not this one (review round 3: an unpin made meanwhile came back).
-            let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
-            var newer = Set<String>()
-            for op in pending.dropFirst(ops.count) {
-                if case .galleryPin(let c, let i, _, _) = op { newer.insert(c + "/" + i) }
-            }
-            for pin in missingPins where !newer.contains(pin.conversation + "/" + pin.item) {
-                // One this phone shows already keeps its place (the pin made it); only a new row
-                // goes to the end.
-                let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
-                try db.execute(
-                    sql: """
-                        INSERT INTO gallery_pin (conversation, item, pinned_order, local_only, pinned_at) VALUES (?, ?, ?, 1, ?)
-                        ON CONFLICT (conversation, item) DO UPDATE SET
-                          local_only = 1,
-                          pinned_at = coalesce(excluded.pinned_at, gallery_pin.pinned_at)
-                        """,
-                    arguments: [pin.conversation, pin.item, order, pin.at.flatMap(Int64.init(exactly:))]
-                )
-            }
-            for pin in evictedPins where !newer.contains(pin.conversation + "/" + pin.item) {
-                let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
-                try db.execute(
-                    sql: """
-                        INSERT INTO gallery_pin (conversation, item, pinned_order, local_only, pinned_at) VALUES (?, ?, ?, 1, ?)
-                        ON CONFLICT (conversation, item) DO UPDATE SET
-                          local_only = 1,
-                          pinned_at = coalesce(excluded.pinned_at, gallery_pin.pinned_at)
-                        """,
-                    arguments: [pin.conversation, pin.item, order, pin.at.flatMap(Int64.init(exactly:))]
-                )
-            }
+            try Self.keepGalleryPinsLocalOnly(localPins, after: ops.count, in: db)
         } != nil
     }
 
+    /// Makes this phone's Hide Media and hidden marks the record's (with what is pending on top,
+    /// as the caller applied it). Marks kept on this phone only stay. Returns the chats whose
+    /// hidden state changed, for their threads to read again.
     nonisolated static func applyHidden(hidesMedia: Set<String>, marks: [String: [String]], in db: Database) throws -> Set<String> {
         var changed = Set<String>()
         let before = try String.fetchSet(db, sql: "SELECT server_id FROM conversation WHERE hides_media = 1")

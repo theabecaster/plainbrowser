@@ -1682,7 +1682,7 @@ extension MessagesEngine {
             let known = left.settingsKnown.map { Self.settingsJSON($0) }
             var settled = false
             rounds: for _ in 0..<3 {
-                switch await settingsRound(pending: left.settings, known: known, keys: keys, token: token, receiptsOff: false) {
+                switch await settingsRound(pending: left.settings, known: known, keys: keys, token: token, receiptsOff: false, mayEvictPins: false) {
                 case .conflict: continue
                 case .failed(let error) where later(error): return false
                 default:

@@ -220,6 +220,19 @@ import Testing
         }) ?? nil) ?? [:]
     }
 
+    /// Each phone's gallery pins, item to `(localOnly, pinnedAt)`.
+    private func galleryPinRows(_ d: TestDevice) async -> [String: (localOnly: Int64, pinnedAt: UInt64?)] {
+        let store = await d.engine.store
+        return ((try? await store?.read { db in
+            var pins = [String: (localOnly: Int64, pinnedAt: UInt64?)]()
+            for r in try Row.fetchAll(db, sql: "SELECT item, local_only, pinned_at FROM gallery_pin") {
+                let at = (r["pinned_at"] as Int64?).flatMap { $0 >= 0 ? UInt64($0) : nil }
+                pins[r["item"] as String] = (r["local_only"] as Int64, at)
+            }
+            return pins
+        }) ?? nil) ?? [:]
+    }
+
     /// The pins in the order the gallery shows them, oldest first.
     private func galleryPinOrder(_ d: TestDevice) async -> [String] {
         let store = await d.engine.store
@@ -566,6 +579,220 @@ import Testing
             return receipts == false && pins2 == synced
         }
         await stop(ana1, ana2, ben)
+    }
+
+    /// Evicted synced gallery pins are stored `local_only` (with their `pinned_at`) before the
+    /// PUT leaves, so a PUT accepted by the server whose response is lost never loses those pins
+    /// when a later sync adopts the smaller record (review round 3, 3.1).
+    @Test func evictedPinsAreKeptHereBeforeTheWriteLeaves() async throws {
+        let ana1 = try await signUp("ana")
+        // First sync 153 link pins across 153 chats with distinct timestamps while the record has room.
+        let baseMs = await ana1.engine.nowMs
+        let pinPairs: [(chat: String, key: String, at: UInt64)] = (0..<153).map { i in
+            (ID16.random().uuidString, MessagesEngine.galleryKey(message: .random(), link: "https://example.com/\(i)"), baseMs + UInt64(i))
+        }
+        let expectedTimes = Dictionary(uniqueKeysWithValues: pinPairs.map { ($0.key, $0.at) })
+        #expect(await ana1.engine.noteSettings(pinPairs.map { .galleryPin($0.chat, $0.key, true, at: $0.at) }))
+        try await eventually("all 153 pins synced", seconds: 30) {
+            let pending = await settingsPending(ana1)
+            let pins = await galleryPins(ana1)
+            return !pending && pins.count == pinPairs.count && pins.values.allSatisfy { $0 == 0 }
+        }
+        // Close loops so no unrelated connect/stream sync consumes the lost answer.
+        try await ana1.engine.closeForTest()
+
+        let revisionBefore = try #require(await server.settings["ana"]?.revision)
+        await server.loseAnswer("PUT /v1/account/settings", times: 1)
+
+        // Grow unrelated settings past the 64 KiB limit so the write evicts the newest synced pins.
+        let markChats = (0..<150).map { _ in ID16.random().uuidString }
+        let markOps: [MessagesEngine.SettingsOp] = (0..<FixedChoices.messagesHiddenSyncedMarks).map { i in
+            .hideMessage(markChats[i % markChats.count], ID16.random().uuidString, true)
+        }
+        let trustOps: [MessagesEngine.SettingsOp] = (0..<300).map { _ in
+            .trust(ID16.random().uuidString, key: String(repeating: "k", count: 22), verified: true)
+        }
+        #expect(await ana1.engine.noteSettings(markOps + trustOps + [.readReceipts(false)]))
+        try await eventually("evicting PUT landed on server and its answer was lost", seconds: 30) {
+            let rev = await server.settings["ana"]?.revision ?? 0
+            let left = await server.lostAnswers["PUT /v1/account/settings"] ?? 0
+            let syncing = await ana1.engine.settingsSyncing
+            return rev == revisionBefore + 1 && left == 0 && !syncing
+        }
+
+        // The server accepted the smaller record, while the client lost the response and still
+        // holds the pending operations.
+        let serverPinsAfterLostPUT = try await recordGalleryPins(ana1, account: "ana")
+        let serverPinKeys = Set(serverPinsAfterLostPUT.values.joined())
+        let evictedKeys = Set(pinPairs.map(\.key)).subtracting(serverPinKeys)
+        #expect(!serverPinKeys.isEmpty && !evictedKeys.isEmpty, "write evicted some synced pins from the server record")
+        #expect(await settingsPending(ana1) == true, "pending ops remain queued after lost PUT response")
+
+        // The evicted pins were already persisted `local_only` with their times before the PUT left.
+        let beforeAdopt = await galleryPinRows(ana1)
+        for key in evictedKeys {
+            #expect(beforeAdopt[key]?.localOnly == 1, "evicted pin must be local_only before PUT leaves")
+            #expect(beforeAdopt[key]?.pinnedAt == expectedTimes[key])
+        }
+
+        // Next sync adopts the smaller record (writing idempotent pending ops on top, then a read
+        // pass too): every evicted pin stays on this phone as `local_only` with its `pinned_at`.
+        await ana1.engine.syncSettings()
+        #expect(await settingsPending(ana1) == false)
+        await ana1.engine.syncSettings()
+
+        let afterAdopt = await galleryPinRows(ana1)
+        #expect(afterAdopt.count == pinPairs.count, "no evicted pin lost after adopting the smaller record")
+        for key in serverPinKeys {
+            #expect(afterAdopt[key]?.localOnly == 0)
+            #expect(afterAdopt[key]?.pinnedAt == expectedTimes[key])
+        }
+        for key in evictedKeys {
+            #expect(afterAdopt[key]?.localOnly == 1, "evicted pin survived adopt as local_only")
+            #expect(afterAdopt[key]?.pinnedAt == expectedTimes[key], "evicted pin kept its pinned_at")
+        }
+        await stop(ana1)
+    }
+
+    /// Sign-out leftovers never evict previously synced gallery pins from the server record
+    /// (there is no local database left to keep displaced pins): unrelated leftovers that cannot
+    /// seal with the record's synced pins skip the write, and leftovers that include pin adds
+    /// drop only those pin adds so unrelated settings still land without removing any pin that
+    /// was in the record as read (review round 3, 3.2).
+    @Test func aLeftoverWriteAtSignOutNeverDropsSyncedPins() async throws {
+        let server = self.server
+        let ana1 = try await signUp("ana")
+        let ana2 = try await phone(of: ana1, name: "ana")
+
+        // Fill the settings record right near the 64 KiB limit with synced long-key gallery pins
+        // (~104 pins, leaving less than one pin's worth of room).
+        let baseMs = await ana1.engine.nowMs
+        let suffix = String(repeating: "a", count: 240)
+        let pairs: [(chat: String, key: String, at: UInt64)] = (0..<FixedChoices.messagesGalleryPinsSynced).map { i in
+            (ID16.random().uuidString, "\(ID16.random().uuidString)/l\(suffix)", baseMs + UInt64(i))
+        }
+        #expect(await ana1.engine.noteSettings(pairs.map { .galleryPin($0.chat, $0.key, true, at: $0.at) }))
+        try await eventually("record filled near limit and synced to ana2", seconds: 30) {
+            let pending1 = await settingsPending(ana1)
+            let pins1 = await galleryPins(ana1)
+            let pins2 = await galleryPins(ana2)
+            let synced1 = pins1.filter { $0.value == 0 }
+            return !pending1 && !synced1.isEmpty && pins2 == synced1
+        }
+
+        let syncedBefore = try await recordGalleryPins(ana1, account: "ana")
+        let syncedKeysBefore = Set(syncedBefore.values.joined())
+        #expect(syncedKeysBefore.count >= 100, "record filled near limit with synced pins")
+
+        let ana2Device = try #require(await ana2.engine.own?.device)
+        try await ana1.engine.closeForTest()
+        try await ana2.engine.closeForTest()
+
+        // Part 1: ana2 goes offline, queues unrelated settings whose write would exceed 64 KiB
+        // with the synced pins, and signs out.
+        let failOffline: @Sendable (Int) async -> Void = { times in
+            await server.fail("/v1/account/settings", times: times)
+            await server.fail("/v1/accounts", times: times)
+            await server.fail("/v1/history", times: times)
+            await server.fail("/v1/devices", times: times)
+            await server.fail("/v1/auth", times: times)
+        }
+        await failOffline(1000)
+
+        let largeTrustOps: [MessagesEngine.SettingsOp] = (0..<12).map { _ in
+            .trust(ID16.random().uuidString, key: String(repeating: "k", count: 22), verified: true)
+        }
+        let failedBefore2 = await server.count("GET /v1/account/settings")
+        #expect(await ana2.engine.noteSettings(largeTrustOps + [.readReceipts(false)]))
+        try await eventually("ana2's offline settings sync ended") {
+            let tried = await server.count("GET /v1/account/settings") > failedBefore2
+            let syncing = await ana2.engine.settingsSyncing
+            return tried && !syncing
+        }
+
+        try await ana2.engine.signOut()
+        await ana2.engine.leavingTask?.value
+        try await eventually("ana2 signed out") { await ana2.probe.account == .signedOut }
+        #expect(await ana2.engine.store == nil)
+        let pendingIDs2 = await ana2.engine.pendingSignOutIDs()
+        #expect(pendingIDs2.count == 1)
+        let pendingID2 = try #require(pendingIDs2.first)
+        let savedLeft2 = await ana2.engine.loadLeftovers(pendingID2)
+        #expect(savedLeft2?.settings.isEmpty == false, "leftover settings were saved for sign-out flush")
+
+        // Back online: flush ana2's leftovers. The server record must still hold every synced pin.
+        await failOffline(0)
+        let readsBefore1 = await server.count("GET /v1/account/settings")
+        await ana2.engine.retryPendingSignOut()
+        #expect(await ana2.engine.pendingSignOutIDs().isEmpty)
+        #expect(await server.signedOut.contains(ana2Device))
+        #expect(await server.count("GET /v1/account/settings") > readsBefore1, "leftover flush read settings")
+
+        let syncedAfter1 = try await recordGalleryPins(ana1, account: "ana")
+        #expect(syncedAfter1 == syncedBefore, "leftover write at sign-out must never drop previously synced pins")
+
+        // Part 2: free one pin slot (~911 bytes free), enroll ana3, and queue a leftover pin add
+        // (older than every synced pin) alongside unrelated settings that fit only without the pin
+        // add. Flushing leftovers drops only the pin add, writes the unrelated settings, and keeps
+        // every previously synced pin intact.
+        let (freedChat, freedItems) = try #require(syncedBefore.first)
+        let freedKey = try #require(freedItems.first)
+        #expect(await ana1.engine.noteSettings([.galleryPin(freedChat, freedKey, false)]))
+        try await eventually("one pin slot freed on server", seconds: 30) {
+            let pending = await settingsPending(ana1)
+            let syncing = await ana1.engine.settingsSyncing
+            return !pending && !syncing
+        }
+        let jsonBefore2 = try #require(try await settingsRecordData(ana1, account: "ana"))
+        let recordBefore2 = MessagesEngine.settingsJSON(jsonBefore2)
+        let pinsBefore2 = ((recordBefore2["gallery_pins"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
+        let timesBefore2 = MessagesEngine.galleryPinTimes(in: recordBefore2)
+        let expectedCount2 = Set(pinsBefore2.values.joined()).count
+        #expect(expectedCount2 == syncedKeysBefore.count - 1)
+
+        let ana3 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana3 synced the remaining pins", seconds: 30) {
+            await galleryPins(ana3).count == expectedCount2
+        }
+        let ana3Device = try #require(await ana3.engine.own?.device)
+        try await ana3.engine.closeForTest()
+
+        await failOffline(1000)
+        let leftoverPinChat = ID16.random().uuidString
+        let leftoverPinKey = "\(ID16.random().uuidString)/l\(suffix)"
+        let smallTrustOps: [MessagesEngine.SettingsOp] = (0..<5).map { _ in
+            .trust(ID16.random().uuidString, key: String(repeating: "k", count: 22), verified: true)
+        }
+        let failedBefore3 = await server.count("GET /v1/account/settings")
+        #expect(await ana3.engine.noteSettings(
+            [.galleryPin(leftoverPinChat, leftoverPinKey, true, at: baseMs - 1)] + smallTrustOps + [.readReceipts(false)]
+        ))
+        try await eventually("ana3's offline settings sync ended") {
+            let tried = await server.count("GET /v1/account/settings") > failedBefore3
+            let syncing = await ana3.engine.settingsSyncing
+            return tried && !syncing
+        }
+
+        try await ana3.engine.signOut()
+        await ana3.engine.leavingTask?.value
+        try await eventually("ana3 signed out") { await ana3.probe.account == .signedOut }
+        #expect(await ana3.engine.store == nil)
+
+        await failOffline(0)
+        let readsBefore2 = await server.count("GET /v1/account/settings")
+        await ana3.engine.retryPendingSignOut()
+        #expect(await ana3.engine.pendingSignOutIDs().isEmpty)
+        #expect(await server.signedOut.contains(ana3Device))
+        #expect(await server.count("GET /v1/account/settings") > readsBefore2, "second leftover flush read settings")
+
+        let jsonAfter2 = try #require(try await settingsRecordData(ana1, account: "ana"))
+        let recordAfter2 = MessagesEngine.settingsJSON(jsonAfter2)
+        let pinsAfter2 = ((recordAfter2["gallery_pins"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
+        let timesAfter2 = MessagesEngine.galleryPinTimes(in: recordAfter2)
+        #expect(pinsAfter2 == pinsBefore2, "every previously synced pin stays and the leftover pin add was dropped to fit")
+        #expect(timesAfter2 == timesBefore2, "synced pin timestamps remain intact and dropped leftover pin left no time entry")
+        #expect(recordAfter2["read_receipts"] as? Bool == false, "unrelated leftover settings wrote after dropping the pin add")
+        await stop(ana1, ana2, ana3)
     }
 
     /// An attachment pin is refused when the message has no matching media or file attachment at

@@ -2104,8 +2104,8 @@ import WebEngine
                 break
             }
             browser.closeSidePane(animated: false, cause: .user)
-            // Yield the main actor so parallel work ending the slide early can change between tries.
-            try await Task.sleep(for: .milliseconds(200))
+            // Yield the main actor so parallel work ending the slide early can run between tries.
+            await Task.yield()
         }
         try #require(openSeen, "an animated open was caught in flight and settled within 5 tries")
 
@@ -2125,7 +2125,7 @@ import WebEngine
             }
             browser.openSidePane(.history, cause: .user)
             browser.settleSidePane()
-            try await Task.sleep(for: .milliseconds(200))
+            await Task.yield()
         }
         #expect(closeSeen, "an animated close was caught in flight and settled within 5 tries")
     }

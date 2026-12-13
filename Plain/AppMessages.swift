@@ -29,17 +29,19 @@ extension AppServices {
         // page with Site Comments at the comment, after a fresh catch-up and the check; else the
         // chat, as any row, through the route's own chat path, so its checks hold until the chat
         // opens (Codex code round 6, item 3).
-        let route = CommentMentionRoute(.live(service: service, window: { [weak self] in self?.frontBrowser }))
+        let route = CommentMentionRoute(.live(service: service, window: { [weak self] sceneID in
+            self?.commentMentionBrowser(sceneID: sceneID)
+        }))
         // A UI test's made-up route (`-PlainTestCommentMentionTap`) keeps its place.
         if commentMentionRoute == nil { commentMentionRoute = route }
         MessagesPushWiring.install(
             service: service,
             open: { [weak self] conversation in self?.openFromNotification(conversation, service: service) },
             openRequests: { [weak self] in self?.openRequestsFromNotification(service: service) },
-            openCommentMention: { [weak self] tap in
+            openCommentMention: { [weak self] tap, sceneID in
                 // A newer tap wins over one still waiting.
                 self?.notificationOpen?.cancel()
-                route.take(tap)
+                route.take(tap, sceneID: sceneID)
             }
         )
         PassportNotifications.onAuthorized = { MessagesPush.registerIfAuthorized() }
@@ -162,7 +164,9 @@ extension AppServices {
     /// each time the test posts `CommentMentionRoute.testTapNotification`.
     func startTestCommentMentionTapIfRequested() {
         guard let test = CommentMentionRoute.testTap else { return }
-        let route = CommentMentionRoute(CommentMentionRoute.testEnvironment(target: test.target, window: { [weak self] in self?.frontBrowser }))
+        let route = CommentMentionRoute(CommentMentionRoute.testEnvironment(target: test.target, window: { [weak self] sceneID in
+            self?.commentMentionBrowser(sceneID: sceneID)
+        }))
         commentMentionRoute = route
         guard CommentMentionRoute.testTapComesLater else { return route.take(test.tap) }
         CFNotificationCenterAddObserver(
@@ -178,12 +182,84 @@ extension AppServices {
     }
     #endif
 
+    /// The window a comment-mention tap opens in: the tapped scene's browser, else the most
+    /// recently activated scene's, else the front-window order (key, foregroundActive, first).
+    private func commentMentionBrowser(sceneID: String?) -> BrowserViewController? {
+        let all = browsers.allObjects
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        var candidates: [CommentMentionRoute.WindowCandidate<BrowserViewController>] = []
+        var seen: Set<ObjectIdentifier> = []
+
+        // Match each connected scene to its browser by its window's scene, then the scene delegate.
+        for scene in scenes {
+            guard let browser = all.first(where: { $0.viewIfLoaded?.window?.windowScene === scene })
+                ?? (scene.delegate as? SceneDelegate)?.browser
+            else { continue }
+            guard seen.insert(ObjectIdentifier(browser)).inserted else { continue }
+            let window = browser.viewIfLoaded?.window ?? (scene.delegate as? SceneDelegate)?.window
+            candidates.append(.init(
+                window: browser,
+                sceneID: scene.session.persistentIdentifier,
+                isKeyWindow: window?.isKeyWindow == true,
+                isForegroundActive: scene.activationState == .foregroundActive
+            ))
+        }
+        // Any remaining registered browser not matched through a connected scene.
+        for browser in all {
+            guard seen.insert(ObjectIdentifier(browser)).inserted else { continue }
+            let window = browser.viewIfLoaded?.window
+            let scene = window?.windowScene
+            candidates.append(.init(
+                window: browser,
+                sceneID: scene?.session.persistentIdentifier,
+                isKeyWindow: window?.isKeyWindow == true,
+                isForegroundActive: scene?.activationState == .foregroundActive
+            ))
+        }
+        return CommentMentionRoute.pickWindow(
+            candidates: candidates,
+            sceneID: sceneID,
+            recentSceneIDs: commentMentionScenes.activeSceneIDs()
+        )
+    }
+
     /// The window the user is in: where a notification's conversation and a finished sign-in show.
     private var frontBrowser: BrowserViewController? {
         let all = browsers.allObjects
         return all.first { $0.view.window?.isKeyWindow == true }
             ?? all.first { $0.view.window?.windowScene?.activationState == .foregroundActive }
             ?? all.first
+    }
+}
+
+/// Ordered record of recently activated window scenes, newest first, used only by
+/// `CommentMentionRoute` when a tap carries no scene id or its scene has closed.
+@MainActor
+final class CommentMentionSceneHistory {
+    private struct Entry {
+        weak var scene: UIWindowScene?
+        let id: String
+    }
+
+    private var entries: [Entry] = []
+
+    /// Records `scene` as the most recently activated and drops any scenes already gone.
+    func recordActive(_ scene: UIWindowScene) {
+        let id = scene.session.persistentIdentifier
+        entries.removeAll { $0.scene == nil || $0.scene === scene || $0.id == id }
+        entries.insert(Entry(scene: scene, id: id), at: 0)
+    }
+
+    /// Drops `scene` when it disconnects, along with any scenes already gone.
+    func remove(_ scene: UIScene) {
+        let id = scene.session.persistentIdentifier
+        entries.removeAll { $0.scene == nil || $0.scene === scene || $0.id == id }
+    }
+
+    /// Persistent identifiers of still-live scenes, most recently activated first.
+    func activeSceneIDs() -> [String] {
+        entries.removeAll { $0.scene == nil }
+        return entries.map(\.id)
     }
 }
 

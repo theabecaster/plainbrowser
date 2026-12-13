@@ -138,6 +138,10 @@ import UIKit
         var window: Window? = Window() {
             didSet { wire() }
         }
+        /// Scene ids passed to `environment.window`, in order.
+        var requestedSceneIDs: [String?] = []
+        /// Optional per-scene window lookup; nil falls back to `window`.
+        var windowForScene: ((String?) -> Window?)?
         var log: [String] = []
         /// What the chat path opened, in any of the windows: the chat's id, or "Messages".
         var chats: [String] = []
@@ -173,7 +177,10 @@ import UIKit
                     return stored ? CommentMentionTarget(host: tap.host, comment: tap.comment, page: CommentMentionRouteTests.page) : nil
                 },
                 stillValid: { [self] _ in valid },
-                window: { [self] in window },
+                window: { [self] sceneID in
+                    requestedSceneIDs.append(sceneID)
+                    return windowForScene?(sceneID) ?? window
+                },
                 chatPlace: { [self] _ in chatPlace },
                 changes: { [self] _ in changes },
                 accountWait: accountWait, catchUpWait: catchUpWait, chatWait: chatWait,
@@ -966,6 +973,118 @@ import UIKit
         #expect(E.account(of: .signedOut) == .elsewhere)
         #expect(E.account(of: .banned) == .elsewhere)
         #expect(E.account(of: .signInAgain) == .elsewhere)
+    }
+
+    // MARK: Window pick (multi-window)
+
+    @Test func pickWindowPrefersSceneIDOverKeyAndRecency() {
+        let candidates = [
+            CommentMentionRoute.WindowCandidate(window: "A", sceneID: "scene-a", isKeyWindow: true, isForegroundActive: true),
+            CommentMentionRoute.WindowCandidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: true),
+            CommentMentionRoute.WindowCandidate(window: "C", sceneID: "scene-c", isKeyWindow: false, isForegroundActive: false),
+        ]
+        let picked = CommentMentionRoute.pickWindow(
+            candidates: candidates, sceneID: "scene-c", recentSceneIDs: ["scene-b", "scene-a"]
+        )
+        #expect(picked == "C")
+    }
+
+    @Test func pickWindowFallsBackToMostRecentlyActivatedWhenNoSceneID() {
+        let candidates = [
+            CommentMentionRoute.WindowCandidate(window: "A", sceneID: "scene-a", isKeyWindow: true, isForegroundActive: true),
+            CommentMentionRoute.WindowCandidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: true),
+        ]
+        let picked = CommentMentionRoute.pickWindow(
+            candidates: candidates, sceneID: nil, recentSceneIDs: ["scene-b", "scene-a"]
+        )
+        #expect(picked == "B")
+    }
+
+    @Test func pickWindowFallsBackToRecencyWhenSceneIDIsUnknown() {
+        let candidates = [
+            CommentMentionRoute.WindowCandidate(window: "A", sceneID: "scene-a", isKeyWindow: true, isForegroundActive: true),
+            CommentMentionRoute.WindowCandidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: true),
+        ]
+        // Unknown id: most recently activated live scene wins over key.
+        let picked = CommentMentionRoute.pickWindow(
+            candidates: candidates, sceneID: "scene-gone", recentSceneIDs: ["scene-b", "scene-a"]
+        )
+        #expect(picked == "B")
+        // A closed scene ahead of it in the history is skipped for the next live one.
+        let afterClose = CommentMentionRoute.pickWindow(
+            candidates: candidates, sceneID: "scene-gone", recentSceneIDs: ["scene-closed", "scene-b", "scene-a"]
+        )
+        #expect(afterClose == "B")
+    }
+
+    @Test func pickWindowUsesExistingOrderWhenNothingRecorded() {
+        typealias Candidate = CommentMentionRoute.WindowCandidate<String>
+        let withKey = [
+            Candidate(window: "A", sceneID: "scene-a", isKeyWindow: false, isForegroundActive: true),
+            Candidate(window: "B", sceneID: "scene-b", isKeyWindow: true, isForegroundActive: true),
+        ]
+        #expect(CommentMentionRoute.pickWindow(candidates: withKey, sceneID: nil, recentSceneIDs: []) == "B")
+
+        let withActive = [
+            Candidate(window: "A", sceneID: "scene-a", isKeyWindow: false, isForegroundActive: false),
+            Candidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: true),
+        ]
+        #expect(CommentMentionRoute.pickWindow(candidates: withActive, sceneID: nil, recentSceneIDs: []) == "B")
+
+        let noneActive = [
+            Candidate(window: "A", sceneID: "scene-a", isKeyWindow: false, isForegroundActive: false),
+            Candidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: false),
+        ]
+        #expect(CommentMentionRoute.pickWindow(candidates: noneActive, sceneID: nil, recentSceneIDs: []) == "A")
+        #expect(CommentMentionRoute.pickWindow(candidates: [Candidate](), sceneID: nil, recentSceneIDs: []) == nil)
+    }
+
+    @Test func aTapWithASceneIDOpensInThatScenesWindow() async throws {
+        let script = Script()
+        let first = Window()
+        first.isReadyForCommentMention = true
+        let second = Window()
+        second.isReadyForCommentMention = true
+        script.window = first
+        script.windowForScene = { sceneID in sceneID == "scene-2" ? second : first }
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap(), sceneID: "scene-2")
+        try await settled(route)
+        #expect(second.opened.count == 1)
+        #expect(first.opened.isEmpty)
+        #expect(!script.requestedSceneIDs.isEmpty && script.requestedSceneIDs.allSatisfy { $0 == "scene-2" })
+    }
+
+    @Test func aChatPathKeepsTheTapsSceneID() async throws {
+        let script = Script()
+        let first = Window()
+        first.isReadyForCommentMention = true
+        let second = Window()
+        second.isReadyForCommentMention = true
+        var firstChats: [String?] = []
+        var secondChats: [String?] = []
+        script.window = first
+        first.onChat = { firstChats.append($0) }
+        second.onChat = { secondChats.append($0) }
+        script.windowForScene = { sceneID in sceneID == "scene-2" ? second : first }
+        script.caughtUp = false
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap(), sceneID: "scene-2")
+        try await settled(route)
+        #expect(secondChats == [tap().conversationID])
+        #expect(firstChats.isEmpty)
+        #expect(script.chats.isEmpty)
+        #expect(!script.requestedSceneIDs.isEmpty && script.requestedSceneIDs.allSatisfy { $0 == "scene-2" })
+    }
+
+    @Test func aTapWithoutASceneIDPassesNil() async throws {
+        let script = Script()
+        script.window?.isReadyForCommentMention = true
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        try await settled(route)
+        #expect(script.window?.opened.count == 1)
+        #expect(!script.requestedSceneIDs.isEmpty && script.requestedSceneIDs.allSatisfy { $0 == nil })
     }
 }
 #endif

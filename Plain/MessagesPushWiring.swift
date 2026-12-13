@@ -13,7 +13,7 @@ enum MessagesPushWiring {
     ///   - openCommentMention: a mention row's tap (comment mentions): the pending route.
     static func install(
         service: MessagesService, open: @escaping @MainActor (_ conversationID: String) -> Void,
-        openRequests: @escaping @MainActor () -> Void, openCommentMention: @escaping @MainActor (CommentMentionTap) -> Void
+        openRequests: @escaping @MainActor () -> Void, openCommentMention: @escaping @MainActor (CommentMentionTap, String?) -> Void
     ) {
         // The fixtures service has no account on a server: nothing shared, nothing registered.
         let environment = MessagesService.wantsFixtures ? nil : MessagesSharedEnvironment.current(

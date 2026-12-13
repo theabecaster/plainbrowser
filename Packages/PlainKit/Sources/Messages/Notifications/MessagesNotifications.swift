@@ -4,6 +4,9 @@ import Foundation
 import MessagesCore
 import Observation
 import PerfSignposts
+#if canImport(UIKit)
+import UIKit
+#endif
 import UserNotifications
 
 /// The app's side of Messages' notifications (notifications spec §4, §5): getting the device
@@ -33,7 +36,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let openRequests: @MainActor () -> Void
     /// A tap on a mention row (comment mentions, design §3): the app's pending route. Nil opens
     /// the chat, as any row.
-    private let openCommentMention: (@MainActor (CommentMentionTap) -> Void)?
+    private let openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)?
     private var center: UNUserNotificationCenter { .current() }
     /// The badge and the delivered rows (`NotificationBadge`); a fake in the tests.
     private let badgeCenter: any BadgeCenter
@@ -69,7 +72,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void) = { {} },
         open: @escaping @MainActor (_ conversationID: String) -> Void,
         openRequests: @escaping @MainActor () -> Void = {},
-        openCommentMention: (@MainActor (CommentMentionTap) -> Void)? = nil
+        openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)? = nil
     ) -> MessagesNotifications {
         let n = MessagesNotifications(
             service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
@@ -99,7 +102,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
         outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void,
-        openRequests: @escaping @MainActor () -> Void = {}, openCommentMention: (@MainActor (CommentMentionTap) -> Void)? = nil,
+        openRequests: @escaping @MainActor () -> Void = {}, openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)? = nil,
         badgeCenter: any BadgeCenter = SystemBadgeCenter()
     ) {
         self.openCommentMention = openCommentMention
@@ -431,9 +434,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let received = ReceivedResponse(response)
+        nonisolated(unsafe) let raw = response
         nonisolated(unsafe) let done = completionHandler
         Task { @MainActor in
+            let received = ReceivedResponse(raw)
             await self.respond(to: received)
             done()
         }
@@ -448,7 +452,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let text: String?
         /// A mention row's tap, when its `userInfo` names one (comment mentions, design §3).
         let commentMention: CommentMentionTap?
+        /// The scene iOS showed for the tap (`targetScene`), when UIKit provided one.
+        let sceneID: String?
 
+        @MainActor
         init(_ response: UNNotificationResponse) {
             let content = response.notification.request.content
             category = content.categoryIdentifier
@@ -457,15 +464,24 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             action = response.actionIdentifier
             text = (response as? UNTextInputNotificationResponse)?.userText
             commentMention = NotificationComposer.commentMentionTap(category: content.categoryIdentifier, userInfo: content.userInfo)
+            #if canImport(UIKit)
+            sceneID = response.targetScene?.session.persistentIdentifier
+            #else
+            sceneID = nil
+            #endif
         }
 
-        init(category: String, conversation: String?, thread: String, action: String, text: String?, commentMention: CommentMentionTap? = nil) {
+        init(
+            category: String, conversation: String?, thread: String, action: String, text: String?,
+            commentMention: CommentMentionTap? = nil, sceneID: String? = nil
+        ) {
             self.category = category
             self.conversation = conversation
             self.thread = thread
             self.action = action
             self.text = text
             self.commentMention = commentMention
+            self.sceneID = sceneID
         }
     }
 
@@ -483,7 +499,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         // row without one, a build without the route) opens the chat.
         if response.action == UNNotificationDefaultActionIdentifier, let tap = response.commentMention, let openCommentMention {
             Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
-            openCommentMention(tap)
+            openCommentMention(tap, response.sceneID)
             return
         }
         await handle(action: response.action, text: response.text, conversation: response.conversation, thread: response.thread)
@@ -581,9 +597,10 @@ public final class MessagesLaunchReceiver: NSObject, UNUserNotificationCenterDel
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let received = MessagesNotifications.ReceivedResponse(response)
+        nonisolated(unsafe) let raw = response
         nonisolated(unsafe) let done = completionHandler
         Task { @MainActor in
+            let received = MessagesNotifications.ReceivedResponse(raw)
             self.start()
             await MessagesNotifications.current?.respond(to: received)
             done()

@@ -515,11 +515,22 @@ final class ChatGalleryBridge: ChatGalleryHost {
 
     func galleryNoteFilter() -> ChatGalleryNoteFilter? {
         guard let conversation else { return ChatGalleryNoteFilter(hidesMedia: false, known: []) }
-        return ChatGalleryNoteFilter(hidesMedia: conversation.hidesMedia, known: conversation.hiddenVisit.knownElsewhere)
+        let visit = conversation.hiddenVisit
+        return ChatGalleryNoteFilter(
+            hidesMedia: conversation.hidesMedia, known: [],
+            marks: visit.marks, granted: visit.grantedElsewhere, marked: visit.markedElsewhere, media: visit.mediaElsewhere
+        )
     }
 
     func galleryNote(_ items: [ChatGalleryCoverQuery]) {
         conversation?.noteGalleryItems(items.map { (id: $0.message, isHidden: $0.isMarked, carriesMedia: $0.carriesMedia) })
+    }
+
+    func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>) {
+        conversation?.noteGalleryItems(
+            changed: changed.map { (id: $0.message, isHidden: $0.isMarked, carriesMedia: $0.carriesMedia) },
+            removed: removed
+        )
     }
 
     /// The visit's one change signal (`HiddenVisitState.revision`).

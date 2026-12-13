@@ -115,9 +115,20 @@ nonisolated public struct ChatGalleryCoverQuery: Hashable, Sendable {
 nonisolated struct ChatGalleryNoteFilter: Equatable, Sendable {
     var hidesMedia: Bool
     var known: Set<UUID>
+    /// Optional visit sets copied by value (O(1) COW retain on main instead of unioning
+    /// `HiddenVisit.knownElsewhere` on every landing under Hide Media).
+    var marks: [UUID: Bool] = [:]
+    var granted: Set<UUID> = []
+    var marked: Set<UUID> = []
+    var media: Set<UUID> = []
 
     func keeps(_ item: ChatGalleryCoverQuery) -> Bool {
-        item.isMarked || (hidesMedia && item.carriesMedia) || known.contains(item.message)
+        item.isMarked || (hidesMedia && item.carriesMedia)
+            || known.contains(item.message)
+            || marks[item.message] != nil
+            || granted.contains(item.message)
+            || marked.contains(item.message)
+            || media.contains(item.message)
     }
 }
 

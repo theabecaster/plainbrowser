@@ -38,14 +38,74 @@ final class ChatMediaPictures {
     /// Decodes started, for a test: the gallery decodes nothing while it is covered.
     private(set) var decodesStarted = 0
     #if DEBUG
-    /// Decodes started and refused, by media id and kind, for tests.
+    private nonisolated struct DecoderEntriesForTest: Sendable {
+        var thumb: [String: Int] = [:]
+        var load: [String: Int] = [:]
+        var viewerFull: [String: Int] = [:]
+    }
+
+    /// Decodes scheduled (`Started`), refused, held, active, and real decoder entries inside the
+    /// detached decode closures (`DecoderEntries`), by media id and kind, for tests.
     private(set) var thumbDecodesStartedForTest: [String: Int] = [:]
     private(set) var loadDecodesStartedForTest: [String: Int] = [:]
     private(set) var viewerFullDecodesStartedForTest: [String: Int] = [:]
     private(set) var thumbDecodesRefusedForTest: [String: Int] = [:]
     private(set) var loadDecodesRefusedForTest: [String: Int] = [:]
     private(set) var viewerFullDecodesRefusedForTest: [String: Int] = [:]
+    private(set) var thumbDecodesHeldForTest: [String: Int] = [:]
+    private(set) var loadDecodesHeldForTest: [String: Int] = [:]
+    private(set) var viewerFullDecodesHeldForTest: [String: Int] = [:]
+    private(set) var activeDecodesForTest: [String: Int] = [:]
+    private nonisolated let decoderEntriesBoxForTest = OSAllocatedUnfairLock(initialState: DecoderEntriesForTest())
+    var thumbDecoderEntriesForTest: [String: Int] { decoderEntriesBoxForTest.withLock(\.thumb) }
+    var loadDecoderEntriesForTest: [String: Int] { decoderEntriesBoxForTest.withLock(\.load) }
+    var viewerFullDecoderEntriesForTest: [String: Int] { decoderEntriesBoxForTest.withLock(\.viewerFull) }
     var onDecodeEventForTest: (() -> Void)?
+
+    /// While true, accepted decode tasks pause on the main actor before rechecking `mayStart` and
+    /// entering the detached decoder, so a test can change coverage in the race window. When
+    /// `heldMediaIDForTest` is set, only decodes for that media id pause.
+    var holdsDecodesForTest = false {
+        didSet {
+            guard !holdsDecodesForTest else { return }
+            let waiting = heldDecodes
+            heldDecodes = []
+            for continuation in waiting { continuation.resume() }
+            onDecodeEventForTest?()
+        }
+    }
+    var heldMediaIDForTest: String?
+    private var heldDecodes: [CheckedContinuation<Void, Never>] = []
+
+    enum DecodeKindForTest { case thumb, load, viewerFull }
+
+    func waitIfHeldForTest(_ mediaID: String, kind: DecodeKindForTest) async {
+        guard holdsDecodesForTest, heldMediaIDForTest == nil || heldMediaIDForTest == mediaID else { return }
+        switch kind {
+        case .thumb: thumbDecodesHeldForTest[mediaID, default: 0] += 1
+        case .load: loadDecodesHeldForTest[mediaID, default: 0] += 1
+        case .viewerFull: viewerFullDecodesHeldForTest[mediaID, default: 0] += 1
+        }
+        onDecodeEventForTest?()
+        await withCheckedContinuation { heldDecodes.append($0) }
+    }
+
+    func noteDecodeActiveForTest(_ mediaID: String, delta: Int) {
+        activeDecodesForTest[mediaID, default: 0] += delta
+        onDecodeEventForTest?()
+    }
+
+    nonisolated func recordThumbDecoderEntryForTest(_ mediaID: String) {
+        decoderEntriesBoxForTest.withLock { $0.thumb[mediaID, default: 0] += 1 }
+    }
+
+    nonisolated func recordLoadDecoderEntryForTest(_ mediaID: String) {
+        decoderEntriesBoxForTest.withLock { $0.load[mediaID, default: 0] += 1 }
+    }
+
+    nonisolated func recordViewerFullDecoderEntryForTest(_ mediaID: String) {
+        decoderEntriesBoxForTest.withLock { $0.viewerFull[mediaID, default: 0] += 1 }
+    }
 
     func noteViewerFullDecodeStartedForTest(_ mediaID: String) {
         viewerFullDecodesStartedForTest[mediaID, default: 0] += 1
@@ -55,6 +115,13 @@ final class ChatMediaPictures {
     func noteViewerFullDecodeRefusedForTest(_ mediaID: String) {
         viewerFullDecodesRefusedForTest[mediaID, default: 0] += 1
         onDecodeEventForTest?()
+    }
+
+    /// Whether the underlying image or stand-in cache holds an entry for `item`, bypassing
+    /// `mayStart`, so tests can assert nothing was stored for a covered item.
+    func hasRawCachedForTest(_ item: ChatMedia) -> Bool {
+        (item.file != nil && cache.object(forKey: Self.key(item) as NSString) != nil)
+            || thumbs.object(forKey: item.id as NSString) != nil
     }
     #endif
 
@@ -76,14 +143,15 @@ final class ChatMediaPictures {
     nonisolated static func key(_ item: ChatMedia) -> String { item.id + "|" + (item.file?.lastPathComponent ?? "") }
 
     func cached(_ item: ChatMedia) -> UIImage? {
-        item.file == nil ? nil : cache.object(forKey: Self.key(item) as NSString)
+        guard item.file != nil, mayStart?(item.id) ?? true else { return nil }
+        return cache.object(forKey: Self.key(item) as NSString)
     }
 
     func thumb(_ item: ChatMedia, then done: @escaping (UIImage?) -> Void) {
         let key = item.id as NSString
-        if let image = thumbs.object(forKey: key) { return done(image) }
-        guard let data = item.thumb else { return done(nil) }
-        let ticketKey = "t|" + item.id
+        let cached = thumbs.object(forKey: key)
+        guard cached != nil || item.thumb != nil else { return done(nil) }
+        // Gate (a): ask the live visit before delivering a cached stand-in or scheduling a decode.
         guard mayStart?(item.id) ?? true else {
             #if DEBUG
             thumbDecodesRefusedForTest[item.id, default: 0] += 1
@@ -91,6 +159,9 @@ final class ChatMediaPictures {
             #endif
             return done(nil)
         }
+        if let cached { return done(cached) }
+        guard let data = item.thumb else { return done(nil) }
+        let ticketKey = "t|" + item.id
         // One decode per stand-in however many ask: a second ask waits on the first's ticket.
         if thumbWaiting[ticketKey] != nil {
             thumbWaiting[ticketKey]?.append(done)
@@ -101,18 +172,46 @@ final class ChatMediaPictures {
         tickets[ticketKey] = ticket
         #if DEBUG
         thumbDecodesStartedForTest[item.id, default: 0] += 1
-        onDecodeEventForTest?()
+        noteDecodeActiveForTest(item.id, delta: 1)
         #endif
         Task { [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            #if DEBUG
+            defer { self?.noteDecodeActiveForTest(item.id, delta: -1) }
+            await self?.waitIfHeldForTest(item.id, kind: .thumb)
+            #endif
+            // Gate (b): recheck permission on the main actor immediately before detached decode.
+            guard let self, self.tickets[ticketKey] === ticket, !ticket.isCancelled else { return }
+            guard self.mayStart?(item.id) ?? true else {
+                #if DEBUG
+                self.thumbDecodesRefusedForTest[item.id, default: 0] += 1
+                self.onDecodeEventForTest?()
+                #endif
+                ticket.cancel()
+                self.tickets[ticketKey] = nil
+                let waiters = self.thumbWaiting.removeValue(forKey: ticketKey) ?? []
+                for waiter in waiters { waiter(nil) }
+                return
+            }
+            let image = await Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
                 guard !ticket.isCancelled else { return nil }
+                #if DEBUG
+                self?.recordThumbDecoderEntryForTest(item.id)
+                #endif
                 return ChatPictures.decodeSmall(data, maxPixels: 64).flatMap(Self.softened)
             }.value
-            guard let self, self.tickets[ticketKey] === ticket else { return }
+            guard self.tickets[ticketKey] === ticket else { return }
             self.tickets[ticketKey] = nil
             let waiters = self.thumbWaiting.removeValue(forKey: ticketKey) ?? []
-            let shown = ticket.isCancelled ? nil : image
-            if let shown { self.thumbs.setObject(shown, forKey: key) }
+            // Gate (c): recheck permission before caching or delivering the decoded stand-in.
+            let allowed = !ticket.isCancelled && (self.mayStart?(item.id) ?? true)
+            let shown = allowed ? image : nil
+            if let shown {
+                self.thumbs.setObject(shown, forKey: key)
+            } else if !allowed {
+                #if DEBUG
+                self.thumbDecodesRefusedForTest[item.id, default: 0] += 1
+                #endif
+            }
             for waiter in waiters { waiter(shown) }
         }
     }
@@ -138,6 +237,14 @@ final class ChatMediaPictures {
 
     func load(_ item: ChatMedia, then done: @escaping (UIImage?) -> Void) {
         guard let file = item.file else { return done(nil) }
+        // Gate (a): ask the live visit before delivering a cached picture or queueing a decode.
+        guard mayStart?(item.id) ?? true else {
+            #if DEBUG
+            loadDecodesRefusedForTest[item.id, default: 0] += 1
+            onDecodeEventForTest?()
+            #endif
+            return done(nil)
+        }
         let key = Self.key(item)
         if let image = cache.object(forKey: key as NSString) { return done(image) }
         if waiting[key] != nil {
@@ -153,15 +260,25 @@ final class ChatMediaPictures {
         let start = { [weak self] in
             guard let self else { return }
             running += 1
+            #if DEBUG
+            loadDecodesStartedForTest[item.id, default: 0] += 1
+            noteDecodeActiveForTest(item.id, delta: 1)
+            #endif
             Task { [weak self] in
+                #if DEBUG
+                defer { self?.noteDecodeActiveForTest(item.id, delta: -1) }
+                await self?.waitIfHeldForTest(item.id, kind: .load)
+                #endif
                 // Nobody waits any more (cancelled before the decode began), or the owner says the
                 // picture may not be made now (covered since it was asked for, before the owner
                 // heard): none starts.
-                guard let self, self.waiting[key] != nil else {
-                    self?.running -= 1
-                    self?.startQueued()
+                guard let self else { return }
+                guard self.tickets[key] === ticket, self.waiting[key] != nil, !ticket.isCancelled else {
+                    self.running -= 1
+                    self.startQueued()
                     return
                 }
+                // Gate (b): recheck permission on the main actor immediately before detached decode.
                 guard self.mayStart?(item.id) ?? true else {
                     #if DEBUG
                     self.loadDecodesRefusedForTest[item.id, default: 0] += 1
@@ -175,28 +292,33 @@ final class ChatMediaPictures {
                     return
                 }
                 self.decodesStarted += 1
-                #if DEBUG
-                self.loadDecodesStartedForTest[item.id, default: 0] += 1
-                self.onDecodeEventForTest?()
-                #endif
-                let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let image = await Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
                     // Cancelled between here and the decode's start (a tile covered): none.
                     guard !ticket.isCancelled else { return nil }
+                    #if DEBUG
+                    self?.recordLoadDecoderEntryForTest(item.id)
+                    #endif
                     let interval = Signposts.signposter.beginInterval(signpost)
                     defer { Signposts.signposter.endInterval(signpost, interval) }
                     return video ? await Self.firstFrame(file, maxPixels: pixels) : ChatPictures.decode(.file(file), maxPixels: pixels)
                 }.value
-                running -= 1
-                defer { startQueued() }
+                self.running -= 1
+                defer { self.startQueued() }
                 // Cancelled, and asked for again since: the newer decode answers its waiters.
-                guard tickets[key] === ticket || tickets[key] == nil else { return }
-                if tickets[key] === ticket { tickets[key] = nil }
-                // Cancelled while it ran (a covered tile): not kept.
-                if let image, waiting[key] != nil, !ticket.isCancelled {
-                    let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
-                    cache.setObject(image, forKey: key as NSString, cost: cost)
+                guard self.tickets[key] === ticket || self.tickets[key] == nil else { return }
+                if self.tickets[key] === ticket { self.tickets[key] = nil }
+                // Gate (c): cancelled or covered while it ran: keep nothing, deliver nil.
+                let allowed = !ticket.isCancelled && (self.mayStart?(item.id) ?? true)
+                let delivered = allowed ? image : nil
+                if let delivered, self.waiting[key] != nil {
+                    let cost = Int(delivered.size.width * delivered.scale * delivered.size.height * delivered.scale * 4)
+                    self.cache.setObject(delivered, forKey: key as NSString, cost: cost)
+                } else if !allowed {
+                    #if DEBUG
+                    self.loadDecodesRefusedForTest[item.id, default: 0] += 1
+                    #endif
                 }
-                for callback in waiting.removeValue(forKey: key) ?? [] { callback(ticket.isCancelled ? nil : image) }
+                for callback in self.waiting.removeValue(forKey: key) ?? [] { callback(delivered) }
             }
         }
         if let limit, running >= limit {
@@ -420,6 +542,9 @@ final class ChatMediaTile: UIView {
             imageView.image = image
             return
         }
+        if !(pictures.mayStart?(item.id) ?? true) {
+            imageView.image = nil
+        }
         // Another item, or this one with nothing drawn yet (its stand-in's decode was cancelled
         // when the tile scrolled away; review indep-8): its stand-in is asked for again.
         if shownKey != key || imageView.image == nil {
@@ -427,12 +552,13 @@ final class ChatMediaTile: UIView {
             if shownKey?.hasPrefix(item.id + "|") != true { imageView.image = nil }
             shownKey = key
             pictures.thumb(item) { [weak self] thumb in
-                guard let self, self.shownKey == key, let thumb, self.imageView.image == nil else { return }
+                guard let self, self.shownKey == key, let thumb, self.imageView.image == nil,
+                      pictures.mayStart?(item.id) ?? true else { return }
                 self.imageView.image = thumb
             }
         }
         pictures.load(item) { [weak self] image in
-            guard let self, self.shownKey == key, let image else { return }
+            guard let self, self.shownKey == key, let image, pictures.mayStart?(item.id) ?? true else { return }
             UIView.transition(with: self.imageView, duration: Motion.suggestionFade, options: [.transitionCrossDissolve, .allowUserInteraction]) {
                 self.imageView.image = image
             }

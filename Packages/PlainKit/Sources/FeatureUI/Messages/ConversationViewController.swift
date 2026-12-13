@@ -170,16 +170,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// in `hiddenState`, which others read.
     var hiddenVisit = HiddenVisit() {
         didSet {
-            guard hiddenVisit != oldValue else { return }
             hiddenState.record(hiddenVisit, hidesMedia: hidesMedia, end: endingVisit)
         }
     }
     /// The visit as the chat's gallery (or anything else over the conversation) reads it: what is
     /// covered, what shows, one signal for each change (docs/state-rules.md).
     let hiddenState = HiddenVisitState()
-        /// The hidden items the chat's gallery last told it has loaded (`noteGalleryItems`), and how
+    /// The hidden items the chat's gallery last told it has loaded (`noteGalleryItems`), and how
     /// each was hidden: what a Show All from there may show when its ask is answered.
     var galleryHidden: [UUID: (marked: Bool, byChat: Bool)] = [:]
+    /// Cached message and quote ids of the loaded history, invalidated on every model change,
+    /// so incremental gallery notes judge `loadedHere` and quote impact via O(1) lookups instead
+    /// of building `Set(model.messages(in:))` on every landing.
+    var galleryHistoryCache: (loaded: Set<UUID>, quoted: Set<UUID>)?
     /// Why the visit is ending, while `endHiddenVisit` ends it.
     var endingVisit: HiddenVisitState.End?
     /// The device's owner is being asked: a second tap waits for that answer.
@@ -1210,6 +1213,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             Task { [weak self] in
                 guard let self else { return }
                 await self.model.loadEarlier(in: self.conversationID)
+                self.galleryHistoryCache = nil
                 self.loadingEarlier = false
             }
         }
@@ -1344,6 +1348,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             for _ in 0..<pages {
                 guard self.model.hasEarlier(in: self.conversationID) else { break }
                 await self.model.loadEarlier(in: self.conversationID)
+                self.galleryHistoryCache = nil
                 found = self.shownMessages().last(where: matches)?.id
                 if found != nil { break }
             }

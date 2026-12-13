@@ -244,6 +244,107 @@ import UIKit
         }
     }
 
+    /// Random sequences of full-set `noteElsewhere` calls and the equivalent incremental
+    /// `noteElsewhereChanges` calls leave `HiddenVisit` in the exact same state and return the
+    /// exact same covering sets (round-2 review 3.5).
+    @MainActor @Test(arguments: [0, 1, 2, 3] as [UInt64])
+    func noteElsewhereChangesMatchesFullSetNoteElsewhere(_ seed: UInt64) {
+        var random = SplitMix(seed: seed &+ 0x6c65)
+        var totalCovered = 0
+        var totalStepCount = 0
+        for _ in 0..<150 {
+            let ids = (0..<12).map { _ in UUID() }
+            let carries = Dictionary(uniqueKeysWithValues: ids.map { ($0, Bool.random(using: &random)) })
+            let loadedHere = Set(ids.filter { _ in Int.random(in: 0..<4, using: &random) == 0 })
+            var full = HiddenVisit()
+            var incremental = HiddenVisit()
+            var prev: [UUID: (marked: Bool, byChat: Bool)] = [:]
+            var hidesMedia = Bool.random(using: &random)
+            for _ in 0..<25 {
+                switch Int.random(in: 0..<6, using: &random) {
+                case 0:
+                    full.confirm()
+                    incremental.confirm()
+                case 1:
+                    // Mirror `ConversationViewController.reveal`: grant a subset of currently
+                    // hidden gallery items that are not loaded in the conversation.
+                    let candidates = prev.filter { !loadedHere.contains($0.key) && ($0.value.marked || $0.value.byChat) }
+                    if !candidates.isEmpty {
+                        let picked = candidates.filter { _ in Bool.random(using: &random) }
+                        if !picked.isEmpty {
+                            full.confirm()
+                            incremental.confirm()
+                            full.showElsewhere(picked)
+                            incremental.showElsewhere(picked)
+                        }
+                    }
+                case 2:
+                    full.end()
+                    incremental.end()
+                case 3 where !loadedHere.isEmpty:
+                    let id = loadedHere.randomElement(using: &random)!
+                    if Bool.random(using: &random) {
+                        full.hide(id)
+                        incremental.hide(id)
+                    } else {
+                        full.unhide(id)
+                        incremental.unhide(id)
+                    }
+                case 4:
+                    hidesMedia.toggle()
+                default:
+                    break
+                }
+                var next: [UUID: (marked: Bool, byChat: Bool)]
+                if Int.random(in: 0..<10, using: &random) == 0 {
+                    // Gallery closed.
+                    next = [:]
+                } else {
+                    next = Dictionary(uniqueKeysWithValues: prev.map { id, state in
+                        (id, (marked: state.marked, byChat: hidesMedia && (carries[id] ?? false)))
+                    })
+                    for _ in 0..<Int.random(in: 0...3, using: &random) {
+                        let id = ids.randomElement(using: &random)!
+                        switch Int.random(in: 0..<3, using: &random) {
+                        case 0:
+                            next[id] = (marked: Bool.random(using: &random), byChat: hidesMedia && (carries[id] ?? false))
+                        case 1:
+                            if let existing = next[id] {
+                                next[id] = (marked: !existing.marked, byChat: hidesMedia && (carries[id] ?? false))
+                            }
+                        default:
+                            next.removeValue(forKey: id)
+                        }
+                    }
+                }
+                var changed = [(id: UUID, marked: Bool, byChat: Bool)]()
+                for (id, state) in next {
+                    if let had = prev[id] {
+                        if had.marked != state.marked || had.byChat != state.byChat {
+                            changed.append((id, state.marked, state.byChat))
+                        }
+                    } else {
+                        changed.append((id, state.marked, state.byChat))
+                    }
+                }
+                let removed = Set(prev.keys).subtracting(next.keys)
+                let fullItems = next
+                    .filter { !loadedHere.contains($0.key) }
+                    .map { ($0.key, $0.value.marked, $0.value.byChat) }
+                let coveredFull = full.noteElsewhere(fullItems, loadedHere: loadedHere)
+                let coveredChanges = incremental.noteElsewhereChanges(
+                    changed: changed, removed: removed, isLoadedHere: loadedHere.contains
+                )
+                #expect(full == incremental)
+                #expect(coveredFull == coveredChanges)
+                totalCovered += coveredFull.count
+                totalStepCount += 1
+                prev = next
+            }
+        }
+        #expect(totalStepCount == 3_750 && totalCovered > 200)
+    }
+
     /// A small seeded generator: the random states are the same on every run.
     nonisolated struct SplitMix: RandomNumberGenerator {
         var state: UInt64
@@ -718,9 +819,10 @@ import UIKit
         try await settle(60)
     }
 
-    /// A photo the visit covers before Info hears of it (the visit's change reaches Info on a
-    /// later turn) has no stand-in, tile, or viewer full-size picture made: each decode path asks
-    /// `mayStart` as it begins (independent review 13; review round 1, 3.3–3.4).
+    /// A photo covered in the visit after a decode is scheduled (before the queued task enters
+    /// the detached decoder, with no `host.changed` notification yet) enters no decoder for its
+    /// tile stand-in, tile picture, or viewer full picture, assigns no image, and caches nothing
+    /// (independent review 13; review round 1, 3.3–3.4; review round 2, 3.2–3.3).
     @MainActor @Test func aDecodeAsksTheVisitAsItBegins() async throws {
         let model = MessagesFixtureModel(.media)
         let chat = MessagesFixtureModel.MediaConversation.photos
@@ -728,6 +830,8 @@ import UIKit
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
         defer {
+            controller.holdsDecodesForTest = false
+            controller.heldDecodeMediaIDForTest = nil
             window.isHidden = true
             window.rootViewController = nil
         }
@@ -745,26 +849,12 @@ import UIKit
         let coveredItem = try #require(coveredCandidate)
         let coveredMedia = try #require(coveredItem.media)
         #expect(controller.mayDecodeForTest(coveredMedia.id), "listed and shown: its picture may be made")
-        let before = controller.decodesStartedForTest(coveredMedia.id)
-        let attemptsBefore = controller.decodeAttemptsForTest(coveredMedia.id)
-        #expect(before == .init(), "below the fold: no decode started yet")
-
-        // Covered in the visit; Info not told yet.
-        host.covered = [coveredItem.message]
-        #expect(!controller.mayDecodeForTest(coveredMedia.id), "covered before Info heard: no picture")
         #expect(!controller.mayDecodeForTest("not-listed"), "never listed: no picture")
-        #expect(controller.mayDecodeForTest(openMedia.id), "uncovered item may still decode")
+        #expect(controller.decodesStartedForTest(coveredMedia.id) == .init(), "below the fold: no decode scheduled yet")
+        #expect(controller.decoderEntriesForTest(coveredMedia.id) == .init(), "below the fold: no decoder entry yet")
+        #expect(!controller.hasCachedPictureForTest(coveredMedia), "below the fold: nothing cached yet")
 
-        // Tile path: bring the covered tile on screen so `ChatMediaTile.show` asks thumb and load.
-        #expect(controller.scrollToItemForTest(coveredItem.id), "covered tile scrolled on screen")
-        try await until(controller, "tile thumb and picture decodes checked mayStart") {
-            let attempts = controller.decodeAttemptsForTest(coveredMedia.id)
-            return attempts.thumb > attemptsBefore.thumb && attempts.load > attemptsBefore.load
-        }
-        #expect(controller.decodesStartedForTest(coveredMedia.id) == before, "covered tile started neither stand-in nor tile picture decode")
-
-        // Viewer path: open on an uncovered photo and page to the still-listed covered photo.
-        #expect(controller.scrollToItemForTest(openItem.id))
+        // Open the viewer on an uncovered photo first while decodes run freely.
         controller.tapForTest(openItem.id)
         try await until(controller, "the viewer opens") {
             controller.viewerForTest != nil && !controller.leaseForTest.presenting
@@ -772,12 +862,114 @@ import UIKit
         let viewer = try #require(controller.viewerForTest)
         #expect(viewer.pageToForTest(openMedia.id), "viewer shows uncovered photo")
         #expect(controller.decodesStartedForTest(openMedia.id).viewerFull > 0, "viewer starts full decode for uncovered photo")
-        #expect(viewer.pageToForTest(coveredMedia.id), "paged viewer to covered item")
-        try await until(controller, "viewer full decode checked mayStart") {
-            controller.decodeAttemptsForTest(coveredMedia.id).viewerFull > attemptsBefore.viewerFull
+
+        // Hold accepted decode tasks for `coveredMedia` before gate (b) and detached decode entry,
+        // then request tile stand-in, tile picture, and viewer full picture while still uncovered.
+        controller.heldDecodeMediaIDForTest = coveredMedia.id
+        controller.holdsDecodesForTest = true
+        #expect(controller.scrollToItemForTest(coveredItem.id), "uncovered tile scrolled on screen")
+        #expect(viewer.pageToForTest(coveredMedia.id), "paged viewer to uncovered item")
+        try await until(controller, "tile thumb, tile picture, and viewer full decodes are held before decoder entry") {
+            let held = controller.decodesHeldForTest(coveredMedia.id)
+            return held.thumb >= 2 && held.load >= 1 && held.viewerFull >= 1
         }
-        #expect(controller.decodesStartedForTest(coveredMedia.id) == before, "covered viewer page started no stand-in or full decode")
-        viewer.dismiss(animated: false)
+        #expect(controller.decoderEntriesForTest(coveredMedia.id) == .init(), "held before any decoder entry")
+
+        // Cover the item in the live visit while those tasks are queued (no `host.changed`).
+        host.covered = [coveredItem.message]
+        #expect(!controller.mayDecodeForTest(coveredMedia.id), "covered before Info heard: gate refuses")
+        #expect(controller.mayDecodeForTest(openMedia.id), "uncovered item may still decode")
+
+        // Release the hold: every held decode rechecks `mayStart` before entering the decoder.
+        controller.holdsDecodesForTest = false
+        try await until(controller, "all held decodes finish refused without entering the decoder") {
+            let refused = controller.decodesRefusedForTest(coveredMedia.id)
+            return controller.activeDecodesForTest(coveredMedia.id) == 0
+                && refused.thumb >= 1 && refused.load >= 1 && refused.viewerFull >= 1
+        }
+        #expect(controller.decoderEntriesForTest(coveredMedia.id) == .init(), "zero decoder entries after cover during scheduling race")
+        #expect(!controller.hasCachedPictureForTest(coveredMedia), "nothing cached for newly covered photo")
+        let tileCell = try #require(controller.cellForTest(coveredItem.id) as? ChatGalleryTileCell)
+        #expect(tileCell.tile.imageView.image == nil, "tile received no image")
+        #expect(viewer.pageImageForTest(coveredMedia.id) == nil, "viewer page received no image")
+        try await bounded("viewer closes") { done in
+            viewer.dismiss(animated: false) { done() }
+        }
+    }
+
+    /// A previously decoded and cached picture is never delivered to a tile or viewer page once
+    /// the live visit covers its message, even before Info observes the visit change
+    /// (review round 2, 3.2–3.3).
+    @MainActor @Test func aCachedPictureIsNotDeliveredOnceCovered() async throws {
+        let model = MessagesFixtureModel(.media)
+        let chat = MessagesFixtureModel.MediaConversation.photos
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let openCandidate = controller.listedForTest.first {
+            $0.media?.kind == .photo && $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
+        }
+        let openItem = try #require(openCandidate)
+        let openMedia = try #require(openItem.media)
+        let targetCandidate = controller.listedForTest
+            .filter {
+                $0.message != openItem.message && $0.media?.kind == .photo && $0.media?.state == .ready
+                    && $0.media?.file != nil && $0.media?.thumb != nil && controller.cellForTest($0.id) == nil
+            }
+            .min { $0.date < $1.date }
+        let targetItem = try #require(targetCandidate)
+        let targetMedia = try #require(targetItem.media)
+
+        // Decode and cache the photo on its tile while uncovered.
+        #expect(controller.scrollToItemForTest(targetItem.id))
+        try await until(controller, "uncovered photo decodes and caches its tile picture", each: { controller.view.layoutIfNeeded() }) {
+            controller.decoderEntriesForTest(targetMedia.id).load > 0
+                && controller.activeDecodesForTest(targetMedia.id) == 0
+                && controller.hasCachedPictureForTest(targetMedia)
+                && (controller.cellForTest(targetItem.id) as? ChatGalleryTileCell)?.tile.imageView.image != nil
+        }
+
+        // Scroll back to top so the tile leaves the screen, open the viewer and decode the photo on
+        // its viewer page while uncovered too, then page away so its viewer cell leaves the screen.
+        controller.collectionView.contentOffset.y = 0
+        controller.view.layoutIfNeeded()
+        controller.collectionView.layoutIfNeeded()
+        try #require(controller.cellForTest(targetItem.id) == nil, "tile left the screen before cover")
+
+        controller.tapForTest(openItem.id)
+        try await until(controller, "the viewer opens") {
+            controller.viewerForTest != nil && !controller.leaseForTest.presenting
+        }
+        let viewer = try #require(controller.viewerForTest)
+        #expect(viewer.pageToForTest(targetMedia.id))
+        try await until(controller, "uncovered viewer page decodes its picture") {
+            controller.decoderEntriesForTest(targetMedia.id).viewerFull > 0
+                && controller.activeDecodesForTest(targetMedia.id) == 0
+                && viewer.pageImageForTest(targetMedia.id) != nil
+        }
+        #expect(viewer.pageToForTest(openMedia.id))
+        let entriesBeforeCover = controller.decoderEntriesForTest(targetMedia.id)
+
+        // Cover the message in the live visit without telling Info.
+        host.covered = [targetItem.message]
+        #expect(!controller.mayDecodeForTest(targetMedia.id))
+        #expect(controller.hasCachedPictureForTest(targetMedia), "cache still holds the earlier image")
+
+        // Redisplay the tile and viewer page: cache delivery is gated, so no image is assigned and
+        // no new decode enters.
+        #expect(controller.scrollToItemForTest(targetItem.id))
+        let redisplayedTile = try #require(controller.cellForTest(targetItem.id) as? ChatGalleryTileCell)
+        #expect(redisplayedTile.tile.imageView.image == nil, "cached image is not delivered to newly covered tile")
+        #expect(viewer.pageToForTest(targetMedia.id))
+        #expect(viewer.pageImageForTest(targetMedia.id) == nil, "cached image is not delivered to newly covered viewer page")
+        #expect(controller.decoderEntriesForTest(targetMedia.id) == entriesBeforeCover)
+        try await bounded("viewer closes") { done in
+            viewer.dismiss(animated: false) { done() }
+        }
     }
 
     /// A remote photo covered in the visit before Info observes the change neither starts
@@ -1683,6 +1875,8 @@ import UIKit
         #expect(allBySection, "no landing fell back to a whole-list apply")
         #expect(controller.wholeListPassesForTest == passesStart, "wholeListPassesForTest unchanged across all rounds")
         #expect(controller.pinMovesAppliedForTest >= initialPins.count + 2, "pin moves went through movePinned")
+        #expect(controller.pinMoveCPUForTest.count == controller.pinMovesAppliedForTest, "every applied pin move recorded a CPU sample")
+        #expect(controller.pinMovesDiscardedForTest == 0, "no pin move was discarded")
         #expect(holds.count >= rounds + 2)
         #expect(!applies.isEmpty)
         let worstHold = holds.max() ?? .zero
@@ -1694,6 +1888,220 @@ import UIKit
         // Under one frame at 120 Hz (< 8.3 ms), in the main thread's own CPU time, its layout pass included.
         #expect(worstHoldCPU < frame, "worst hold CPU \(worstHoldCPU)")
         #expect(worstApplyCPU < frame, "worst landing CPU \(worstApplyCPU)")
+    }
+
+    /// With Hide Media enabled on Trail Crew's 2,400-item gallery and connected through the real
+    /// `ChatGalleryBridge` + `ConversationViewController` + `HiddenVisit.noteElsewhereChanges`,
+    /// incremental notes keep every landing, pin move, and held action under 8.3 ms of main-thread
+    /// CPU with zero whole-list passes on main (review round 2, 3.5).
+    @MainActor @Test func aHeldTapAndAReadAgainStayUnderAFrameWithHideMedia() async throws {
+        var random = SplitMix(seed: 0x2545_f499)
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        await model.picturesWritten()
+        model.setHidesMedia(true, for: chat)
+
+        // One own photo in its own month (January 2027) so unsending it empties an existing month.
+        let soloFile = try #require(model.galleryPhotoFiles.first)
+        let soloDate = try #require(Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: 12)))
+        let soloMessageID = UUID()
+        let soloMedia = ChatMedia(id: "\(soloMessageID.uuidString)/0", index: 0, kind: .photo, aspect: 1, file: soloFile, state: .ready)
+        var history = model.messages(in: chat)
+        var soloMessage = ChatMessage(
+            id: soloMessageID, sender: model.me, isOwn: true, text: "", date: soloDate, canUnsend: true
+        )
+        soloMessage.media = [soloMedia]
+        history.append(soloMessage)
+        model.replaceHistory(history, in: chat)
+        try #require(model.summary(chat)?.hidesMedia == true)
+
+        let messages = MessagesViewController(model: model, style: .pane)
+        let messagesWindow = makeWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        messagesWindow.rootViewController = messages
+        messagesWindow.makeKeyAndVisible()
+        defer {
+            messagesWindow.isHidden = true
+            messagesWindow.rootViewController = nil
+        }
+        let conversation = ConversationViewController(conversation: chat, model: model, host: messages)
+        conversation.loadViewIfNeeded()
+        conversation.view.frame = messagesWindow.bounds
+        conversation.view.layoutIfNeeded()
+        // Confirmed owner showing the chat's loaded media (`soloMessage`), so `mayShow` stays open
+        // across synchronous `noteItems()` in `showAllForTest()` without prompting Face ID.
+        conversation.hiddenVisit.confirm()
+        conversation.showAllHidden()
+        let bridge = ChatGalleryBridge(messages: messages, conversation: conversation)
+
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: bridge, onFold: nil)
+        controller.shareSheetForTest = { ShareStandIn(item: $0) }
+        controller.quickLookForTest = { QuickLookStandIn(url: $0) }
+        messages.present(controller, animated: false)
+        controller.measuresLayoutForTest = true
+
+        // Wait for the initial covered page to land and note into the real visit, then Show All.
+        try await until(controller, "Hide Media initial page settles and notes", each: { controller.view.layoutIfNeeded() }) {
+            controller.coverListed && !controller.readingForTest && controller.pageReadsForTest == 0
+                && !conversation.hiddenVisit.mediaElsewhere.isEmpty
+        }
+        let initialListed = controller.listedForTest.count
+        controller.showAllForTest()
+        try await until(controller, "initial Show All lists loaded Hide Media items", each: { controller.view.layoutIfNeeded() }) {
+            controller.listedForTest.count > initialListed && !controller.readingForTest
+        }
+
+        // Load and reveal pages up to ~2,040+ items, keeping tail pages for the measured Hide Media landing.
+        var pages = 0
+        while controller.listedForTest.count < 2_040 && !controller.tabAtEndForTest {
+            let notesBefore = controller.notesDeliveredForTest
+            let list = controller.collectionView!
+            try await until(controller, "Hide Media page joins and notes", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                if controller.notesDeliveredForTest == notesBefore && controller.pageReadsForTest == 0 && !controller.tabAtEndForTest {
+                    list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                    list.layoutIfNeeded()
+                }
+            }) {
+                (controller.notesDeliveredForTest > notesBefore || controller.tabAtEndForTest)
+                    && !controller.readingForTest && controller.pageReadsForTest == 0
+            }
+            if !controller.tabAtEndForTest || conversation.hiddenVisit.mediaElsewhere.count > controller.listedForTest.count {
+                let listedBefore = controller.listedForTest.count
+                controller.showAllForTest()
+                try await until(controller, "Show All lists newly paged Hide Media items", each: { controller.view.layoutIfNeeded() }) {
+                    (controller.listedForTest.count > listedBefore || controller.tabAtEndForTest) && !controller.readingForTest
+                }
+            }
+            pages += 1
+            try #require(pages <= 40, "no more pages than the tab has")
+        }
+        try #require(!controller.tabAtEndForTest, "at least one older-month Hide Media page remains")
+        controller.collectionView.contentOffset.y = 0
+        controller.view.layoutIfNeeded()
+        try await until(controller, "Hide Media setup settles before measured rounds", each: { controller.view.layoutIfNeeded() }) {
+            !controller.readingForTest && controller.pageReadsForTest == 0
+                && !controller.listedForTest.contains { $0.media?.state == .loading }
+        }
+
+        let passesStart = controller.wholeListPassesForTest
+        let appliesStart = controller.readAgainAppliesForTest.count
+        let holdsStart = controller.holdsForTest.count
+        let listAppliesStart = controller.listAppliesForTest.count
+
+        // Structural round 1: a tail older-month page of covered media lands through the real bridge.
+        let mediaBefore = conversation.hiddenVisit.mediaElsewhere.count
+        let notesBeforeTail = controller.notesDeliveredForTest
+        let list = controller.collectionView!
+        try await until(controller, "older-month Hide Media page lands and notes", each: {
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            if controller.notesDeliveredForTest == notesBeforeTail && controller.pageReadsForTest == 0 && !controller.tabAtEndForTest {
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+            }
+        }) {
+            controller.notesDeliveredForTest > notesBeforeTail && !controller.readingForTest && controller.pageReadsForTest == 0
+        }
+        #expect(conversation.hiddenVisit.mediaElsewhere.count > mediaBefore, "real visit recorded newly loaded Hide Media page")
+        #expect(controller.wholeListPassesForTest == passesStart, "Hide Media tail page: no whole-list pass on main")
+
+        controller.collectionView.contentOffset.y = 0
+        controller.view.layoutIfNeeded()
+        try await until(controller, "top tiles settle under Hide Media", each: { controller.view.layoutIfNeeded() }) {
+            !controller.readingForTest && !controller.listedForTest.contains { $0.media?.state == .loading }
+        }
+
+        let listed = controller.listedForTest
+        try #require(listed.count >= 2_040, "large Hide Media gallery listed")
+        let saveable = listed.filter {
+            $0.message != soloMessageID && $0.media?.state == .ready && $0.media?.file != nil
+        }.sorted { $0.id < $1.id }
+        let pinnable = listed.filter {
+            $0.message != soloMessageID && !$0.isPinned && $0.media?.state != .unavailable
+        }.sorted { $0.id < $1.id }
+        try #require(saveable.count >= 12 && pinnable.count >= 12)
+
+        // Unpin every pinned item, then pin one with a held Save, then unsend `soloMessage`, then
+        // random pin/unpin rounds with held Saves — all through the real bridge with Hide Media on.
+        let initialPins = listed.filter(\.isPinned).sorted { $0.id < $1.id }
+        try #require(!initialPins.isEmpty)
+        for item in initialPins {
+            let movesBefore = controller.pinMovesAppliedForTest
+            controller.pinForTest(item.id, false)
+            try await until(controller, "Hide Media unpin \(item.id) applies", each: { controller.view.layoutIfNeeded() }) {
+                !controller.readingForTest && controller.pinMovesAppliedForTest > movesBefore
+            }
+        }
+        var pinnedHere = [ChatGalleryItem]()
+        let firstPin = pinnable.first { controller.cellForTest($0.id) != nil } ?? pinnable[0]
+        do {
+            let movesBefore = controller.pinMovesAppliedForTest
+            controller.pinForTest(firstPin.id, true)
+            let target = saveable[Int.random(in: 0..<saveable.count, using: &random)].id
+            var answer: Bool?
+            controller.saveForTest(target) { answer = $0 }
+            #expect(controller.heldForTest == 1)
+            try await until(controller, "Hide Media first pin and Save apply", each: { controller.view.layoutIfNeeded() }) {
+                answer != nil && !controller.readingForTest && controller.heldForTest == 0
+                    && controller.pinMovesAppliedForTest > movesBefore
+            }
+            #expect(answer == true)
+            pinnedHere.append(firstPin)
+        }
+        do {
+            let appliesBefore = controller.readAgainAppliesForTest.count
+            model.unsend(soloMessageID, in: chat)
+            let target = saveable[Int.random(in: 0..<saveable.count, using: &random)].id
+            var answer: Bool?
+            controller.saveForTest(target) { answer = $0 }
+            #expect(controller.heldForTest == 1)
+            try await until(controller, "Hide Media unsend lands", each: { controller.view.layoutIfNeeded() }) {
+                answer != nil && !controller.readingForTest && controller.heldForTest == 0
+                    && controller.readAgainAppliesForTest.count > appliesBefore
+            }
+            #expect(answer == true)
+        }
+        let rounds = 6
+        for round in 0..<rounds {
+            let movesBefore = controller.pinMovesAppliedForTest
+            if !pinnedHere.isEmpty, Bool.random(using: &random) {
+                controller.pinForTest(pinnedHere.removeLast().id, false)
+            } else {
+                var at = Int.random(in: 0..<pinnable.count, using: &random)
+                while pinnedHere.contains(where: { $0.id == pinnable[at].id }) { at = (at + 1) % pinnable.count }
+                let other = pinnable[at]
+                pinnedHere.append(other)
+                controller.pinForTest(other.id, true)
+            }
+            let target = saveable[Int.random(in: 0..<saveable.count, using: &random)].id
+            var answer: Bool?
+            controller.saveForTest(target) { answer = $0 }
+            #expect(controller.heldForTest == 1)
+            try await until(controller, "Hide Media round \(round) lands", each: { controller.view.layoutIfNeeded() }) {
+                answer != nil && !controller.readingForTest && controller.heldForTest == 0
+                    && controller.pinMovesAppliedForTest > movesBefore
+            }
+            #expect(answer == true)
+        }
+
+        let frame = Duration.microseconds(8_300)
+        let holdsCPU = Array(controller.holdsCPUForTest.dropFirst(holdsStart))
+        let appliesCPU = Array(controller.readAgainCPUForTest.dropFirst(appliesStart))
+        let listApplies = Array(controller.listAppliesForTest.dropFirst(listAppliesStart))
+        #expect(conversation.hiddenVisit.mediaElsewhere.count >= 2_100, "real visit tracks all Hide Media messages")
+        #expect(controller.wholeListPassesForTest == passesStart, "Hide Media rounds: zero whole-list passes on main")
+        let allBySection = listApplies.allSatisfy(\.bySection)
+        #expect(allBySection, "Hide Media rounds: no landing fell back to a whole-list apply")
+        #expect(controller.pinMoveCPUForTest.count == controller.pinMovesAppliedForTest, "every applied pin move recorded a CPU sample")
+        #expect(controller.pinMovesDiscardedForTest == 0)
+        #expect(!holdsCPU.isEmpty && !appliesCPU.isEmpty)
+        let worstHoldCPU = holdsCPU.max() ?? .zero
+        let worstApplyCPU = appliesCPU.max() ?? .zero
+        print("gallery 3000 hide-media bridge: \(holdsCPU.count) holds (worst CPU \(worstHoldCPU)); \(appliesCPU.count) landings (worst CPU \(worstApplyCPU)) over \(conversation.hiddenVisit.mediaElsewhere.count) tracked media")
+        #expect(worstHoldCPU < frame, "Hide Media worst hold CPU \(worstHoldCPU)")
+        #expect(worstApplyCPU < frame, "Hide Media worst landing CPU \(worstApplyCPU)")
+        controller.dismiss(animated: false)
     }
 
     /// First-page, inactive-tab and stale-page landings compute the visit's notes off the main
@@ -1805,21 +2213,24 @@ import UIKit
 
     /// A landing's section-by-section change, applied step by step from the old list, never
     /// holds an item twice and ends at the new list: a pin moving between sections, a reorder,
-    /// an item new to the list and one that left, appended older months, and kept empty sections;
-    /// a removed section or a new month before an existing one returns nil (whole apply).
+    /// an item new to the list and one that left, appended older months, a first message in the
+    /// reserved current month, `.coverRow` activating when an older page brings the first covered
+    /// item, and kept empty sections; only a section reorder that cannot happen in practice
+    /// returns nil (whole apply) (review round 2, 3.1).
     @Test func aLandingsStepsHoldEachItemOnceAndEndAtTheNewList() throws {
         typealias S = ChatInfoViewController.Section
         typealias I = ChatInfoViewController.Item
         let feb = ChatGalleryRules.Month(year: 2026, month: 2), march = ChatGalleryRules.Month(year: 2026, month: 3)
         let april = ChatGalleryRules.Month(year: 2026, month: 4), may = ChatGalleryRules.Month(year: 2026, month: 5)
-        func list(_ sections: [(S, [String])]) -> NSDiffableDataSourceSnapshot<S, I> {
+        func list(_ sections: [(S, [I])]) -> NSDiffableDataSourceSnapshot<S, I> {
             var snapshot = NSDiffableDataSourceSnapshot<S, I>()
-            for (section, ids) in sections {
+            for (section, items) in sections {
                 snapshot.appendSections([section])
-                snapshot.appendItems(ids.map { I.gallery($0) }, toSection: section)
+                snapshot.appendItems(items, toSection: section)
             }
             return snapshot
         }
+        func gallery(_ ids: [String]) -> [I] { ids.map { I.gallery($0) } }
         func applySteps(
             from old: NSDiffableDataSourceSnapshot<S, I>, to new: NSDiffableDataSourceSnapshot<S, I>
         ) throws {
@@ -1835,40 +2246,100 @@ import UIKit
             #expect(sectionOrder == new.sectionIdentifiers, "section order matches new snapshot")
             for section in new.sectionIdentifiers { #expect(now[section] == new.itemIdentifiers(inSection: section)) }
         }
-        let old = list([(.tabs, []), (.pinned(.media), ["p1"]), (.month(.media, april), ["a1", "a2", "a3"]), (.month(.media, march), ["m1", "m2"])])
+        // Reserved empty `.coverRow` and current month (`may`) stay at the top so first cover and
+        // first current-month message land via section steps rather than a whole-list apply.
+        let old = list([
+            (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["p1"])),
+            (.month(.media, may), []), (.month(.media, april), gallery(["a1", "a2", "a3"])), (.month(.media, march), gallery(["m1", "m2"])),
+        ])
         // a2 pinned (leaves April for the pins), p1 unpinned (back to March), April reordered, m2
         // gone, n1 new.
-        let new = list([(.tabs, []), (.pinned(.media), ["a2"]), (.month(.media, april), ["a3", "a1", "n1"]), (.month(.media, march), ["p1", "m1"])])
+        let new = list([
+            (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["a2"])),
+            (.month(.media, may), []), (.month(.media, april), gallery(["a3", "a1", "n1"])), (.month(.media, march), gallery(["p1", "m1"])),
+        ])
         try applySteps(from: old, to: new)
         #expect(ChatInfoViewController.steps(from: old, to: old)?.isEmpty == true, "nothing changed: no step")
-        // Appended older month at the end, plus emptied pinned and month sections kept in place.
-        let appendedAndEmptied = list([
-            (.tabs, []), (.pinned(.media), []), (.month(.media, april), ["a1", "a2", "a3", "p1"]),
-            (.month(.media, march), []), (.month(.media, feb), ["f1", "f2"]),
+        // First item arriving in the current month (`may`) lands via section steps.
+        let firstInCurrentMonth = list([
+            (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["p1"])),
+            (.month(.media, may), gallery(["y1"])), (.month(.media, april), gallery(["a1", "a2", "a3"])), (.month(.media, march), gallery(["m1", "m2"])),
         ])
-        try applySteps(from: old, to: appendedAndEmptied)
+        try applySteps(from: old, to: firstInCurrentMonth)
+        // Older page brings the first covered item (activating `.coverRow`) plus an older month (`feb`).
+        let appendedAndCovered = list([
+            (.tabs, []), (.coverRow, [.cover(fills: false)]), (.pinned(.media), []),
+            (.month(.media, may), gallery(["y1"])), (.month(.media, april), gallery(["a1", "a2", "a3", "p1"])),
+            (.month(.media, march), []), (.month(.media, feb), gallery(["f1", "f2"])),
+        ])
+        try applySteps(from: firstInCurrentMonth, to: appendedAndCovered)
         // First pin from an empty pinned section.
         let firstPin = list([
-            (.tabs, []), (.pinned(.media), ["a1"]), (.month(.media, april), ["a2", "a3", "p1"]),
-            (.month(.media, march), []), (.month(.media, feb), ["f1", "f2"]),
+            (.tabs, []), (.coverRow, [.cover(fills: false)]), (.pinned(.media), gallery(["a1"])),
+            (.month(.media, may), gallery(["y1"])), (.month(.media, april), gallery(["a2", "a3", "p1"])),
+            (.month(.media, march), []), (.month(.media, feb), gallery(["f1", "f2"])),
         ])
-        try applySteps(from: appendedAndEmptied, to: firstPin)
-        // Appended empty pinned section followed by a month (first page after loading status).
-        var loading = NSDiffableDataSourceSnapshot<S, I>()
-        loading.appendSections([.tabs, .status])
-        loading.appendItems([.loading], toSection: .status)
-        var loaded = NSDiffableDataSourceSnapshot<S, I>()
-        loaded.appendSections([.tabs, .status, .pinned(.files), .month(.files, april)])
-        loaded.appendItems([.gallery("d1")], toSection: .month(.files, april))
+        try applySteps(from: appendedAndCovered, to: firstPin)
+        // First page after loading status appends `.coverRow`, `.pinned`, current month and older month.
+        let loading = list([(.tabs, []), (.status, [.loading])])
+        let loaded = list([
+            (.tabs, []), (.status, []), (.coverRow, []), (.pinned(.files), []),
+            (.month(.files, may), []), (.month(.files, april), gallery(["d1"])),
+        ])
         try applySteps(from: loading, to: loaded)
-        // Removed section or a new month at the top: nil (whole apply).
-        let otherSections = list([(.tabs, []), (.pinned(.media), ["p1"]), (.month(.media, april), ["a1", "a2", "a3"])])
-        #expect(ChatInfoViewController.steps(from: old, to: otherSections) == nil, "section removed: whole list")
-        let newMonthAtTop = list([
-            (.tabs, []), (.pinned(.media), ["p1"]), (.month(.media, may), ["y1"]),
-            (.month(.media, april), ["a1", "a2", "a3"]), (.month(.media, march), ["m1", "m2"]),
+        // A section reorder that cannot happen in practice returns nil (whole apply).
+        let reorderedMonths = list([
+            (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["p1"])),
+            (.month(.media, may), []), (.month(.media, march), gallery(["m1", "m2"])), (.month(.media, april), gallery(["a1", "a2", "a3"])),
         ])
-        #expect(ChatInfoViewController.steps(from: old, to: newMonthAtTop) == nil, "new month at top: whole list")
+        #expect(ChatInfoViewController.steps(from: old, to: reorderedMonths) == nil, "section reorder: whole list")
+
+        // End-to-end through `ChatInfoViewController.plan(_:)`: a loaded tab with only April items
+        // reserves empty `.coverRow`, `.pinned(.media)`, and current month (`may`) from `inputs.now`,
+        // so both a first item in `may` and an older March page bringing the first covered item
+        // produce non-nil `plan.steps`.
+        let mayDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 5, day: 10, hour: 12)))
+        let aprilDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 4, day: 15, hour: 12)))
+        let marchDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 12)))
+        let structure = ChatInfoViewController.Structure(exists: true, isGroup: false, canEdit: false)
+        let aprilItem = Self.item("april-1", Self.photo(), date: aprilDate)
+        let mayItem = Self.item("may-1", Self.photo(), date: mayDate)
+        let marchShown = Self.item("march-1", Self.photo(), date: marchDate)
+        var marchCovered = Self.item("march-covered", Self.photo(), date: marchDate)
+        marchCovered.isHidden = true
+        let openCover = ChatInfoViewController.Cover(rule: HiddenCoverRule(hidesMedia: false), marks: [], hidesMedia: false)
+
+        let initialPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
+            structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [aprilItem], loaded: true),
+            cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: mayDate
+        ))
+        #expect(initialPlan.snapshot.sectionIdentifiers.suffix(4).elementsEqual([.coverRow, .pinned(.media), .month(.media, may), .month(.media, april)]))
+        #expect(initialPlan.snapshot.itemIdentifiers(inSection: .coverRow).isEmpty)
+        #expect(initialPlan.snapshot.itemIdentifiers(inSection: .pinned(.media)).isEmpty)
+        #expect(initialPlan.snapshot.itemIdentifiers(inSection: .month(.media, may)).isEmpty)
+
+        let currentMonthPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
+            structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [mayItem, aprilItem], loaded: true),
+            cover: openCover, hidesMedia: false, marks: [], before: initialPlan.byID, shownItems: initialPlan.byID,
+            applied: initialPlan.snapshot, basis: 1, now: mayDate
+        ))
+        _ = try #require(currentMonthPlan.steps, "first message of current month lands via section steps")
+        try applySteps(from: initialPlan.snapshot, to: currentMonthPlan.snapshot)
+        #expect(currentMonthPlan.snapshot.itemIdentifiers(inSection: .month(.media, may)) == [.gallery(mayItem.id)])
+
+        let coverCover = ChatInfoViewController.Cover(
+            rule: HiddenCoverRule(hidesMedia: false), marks: [marchCovered.message], hidesMedia: false
+        )
+        let olderCoverPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
+            structure: structure, tab: .media,
+            data: ChatInfoViewController.TabData(items: [mayItem, aprilItem, marchShown, marchCovered], loaded: true),
+            cover: coverCover, hidesMedia: false, marks: [marchCovered.message],
+            before: currentMonthPlan.byID, shownItems: currentMonthPlan.byID,
+            applied: currentMonthPlan.snapshot, basis: 2, now: mayDate
+        ))
+        _ = try #require(olderCoverPlan.steps, "older page with first covered item activates coverRow via section steps")
+        try applySteps(from: currentMonthPlan.snapshot, to: olderCoverPlan.snapshot)
+        #expect(olderCoverPlan.snapshot.itemIdentifiers(inSection: .coverRow) == [.cover(fills: false)])
     }
 
     /// A scroll to the end while the tab is read again finds the list busy: the next page is read
@@ -2180,32 +2651,315 @@ import UIKit
         #expect(picturedLoaded)
     }
 
+    /// Unhiding and then rehiding a gallery-only message while the first asynchronous note is
+    /// held off main delivers both transitions to the host in start order (none dropped), so the
+    /// visit's previous Show All grant is cleared and the message covers again (review round 2, 3.4).
+    @MainActor @Test func unhideThenRehideInFlightNotesPreserveOrderAndClearGrant() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        host.visit = HiddenVisit()
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer {
+            controller.holdsNotesForTest = false
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let historyIDs = Set(model.messages(in: chat).map(\.id))
+        let galleryOnlyCandidate = controller.listedForTest.first { !historyIDs.contains($0.message) }
+        let target = try #require(galleryOnlyCandidate, "Trail Crew has gallery-only items")
+        let targetMessage = target.message
+        let carries = ChatGalleryRules.carriesMedia(target)
+
+        // Hide the gallery-only message and let the note reach the visit.
+        model.update(chat) { $0.hiddenMessageIDs.insert(targetMessage) }
+        try await until(controller, "hidden gallery-only message is noted and covered") {
+            host.visit?.markedElsewhere.contains(targetMessage) == true
+                && host.galleryIsCovered(ChatGalleryCoverQuery(message: targetMessage, isMarked: true, carriesMedia: carries))
+        }
+
+        // Show All grants the gallery-only message in this visit.
+        controller.showAllForTest()
+        try await until(controller, "Show All grants the hidden gallery-only message", each: { controller.view.layoutIfNeeded() }) {
+            host.visit?.grantedElsewhere.contains(targetMessage) == true
+                && host.visit?.shown.contains(targetMessage) == true
+                && !controller.readingForTest
+                && controller.listedForTest.contains { $0.message == targetMessage }
+        }
+
+        let logBefore = host.noteLog.count
+        let enqueuedBefore = controller.notesEnqueuedForTest
+        let deliveredBefore = controller.notesDeliveredForTest
+        let heldBefore = controller.notesHeldForTest
+
+        // Hold the first off-main note (unhide), then rehide before it returns.
+        controller.holdsNotesForTest = true
+        model.update(chat) { $0.hiddenMessageIDs.remove(targetMessage) }
+        try await until(controller, "unhide note is queued and held off main") {
+            controller.notesEnqueuedForTest >= enqueuedBefore + 1 && controller.notesHeldForTest > heldBefore
+        }
+        model.update(chat) { $0.hiddenMessageIDs.insert(targetMessage) }
+        try await until(controller, "rehide note is queued behind held unhide note") {
+            controller.notesEnqueuedForTest >= enqueuedBefore + 2
+        }
+        #expect(controller.notesDeliveredForTest == deliveredBefore, "neither note delivered while first is held")
+
+        controller.holdsNotesForTest = false
+        try await until(controller, "both unhide and rehide notes deliver in order") {
+            controller.notesDeliveredForTest >= deliveredBefore + 2
+        }
+        let transitions = host.noteLog.dropFirst(logBefore).compactMap { call in
+            call.changed.first { $0.message == targetMessage }?.isMarked
+        }
+        #expect(transitions == [false, true], "unhide then rehide delivered in start order")
+        #expect(host.visit?.shown.contains(targetMessage) == false, "Show All grant cleared after unhide + rehide")
+        #expect(host.visit?.grantedElsewhere.contains(targetMessage) == false)
+        #expect(host.galleryIsCovered(ChatGalleryCoverQuery(message: targetMessage, isMarked: true, carriesMedia: carries)))
+    }
+
+    /// A newer page plan applying while a superseded pin move still holds `pinMoving` leaves a
+    /// ready held tap queued in `openWhenHere`; when the discarded pin move clears `pinMoving`
+    /// without another apply, the deferred open is retried and opens the viewer, while the
+    /// discarded pin move counts as discarded (never applied, no CPU sample) (review round 2, 3.6–3.7).
+    @MainActor @Test func aHeldTapDuringASupersededPinMoveStillOpensTheViewer() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer {
+            controller.holdsPinMovePlanForTest = false
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try #require(!controller.tabAtEndForTest)
+        let pinCandidate = controller.listedForTest.first {
+            !$0.isPinned && $0.media?.state == .ready && controller.cellForTest($0.id) == nil
+        } ?? controller.listedForTest.first { !$0.isPinned }
+        let pinTarget = try #require(pinCandidate)
+        let tapCandidate = controller.listedForTest.first {
+            $0.id != pinTarget.id && $0.media?.kind == .photo && $0.media?.state == .ready && $0.media?.file != nil
+        }
+        let tapTarget = try #require(tapCandidate)
+
+        // Start a pin move and hold its off-main plan before it applies (keeping `pinMoving` true).
+        controller.holdsPinMovePlanForTest = true
+        controller.pinForTest(pinTarget.id, true)
+        try await until(controller, "pin move plan is held while pinMoving is true") {
+            controller.pinMovePlanHeldForTest == 1 && !controller.refreshingForTest
+        }
+
+        // Supersede the held pin plan with a page 2 plan and tap a ready photo while held.
+        let countBefore = controller.listedForTest.count
+        let list = controller.collectionView!
+        controller.view.layoutIfNeeded()
+        list.layoutIfNeeded()
+        list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+        list.layoutIfNeeded()
+        controller.tapForTest(tapTarget.id)
+        try await until(controller, "page 2 applied while superseded pin move still holds pinMoving", each: {
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            if controller.listedForTest.count == countBefore && controller.pageReadsForTest == 0 {
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+            }
+        }) {
+            controller.listedForTest.count > countBefore
+                && !controller.refreshingForTest
+                && controller.pageReadsForTest == 0
+                && !controller.listedForTest.contains { $0.media?.state == .loading }
+                && controller.heldForTest == 0
+                && controller.openWhenHereForTest == tapTarget.id
+                && controller.viewerForTest == nil
+        }
+
+        // Release the superseded pin move: it discards without an apply, clears `pinMoving`, and
+        // retries the deferred open so the viewer opens.
+        controller.holdsPinMovePlanForTest = false
+        try await until(controller, "deferred tap opens the viewer when discarded pin move releases pinMoving") {
+            controller.viewerForTest != nil && !controller.leaseForTest.presenting && !controller.readingForTest
+        }
+        #expect(controller.openWhenHereForTest == nil)
+        #expect(controller.pinMovesDiscardedForTest == 1, "superseded pin move counted as discarded")
+        #expect(controller.pinMovesAppliedForTest == 0, "discarded pin move not counted as applied")
+        #expect(controller.pinMoveCPUForTest.isEmpty, "discarded pin move recorded no CPU sample")
+        let viewer = try #require(controller.viewerForTest)
+        try await bounded("viewer closes") { done in
+            viewer.dismiss(animated: false) { done() }
+        }
+    }
+
+    /// A held action's wall and CPU measurements (and signpost interval) stop after `action.act`
+    /// and `action.refused` finish executing, never before (review round 2, 3.8).
+    @MainActor @Test func heldActionCPUTimingIncludesActionExecution() async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer {
+            model.holdsGalleryReads = false
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.view.layoutIfNeeded()
+        let visibleReady = controller.listedForTest.first {
+            $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
+        }
+        let item = try #require(visibleReady)
+        let otherCandidate = controller.listedForTest.first { $0.id != item.id && !$0.isPinned }
+        let other = try #require(otherCandidate)
+
+        let spin = Duration.milliseconds(4)
+        let holdsBefore = controller.holdsForTest.count
+        let holdsCPUBefore = controller.holdsCPUForTest.count
+        var holdsDuringAct: Int?
+        var holdsCPUDuringAct: Int?
+        controller.shareSheetForTest = { shared in
+            holdsDuringAct = controller.holdsForTest.count
+            holdsCPUDuringAct = controller.holdsCPUForTest.count
+            let startCPU = ChatInfoViewController.threadCPU()
+            while ChatInfoViewController.threadCPU() - startCPU < spin {}
+            return ShareStandIn(item: shared)
+        }
+        model.holdsGalleryReads = true
+        model.setGalleryPinned(true, item: other, in: chat)
+        #expect(controller.readingForTest)
+        controller.shareForTest(item.id)
+        #expect(controller.heldForTest == 1)
+        model.holdsGalleryReads = false
+        try await until(controller, "held Share finishes and records CPU after action.act") {
+            controller.heldForTest == 0
+                && controller.holdsCPUForTest.count > holdsCPUBefore
+                && controller.presentedViewController is ShareStandIn
+        }
+        #expect(holdsDuringAct == holdsBefore, "hold wall timing stopped after action.act, not before")
+        #expect(holdsCPUDuringAct == holdsCPUBefore, "hold CPU timing stopped after action.act, not before")
+        #expect(controller.holdsForTest.count == holdsBefore + 1)
+        #expect(controller.holdsCPUForTest.count == holdsCPUBefore + 1)
+        let actCPU = try #require(controller.holdsCPUForTest.last)
+        #expect(actCPU >= spin, "recorded hold CPU \(actCPU) includes action.act's \(spin) work")
+        if let presented = controller.presentedViewController {
+            try await bounded("share sheet closes") { done in
+                presented.dismiss(animated: false) { done() }
+            }
+        }
+        try await until(controller, "pin refresh settles") { !controller.readingForTest }
+
+        // Refused branch: `action.refused` work is also included in the hold's CPU timing.
+        let refusedBefore = controller.holdsCPUForTest.count
+        var holdsCPUDuringRefused: Int?
+        var saveResult: Bool?
+        model.holdsGalleryReads = true
+        model.setGalleryPinned(false, item: other, in: chat)
+        host.covered = [item.message]
+        controller.saveForTest(item.id) { ok in
+            saveResult = ok
+            holdsCPUDuringRefused = controller.holdsCPUForTest.count
+            let startCPU = ChatInfoViewController.threadCPU()
+            while ChatInfoViewController.threadCPU() - startCPU < spin {}
+        }
+        #expect(controller.heldForTest == 1)
+        model.holdsGalleryReads = false
+        try await until(controller, "refused Save finishes and records CPU after action.refused") {
+            saveResult == false && controller.heldForTest == 0 && controller.holdsCPUForTest.count > refusedBefore
+        }
+        #expect(holdsCPUDuringRefused == refusedBefore, "hold CPU timing stopped after action.refused, not before")
+        let refusedCPU = try #require(controller.holdsCPUForTest.last)
+        #expect(refusedCPU >= spin, "recorded refused hold CPU \(refusedCPU) includes action.refused's \(spin) work")
+    }
+
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.
     @MainActor final class StubHost: ChatGalleryHost {
+        struct NoteCall {
+            var changed: [ChatGalleryCoverQuery]
+            var removed: Set<UUID>
+            var full: Bool
+        }
         var hidesMedia = true
         var shown: Set<UUID> = []
         /// What Show All was given (the gallery's covered items at the tap).
         var shownByShowAll: Set<UUID> = []
         /// Messages covered whatever they carry (a Hide from another phone).
         var covered: Set<UUID> = []
+        /// Optional real `HiddenVisit` backing this stub (mirrors `ChatGalleryBridge` +
+        /// `ConversationViewController.noteGalleryItems` when set).
+        var visit: HiddenVisit?
+        private var galleryHidden: [UUID: (marked: Bool, byChat: Bool)] = [:]
         var changed: (@MainActor () -> Void)?
         /// The chat's own rule: `covered` as the visit's marks (a Hide), never shown.
         func galleryCoverRule() -> HiddenCoverRule {
-            HiddenCoverRule(
+            if let visit { return visit.coverRule(hidesMedia: hidesMedia) }
+            return HiddenCoverRule(
                 marks: Dictionary(uniqueKeysWithValues: covered.map { ($0, true) }), shown: shown.union(shownByShowAll).subtracting(covered),
                 hidesMedia: hidesMedia
             )
         }
         func galleryShowAll(_ loaded: Set<UUID>) {
             shownByShowAll.formUnion(loaded)
+            if var current = visit {
+                current.confirm()
+                let others = galleryHidden.filter { loaded.contains($0.key) && !current.shown.contains($0.key) }
+                if !others.isEmpty { current.showElsewhere(others) }
+                visit = current
+            }
             changed?()
         }
         func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) { self.changed = changed }
-        var noted: [ChatGalleryCoverQuery] = []
-        func galleryNote(_ items: [ChatGalleryCoverQuery]) { noted = items }
+        private var notedByID: [UUID: ChatGalleryCoverQuery] = [:]
+        var noted: [ChatGalleryCoverQuery] { Array(notedByID.values) }
+        /// Every `galleryNote` / `galleryNoteChanges` call received, in delivery order.
+        var noteLog: [NoteCall] = []
+        func galleryNote(_ items: [ChatGalleryCoverQuery]) {
+            let previousIDs = Set(notedByID.keys)
+            notedByID = Dictionary(uniqueKeysWithValues: items.map { ($0.message, $0) })
+            noteLog.append(NoteCall(changed: items, removed: previousIDs.subtracting(notedByID.keys), full: true))
+            if var current = visit {
+                galleryHidden = [:]
+                for item in items where item.isMarked || (hidesMedia && item.carriesMedia) {
+                    galleryHidden[item.message] = (marked: item.isMarked, byChat: hidesMedia && item.carriesMedia)
+                }
+                _ = current.noteElsewhere(items.map { ($0.message, $0.isMarked, hidesMedia && $0.carriesMedia) })
+                visit = current
+            }
+        }
+        func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>) {
+            for id in removed {
+                notedByID.removeValue(forKey: id)
+                galleryHidden.removeValue(forKey: id)
+            }
+            for item in changed {
+                notedByID[item.message] = item
+                let byChat = hidesMedia && item.carriesMedia
+                if item.isMarked || byChat {
+                    galleryHidden[item.message] = (marked: item.isMarked, byChat: byChat)
+                } else {
+                    galleryHidden.removeValue(forKey: item.message)
+                }
+            }
+            noteLog.append(NoteCall(changed: changed, removed: removed, full: false))
+            if var current = visit {
+                _ = current.noteElsewhereChanges(
+                    changed: changed.map { ($0.message, $0.isMarked, hidesMedia && $0.carriesMedia) },
+                    removed: removed
+                )
+                visit = current
+            }
+        }
         /// The visit's filter, as the chat's bridge gives it; nil tells every item.
         var noteFilter: ChatGalleryNoteFilter?
-        func galleryNoteFilter() -> ChatGalleryNoteFilter? { noteFilter }
+        func galleryNoteFilter() -> ChatGalleryNoteFilter? {
+            if let noteFilter { return noteFilter }
+            if let visit {
+                return ChatGalleryNoteFilter(
+                    hidesMedia: hidesMedia, known: [],
+                    marks: visit.marks, granted: visit.grantedElsewhere, marked: visit.markedElsewhere, media: visit.mediaElsewhere
+                )
+            }
+            return nil
+        }
         func galleryShowInChat(_ item: ChatGalleryCoverQuery) {}
         var openerTakenCount = 0
         var openedViaOpenerLinks: [URL] = []

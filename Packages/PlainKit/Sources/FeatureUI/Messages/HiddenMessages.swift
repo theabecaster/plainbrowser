@@ -241,6 +241,63 @@ nonisolated struct HiddenVisit: Equatable {
         return again.union(newlyHidden.subtracting(shown))
     }
 
+    /// Incremental form of `noteElsewhere`: `changed` are items added or whose `(marked, byChat)`
+    /// state changed since the last note; `removed` are message ids no longer held by the gallery.
+    /// Leaves the visit in the same state and returns the same covering set as `noteElsewhere`
+    /// given the full set, while judging `loadedHere` per changed/removed id via a lookup instead
+    /// of scanning every loaded message.
+    @discardableResult
+    mutating func noteElsewhereChanges(
+        changed: [(id: UUID, marked: Bool, byChat: Bool)],
+        removed: Set<UUID> = [],
+        isLoadedHere: (UUID) -> Bool = { _ in false }
+    ) -> Set<UUID> {
+        var newlyHidden = Set<UUID>()
+        var again = Set<UUID>()
+        for item in changed {
+            if isLoadedHere(item.id) {
+                grantedElsewhere.remove(item.id)
+                shownElsewhere.remove(item.id)
+                continue
+            }
+            let marked = marks[item.id] ?? item.marked
+            let byChat = item.byChat
+            if marked {
+                if markedElsewhere.insert(item.id).inserted { newlyHidden.insert(item.id) }
+            } else {
+                markedElsewhere.remove(item.id)
+            }
+            if byChat {
+                if mediaElsewhere.insert(item.id).inserted { newlyHidden.insert(item.id) }
+            } else {
+                mediaElsewhere.remove(item.id)
+            }
+            if grantedElsewhere.contains(item.id) {
+                if let was = shownWasHidden[item.id], (marked && !was.marked) || (byChat && !was.byChat) {
+                    again.insert(item.id)
+                    continue
+                }
+                shownWasHidden[item.id] = Seen(marked: marked, byChat: byChat)
+                if marked || byChat { shownElsewhere.insert(item.id) } else { shownElsewhere.remove(item.id) }
+            }
+        }
+        for id in removed {
+            if isLoadedHere(id) {
+                grantedElsewhere.remove(id)
+                shownElsewhere.remove(id)
+            } else if grantedElsewhere.contains(id) {
+                again.insert(id)
+            }
+        }
+        if !again.isEmpty {
+            shown.subtract(again)
+            grantedElsewhere.subtract(again)
+            shownElsewhere.subtract(again)
+            for id in again { shownWasHidden[id] = nil }
+        }
+        return again.union(newlyHidden.subtracting(shown))
+    }
+
     /// The user's own messages sent in this visit stay shown here: they just chose them.
     mutating func sent(_ ids: some Sequence<UUID>) {
         shown.formUnion(ids)
@@ -306,7 +363,10 @@ nonisolated struct HiddenVisit: Equatable {
     func showsHidden(_ messages: [ChatMessage], hidesMedia: Bool) -> Bool {
         guard !shown.isEmpty else { return false }
         if messages.contains(where: { shown.contains($0.id) && isHidden($0, hidesMedia: hidesMedia) }) { return true }
-        return !shownElsewhere.isEmpty && !shownElsewhere.subtracting(messages.lazy.map(\.id)).isEmpty
+        guard !shownElsewhere.isEmpty else { return false }
+        if shownElsewhere.count > messages.count { return true }
+        let loaded = Set(messages.lazy.map(\.id))
+        return shownElsewhere.contains { !loaded.contains($0) }
     }
 
     /// Nothing hidden shows any more (the last shown one was hidden again, unsent or deleted): the
@@ -393,7 +453,9 @@ final class HiddenVisitState {
 
     /// The conversation's visit after a change (`end`: why it ended, when it did).
     func record(_ new: HiddenVisit, hidesMedia newHidesMedia: Bool, end: End? = nil) {
-        guard new != visit || newHidesMedia != hidesMedia else { return }
+        let coverChanged = new.generation != visit.generation || new.mayShow != visit.mayShow
+            || new.shown != visit.shown || new.marks != visit.marks || newHidesMedia != hidesMedia
+        guard coverChanged else { return }
         let old = visit, oldHidesMedia = hidesMedia
         visit = new
         hidesMedia = newHidesMedia
@@ -404,7 +466,7 @@ final class HiddenVisitState {
             lastChange = end.map(Change.ended) ?? .closed
         } else if old.mayShow, !new.mayShow {
             lastChange = .closed
-        } else if !old.shown.isSubset(of: new.shown)
+        } else if (old.shown != new.shown && !old.shown.isSubset(of: new.shown))
                     || (newHidesMedia && !oldHidesMedia) || new.marks.contains(where: { $0.value && old.marks[$0.key] != true }) {
             lastChange = .coveredAgain
         } else {

@@ -2317,6 +2317,181 @@ import UIKit
         }
     }
 
+    /// Media section headers and status/cover rows use cached measured `.absolute` heights rather
+    /// than fixed constants, so neither wrapped month headers nor the cover row or empty state clip
+    /// at AX5 (`.accessibilityExtraExtraExtraLarge`) or `.large`.
+    @MainActor @Test func theGalleryHeaderAndStatusRowsAreNotClippedAtTheLargestTextSize() async throws {
+        let model = MessagesFixtureModel(.media)
+        let chat = MessagesFixtureModel.MediaConversation.photos
+        await model.picturesWritten()
+        model.setHidesMedia(false, for: chat)
+        let sampleFile = try #require(model.messages(in: chat).lazy.flatMap(\.media).compactMap(\.file).first)
+
+        let septemberDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 9, day: 15, hour: 12)))
+        let octoberDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 15, hour: 12)))
+        let novemberDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 15, hour: 12)))
+
+        func makePhotoMessage(date: Date, hidden: Bool = false) -> ChatMessage {
+            let id = UUID()
+            var message = ChatMessage(id: id, sender: model.me, isOwn: true, text: "", date: date, canUnsend: true)
+            message.isHidden = hidden
+            message.media = [ChatMedia(id: "\(id.uuidString)/0", index: 0, kind: .photo, aspect: 1, file: sampleFile, state: .ready)]
+            return message
+        }
+
+        let septemberPhoto = makePhotoMessage(date: septemberDate)
+        let coveredPhoto = makePhotoMessage(date: octoberDate, hidden: true)
+        let novemberPhoto = makePhotoMessage(date: novemberDate)
+        model.replaceHistory([septemberPhoto, coveredPhoto, novemberPhoto], in: chat)
+        model.update(chat) { $0.hiddenMessageIDs = [coveredPhoto.id] }
+
+        let host = StubHost()
+        host.hidesMedia = false
+        host.covered = [coveredPhoto.id]
+
+        try await withEmbeddedInfo(model, chat, host: host, now: { novemberDate }) { controller, _ in
+            @MainActor func assertFits(_ view: UIView, label: String) -> CGFloat {
+                let width = view.frame.width
+                #expect(width > 0, "\(label): non-zero width")
+                let needed = view.systemLayoutSizeFitting(
+                    CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                    withHorizontalFittingPriority: .required,
+                    verticalFittingPriority: .fittingSizeLevel
+                )
+                #expect(needed.height > 0, "\(label): measured height > 0")
+                #expect(
+                    view.frame.height + 0.5 >= needed.height,
+                    "\(label): frame height \(view.frame.height) < needed \(needed.height) at width \(width)"
+                )
+                return needed.height
+            }
+
+            @MainActor func scrollToReveal(_ rect: CGRect, in list: UICollectionView) {
+                let minY = -list.adjustedContentInset.top
+                let maxY = max(minY, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
+                list.contentOffset.y = min(maxY, max(minY, rect.minY - 60))
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }
+
+            @MainActor func checkCategory(_ category: UIContentSizeCategory) async throws -> (maxHeaderNeeded: CGFloat, emptyNeeded: CGFloat) {
+                controller.traitOverrides.preferredContentSizeCategory = category
+                controller.updateTraitsIfNeeded()
+                controller.view.setNeedsLayout()
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+                CATransaction.flush()
+                await nextMainTurn()
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+                #expect(controller.traitCollection.preferredContentSizeCategory == category)
+
+                if controller.selectedTab != .media {
+                    controller.pickForTest(.media)
+                    try await until(controller, "media tab active at \(category.rawValue)", each: {
+                        controller.view.layoutIfNeeded()
+                        controller.collectionView.layoutIfNeeded()
+                    }) {
+                        controller.selectedTab == .media
+                            && !controller.readingForTest
+                            && controller.listedForTest.count == 2
+                            && controller.sectionIdentifiersForTest.contains(.coverRow)
+                            && controller.itemIdentifiersForTest(in: .coverRow) == [.cover(fills: false)]
+                    }
+                    controller.view.layoutIfNeeded()
+                    controller.collectionView.layoutIfNeeded()
+                }
+
+                let list = controller.collectionView!
+                let mediaSections = controller.sectionIdentifiersForTest
+                let coverSectionIndex = try #require(mediaSections.firstIndex(of: .coverRow), "coverRow section present")
+                try #require(controller.itemIdentifiersForTest(in: .coverRow) == [.cover(fills: false)], "coverRow item present")
+                let monthIndices = mediaSections.enumerated().compactMap { index, section -> Int? in
+                    guard case .month(.media, _) = section, !controller.itemIdentifiersForTest(in: section).isEmpty else { return nil }
+                    return index
+                }
+                try #require(monthIndices.count >= 2, "at least two non-empty month sections on media tab")
+
+                var checkedHeaderSections = Set<Int>()
+                var maxHeaderNeeded: CGFloat = 0
+
+                let coverPath = IndexPath(item: 0, section: coverSectionIndex)
+                let coverAttrs = try #require(list.layoutAttributesForItem(at: coverPath), "coverRow layout attributes")
+                scrollToReveal(coverAttrs.frame, in: list)
+                let coverCell = try #require(list.cellForItem(at: coverPath), "coverRow cell visible at \(category.rawValue)")
+                _ = assertFits(coverCell, label: "coverRow (\(category.rawValue))")
+
+                for sectionIndex in monthIndices {
+                    let headerPath = IndexPath(item: 0, section: sectionIndex)
+                    let headerAttrs = try #require(
+                        list.layoutAttributesForSupplementaryElement(ofKind: UICollectionView.elementKindSectionHeader, at: headerPath),
+                        "month header layout attributes"
+                    )
+                    scrollToReveal(headerAttrs.frame, in: list)
+                    let headerView = try #require(
+                        list.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: headerPath),
+                        "month header visible at section \(sectionIndex) (\(category.rawValue))"
+                    )
+                    let needed = assertFits(headerView, label: "header section \(sectionIndex) (\(category.rawValue))")
+                    maxHeaderNeeded = max(maxHeaderNeeded, needed)
+                    checkedHeaderSections.insert(sectionIndex)
+
+                    for visiblePath in list.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
+                        guard let visibleHeader = list.supplementaryView(
+                            forElementKind: UICollectionView.elementKindSectionHeader, at: visiblePath
+                        ) else { continue }
+                        let visibleNeeded = assertFits(visibleHeader, label: "visible header section \(visiblePath.section) (\(category.rawValue))")
+                        maxHeaderNeeded = max(maxHeaderNeeded, visibleNeeded)
+                        checkedHeaderSections.insert(visiblePath.section)
+                    }
+                    for visiblePath in list.indexPathsForVisibleItems {
+                        guard mediaSections.indices.contains(visiblePath.section) else { continue }
+                        let section = mediaSections[visiblePath.section]
+                        guard section == .coverRow || section == .status,
+                              let cell = list.cellForItem(at: visiblePath) else { continue }
+                        _ = assertFits(cell, label: "visible \(section) (\(category.rawValue))")
+                    }
+                }
+                #expect(checkedHeaderSections.count >= 2, "checked at least two month headers at \(category.rawValue)")
+
+                controller.pickForTest(.files)
+                try await until(controller, "files tab empty state at \(category.rawValue)", each: {
+                    controller.view.layoutIfNeeded()
+                    controller.collectionView.layoutIfNeeded()
+                }) {
+                    controller.selectedTab == .files
+                        && !controller.readingForTest
+                        && controller.sectionIdentifiersForTest.contains(.status)
+                        && controller.itemIdentifiersForTest(in: .status) == [.empty(.files)]
+                }
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                let fileSections = controller.sectionIdentifiersForTest
+                let statusSectionIndex = try #require(fileSections.firstIndex(of: .status), "status section present on empty tab")
+                let statusPath = IndexPath(item: 0, section: statusSectionIndex)
+                let statusAttrs = try #require(list.layoutAttributesForItem(at: statusPath), "empty status layout attributes")
+                scrollToReveal(statusAttrs.frame, in: list)
+                let emptyCell = try #require(list.cellForItem(at: statusPath), "empty status cell visible at \(category.rawValue)")
+                let emptyNeeded = assertFits(emptyCell, label: "empty files status (\(category.rawValue))")
+                for visiblePath in list.indexPathsForVisibleItems {
+                    guard fileSections.indices.contains(visiblePath.section) else { continue }
+                    let section = fileSections[visiblePath.section]
+                    guard section == .coverRow || section == .status,
+                          let cell = list.cellForItem(at: visiblePath) else { continue }
+                    _ = assertFits(cell, label: "visible \(section) on files (\(category.rawValue))")
+                }
+
+                return (maxHeaderNeeded, emptyNeeded)
+            }
+
+            let ax5 = try await checkCategory(.accessibilityExtraExtraExtraLarge)
+            let large = try await checkCategory(.large)
+            #expect(ax5.maxHeaderNeeded > 36, "AX5 header (\(ax5.maxHeaderNeeded)) exceeds old 36 pt estimate")
+            #expect(ax5.maxHeaderNeeded > large.maxHeaderNeeded, "AX5 header (\(ax5.maxHeaderNeeded)) taller than .large (\(large.maxHeaderNeeded))")
+            #expect(ax5.emptyNeeded > large.emptyNeeded, "AX5 empty state (\(ax5.emptyNeeded)) taller than .large (\(large.emptyNeeded))")
+        }
+    }
+
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.
     @MainActor final class StubHost: ChatGalleryHost {
         struct NoteCall {

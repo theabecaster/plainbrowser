@@ -154,6 +154,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var pageTaskTurns: [ChatGalleryTab: Int] = [:]
     private var pageTaskTurn = 0
     private let notice = ChatGalleryNotice()
+    private let galleryHeights = ChatGalleryHeightCache()
 
     /// What decides the list's sections, apart from the gallery's items.
     nonisolated struct Structure: Equatable, Sendable {
@@ -207,6 +208,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             self?.update()
         }
         MessagesObservation.track(self) { [weak self] in self?.update() }
+        _ = registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ChatInfoViewController, _) in
+            controller.galleryHeights.invalidate()
+            controller.collectionView?.collectionViewLayout.invalidateLayout()
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -2175,6 +2180,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return snapshot.numberOfItems(inSection: section) == 0
     }
 
+    private func statusItem(in section: Section) -> Item? {
+        guard let snapshot = appliedSnapshot, snapshot.indexOfSection(section) != nil else { return nil }
+        return snapshot.itemIdentifiers(inSection: section).first
+    }
+
     private func layoutSection(_ section: Section, environment: any NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
         func list(header: Bool, separators: Bool = true) -> NSCollectionLayoutSection {
             var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
@@ -2197,18 +2207,30 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             s.contentInsets.top = Spacing.m
             s.contentInsets.bottom = section == .settings ? Spacing.m : 0
             return s
-        case .tabs, .status, .coverRow:
-            let size = NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1), heightDimension: section == .tabs ? .absolute(ChatGalleryTabsBar.height) : .estimated(200)
-            )
+        case .tabs:
+            let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(ChatGalleryTabsBar.height))
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
+            return NSCollectionLayoutSection(group: group)
+        case .status, .coverRow:
+            guard let item = statusItem(in: section) else {
+                let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(1))
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
+                let s = NSCollectionLayoutSection(group: group)
+                s.contentInsets = .zero
+                return s
+            }
+            let insets: NSDirectionalEdgeInsets = section == .status
+                ? NSDirectionalEdgeInsets(top: Spacing.xl * 2, leading: Spacing.l, bottom: Spacing.xl * 2, trailing: Spacing.l)
+                : NSDirectionalEdgeInsets(top: Spacing.s, leading: Spacing.l, bottom: Spacing.m, trailing: Spacing.l)
+            let itemWidth = environment.container.effectiveContentSize.width - insets.leading - insets.trailing
+            let traits = traitCollection
+            let height = galleryHeights.statusHeight(for: item, width: itemWidth, traits: traits) {
+                statusSizingConfiguration(for: item, traits: traits)
+            }
+            let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height))
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
             let s = NSCollectionLayoutSection(group: group)
-            if section == .status, !isEmptySection(section) {
-                s.contentInsets = NSDirectionalEdgeInsets(top: Spacing.xl * 2, leading: Spacing.l, bottom: Spacing.xl * 2, trailing: Spacing.l)
-            }
-            if section == .coverRow, !isEmptySection(section) {
-                s.contentInsets = NSDirectionalEdgeInsets(top: Spacing.s, leading: Spacing.l, bottom: Spacing.m, trailing: Spacing.l)
-            }
+            s.contentInsets = insets
             return s
         case .pinned(let tab), .month(let tab, _):
             if isEmptySection(section) {
@@ -2231,13 +2253,70 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let s = NSCollectionLayoutSection(group: group)
             s.interGroupSpacing = gap
             s.contentInsets.bottom = Spacing.s
+            let headerHeight = galleryHeights.headerHeight(for: section, width: width, traits: traitCollection)
             let header = NSCollectionLayoutBoundarySupplementaryItem(
-                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
+                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(headerHeight)),
                 elementKind: UICollectionView.elementKindSectionHeader, alignment: .top
             )
             s.boundarySupplementaryItems = [header]
             return s
         }
+    }
+
+    static func headerContent(title: String?, mediaLeading: Bool) -> UIListContentConfiguration {
+        var content = UIListContentConfiguration.header()
+        content.directionalLayoutMargins.top = Spacing.s
+        content.directionalLayoutMargins.bottom = Spacing.xs
+        content.text = title
+        content.textProperties.color = Palette.inkSecondary
+        if mediaLeading { content.directionalLayoutMargins.leading = Spacing.l + 4 }
+        return content
+    }
+
+    @ViewBuilder
+    private func statusContentView(for item: Item) -> some View {
+        switch item {
+        case .cover(let fills):
+            ChatGalleryCoverView(fills: fills) { [weak self] in self?.showAll() }
+        case .empty(let tab):
+            PaperEmptyState(message: MessagesWording.galleryEmpty(tab), systemImage: Self.emptySymbol(tab))
+                .accessibilityIdentifier("chat.gallery.empty")
+        default:
+            ProgressView().frame(maxWidth: .infinity).accessibilityIdentifier("chat.gallery.loading")
+        }
+    }
+
+    private func statusSizingConfiguration(for item: Item, traits: UITraitCollection) -> any UIContentConfiguration {
+        let dynamicTypeSize = SwiftUI.DynamicTypeSize(traits.preferredContentSizeCategory)
+        let horizontalSizeClass: UserInterfaceSizeClass? = switch traits.horizontalSizeClass {
+        case .compact: .compact
+        case .regular: .regular
+        default: nil
+        }
+        let verticalSizeClass: UserInterfaceSizeClass? = switch traits.verticalSizeClass {
+        case .compact: .compact
+        case .regular: .regular
+        default: nil
+        }
+        let legibilityWeight: SwiftUI.LegibilityWeight? = switch traits.legibilityWeight {
+        case .bold: .bold
+        case .regular: .regular
+        default: nil
+        }
+        let layoutDirection: SwiftUI.LayoutDirection? = switch traits.layoutDirection {
+        case .rightToLeft: .rightToLeft
+        case .leftToRight: .leftToRight
+        default: nil
+        }
+        return UIHostingConfiguration {
+            statusContentView(for: item)
+                .transformEnvironment(\.dynamicTypeSize) { if let dynamicTypeSize { $0 = dynamicTypeSize } }
+                .transformEnvironment(\.horizontalSizeClass) { if let horizontalSizeClass { $0 = horizontalSizeClass } }
+                .transformEnvironment(\.verticalSizeClass) { if let verticalSizeClass { $0 = verticalSizeClass } }
+                .transformEnvironment(\.legibilityWeight) { if let legibilityWeight { $0 = legibilityWeight } }
+                .transformEnvironment(\.layoutDirection) { if let layoutDirection { $0 = layoutDirection } }
+        }
+        .margins(.all, 0)
     }
 
     // MARK: Cells
@@ -2267,15 +2346,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let status = UICollectionView.CellRegistration<UICollectionViewCell, Item> { [weak self] cell, _, item in
             guard let self else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                switch item {
-                case .cover(let fills):
-                    ChatGalleryCoverView(fills: fills) { [weak self] in self?.showAll() }
-                case .empty(let tab):
-                    PaperEmptyState(message: MessagesWording.galleryEmpty(tab), systemImage: Self.emptySymbol(tab))
-                        .accessibilityIdentifier("chat.gallery.empty")
-                default:
-                    ProgressView().frame(maxWidth: .infinity).accessibilityIdentifier("chat.gallery.loading")
-                }
+                self.statusContentView(for: item)
             }
             .margins(.all, 0)
         }
@@ -2288,13 +2359,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) {
             [weak self] cell, _, indexPath in
             guard let self, let section = self.dataSource.sectionIdentifier(for: indexPath.section) else { return }
-            var content = UIListContentConfiguration.header()
-            content.directionalLayoutMargins.top = Spacing.s
-            content.directionalLayoutMargins.bottom = Spacing.xs
-            content.text = Self.title(of: section)
-            content.textProperties.color = Palette.inkSecondary
-            if self.selectedTab == .media { content.directionalLayoutMargins.leading = Spacing.l + 4 }
-            cell.contentConfiguration = content
+            cell.contentConfiguration = Self.headerContent(title: self.galleryHeights.title(for: section), mediaLeading: self.selectedTab == .media)
             cell.backgroundConfiguration = .clear()
             cell.accessibilityTraits = .header
         }
@@ -3942,6 +4007,162 @@ final class ChatGalleryNotice {
             try? await Task.sleep(for: .seconds(2.5))
             guard let self, !Task.isCancelled else { return }
             UIView.animate(withDuration: Motion.crossfadeDuration) { self.label.alpha = 0 }
+        }
+    }
+}
+
+// MARK: - Measured heights
+
+/// Measured `.absolute` heights for the media gallery's section headers and `.status`/`.coverRow`
+/// items, cached per (kind, text/item, width, preferredContentSizeCategory) so compositional
+/// layout stays off its estimated solver during gallery landings.
+@MainActor
+private final class ChatGalleryHeightCache {
+    nonisolated enum Kind: Hashable, Sendable {
+        case header(String)
+        case status(ChatInfoViewController.Item)
+    }
+
+    nonisolated struct Key: Hashable, Sendable {
+        var kind: Kind
+        var widthKey: Int
+        var category: UIContentSizeCategory
+    }
+
+    private var heights: [Key: CGFloat] = [:]
+    private var sectionTitles: [ChatInfoViewController.Section: String] = [:]
+    private let headerSizingCell = UICollectionViewListCell()
+
+    func invalidate() {
+        heights.removeAll()
+        sectionTitles.removeAll()
+        headerSizingCell.contentConfiguration = nil
+    }
+
+    func title(for section: ChatInfoViewController.Section) -> String? {
+        if let cached = sectionTitles[section] { return cached }
+        guard let value = ChatInfoViewController.title(of: section) else { return nil }
+        sectionTitles[section] = value
+        return value
+    }
+
+    func headerHeight(for section: ChatInfoViewController.Section, width: CGFloat, traits: UITraitCollection) -> CGFloat {
+        guard width > 0 else { return 1 }
+        let title = title(for: section) ?? ""
+        let key = Key(kind: .header(title), widthKey: Self.widthKey(width), category: traits.preferredContentSizeCategory)
+        if let cached = heights[key] { return cached }
+        let measured = measureHeader(title: title, width: width, traits: traits)
+        heights[key] = measured
+        return measured
+    }
+
+    func statusHeight(
+        for item: ChatInfoViewController.Item,
+        width: CGFloat,
+        traits: UITraitCollection,
+        content: () -> any UIContentConfiguration
+    ) -> CGFloat {
+        guard width > 0 else { return 1 }
+        let key = Key(kind: .status(item), widthKey: Self.widthKey(width), category: traits.preferredContentSizeCategory)
+        if let cached = heights[key] { return cached }
+        let measured = measureStatus(width: width, traits: traits, content: content)
+        heights[key] = measured
+        return measured
+    }
+
+    private static func widthKey(_ width: CGFloat) -> Int {
+        Int((width * 100).rounded())
+    }
+
+    private func measureHeader(title: String, width: CGFloat, traits: UITraitCollection) -> CGFloat {
+        let cell = headerSizingCell
+        Self.applyTraits(traits, to: cell)
+        cell.updateTraitsIfNeeded()
+        var measured: CGFloat = 0
+        traits.performAsCurrent {
+            let content = ChatInfoViewController.headerContent(title: title, mediaLeading: true)
+            cell.contentConfiguration = content.updated(for: cell.configurationState)
+            cell.backgroundConfiguration = .clear()
+            cell.updateTraitsIfNeeded()
+            cell.bounds = CGRect(x: 0, y: 0, width: width, height: UIView.layoutFittingCompressedSize.height)
+            let size = cell.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            )
+            measured = size.height
+        }
+        return max(1, ceil(measured))
+    }
+
+    private func measureStatus(
+        width: CGFloat,
+        traits: UITraitCollection,
+        content: () -> any UIContentConfiguration
+    ) -> CGFloat {
+        let cell = UICollectionViewCell()
+        Self.applyTraits(traits, to: cell)
+        cell.updateTraitsIfNeeded()
+        var measured: CGFloat = 0
+        traits.performAsCurrent {
+            cell.contentConfiguration = content()
+            cell.updateTraitsIfNeeded()
+            cell.bounds = CGRect(x: 0, y: 0, width: width, height: UIView.layoutFittingCompressedSize.height)
+            let size = cell.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            )
+            measured = size.height
+        }
+        return max(1, ceil(measured))
+    }
+
+    private static func applyTraits(_ traits: UITraitCollection, to view: UIView) {
+        if traits.preferredContentSizeCategory != .unspecified {
+            view.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
+        } else {
+            view.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+        }
+        if traits.horizontalSizeClass != .unspecified {
+            view.traitOverrides.horizontalSizeClass = traits.horizontalSizeClass
+        } else {
+            view.traitOverrides.remove(UITraitHorizontalSizeClass.self)
+        }
+        if traits.verticalSizeClass != .unspecified {
+            view.traitOverrides.verticalSizeClass = traits.verticalSizeClass
+        } else {
+            view.traitOverrides.remove(UITraitVerticalSizeClass.self)
+        }
+        if traits.displayScale > 0 {
+            view.traitOverrides.displayScale = traits.displayScale
+        } else {
+            view.traitOverrides.remove(UITraitDisplayScale.self)
+        }
+        if traits.layoutDirection != .unspecified {
+            view.traitOverrides.layoutDirection = traits.layoutDirection
+        } else {
+            view.traitOverrides.remove(UITraitLayoutDirection.self)
+        }
+        if traits.legibilityWeight != .unspecified {
+            view.traitOverrides.legibilityWeight = traits.legibilityWeight
+        } else {
+            view.traitOverrides.remove(UITraitLegibilityWeight.self)
+        }
+        if traits.userInterfaceIdiom != .unspecified {
+            view.traitOverrides.userInterfaceIdiom = traits.userInterfaceIdiom
+        } else {
+            view.traitOverrides.remove(UITraitUserInterfaceIdiom.self)
+        }
+        if traits.userInterfaceStyle != .unspecified {
+            view.traitOverrides.userInterfaceStyle = traits.userInterfaceStyle
+        } else {
+            view.traitOverrides.remove(UITraitUserInterfaceStyle.self)
+        }
+        if traits.accessibilityContrast != .unspecified {
+            view.traitOverrides.accessibilityContrast = traits.accessibilityContrast
+        } else {
+            view.traitOverrides.remove(UITraitAccessibilityContrast.self)
         }
     }
 }

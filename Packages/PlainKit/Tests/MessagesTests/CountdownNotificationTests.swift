@@ -92,7 +92,8 @@ import UserNotifications
         await env.runner.waitUntilIdle()
 
         let expectedScopedID = CountdownNotifications.reminderID(accountTag: Self.accountTag, key: "active1")
-        #expect(env.notifications.pendingSnapshot().map(\.id) == [expectedScopedID])
+        let pendingIDsAfterLaunch = env.notifications.pendingSnapshot().map { $0.id }
+        #expect(pendingIDsAfterLaunch == [expectedScopedID])
         #expect(env.notifications.deliveredSnapshot().isEmpty)
 
         // Seed another legacy 2-part ID and verify sign-out clears both 3-part and legacy 2-part IDs.
@@ -299,8 +300,10 @@ import UserNotifications
     /// S13: In, Late, Can't answer without opening Plain (`options: []`), as Reply does.
     @Test func categoryButtonsOptions() {
         let category = CountdownNotifications.categories.first { $0.identifier == CountdownNotifications.category }
-        #expect(category?.actions.map(\.identifier) == [CountdownNotifications.answerIn, CountdownNotifications.answerLate, CountdownNotifications.answerOut])
-        #expect(category?.actions.allSatisfy { $0.options.isEmpty } == true)
+        let actionIdentifiers = category?.actions.map { $0.identifier }
+        let allActionsEmptyOptions = category?.actions.allSatisfy { $0.options.isEmpty }
+        #expect(actionIdentifiers == [CountdownNotifications.answerIn, CountdownNotifications.answerLate, CountdownNotifications.answerOut])
+        #expect(allActionsEmptyOptions == true)
         #expect(CountdownNotifications.answer(forAction: CountdownNotifications.answerLate) == .late)
         // The sender's Nudge opens Plain.
         let mine = CountdownNotifications.categories.first { $0.identifier == CountdownNotifications.senderReminderCategory }

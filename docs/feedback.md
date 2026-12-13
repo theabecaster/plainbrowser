@@ -56,6 +56,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     again before `lastDrawn` is recorded: one extra redraw, no wrong content.
   - Every touched receive batch sends the countdown trigger twice (after commit and after the
     network work). Harmless, the runner coalesces; drop the second one.
+- **Countdowns: a held countdown whose fold ages out keeps its pushed card until a read (lead,
+  2026-12-13, not a new rule):** a fold this phone held can disappear without Delete or Block,
+  when the countdown passes the 6-hour lookup horizon in `EngineCountdownFacts`. The model has no
+  rule that ends the card at that moment, so the product does not either: the pushed card stays
+  until the next qualifying queue read, then ends under row 8 (`13.4#8end`). Worst case, with no
+  qualifying read at all (Plain never runs), the card stays until the system ends it: a Live
+  Activity is active for at most 8 hours from its start, then stays on the Lock Screen for at
+  most 4 more (ActivityKit, "Displaying live data with Live Activities", read 2026-12-13), so 12
+  hours at most. By then the server's zero update (`"z": 1`) has already turned it to Ended with
+  no buttons. If this ever needs to end sooner, it is a model change first: a §13.4 row (for
+  example `8evicted`), state for "previously held", a reducer action that evicts the fold, and
+  explorer and differential coverage.
 
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the

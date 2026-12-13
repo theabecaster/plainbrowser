@@ -11,7 +11,7 @@ import Testing
 /// & account scoping, `CountdownAccountEffectsStore`, `ServerTime` + `SystemCountdownClock`,
 /// `SystemCountdownRecordStore` + backward-compatible `CountdownActivityRecord`, and
 /// `EngineCountdownFacts`.
-@Suite(.serialized, .timeLimit(.minutes(3))) struct CountdownEffectsStorageTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownEffectsStorageTests {
     // MARK: 1. m18 -> m19 Migration & Backfill
 
     @Test func m18ToM19BackfillsRemindersAndMatchesFreshStore() throws {
@@ -78,11 +78,14 @@ import Testing
             }
         }
         #expect(rows.count == 3)
-        let fired = try #require(rows.first { $0.key == "k_fired" })
+        let firedRow = rows.first { $0.key == "k_fired" }
+        let fired = try #require(firedRow)
         #expect(fired.remState == 4 && fired.remFireMs == nil && fired.suppressed == 1)
-        let sched = try #require(rows.first { $0.key == "k_sched" })
+        let schedRow = rows.first { $0.key == "k_sched" }
+        let sched = try #require(schedRow)
         #expect(sched.remState == 2 && sched.remFireMs == 2_222_000)
-        let idle = try #require(rows.first { $0.key == "k_idle" })
+        let idleRow = rows.first { $0.key == "k_idle" }
+        let idle = try #require(idleRow)
         #expect(idle.remState == 0 && idle.remFireMs == nil)
 
         // Backfilled countdown_known preserves existing countdowns with created_at for 13.4#8left.
@@ -508,7 +511,7 @@ import Testing
             goingNames: ["Hidden"],
             isMine: true
         )
-        await store.write(revCounter: 6, records: ["k-full": full, "k-redacted": redacted])
+        try await store.write(revCounter: 6, records: ["k-full": full, "k-redacted": redacted])
 
         let freshStore = SystemCountdownRecordStore(url: fileURL)
         let readBack = await freshStore.readAll()
@@ -551,7 +554,7 @@ import Testing
         #expect(corruptRead.records.isEmpty)
 
         // 5. Writing empty removes the file; absent file is unlocked and reads empty.
-        await freshStore.write(revCounter: 7, records: [:])
+        try await freshStore.write(revCounter: 7, records: [:])
         #expect(!FileManager.default.fileExists(atPath: fileURL.path))
         let emptyUnlocked = await freshStore.isUnlocked()
         #expect(emptyUnlocked == true)
@@ -649,7 +652,8 @@ import Testing
         #expect(benSnap.signedInAccountTag != nil)
         #expect(benSnap.signedInAccountTag == expectedBenTag)
 
-        let benFold = try #require(benSnap.foldsByKey.values.first { $0.messageID == msgID })
+        let benFoldRaw = benSnap.foldsByKey.values.first { $0.messageID == msgID }
+        let benFold = try #require(benFoldRaw)
         let key = benFold.key
         #expect(benFold.conversationID == group)
         #expect(benFold.messageID == msgID)
@@ -1025,7 +1029,7 @@ import Testing
             words: .full, label: "Dinner", senderName: "Ana", startServerMs: 1_700_000_000_000,
             selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: ["Ben"], isMine: false
         )
-        let seeded = await recordStore.update { rev, records -> Bool in
+        let seeded = try await recordStore.update { rev, records -> Bool in
             rev += 1
             var rec = baseRecord
             rec.rev = rev
@@ -1038,14 +1042,14 @@ import Testing
         #expect(snap1.records["k1"]?.label == "Dinner")
 
         // Sign-out deletion runs through the same actor and advances revCounter even as the file goes.
-        let removed = await recordStore.removeRecords(forAccountTag: "acctA")
+        let removed = try await recordStore.removeRecords(forAccountTag: "acctA")
         #expect(removed == true)
         let snapAfterSignOut = await recordStore.readAll()
         #expect(snapAfterSignOut.records.isEmpty)
         #expect(snapAfterSignOut.revCounter > snap1.revCounter)
 
         // A delayed tap that read snap1.revCounter (1) is rejected atomically and leaves no record.
-        let staleWrite = await recordStore.update { rev, records -> Bool in
+        let staleWrite = try await recordStore.update { rev, records -> Bool in
             guard rev == snap1.revCounter else { return false }
             rev += 1
             var rec = baseRecord
@@ -1203,7 +1207,7 @@ import Testing
             words: .full, label: "Lunch", senderName: "Ben", startServerMs: 1_700_000_000_000,
             selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
         )
-        await store.write(revCounter: 2, records: ["kA": recA, "kB": recB])
+        try await store.write(revCounter: 2, records: ["kA": recA, "kB": recB])
 
         // Partial delete (keeping acctB) fails when writeFile fails and preserves disk file.
         fault.setFailWrite(true)
@@ -1308,5 +1312,109 @@ import Testing
         try await store2.setSignOutOpen(for: "acctA")
         #expect(!FileManager.default.fileExists(atPath: legacyURL2.path))
         try await store2.completeSignOut(for: "acctA")
+    }
+
+    /// L2 r2 G4: `SystemCountdownRecordStore.write` and `update` report filesystem write and
+    /// delete failures by throwing `WriteError` without advancing `revCounter`, and succeed once
+    /// the filesystem recovers.
+    @Test func systemRecordStoreWriteAndUpdateThrowOnFailureWithoutAdvancingRev() async throws {
+        final class FaultToggle: @unchecked Sendable {
+            private let lock = NSLock()
+            var failWrite = true
+            var failRemove = false
+            func shouldFailWrite() -> Bool { lock.withLock { failWrite } }
+            func shouldFailRemove() -> Bool { lock.withLock { failRemove } }
+            func setFailWrite(_ v: Bool) { lock.withLock { failWrite = v } }
+            func setFailRemove(_ v: Bool) { lock.withLock { failRemove = v } }
+        }
+        struct SimulatedIOError: Error {}
+
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-g4-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let fileURL = tempDir.appending(path: "countdowns.json")
+        let fault = FaultToggle()
+        let store = SystemCountdownRecordStore(
+            url: fileURL,
+            writeFile: { data, url in
+                if fault.shouldFailWrite() { throw SimulatedIOError() }
+                try data.write(to: url, options: [.atomic])
+            },
+            removeFile: { url in
+                if fault.shouldFailRemove() { throw SimulatedIOError() }
+                try FileManager.default.removeItem(at: url)
+            }
+        )
+
+        let rec = CountdownRecordContent(
+            rev: 1, accountTag: "acctA", key: "k1", conversationID: "c1", messageID: "m1",
+            words: .full, label: "Dinner", senderName: "Ana", startServerMs: 1_700_000_000_000,
+            selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+        )
+
+        // Failing `write` throws `.writeFailed` and does not advance `revCounter`.
+        var threwWrite = false
+        do {
+            try await store.write(revCounter: 1, records: ["k1": rec])
+        } catch let err as SystemCountdownRecordStore.WriteError {
+            threwWrite = (err == .writeFailed)
+        }
+        #expect(threwWrite == true)
+        let afterFailWrite = await store.readAll()
+        #expect(afterFailWrite.revCounter == 0)
+        #expect(afterFailWrite.records.isEmpty)
+
+        // Failing `update` also throws `.writeFailed` and does not advance `revCounter`.
+        var threwUpdate = false
+        do {
+            _ = try await store.update { rev, records -> Bool in
+                rev += 1
+                var stamped = rec
+                stamped.rev = rev
+                records["k1"] = stamped
+                return true
+            }
+        } catch let err as SystemCountdownRecordStore.WriteError {
+            threwUpdate = (err == .writeFailed)
+        }
+        #expect(threwUpdate == true)
+        let afterFailUpdate = await store.readAll()
+        #expect(afterFailUpdate.revCounter == 0)
+        #expect(afterFailUpdate.records.isEmpty)
+
+        // Recover writes: update succeeds and persists rev 1.
+        fault.setFailWrite(false)
+        let wrote = try await store.update { rev, records -> Bool in
+            rev += 1
+            var stamped = rec
+            stamped.rev = rev
+            records["k1"] = stamped
+            return true
+        }
+        #expect(wrote == true)
+        let afterSuccess = await store.readAll()
+        #expect(afterSuccess.revCounter == 1)
+        #expect(afterSuccess.records["k1"]?.label == "Dinner")
+
+        // Failing empty-records removal throws `.deleteFailed` and preserves revCounter & file.
+        fault.setFailRemove(true)
+        var threwDelete = false
+        do {
+            try await store.write(revCounter: 2, records: [:])
+        } catch let err as SystemCountdownRecordStore.WriteError {
+            threwDelete = (err == .deleteFailed)
+        }
+        #expect(threwDelete == true)
+        #expect(FileManager.default.fileExists(atPath: fileURL.path))
+        let afterFailDelete = await store.readAll()
+        #expect(afterFailDelete.revCounter == 1)
+
+        // Recover remove: empty write deletes file cleanly and advances revCounter.
+        fault.setFailRemove(false)
+        try await store.write(revCounter: 2, records: [:])
+        #expect(!FileManager.default.fileExists(atPath: fileURL.path))
+        let afterDelete = await store.readAll()
+        #expect(afterDelete.revCounter == 2)
+        #expect(afterDelete.records.isEmpty)
     }
 }

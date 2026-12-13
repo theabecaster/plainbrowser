@@ -272,6 +272,17 @@ actor MessagesEngine: MessagesBackend {
     /// Ordered countdown triggers buffered while no runner is attached or while attach replay /
     /// serial delivery is in flight (L2 r1 #15).
     var pendingCountdownEffects: [PendingCountdownEffect] = []
+    /// Hard total cap on `pendingCountdownEffects` before lossless overflow compaction triggers;
+    /// injectable for tests (defaults to `CountdownChoices.maxBufferedEffectsBeforeAttach`).
+    var countdownEffectsBufferLimit: Int = CountdownChoices.maxBufferedEffectsBeforeAttach
+    /// Set when `pendingCountdownEffects` overflows `countdownEffectsBufferLimit`; survives detach
+    /// and runner replacement, and clears only after `handleFullReconcile()` completes on an
+    /// attached runner with no newer overflow (L2 r2 part G follow-up 2).
+    var needsFullReconcile = false
+    /// Monotonic epoch bumped whenever `needsFullReconcile` is set or a full-reconcile-derivable
+    /// event is dropped in overflow mode, preventing an in-flight reconcile from clearing a newer
+    /// overflow.
+    var countdownReconcileEpoch: UInt64 = 0
     /// Single serial task delivering buffered/replayed countdown triggers in order on the attached
     /// runner so live events never overtake replay or each other.
     var countdownDeliveryTask: Task<Void, Never>?
@@ -280,8 +291,21 @@ actor MessagesEngine: MessagesBackend {
     var countdownAttachGeneration: UInt64 = 0
     /// In-flight sign-out fast-path task kicked off by `performEraseLocal` / session end (or
     /// replayed on attach) so `signOut()`, `deleteAccount()`, and `confirmAccountSwitch()` can
-    /// await `handleSignOut`.
+    /// await `handleSignOut`. Cleared only when the task finishes (if still current), never while
+    /// a sign-out (live or replayed) is still pending in `pendingCountdownEffects` or in flight.
     var lastCountdownSignOutTask: Task<Void, Never>?
+    /// Number of `.signOut` deliveries currently in flight on any runner (including a superseded
+    /// runner that already popped `.signOut` before replacement or detach).
+    var countdownSignOutsInFlight = 0
+    /// Monotonic generation identifying the current `lastCountdownSignOutTask` so an earlier task
+    /// finishing never clears a newer task's handle.
+    var countdownSignOutTaskGeneration: UInt64 = 0
+    /// Continuation backing the currently active `lastCountdownSignOutTask`; finished only once
+    /// every pending and in-flight sign-out has been applied by a runner (or in `deinit`).
+    var countdownSignOutContinuation: AsyncStream<Void>.Continuation?
+    /// Highest tap sequence committed per countdown `(conversationID/messageID)` so delayed older
+    /// answer writes are dropped rather than overwriting a newer tap (L2 r2 G2).
+    var countdownAnswerSeqByKey: [String: Int] = [:]
     var pushRegistering = false
     var pushRegisterAgain = false
     /// What the last snapshot written for the extensions was made from (its trust generation,
@@ -675,6 +699,7 @@ actor MessagesEngine: MessagesBackend {
         for c in continuations.values { c.finish() }
         for c in scanContinuations.values { c.finish() }
         for c in acceptContinuations.values { c.finish() }
+        countdownSignOutContinuation?.finish()
         try? FileManager.default.removeItem(at: scratchFolder)
     }
 

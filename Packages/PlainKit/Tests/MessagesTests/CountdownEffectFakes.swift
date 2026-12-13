@@ -2,6 +2,7 @@ import Foundation
 @testable import Messages
 import MessagesCore
 import PlainShared
+import Testing
 
 // Deterministic, controllable test fakes for the four effect ports and store-facts source
 // (plan §3.3). Compiles and runs on macOS in `MessagesTests` with zero wall-clock sleeps.
@@ -168,11 +169,12 @@ final class FakeClock: CountdownClockLike, @unchecked Sendable {
 
 /// Deterministic App Group record store fake implementing `CountdownRecordStoreLike`.
 final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
-    enum FakeError: Error, Equatable, Sendable { case signOutDeleteFailed }
+    enum FakeError: Error, Equatable, Sendable { case signOutDeleteFailed, writeFailed }
     typealias BeforeUpdateHook = @Sendable () async -> Void
     private struct State {
         var revCounter = 0, records: [String: CountdownRecordContent] = [:], unlocked = true
-        var failDeletes = false
+        var failDeletes = false, failWrites = false
+        var writeAttempts = 0
         var writtenRecords: [CountdownRecordContent] = []
         var beforeUpdateHook: BeforeUpdateHook? = nil
     }
@@ -182,32 +184,49 @@ final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
         get { state.withLock { $0.failDeletes } }
         set { state.withLock { $0.failDeletes = newValue } }
     }
+    var failWrites: Bool {
+        get { state.withLock { $0.failWrites } }
+        set { state.withLock { $0.failWrites = newValue } }
+    }
+    var writeAttempts: Int { state.withLock { $0.writeAttempts } }
+    func clearWriteAttempts() { state.withLock { $0.writeAttempts = 0 } }
     var writtenRecords: [CountdownRecordContent] { state.withLock { $0.writtenRecords } }
     func clearWrittenRecords() { state.withLock { $0.writtenRecords.removeAll() } }
 
     func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) { snapshot() }
-    func write(revCounter newRev: Int, records newRecords: [String: CountdownRecordContent]) async {
-        state.withLock {
-            $0.revCounter = newRev
-            $0.records = newRecords
-            $0.writtenRecords.append(contentsOf: newRecords.values)
+    func write(revCounter newRev: Int, records newRecords: [String: CountdownRecordContent]) async throws {
+        try state.withLock { s in
+            s.writeAttempts += 1
+            if s.failWrites { throw FakeError.writeFailed }
+            s.revCounter = newRev
+            s.records = newRecords
+            s.writtenRecords.append(contentsOf: newRecords.values)
         }
     }
     @discardableResult
     func update<T: Sendable>(
         _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
-    ) async -> T {
+    ) async throws -> T {
         let hook = state.withLock { $0.beforeUpdateHook }
         if let hook { await hook() }
-        return state.withLock { s in
+        return try state.withLock { s in
+            let beforeRev = s.revCounter
             let beforeRecords = s.records
-            let result = transform(&s.revCounter, &s.records)
-            if s.failDeletes, s.records.count < beforeRecords.count {
+            var nextRev = beforeRev
+            var nextRecords = beforeRecords
+            let result = transform(&nextRev, &nextRecords)
+            if nextRev != beforeRev || nextRecords != beforeRecords {
+                s.writeAttempts += 1
+                if s.failWrites { throw FakeError.writeFailed }
+            }
+            if s.failDeletes, nextRecords.count < beforeRecords.count {
                 // Simulate failed filesystem delete/overwrite keeping deleted keys on disk.
-                for (key, value) in beforeRecords where s.records[key] == nil {
-                    s.records[key] = value
+                for (key, value) in beforeRecords where nextRecords[key] == nil {
+                    nextRecords[key] = value
                 }
             }
+            s.revCounter = nextRev
+            s.records = nextRecords
             for (key, value) in s.records where beforeRecords[key] != value {
                 s.writtenRecords.append(value)
             }
@@ -218,7 +237,7 @@ final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
         let hook = state.withLock { $0.beforeUpdateHook }
         if let hook { await hook() }
         try state.withLock { s in
-            if s.failDeletes { throw FakeError.signOutDeleteFailed }
+            if s.failDeletes || s.failWrites { throw FakeError.signOutDeleteFailed }
             s.records = s.records.filter { _, rec in
                 !CountdownEffects.matchesSignOutTarget(
                     artifactAccountTag: rec.accountTag,
@@ -409,6 +428,7 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
         var startAttempts = 0
         var updateCalls: [RecordedUpdateCall] = []
         var beforeUpdateHook: (@Sendable () -> Void)? = nil
+        var beforeEndHook: (@Sendable (String) async -> Void)? = nil
     }
 
     private let clock: FakeClock, recordStore: FakeRecordStore, state = Locked(State())
@@ -425,6 +445,7 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     var updateCalls: [RecordedUpdateCall] { state.withLock { $0.updateCalls } }
     func clearUpdateCalls() { state.withLock { $0.updateCalls.removeAll() } }
     func setBeforeUpdateHook(_ hook: (@Sendable () -> Void)?) { state.withLock { $0.beforeUpdateHook = hook } }
+    func setBeforeEndHook(_ hook: (@Sendable (String) async -> Void)?) { state.withLock { $0.beforeEndHook = hook } }
     var bufferedEventCount: Int { state.withLock { $0.bufferedEvents.count } }
 
     func areActivitiesEnabled() async -> Bool { state.withLock { $0.enabled } }
@@ -475,6 +496,10 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     }
 
     func end(cardID: String, timestampSeconds: Int64) async throws {
+        let hook = state.withLock { $0.beforeEndHook }
+        if let hook {
+            await hook(cardID)
+        }
         try await calls.submit(.end) { [self] in
             try state.withLock { s in
                 if s.failNextCall { s.failNextCall = false; throw FakeError.endFailed }
@@ -598,6 +623,12 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     typealias CatchUpHandler = @Sendable (inout CountdownFactsSnapshot) -> Bool
     typealias BeforeCatchUpHook = @Sendable () async -> Void
 
+    private struct AnswerSeqKey: Hashable {
+        var accountTag: String?
+        var sessionEpoch: Int
+        var key: String
+    }
+
     private struct State {
         var snapshot: CountdownFactsSnapshot
         var customAnswerHandler: AnswerHandler? = nil
@@ -606,6 +637,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         var customCatchUpHandler: CatchUpHandler? = nil
         var beforeCatchUpHook: BeforeCatchUpHook? = nil
         var recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] = []
+        var highestAnswerSeqByKey: [AnswerSeqKey: Int] = [:]
         var catchUpRequests = 0, signOutCompletions: [String] = []
         var failSignOutPersist = false
     }
@@ -652,7 +684,8 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         _ answer: CountdownAnswer?,
         for key: String,
         fromRow: Bool,
-        expectedOwnership: CountdownOpOwnership?
+        expectedOwnership: CountdownOpOwnership?,
+        answerSeq: Int?
     ) async -> CountdownAnswerOutcome {
         let hook = state.withLock { $0.beforeAnswerHook }
         if let hook {
@@ -661,6 +694,17 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         return state.withLock { s in
             if let expectedOwnership, !expectedOwnership.matchesSignedIn(s.snapshot) {
                 return .ignoredNotAnswerable
+            }
+            if let answerSeq {
+                let seqKey = AnswerSeqKey(
+                    accountTag: s.snapshot.signedInAccountTag,
+                    sessionEpoch: s.snapshot.sessionEpoch,
+                    key: key
+                )
+                if let highest = s.highestAnswerSeqByKey[seqKey], answerSeq <= highest {
+                    return .ignoredNotAnswerable
+                }
+                s.highestAnswerSeqByKey[seqKey] = answerSeq
             }
             s.recordedAnswers.append((answer, key, fromRow))
             if let handler = s.customAnswerHandler { return handler(answer, key, fromRow, &s.snapshot) }
@@ -765,5 +809,115 @@ final class FakeCountdownEnvironment: @unchecked Sendable {
         let next = await simulateProcessCrash(lockDirectory: lockDirectory)
         facts.simulateRelaunch()
         return next
+    }
+}
+
+private enum BoundedRaceResult<T: Sendable>: Sendable {
+    case finished(T)
+    case timedOut
+    case cancelled
+}
+
+private final class BoundedAwaitGate<T: Sendable>: @unchecked Sendable {
+    enum Outcome: Sendable {
+        case value(T)
+        case failure(any Error)
+        case cancelled
+    }
+
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Outcome, Never>?
+    private var pending: Outcome?
+    private var done = false
+
+    func wait() async -> Outcome {
+        await withCheckedContinuation { cont in
+            let immediate: Outcome? = {
+                lock.lock(); defer { lock.unlock() }
+                if let pending {
+                    done = true
+                    return pending
+                }
+                continuation = cont
+                return nil
+            }()
+            if let immediate {
+                cont.resume(returning: immediate)
+            }
+        }
+    }
+
+    func finish(_ outcome: Outcome) {
+        let cont: CheckedContinuation<Outcome, Never>? = {
+            lock.lock(); defer { lock.unlock() }
+            guard !done else { return nil }
+            done = true
+            if let existing = continuation {
+                continuation = nil
+                return existing
+            }
+            pending = outcome
+            return nil
+        }()
+        cont?.resume(returning: outcome)
+    }
+}
+
+/// Awaits `operation` with a time bound using structured concurrency (a task group racing the
+/// operation against a sleep). If the bound expires, records a test failure naming `label`,
+/// cancels what it can, and returns `nil` instead of hanging.
+@discardableResult
+func awaitBounded<T: Sendable>(
+    _ label: String,
+    // 10 s default: generous enough that normal async hops never flake on a loaded test Mac,
+    // while failing fast with the stuck await's label well under the 1-minute suite time limit.
+    seconds: Double = 10,
+    fileID: String = #fileID,
+    line: Int = #line,
+    _ operation: @escaping @Sendable () async throws -> T
+) async throws -> T? {
+    try await withThrowingTaskGroup(of: BoundedRaceResult<T>.self) { group in
+        group.addTask {
+            let gate = BoundedAwaitGate<T>()
+            let runner = Task {
+                do {
+                    let value = try await operation()
+                    gate.finish(.value(value))
+                } catch {
+                    gate.finish(.failure(error))
+                }
+            }
+            let outcome = await withTaskCancellationHandler {
+                await gate.wait()
+            } onCancel: {
+                runner.cancel()
+                gate.finish(.cancelled)
+            }
+            switch outcome {
+            case .value(let value):
+                return .finished(value)
+            case .failure(let error):
+                throw error
+            case .cancelled:
+                return .cancelled
+            }
+        }
+        group.addTask {
+            try await Task.sleep(for: .seconds(seconds))
+            return .timedOut
+        }
+        while let first = try await group.next() {
+            group.cancelAll()
+            switch first {
+            case .finished(let value):
+                return value
+            case .timedOut:
+                Issue.record("Timed out after \(seconds)s waiting for \(label) (\(fileID):\(line))")
+                return nil
+            case .cancelled:
+                throw CancellationError()
+            }
+        }
+        return nil
     }
 }

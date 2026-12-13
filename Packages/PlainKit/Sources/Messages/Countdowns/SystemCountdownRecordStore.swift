@@ -19,6 +19,13 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         case verificationFailed
     }
 
+    /// Failures surfaced when writing or deleting the App Group countdown record file fails (L2 r2 G4).
+    public enum WriteError: Error, Equatable, Sendable {
+        case encodeFailed
+        case writeFailed
+        case deleteFailed
+    }
+
     public nonisolated let url: URL?
     private let readFile: @Sendable (URL) throws -> Data
     private let writeFile: @Sendable (Data, URL) throws -> Void
@@ -51,20 +58,20 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         readAllSync()
     }
 
-    public func write(revCounter: Int, records: [String: CountdownRecordContent]) async {
-        writeSync(revCounter: revCounter, records: records)
+    public func write(revCounter: Int, records: [String: CountdownRecordContent]) async throws {
+        try writeSync(revCounter: revCounter, records: records)
     }
 
     @discardableResult
     public func update<T: Sendable>(
         _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
-    ) async -> T {
+    ) async throws -> T {
         let before = readAllSync()
         var rev = before.revCounter
         var records = before.records
         let result = transform(&rev, &records)
         if rev != before.revCounter || records != before.records {
-            writeSync(revCounter: rev, records: records)
+            try writeSync(revCounter: rev, records: records)
         }
         return result
     }
@@ -198,11 +205,22 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         return (lastRevCounter, records)
     }
 
-    private func writeSync(revCounter: Int, records: [String: CountdownRecordContent]) {
-        if revCounter > lastRevCounter { lastRevCounter = revCounter }
-        guard let url else { return }
+    private func writeSync(revCounter: Int, records: [String: CountdownRecordContent]) throws {
+        guard let url else {
+            if revCounter > lastRevCounter { lastRevCounter = revCounter }
+            return
+        }
         if records.isEmpty {
-            try? removeFile(url)
+            if FileManager.default.fileExists(atPath: url.path) {
+                do {
+                    try removeFile(url)
+                } catch {
+                    if !Self.isFileNotFoundError(error) {
+                        throw WriteError.deleteFailed
+                    }
+                }
+            }
+            if revCounter > lastRevCounter { lastRevCounter = revCounter }
             return
         }
         var encoded: [String: CountdownActivityRecord] = [:]
@@ -227,8 +245,18 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 isMine: content.isMine
             )
         }
-        guard let data = try? JSONEncoder().encode(encoded) else { return }
-        try? writeFile(data, url)
+        let data: Data
+        do {
+            data = try JSONEncoder().encode(encoded)
+        } catch {
+            throw WriteError.encodeFailed
+        }
+        do {
+            try writeFile(data, url)
+        } catch {
+            throw WriteError.writeFailed
+        }
+        if revCounter > lastRevCounter { lastRevCounter = revCounter }
     }
 
     /// Returns `false` when `countdowns.json` exists on disk but cannot be read due to file data
@@ -252,6 +280,22 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 return true
             }
             if nsError.domain == NSPOSIXErrorDomain && (nsError.code == Int(EPERM) || nsError.code == Int(EACCES)) {
+                return true
+            }
+            current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+            depth += 1
+        }
+        return false
+    }
+
+    private static func isFileNotFoundError(_ error: any Error) -> Bool {
+        var current: NSError? = error as NSError
+        var depth = 0
+        while let nsError = current, depth < 8 {
+            if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileNoSuchFileError {
+                return true
+            }
+            if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT) {
                 return true
             }
             current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError

@@ -193,13 +193,14 @@ public protocol ActivityKitLike: Sendable {
 /// Port over the App Group countdown record store read by Live Activity views (§13.4, G9).
 public protocol CountdownRecordStoreLike: Sendable {
     func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent])
-    func write(revCounter: Int, records: [String: CountdownRecordContent]) async
+    func write(revCounter: Int, records: [String: CountdownRecordContent]) async throws
     /// Atomic read-modify-write serialized on the record store. Reads the current `(revCounter,
-    /// records)`, invokes `transform`, and writes atomically when `revCounter` or `records` changed.
+    /// records)`, invokes `transform`, and writes atomically when `revCounter` or `records` changed,
+    /// throwing if persisting or deleting the backing file fails (L2 r2 G4).
     @discardableResult
     func update<T: Sendable>(
         _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
-    ) async -> T
+    ) async throws -> T
     /// Atomically removes every App Group record matching `signOutTag` (for wildcard `*`, every
     /// record not belonging to `keepingAccountTag`; for a specific tag, that tag and legacy
     /// untagged records), persists or deletes the file, and verifies on disk — throwing on any
@@ -216,8 +217,8 @@ public extension CountdownRecordStoreLike {
     /// and advances `revCounter` so any concurrent write that read prior state fails its revision
     /// check and cannot resurrect deleted records.
     @discardableResult
-    func removeRecords(forAccountTag accountTag: String) async -> Bool {
-        await update { revCounter, records in
+    func removeRecords(forAccountTag accountTag: String) async throws -> Bool {
+        try await update { revCounter, records in
             let beforeCount = records.count
             records = records.filter { _, rec in
                 !CountdownEffects.matchesSignOutTarget(

@@ -331,7 +331,7 @@ public enum CountdownEffects {
     static func cardKept(
         _ input: CountdownKeyInput, pushed: Bool, _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> Bool {
-        guard let f = input.fold else { return false }
+        guard let f = input.fold, !input.conversationDeleted, !input.senderBlocked else { return false }
         guard eligible(f, ctx),
               f.effectiveAnswer != .out,
               !input.local.stopMark,
@@ -359,6 +359,15 @@ public enum CountdownEffects {
         if input.conversationLeft { return true }
         guard let f = input.fold else { return false }
         return !f.member || (f.isMine && f.senderLeft)
+    }
+
+    /// True when `!held` yet durable facts already prove this countdown's artifacts must end at
+    /// once via Row 7 (`13.4#7`, model `Derived.answerable` `!f.deleted && !blocked`) without
+    /// waiting for a queue drain under Row 8: the conversation was deleted or the sender is
+    /// blocked.
+    static func isFoldGoneStop(_ input: CountdownKeyInput) -> Bool {
+        guard input.fold?.held != true else { return false }
+        return input.conversationDeleted || input.senderBlocked
     }
 
     /// Plain may start a local card: `CardKept(pushed: false)`, sampled clock (G2), running with at
@@ -401,7 +410,7 @@ public enum CountdownEffects {
         let f = input.fold
         let held = f?.held == true
         let n = ctx.serverNowMs
-        let w = wants(f, input.local, ctx)
+        let w = !input.conversationDeleted && !input.senderBlocked && wants(f, input.local, ctx)
         var d = CountdownDesired()
 
         // The reminder (§13.3): priority order matches `Effects.desired` line-for-line.
@@ -486,9 +495,13 @@ public enum CountdownEffects {
             }
         }
 
+        let foldGoneStop = isFoldGoneStop(input)
+
         // Row 8: unmatched pushed card ends once a full queue drain whose start generation is
         // later than Plain's first sighting has completed (`completedDrainStartGeneration > seenDrain`).
-        for c in input.liveCards where c.isPushed && !held {
+        // Deleted conversations and blocked senders belong to Row 7 (`13.4#7`) and never wait for
+        // a drain.
+        for c in input.liveCards where c.isPushed && !held && !foldGoneStop {
             if let seenDrain = input.local.seenDrainByCardID[c.id], ctx.completedDrainStartGeneration > seenDrain {
                 appendEnd(c.id, CountdownEffectsRule.cardUnmatchedEnded)
             }
@@ -506,10 +519,11 @@ public enum CountdownEffects {
             appendEnd(pushed[1].id, CountdownEffectsRule.cardSecondPushed)
         }
 
-        // Row 7: CardKept fails (unmatched pushed cards belong to row 8; local cards always need
-        // CardKept, including when `!held` after Delete Conversation, matching `Properties.swift`).
+        // Row 7: CardKept fails (unmatched pushed cards belong to row 8; held cards, deleted or
+        // blocked unheld pushed cards, and all local cards need CardKept, matching
+        // `Derived.answerable` and `Properties.swift`).
         if !mine.isEmpty {
-            let keptPushed = held ? cardKept(input, pushed: true, ctx, cfg) : true
+            let keptPushed = (held || foldGoneStop) ? cardKept(input, pushed: true, ctx, cfg) : true
             let keptLocal = cardKept(input, pushed: false, ctx, cfg)
             for c in mine where !(c.isPushed ? keptPushed : keptLocal) {
                 appendEnd(c.id, CountdownEffectsRule.cardNotKept)
@@ -773,7 +787,11 @@ public enum CountdownEffects {
             let nextRev = (input.record?.rev ?? 0) + 1
             return .writeRecord(key: input.key, content: computeRecord(f, ctx, rev: nextRev))
         }
-        if !desired.needRecord && input.record != nil && mine.isEmpty {
+        // Delete own record once no card is live (`Effects.swift:362`), and always delete a
+        // leftover foreign-account record immediately even while an own unmatched pushed card
+        // waits for a drain (`Properties.swift:245-250` `signedOutClean`, G12).
+        if !desired.needRecord, let existing = input.record,
+           mine.isEmpty || !belongsToSignedInAccount(existing.accountTag, ctx) {
             return .deleteRecord(key: input.key)
         }
         if desired.start, let f = input.fold {

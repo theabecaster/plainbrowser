@@ -2769,6 +2769,7 @@ extension MessagesEngine {
         stopLoops()
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         sessionEpoch += 1
+        countdownAnswerSeqByKey.removeAll()
         forgetOwedBlocksSync()
         endSetupWatches()
         groupChangesRefused = []

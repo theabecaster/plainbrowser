@@ -12,7 +12,7 @@ import Testing
 /// - Seeded random walks over all 8 prefix seeds exercising delay, queue reordering, drops, crashes,
 ///   reboots, clock skew/wall jumps, sign-out/multi-account, sender phone, and multi-countdown
 ///   reminder budget (20) + card room (2).
-@Suite struct CountdownEffectsPropertyTests {
+@Suite(.timeLimit(.minutes(1))) struct CountdownEffectsPropertyTests {
     static let accountA = "acctA"
     static let accountB = "acctB"
     static let baseNowMs: UInt64 = 10_000_000
@@ -144,7 +144,8 @@ import Testing
         #expect(env.activityKit.liveSnapshot().isEmpty)
         #expect(env.recordStore.record(for: "k1") == nil)
         #expect(env.rulesHit.contains(CountdownEffectsRule.cantEndsCardsFirst))
-        #expect(env.facts.recordedAnswers.map(\.answer) == [.out])
+        let recordedAnswers1 = env.facts.recordedAnswers.map { $0.answer }
+        #expect(recordedAnswers1 == [.out])
 
         // Part B: Can't followed by In while local start is in flight drains in strict FIFO order.
         let env2 = Self.makeEnv()
@@ -161,7 +162,8 @@ import Testing
         await env2.runner.waitUntilIdle()
 
         #expect(await env2.runner.waitingTapCount(for: "k1") == 0)
-        #expect(env2.facts.recordedAnswers.map(\.answer) == [.out, .going])
+        let recordedAnswers2 = env2.facts.recordedAnswers.map { $0.answer }
+        #expect(recordedAnswers2 == [.out, .going])
         #expect(env2.rulesHit.contains(CountdownEffectsRule.cantEndsCardsFirst))
         #expect(env2.facts.localState(for: "k1").stopMark == false)
         let replacement = try #require(env2.activityKit.liveSnapshot().first)
@@ -211,7 +213,8 @@ import Testing
             content: CountdownCardContent(endServerMs: Self.baseNowMs + 600_000, zero: false, stamp: 10),
             staleWallMs: Self.baseNowMs + 600_000
         )
-        #expect(env.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+        let liveIDsAfterPush = env.activityKit.liveSnapshot().map { $0.id }
+        #expect(liveIDsAfterPush == [pushed.id])
 
         env.activityKit.deferCalls = true
         await env.runner.handleActivityEvent(.started(pushed))
@@ -360,7 +363,8 @@ import Testing
         await env.runner.runPassAndWait()
 
         let k1ID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "k1")
-        #expect(env.notifications.pendingSnapshot().map(\.id) == [k1ID])
+        let pendingIDsBeforeReboot = env.notifications.pendingSnapshot().map { $0.id }
+        #expect(pendingIDsBeforeReboot == [k1ID])
         #expect(env.activityKit.liveSnapshot().count == 1)
         #expect(env.facts.localState(for: "k1").rem == .armed)
 
@@ -381,7 +385,8 @@ import Testing
         await env.runner.handleDrained()
         await env.runner.waitUntilIdle()
 
-        #expect(env.notifications.pendingSnapshot().map(\.id) == [k1ID])
+        let pendingIDsWhileOffline = env.notifications.pendingSnapshot().map { $0.id }
+        #expect(pendingIDsWhileOffline == [k1ID])
         #expect(env.facts.localState(for: "k1").rem == .armed)
         #expect(env.facts.localState(for: "k2").rem == .none)
         #expect(env.activityKit.liveSnapshot().isEmpty)
@@ -391,7 +396,8 @@ import Testing
         env.clock.advanceServer(byMs: 600_000)
         #expect(env.notifications.fire(id: k1ID))
         #expect(env.notifications.rings == 1)
-        #expect(env.notifications.deliveredSnapshot().map(\.key) == ["k1"])
+        let deliveredKeysOffline = env.notifications.deliveredSnapshot().map { $0.key }
+        #expect(deliveredKeysOffline == ["k1"])
 
         // Still offline: k1 reconciles to .consumed; k2 still cannot arm or start a card.
         await env.runner.handleDrained()
@@ -406,9 +412,11 @@ import Testing
         await env.runner.handleTimeChange()
         await env.runner.waitUntilIdle()
 
-        #expect(env.notifications.pendingSnapshot().map(\.key) == ["k2"])
+        let pendingKeysAfterSample = env.notifications.pendingSnapshot().map { $0.key }
+        #expect(pendingKeysAfterSample == ["k2"])
         #expect(env.facts.localState(for: "k2").rem == .armed)
-        #expect(env.activityKit.liveSnapshot().map(\.key) == ["k2"])
+        let liveKeysAfterSample = env.activityKit.liveSnapshot().map { $0.key }
+        #expect(liveKeysAfterSample == ["k2"])
         #expect(env.facts.localState(for: "k1").rem == .consumed)
     }
 
@@ -1218,19 +1226,40 @@ private struct PropertyWalkDriver {
 
         let allowed = CountdownEffects.reminderBudgetAllowedKeys(allInputs, ctx, env.config)
 
-        // Find the exact first non-cardStart step `runOnePass` will execute (sorted by key).
+        // Find the exact first non-cardStart step `runOnePass` will execute (urgent ends/removals
+        // across all keys first, then normal non-start work sorted by key; L2 r2 G4).
         var firstNonStart: (input: CountdownKeyInput, work: CountdownWork)?
         for inp in allInputs {
             let inBudget = allowed.contains(inp.key)
             let d = CountdownEffects.desired(inp, ctx, totalLiveCards: totalLive, env.config, inReminderBudget: inBudget)
             if let rw = CountdownEffects.reminderStep(inp, d, ctx, env.config, inReminderBudget: inBudget) {
-                firstNonStart = (inp, rw)
-                break
+                switch rw {
+                case .begin(.remRemove, _), .begin(.rowRemove, _):
+                    firstNonStart = (inp, rw)
+                default:
+                    break
+                }
+                if firstNonStart != nil { break }
             }
-            if let cw = CountdownEffects.cardStep(inp, d, ctx, env.config) {
-                if case .begin(.cardStart, _) = cw { continue }
+            if let cw = CountdownEffects.cardStep(inp, d, ctx, env.config),
+               case .begin(.cardEnd, _) = cw {
                 firstNonStart = (inp, cw)
                 break
+            }
+        }
+        if firstNonStart == nil {
+            for inp in allInputs {
+                let inBudget = allowed.contains(inp.key)
+                let d = CountdownEffects.desired(inp, ctx, totalLiveCards: totalLive, env.config, inReminderBudget: inBudget)
+                if let rw = CountdownEffects.reminderStep(inp, d, ctx, env.config, inReminderBudget: inBudget) {
+                    firstNonStart = (inp, rw)
+                    break
+                }
+                if let cw = CountdownEffects.cardStep(inp, d, ctx, env.config) {
+                    if case .begin(.cardStart, _) = cw { continue }
+                    firstNonStart = (inp, cw)
+                    break
+                }
             }
         }
 

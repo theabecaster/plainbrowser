@@ -739,6 +739,12 @@ struct CountdownKeyInput: Hashable, Sendable {
     /// True when the signed-in account has left this countdown's conversation, even when the
     /// countdown message itself is not held on this phone (§13.4 row 8left, lead ruling 2026-12-13).
     var conversationLeft: Bool = false
+    /// True when this countdown's conversation (or message) was deleted in durable state, even when
+    /// its fold is no longer held (`13.4#7`, model `Derived.answerable` `!f.deleted`).
+    var conversationDeleted: Bool = false
+    /// True when this countdown's sender is blocked in durable state, even when its fold is no
+    /// longer held (`13.4#7`, model `Derived.answerable` `!blocked`).
+    var senderBlocked: Bool = false
 }
 
 /// What the countdown's effects on a phone should be now (ports model `Desired`, `Effects.swift`;

@@ -190,6 +190,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             foldsByKey: storeResult.foldsByKey,
             localByKey: mergedLocal,
             leftKeys: storeResult.leftKeys,
+            deletedKeys: storeResult.deletedKeys,
+            deletedConversationIDs: storeResult.deletedConversationIDs,
+            blockedKeys: storeResult.blockedKeys,
             sessionEpoch: engineCtx.sessionEpoch,
             drainStartGeneration: engineCtx.drainStartGeneration,
             effectsGeneration: effectsGen
@@ -232,7 +235,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         _ answer: CountdownAnswer?,
         for key: String,
         fromRow: Bool,
-        expectedOwnership: CountdownOpOwnership?
+        expectedOwnership: CountdownOpOwnership?,
+        answerSeq: Int?
     ) async -> CountdownAnswerOutcome {
         let engineCtx = await engine.countdownEffectsContext(ensureTagSecret: ensureTagSecret)
         guard let currentTag = engineCtx.signedInAccountTag,
@@ -288,7 +292,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 answer,
                 messageID: target.messageID,
                 conversationID: target.conversationID,
-                expectedOwnership: ownership
+                expectedOwnership: ownership,
+                answerSeq: answerSeq
             )
             return .accepted
         } catch MessagesError.notSignedIn {
@@ -348,6 +353,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         var foldsByKey: [String: CountdownFoldSnapshot] = [:]
         var localByKey: [String: CountdownLocalState] = [:]
         var leftKeys: Set<String> = []
+        var deletedKeys: Set<String> = []
+        var deletedConversationIDs: Set<String> = []
+        var blockedKeys: Set<String> = []
         var hasUnstampedKnown: Bool = false
         var hasExpiredKnown: Bool = false
     }
@@ -477,6 +485,165 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                       let client = ID16(blob: t["client_id"] as Data)
                 else { continue }
                 leftKeys.insert(CountdownBody.key(conversation: convServerID, sender: sender, clientID: client))
+            }
+        }
+
+        // Deleted conversations (`13.4#7`, model `Derived.answerable` `!f.deleted`):
+        // `clearConversation` and `applyClear` delete `message` rows (cascading `countdown`), so
+        // the fold disappears while `conversation.state = 3`, `cleared_seq > 0`, `countdown_known`,
+        // and `countdown_event` remain. Expose both conversation IDs and known keys so pushed cards
+        // and other artifacts end immediately without waiting for a queue drain.
+        let deletedConversationRows = try Row.fetchAll(
+            db,
+            sql: "SELECT id, server_id FROM conversation WHERE state = ?",
+            arguments: [StoredConversationState.deleted.rawValue]
+        )
+        var deletedConversationIDs = Set<String>()
+        var deletedKeys = Set<String>()
+        for conv in deletedConversationRows {
+            let convRow: Int64 = conv["id"]
+            let convServerIDString: String = conv["server_id"]
+            deletedConversationIDs.insert(convServerIDString)
+            guard let convServerID = ID16(uuidString: convServerIDString) else { continue }
+            let targets: [Row]
+            if let knownCutoff {
+                targets = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT sender_account, client_id FROM countdown WHERE conversation_id = ?
+                        UNION
+                        SELECT sender_account, client_id FROM countdown_known
+                          WHERE conversation_id = ? AND (created_at IS NULL OR created_at > ?)
+                        UNION
+                        SELECT target_sender AS sender_account, target_client AS client_id FROM countdown_event WHERE conversation_id = ?
+                        """,
+                    arguments: [convRow, convRow, knownCutoff, convRow]
+                )
+            } else {
+                targets = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT sender_account, client_id FROM countdown WHERE conversation_id = ?
+                        UNION
+                        SELECT sender_account, client_id FROM countdown_known WHERE conversation_id = ?
+                        UNION
+                        SELECT target_sender AS sender_account, target_client AS client_id FROM countdown_event WHERE conversation_id = ?
+                        """,
+                    arguments: [convRow, convRow, convRow]
+                )
+            }
+            for t in targets {
+                guard let sender = ID16(uuidString: t["sender_account"] as String),
+                      let client = ID16(blob: t["client_id"] as Data)
+                else { continue }
+                deletedKeys.insert(CountdownBody.key(conversation: convServerID, sender: sender, clientID: client))
+            }
+        }
+        // Also cover countdowns erased by `applyClear` / `clearConversation` in a conversation that
+        // later became active again (`cleared_seq > 0` with `countdown` gone and `countdown_known`
+        // retained; exclude left conversations which belong to `leftKeys` / `13.4#8left`).
+        let clearedKnownRows: [Row]
+        if let knownCutoff {
+            clearedKnownRows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.server_id, k.sender_account, k.client_id
+                    FROM countdown_known k
+                    JOIN conversation c ON c.id = k.conversation_id
+                    WHERE c.cleared_seq > 0
+                      AND c.state != ?
+                      AND (k.created_at IS NULL OR k.created_at > ?)
+                      AND NOT EXISTS (
+                        SELECT 1 FROM countdown d
+                        WHERE d.conversation_id = k.conversation_id
+                          AND d.sender_account = k.sender_account
+                          AND d.client_id = k.client_id
+                      )
+                    """,
+                arguments: [StoredConversationState.left.rawValue, knownCutoff]
+            )
+        } else {
+            clearedKnownRows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.server_id, k.sender_account, k.client_id
+                    FROM countdown_known k
+                    JOIN conversation c ON c.id = k.conversation_id
+                    WHERE c.cleared_seq > 0
+                      AND c.state != ?
+                      AND NOT EXISTS (
+                        SELECT 1 FROM countdown d
+                        WHERE d.conversation_id = k.conversation_id
+                          AND d.sender_account = k.sender_account
+                          AND d.client_id = k.client_id
+                      )
+                    """,
+                arguments: [StoredConversationState.left.rawValue]
+            )
+        }
+        for row in clearedKnownRows {
+            guard let convServerID = ID16(uuidString: row["server_id"] as String),
+                  let sender = ID16(uuidString: row["sender_account"] as String),
+                  let client = ID16(blob: row["client_id"] as Data)
+            else { continue }
+            deletedKeys.insert(CountdownBody.key(conversation: convServerID, sender: sender, clientID: client))
+        }
+
+        // Blocked-sender keys (`13.4#7`, model `Derived.answerable` `!blocked`): covers both held
+        // countdowns and known/event-referenced keys whose fold is gone so artifacts end at once
+        // without waiting for a queue drain.
+        var blockedKeys = Set<String>()
+        if !blocked.isEmpty {
+            let blockedRows: [Row]
+            if let knownCutoff {
+                blockedRows = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT c.server_id, d.sender_account, d.client_id
+                        FROM countdown d
+                        JOIN conversation c ON c.id = d.conversation_id
+                        JOIN block b ON b.account_id = d.sender_account
+                        UNION
+                        SELECT c.server_id, k.sender_account, k.client_id
+                        FROM countdown_known k
+                        JOIN conversation c ON c.id = k.conversation_id
+                        JOIN block b ON b.account_id = k.sender_account
+                        WHERE k.created_at IS NULL OR k.created_at > ?
+                        UNION
+                        SELECT c.server_id, e.target_sender AS sender_account, e.target_client AS client_id
+                        FROM countdown_event e
+                        JOIN conversation c ON c.id = e.conversation_id
+                        JOIN block b ON b.account_id = e.target_sender
+                        """,
+                    arguments: [knownCutoff]
+                )
+            } else {
+                blockedRows = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT c.server_id, d.sender_account, d.client_id
+                        FROM countdown d
+                        JOIN conversation c ON c.id = d.conversation_id
+                        JOIN block b ON b.account_id = d.sender_account
+                        UNION
+                        SELECT c.server_id, k.sender_account, k.client_id
+                        FROM countdown_known k
+                        JOIN conversation c ON c.id = k.conversation_id
+                        JOIN block b ON b.account_id = k.sender_account
+                        UNION
+                        SELECT c.server_id, e.target_sender AS sender_account, e.target_client AS client_id
+                        FROM countdown_event e
+                        JOIN conversation c ON c.id = e.conversation_id
+                        JOIN block b ON b.account_id = e.target_sender
+                        """
+                )
+            }
+            for row in blockedRows {
+                guard let convServerID = ID16(uuidString: row["server_id"] as String),
+                      let sender = ID16(uuidString: row["sender_account"] as String),
+                      let client = ID16(blob: row["client_id"] as Data)
+                else { continue }
+                blockedKeys.insert(CountdownBody.key(conversation: convServerID, sender: sender, clientID: client))
             }
         }
 
@@ -711,6 +878,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             foldsByKey: foldsByKey,
             localByKey: localByKey,
             leftKeys: leftKeys,
+            deletedKeys: deletedKeys,
+            deletedConversationIDs: deletedConversationIDs,
+            blockedKeys: blockedKeys,
             hasUnstampedKnown: hasUnstampedKnown,
             hasExpiredKnown: hasExpiredKnown
         )

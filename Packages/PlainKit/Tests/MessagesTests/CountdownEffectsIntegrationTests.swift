@@ -8,7 +8,7 @@ import Testing
 /// End-to-end integration tests driving the real `MessagesEngine` + `EngineCountdownFacts` +
 /// `CountdownEffectsRunner` + `CountdownAccountEffectsStore` with deterministic port fakes
 /// (build/l2-design-plan.md §5.2, §5.6).
-@Suite(.serialized, .timeLimit(.minutes(3))) struct CountdownEffectsIntegrationTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownEffectsIntegrationTests {
     private func makePerson(
         _ name: String, server: FakeServer, directory: URL? = nil
     ) async throws -> (device: TestDevice, secrets: InMemorySecretStore) {
@@ -208,7 +208,8 @@ import Testing
         await runner.waitUntilIdle()
 
         let expectedID2 = CountdownNotifications.reminderID(accountTag: benTag, key: key2)
-        #expect(notifications.pendingSnapshot().map(\CountdownRequestSnapshot.id) == [expectedID2])
+        let pendingIDs2 = notifications.pendingSnapshot().map { $0.id }
+        #expect(pendingIDs2 == [expectedID2])
         #expect(activityKit.liveSnapshot().count == 1)
         #expect(recordStore.record(for: key2)?.label == "Leave now")
 
@@ -571,7 +572,8 @@ import Testing
 
         let snapAfterSighting = await facts1.snapshot()
         #expect(snapAfterSighting.localByKey["unmatched-k1"]?.seenDrainByCardID[pushed.id] == genWhileDraining)
-        #expect(activityKit.liveSnapshot().map(\.id) == [pushed.id])
+        let liveIDsAfterSighting = activityKit.liveSnapshot().map { $0.id }
+        #expect(liveIDsAfterSighting == [pushed.id])
         #expect(!rules1.snapshot().contains(CountdownEffectsRule.cardUnmatchedEnded))
         #expect(!rules1.snapshot().contains(CountdownEffectsRule.cardConversationLeft))
 
@@ -589,7 +591,8 @@ import Testing
 
         let completedAfterInFlight = await ben.engine.queueCompletedDrainStartGeneration
         #expect(completedAfterInFlight == genWhileDraining)
-        #expect(activityKit.liveSnapshot().map(\.id) == [pushed.id])
+        let liveIDsAfterInFlight = activityKit.liveSnapshot().map { $0.id }
+        #expect(liveIDsAfterInFlight == [pushed.id])
         #expect(!rules1.snapshot().contains(CountdownEffectsRule.cardUnmatchedEnded))
 
         // Stop process #1 and relaunch process #2 against the SAME SQLite directory & secrets.
@@ -627,7 +630,8 @@ import Testing
         let snapAfterLaunch = await facts2.snapshot()
         #expect(snapAfterLaunch.completedDrainStartGeneration == 0)
         #expect(snapAfterLaunch.localByKey["unmatched-k1"]?.seenDrainByCardID[pushed.id] == 0)
-        #expect(activityKit.liveSnapshot().map(\.id) == [pushed.id])
+        let liveIDsAfterLaunch = activityKit.liveSnapshot().map { $0.id }
+        #expect(liveIDsAfterLaunch == [pushed.id])
         #expect(!rules2.snapshot().contains(CountdownEffectsRule.cardUnmatchedEnded))
 
         // Now allow drains and run a fresh drain that STARTED after relaunch -> qualifies and ends
@@ -794,7 +798,8 @@ import Testing
             _ answer: CountdownAnswer?,
             for key: String,
             fromRow: Bool,
-            expectedOwnership: CountdownOpOwnership?
+            expectedOwnership: CountdownOpOwnership?,
+            answerSeq: Int?
         ) async -> CountdownAnswerOutcome {
             let hook: BeforeAnswerHook? = {
                 lock.lock(); defer { lock.unlock() }
@@ -803,7 +808,9 @@ import Testing
             if let hook {
                 await hook(answer, key, fromRow)
             }
-            return await base.recordAnswer(answer, for: key, fromRow: fromRow, expectedOwnership: expectedOwnership)
+            return await base.recordAnswer(
+                answer, for: key, fromRow: fromRow, expectedOwnership: expectedOwnership, answerSeq: answerSeq
+            )
         }
 
         @discardableResult
@@ -840,6 +847,57 @@ import Testing
             if claimed { return false }
             claimed = true
             return true
+        }
+    }
+
+    private final class CompletionFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var finished = false
+
+        func markFinished() {
+            lock.lock(); defer { lock.unlock() }
+            finished = true
+        }
+
+        func isFinished() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return finished
+        }
+    }
+
+    private final class RecordingRecordStore: CountdownRecordStoreLike, Sendable {
+        private let base: FakeRecordStore
+        private let log: OrderLog
+        private let updateLabel: String
+
+        init(base: FakeRecordStore, log: OrderLog, updateLabel: String) {
+            self.base = base
+            self.log = log
+            self.updateLabel = updateLabel
+        }
+
+        func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) {
+            await base.readAll()
+        }
+
+        func write(revCounter: Int, records: [String: CountdownRecordContent]) async throws {
+            try await base.write(revCounter: revCounter, records: records)
+        }
+
+        @discardableResult
+        func update<T: Sendable>(
+            _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+        ) async throws -> T {
+            log.append(updateLabel)
+            return try await base.update(transform)
+        }
+
+        func removeRecordsForSignOut(signOutTag: String, keepingAccountTag: String?) async throws {
+            try await base.removeRecordsForSignOut(signOutTag: signOutTag, keepingAccountTag: keepingAccountTag)
+        }
+
+        func isUnlocked() async -> Bool {
+            await base.isUnlocked()
         }
     }
 
@@ -906,9 +964,12 @@ import Testing
             _ answer: CountdownAnswer?,
             for key: String,
             fromRow: Bool,
-            expectedOwnership: CountdownOpOwnership?
+            expectedOwnership: CountdownOpOwnership?,
+            answerSeq: Int?
         ) async -> CountdownAnswerOutcome {
-            await base.recordAnswer(answer, for: key, fromRow: fromRow, expectedOwnership: expectedOwnership)
+            await base.recordAnswer(
+                answer, for: key, fromRow: fromRow, expectedOwnership: expectedOwnership, answerSeq: answerSeq
+            )
         }
 
         @discardableResult
@@ -1058,10 +1119,25 @@ import Testing
         #expect(activityKit.liveSnapshot().count == 1)
 
         // Attaching the runner replays sign-out and sets `lastCountdownSignOutTask` synchronously.
+        // Defer ActivityKit end so we observe the pending task before it completes and clears itself.
+        activityKit.deferCalls = true
+        var activityReleased = false
+        defer {
+            if !activityReleased {
+                activityKit.deferCalls = false
+                _ = activityKit.calls.applyAll()
+            }
+        }
         await ben.engine.attachCountdownEffects(runner)
+        await activityKit.waitForQueuedCalls(atLeast: 1)
         let signOutTaskRaw = await ben.engine.lastCountdownSignOutTask
         let signOutTask = try #require(signOutTaskRaw)
+        activityReleased = true
+        activityKit.deferCalls = false
+        _ = activityKit.calls.applyAll()
         await signOutTask.value
+        let taskAfterSignOut = await ben.engine.lastCountdownSignOutTask
+        #expect(taskAfterSignOut == nil)
 
         #expect(notifications.pendingSnapshot().isEmpty)
         #expect(notifications.deliveredSnapshot().isEmpty)
@@ -1121,7 +1197,8 @@ import Testing
         let k2ReminderID = CountdownEffects.reminderID(accountTag: "acctA", key: "k2")
         #expect(notifications.fire(id: k2ReminderID))
         await runner.runPassAndWait()
-        #expect(notifications.deliveredSnapshot().contains { $0.key == "k2" })
+        let hasDeliveredK2 = notifications.deliveredSnapshot().contains { $0.key == "k2" }
+        #expect(hasDeliveredK2)
         #expect(baseFacts.localState(for: "k2").chatOpened == false)
 
         // Mark k1 hidden so buffered event #1 (`hide("k1")`) redacts k1's record via `recordStore.update`.
@@ -1173,12 +1250,14 @@ import Testing
         // `setSignOutOpen` runs and captures it.
         await runner.setPassesHeld(true)
 
-        // Release #1 and wait for the serialized replay + live sign-out to complete.
-        releaseFirst.yield()
-        releaseFirst.finish()
+        // Grab the pending sign-out task before releasing #1, then wait for serialized replay + live sign-out.
         let signOutTaskRaw = await ben.engine.lastCountdownSignOutTask
         let signOutTask = try #require(signOutTaskRaw)
+        releaseFirst.yield()
+        releaseFirst.finish()
         await signOutTask.value
+        let clearedSignOutTask = await ben.engine.lastCountdownSignOutTask
+        #expect(clearedSignOutTask == nil)
         await runner.setPassesHeld(false)
         await runner.waitUntilIdle()
 
@@ -1203,35 +1282,103 @@ import Testing
         await runner.stop()
     }
 
-    /// L2 r1 #15d: filling the pre-attach buffer past `CountdownChoices.maxBufferedEffectsBeforeAttach`
-    /// collapses droppable triggers into a single `.schedulePass` marker while preserving every
-    /// stop event in original order, so stop events still apply once the runner attaches.
+    /// L2 r1 #15d, L2 r2 G3a & L2 r2 part G follow-up 2:
+    /// 1. Before overflow, stop events merge ONLY when adjacently identical; `chatOpen` merges when
+    ///    no stop intervened; `plainReaction` merges when no stop for that key and no `signOut`
+    ///    intervened; adjacent `leave`/`block`/`deleteConversation` merge only for the same key set.
+    /// 2. End-to-end through the real engine and runner: overflowing past
+    ///    `CountdownChoices.maxBufferedEffectsBeforeAttach` (256) sets `needsFullReconcile = true`,
+    ///    drops full-reconcile-derivable stops (`leave`, `drained`, `schedulePass`) while retaining
+    ///    `chatOpen` and `plainReaction`, and on attach replays the kept events and runs one full
+    ///    reconcile pass so `leave`, `chatOpen` (chat already closed), and `plainReaction` all take
+    ///    effect and `needsFullReconcile` clears to `false`.
     @Test func bufferOverflowKeepsStopEvents() async throws {
-        // Pure compaction invariants: stop events keep order; droppable events collapse to one marker.
+        // Part 1: pre-overflow coalescing invariants (within cap, so `needsFullReconcile` stays false).
         var compacted: [PendingCountdownEffect] = []
-        let smallCap = 4
-        MessagesEngine.appendBufferedCountdownEffect(.drained(keys: ["d1"]), to: &compacted, limit: smallCap)
-        MessagesEngine.appendBufferedCountdownEffect(.hide(key: "h1"), to: &compacted, limit: smallCap)
-        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c1"), to: &compacted, limit: smallCap)
-        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "t1"), to: &compacted, limit: smallCap)
-        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "p1"), to: &compacted, limit: smallCap)
-        #expect(compacted == [.hide(key: "h1"), .signOut(accountTag: "t1"), .schedulePass])
-        MessagesEngine.appendBufferedCountdownEffect(.block(keys: ["b1"]), to: &compacted, limit: smallCap)
-        MessagesEngine.appendBufferedCountdownEffect(.deleteConversation(keys: ["x1"]), to: &compacted, limit: smallCap)
+        var needsReconcile = false
+        let preOverflowCap = 32
+        MessagesEngine.appendBufferedCountdownEffect(.drained(keys: ["d1"]), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.hide(key: "h1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.hide(key: "h1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.drained(keys: ["d2"]), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "p1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.hide(key: "h2"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        // Stops for other keys do not block `plainReaction(p1)` from merging with an earlier one.
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "p1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.leave(keys: ["other"]), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "p1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "t1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "t1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        // `signOut` blocks both `chatOpen` and `plainReaction` merges; non-adjacent `hide(h1)` stays distinct.
+        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "p1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.hide(key: "h1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        // A stop specifically naming `p1` blocks a subsequent `plainReaction(p1)` from merging.
+        MessagesEngine.appendBufferedCountdownEffect(.hide(key: "p1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "p1"), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.drained(keys: ["d3"]), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.schedulePass, to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        #expect(needsReconcile == false)
         #expect(compacted == [
+            .drained(keys: ["d1"]),
             .hide(key: "h1"),
+            .chatOpen(conversationID: "c1"),
+            .drained(keys: ["d2"]),
+            .plainReaction(key: "p1"),
+            .hide(key: "h2"),
+            .leave(keys: ["other"]),
             .signOut(accountTag: "t1"),
+            .chatOpen(conversationID: "c1"),
+            .plainReaction(key: "p1"),
+            .hide(key: "h1"),
+            .hide(key: "p1"),
+            .plainReaction(key: "p1"),
+            .drained(keys: ["d3"]),
             .schedulePass,
+        ])
+        // Adjacent leave/block/deleteConversation merge ONLY for the same key set.
+        MessagesEngine.appendBufferedCountdownEffect(.block(keys: ["b1", "b2"]), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.block(keys: ["b2", "b1"]), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.block(keys: ["b1"]), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.deleteConversation(keys: ["x1"]), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.deleteConversation(keys: nil), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        MessagesEngine.appendBufferedCountdownEffect(.deleteConversation(keys: nil), to: &compacted, needsFullReconcile: &needsReconcile, limit: preOverflowCap)
+        #expect(needsReconcile == false)
+        #expect(compacted == [
+            .drained(keys: ["d1"]),
+            .hide(key: "h1"),
+            .chatOpen(conversationID: "c1"),
+            .drained(keys: ["d2"]),
+            .plainReaction(key: "p1"),
+            .hide(key: "h2"),
+            .leave(keys: ["other"]),
+            .signOut(accountTag: "t1"),
+            .chatOpen(conversationID: "c1"),
+            .plainReaction(key: "p1"),
+            .hide(key: "h1"),
+            .hide(key: "p1"),
+            .plainReaction(key: "p1"),
+            .drained(keys: ["d3"]),
+            .schedulePass,
+            .block(keys: ["b1", "b2"]),
             .block(keys: ["b1"]),
             .deleteConversation(keys: ["x1"]),
+            .deleteConversation(keys: nil),
         ])
 
-        // End-to-end through the real engine and runner: flood past the bound before and after a leave.
+        // Part 2: End-to-end through the real engine and runner: flood past the hard cap (256)
+        // around a leave, a chat-open (already closed before attach), and a plain reaction, and
+        // assert lossless overflow sets `needsFullReconcile`, retains `chatOpen` & `plainReaction`,
+        // re-derives `leave` on attach via full reconcile, and clears `needsFullReconcile`.
         let server = FakeServer()
         let anaPair = try await makePerson("ana", server: server)
         let benPair = try await makePerson("ben", server: server)
         let ana = anaPair.device, ben = benPair.device
-        let group = try await makeGroup(of: ana, with: [ben])
+        let groupLeave = try await makeGroup(of: ana, with: [ben])
+        let groupOpen = try await makeGroup(of: ana, with: [ben])
+        let groupReact = try await makeGroup(of: ana, with: [ben])
 
         let baseNowMs = await ben.engine.serverNowMs
         let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
@@ -1250,57 +1397,98 @@ import Testing
         )
         await ben.engine.attachCountdownEffects(runner)
 
-        let id = await sendCountdown(ana, "Boardwalk", seconds: 600, in: group)
-        try await eventually("countdown reaches Ben") {
-            let item = await countdown(ben, id, in: group)
-            return item?.phase == .running
+        let idLeave = await sendCountdown(ana, "Boardwalk", seconds: 600, in: groupLeave)
+        let idOpen = await sendCountdown(ana, "Coffee", seconds: 700, in: groupOpen)
+        let idReact = await sendCountdown(ana, "Arcade", seconds: 800, in: groupReact)
+        try await eventually("countdowns reach Ben") {
+            let c1 = await countdown(ben, idLeave, in: groupLeave)
+            let c2 = await countdown(ben, idOpen, in: groupOpen)
+            let c3 = await countdown(ben, idReact, in: groupReact)
+            return c1?.phase == .running && c2?.phase == .running && c3?.phase == .running
         }
-        let cdRaw = await countdown(ben, id, in: group)
-        let cd = try #require(cdRaw)
-        await runner.handleAnswer(.going, for: cd.key, fromRow: false)
+        let cdLeaveRaw = await countdown(ben, idLeave, in: groupLeave)
+        let cdOpenRaw = await countdown(ben, idOpen, in: groupOpen)
+        let cdReactRaw = await countdown(ben, idReact, in: groupReact)
+        let cdLeave = try #require(cdLeaveRaw)
+        let cdOpen = try #require(cdOpenRaw)
+        let cdReact = try #require(cdReactRaw)
+
+        await runner.handleAnswer(.going, for: cdLeave.key, fromRow: false)
+        await runner.handleAnswer(.going, for: cdOpen.key, fromRow: false)
+        await runner.handleAnswer(.going, for: cdReact.key, fromRow: false)
         let setupDelivery = await ben.engine.countdownDeliveryTask
         await setupDelivery?.value
         await runner.waitUntilIdle()
 
-        #expect(notifications.pendingSnapshot().count == 1)
-        #expect(activityKit.liveSnapshot().count == 1)
-        #expect(recordStore.record(for: cd.key) != nil)
+        // Fire cdOpen's reminder so Ben holds a delivered reminder row awaiting chatOpen.
+        let benTagRaw = await ben.engine.countdownAccountTag()
+        let benTag = try #require(benTagRaw)
+        let openRemID = CountdownEffects.reminderID(accountTag: benTag, key: cdOpen.key)
+        #expect(notifications.fire(id: openRemID))
+        await runner.runPassAndWait()
+        let hasDeliveredOpen = notifications.deliveredSnapshot().contains { $0.key == cdOpen.key }
+        let hasPendingLeave = notifications.pendingSnapshot().contains { $0.key == cdLeave.key }
+        let hasPendingReact = notifications.pendingSnapshot().contains { $0.key == cdReact.key }
+        let hasLiveLeave = activityKit.liveSnapshot().contains { $0.key == cdLeave.key }
+        #expect(hasDeliveredOpen)
+        #expect(hasPendingLeave)
+        #expect(hasPendingReact)
+        #expect(hasLiveLeave)
+        #expect(recordStore.record(for: cdLeave.key) != nil)
 
+        // Detach the runner and flood well past `bound` (256) before and after leave, chatOpen
+        // (with chat closed again before attach), and plainReaction.
         await ben.engine.attachCountdownEffects(nil)
         let bound = CountdownChoices.maxBufferedEffectsBeforeAttach
-        #expect(bound > 0)
+        #expect(bound == 256)
 
-        for i in 0..<(bound + 10) {
-            switch i % 4 {
-            case 0: await ben.engine.notifyCountdownDrained(keys: ["drop-\(i)"])
-            case 1: await ben.engine.notifyCountdownSchedulePass()
-            case 2: await ben.engine.notifyCountdownChatOpen(conversationID: "conv-\(i)")
-            default: await ben.engine.notifyCountdownPlainReaction(key: "drop-\(i)")
+        for i in 0..<(bound + 20) {
+            await ben.engine.notifyCountdownDrained(keys: ["drop-\(i)"])
+            await ben.engine.notifyCountdownSchedulePass()
+            if i % 8 == 0 {
+                await ben.engine.notifyCountdownChatOpen(conversationID: "conv-\(i % 4)")
+                await ben.engine.notifyCountdownPlainReaction(key: "react-\(i % 4)")
             }
         }
-        try await ben.engine.changeGroup(conversationID: group, change: .leave)
+        try await ben.engine.changeGroup(conversationID: groupLeave, change: .leave)
+        // Stop active outbox/stream loops before recording the plain reaction so it stays
+        // deterministically visible in the local outbox without racing server echo.
         await ben.engine.setActive(false)
-        for i in 0..<(bound + 10) {
-            switch i % 4 {
-            case 0: await ben.engine.notifyCountdownDrained(keys: ["after-\(i)"])
-            case 1: await ben.engine.notifyCountdownSchedulePass()
-            case 2: await ben.engine.notifyCountdownChatOpen(conversationID: "after-conv-\(i)")
-            default: await ben.engine.notifyCountdownPlainReaction(key: "after-\(i)")
-            }
+        await ben.engine.setVisible(true, conversationID: groupOpen)
+        await ben.engine.setVisible(false, conversationID: groupOpen)
+        try await ben.engine.react(emoji: "❤️", messageID: idReact, conversationID: groupReact)
+        for i in 0..<(bound + 20) {
+            await ben.engine.notifyCountdownDrained(keys: ["after-\(i)"])
+            await ben.engine.notifyCountdownSchedulePass()
         }
 
+        let needsBeforeAttach = await ben.engine.needsFullReconcile
+        #expect(needsBeforeAttach == true)
         let buffered = await ben.engine.pendingCountdownEffects
-        #expect(buffered.count <= bound)
-        #expect(buffered.contains(.leave(keys: nil)))
+        #expect(!buffered.contains(.leave(keys: nil)))
+        #expect(buffered.contains(.chatOpen(conversationID: groupOpen)))
+        #expect(buffered.contains(.plainReaction(key: cdReact.key)))
+        let allBufferedRetained = buffered.allSatisfy { $0.isRetainedOnOverflow }
+        #expect(allBufferedRetained)
 
+        // Re-attach: replays retained chatOpen/plainReaction, runs one full reconcile pass from
+        // durable state (cleaning up `groupLeave`), and clears `needsFullReconcile`.
         await ben.engine.attachCountdownEffects(runner)
         let replay = await ben.engine.countdownDeliveryTask
         await replay?.value
         await runner.waitUntilIdle()
 
-        #expect(notifications.pendingSnapshot().isEmpty)
-        #expect(activityKit.liveSnapshot().isEmpty)
-        #expect(recordStore.record(for: cd.key) == nil)
+        let needsAfterAttach = await ben.engine.needsFullReconcile
+        #expect(needsAfterAttach == false)
+        let hasPendingLeaveAfter = notifications.pendingSnapshot().contains { $0.key == cdLeave.key }
+        let hasLiveLeaveAfter = activityKit.liveSnapshot().contains { $0.key == cdLeave.key }
+        #expect(!hasPendingLeaveAfter)
+        #expect(!hasLiveLeaveAfter)
+        #expect(recordStore.record(for: cdLeave.key) == nil)
+        let hasDeliveredOpenAfter = notifications.deliveredSnapshot().contains { $0.key == cdOpen.key }
+        let hasPendingReactAfter = notifications.pendingSnapshot().contains { $0.key == cdReact.key }
+        #expect(!hasDeliveredOpenAfter)
+        #expect(!hasPendingReactAfter)
 
         await runner.stop()
         await ana.engine.setActive(false)
@@ -1612,7 +1800,8 @@ import Testing
         // Seed a prior consumed entry so we can also assert it is cleared on disk before store removal.
         await ben.engine.countdownEffectsStore.recordConsumed(key: "k-old", accountTag: benTag, nowMs: baseNowMs)
         #expect(FileManager.default.fileExists(atPath: storeFile.path))
-        #expect(notifications.pendingSnapshot().map(\CountdownRequestSnapshot.id) == [remID])
+        let pendingIDs = notifications.pendingSnapshot().map { $0.id }
+        #expect(pendingIDs == [remID])
 
         // 1. Inject persistence failure: `signOut()` MUST propagate the error, leave store & secrets
         //    intact, and keep pending sign-out recovery queued.
@@ -1978,5 +2167,1383 @@ import Testing
         await runner2.stop()
         await ben2.engine.setActive(false)
         await ana.engine.setActive(false)
+    }
+
+    /// L2 r2 G3c: detaching or replacing the runner mid-replay keeps every undelivered event at the
+    /// front of the engine buffer in original order and replays all stops to the next runner.
+    @Test func detachOrReplaceMidReplayReplaysUndeliveredStopsToNextRunner() async throws {
+        let server = FakeServer()
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
+            sleep: CountdownEngineTests.fastSleep
+        )
+
+        let nowMs: UInt64 = 10_000_000
+        let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        baseFacts.setFold(Self.makeFold(
+            key: "k1", conversationID: "c1", label: "First",
+            startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000
+        ))
+        baseFacts.setFold(Self.makeFold(
+            key: "k2", conversationID: "c2", label: "Second",
+            startServerMs: nowMs - 60_000, endServerMs: nowMs + 900_000
+        ))
+
+        let log1 = OrderLog()
+        let facts1 = OrderRecordingFacts(base: baseFacts, log: log1, watchedChatOpenKey: "k2", watchedChatOpenLabel: "r1:chatOpen:c2")
+        let runner1 = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts1, scheduleBoundaryTimer: false
+        )
+        let log2 = OrderLog()
+        let facts2 = OrderRecordingFacts(base: baseFacts, log: log2, watchedChatOpenKey: "k2", watchedChatOpenLabel: "r2:chatOpen:c2")
+        let runner2 = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts2, scheduleBoundaryTimer: false
+        )
+
+        // Arm both countdowns and fire k2's reminder so chatOpen(c2) has a delivered row to mark.
+        await runner1.runPassAndWait()
+        let k2RemID = CountdownEffects.reminderID(accountTag: "acctA", key: "k2")
+        #expect(notifications.fire(id: k2RemID))
+        await runner1.runPassAndWait()
+        let hasDeliveredK2 = notifications.deliveredSnapshot().contains { $0.key == "k2" }
+        #expect(hasDeliveredK2)
+        #expect(recordStore.record(for: "k1")?.words == .full)
+
+        baseFacts.mutate { s in s.foldsByKey["k1"]?.isHidden = true }
+
+        // Pause buffered event #1 (`hide("k1")`) mid-replay on runner1.
+        let gate = OneShotGate()
+        let (enteredStream, enteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        recordStore.setBeforeUpdateHook {
+            guard gate.claim() else { return }
+            log1.append("r1:hide:k1")
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            enteredCont.yield(releaseCont)
+            enteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        // Buffer ordered events including stops before attaching runner1.
+        await ben.engine.notifyCountdownHide(key: "k1")
+        await ben.engine.notifyCountdownChatOpen(conversationID: "c2")
+        await ben.engine.notifyCountdownLeave(keys: ["k1"])
+        await ben.engine.notifyCountdownSignOut(accountTag: "acctA")
+
+        await ben.engine.attachCountdownEffects(runner1)
+        var iter = enteredStream.makeAsyncIterator()
+        let nextCont = await iter.next()
+        let releaseRunner1 = try #require(nextCont)
+        var released = false
+        defer {
+            if !released {
+                releaseRunner1.yield()
+                releaseRunner1.finish()
+            }
+        }
+        recordStore.setBeforeUpdateHook(nil)
+
+        // Detach runner1 mid-replay while event #1 is still in flight.
+        await ben.engine.attachCountdownEffects(nil)
+        let remainingAfterDetach = await ben.engine.pendingCountdownEffects
+        #expect(remainingAfterDetach == [
+            .chatOpen(conversationID: "c2"),
+            .leave(keys: ["k1"]),
+            .signOut(accountTag: "acctA"),
+        ])
+
+        // An event emitted while detached appends AFTER the undelivered stops.
+        await ben.engine.notifyCountdownHide(key: "k2")
+        let remainingWithExtra = await ben.engine.pendingCountdownEffects
+        #expect(remainingWithExtra == [
+            .chatOpen(conversationID: "c2"),
+            .leave(keys: ["k1"]),
+            .signOut(accountTag: "acctA"),
+            .hide(key: "k2"),
+        ])
+
+        // Replayed sign-out is still in the buffer after detach, so `lastCountdownSignOutTask`
+        // remains non-nil and awaitable across detach/replace until runner2 applies it.
+        let signOutTaskRaw = await ben.engine.lastCountdownSignOutTask
+        let signOutTask = try #require(signOutTaskRaw)
+
+        // Attach runner2 and release runner1 while holding passes so runner2 replays every
+        // undelivered event in order (including signOut) before passes run, while runner1 never
+        // receives the undelivered events.
+        await runner1.setPassesHeld(true)
+        await runner2.setPassesHeld(true)
+        await ben.engine.attachCountdownEffects(runner2)
+        released = true
+        releaseRunner1.yield()
+        releaseRunner1.finish()
+
+        await signOutTask.value
+        let delivery2 = await ben.engine.countdownDeliveryTask
+        await delivery2?.value
+        let clearedAfterSignOut = await ben.engine.lastCountdownSignOutTask
+        #expect(clearedAfterSignOut == nil)
+        await runner1.stop()
+        await runner2.setPassesHeld(false)
+        await runner2.waitUntilIdle()
+
+        #expect(log1.snapshot() == ["r1:hide:k1"])
+        #expect(log2.snapshot() == ["r2:chatOpen:c2", "signOut:acctA"])
+        #expect(facts2.watchedChatOpenedAtSignOut == true)
+        #expect(baseFacts.signOutCompletions == ["acctA"])
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(notifications.deliveredSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.snapshot().records.isEmpty)
+
+        await runner2.stop()
+    }
+
+    /// L2 r2 G3b: flooding ADJACENT identical stop events coalesces them within the buffer bound
+    /// (same case, same value / key set), while non-adjacent repeated stops (and adjacent stops
+    /// with different key sets) are all kept in order without ever dropping a stop.
+    @Test func longStopOnlyStreamCoalescesWithinBufferBound() async throws {
+        let server = FakeServer()
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
+            sleep: CountdownEngineTests.fastSleep
+        )
+
+        let bound = CountdownChoices.maxBufferedEffectsBeforeAttach
+        #expect(bound > 0)
+
+        let floodCount = bound + 40
+        // Flood ADJACENT identical stops of every kind well past `bound`.
+        for _ in 0..<floodCount {
+            await ben.engine.notifyCountdownHide(key: "h-0")
+        }
+        for _ in 0..<floodCount {
+            await ben.engine.notifyCountdownHide(key: "h-1")
+        }
+        for i in 0..<floodCount {
+            let keys = i % 2 == 0 ? ["l-0", "l-1"] : ["l-1", "l-0", "l-0"]
+            await ben.engine.notifyCountdownLeave(keys: keys)
+        }
+        for _ in 0..<floodCount {
+            await ben.engine.notifyCountdownBlock(keys: ["b-0"])
+        }
+        for _ in 0..<floodCount {
+            await ben.engine.notifyCountdownDeleteConversation(keys: nil)
+        }
+        for _ in 0..<floodCount {
+            await ben.engine.notifyCountdownSignOut(accountTag: "acctA")
+        }
+        // Adjacent wildcard sign-out variants (`nil`, `""`, `"*"`) coalesce into one entry.
+        for i in 0..<floodCount {
+            let tag: String? = switch i % 3 {
+            case 0: nil
+            case 1: ""
+            default: CountdownChoices.wildcardSignOutTag
+            }
+            await ben.engine.notifyCountdownSignOut(accountTag: tag)
+        }
+
+        let buffered = await ben.engine.pendingCountdownEffects
+        #expect(buffered.count <= bound)
+        #expect(buffered == [
+            .hide(key: "h-0"),
+            .hide(key: "h-1"),
+            .leave(keys: ["l-0", "l-1"]),
+            .block(keys: ["b-0"]),
+            .deleteConversation(keys: nil),
+            .signOut(accountTag: "acctA"),
+            .signOut(accountTag: nil),
+        ])
+
+        // Non-adjacent repeated stops (and adjacent stops with different key sets) are all kept in order.
+        let ben2 = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
+            sleep: CountdownEngineTests.fastSleep
+        )
+        await ben2.engine.notifyCountdownSignOut(accountTag: "acctA")
+        await ben2.engine.notifyCountdownHide(key: "k1")
+        await ben2.engine.notifyCountdownSignOut(accountTag: "acctA")
+        await ben2.engine.notifyCountdownLeave(keys: ["l1"])
+        await ben2.engine.notifyCountdownLeave(keys: ["l2"])
+        await ben2.engine.notifyCountdownLeave(keys: ["l1"])
+        await ben2.engine.notifyCountdownBlock(keys: ["b1"])
+        await ben2.engine.notifyCountdownDeleteConversation(keys: ["d1"])
+        await ben2.engine.notifyCountdownBlock(keys: ["b1"])
+        await ben2.engine.notifyCountdownDeleteConversation(keys: ["d1"])
+        await ben2.engine.notifyCountdownHide(key: "k1")
+
+        let nonAdjacent = await ben2.engine.pendingCountdownEffects
+        #expect(nonAdjacent == [
+            .signOut(accountTag: "acctA"),
+            .hide(key: "k1"),
+            .signOut(accountTag: "acctA"),
+            .leave(keys: ["l1"]),
+            .leave(keys: ["l2"]),
+            .leave(keys: ["l1"]),
+            .block(keys: ["b1"]),
+            .deleteConversation(keys: ["d1"]),
+            .block(keys: ["b1"]),
+            .deleteConversation(keys: ["d1"]),
+            .hide(key: "k1"),
+        ])
+    }
+
+    /// L2 r2 G2 (end-to-end with real `MessagesEngine` + `EngineCountdownFacts`): In then Can't on
+    /// the same countdown with the In write delayed before `engine.answerCountdown` drops the stale
+    /// In write and leaves Can't (`.out`) as the final persisted answer.
+    @Test func engineInThenCantWithDelayedInWriteKeepsCantAsFinalAnswer() async throws {
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let id = await sendCountdown(ana, "Kickoff", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(ben, id, in: group)
+        let cd = try #require(cdRaw)
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let baseFacts = EngineCountdownFacts(engine: ben.engine, clock: clock, isForeground: { true })
+        let stallingFacts = StallingEngineFacts(base: baseFacts)
+        let runner = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: stallingFacts, scheduleBoundaryTimer: false
+        )
+
+        let inGate = OneShotGate()
+        let (inPaused, inPausedCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        stallingFacts.setBeforeAnswerHook { answer, _, _ in
+            guard answer == .going, inGate.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            inPausedCont.yield(releaseCont)
+            inPausedCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let inTask = Task { await runner.handleAnswer(.going, for: cd.key) }
+        var iter = inPaused.makeAsyncIterator()
+        let nextCont = await iter.next()
+        let releaseIn = try #require(nextCont)
+        var inReleased = false
+        defer {
+            if !inReleased {
+                releaseIn.yield()
+                releaseIn.finish()
+            }
+        }
+        stallingFacts.setBeforeAnswerHook(nil)
+
+        // Can't arrives while In is delayed; Can't commits `.out` and sets stop.
+        await runner.handleCant(key: cd.key)
+        await runner.waitUntilIdle()
+
+        // Release delayed In: stale write is dropped by sequence check; final answer stays `.out`.
+        inReleased = true
+        releaseIn.yield()
+        releaseIn.finish()
+        await inTask.value
+        await runner.waitUntilIdle()
+
+        let finalItem = await countdown(ben, id, in: group)
+        #expect(finalItem?.myAnswer == .out)
+        let finalSnap = await baseFacts.snapshot()
+        #expect(finalSnap.foldsByKey[cd.key]?.effectiveAnswer == .out)
+        #expect(finalSnap.localByKey[cd.key]?.stopMark == true)
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+
+        await runner.stop()
+        await ben.engine.setActive(false)
+        await ana.engine.setActive(false)
+    }
+
+    /// Lead ruling (L2 r2 part G follow-up #1): `attachCountdownEffects` must NEVER clear
+    /// `lastCountdownSignOutTask` while a sign-out (live or replayed) is still pending in the
+    /// buffer or in flight; callers awaiting it resume only after a runner has applied the
+    /// sign-out, after which the task clears `lastCountdownSignOutTask` if it is still current.
+    @Test func attachSignOutPendingKeepsSignOutAwaitable() async throws {
+        let server = FakeServer()
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
+            sleep: CountdownEngineTests.fastSleep
+        )
+
+        let nowMs: UInt64 = 10_000_000
+        let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        baseFacts.setFold(Self.makeFold(
+            key: "k1", conversationID: "c1", label: "First",
+            startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000
+        ))
+
+        let runner1 = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: baseFacts, scheduleBoundaryTimer: false
+        )
+        let runner2 = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: baseFacts, scheduleBoundaryTimer: false
+        )
+
+        // Part 1: buffer signOut(acctA) while detached, attach runner1 which stalls mid-signOut,
+        // then re-attach runner1, replace with runner2, and detach while sign-out is still stalled.
+        // The awaited sign-out task must stay non-nil and NOT finish until runner1 applies sign-out.
+        await runner1.runPassAndWait()
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(activityKit.liveSnapshot().count == 1)
+        #expect(recordStore.record(for: "k1") != nil)
+
+        await ben.engine.notifyCountdownSignOut(accountTag: "acctA")
+        let taskBeforeAttach = await ben.engine.lastCountdownSignOutTask
+        #expect(taskBeforeAttach == nil)
+
+        let signOutGate1 = OneShotGate()
+        let (stalled1, stalled1Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        recordStore.setBeforeUpdateHook {
+            guard signOutGate1.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            stalled1Cont.yield(releaseCont)
+            stalled1Cont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        await ben.engine.attachCountdownEffects(runner1)
+        var iter1 = stalled1.makeAsyncIterator()
+        let next1 = await iter1.next()
+        let releaseSignOut1 = try #require(next1)
+        var released1 = false
+        defer {
+            if !released1 {
+                releaseSignOut1.yield()
+                releaseSignOut1.finish()
+            }
+        }
+        recordStore.setBeforeUpdateHook(nil)
+
+        let signOutTask1Raw = await ben.engine.lastCountdownSignOutTask
+        let signOutTask1 = try #require(signOutTask1Raw)
+        let done1 = CompletionFlag()
+        let waiter1 = Task {
+            await signOutTask1.value
+            done1.markFinished()
+        }
+
+        // Re-attach same runner, replace with runner2, and detach while signOut(acctA) is stalled.
+        await ben.engine.attachCountdownEffects(runner1)
+        let afterSameRunner = await ben.engine.lastCountdownSignOutTask
+        #expect(afterSameRunner != nil)
+        await ben.engine.attachCountdownEffects(runner2)
+        let afterNewRunner = await ben.engine.lastCountdownSignOutTask
+        #expect(afterNewRunner != nil)
+        await ben.engine.attachCountdownEffects(nil)
+        let afterDetach1 = await ben.engine.lastCountdownSignOutTask
+        #expect(afterDetach1 != nil)
+
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(done1.isFinished() == false)
+        #expect(baseFacts.signOutCompletions.isEmpty)
+        #expect(recordStore.record(for: "k1") != nil)
+
+        // Release runner1's stalled sign-out -> runner1 applies sign-out, task completes and clears.
+        released1 = true
+        releaseSignOut1.yield()
+        releaseSignOut1.finish()
+        await waiter1.value
+
+        #expect(done1.isFinished() == true)
+        #expect(baseFacts.signOutCompletions == ["acctA"])
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.snapshot().records.isEmpty)
+        let clearedAfter1 = await ben.engine.lastCountdownSignOutTask
+        #expect(clearedAfter1 == nil)
+
+        // Part 2: buffer [hide(k2), signOut(acctB)] while detached; stall runner1 on hide(k2) so
+        // signOut(acctB) is STILL in the buffer when runner1 is detached and replaced by runner2.
+        // The awaited sign-out task must NOT finish when runner1 exits or while runner2 stalls
+        // signOut(acctB), and must finish only after runner2 applies signOut(acctB).
+        baseFacts.mutate { s in
+            s.signedInAccountTag = "acctB"
+            s.signOutOpenForAccountTag = nil
+            s.foldsByKey = [
+                "k2": Self.makeFold(
+                    key: "k2", conversationID: "c2", label: "Second",
+                    startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000
+                ),
+            ]
+            s.localByKey = [:]
+        }
+        await runner1.runPassAndWait()
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(activityKit.liveSnapshot().count == 1)
+        #expect(recordStore.record(for: "k2")?.words == .full)
+        baseFacts.mutate { s in s.foldsByKey["k2"]?.isHidden = true }
+
+        await ben.engine.notifyCountdownHide(key: "k2")
+        await ben.engine.notifyCountdownSignOut(accountTag: "acctB")
+
+        let hideGate = OneShotGate()
+        let (hideStalled, hideStalledCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        recordStore.setBeforeUpdateHook {
+            guard hideGate.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            hideStalledCont.yield(releaseCont)
+            hideStalledCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        await ben.engine.attachCountdownEffects(runner1)
+        var hideIter = hideStalled.makeAsyncIterator()
+        let nextHide = await hideIter.next()
+        let releaseHide = try #require(nextHide)
+        var hideReleased = false
+        defer {
+            if !hideReleased {
+                releaseHide.yield()
+                releaseHide.finish()
+            }
+        }
+        recordStore.setBeforeUpdateHook(nil)
+
+        let signOutTask2Raw = await ben.engine.lastCountdownSignOutTask
+        let signOutTask2 = try #require(signOutTask2Raw)
+        let done2 = CompletionFlag()
+        let waiter2 = Task {
+            await signOutTask2.value
+            done2.markFinished()
+        }
+
+        // Detach runner1 mid-replay while signOut(acctB) is still in `pendingCountdownEffects`,
+        // hold runner1 passes so it cannot race runner2's record-store hook, and release hide(k2)
+        // so runner1's superseded delivery loop exits.
+        await ben.engine.attachCountdownEffects(nil)
+        await runner1.setPassesHeld(true)
+        hideReleased = true
+        releaseHide.yield()
+        releaseHide.finish()
+        try await eventually("runner1 finished hide(k2)") {
+            recordStore.record(for: "k2")?.words == .redacted
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+
+        let bufferedWhileDetached = await ben.engine.pendingCountdownEffects
+        #expect(bufferedWhileDetached == [.signOut(accountTag: "acctB")])
+        let taskWhileDetached = await ben.engine.lastCountdownSignOutTask
+        #expect(taskWhileDetached != nil)
+        #expect(done2.isFinished() == false)
+        #expect(baseFacts.signOutCompletions == ["acctA"])
+
+        // Attach runner2 with a stall inside ActivityKit card end during signOut(acctB) so we
+        // verify the awaited task still waits until runner2 has actually applied signOut(acctB)
+        // (and cannot race runner1's hide redraw on `recordStore`).
+        await runner1.stop()
+        let signOutGate2 = OneShotGate()
+        let (stalled2, stalled2Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        activityKit.setBeforeEndHook { _ in
+            guard signOutGate2.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            stalled2Cont.yield(releaseCont)
+            stalled2Cont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        await ben.engine.attachCountdownEffects(runner2)
+        var iter2 = stalled2.makeAsyncIterator()
+        let next2 = await iter2.next()
+        let releaseSignOut2 = try #require(next2)
+        var released2 = false
+        defer {
+            if !released2 {
+                releaseSignOut2.yield()
+                releaseSignOut2.finish()
+            }
+        }
+        activityKit.setBeforeEndHook(nil)
+
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+        let taskWhileRunner2Stalled = await ben.engine.lastCountdownSignOutTask
+        #expect(taskWhileRunner2Stalled != nil)
+        #expect(done2.isFinished() == false)
+        #expect(baseFacts.signOutCompletions == ["acctA"])
+        #expect(activityKit.liveSnapshot().count == 1)
+
+        // Release runner2 -> signOut(acctB) applies, awaited task completes and clears.
+        released2 = true
+        releaseSignOut2.yield()
+        releaseSignOut2.finish()
+        await waiter2.value
+
+        #expect(done2.isFinished() == true)
+        #expect(baseFacts.signOutCompletions == ["acctA", "acctB"])
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.snapshot().records.isEmpty)
+        let clearedAfter2 = await ben.engine.lastCountdownSignOutTask
+        #expect(clearedAfter2 == nil)
+
+        await runner2.stop()
+    }
+
+    /// Lead ruling (L2 r2 part G follow-up #2): buffering `signOut(A)`, `hide(k)`, `signOut(A)`
+    /// while detached keeps all three (never merging non-adjacent stops) and delivers all three
+    /// to the runner in exact order on attach.
+    @Test func signOutEventSignOutKeepsBothInOrder() async throws {
+        let server = FakeServer()
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
+            sleep: CountdownEngineTests.fastSleep
+        )
+
+        let nowMs: UInt64 = 10_000_000
+        let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let baseRecordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: baseRecordStore)
+        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        var hiddenFold = Self.makeFold(
+            key: "k", conversationID: "c1", label: "Secret",
+            startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000
+        )
+        hiddenFold.isHidden = true
+        baseFacts.setFold(hiddenFold)
+
+        let orderLog = OrderLog()
+        let recordingFacts = OrderRecordingFacts(
+            base: baseFacts,
+            log: orderLog,
+            watchedChatOpenKey: "unused",
+            watchedChatOpenLabel: "unused"
+        )
+        let recordingRecordStore = RecordingRecordStore(
+            base: baseRecordStore,
+            log: orderLog,
+            updateLabel: "hide:k"
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordingRecordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: recordingFacts,
+            scheduleBoundaryTimer: false
+        )
+
+        // Buffer signOut(A), hide(k), signOut(A) while detached.
+        await ben.engine.notifyCountdownSignOut(accountTag: "acctA")
+        await ben.engine.notifyCountdownHide(key: "k")
+        await ben.engine.notifyCountdownSignOut(accountTag: "acctA")
+
+        let buffered = await ben.engine.pendingCountdownEffects
+        #expect(buffered == [
+            .signOut(accountTag: "acctA"),
+            .hide(key: "k"),
+            .signOut(accountTag: "acctA"),
+        ])
+
+        // Attach runner and wait for replay to complete; runner receives all three in order.
+        await ben.engine.attachCountdownEffects(runner)
+        let deliveryTask = await ben.engine.countdownDeliveryTask
+        await deliveryTask?.value
+        let signOutTask = await ben.engine.lastCountdownSignOutTask
+        await signOutTask?.value
+        await runner.waitUntilIdle()
+
+        #expect(orderLog.snapshot() == ["signOut:acctA", "hide:k", "signOut:acctA"])
+        #expect(baseFacts.signOutCompletions == ["acctA", "acctA"])
+        let remaining = await ben.engine.pendingCountdownEffects
+        #expect(remaining.isEmpty)
+        let clearedSignOut = await ben.engine.lastCountdownSignOutTask
+        #expect(clearedSignOut == nil)
+
+        await runner.stop()
+    }
+
+    /// Lead ruling (L2 r2 part G follow-up 2 — unit test):
+    /// 1. Overflow past the cap sets `needsFullReconcile = true`, drops only events the full
+    ///    reconcile re-derives (`leave`, `block`, `deleteConversation`, `hide`, `drained`,
+    ///    `schedulePass` — including ones already in the buffer), keeps every `.signOut` in order
+    ///    (merging only adjacent identical ones), and keeps the latest `.chatOpen` per conversation
+    ///    and latest `.plainReaction` per key within each sign-out segment in order without ever
+    ///    merging across a `.signOut`.
+    /// 2. `needsFullReconcile` is engine state that survives detach/replace mid-reconcile (and
+    ///    paused/stopped runners) and clears only after `handleFullReconcile()` completes on an
+    ///    attached runner.
+    @Test func overflowKeepsSignOutsAndLatestChatOpenAndPlainReactionPerSegment() async throws {
+        #expect(CountdownChoices.maxBufferedEffectsBeforeAttach == 256)
+
+        // Part 1: pure buffer overflow compaction across sign-out segments.
+        var buffer: [PendingCountdownEffect] = []
+        var needsReconcile = false
+        let smallCap = 6
+
+        // Fill right up to `smallCap` (6) with mixed events before triggering overflow.
+        MessagesEngine.appendBufferedCountdownEffect(.hide(key: "h1"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.leave(keys: ["l1"]), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c1"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "r1"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.block(keys: ["b1"]), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        #expect(buffer.count == smallCap)
+        #expect(needsReconcile == false)
+
+        // 7th event exceeds `smallCap` -> sets flag and compacts pre-existing buffer too.
+        MessagesEngine.appendBufferedCountdownEffect(.deleteConversation(keys: ["d1"]), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        #expect(needsReconcile == true)
+        #expect(buffer == [
+            .chatOpen(conversationID: "c1"),
+            .plainReaction(key: "r1"),
+            .signOut(accountTag: "acctA"),
+        ])
+
+        // Adjacent identical sign-out (directly or after a dropped event) merges.
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.drained(keys: ["x"]), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+
+        // Segment after `signOut("acctA")`: never merges across `signOut`, keeps latest per key in order.
+        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c1"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "r1"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c2"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.hide(key: "h2"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.leave(keys: ["l2"]), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.block(keys: ["b2"]), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.deleteConversation(keys: ["d2"]), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.drained(keys: nil), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.schedulePass, to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "r2"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        // Re-emitting `c1` and `r1` in this segment keeps their latest occurrence at the segment tail.
+        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c1"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "r1"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+
+        // Multiple sign-outs in order (including coalesced adjacent wildcard variants and a later non-adjacent acctA).
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctB"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: nil), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: ""), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: CountdownChoices.wildcardSignOutTag), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "r1"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c2"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
+
+        #expect(needsReconcile == true)
+        #expect(buffer == [
+            .chatOpen(conversationID: "c1"),
+            .plainReaction(key: "r1"),
+            .signOut(accountTag: "acctA"),
+            .chatOpen(conversationID: "c2"),
+            .plainReaction(key: "r2"),
+            .chatOpen(conversationID: "c1"),
+            .plainReaction(key: "r1"),
+            .signOut(accountTag: "acctB"),
+            .signOut(accountTag: nil),
+            .signOut(accountTag: "acctA"),
+            .plainReaction(key: "r1"),
+            .chatOpen(conversationID: "c2"),
+        ])
+
+        // Part 2: `needsFullReconcile` survives detach and runner replacement mid-reconcile and
+        // clears ONLY once `handleFullReconcile()` completes on an attached runner.
+        let server = FakeServer()
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
+            sleep: CountdownEngineTests.fastSleep
+        )
+        await ben.engine.setCountdownEffectsBufferLimit(4)
+
+        let nowMs: UInt64 = 10_000_000
+        let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        var hiddenFold = Self.makeFold(
+            key: "k1", conversationID: "c1", label: "Hidden",
+            startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000
+        )
+        hiddenFold.isHidden = true
+        facts.setFold(hiddenFold)
+        try await recordStore.update { rev, records in
+            rev += 1
+            records["k1"] = CountdownRecordContent(
+                rev: rev, accountTag: "acctA", key: "k1", conversationID: "c1", messageID: "m-k1",
+                words: .full, label: "Hidden", senderName: "Ana", startServerMs: nowMs - 60_000,
+                selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+            )
+        }
+        activityKit.seedCard(CountdownCardSnapshot(
+            id: "card-k1", key: "k1", accountTag: "acctA", isPushed: true,
+            content: CountdownCardContent(endServerMs: hiddenFold.endServerMs, zero: false, stamp: 10),
+            appliedStamp: 10, staleWallMs: hiddenFold.endServerMs
+        ))
+
+        // Overflow while detached with only droppable events (`pendingCountdownEffects` ends empty,
+        // `needsFullReconcile == true`).
+        for i in 0..<5 {
+            await ben.engine.notifyCountdownDrained(keys: ["d-\(i)"])
+        }
+        let flagAfterOverflow = await ben.engine.needsFullReconcile
+        let bufAfterOverflow = await ben.engine.pendingCountdownEffects
+        #expect(flagAfterOverflow == true)
+        #expect(bufAfterOverflow.isEmpty)
+
+        let runner1 = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts, scheduleBoundaryTimer: false
+        )
+        let runner2 = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts, scheduleBoundaryTimer: false
+        )
+
+        // Stall runner1 inside `handleFullReconcile()`'s recordStore update, detach runner1, and
+        // release it: the superseded runner1 must NOT clear `needsFullReconcile`.
+        let stallGate = OneShotGate()
+        let (stalled, stalledCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        recordStore.setBeforeUpdateHook {
+            guard stallGate.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            stalledCont.yield(releaseCont)
+            stalledCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        await ben.engine.attachCountdownEffects(runner1)
+        let delivery1 = await ben.engine.countdownDeliveryTask
+        var iter = stalled.makeAsyncIterator()
+        let nextStall = await iter.next()
+        let releaseStall = try #require(nextStall)
+        var released = false
+        defer {
+            if !released {
+                releaseStall.yield()
+                releaseStall.finish()
+            }
+        }
+        recordStore.setBeforeUpdateHook(nil)
+
+        let flagMidReconcile = await ben.engine.needsFullReconcile
+        #expect(flagMidReconcile == true)
+
+        await ben.engine.attachCountdownEffects(nil)
+        let flagAfterDetach = await ben.engine.needsFullReconcile
+        #expect(flagAfterDetach == true)
+
+        released = true
+        releaseStall.yield()
+        releaseStall.finish()
+        await delivery1?.value
+        await runner1.stop()
+
+        let flagAfterSupersededFinish = await ben.engine.needsFullReconcile
+        #expect(flagAfterSupersededFinish == true)
+
+        // Attaching runner2 while passes are held does NOT clear `needsFullReconcile` because the
+        // reconcile pass has not completed yet.
+        await runner2.setPassesHeld(true)
+        await ben.engine.attachCountdownEffects(runner2)
+        let delivery2Held = await ben.engine.countdownDeliveryTask
+        await delivery2Held?.value
+        let flagWhileHeld = await ben.engine.needsFullReconcile
+        #expect(flagWhileHeld == true)
+
+        // Releasing passes and re-attaching runner2 runs `handleFullReconcile()` to completion and
+        // clears `needsFullReconcile`.
+        await runner2.setPassesHeld(false)
+        await runner2.waitUntilIdle()
+        await ben.engine.attachCountdownEffects(runner2)
+        let delivery2Done = await ben.engine.countdownDeliveryTask
+        await delivery2Done?.value
+        await runner2.waitUntilIdle()
+
+        let flagAfterComplete = await ben.engine.needsFullReconcile
+        #expect(flagAfterComplete == false)
+        #expect(recordStore.record(for: "k1")?.words == .redacted)
+        #expect(activityKit.liveSnapshot().first?.drawn?.words == .redacted)
+
+        await runner2.stop()
+    }
+
+    /// Lead ruling (L2 r2 part G follow-up 2 — pin test):
+    /// Two identical setups receive the exact same detached event stream past the cap containing
+    /// `hide(k1)`, `leave(c2)`, `block` of `k3`'s sender, `deleteConversation(c4)` (fold gone),
+    /// `signOut(A)` with A's artifacts, plus `chatOpen(c5)` (for a delivered reminder row) and
+    /// `plainReaction(k6)` placed AFTER the stream has passed the cap, alongside many
+    /// `drained`/`schedulePass` and repeated `chatOpen`/`plainReaction` events.
+    /// Setup 1 uses the real cap (256 -> overflows, sets `needsFullReconcile`, replays kept events
+    /// + full reconcile). Setup 2 injects a higher cap above the stream length (replays every event
+    /// in order). After attach + idle, resulting live cards, pending reminders, delivered rows,
+    /// App Group records, and durable local state are equal across all stop-affected keys AND the
+    /// chat-open and reaction keys.
+    @Test func overflowFullReconcileEqualsInOrderReplay() async throws {
+        let nowMs: UInt64 = 10_000_000
+        let cap = CountdownChoices.maxBufferedEffectsBeforeAttach
+        #expect(cap == 256)
+
+        struct Harness {
+            let server: FakeServer
+            let device: TestDevice
+            let clock: FakeClock
+            let notifications: FakeNotificationCenter
+            let recordStore: FakeRecordStore
+            let activityKit: FakeActivityKit
+            let facts: FakeFactsSource
+            let runner: CountdownEffectsRunner
+        }
+
+        func makeHarness() async throws -> Harness {
+            let server = FakeServer()
+            let device = await TestDevice.make(
+                transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
+                sleep: CountdownEngineTests.fastSleep
+            )
+            let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+            let notifications = FakeNotificationCenter(clock: clock)
+            let recordStore = FakeRecordStore()
+            let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+            let facts = FakeFactsSource(initial: CountdownFactsSnapshot(
+                signedInAccountTag: "acctB", isForeground: true, drainsCompleted: 1
+            ))
+            // Keep drain generation fixed so no drain can mask missing stop handling.
+            facts.setCatchUpHandler { _ in false }
+            let runner = CountdownEffectsRunner(
+                notifications: notifications,
+                activityKit: activityKit,
+                recordStore: recordStore,
+                clock: clock,
+                lock: CountdownEffectLock(),
+                facts: facts,
+                scheduleBoundaryTimer: false
+            )
+
+            let ctxB = CountdownPhoneContext(
+                signedInAccountTag: "acctB", signOutOpenForAccountTag: nil,
+                serverNowMs: nowMs, wallNowMs: nowMs, bootSession: 1,
+                isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
+                showPreviewsAlways: true, startRefused: false, drainsCompleted: 1, openConversationID: nil
+            )
+
+            let f1 = Self.makeFold(
+                key: "k1", conversationID: "c1", label: "Secret dinner",
+                startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000, answer: .going
+            )
+            let f2 = Self.makeFold(
+                key: "k2", conversationID: "c2", label: "Group run",
+                startServerMs: nowMs - 60_000, endServerMs: nowMs + 620_000, answer: .going
+            )
+            var f3 = Self.makeFold(
+                key: "k3", conversationID: "c3", label: "Blocked hangout",
+                startServerMs: nowMs - 60_000, endServerMs: nowMs + 640_000, answer: .going
+            )
+            f3.senderAccountID = "sender-blocked"
+            let f4 = Self.makeFold(
+                key: "k4", conversationID: "c4", label: "Deleted chat",
+                startServerMs: nowMs - 60_000, endServerMs: nowMs + 660_000, answer: .going
+            )
+            let f5 = Self.makeFold(
+                key: "k5", conversationID: "c5", label: "Delivered coffee",
+                startServerMs: nowMs - 600_000, endServerMs: nowMs - 10_000, answer: .going
+            )
+            let f6 = Self.makeFold(
+                key: "k6", conversationID: "c6", label: "Plain reaction game",
+                startServerMs: nowMs - 60_000, endServerMs: nowMs + 680_000, answer: .going
+            )
+
+            for fold in [f1, f2, f3, f4, f5, f6] {
+                facts.setFold(fold)
+            }
+
+            // Seed identical live pushed cards, pending reminders, App Group records, and local
+            // state for active Account B countdowns (k1, k2, k3, k4, k6).
+            var nextRev = 0
+            for fold in [f1, f2, f3, f4, f6] {
+                nextRev += 1
+                let rec = CountdownEffects.computeRecord(fold, ctxB, rev: nextRev)
+                let rev = nextRev
+                try await recordStore.update { revCounter, records in
+                    revCounter = rev
+                    records[fold.key] = rec
+                }
+                let cardID = "card-\(fold.key)"
+                activityKit.seedCard(CountdownCardSnapshot(
+                    id: cardID, key: fold.key, accountTag: "acctB", isPushed: true,
+                    content: CountdownCardContent(endServerMs: fold.endServerMs, zero: false, stamp: 10),
+                    appliedStamp: 10, staleWallMs: fold.endServerMs, drawn: rec
+                ))
+                try await notifications.add(CountdownReminderPayload(
+                    id: CountdownEffects.reminderID(accountTag: "acctB", key: fold.key),
+                    key: fold.key, accountTag: "acctB", fireServerMs: fold.endServerMs,
+                    intervalSeconds: Double(fold.endServerMs - nowMs) / 1_000.0,
+                    redacted: false, endServerMs: fold.endServerMs,
+                    title: fold.title, subtitle: CountdownWords.now, body: fold.label,
+                    isMine: false, conversationID: fold.conversationID, thread: fold.thread,
+                    senderAccountID: fold.senderAccountID, seq: fold.seq
+                ))
+                facts.setLocalState(
+                    CountdownLocalState(
+                        rem: .armed,
+                        remFireServerMs: fold.endServerMs,
+                        remRedacted: false,
+                        verificationEndServerMs: fold.endServerMs,
+                        seenCardIDs: [cardID],
+                        seenBoot: 1,
+                        seenDrainByCardID: [cardID: 1]
+                    ),
+                    for: fold.key
+                )
+            }
+
+            // Seed k5's delivered reminder row (awaiting chatOpen("c5"), chat not currently open).
+            let k5ID = CountdownEffects.reminderID(accountTag: "acctB", key: "k5")
+            try await notifications.add(CountdownReminderPayload(
+                id: k5ID, key: "k5", accountTag: "acctB", fireServerMs: f5.endServerMs,
+                intervalSeconds: 1, redacted: false, endServerMs: f5.endServerMs,
+                title: f5.title, subtitle: CountdownWords.now, body: f5.label,
+                isMine: false, conversationID: f5.conversationID, thread: f5.thread,
+                senderAccountID: f5.senderAccountID, seq: f5.seq
+            ))
+            #expect(notifications.fire(id: k5ID))
+            facts.setLocalState(
+                CountdownLocalState(
+                    rem: .consumed,
+                    remFireServerMs: f5.endServerMs,
+                    verificationEndServerMs: f5.endServerMs,
+                    seenBoot: 1,
+                    deliveredEndServerMs: f5.endServerMs
+                ),
+                for: "k5"
+            )
+
+            // Seed Account A's leftover artifacts (card, pending reminder, delivered row, record).
+            nextRev += 1
+            let recA = CountdownRecordContent(
+                rev: nextRev, accountTag: "acctA", key: "kA", conversationID: "cA", messageID: "m-kA",
+                words: .full, label: "Account A secret", senderName: "Ana", startServerMs: nowMs - 60_000,
+                selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+            )
+            let rev = nextRev
+            try await recordStore.update { revCounter, records in
+                revCounter = rev
+                records["kA"] = recA
+            }
+            activityKit.seedCard(CountdownCardSnapshot(
+                id: "card-kA", key: "kA", accountTag: "acctA", isPushed: true,
+                content: CountdownCardContent(endServerMs: nowMs + 500_000, zero: false, stamp: 10),
+                appliedStamp: 10, staleWallMs: nowMs + 500_000, drawn: recA
+            ))
+            try await notifications.add(CountdownReminderPayload(
+                id: CountdownEffects.reminderID(accountTag: "acctA", key: "kA"),
+                key: "kA", accountTag: "acctA", fireServerMs: nowMs + 500_000,
+                intervalSeconds: 500, redacted: false, endServerMs: nowMs + 500_000,
+                title: "Ana", subtitle: CountdownWords.now, body: "Account A pending",
+                isMine: false, conversationID: "cA", thread: nil, senderAccountID: "sA", seq: 1
+            ))
+            let aRowID = CountdownEffects.reminderID(accountTag: "acctA", key: "kA-row")
+            try await notifications.add(CountdownReminderPayload(
+                id: aRowID, key: "kA-row", accountTag: "acctA", fireServerMs: nowMs - 5_000,
+                intervalSeconds: 1, redacted: false, endServerMs: nowMs - 5_000,
+                title: "Ana", subtitle: CountdownWords.now, body: "Account A delivered",
+                isMine: false, conversationID: "cA-row", thread: nil, senderAccountID: "sA", seq: 2
+            ))
+            #expect(notifications.fire(id: aRowID))
+
+            return Harness(
+                server: server, device: device, clock: clock, notifications: notifications,
+                recordStore: recordStore, activityKit: activityKit, facts: facts, runner: runner
+            )
+        }
+
+        func feedStream(to h: Harness, expectOverflowMidStream: Bool) async {
+            // Stops recorded in durable state + emitted while detached.
+            h.facts.mutate { s in s.foldsByKey["k1"]?.isHidden = true }
+            await h.device.engine.notifyCountdownHide(key: "k1")
+
+            h.facts.mutate { s in
+                s.foldsByKey.removeValue(forKey: "k2")
+                s.leftKeys.insert("k2")
+            }
+            await h.device.engine.notifyCountdownLeave(keys: ["k2"])
+
+            h.facts.mutate { s in
+                s.foldsByKey["k3"]?.senderBlocked = true
+                s.foldsByKey["k3"]?.isSuppressed = true
+                s.blockedKeys.insert("k3")
+            }
+            await h.device.engine.notifyCountdownBlock(keys: ["k3"])
+
+            h.facts.mutate { s in
+                s.foldsByKey.removeValue(forKey: "k4")
+                s.deletedKeys.insert("k4")
+                s.deletedConversationIDs.insert("c4")
+            }
+            await h.device.engine.notifyCountdownDeleteConversation(keys: ["k4"])
+
+            await h.device.engine.notifyCountdownSignOut(accountTag: "acctA")
+
+            // Flood well past the real cap (256) with drained/schedulePass and repeated chatOpen/plainReaction.
+            for i in 0..<(cap + 40) {
+                await h.device.engine.notifyCountdownDrained(keys: ["noise-\(i)"])
+                await h.device.engine.notifyCountdownSchedulePass()
+                if i % 8 == 0 {
+                    await h.device.engine.notifyCountdownChatOpen(conversationID: "noise-c-\(i % 3)")
+                    await h.device.engine.notifyCountdownPlainReaction(key: "noise-k-\(i % 3)")
+                }
+            }
+
+            let midFlag = await h.device.engine.needsFullReconcile
+            #expect(midFlag == expectOverflowMidStream)
+
+            // Placed AFTER the stream has already passed the cap: chatOpen(c5) for delivered row
+            // and plainReaction(k6) clearing k6's answer.
+            await h.device.engine.notifyCountdownChatOpen(conversationID: "c5")
+            await h.device.engine.notifyCountdownDrained(keys: ["tail-1"])
+            await h.device.engine.notifyCountdownChatOpen(conversationID: "c5")
+
+            h.facts.mutate { s in
+                s.foldsByKey["k6"]?.effectiveAnswer = nil
+                s.foldsByKey["k6"]?.selectionAnswer = nil
+            }
+            await h.device.engine.notifyCountdownPlainReaction(key: "k6")
+            await h.device.engine.notifyCountdownSchedulePass()
+            await h.device.engine.notifyCountdownPlainReaction(key: "k6")
+            await h.device.engine.notifyCountdownDrained(keys: ["tail-2"])
+        }
+
+        let setup1 = try await makeHarness()
+        let setup2 = try await makeHarness()
+        // Setup 1 uses the real cap (256); Setup 2 raises the cap above the stream length.
+        await setup2.device.engine.setCountdownEffectsBufferLimit(2_000)
+
+        await feedStream(to: setup1, expectOverflowMidStream: true)
+        await feedStream(to: setup2, expectOverflowMidStream: false)
+
+        let flag1Before = await setup1.device.engine.needsFullReconcile
+        let flag2Before = await setup2.device.engine.needsFullReconcile
+        #expect(flag1Before == true)
+        #expect(flag2Before == false)
+
+        let buf1 = await setup1.device.engine.pendingCountdownEffects
+        let buf2 = await setup2.device.engine.pendingCountdownEffects
+        let allRetained = buf1.allSatisfy { $0.isRetainedOnOverflow }
+        #expect(allRetained)
+        #expect(buf1.contains(.signOut(accountTag: "acctA")))
+        #expect(buf1.contains(.chatOpen(conversationID: "c5")))
+        #expect(buf1.contains(.plainReaction(key: "k6")))
+        #expect(!buf1.contains(.hide(key: "k1")))
+        #expect(!buf1.contains(.leave(keys: ["k2"])))
+        #expect(!buf1.contains(.block(keys: ["k3"])))
+        #expect(!buf1.contains(.deleteConversation(keys: ["k4"])))
+        #expect(buf2.count > cap)
+
+        // Attach both and wait until delivery, sign-out, and runner passes are completely idle.
+        await setup1.device.engine.attachCountdownEffects(setup1.runner)
+        await setup2.device.engine.attachCountdownEffects(setup2.runner)
+
+        let runner1 = setup1.runner
+        let runner2 = setup2.runner
+        let delivery1 = await setup1.device.engine.countdownDeliveryTask
+        if let delivery1 {
+            let done = try await awaitBounded("setup1 countdownDeliveryTask completes") {
+                await withTaskCancellationHandler {
+                    await delivery1.value
+                } onCancel: {
+                    delivery1.cancel()
+                }
+            }
+            guard done != nil else {
+                await runner1.stop()
+                await runner2.stop()
+                return
+            }
+        }
+        let signOut1 = await setup1.device.engine.lastCountdownSignOutTask
+        if let signOut1 {
+            let done = try await awaitBounded("setup1 lastCountdownSignOutTask completes") {
+                await withTaskCancellationHandler {
+                    await signOut1.value
+                } onCancel: {
+                    signOut1.cancel()
+                }
+            }
+            guard done != nil else {
+                await runner1.stop()
+                await runner2.stop()
+                return
+            }
+        }
+        let idle1 = try await awaitBounded("setup1 runner waitUntilIdle") {
+            await runner1.waitUntilIdle()
+        }
+        guard idle1 != nil else {
+            await runner1.stop()
+            await runner2.stop()
+            return
+        }
+
+        let delivery2 = await setup2.device.engine.countdownDeliveryTask
+        if let delivery2 {
+            let done = try await awaitBounded("setup2 countdownDeliveryTask completes") {
+                await withTaskCancellationHandler {
+                    await delivery2.value
+                } onCancel: {
+                    delivery2.cancel()
+                }
+            }
+            guard done != nil else {
+                await runner1.stop()
+                await runner2.stop()
+                return
+            }
+        }
+        let signOut2 = await setup2.device.engine.lastCountdownSignOutTask
+        if let signOut2 {
+            let done = try await awaitBounded("setup2 lastCountdownSignOutTask completes") {
+                await withTaskCancellationHandler {
+                    await signOut2.value
+                } onCancel: {
+                    signOut2.cancel()
+                }
+            }
+            guard done != nil else {
+                await runner1.stop()
+                await runner2.stop()
+                return
+            }
+        }
+        let idle2 = try await awaitBounded("setup2 runner waitUntilIdle") {
+            await runner2.waitUntilIdle()
+        }
+        guard idle2 != nil else {
+            await runner1.stop()
+            await runner2.stop()
+            return
+        }
+
+        let flag1After = await setup1.device.engine.needsFullReconcile
+        let flag2After = await setup2.device.engine.needsFullReconcile
+        #expect(flag1After == false)
+        #expect(flag2After == false)
+        let rem1 = await setup1.device.engine.pendingCountdownEffects
+        let rem2 = await setup2.device.engine.pendingCountdownEffects
+        #expect(rem1.isEmpty && rem2.isEmpty)
+        let so1 = await setup1.device.engine.lastCountdownSignOutTask
+        let so2 = await setup2.device.engine.lastCountdownSignOutTask
+        #expect(so1 == nil && so2 == nil)
+
+        // Neither setup waited for or requested a queue drain.
+        #expect(setup1.facts.catchUpRequests == 0)
+        #expect(setup2.facts.catchUpRequests == 0)
+        #expect(setup1.facts.signOutCompletions == ["acctA"])
+        #expect(setup2.facts.signOutCompletions == ["acctA"])
+
+        // 1. Live cards equal (normalizing internal App Group rev counter).
+        func normalizeCard(_ card: CountdownCardSnapshot) -> CountdownCardSnapshot {
+            var copy = card
+            copy.drawn?.rev = 0
+            return copy
+        }
+        let cards1 = setup1.activityKit.liveSnapshot().map(normalizeCard)
+        let cards2 = setup2.activityKit.liveSnapshot().map(normalizeCard)
+        #expect(cards1 == cards2)
+        let cardKeys1 = cards1.map { $0.key }
+        let card1K1 = cards1.first { $0.key == "k1" }
+        let card1K6 = cards1.first { $0.key == "k6" }
+        #expect(cardKeys1 == ["k1", "k6"])
+        #expect(card1K1?.drawn?.words == .redacted)
+        #expect(card1K1?.drawn?.label == nil)
+        #expect(card1K6?.drawn?.selection == nil)
+
+        // 2. Pending reminders equal (only k1 survives, redacted).
+        let pending1 = setup1.notifications.pendingSnapshot()
+        let pending2 = setup2.notifications.pendingSnapshot()
+        #expect(pending1 == pending2)
+        let pendingKeys1 = pending1.map { $0.key }
+        #expect(pendingKeys1 == ["k1"])
+        #expect(pending1.first?.redacted == true)
+        #expect(pending1.first?.body == CountdownWords.countdown)
+
+        // 3. Delivered rows equal (both empty: k5's chatOpen row and kA-row removed in both).
+        let delivered1 = setup1.notifications.deliveredSnapshot()
+        let delivered2 = setup2.notifications.deliveredSnapshot()
+        #expect(delivered1 == delivered2)
+        #expect(delivered1.isEmpty)
+        let k5ID = CountdownEffects.reminderID(accountTag: "acctB", key: "k5")
+        #expect(setup1.notifications.removedDeliveredIdentifiers.contains(k5ID))
+        #expect(setup2.notifications.removedDeliveredIdentifiers.contains(k5ID))
+
+        // 4. App Group records equal across all keys (ignoring monotonic store rev counter).
+        let records1 = setup1.recordStore.snapshot().records
+        let records2 = setup2.recordStore.snapshot().records
+        #expect(records1.keys.sorted() == records2.keys.sorted())
+        #expect(records1.keys.sorted() == ["k1", "k6"])
+        for key in records1.keys {
+            let r1 = try #require(records1[key])
+            let r2 = try #require(records2[key])
+            #expect(r1.matchesIgnoringRev(r2, offsetToleranceMs: 0))
+        }
+        #expect(records1["k1"]?.words == .redacted && records1["k1"]?.label == nil)
+        #expect(records1["k6"]?.selection == nil)
+
+        // 5. Durable local state equal for every stop-affected key AND chatOpen / plainReaction keys.
+        let snap1 = setup1.facts.currentSnapshot()
+        let snap2 = setup2.facts.currentSnapshot()
+        let checkedKeys = ["k1", "k2", "k3", "k4", "k5", "k6", "kA", "kA-row"]
+        for key in checkedKeys {
+            #expect(snap1.localByKey[key] == snap2.localByKey[key])
+        }
+        // Model: leave (`Reducer.swift:467-481`, `World.swift:442, 468`), block
+        // (`Reducer.swift:713-718, 898, 907`), deleteConversation (`Reducer.swift:467-481`,
+        // `World.swift:470`), and a plain reaction clearing the answer (`World.swift:26`,
+        // `Reducer.swift:747-749, 1498-1553`) all make `wants` false (`Derived.swift:148-162`) and
+        // remove an unfired pending reminder (`Reducer.swift:40-45`) with `.fired` readback
+        // (`Effects.swift:42-48, 166, 170`), which `recordResult` records as `Rem.none`
+        // (`Effects.swift:404-411, 471-486`; `Reducer.swift:1674-1675`). Qualify
+        // `CountdownRemState.none` explicitly because `.none` on `CountdownRemState?` resolves to
+        // `Optional.none` (`nil`) in Swift.
+        #expect(snap1.localByKey["k1"]?.rem == .armed && snap1.localByKey["k1"]?.remRedacted == true)
+        #expect(snap1.localByKey["k2"]?.rem == CountdownRemState.none)
+        #expect(snap1.localByKey["k3"]?.rem == CountdownRemState.none)
+        #expect(snap1.localByKey["k4"]?.rem == CountdownRemState.none)
+        #expect(snap1.localByKey["k5"]?.rem == .consumed && snap1.localByKey["k5"]?.chatOpened == false)
+        #expect(snap1.localByKey["k6"]?.rem == CountdownRemState.none)
+
+        await setup1.runner.stop()
+        await setup2.runner.stop()
+    }
+
+    /// L2 r2 part G follow-up 2 (SQLite end-to-end): with real `MessagesEngine` +
+    /// `EngineCountdownFacts`, deleting a conversation (`clearConversation` deletes the fold) and
+    /// blocking a sender while detached and overflowing the buffer end BOTH pushed cards, pending
+    /// reminders, and App Group records on attach via `handleFullReconcile()` with NO queue drain.
+    @Test func fullReconcileEndsDeletedConversationAndBlockedSenderWithoutDrain() async throws {
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server)
+        let cyPair = try await makePerson("cy", server: server)
+        let ana = anaPair.device, ben = benPair.device, cy = cyPair.device
+        let groupDelete = try await makeGroup(of: ana, with: [ben])
+        let groupBlock = try await makeGroup(of: cy, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let facts = EngineCountdownFacts(engine: ben.engine, clock: clock, isForeground: { true })
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        let idDelete = await sendCountdown(ana, "Deleting chat", seconds: 600, in: groupDelete)
+        let idBlock = await sendCountdown(cy, "Blocked sender", seconds: 700, in: groupBlock)
+        try await eventually("both countdowns reach Ben") {
+            let c1 = await countdown(ben, idDelete, in: groupDelete)
+            let c2 = await countdown(ben, idBlock, in: groupBlock)
+            return c1?.phase == .running && c2?.phase == .running
+        }
+        let cdDeleteRaw = await countdown(ben, idDelete, in: groupDelete)
+        let cdBlockRaw = await countdown(ben, idBlock, in: groupBlock)
+        let cdDelete = try #require(cdDeleteRaw)
+        let cdBlock = try #require(cdBlockRaw)
+
+        await runner.handleAnswer(.going, for: cdDelete.key, fromRow: false)
+        await runner.handleAnswer(.going, for: cdBlock.key, fromRow: false)
+        let setupDelivery = await ben.engine.countdownDeliveryTask
+        await setupDelivery?.value
+        await runner.waitUntilIdle()
+
+        // Deliver pushed cards so the runner cleanly replaces the local cards via Row 3 / eviction
+        // (without triggering `goneBoot`), proving pushed cards for a deleted conversation (fold
+        // gone!) and blocked sender end WITHOUT waiting for a queue drain.
+        let benTagRaw = await ben.engine.countdownAccountTag()
+        let benTag = try #require(benTagRaw)
+        let pushedDelete = activityKit.deliverPushToStart(
+            accountTag: benTag, key: cdDelete.key,
+            content: CountdownCardContent(endServerMs: baseNowMs + 600_000, zero: false, stamp: 10),
+            staleWallMs: baseNowMs + 600_000
+        )
+        let pushedBlock = activityKit.deliverPushToStart(
+            accountTag: benTag, key: cdBlock.key,
+            content: CountdownCardContent(endServerMs: baseNowMs + 700_000, zero: false, stamp: 10),
+            staleWallMs: baseNowMs + 700_000
+        )
+        await runner.runPassAndWait()
+        let liveIDsSorted = activityKit.liveSnapshot().map { $0.id }.sorted()
+        #expect(liveIDsSorted == [pushedDelete.id, pushedBlock.id].sorted())
+        #expect(notifications.pendingSnapshot().count == 2)
+
+        // Detach runner, stop active stream/drains so NO drain can happen, delete `groupDelete`,
+        // block `cy`, and overflow the buffer.
+        await ben.engine.attachCountdownEffects(nil)
+        await ben.engine.setActive(false)
+        let drainsBefore = await ben.engine.countdownDrainsCompleted()
+
+        try await ben.engine.deleteConversation(conversationID: groupDelete)
+        let cyAccountID = await cy.accountID
+        try await ben.engine.setBlocked(true, accountID: cyAccountID)
+
+        let cap = CountdownChoices.maxBufferedEffectsBeforeAttach
+        for i in 0..<(cap + 20) {
+            await ben.engine.notifyCountdownDrained(keys: ["flood-\(i)"])
+            await ben.engine.notifyCountdownSchedulePass()
+        }
+
+        let needsBefore = await ben.engine.needsFullReconcile
+        #expect(needsBefore == true)
+
+        // Confirm durable SQLite snapshot has NO fold for `cdDelete` yet exposes it in
+        // `deletedKeys` + `deletedConversationIDs`, and exposes `cdBlock` in `blockedKeys`.
+        let snapBeforeAttach = await facts.snapshot()
+        #expect(snapBeforeAttach.foldsByKey[cdDelete.key] == nil)
+        #expect(snapBeforeAttach.deletedKeys.contains(cdDelete.key))
+        #expect(snapBeforeAttach.deletedConversationIDs.contains(groupDelete))
+        #expect(snapBeforeAttach.blockedKeys.contains(cdBlock.key))
+
+        // Re-attach: full reconcile ends BOTH pushed cards, removes reminders and records with ZERO new drains.
+        await ben.engine.attachCountdownEffects(runner)
+        let replay = await ben.engine.countdownDeliveryTask
+        await replay?.value
+        await runner.waitUntilIdle()
+
+        let needsAfter = await ben.engine.needsFullReconcile
+        let drainsAfter = await ben.engine.countdownDrainsCompleted()
+        #expect(needsAfter == false)
+        #expect(drainsAfter == drainsBefore)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(notifications.deliveredSnapshot().isEmpty)
+        #expect(recordStore.record(for: cdDelete.key) == nil)
+        #expect(recordStore.record(for: cdBlock.key) == nil)
+
+        await runner.stop()
+        await ana.engine.setActive(false)
+        await cy.engine.setActive(false)
     }
 }

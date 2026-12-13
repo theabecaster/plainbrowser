@@ -609,7 +609,8 @@ import Testing
         let past = Self.fold(endIn: -Int64(CountdownChoices.settleSeconds) * 1_000 - 1)
         let input = CountdownKeyInput(key: "k1", fold: past, liveCards: [Self.liveCard(endServerMs: past.endServerMs, zero: true)])
         let ends = CountdownEffects.desired(input, Self.ctx(), totalLiveCards: 1, Self.cfg).ends
-        #expect(ends.map(\.id) == ["card-k1"])
+        let endIDs = ends.map { $0.id }
+        #expect(endIDs == ["card-k1"])
     }
 
     /// Code review B2 #13: an own countdown not yet accepted shows a card, never arms a reminder.
@@ -662,13 +663,15 @@ import Testing
         #expect(CountdownEffects.desired(none, Self.ctx(isForeground: false), totalLiveCards: 1, Self.cfg).ends.isEmpty)
 
         let out = CountdownKeyInput(key: "k1", fold: Self.fold(answer: .out), liveCards: [Self.liveCard(isPushed: true)])
-        #expect(CountdownEffects.desired(out, Self.ctx(isForeground: false), totalLiveCards: 1, Self.cfg).ends.map(\.id) == ["card-k1"])
+        let outEndIDs = CountdownEffects.desired(out, Self.ctx(isForeground: false), totalLiveCards: 1, Self.cfg).ends.map { $0.id }
+        #expect(outEndIDs == ["card-k1"])
     }
 
     /// Code review C1 #6: muting ends an unanswered pushed card; In keeps it.
     @Test func mutedEndsUnansweredPushedCard() {
         let none = CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil, muted: true), liveCards: [Self.liveCard(isPushed: true)])
-        #expect(CountdownEffects.desired(none, Self.ctx(isForeground: false), totalLiveCards: 1, Self.cfg).ends.map(\.id) == ["card-k1"])
+        let noneEndIDs = CountdownEffects.desired(none, Self.ctx(isForeground: false), totalLiveCards: 1, Self.cfg).ends.map { $0.id }
+        #expect(noneEndIDs == ["card-k1"])
 
         let going = CountdownKeyInput(key: "k1", fold: Self.fold(answer: .going, muted: true), liveCards: [Self.liveCard(isPushed: true)])
         #expect(CountdownEffects.desired(going, Self.ctx(isForeground: false), totalLiveCards: 1, Self.cfg).ends.isEmpty)

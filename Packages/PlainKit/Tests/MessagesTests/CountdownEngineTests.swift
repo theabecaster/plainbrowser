@@ -92,7 +92,8 @@ import Testing
         #expect(members.count == 3)
         #expect(members.first?.hasPrefix("start:") == true && members.first?.hasSuffix(":600") == true)
         #expect(members.dropFirst().first?.hasPrefix("add:") == true && members.last?.hasPrefix("cancel:") == true)
-        #expect(Set(members.map { $0.split(separator: ":")[1] }).count == 1)
+        let memberKeys = Set(members.map { $0.split(separator: ":")[1] })
+        #expect(memberKeys.count == 1)
         await stop([ana, ben, cy])
     }
 
@@ -154,15 +155,17 @@ import Testing
         let line = "\n⏱ 10 min"
         let mention = MentionRange(account: try #require(ID16(uuidString: benID)), start: 0, length: 3)
         func bytes(_ text: String, _ ranges: [MentionRange]) -> Int { BodyEncoder.editText(target: ID16(hi: 0, lo: 0), text: text, ranges: ranges).count }
-        let n = try #require((3000...(MessagesRules.maxTextScalars - 4 - line.unicodeScalars.count)).reversed().first { n in
+        let nCandidate = (3000...(MessagesRules.maxTextScalars - 4 - line.unicodeScalars.count)).reversed().first { n in
             let words = "ben " + String(repeating: "😀", count: n)
             return bytes(words + line, [mention]) > MessagesRules.maxBodyBytes && bytes(words + line, []) <= MessagesRules.maxBodyBytes
                 && bytes(words, [mention]) <= MessagesRules.maxBodyBytes
-        })
+        }
+        let n = try #require(nCandidate)
         let words = "ben " + String(repeating: "😀", count: n)
         try await ana.engine.edit(messageID: id, conversationID: group, text: words, mentions: [OutgoingMention(accountID: benID, range: NSRange(location: 0, length: 3))])
         try await eventually("Ben has the edit") { await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == id }?.text == words }
-        #expect(await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == id }?.countdown?.phase == .running)
+        let editedPhase = await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == id }?.countdown?.phase
+        #expect(editedPhase == .running)
         await stop([ana, ben])
     }
 
@@ -220,7 +223,8 @@ import Testing
                 .map { ($0["body"] as String?, $0["mentions"] as String?) }
         }
         #expect(StoredMentions.ranges(benRow?.mentions, for: benRow?.body) == expected)
-        let benItem = try #require(await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == id })
+        let benItemRaw = await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == id }
+        let benItem = try #require(benItemRaw)
         #expect(benItem.text == "ben @cy I'm on")
         let benRanges = try benItem.mentions.map {
             MentionRange(account: try #require(ID16(uuidString: $0.accountID)), start: $0.start, length: $0.length)
@@ -304,7 +308,8 @@ import Testing
                     }
                 }
             }
-            let benItem = try #require(await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == changeClient.uuidString })
+            let benItemRaw = await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == changeClient.uuidString }
+            let benItem = try #require(benItemRaw)
             #expect(benItem.mentions.isEmpty)
             let benStored = try await benStore.read { db -> (found: Bool, mentions: String?) in
                 guard let r = try Row.fetchOne(db, sql: "SELECT mentions FROM message WHERE client_id = ?", arguments: [changeClient.bytes]) else {
@@ -362,7 +367,8 @@ import Testing
         let anaFacts = EngineCountdownFacts(engine: ana.engine, clock: anaClock)
 
         let benSnap = await benFacts.snapshot()
-        let mine = try #require(benSnap.foldsByKey.values.first { $0.messageID == id })
+        let mineRaw = benSnap.foldsByKey.values.first { $0.messageID == id }
+        let mine = try #require(mineRaw)
         #expect(mine.effectiveAnswer == .going && mine.state == .running && mine.member && !mine.isMine)
         let benCtx = benFacts.phoneContext(from: benSnap)
         let benInput = CountdownKeyInput(key: mine.key, fold: mine, local: benSnap.localByKey[mine.key] ?? CountdownLocalState())

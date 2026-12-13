@@ -7,7 +7,7 @@ import Testing
 /// `CountdownEffectsTypes`), pinning the executable model rules (`World.swift`, `Derived.swift`,
 /// `Effects.swift`, `Reducer.swift`, `Rules.swift`), plan §13.3/§13.4/§13.6/§13.7, and the
 /// 2026-12-13 lead rulings.
-@Suite struct CountdownEffectsCoreTests {
+@Suite(.timeLimit(.minutes(1))) struct CountdownEffectsCoreTests {
     static let account = "acctA"
     static let nowMs: UInt64 = 10_000_000
     static let wallMs: UInt64 = 10_000_000
@@ -191,7 +191,8 @@ import Testing
         let ctx = Self.context()
 
         let d = CountdownEffects.desired(input, ctx, totalLiveCards: 1, Self.cfg)
-        #expect(d.ends.contains(where: { $0.id == landed.id && $0.rule == CountdownEffectsRule.cardWrongAccountOrStop }))
+        let endsLandedUnderStop = d.ends.contains { $0.id == landed.id && $0.rule == CountdownEffectsRule.cardWrongAccountOrStop }
+        #expect(endsLandedUnderStop)
         #expect(
             CountdownEffects.cardStep(input, d, ctx, Self.cfg)
                 == .begin(.cardEnd(key: "k1", cardID: landed.id, stop: false), rule: CountdownEffectsRule.cardWrongAccountOrStop)
@@ -806,5 +807,75 @@ import Testing
         let rec2 = CountdownEffects.reconciled(inputAfterVanish, ctxB)
         #expect(rec2.local.goneBoot == nil)
         #expect(rec2.rulesHit.isEmpty)
+    }
+
+    /// L2 r2 part G follow-up 2 & 3: deleted conversations (fold gone) and blocked senders
+    /// (unheld) end pushed cards immediately via `13.4#7` without waiting for a queue drain
+    /// (`Derived.answerable`: `!f.deleted && !blocked`). Other unheld pushed cards — even if an
+    /// own App Group record exists on the key — still wait for a qualifying drain (`13.4#8`), and
+    /// foreign App Group records delete immediately (`Properties.swift:245-250` `signedOutClean`,
+    /// G12) even when an own unmatched pushed card is present.
+    @Test func deletedAndBlockedUnheldPushedCardsEndViaRow7WithoutDrain() {
+        let ctx = Self.context(drainsCompleted: 3)
+        let afterDrainCtx = Self.context(drainsCompleted: 4)
+        let pushed = Self.card(id: "p-1", isPushed: true)
+        let local = CountdownLocalState(seenDrainByCardID: [pushed.id: 3])
+
+        // 1. Deleted conversation (fold gone): ends via 13.4#7 with NO drain wait (and beats 13.4#8end).
+        let deletedInput = CountdownKeyInput(
+            key: "k1", fold: nil, local: local, liveCards: [pushed], conversationDeleted: true
+        )
+        let deletedStop = CountdownEffects.isFoldGoneStop(deletedInput)
+        #expect(deletedStop == true)
+        let deletedBeforeDrain = CountdownEffects.desired(deletedInput, ctx, totalLiveCards: 1, Self.cfg).ends
+        #expect(deletedBeforeDrain == [CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardNotKept)])
+        let deletedAfterDrain = CountdownEffects.desired(deletedInput, afterDrainCtx, totalLiveCards: 1, Self.cfg).ends
+        #expect(deletedAfterDrain == [CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardNotKept)])
+
+        // 2. Blocked sender (fold gone): ends via 13.4#7 with NO drain wait.
+        let blockedInput = CountdownKeyInput(
+            key: "k1", fold: nil, local: local, liveCards: [pushed], senderBlocked: true
+        )
+        let blockedStop = CountdownEffects.isFoldGoneStop(blockedInput)
+        #expect(blockedStop == true)
+        let blockedEnds = CountdownEffects.desired(blockedInput, ctx, totalLiveCards: 1, Self.cfg).ends
+        #expect(blockedEnds == [CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardNotKept)])
+
+        // 3. Unheld key with an own App Group record (neither deleted nor blocked) is NOT a Row 7
+        //    stop in the model: it waits for a qualifying drain and then ends via Row 8 (`13.4#8end`).
+        let ownRecord = CountdownEffects.computeRecord(Self.fold(key: "k1"), ctx, rev: 1)
+        let ownRecordInput = CountdownKeyInput(
+            key: "k1", fold: nil, local: local, liveCards: [pushed], record: ownRecord
+        )
+        let ownRecordStop = CountdownEffects.isFoldGoneStop(ownRecordInput)
+        #expect(ownRecordStop == false)
+        let ownRecordBeforeDrain = CountdownEffects.desired(ownRecordInput, ctx, totalLiveCards: 1, Self.cfg)
+        #expect(ownRecordBeforeDrain.ends.isEmpty)
+        let ownRecordAfterDrain = CountdownEffects.desired(ownRecordInput, afterDrainCtx, totalLiveCards: 1, Self.cfg).ends
+        #expect(ownRecordAfterDrain == [CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardUnmatchedEnded)])
+
+        // 4. Never-seen unmatched pushed card (no fold, no record, not deleted/blocked/left) STILL waits for drain.
+        let neverSeen = CountdownKeyInput(key: "k1", fold: nil, local: local, liveCards: [pushed])
+        let neverSeenStop = CountdownEffects.isFoldGoneStop(neverSeen)
+        #expect(neverSeenStop == false)
+        let neverSeenBeforeDrain = CountdownEffects.desired(neverSeen, ctx, totalLiveCards: 1, Self.cfg).ends
+        #expect(neverSeenBeforeDrain.isEmpty)
+        let neverSeenAfterDrain = CountdownEffects.desired(neverSeen, afterDrainCtx, totalLiveCards: 1, Self.cfg).ends
+        #expect(neverSeenAfterDrain == [CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardUnmatchedEnded)])
+
+        // 5. Foreign App Group record alongside an own unmatched pushed card is deleted without waiting
+        //    for the card to end (`Properties.swift:245-250` `signedOutClean`, G12).
+        let foreignRecord = CountdownEffects.computeRecord(
+            Self.fold(key: "k1", label: "Foreign secret"), Self.context(signedInAccountTag: "acctB"), rev: 1
+        )
+        let withForeignRecord = CountdownKeyInput(
+            key: "k1", fold: nil, local: local, liveCards: [pushed], record: foreignRecord
+        )
+        let foreignStop = CountdownEffects.isFoldGoneStop(withForeignRecord)
+        #expect(foreignStop == false)
+        let dForeign = CountdownEffects.desired(withForeignRecord, ctx, totalLiveCards: 1, Self.cfg)
+        #expect(dForeign.ends.isEmpty && dForeign.needRecord == false)
+        let foreignStep = CountdownEffects.cardStep(withForeignRecord, dForeign, ctx, Self.cfg)
+        #expect(foreignStep == .deleteRecord(key: "k1"))
     }
 }

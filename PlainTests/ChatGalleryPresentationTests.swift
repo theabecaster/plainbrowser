@@ -645,15 +645,27 @@ final class ChatGalleryPresentationTests: XCTestCase {
 
             // Scroll back to top so the tile leaves the screen, open the viewer and decode the photo on
             // its viewer page while uncovered too, then page away so its viewer cell leaves the screen.
-            controller.collectionView.contentOffset.y = 0
-            controller.view.layoutIfNeeded()
-            controller.collectionView.layoutIfNeeded()
+            @MainActor func scrollToTop() {
+                let top = -controller.collectionView.adjustedContentInset.top
+                controller.collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: false)
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+                CATransaction.flush()
+            }
+            scrollToTop()
+            let leaveDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while controller.cellForTest(targetItem.id) != nil && ContinuousClock.now < leaveDeadline {
+                await nextMainTurn()
+                scrollToTop()
+            }
             try requireTrue(controller.cellForTest(targetItem.id) == nil, "tile left the screen before cover")
 
+            await settleTransitions(from: controller)
             controller.tapForTest(openItem.id)
             try await until(controller, "the viewer opens") {
                 controller.viewerForTest != nil && !controller.leaseForTest.presenting
             }
+            await settleTransitions(from: controller)
             let viewer = try XCTUnwrap(controller.viewerForTest)
             XCTAssertTrue(viewer.pageToForTest(targetMedia.id))
             try await until(controller, "uncovered viewer page decodes its picture") {
@@ -662,6 +674,13 @@ final class ChatGalleryPresentationTests: XCTestCase {
                     && viewer.pageImageForTest(targetMedia.id) != nil
             }
             XCTAssertTrue(viewer.pageToForTest(openMedia.id))
+            CATransaction.flush()
+            let pageLeaveDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while viewer.pageImageForTest(targetMedia.id) != nil && ContinuousClock.now < pageLeaveDeadline {
+                await nextMainTurn()
+                viewer.pageToForTest(openMedia.id)
+                CATransaction.flush()
+            }
             let entriesBeforeCover = controller.decoderEntriesForTest(targetMedia.id)
 
             // Cover the message in the live visit without telling Info.
@@ -677,9 +696,11 @@ final class ChatGalleryPresentationTests: XCTestCase {
             XCTAssertTrue(viewer.pageToForTest(targetMedia.id))
             XCTAssertNil(viewer.pageImageForTest(targetMedia.id), "cached image is not delivered to newly covered viewer page")
             XCTAssertEqual(controller.decoderEntriesForTest(targetMedia.id), entriesBeforeCover)
+            await settleTransitions(from: controller)
             try await bounded("viewer closes") { done in
                 viewer.dismiss(animated: false) { done() }
             }
+            await settleTransitions(from: controller)
         }
     }
 

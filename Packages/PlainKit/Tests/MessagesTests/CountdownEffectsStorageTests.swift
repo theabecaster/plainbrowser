@@ -1417,4 +1417,92 @@ import Testing
         #expect(afterDelete.revCounter == 2)
         #expect(afterDelete.records.isEmpty)
     }
+
+    /// L2 I1 #4: `SystemCountdownRecordStore` with a `nil` App Group container URL throws a
+    /// distinct `WriteError.missingContainerURL` on write/update (without advancing `revCounter`)
+    /// so `CountdownChoices.maxOpFailuresPerPass` and the defer-to-next-trigger rule apply and
+    /// `CountdownEffectsRunner` reaches idle cleanly instead of spinning forever.
+    @Test func nilAppGroupURLWriteFailsAndRunnerReachesIdle() async throws {
+        let store = SystemCountdownRecordStore(url: nil)
+        let nowMs: UInt64 = 10_000_000
+        let rec = CountdownRecordContent(
+            rev: 1, accountTag: "acctA", key: "k1", conversationID: "c1", messageID: "m1",
+            words: .full, label: "Dinner", senderName: "Ana", startServerMs: nowMs - 60_000,
+            selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+        )
+
+        var threwDirectWrite = false
+        do {
+            try await store.write(revCounter: 1, records: ["k1": rec])
+        } catch let err as SystemCountdownRecordStore.WriteError {
+            threwDirectWrite = (err == .missingContainerURL)
+        }
+        #expect(threwDirectWrite == true)
+
+        var threwDirectUpdate = false
+        do {
+            _ = try await store.update { rev, records -> Bool in
+                rev += 1
+                var stamped = rec
+                stamped.rev = rev
+                records["k1"] = stamped
+                return true
+            }
+        } catch let err as SystemCountdownRecordStore.WriteError {
+            threwDirectUpdate = (err == .missingContainerURL)
+        }
+        #expect(threwDirectUpdate == true)
+
+        let afterDirect = await store.readAll()
+        #expect(afterDirect.revCounter == 0)
+        #expect(afterDirect.records.isEmpty)
+
+        // Wire `CountdownEffectsRunner` over `SystemCountdownRecordStore(url: nil)`: after
+        // `maxOpFailuresPerPass` failed writes, the runner defers the record write to the next
+        // trigger and reaches idle cleanly while still arming the countdown's reminder.
+        let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let activityKit = FakeActivityKit(clock: clock, recordStore: FakeRecordStore())
+        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(
+            signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1
+        ))
+        facts.setFold(CountdownFoldSnapshot(
+            key: "k1", conversationID: "c1", messageID: "m-k1", thread: "t1",
+            title: "Ana", senderName: "Ana", senderAccountID: "s1", isGroup: false,
+            label: "Dinner", seq: 1, startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000,
+            state: .running, held: true, void: false, member: true, deleted: false,
+            isMine: false, provisional: false, senderLeft: false, goingNames: [],
+            effectiveAnswer: .going, selectionAnswer: .going,
+            isHidden: false, isMuted: false, senderBlocked: false, isSuppressed: false,
+            historyIncomplete: false
+        ))
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: store,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+
+        let reachedIdle = try await awaitBounded("runner reaches idle with nil App Group URL") {
+            await runner.runPassAndWait()
+        }
+        guard reachedIdle != nil else {
+            await runner.stop()
+            return
+        }
+
+        let passesRun = await runner.passesRunCount
+        let pendingAfterPass = notifications.pendingSnapshot()
+        let cardsAfterPass = activityKit.liveSnapshot()
+        let recordsAfterPass = await store.readAll()
+        #expect(passesRun == 1)
+        #expect(pendingAfterPass.count == 1)
+        #expect(cardsAfterPass.isEmpty)
+        #expect(recordsAfterPass.records.isEmpty)
+
+        await runner.stop()
+    }
 }

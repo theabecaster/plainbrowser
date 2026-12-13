@@ -786,8 +786,8 @@ import Testing
             await base.saveLocalState(state, for: key, accountTag: accountTag, expectedGeneration: expectedGeneration)
         }
 
-        func setSignOutOpen(for accountTag: String) async throws {
-            try await base.setSignOutOpen(for: accountTag)
+        func setSignOutOpen(for accountTag: String, keepingAccountTag: String?) async throws {
+            try await base.setSignOutOpen(for: accountTag, keepingAccountTag: keepingAccountTag)
         }
 
         func completeSignOut(for accountTag: String) async throws {
@@ -948,12 +948,12 @@ import Testing
             }
         }
 
-        func setSignOutOpen(for accountTag: String) async throws {
+        func setSignOutOpen(for accountTag: String, keepingAccountTag: String?) async throws {
             // Capture `watchedChatOpenKey.chatOpened` as Sign Out begins (before Sign Out removes
             // the delivered row and erases account local state per lead ruling A).
             recordChatOpenedAtSignOut(base.localState(for: watchedChatOpenKey).chatOpened)
             log.append("signOut:\(accountTag)")
-            try await base.setSignOutOpen(for: accountTag)
+            try await base.setSignOutOpen(for: accountTag, keepingAccountTag: keepingAccountTag)
         }
 
         func completeSignOut(for accountTag: String) async throws {
@@ -2817,7 +2817,9 @@ import Testing
             .signOut(accountTag: "acctA"),
         ])
 
-        // Adjacent identical sign-out (directly or after a dropped event) merges.
+        // In overflow mode, only the latest sign-out per account tag is kept (preserving order
+        // relative to other kept events), and retained non-sign-out events stay capped at `smallCap`,
+        // bounding the buffer to `smallCap + distinctSignOutTags` (lead ruling B / I1 #6).
         MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
         MessagesEngine.appendBufferedCountdownEffect(.drained(keys: ["x"]), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
         MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
@@ -2837,7 +2839,8 @@ import Testing
         MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c1"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
         MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "r1"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
 
-        // Multiple sign-outs in order (including coalesced adjacent wildcard variants and a later non-adjacent acctA).
+        // Multiple sign-outs in order: only the latest per account tag (`acctB`, `*`, `acctA`) is
+        // kept in order, and total buffer count stays <= `smallCap + 3` (9).
         MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctB"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
         MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: nil), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
         MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: ""), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
@@ -2847,10 +2850,8 @@ import Testing
         MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c2"), to: &buffer, needsFullReconcile: &needsReconcile, limit: smallCap)
 
         #expect(needsReconcile == true)
+        #expect(buffer.count <= smallCap + 3)
         #expect(buffer == [
-            .chatOpen(conversationID: "c1"),
-            .plainReaction(key: "r1"),
-            .signOut(accountTag: "acctA"),
             .chatOpen(conversationID: "c2"),
             .plainReaction(key: "r2"),
             .chatOpen(conversationID: "c1"),
@@ -3545,5 +3546,798 @@ import Testing
         await runner.stop()
         await ana.engine.setActive(false)
         await cy.engine.setActive(false)
+    }
+
+    /// L2 I1 #2a: Sign Out with no runner attached (or after a runner detaches while Sign Out is
+    /// queued behind an in-flight event) returns immediately within `awaitBounded` instead of
+    /// hanging, and a runner attached later in the same process removes the account's cards,
+    /// pending/delivered reminders, App Group records, and consumed/goneBoot history.
+    @Test func signOutWithNoRunnerReturnsAndCleansUpOnNextAttach() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-i1-2a-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordsURL = tempDir.appending(path: "countdowns-2a.json")
+        let recordStore = SystemCountdownRecordStore(url: recordsURL)
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: benDir)
+        let facts = EngineCountdownFacts(
+            engine: ben.engine,
+            effectsStore: effectsStore,
+            clock: clock,
+            isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+
+        // Part 1: arm a countdown + delivered row + consumed/goneBoot history, then detach the
+        // runner completely BEFORE Sign Out.
+        await ben.engine.attachCountdownEffects(runner)
+        let id = await sendCountdown(ana, "Board games", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(ben, id, in: group)
+        let cd = try #require(cdRaw)
+        await runner.handleAnswer(.going, for: cd.key, fromRow: false)
+        let benEngine = ben.engine
+        let setupDelivery = await benEngine.countdownDeliveryTask
+        let setupWaited = try await awaitBounded("setup delivery finishes") { () async -> Void in
+            await setupDelivery?.value
+            await runner.waitUntilIdle()
+        }
+        guard setupWaited != nil else { return }
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets))
+
+        // Add a second reminder and fire it so Ben also holds a delivered reminder row, plus
+        // durable consumed and goneBoot history in `effectsStore`.
+        let deliveredKey = "k-delivered-2a"
+        let deliveredID = CountdownEffects.reminderID(accountTag: benTag, key: deliveredKey)
+        try await notifications.add(CountdownReminderPayload(
+            id: deliveredID, key: deliveredKey, accountTag: benTag,
+            fireServerMs: baseNowMs + 60_000, intervalSeconds: 60, redacted: false,
+            endServerMs: baseNowMs + 60_000, title: "Ana", subtitle: "", body: "Ana: Earlier",
+            isMine: false, conversationID: group, thread: nil, senderAccountID: "ana", seq: 1
+        ))
+        let firedDelivered = notifications.fire(id: deliveredID)
+        #expect(firedDelivered == true)
+        await effectsStore.recordConsumed(key: "k-consumed-2a", accountTag: benTag, nowMs: baseNowMs)
+        await effectsStore.recordGoneBoot(key: "k-gone-2a", boot: 1, accountTag: benTag, nowMs: baseNowMs)
+
+        let beforePending = notifications.pendingSnapshot()
+        let beforeDelivered = notifications.deliveredSnapshot()
+        let beforeCards = activityKit.liveSnapshot()
+        let beforeRecords = await recordStore.readAll()
+        let beforeEntry = await effectsStore.entry(for: benTag, nowMs: baseNowMs)
+        #expect(beforePending.count == 1)
+        #expect(beforeDelivered.count == 1)
+        #expect(beforeCards.count == 1)
+        #expect(beforeRecords.records[cd.key] != nil)
+        #expect(beforeEntry.consumed["k-consumed-2a"] != nil)
+        #expect(beforeEntry.goneBoot["k-gone-2a"]?.boot == 1)
+
+        // Detach runner so NO runner is attached when Sign Out runs.
+        await benEngine.attachCountdownEffects(nil)
+        let signOutDone = try await awaitBounded("signOut with no runner returns") {
+            try await benEngine.signOut()
+        }
+        guard signOutDone != nil else { return }
+
+        // While detached, system artifacts remain until next attach, while durable sign-out intent
+        // is already open and consumed/goneBoot have been erased.
+        let openWhileDetached = await effectsStore.openSignOutAccountTag(preferred: benTag)
+        let entryWhileDetached = await effectsStore.entry(for: benTag, nowMs: baseNowMs)
+        #expect(openWhileDetached == benTag)
+        #expect(entryWhileDetached.consumed.isEmpty)
+        #expect(entryWhileDetached.goneBoot.isEmpty)
+        #expect(activityKit.liveSnapshot().count == 1)
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(notifications.deliveredSnapshot().count == 1)
+
+        // Attaching the runner later in the same process cleans up cards, reminders, records, and
+        // consumed/gone history, and clears the durable intent.
+        await benEngine.attachCountdownEffects(runner)
+        let attachCleaned = try await awaitBounded("attach cleans up Ben after detached sign-out") { () async -> Void in
+            let delivery = await benEngine.countdownDeliveryTask
+            await delivery?.value
+            await runner.waitUntilIdle()
+        }
+        guard attachCleaned != nil else { return }
+
+        let finalPending = notifications.pendingSnapshot()
+        let finalDelivered = notifications.deliveredSnapshot()
+        let finalCards = activityKit.liveSnapshot()
+        let finalRecords = await recordStore.readAll()
+        let hasBenEntry = await effectsStore.hasEntry(for: benTag)
+        let openAfterAttach = await effectsStore.openSignOutAccountTag()
+        #expect(finalPending.isEmpty)
+        #expect(finalDelivered.isEmpty)
+        #expect(finalCards.isEmpty)
+        #expect(finalRecords.records.isEmpty)
+        #expect(hasBenEntry == false)
+        #expect(openAfterAttach == nil)
+        await runner.stop()
+
+        // Part 2: detaching a runner while `signOut()` is queued behind an in-flight event on
+        // that runner must immediately unblock `signOut()` (never hanging forever), and attaching
+        // a replacement runner finishes the cleanup.
+        let cyDir = tempDir.appending(path: "cy", directoryHint: .isDirectory)
+        let cyPair = try await makePerson("cy", server: server, directory: cyDir)
+        let cy = cyPair.device
+        let group2 = try await makeGroup(of: ana, with: [cy])
+        let cyNotifs = FakeNotificationCenter(clock: clock)
+        let cyRecordStore = FakeRecordStore()
+        let cyActivityKit = FakeActivityKit(clock: clock, recordStore: cyRecordStore)
+        let cyEffectsStore = CountdownAccountEffectsStore(storeDirectory: cyDir)
+        let cyFacts = EngineCountdownFacts(engine: cy.engine, effectsStore: cyEffectsStore, clock: clock, isForeground: { true })
+        let cyRunner1 = CountdownEffectsRunner(
+            notifications: cyNotifs, activityKit: cyActivityKit, recordStore: cyRecordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: cyFacts, scheduleBoundaryTimer: false
+        )
+        let cyRunner2 = CountdownEffectsRunner(
+            notifications: cyNotifs, activityKit: cyActivityKit, recordStore: cyRecordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: cyFacts, scheduleBoundaryTimer: false
+        )
+        await cy.engine.attachCountdownEffects(cyRunner1)
+        let id2 = await sendCountdown(ana, "Late call", seconds: 600, in: group2)
+        try await eventually("countdown reaches Cy") {
+            let item = await countdown(cy, id2, in: group2)
+            return item?.phase == .running
+        }
+        let cd2Raw = await countdown(cy, id2, in: group2)
+        let cd2 = try #require(cd2Raw)
+        await cyRunner1.handleAnswer(.going, for: cd2.key, fromRow: false)
+        let cyEngine = cy.engine
+        let cySetup = try await awaitBounded("Cy setup settles") { () async -> Void in
+            let delivery = await cyEngine.countdownDeliveryTask
+            await delivery?.value
+            await cyRunner1.waitUntilIdle()
+        }
+        guard cySetup != nil else { return }
+
+        let cyAccountStr = await cy.accountID
+        let cyAccountID = try #require(ID16(uuidString: cyAccountStr))
+        let cyTag = try #require(CountdownAccountTag.make(account: cyAccountID, readingFrom: cyPair.secrets))
+        await cyEffectsStore.recordConsumed(key: "k-cy-consumed", accountTag: cyTag, nowMs: baseNowMs)
+
+        // Stall `cyRunner1` on `hide` so `cy.engine.signOut()` queues `.signOut` behind it and
+        // starts waiting while `cyRunner1` is attached.
+        let hideGate = OneShotGate()
+        let (hideEnteredStream, hideEnteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        cyRecordStore.setBeforeUpdateHook {
+            guard hideGate.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            hideEnteredCont.yield(releaseCont)
+            hideEnteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+        let hidCyMessage = await cyEngine.setHidden(true, messageID: id2, conversationID: group2)
+        #expect(hidCyMessage == true)
+        let releaseHideRaw = try await awaitBounded("cyRunner1 enters stalled hide") { () async -> AsyncStream<Void>.Continuation? in
+            for await cont in hideEnteredStream { return cont }
+            return nil
+        }
+        guard let releaseHideOpt = releaseHideRaw, let releaseHide = releaseHideOpt else {
+            await cyRunner1.stop()
+            await cyRunner2.stop()
+            return
+        }
+        cyRecordStore.setBeforeUpdateHook(nil)
+        defer {
+            releaseHide.yield()
+            releaseHide.finish()
+        }
+
+        let cySignOutTask = Task { try await cyEngine.signOut() }
+        let queuedSignOut = try await awaitBounded("Cy sign-out queued behind stalled hide") { () async throws -> Bool in
+            while true {
+                let pending = await cyEngine.pendingCountdownEffects
+                if pending.contains(where: \.isSignOut) { return true }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        guard queuedSignOut != nil else {
+            await cyRunner1.stop()
+            await cyRunner2.stop()
+            return
+        }
+
+        // Detach `cyRunner1`: `cy.engine.signOut()` MUST return promptly instead of hanging.
+        await cyEngine.attachCountdownEffects(nil)
+        let detachedSignOutReturned = try await awaitBounded("signOut returns after runner detaches mid-queue") {
+            try await cySignOutTask.value
+        }
+        guard detachedSignOutReturned != nil else {
+            await cyRunner1.stop()
+            await cyRunner2.stop()
+            return
+        }
+
+        // Release and stop `cyRunner1`, then attach `cyRunner2` to complete cleanup.
+        await cyRunner1.setPassesHeld(true)
+        releaseHide.yield()
+        releaseHide.finish()
+        await cyRunner1.stop()
+
+        await cyEngine.attachCountdownEffects(cyRunner2)
+        let cyCleaned = try await awaitBounded("replacement runner cleans up Cy") { () async -> Void in
+            let delivery = await cyEngine.countdownDeliveryTask
+            await delivery?.value
+            await cyRunner2.waitUntilIdle()
+        }
+        guard cyCleaned != nil else {
+            await cyRunner2.stop()
+            return
+        }
+
+        let cyFinalPending = cyNotifs.pendingSnapshot()
+        let cyFinalCards = cyActivityKit.liveSnapshot()
+        let cyFinalRecords = cyRecordStore.snapshot().records
+        let cyHasEntry = await cyEffectsStore.hasEntry(for: cyTag)
+        let cyOpenAfter = await cyEffectsStore.openSignOutAccountTag()
+        #expect(cyFinalPending.isEmpty)
+        #expect(cyFinalCards.isEmpty)
+        #expect(cyFinalRecords.isEmpty)
+        #expect(cyHasEntry == false)
+        #expect(cyOpenAfter == nil)
+
+        await cyRunner2.stop()
+        await ana.engine.setActive(false)
+    }
+
+    /// L2 I1 #2b: Sign Out with no runner attached returns promptly; after a simulated relaunch
+    /// (a fresh `MessagesEngine` and fresh `CountdownEffectsRunner` over the same on-disk stores,
+    /// with the in-memory trigger buffer completely empty), the very first `attachCountdownEffects`
+    /// removes every card, pending/delivered reminder, App Group record, and consumed/gone history
+    /// from the durable sign-out intent alone, and clears the intent.
+    @Test func signOutWithNoRunnerCleansUpAfterRelaunch() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-i1-2b-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordsURL = tempDir.appending(path: "countdowns-2b.json")
+        let recordStore1 = SystemCountdownRecordStore(url: recordsURL)
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore1)
+        let effectsStore1 = CountdownAccountEffectsStore(storeDirectory: benDir)
+        let facts1 = EngineCountdownFacts(
+            engine: ben.engine,
+            effectsStore: effectsStore1,
+            clock: clock,
+            isForeground: { true }
+        )
+        let runner1 = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore1,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts1,
+            scheduleBoundaryTimer: false
+        )
+
+        // 1. Arm countdown + delivered row + consumed/goneBoot history on disk.
+        await ben.engine.attachCountdownEffects(runner1)
+        let id = await sendCountdown(ana, "Train", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(ben, id, in: group)
+        let cd = try #require(cdRaw)
+        await runner1.handleAnswer(.going, for: cd.key, fromRow: false)
+        let benEngine1 = ben.engine
+        let setupWaited = try await awaitBounded("relaunch setup settles") { () async -> Void in
+            let delivery = await benEngine1.countdownDeliveryTask
+            await delivery?.value
+            await runner1.waitUntilIdle()
+        }
+        guard setupWaited != nil else { return }
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets))
+        let deliveredKey = "k-delivered-2b"
+        let deliveredID = CountdownEffects.reminderID(accountTag: benTag, key: deliveredKey)
+        try await notifications.add(CountdownReminderPayload(
+            id: deliveredID, key: deliveredKey, accountTag: benTag,
+            fireServerMs: baseNowMs + 60_000, intervalSeconds: 60, redacted: false,
+            endServerMs: baseNowMs + 60_000, title: "Ana", subtitle: "", body: "Ana: Earlier",
+            isMine: false, conversationID: group, thread: nil, senderAccountID: "ana", seq: 1
+        ))
+        let firedDelivered = notifications.fire(id: deliveredID)
+        #expect(firedDelivered == true)
+        await effectsStore1.recordConsumed(key: "k-consumed-2b", accountTag: benTag, nowMs: baseNowMs)
+        await effectsStore1.recordGoneBoot(key: "k-gone-2b", boot: 1, accountTag: benTag, nowMs: baseNowMs)
+
+        // 2. Detach and stop runner1, then Sign Out with no runner attached.
+        await benEngine1.attachCountdownEffects(nil)
+        await runner1.stop()
+        let signOutReturned = try await awaitBounded("signOut with no runner before relaunch") {
+            try await benEngine1.signOut()
+        }
+        guard signOutReturned != nil else { return }
+
+        let effectsURL = CountdownAccountEffectsStore.fileURL(forStoreDirectory: benDir)
+        let openBeforeRelaunch = await effectsStore1.openSignOutAccountTag(preferred: benTag)
+        let recordsBeforeRelaunch = await recordStore1.readAll()
+        #expect(openBeforeRelaunch == benTag)
+        #expect(FileManager.default.fileExists(atPath: effectsURL.path))
+        #expect(activityKit.liveSnapshot().count == 1)
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(notifications.deliveredSnapshot().count == 1)
+        #expect(recordsBeforeRelaunch.records[cd.key] != nil)
+
+        // 3. Simulate relaunch: fresh engine + fresh runner over the SAME on-disk stores, with the
+        //    in-memory buffer completely empty.
+        let ben2 = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: benPair.secrets,
+            directory: benDir, sleep: CountdownEngineTests.fastSleep
+        )
+        let freshBuffer = await ben2.engine.pendingCountdownEffects
+        let freshNeedsReconcile = await ben2.engine.needsFullReconcile
+        #expect(freshBuffer.isEmpty)
+        #expect(freshNeedsReconcile == false)
+
+        let recordStore2 = SystemCountdownRecordStore(url: recordsURL)
+        let effectsStore2 = CountdownAccountEffectsStore(storeDirectory: benDir)
+        let facts2 = EngineCountdownFacts(
+            engine: ben2.engine,
+            effectsStore: effectsStore2,
+            clock: clock,
+            isForeground: { true }
+        )
+        let runner2 = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore2,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts2,
+            scheduleBoundaryTimer: false
+        )
+
+        // First attach ALONE (no `handleLaunch()`) must clean up from the durable intent and clear it.
+        await ben2.engine.attachCountdownEffects(runner2)
+        let relaunchCleaned = try await awaitBounded("first attach after relaunch cleans durable sign-out intent") { () async throws -> Bool in
+            while true {
+                let openTag = await effectsStore2.openSignOutAccountTag()
+                let recordsNow = await recordStore2.readAll()
+                let cardsNow = activityKit.liveSnapshot()
+                let pendingNow = notifications.pendingSnapshot()
+                let deliveredNow = notifications.deliveredSnapshot()
+                if openTag == nil && recordsNow.records.isEmpty && cardsNow.isEmpty
+                    && pendingNow.isEmpty && deliveredNow.isEmpty
+                {
+                    return true
+                }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        guard let relaunchCleaned else {
+            await runner2.stop()
+            return
+        }
+        #expect(relaunchCleaned == true)
+
+        let hasBenAfterRelaunch = await effectsStore2.hasEntry(for: benTag)
+        let openAfterRelaunch = await effectsStore2.openSignOutAccountTag()
+        let finalRecords2 = await recordStore2.readAll()
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(notifications.deliveredSnapshot().isEmpty)
+        #expect(finalRecords2.records.isEmpty)
+        #expect(hasBenAfterRelaunch == false)
+        #expect(openAfterRelaunch == nil)
+        #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
+
+        await runner2.stop()
+        await ben2.engine.setActive(false)
+        await ana.engine.setActive(false)
+    }
+
+    /// L2 I1 #3 (cross-account data loss): replaying a wildcard `"*"` sign-out after account B has
+    /// signed in must keep B's `consumed` and `goneBoot` history (matching the record store's
+    /// `keepingAccountTag` rule) while still erasing every account that is not signed in.
+    @Test func wildcardSignOutReplayKeepsSignedInAccountHistory() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-i1-3-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let devDir = tempDir.appending(path: "device", directoryHint: .isDirectory)
+        let acctAPair = try await makePerson("alice", server: server, directory: devDir)
+        let ana = anaPair.device, dev = acctAPair.device
+        let groupA = try await makeGroup(of: ana, with: [dev])
+
+        let baseNowMs = await dev.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordsURL = tempDir.appending(path: "countdowns-i1-3.json")
+        let recordStore = SystemCountdownRecordStore(url: recordsURL)
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: devDir)
+        let facts = EngineCountdownFacts(
+            engine: dev.engine,
+            effectsStore: effectsStore,
+            clock: clock,
+            isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+
+        // 1. Account A arms a countdown (creating A's card, reminder, and record).
+        await dev.engine.attachCountdownEffects(runner)
+        let idA = await sendCountdown(ana, "Alice party", seconds: 600, in: groupA)
+        try await eventually("countdown A reaches Alice") {
+            let item = await countdown(dev, idA, in: groupA)
+            return item?.phase == .running
+        }
+        let cdARaw = await countdown(dev, idA, in: groupA)
+        let cdA = try #require(cdARaw)
+        await runner.handleAnswer(.going, for: cdA.key, fromRow: false)
+        let devEngine = dev.engine
+        let armedA = try await awaitBounded("Alice countdown armed") { () async -> Void in
+            let delivery = await devEngine.countdownDeliveryTask
+            await delivery?.value
+            await runner.waitUntilIdle()
+        }
+        guard armedA != nil else { return }
+
+        let acctAStr = await dev.accountID
+        let acctAID = try #require(ID16(uuidString: acctAStr))
+        let tagA = try #require(CountdownAccountTag.make(account: acctAID, readingFrom: acctAPair.secrets))
+
+        // 2. Detach runner, make `.countdownTagKey` unreadable, and sign out A so a wildcard "*"
+        //    sign-out is buffered on the engine before the runner attaches.
+        await devEngine.attachCountdownEffects(nil)
+        acctAPair.secrets.refusesRead = { $0 == .countdownTagKey }
+        let signedOutA = try await awaitBounded("Alice signs out with unreadable tag key") {
+            try await devEngine.signOut()
+        }
+        guard signedOutA != nil else { return }
+        acctAPair.secrets.refusesRead = { _ in false }
+
+        // 3. Before the runner re-attaches, Account B signs in on the same device, records BOTH
+        //    `consumed` and `goneBoot` history, and holds a live card/reminder/record of its own.
+        //    Also seed a third signed-out account C's history to verify non-signed-in accounts are erased.
+        try await dev.signUp(name: "bob", handle: "bob")
+        await dev.engine.setActive(true)
+        try await eventually("Bob stream connects") {
+            let conn = await dev.probe.connection
+            return conn == .connected
+        }
+        // `dev.engine.countdownAccountTag()` is read-only (`readingFrom:`) and `.countdownTagKey`
+        // was deleted by Alice's sign-out (`deleteDeviceItems()`), so obtain Bob's tag through
+        // `facts.snapshot()`, which ensures the fresh per-install secret while the runner stays
+        // detached.
+        let bobSnap = await facts.snapshot()
+        let tagB = try #require(bobSnap.signedInAccountTag)
+        #expect(tagB != tagA)
+
+        let staleTagC = "acctC_not_signed_in"
+        await effectsStore.recordConsumed(key: "kB-consumed", accountTag: tagB, nowMs: baseNowMs)
+        await effectsStore.recordGoneBoot(key: "kB-gone", boot: 1, accountTag: tagB, nowMs: baseNowMs)
+        await effectsStore.recordConsumed(key: "kC-consumed", accountTag: staleTagC, nowMs: baseNowMs)
+        await effectsStore.recordGoneBoot(key: "kC-gone", boot: 1, accountTag: staleTagC, nowMs: baseNowMs)
+
+        let groupB = try await makeGroup(of: ana, with: [dev])
+        let idB = await sendCountdown(ana, "Bob dinner", seconds: 700, in: groupB)
+        try await eventually("countdown B reaches Bob") {
+            let item = await countdown(dev, idB, in: groupB)
+            return item?.phase == .running
+        }
+        let cdBRaw = await countdown(dev, idB, in: groupB)
+        let cdB = try #require(cdBRaw)
+        let bobRemID = CountdownEffects.reminderID(accountTag: tagB, key: cdB.key)
+        try await notifications.add(CountdownReminderPayload(
+            id: bobRemID, key: cdB.key, accountTag: tagB,
+            fireServerMs: baseNowMs + 700_000, intervalSeconds: 700, redacted: false,
+            endServerMs: baseNowMs + 700_000, title: "Ana", subtitle: "", body: "Ana: Bob dinner",
+            isMine: false, conversationID: groupB, thread: nil, senderAccountID: "ana", seq: 2
+        ))
+        activityKit.seedCard(CountdownCardSnapshot(
+            id: "card-bob", key: cdB.key, accountTag: tagB, isPushed: true,
+            content: CountdownCardContent(endServerMs: baseNowMs + 700_000, zero: false, stamp: 10),
+            appliedStamp: 10, staleWallMs: baseNowMs + 700_000
+        ))
+        try await recordStore.update { rev, records in
+            rev += 1
+            records[cdB.key] = CountdownRecordContent(
+                rev: rev, accountTag: tagB, key: cdB.key, conversationID: groupB, messageID: idB,
+                words: .full, label: "Bob dinner", senderName: "Ana", startServerMs: baseNowMs - 60_000,
+                selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+            )
+        }
+
+        // Verify the buffered wildcard sign-out is about to replay while Bob is signed in.
+        let pendingBeforeAttach = await dev.engine.pendingCountdownEffects
+        #expect(pendingBeforeAttach.contains(.signOut(accountTag: CountdownAccountEffectsStore.anyAccountSignOutTag)))
+
+        // 4. Attach the runner so the buffered "*" sign-out replays while Account B is signed in.
+        await devEngine.attachCountdownEffects(runner)
+        let replayed = try await awaitBounded("wildcard sign-out replays with Bob signed in") { () async -> Void in
+            let delivery = await devEngine.countdownDeliveryTask
+            await delivery?.value
+            await runner.waitUntilIdle()
+        }
+        guard replayed != nil else {
+            await runner.stop()
+            return
+        }
+
+        // Bob's consumed and goneBoot history MUST survive intact; Alice and C MUST be erased;
+        // wildcard intent is cleared; Alice's artifacts are gone.
+        let bobEntry = await effectsStore.entry(for: tagB, nowMs: baseNowMs)
+        let hasAliceEntry = await effectsStore.hasEntry(for: tagA)
+        let hasStaleCEntry = await effectsStore.hasEntry(for: staleTagC)
+        let openAfterReplay = await effectsStore.openSignOutAccountTag()
+        let finalRecords = await recordStore.readAll()
+        let aliceCards = activityKit.liveSnapshot().filter { $0.accountTag == tagA }
+        let alicePending = notifications.pendingSnapshot().filter { $0.accountTag == tagA }
+
+        #expect(bobEntry.consumed["kB-consumed"] != nil)
+        #expect(bobEntry.goneBoot["kB-gone"]?.boot == 1)
+        #expect(hasAliceEntry == false)
+        #expect(hasStaleCEntry == false)
+        #expect(openAfterReplay == nil)
+        #expect(aliceCards.isEmpty)
+        #expect(alicePending.isEmpty)
+        #expect(finalRecords.records[cdA.key] == nil)
+
+        // Confirm persistence across a fresh store reload from disk too.
+        let reloadedStore = CountdownAccountEffectsStore(storeDirectory: devDir)
+        let reloadedBob = await reloadedStore.entry(for: tagB, nowMs: baseNowMs)
+        #expect(reloadedBob.consumed["kB-consumed"] != nil)
+        #expect(reloadedBob.goneBoot["kB-gone"]?.boot == 1)
+
+        await runner.stop()
+        await dev.engine.setActive(false)
+        await ana.engine.setActive(false)
+    }
+
+    /// L2 I1 #6a (lead ruling B): outside overflow, two sign-outs separated by ANY other event
+    /// never merge (only adjacent identical events merge); inside overflow mode, a later sign-out
+    /// for the same tag replaces the earlier one at the tail (keeping its order AFTER intervening
+    /// kept events, never merging backward into the earlier position), and retained non-sign-out
+    /// events stay capped at `limit`.
+    @Test func overflowNeverMergesSeparatedSignOuts() {
+        let cap = 6
+
+        // 1. Normal mode: sign-outs separated by any event (dropped-on-overflow or kept) NEVER merge.
+        var normalBuf: [PendingCountdownEffect] = []
+        var normalOverflow = false
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &normalBuf, needsFullReconcile: &normalOverflow, limit: cap)
+        MessagesEngine.appendBufferedCountdownEffect(.drained(keys: ["x"]), to: &normalBuf, needsFullReconcile: &normalOverflow, limit: cap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &normalBuf, needsFullReconcile: &normalOverflow, limit: cap)
+        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c1"), to: &normalBuf, needsFullReconcile: &normalOverflow, limit: cap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &normalBuf, needsFullReconcile: &normalOverflow, limit: cap)
+        #expect(normalOverflow == false)
+        #expect(normalBuf == [
+            .signOut(accountTag: "acctA"),
+            .drained(keys: ["x"]),
+            .signOut(accountTag: "acctA"),
+            .chatOpen(conversationID: "c1"),
+            .signOut(accountTag: "acctA"),
+        ])
+
+        // Adjacent identical sign-outs merge in normal mode.
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &normalBuf, needsFullReconcile: &normalOverflow, limit: cap)
+        #expect(normalBuf.count == 5)
+
+        // 2. Overflow mode: separated sign-out for the same tag keeps ONLY the latest occurrence
+        //    at its real position AFTER intervening kept events (never merging into the earlier slot),
+        //    wildcard variants normalize as one account, and non-sign-out events stay <= cap.
+        var overBuf: [PendingCountdownEffect] = []
+        var overFlag = false
+        for i in 0..<(cap + 1) {
+            MessagesEngine.appendBufferedCountdownEffect(.drained(keys: ["d-\(i)"]), to: &overBuf, needsFullReconcile: &overFlag, limit: cap)
+        }
+        #expect(overFlag == true)
+        #expect(overBuf.isEmpty)
+
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &overBuf, needsFullReconcile: &overFlag, limit: cap)
+        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c1"), to: &overBuf, needsFullReconcile: &overFlag, limit: cap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "acctA"), to: &overBuf, needsFullReconcile: &overFlag, limit: cap)
+        #expect(overBuf == [
+            .chatOpen(conversationID: "c1"),
+            .signOut(accountTag: "acctA"),
+        ])
+
+        // Wildcard variants (`nil`, `""`, `"*"`) count as one account and preserve relative order.
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: nil), to: &overBuf, needsFullReconcile: &overFlag, limit: cap)
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "r1"), to: &overBuf, needsFullReconcile: &overFlag, limit: cap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: CountdownChoices.wildcardSignOutTag), to: &overBuf, needsFullReconcile: &overFlag, limit: cap)
+        #expect(overBuf == [
+            .chatOpen(conversationID: "c1"),
+            .signOut(accountTag: "acctA"),
+            .plainReaction(key: "r1"),
+            .signOut(accountTag: CountdownChoices.wildcardSignOutTag),
+        ])
+
+        // Flooding distinct non-sign-out kept events stays bounded by `cap + distinctSignOutTags`.
+        for i in 0..<(cap * 3) {
+            MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "flood-\(i)"), to: &overBuf, needsFullReconcile: &overFlag, limit: cap)
+            #expect(overBuf.count <= cap + 2)
+        }
+        #expect(overBuf.contains(.signOut(accountTag: "acctA")))
+        #expect(overBuf.contains(.signOut(accountTag: CountdownChoices.wildcardSignOutTag)))
+    }
+
+    /// L2 I1 #6b (lead ruling B): overflow the pre-attach buffer, then queue sign-outs A, B, A, B
+    /// x100 (200 events) before attach; assert `pendingCountdownEffects.count <= limit + 2` at
+    /// every single step; then attach and assert both A and B end signed out with zero cards,
+    /// reminders, records, or consumed/gone history left for either.
+    @Test func overflowAlternatingSignOutsStayBounded() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-i1-6b-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let devDir = tempDir.appending(path: "dev", directoryHint: .isDirectory)
+        let dev = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
+            directory: devDir, sleep: CountdownEngineTests.fastSleep
+        )
+
+        let nowMs: UInt64 = 10_000_000
+        let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordsURL = tempDir.appending(path: "countdowns-6b.json")
+        let recordStore = SystemCountdownRecordStore(url: recordsURL)
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: devDir)
+        let facts = EngineCountdownFacts(
+            engine: dev.engine,
+            effectsStore: effectsStore,
+            clock: clock,
+            isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+
+        let tagA = "acctA_overflow"
+        let tagB = "acctB_overflow"
+
+        // Seed cards, pending reminders, delivered rows, App Group records, and consumed/goneBoot
+        // history for BOTH accounts A and B.
+        for (tag, prefix) in [(tagA, "A"), (tagB, "B")] {
+            let liveKey = "k-live-\(prefix)"
+            let deliveredKey = "k-deliv-\(prefix)"
+            let remID = CountdownEffects.reminderID(accountTag: tag, key: liveKey)
+            let delivID = CountdownEffects.reminderID(accountTag: tag, key: deliveredKey)
+            try await notifications.add(CountdownReminderPayload(
+                id: remID, key: liveKey, accountTag: tag,
+                fireServerMs: nowMs + 600_000, intervalSeconds: 600, redacted: false,
+                endServerMs: nowMs + 600_000, title: "Ana", subtitle: "", body: "Ana: \(prefix)",
+                isMine: false, conversationID: "c-\(prefix)", thread: nil, senderAccountID: "ana", seq: 1
+            ))
+            try await notifications.add(CountdownReminderPayload(
+                id: delivID, key: deliveredKey, accountTag: tag,
+                fireServerMs: nowMs + 60_000, intervalSeconds: 60, redacted: false,
+                endServerMs: nowMs + 60_000, title: "Ana", subtitle: "", body: "Ana: \(prefix) rang",
+                isMine: false, conversationID: "c-\(prefix)", thread: nil, senderAccountID: "ana", seq: 2
+            ))
+            let fired = notifications.fire(id: delivID)
+            #expect(fired == true)
+            activityKit.seedCard(CountdownCardSnapshot(
+                id: "card-\(prefix)", key: liveKey, accountTag: tag, isPushed: true,
+                content: CountdownCardContent(endServerMs: nowMs + 600_000, zero: false, stamp: 10),
+                appliedStamp: 10, staleWallMs: nowMs + 600_000
+            ))
+            try await recordStore.update { rev, records in
+                rev += 1
+                records[liveKey] = CountdownRecordContent(
+                    rev: rev, accountTag: tag, key: liveKey, conversationID: "c-\(prefix)", messageID: "m-\(prefix)",
+                    words: .full, label: "Event \(prefix)", senderName: "Ana", startServerMs: nowMs - 60_000,
+                    selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+                )
+            }
+            await effectsStore.recordConsumed(key: "k-consumed-\(prefix)", accountTag: tag, nowMs: nowMs)
+            await effectsStore.recordGoneBoot(key: "k-gone-\(prefix)", boot: 1, accountTag: tag, nowMs: nowMs)
+        }
+
+        // 1. Overflow the buffer while detached.
+        let limit = await dev.engine.countdownEffectsBufferLimit
+        for i in 0..<(limit + 5) {
+            await dev.engine.notifyCountdownDrained(keys: ["overflow-\(i)"])
+        }
+        let overflowed = await dev.engine.needsFullReconcile
+        #expect(overflowed == true)
+
+        // 2. Queue alternating sign-outs A, B, A, B x100 (200 events) before attach, asserting
+        //    buffer count stays <= limit + 2 at every single step.
+        for _ in 0..<100 {
+            await dev.engine.notifyCountdownSignOut(accountTag: tagA)
+            let countAfterA = await dev.engine.pendingCountdownEffects.count
+            #expect(countAfterA <= limit + 2)
+
+            await dev.engine.notifyCountdownSignOut(accountTag: tagB)
+            let countAfterB = await dev.engine.pendingCountdownEffects.count
+            #expect(countAfterB <= limit + 2)
+        }
+        let bufferedBeforeAttach = await dev.engine.pendingCountdownEffects
+        #expect(bufferedBeforeAttach == [.signOut(accountTag: tagA), .signOut(accountTag: tagB)])
+
+        // 3. Attach runner: both A and B end signed out with zero artifacts or history left.
+        let devEngine = dev.engine
+        await devEngine.attachCountdownEffects(runner)
+        let drained = try await awaitBounded("overflow alternating sign-outs attach cleanup") { () async -> Void in
+            let delivery = await devEngine.countdownDeliveryTask
+            await delivery?.value
+            await runner.waitUntilIdle()
+        }
+        guard drained != nil else {
+            await runner.stop()
+            return
+        }
+
+        let finalCards = activityKit.liveSnapshot()
+        let finalPending = notifications.pendingSnapshot()
+        let finalDelivered = notifications.deliveredSnapshot()
+        let finalRecords = await recordStore.readAll()
+        let hasA = await effectsStore.hasEntry(for: tagA)
+        let hasB = await effectsStore.hasEntry(for: tagB)
+        let openTag = await effectsStore.openSignOutAccountTag()
+        let needsReconcileAfter = await dev.engine.needsFullReconcile
+        let effectsURL = CountdownAccountEffectsStore.fileURL(forStoreDirectory: devDir)
+
+        #expect(finalCards.isEmpty)
+        #expect(finalPending.isEmpty)
+        #expect(finalDelivered.isEmpty)
+        #expect(finalRecords.records.isEmpty)
+        #expect(hasA == false)
+        #expect(hasB == false)
+        #expect(openTag == nil)
+        #expect(needsReconcileAfter == false)
+        #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
+
+        await runner.stop()
+        await dev.engine.setActive(false)
     }
 }

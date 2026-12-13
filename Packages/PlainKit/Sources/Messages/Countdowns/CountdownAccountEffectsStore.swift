@@ -107,6 +107,7 @@ public actor CountdownAccountEffectsStore {
         #endif
         private var nextGeneration: UInt64 = 0
         private var accountGenerations: [String: UInt64] = [:]
+        private var seenAccountTags: Set<String> = []
         private var globalGeneration: UInt64 = 0
         #if DEBUG
         private var beforeRecordWriteHook: (@Sendable () async -> Void)?
@@ -131,7 +132,7 @@ public actor CountdownAccountEffectsStore {
                 _ memoryFile: inout StoreFile,
                 _ failWrites: Bool,
                 _ currentGeneration: (String) -> UInt64,
-                _ bumpGeneration: (String) -> Void
+                _ bumpGeneration: (String, String?, [String]) -> Void
             ) throws -> R
         ) rethrows -> R {
             lock.lock()
@@ -140,11 +141,24 @@ public actor CountdownAccountEffectsStore {
                 &memoryFile,
                 writesForcedToFail,
                 { tag in max(self.accountGenerations[tag] ?? 0, self.globalGeneration) },
-                { tag in
+                { tag, keepingTag, extraTags in
                     self.nextGeneration &+= 1
                     if CountdownAccountEffectsStore.isWildcardSignOutTag(tag) {
-                        self.globalGeneration = self.nextGeneration
+                        if let keepingTag, !keepingTag.isEmpty,
+                           !CountdownAccountEffectsStore.isWildcardSignOutTag(keepingTag)
+                        {
+                            var targets = self.seenAccountTags.union(self.accountGenerations.keys)
+                            targets.formUnion(extraTags)
+                            for other in targets
+                                where other != keepingTag && !CountdownAccountEffectsStore.isWildcardSignOutTag(other)
+                            {
+                                self.accountGenerations[other] = self.nextGeneration
+                            }
+                        } else {
+                            self.globalGeneration = self.nextGeneration
+                        }
                     } else {
+                        self.seenAccountTags.insert(tag)
                         self.accountGenerations[tag] = self.nextGeneration
                     }
                 }
@@ -154,6 +168,9 @@ public actor CountdownAccountEffectsStore {
         func generation(for accountTag: String) -> UInt64 {
             lock.lock()
             defer { lock.unlock() }
+            if !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) {
+                seenAccountTags.insert(accountTag)
+            }
             return max(accountGenerations[accountTag] ?? 0, globalGeneration)
         }
 
@@ -377,21 +394,36 @@ public actor CountdownAccountEffectsStore {
 
     /// Synchronously erases `consumed`, `goneBoot`, and any legacy consumed file for `accountTag`,
     /// durably writes `signOutOpen = true`, and reads back to verify before returning (L2 r1 #5;
-    /// lead ruling 2026-12-13). Must only be called off the main thread (e.g. `MessagesEngine`).
-    nonisolated func openSignOutSync(for accountTag: String) throws {
+    /// lead ruling 2026-12-13). When `accountTag` is the wildcard `"*"`, keeps the entry of
+    /// `keepingAccountTag` (the currently signed-in account, matching the record store's rule)
+    /// and erases only accounts that are not signed in (I1 #3). Must only be called off the main
+    /// thread (e.g. `MessagesEngine`).
+    nonisolated func openSignOutSync(for accountTag: String, keepingAccountTag: String? = nil) throws {
         guard !accountTag.isEmpty else { return }
+        let normalizedKeepTag: String? = {
+            guard let keepingAccountTag,
+                  !keepingAccountTag.isEmpty,
+                  !Self.isWildcardSignOutTag(keepingAccountTag)
+            else { return nil }
+            return keepingAccountTag
+        }()
         try storage.withGenerationLock { memoryFile, failWrites, _, bumpGeneration in
             var file = try Self.loadFileChecked(url: url, memoryFile: memoryFile)
             let hadLegacyFile = legacyURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
             if hadLegacyFile {
                 file.legacyMigrated = true
             }
+            let existingTags = Array(file.accounts.keys)
             if Self.isWildcardSignOutTag(accountTag) {
                 // Tag could not be computed: fail closed per Ruling A by erasing consumed and
-                // goneBoot across all entries (keeping only any already-open sign-out intents)
-                // and recording the wildcard sign-out intent so cleanup removes every artifact
-                // not belonging to a signed-in account (L2 r2 F4a / #5).
+                // goneBoot across all entries NOT belonging to `normalizedKeepTag` (keeping any
+                // already-open sign-out intents and the signed-in account's history) and recording
+                // the wildcard sign-out intent so cleanup removes every artifact not belonging to
+                // the signed-in account (L2 r2 F4a / #5, I1 #3).
                 for (existingTag, existingEntry) in file.accounts {
+                    if existingTag == normalizedKeepTag {
+                        continue
+                    }
                     if existingEntry.signOutOpen {
                         file.accounts[existingTag] = CountdownAccountEffectsEntry(signOutOpen: true, consumed: [:], goneBoot: [:])
                     } else {
@@ -410,14 +442,15 @@ public actor CountdownAccountEffectsStore {
             if hadLegacyFile {
                 deleteLegacyFileAfterVerifiedPersist()
             }
-            bumpGeneration(accountTag)
+            bumpGeneration(accountTag, normalizedKeepTag, existingTags)
         }
     }
 
     /// Opens the durable sign-out cleanup intent for `accountTag`, erasing `consumed`/`goneBoot`
-    /// and reading back to verify durability. Propagates persistence failures (L2 r1 #5).
-    public func setSignOutOpen(for accountTag: String) throws {
-        try openSignOutSync(for: accountTag)
+    /// (preserving `keepingAccountTag` on wildcard sign-out) and reading back to verify durability.
+    /// Propagates persistence failures (L2 r1 #5, I1 #3).
+    public func setSignOutOpen(for accountTag: String, keepingAccountTag: String? = nil) throws {
+        try openSignOutSync(for: accountTag, keepingAccountTag: keepingAccountTag)
     }
 
     /// Completes Sign Out for `accountTag`: removes the account's entire entry (leaving nothing
@@ -437,7 +470,7 @@ public actor CountdownAccountEffectsStore {
             )
             deleteLegacyFileAfterVerifiedPersist()
             if !Self.isWildcardSignOutTag(accountTag) {
-                bumpGeneration(accountTag)
+                bumpGeneration(accountTag, nil, [])
             }
         }
     }
@@ -446,6 +479,12 @@ public actor CountdownAccountEffectsStore {
     /// open, then the fail-closed wildcard `*` if open, otherwise the lexicographically smallest
     /// open tag), or `nil` when none is open.
     public func openSignOutAccountTag(preferred: String? = nil) -> String? {
+        openSignOutAccountTagSync(preferred: preferred)
+    }
+
+    /// Synchronous off-main-thread variant of `openSignOutAccountTag(preferred:)` for actor-isolated
+    /// engine attach checks (I1 #2).
+    nonisolated func openSignOutAccountTagSync(preferred: String? = nil) -> String? {
         storage.withLock { memoryFile, _ in
             let file = Self.loadFileLossy(url: url, memoryFile: memoryFile)
             if let preferred, !preferred.isEmpty, file.accounts[preferred]?.signOutOpen == true {

@@ -231,8 +231,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         }
     }
 
-    public func setSignOutOpen(for accountTag: String) async throws {
-        try await effectsStore.setSignOutOpen(for: accountTag)
+    public func setSignOutOpen(for accountTag: String, keepingAccountTag: String? = nil) async throws {
+        try await effectsStore.setSignOutOpen(for: accountTag, keepingAccountTag: keepingAccountTag)
     }
 
     public func completeSignOut(for accountTag: String) async throws {

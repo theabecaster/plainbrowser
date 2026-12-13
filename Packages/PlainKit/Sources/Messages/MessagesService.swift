@@ -219,7 +219,12 @@ public final class MessagesService {
     public func attachCountdownEffects(_ runner: CountdownEffectsRunner?) {
         countdownEffects = runner
         guard let engine = backend as? MessagesEngine else { return }
-        Task { await engine.attachCountdownEffects(runner) }
+        if let runner {
+            engine.beginCountdownEffectsAttach()
+            Task { await engine.attachCountdownEffects(runner, fromServiceHop: true) }
+        } else {
+            Task { await engine.attachCountdownEffects(nil) }
+        }
     }
 
     /// Returns the signed-in account's opaque countdown tag off the main thread, or nil when

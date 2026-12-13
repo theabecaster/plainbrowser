@@ -1450,6 +1450,101 @@ import Testing
         await env.runner.stop()
     }
 
+    /// Deterministic pin for L2 r1 #12 (`inFlightRedrawByCardID`): when Plain's own
+    /// `.contentUpdated` echo at stamp `w` arrives and is fully handled by `handleActivityEvent`
+    /// BEFORE `activityKit.update` returns, `inFlightRedrawByCardID` ignores it so that redraw
+    /// never triggers a second `activityKit.update` call.
+    @Test func echoArrivingDuringInFlightUpdateNeverRedrawsAgain() async throws {
+        final class CounterBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func increment() -> Int {
+                lock.lock(); defer { lock.unlock() }
+                value += 1
+                return value
+            }
+            func get() -> Int {
+                lock.lock(); defer { lock.unlock() }
+                return value
+            }
+        }
+
+        let fold = Self.sampleFold()
+        let env = Self.makeEnv(fold: fold)
+        let runner = env.runner
+        let activityKit = env.activityKit
+        defer { activityKit.setAfterUpdateHook(nil) }
+
+        // Establish a drawn pushed card at w = 100 (`lastDrawnByCardID` records stamp 100).
+        let pushed = activityKit.deliverPushToStart(
+            accountTag: Self.account, key: "k1",
+            content: CountdownCardContent(endServerMs: fold.endServerMs, zero: false, stamp: 100),
+            staleWallMs: fold.endServerMs
+        )
+        await runner.handleActivityEvent(.started(pushed))
+        let initialIdle = try await awaitBounded("echoDuringInFlightUpdate: initial draw at w=100 settles") {
+            await runner.waitUntilIdle()
+        }
+        guard initialIdle != nil else {
+            await runner.stop()
+            return
+        }
+        let initialUpdateCount = activityKit.updateCalls.count
+        #expect(initialUpdateCount == 1)
+
+        // Deliver a pushed update at a higher stamp w = 105 so `lastDrawnByCardID` (stamp 100)
+        // cannot mask the echo; only `inFlightRedrawByCardID` (stamp 105) can suppress it while
+        // `activityKit.update` is still in flight.
+        activityKit.clearUpdateCalls()
+        let endAt105 = fold.endServerMs + 300_000
+        let contentAt105 = CountdownCardContent(endServerMs: endAt105, zero: false, stamp: 105)
+        activityKit.deliverChannelContent(key: "k1", content: contentAt105, staleWallMs: endAt105)
+        let cardAt105Raw = activityKit.liveSnapshot().first { $0.id == pushed.id }
+        let cardAt105 = try #require(cardAt105Raw)
+        #expect(cardAt105.content.stamp == 105)
+
+        // Force the order: inside `activityKit.update` for w = 105, fully handle the echo
+        // `.contentUpdated` via `runner.handleActivityEvent` BEFORE `activityKit.update` returns.
+        let echoGate = OneShotGate()
+        let echoesHandled = CounterBox()
+        let updateCountAtEchoReturn = CounterBox()
+        let targetCardID = pushed.id
+        activityKit.setAfterUpdateHook { updatedCard in
+            guard updatedCard.id == targetCardID,
+                  updatedCard.content.stamp == 105,
+                  echoGate.claim()
+            else { return }
+            await runner.handleActivityEvent(.contentUpdated(updatedCard))
+            _ = echoesHandled.increment()
+            if activityKit.updateCalls.count == 1 {
+                _ = updateCountAtEchoReturn.increment()
+            }
+        }
+
+        await runner.handleActivityEvent(.contentUpdated(cardAt105))
+        let redrawIdle = try await awaitBounded("echoDuringInFlightUpdate: redraw at w=105 settles") {
+            await runner.waitUntilIdle()
+        }
+        guard redrawIdle != nil else {
+            await runner.stop()
+            return
+        }
+
+        let handledEchoCount = echoesHandled.get()
+        #expect(handledEchoCount == 1)
+        let observedSingleCallBeforeReturn = updateCountAtEchoReturn.get()
+        #expect(observedSingleCallBeforeReturn == 1)
+
+        let redrawCalls = activityKit.updateCalls
+        #expect(redrawCalls.count == 1)
+        let redrawCall = try #require(redrawCalls.first)
+        #expect(redrawCall.cardID == pushed.id)
+        #expect(redrawCall.content.stamp == 105)
+        #expect(redrawCall.timestampSeconds == 105)
+
+        await runner.stop()
+    }
+
     /// L2 r1 #13: App Group record writes serialize atomically with sign-out deletion and Hide
     /// redaction on the record store actor; a sign-out deletion between a tap's read and write
     /// leaves NO record, and a redaction between read and write is never overwritten with full words.
@@ -3160,5 +3255,195 @@ import Testing
             #expect(finalCards.isEmpty)
             #expect(signOutCompletions == [accountA])
         }
+    }
+
+    /// L2 I1 #1 (B3 class): when a local card start is in flight and Can't #1 and Can't #2 are
+    /// both queued on the waiting-tap path, draining the key runs the stop phase of EVERY queued
+    /// Can't at once before any queued answer write — so even if Can't #1's `recordAnswer` stalls
+    /// forever, Can't #2's card end still finishes within `awaitBounded`.
+    @Test func queuedCantCardEndNeverWaitsBehindStalledQueuedAnswer() async throws {
+        final class OneShotFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var claimed = false
+            func claim() -> Bool {
+                lock.lock(); defer { lock.unlock() }
+                if claimed { return false }
+                claimed = true
+                return true
+            }
+        }
+
+        let fold = Self.sampleFold()
+        let env = Self.makeEnv(fold: fold)
+        env.activityKit.deferCalls = true
+        let activityKit = env.activityKit
+        let runner = env.runner
+
+        // 1. Start a pass so a local card start is in flight for `k1`.
+        await runner.schedulePass()
+        let startQueued = try await awaitBounded("local card start queued") {
+            await activityKit.waitForQueuedCalls(atLeast: 1)
+        }
+        guard startQueued != nil else { return }
+        let inFlight = await runner.isLocalStartInFlight(for: "k1")
+        #expect(inFlight == true)
+
+        // 2. Queue Can't #1 and Can't #2 while the local card start is in flight.
+        await runner.handleCant(key: "k1")
+        await runner.handleCant(key: "k1")
+        let queuedCount = await runner.waitingTapCount(for: "k1")
+        #expect(queuedCount == 2)
+
+        // 3. Seed a second card (`card-cant2`) as soon as Can't #1 closes its stop intents
+        //    (after Can't #1 ended the local card), and stall Can't #1's `recordAnswer` forever.
+        let seedSecondCardGate = OneShotFlag()
+        let secondCardID = "card-cant2"
+        let endServerMs = fold.endServerMs
+        env.facts.setOnSaveLocalHook { local, key, _ in
+            guard key == "k1", local.stopMark, local.stopEndOpen.isEmpty, seedSecondCardGate.claim() else { return }
+            activityKit.seedCard(CountdownCardSnapshot(
+                id: secondCardID,
+                key: "k1",
+                accountTag: Self.account,
+                isPushed: true,
+                content: CountdownCardContent(endServerMs: endServerMs, zero: false, stamp: 10),
+                appliedStamp: 10,
+                staleWallMs: endServerMs
+            ))
+        }
+
+        let secondCardEndGate = OneShotFlag()
+        let (cant2EndedStream, cant2EndedCont) = AsyncStream<Void>.makeStream()
+        activityKit.setBeforeEndHook { cardID in
+            guard cardID == secondCardID, secondCardEndGate.claim() else { return }
+            cant2EndedCont.yield()
+            cant2EndedCont.finish()
+        }
+
+        let stallFirstAnswerGate = OneShotFlag()
+        let (answerStalledStream, answerStalledCont) = AsyncStream<Void>.makeStream()
+        let (releaseAnswerStream, releaseAnswerCont) = AsyncStream<Void>.makeStream()
+        env.facts.setBeforeAnswerHook { answer, key, _ in
+            guard answer == .out, key == "k1", stallFirstAnswerGate.claim() else { return }
+            answerStalledCont.yield()
+            answerStalledCont.finish()
+            for await _ in releaseAnswerStream { break }
+        }
+
+        defer {
+            releaseAnswerCont.yield()
+            releaseAnswerCont.finish()
+        }
+
+        // 4. Complete the in-flight local card start so waiting-tap drain runs.
+        activityKit.deferCalls = false
+        let appliedStart = activityKit.applyNextCall()
+        #expect(appliedStart == true)
+
+        // Can't #2's card end must still happen within `awaitBounded` even though Can't #1's
+        // `recordAnswer` is stalled forever.
+        let cant2Ended = try await awaitBounded("Can't #2 card end completes despite stalled Can't #1 answer") { () async -> Bool in
+            for await _ in cant2EndedStream { return true }
+            return false
+        }
+        guard let cant2Ended else {
+            await runner.stop()
+            return
+        }
+        #expect(cant2Ended == true)
+
+        let cant1Entered = try await awaitBounded("Can't #1 enters stalled recordAnswer") { () async -> Bool in
+            for await _ in answerStalledStream { return true }
+            return false
+        }
+        guard let cant1Entered else {
+            await runner.stop()
+            return
+        }
+        #expect(cant1Entered == true)
+
+        let liveCardsWhileStalled = activityKit.liveSnapshot()
+        let stopMarkWhileStalled = env.facts.localState(for: "k1").stopMark
+        #expect(liveCardsWhileStalled.isEmpty)
+        #expect(stopMarkWhileStalled == true)
+
+        // Release stalled answer so runner settles cleanly with no leaked task.
+        releaseAnswerCont.yield()
+        releaseAnswerCont.finish()
+        let settled = try await awaitBounded("runner settles after releasing stalled Can't #1 answer") {
+            await runner.waitUntilIdle()
+        }
+        #expect(settled != nil)
+        let finalCards = activityKit.liveSnapshot()
+        let finalStopMark = env.facts.localState(for: "k1").stopMark
+        let finalAnswers = env.facts.recordedAnswers.map { $0.answer }
+        #expect(finalCards.isEmpty)
+        #expect(finalStopMark == true)
+        #expect(finalAnswers == [.out, .out])
+    }
+
+    /// Non-converging card redraw guard: if `ActivityKit.update` succeeds without converging the
+    /// card's drawn state (for example, ActivityKit silently throttles an update or cannot read
+    /// the App Group record), `executeCardRedrawUnderLock` counts the non-converging attempt
+    /// toward `CountdownChoices.maxOpFailuresPerPass` so the pass reaches idle cleanly instead of
+    /// spinning forever, while stop rules (`handleCant`) still end the card immediately.
+    @Test func nonConvergingCardRedrawCapsRetriesAndReachesIdle() async throws {
+        let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let runnerRecordStore = FakeRecordStore()
+        // Disconnected empty store forces `activityKit.update` to succeed with `drawn == nil` while
+        // `runnerRecordStore` holds the record, mimicking a non-converging ActivityKit redraw.
+        let activityKit = FakeActivityKit(clock: clock, recordStore: FakeRecordStore())
+        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(
+            signedInAccountTag: Self.account, isForeground: true, drainsCompleted: 1
+        ))
+        facts.setFold(Self.sampleFold())
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: runnerRecordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+
+        let settled = try await awaitBounded("non-converging card redraw reaches idle") {
+            await runner.runPassAndWait()
+        }
+        guard settled != nil else {
+            await runner.stop()
+            return
+        }
+
+        let liveCards = activityKit.liveSnapshot()
+        let pending = notifications.pendingSnapshot()
+        let updateCount = activityKit.updateCalls.count
+        let storedRecord = runnerRecordStore.record(for: "k1")
+        #expect(liveCards.count == 1)
+        #expect(pending.count == 1)
+        #expect(storedRecord != nil)
+        // 1 verification update on card start + `maxOpFailuresPerPass` capped redraw attempts.
+        #expect(updateCount == 1 + CountdownChoices.maxOpFailuresPerPass)
+
+        let stopped = try await awaitBounded("Can't ends card after non-converging redraw") { () async -> Void in
+            await runner.handleCant(key: "k1")
+            await runner.waitUntilIdle()
+        }
+        guard stopped != nil else {
+            await runner.stop()
+            return
+        }
+
+        let cardsAfterCant = activityKit.liveSnapshot()
+        let pendingAfterCant = notifications.pendingSnapshot()
+        let recordAfterCant = runnerRecordStore.record(for: "k1")
+        let stopMarkAfterCant = facts.localState(for: "k1").stopMark
+        #expect(cardsAfterCant.isEmpty)
+        #expect(pendingAfterCant.isEmpty)
+        #expect(recordAfterCant == nil)
+        #expect(stopMarkAfterCant == true)
+
+        await runner.stop()
     }
 }

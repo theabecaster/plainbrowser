@@ -605,11 +605,42 @@ extension MessagesEngine {
         lastCountdownSignOutTask = nil
     }
 
+    nonisolated func beginCountdownEffectsAttach() {
+        countdownAttachesInProgress.increment()
+    }
+
+    private var isCountdownAttachInProgress: Bool {
+        countdownAttachesInProgress.isNonZero
+    }
+
+    private func resumeCountdownSignOutCallersIfSettledOrDetached() {
+        guard !hasPendingCountdownSignOut || (countdownEffectsRunner == nil && !isCountdownAttachInProgress) else { return }
+        let waiters = countdownSignOutCallers
+        countdownSignOutCallers.removeAll()
+        for waiter in waiters { waiter.resume() }
+    }
+
+    /// Awaits pending countdown sign-out cleanup ONLY while a runner is attached or a non-nil
+    /// attach is in progress. When no runner is attached (or once the runner detaches with no
+    /// attach in progress), returns immediately because the durable sign-out intent written before
+    /// destructive steps drives cleanup at the next attach or launch (I1 #2).
+    func waitForCountdownSignOut() async {
+        guard hasPendingCountdownSignOut, countdownEffectsRunner != nil || isCountdownAttachInProgress else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            if !hasPendingCountdownSignOut || (countdownEffectsRunner == nil && !isCountdownAttachInProgress) {
+                continuation.resume()
+                return
+            }
+            countdownSignOutCallers.append(continuation)
+        }
+    }
+
     private func finishCountdownSignOutIfSettled() {
         guard !hasPendingCountdownSignOut else { return }
         let continuation = countdownSignOutContinuation
         countdownSignOutContinuation = nil
         continuation?.finish()
+        resumeCountdownSignOutCallersIfSettledOrDetached()
     }
 
     /// Installs or detaches the countdown effects runner on the engine actor. Undelivered events
@@ -620,17 +651,26 @@ extension MessagesEngine {
     /// while live triggers arriving during replay enqueue behind them (L2 r1 #15, L2 r2 G3).
     /// `needsFullReconcile` survives detach/replace and clears only after `handleFullReconcile()`
     /// completes on an attached runner. Never clears `lastCountdownSignOutTask` while a sign-out is
-    /// still pending in the buffer or in flight on a runner.
-    func attachCountdownEffects(_ runner: CountdownEffectsRunner?) {
+    /// still pending in the buffer or in flight on a runner, and picks up any durable on-disk
+    /// sign-out intent on first attach even when the in-memory buffer is empty after relaunch (I1 #2).
+    func attachCountdownEffects(_ runner: CountdownEffectsRunner?, fromServiceHop: Bool = false) {
+        defer {
+            if fromServiceHop {
+                countdownAttachesInProgress.decrement()
+            }
+            resumeCountdownSignOutCallersIfSettledOrDetached()
+        }
         if let runner, countdownEffectsRunner === runner {
             if hasPendingCountdownSignOut {
                 ensureCountdownSignOutTask()
             }
-            if countdownDeliveryTask == nil, !pendingCountdownEffects.isEmpty || needsFullReconcile {
+            let hasDurableSignOut = countdownEffectsStore.openSignOutAccountTagSync() != nil
+            if countdownDeliveryTask == nil, !pendingCountdownEffects.isEmpty || needsFullReconcile || hasDurableSignOut {
                 startCountdownDeliveryTask(
                     runner: runner,
                     generation: countdownAttachGeneration,
-                    trailingSchedulePass: true
+                    trailingSchedulePass: true,
+                    waitForTrailingIdle: hasDurableSignOut
                 )
             }
             return
@@ -643,11 +683,13 @@ extension MessagesEngine {
         if hasPendingCountdownSignOut {
             ensureCountdownSignOutTask()
         }
-        guard !pendingCountdownEffects.isEmpty || needsFullReconcile else { return }
+        let hasDurableSignOut = countdownEffectsStore.openSignOutAccountTagSync() != nil
+        guard !pendingCountdownEffects.isEmpty || needsFullReconcile || hasDurableSignOut else { return }
         startCountdownDeliveryTask(
             runner: runner,
             generation: generation,
-            trailingSchedulePass: true
+            trailingSchedulePass: true,
+            waitForTrailingIdle: hasDurableSignOut
         )
     }
 
@@ -703,20 +745,51 @@ extension MessagesEngine {
         }
     }
 
+    private nonisolated static func trimOverflowNonSignOutEvents(
+        in buffer: inout [PendingCountdownEffect],
+        cap: Int
+    ) {
+        var nonSignOutCount = buffer.reduce(0) { $0 + ($1.isSignOut ? 0 : 1) }
+        guard nonSignOutCount > cap else { return }
+        var index = 0
+        while nonSignOutCount > cap, index < buffer.count {
+            if !buffer[index].isSignOut {
+                buffer.remove(at: index)
+                nonSignOutCount -= 1
+            } else {
+                index += 1
+            }
+        }
+    }
+
     private nonisolated static func appendInOverflowMode(
         _ event: PendingCountdownEffect,
-        to buffer: inout [PendingCountdownEffect]
+        to buffer: inout [PendingCountdownEffect],
+        cap: Int
     ) {
         switch event {
         case .signOut(let accountTag):
+            // Lead ruling B (I1 #6): in overflow mode only (`needsFullReconcile` set), keep only
+            // the latest `.signOut` per normalized account tag (`"*"` counts as one account),
+            // keeping its order relative to the other kept events (never merging a later sign-out
+            // back into an earlier position before intervening kept events).
             let normalized = normalizedSignOutTag(accountTag)
-            if case .signOut(let existing) = buffer.last, normalizedSignOutTag(existing) == normalized {
-                return
+            if let existingIndex = buffer.lastIndex(where: {
+                if case .signOut(let existing) = $0 {
+                    return normalizedSignOutTag(existing) == normalized
+                }
+                return false
+            }) {
+                if existingIndex == buffer.count - 1 {
+                    return
+                }
+                buffer.remove(at: existingIndex)
             }
             buffer.append(event)
         case .chatOpen(let conversationID):
             // Keep the latest `.chatOpen` per conversation within the current sign-out segment
-            // (strictly after the last `.signOut`), preserving order relative to sign-outs.
+            // (strictly after the last `.signOut`), preserving order relative to sign-outs, and
+            // cap total retained non-sign-out events at `cap`.
             let segmentStart = buffer.lastIndex(where: \.isSignOut).map { $0 + 1 } ?? 0
             if let existingIndex = buffer[segmentStart...].firstIndex(where: {
                 if case .chatOpen(let existing) = $0 { return existing == conversationID }
@@ -725,9 +798,11 @@ extension MessagesEngine {
                 buffer.remove(at: existingIndex)
             }
             buffer.append(event)
+            trimOverflowNonSignOutEvents(in: &buffer, cap: cap)
         case .plainReaction(let key):
             // Keep the latest `.plainReaction` per key within the current sign-out segment
-            // (strictly after the last `.signOut`), preserving order relative to sign-outs.
+            // (strictly after the last `.signOut`), preserving order relative to sign-outs, and
+            // cap total retained non-sign-out events at `cap`.
             let segmentStart = buffer.lastIndex(where: \.isSignOut).map { $0 + 1 } ?? 0
             if let existingIndex = buffer[segmentStart...].firstIndex(where: {
                 if case .plainReaction(let existing) = $0 { return existing == key }
@@ -736,6 +811,7 @@ extension MessagesEngine {
                 buffer.remove(at: existingIndex)
             }
             buffer.append(event)
+            trimOverflowNonSignOutEvents(in: &buffer, cap: cap)
         case .leave, .block, .deleteConversation, .hide, .drained, .schedulePass:
             // Dropped in overflow mode: the trailing full reconcile re-derives every stop and pass
             // trigger from durable state.
@@ -743,16 +819,20 @@ extension MessagesEngine {
         }
     }
 
-    private nonisolated static func compactForOverflow(_ events: [PendingCountdownEffect]) -> [PendingCountdownEffect] {
+    private nonisolated static func compactForOverflow(
+        _ events: [PendingCountdownEffect],
+        cap: Int
+    ) -> [PendingCountdownEffect] {
         var compacted: [PendingCountdownEffect] = []
-        compacted.reserveCapacity(events.count)
+        compacted.reserveCapacity(min(events.count, cap + 4))
         for item in events {
-            appendInOverflowMode(item, to: &compacted)
+            appendInOverflowMode(item, to: &compacted, cap: cap)
         }
         return compacted
     }
 
-    /// Appends `event` to `buffer` with a hard total cap and lossless overflow (L2 r2 part G):
+    /// Appends `event` to `buffer` with a hard total cap and lossless overflow (L2 r2 part G,
+    /// lead ruling B / I1 #6):
     /// - Before overflow (`!needsFullReconcile`):
     ///   - Stop events (`.signOut`, `.leave`, `.block`, `.deleteConversation`, `.hide`) merge ONLY
     ///     with an immediately adjacent identical stop event (same case and same value / key set);
@@ -764,10 +844,10 @@ extension MessagesEngine {
     ///   - `.drained` and `.schedulePass` merge only when adjacently identical.
     /// - On overflow (appending would exceed `limit`) and while `needsFullReconcile` is `true`:
     ///   - Sets `needsFullReconcile = true` (never drops silently).
-    ///   - Compacts both existing buffered events and subsequent events to keep only: every
-    ///     `.signOut` (merging only adjacent identical ones) and the latest `.chatOpen` per
-    ///     conversation and latest `.plainReaction` per key within each sign-out segment (never
-    ///     merging across a `.signOut`), preserving relative order.
+    ///   - Keeps only the latest `.signOut` per normalized account tag (`"*"` counts as one
+    ///     account), preserving its order relative to other kept events, plus up to `limit` latest
+    ///     `.chatOpen` / `.plainReaction` events (deduplicated within each sign-out segment), so
+    ///     `buffer.count` is strictly bounded by `limit + number of distinct sign-out tags`.
     ///   - Drops `.leave`, `.block`, `.deleteConversation`, `.hide`, `.drained`, `.schedulePass`,
     ///     whose effects are re-derived from durable state by `CountdownEffectsRunner.handleFullReconcile()`.
     nonisolated static func appendBufferedCountdownEffect(
@@ -776,11 +856,11 @@ extension MessagesEngine {
         needsFullReconcile: inout Bool,
         limit: Int = CountdownChoices.maxBufferedEffectsBeforeAttach
     ) {
+        let cap = max(1, limit)
         if needsFullReconcile {
-            appendInOverflowMode(event, to: &buffer)
+            appendInOverflowMode(event, to: &buffer, cap: cap)
             return
         }
-        let cap = max(1, limit)
         switch event {
         case .chatOpen(let conversationID):
             if let lastIndex = buffer.lastIndex(where: {
@@ -826,7 +906,7 @@ extension MessagesEngine {
 
         guard buffer.count > cap else { return }
         needsFullReconcile = true
-        buffer = compactForOverflow(buffer)
+        buffer = compactForOverflow(buffer, cap: cap)
     }
 
     private func enqueueCountdownEffect(_ event: PendingCountdownEffect) {
@@ -864,7 +944,8 @@ extension MessagesEngine {
     private func startCountdownDeliveryTask(
         runner: CountdownEffectsRunner,
         generation: UInt64,
-        trailingSchedulePass: Bool
+        trailingSchedulePass: Bool,
+        waitForTrailingIdle: Bool = false
     ) {
         if hasPendingCountdownSignOut {
             ensureCountdownSignOutTask()
@@ -874,7 +955,8 @@ extension MessagesEngine {
                 await self.runCountdownDeliveryLoop(
                     runner: runner,
                     generation: generation,
-                    trailingSchedulePass: trailingSchedulePass
+                    trailingSchedulePass: trailingSchedulePass,
+                    waitForTrailingIdle: waitForTrailingIdle
                 )
             }
         }
@@ -884,10 +966,11 @@ extension MessagesEngine {
     private func runCountdownDeliveryLoop(
         runner: CountdownEffectsRunner,
         generation: UInt64,
-        trailingSchedulePass: Bool
+        trailingSchedulePass: Bool,
+        waitForTrailingIdle: Bool
     ) async {
         var needsTrailingPass = trailingSchedulePass
-        var sawSignOut = false
+        var sawSignOut = waitForTrailingIdle
         while true {
             guard countdownAttachGeneration == generation, countdownEffectsRunner === runner else { return }
             if !pendingCountdownEffects.isEmpty {

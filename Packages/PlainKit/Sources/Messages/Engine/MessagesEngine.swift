@@ -3,6 +3,7 @@ import Foundation
 import MessagesCore
 import PerfSignposts
 import PlainSQLite
+import Synchronization
 import os
 
 /// What the live engine is built from. Every outside thing is a seam, so tests script them.
@@ -305,6 +306,12 @@ actor MessagesEngine: MessagesBackend {
     /// Continuation backing the currently active `lastCountdownSignOutTask`; finished only once
     /// every pending and in-flight sign-out has been applied by a runner (or in `deinit`).
     var countdownSignOutContinuation: AsyncStream<Void>.Continuation?
+    /// Lock-free counter of non-nil `attachCountdownEffects` hops currently in progress from
+    /// `MessagesService` before entering `attachCountdownEffects(_:fromServiceHop:)` (I1 #2).
+    nonisolated let countdownAttachesInProgress = CountdownAttachCounter()
+    /// Callers of `signOut()`, `deleteAccount()`, and `confirmAccountSwitch()` waiting for a
+    /// queued countdown sign-out ONLY while a runner is attached or an attach is in progress (I1 #2).
+    var countdownSignOutCallers: [CheckedContinuation<Void, Never>] = []
     /// Highest tap sequence committed per countdown `(conversationID/messageID)` so delayed older
     /// answer writes are dropped rather than overwriting a newer tap (L2 r2 G2).
     var countdownAnswerSeqByKey: [String: Int] = [:]
@@ -703,6 +710,7 @@ actor MessagesEngine: MessagesBackend {
         for c in continuations.values { c.finish() }
         for c in scanContinuations.values { c.finish() }
         for c in acceptContinuations.values { c.finish() }
+        for waiter in countdownSignOutCallers { waiter.resume() }
         countdownSignOutContinuation?.finish()
         try? FileManager.default.removeItem(at: scratchFolder)
     }
@@ -1301,6 +1309,15 @@ enum PublishStage: Sendable { case beforeRead, afterRead }
 /// Whether the running task is inside a round of `publishAll`.
 enum PublishRound {
     @TaskLocal static var inside = false
+}
+
+/// Lock-free counter of non-nil `attachCountdownEffects` hops in flight from `MessagesService`,
+/// so the main thread takes no lock while `MessagesEngine` knows an attach is in progress (I1 #2).
+final class CountdownAttachCounter: Sendable {
+    private let count = Atomic<Int>(0)
+    func increment() { _ = count.wrappingAdd(1, ordering: .acquiringAndReleasing) }
+    func decrement() { _ = count.wrappingSubtract(1, ordering: .acquiringAndReleasing) }
+    var isNonZero: Bool { count.load(ordering: .acquiring) > 0 }
 }
 
 /// Engine gate IDs currently held by the running task, so nested lifecycle runs on the same

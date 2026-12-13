@@ -19,39 +19,80 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         case verificationFailed
     }
 
-    /// Failures surfaced when writing or deleting the App Group countdown record file fails (L2 r2 G4).
+    /// Failures surfaced when writing or deleting the App Group countdown record file fails (L2 r2 G4, I1 #4).
     public enum WriteError: Error, Equatable, Sendable {
+        case missingContainerURL
         case encodeFailed
         case writeFailed
         case deleteFailed
     }
 
     public nonisolated let url: URL?
-    private let readFile: @Sendable (URL) throws -> Data
-    private let writeFile: @Sendable (Data, URL) throws -> Void
-    private let removeFile: @Sendable (URL) throws -> Void
+    #if DEBUG
+    private let readFileHook: @Sendable (URL) throws -> Data
+    private let writeFileHook: @Sendable (Data, URL) throws -> Void
+    private let removeFileHook: @Sendable (URL) throws -> Void
+    #endif
     private var lastRevCounter: Int = 0
 
+    #if DEBUG
     public init(
         url: URL? = CountdownActivityRecords.fileURL,
-        readFile: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) },
-        writeFile: @escaping @Sendable (Data, URL) throws -> Void = { data, url in
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            #if os(iOS)
-            let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-            #else
-            let options: Data.WritingOptions = [.atomic]
-            #endif
-            try data.write(to: url, options: options)
-        },
-        removeFile: @escaping @Sendable (URL) throws -> Void = { url in
-            try FileManager.default.removeItem(at: url)
-        }
+        readFile: (@Sendable (URL) throws -> Data)? = nil,
+        writeFile: (@Sendable (Data, URL) throws -> Void)? = nil,
+        removeFile: (@Sendable (URL) throws -> Void)? = nil
     ) {
         self.url = url
-        self.readFile = readFile
-        self.writeFile = writeFile
-        self.removeFile = removeFile
+        self.readFileHook = readFile ?? { try SystemCountdownRecordStore.defaultReadFile($0) }
+        self.writeFileHook = writeFile ?? { try SystemCountdownRecordStore.defaultWriteFile($0, to: $1) }
+        self.removeFileHook = removeFile ?? { try SystemCountdownRecordStore.defaultRemoveFile($0) }
+    }
+    #else
+    public init(url: URL? = CountdownActivityRecords.fileURL) {
+        self.url = url
+    }
+    #endif
+
+    private static func defaultReadFile(_ url: URL) throws -> Data {
+        try Data(contentsOf: url)
+    }
+
+    private static func defaultWriteFile(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #if os(iOS)
+        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        #else
+        let options: Data.WritingOptions = [.atomic]
+        #endif
+        try data.write(to: url, options: options)
+    }
+
+    private static func defaultRemoveFile(_ url: URL) throws {
+        try FileManager.default.removeItem(at: url)
+    }
+
+    private func readFile(_ url: URL) throws -> Data {
+        #if DEBUG
+        try readFileHook(url)
+        #else
+        try Self.defaultReadFile(url)
+        #endif
+    }
+
+    private func writeFile(_ data: Data, _ url: URL) throws {
+        #if DEBUG
+        try writeFileHook(data, url)
+        #else
+        try Self.defaultWriteFile(data, to: url)
+        #endif
+    }
+
+    private func removeFile(_ url: URL) throws {
+        #if DEBUG
+        try removeFileHook(url)
+        #else
+        try Self.defaultRemoveFile(url)
+        #endif
     }
 
     public func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) {
@@ -169,12 +210,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         lastRevCounter += 1
     }
 
-    private func readAllSync() -> (revCounter: Int, records: [String: CountdownRecordContent]) {
-        guard let url,
-              let data = try? readFile(url),
-              let decoded = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data)
-        else {
-            return (lastRevCounter, [:])
+    nonisolated static func decodeRecords(from data: Data) -> [String: CountdownRecordContent]? {
+        guard let decoded = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data) else {
+            return nil
         }
         var records: [String: CountdownRecordContent] = [:]
         records.reserveCapacity(decoded.count)
@@ -200,6 +238,16 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 isMine: rec.isMine
             )
         }
+        return records
+    }
+
+    private func readAllSync() -> (revCounter: Int, records: [String: CountdownRecordContent]) {
+        guard let url,
+              let data = try? readFile(url),
+              let records = Self.decodeRecords(from: data)
+        else {
+            return (lastRevCounter, [:])
+        }
         let maxRev = records.values.map(\.rev).max() ?? 0
         if maxRev > lastRevCounter { lastRevCounter = maxRev }
         return (lastRevCounter, records)
@@ -207,8 +255,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
 
     private func writeSync(revCounter: Int, records: [String: CountdownRecordContent]) throws {
         guard let url else {
-            if revCounter > lastRevCounter { lastRevCounter = revCounter }
-            return
+            throw WriteError.missingContainerURL
         }
         if records.isEmpty {
             if FileManager.default.fileExists(atPath: url.path) {

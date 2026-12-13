@@ -292,7 +292,7 @@ extension MessagesEngine {
         guard let pending = pendingSwitch else { throw MessagesError.notSignedIn }
         await reconcileCountdownsBeforeSignOut()
         try await adopt(pending.signedIn, method: pending.method, switchConfirmed: true)
-        await lastCountdownSignOutTask?.value
+        await waitForCountdownSignOut()
     }
 
     /// The person kept the device as it was: the other account's new session is ended.
@@ -1540,7 +1540,7 @@ extension MessagesEngine {
         leavingTask = MessagesEngine.$batchEpoch.withValue(nil) {
             Task { await self.retryPendingSignOut(removing: removal, sending: joined) }
         }
-        await lastCountdownSignOutTask?.value
+        await waitForCountdownSignOut()
     }
 
     /// A joined key's settings left over, sent once by the Sign Out that made them with the copy of
@@ -1977,7 +1977,7 @@ extension MessagesEngine {
         }
         endNotice = nil
         emit(.sessionEnd(nil))
-        await lastCountdownSignOutTask?.value
+        await waitForCountdownSignOut()
     }
 
     /// Removes Messages from this device: the loops, the store and its files, the session and

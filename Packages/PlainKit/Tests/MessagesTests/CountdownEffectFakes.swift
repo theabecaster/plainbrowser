@@ -420,6 +420,8 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
         var timestampSeconds: Int64
     }
 
+    typealias AfterUpdateHook = @Sendable (CountdownCardSnapshot) async -> Void
+
     private struct State {
         var enabled = true, cardsByID: [String: CountdownCardSnapshot] = [:], nextCardSeq = 1
         var streams: [UUID: StreamContinuation] = [:], bufferedEvents: [CountdownActivityEvent] = []
@@ -428,12 +430,40 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
         var startAttempts = 0
         var updateCalls: [RecordedUpdateCall] = []
         var beforeUpdateHook: (@Sendable () -> Void)? = nil
+        var afterUpdateHook: AfterUpdateHook? = nil
         var beforeEndHook: (@Sendable (String) async -> Void)? = nil
     }
 
-    private let clock: FakeClock, recordStore: FakeRecordStore, state = Locked(State())
+    private let clock: FakeClock
+    private let renderRecord: @Sendable (String, String?, UInt64, UInt64?) -> CountdownRecordContent?
+    private let state = Locked(State())
     let calls = FakeCallQueue<QueuedCall>()
-    init(clock: FakeClock, recordStore: FakeRecordStore) { self.clock = clock; self.recordStore = recordStore }
+
+    init(clock: FakeClock, recordStore: FakeRecordStore) {
+        self.clock = clock
+        self.renderRecord = { key, cardAccountTag, wallNowMs, staleWallMs in
+            recordStore.renderCard(
+                for: key, cardAccountTag: cardAccountTag, wallNowMs: wallNowMs, staleWallMs: staleWallMs
+            )
+        }
+    }
+
+    init(clock: FakeClock, recordStore: SystemCountdownRecordStore) {
+        self.clock = clock
+        let url = recordStore.url
+        self.renderRecord = { key, cardAccountTag, wallNowMs, staleWallMs in
+            guard let url,
+                  let data = try? Data(contentsOf: url),
+                  let records = SystemCountdownRecordStore.decodeRecords(from: data)
+            else { return nil }
+            let matched = records[key].flatMap {
+                CountdownActivityRecord.matchesAccountTag($0.accountTag, cardAccountTag: cardAccountTag) ? $0 : nil
+            }
+            return CountdownEffects.renderCard(
+                record: matched, unlocked: true, wallNowMs: wallNowMs, staleWallMs: staleWallMs
+            )
+        }
+    }
 
     var deferEvents: Bool { get { state.withLock { $0.deferEvents } } set { state.withLock { $0.deferEvents = newValue } } }
     var dropNextEvent: Bool { get { state.withLock { $0.dropNextEvent } } set { state.withLock { $0.dropNextEvent = newValue } } }
@@ -445,6 +475,7 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     var updateCalls: [RecordedUpdateCall] { state.withLock { $0.updateCalls } }
     func clearUpdateCalls() { state.withLock { $0.updateCalls.removeAll() } }
     func setBeforeUpdateHook(_ hook: (@Sendable () -> Void)?) { state.withLock { $0.beforeUpdateHook = hook } }
+    func setAfterUpdateHook(_ hook: AfterUpdateHook?) { state.withLock { $0.afterUpdateHook = hook } }
     func setBeforeEndHook(_ hook: (@Sendable (String) async -> Void)?) { state.withLock { $0.beforeEndHook = hook } }
     var bufferedEventCount: Int { state.withLock { $0.bufferedEvents.count } }
 
@@ -471,7 +502,7 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     }
 
     func update(cardID: String, content: CountdownCardContent, staleWallMs: UInt64?, timestampSeconds: Int64) async throws -> CountdownCardSnapshot? {
-        try await calls.submit(.update) { [self] in
+        let updated = try await calls.submit(.update) { [self] in
             let hook = state.withLock { $0.beforeUpdateHook }
             hook?()
             return try withLockedEmission { s -> (CountdownCardSnapshot?, [CountdownActivityEvent]) in
@@ -493,6 +524,13 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
                 return (card, events)
             }
         }
+        if let updated {
+            let afterHook = state.withLock { $0.afterUpdateHook }
+            if let afterHook {
+                await afterHook(updated)
+            }
+        }
+        return updated
     }
 
     func end(cardID: String, timestampSeconds: Int64) async throws {
@@ -594,9 +632,7 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     }
 
     private func redraw(_ card: inout CountdownCardSnapshot, wallNow: UInt64) {
-        card.drawn = recordStore.renderCard(
-            for: card.key, cardAccountTag: card.accountTag, wallNowMs: wallNow, staleWallMs: card.staleWallMs
-        )
+        card.drawn = renderRecord(card.key, card.accountTag, wallNow, card.staleWallMs)
         card.drawnWallMs = wallNow; card.isStaleAtDraw = card.staleWallMs.map { wallNow >= $0 } ?? false
     }
 
@@ -667,7 +703,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
             await hook(local, key, accountTag)
         }
     }
-    func setSignOutOpen(for accountTag: String) async throws {
+    func setSignOutOpen(for accountTag: String, keepingAccountTag _: String? = nil) async throws {
         try state.withLock { s in
             if s.failSignOutPersist { throw CountdownAccountEffectsStore.PersistenceError.writeFailed }
             s.snapshot.signOutOpenForAccountTag = accountTag

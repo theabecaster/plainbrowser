@@ -1,4 +1,5 @@
 import BrowserCore
+import DesignSystem
 @testable import FeatureUI
 import Foundation
 @testable import Plain
@@ -27,6 +28,7 @@ final class SidePaneSlideTests: XCTestCase {
 
     override func tearDown() async throws {
         #if DEBUG
+        SpringDriver.debugOnTick = nil
         SidePaneDividerMeter.isOnForTests = false
         #endif
     }
@@ -56,8 +58,15 @@ final class SidePaneSlideTests: XCTestCase {
             _ = browser.openSidePane(.history, cause: .user)
         }
         Self.dump(probe.frames, name: "open")
+        #if DEBUG
+        Self.dumpTicks(probe.ticks, name: "open")
+        #endif
         XCTAssertTrue(browser.sidePaneUI.isRequested)
         XCTAssertFalse(browser.sidePaneUI.isAnimating)
+        #if DEBUG
+        let openOffset = browser.sidePaneUI.controller.map { browser.view.bounds.maxX - $0.view.frame.minX } ?? 0
+        Self.checkTicks(probe.ticks, travel: max(probe.travel, openOffset), name: "open")
+        #endif
         Self.check(probe.frames, opening: true, name: "open")
         Self.checkJoined(probe.frames, name: "open")
         Self.checkMeter(name: "open")
@@ -91,13 +100,22 @@ final class SidePaneSlideTests: XCTestCase {
             XCTFail("expected side pane view to be visible")
             throw XCTSkip("side pane view is hidden")
         }
+        #if DEBUG
+        let openOffset = browser.view.bounds.maxX - paneView.frame.minX
+        #endif
 
         let probe = await runSlide(browser) {
             _ = browser.closeSidePane(animated: true, cause: .user)
         }
         Self.dump(probe.frames, name: "close")
+        #if DEBUG
+        Self.dumpTicks(probe.ticks, name: "close")
+        #endif
         XCTAssertFalse(browser.sidePaneUI.isRequested)
         XCTAssertFalse(browser.sidePaneUI.isAnimating)
+        #if DEBUG
+        Self.checkTicks(probe.ticks, travel: max(probe.travel, openOffset), name: "close")
+        #endif
         Self.check(probe.frames, opening: false, name: "close")
         Self.checkJoined(probe.frames, name: "close")
         Self.checkMeter(name: "close")
@@ -124,6 +142,23 @@ final class SidePaneSlideTests: XCTestCase {
         private var stalled = false
         private(set) var frames: [Frame] = []
         var samples: [CGFloat] { frames.map(\.pane) }
+        #if DEBUG
+        private var recordedTicks: [(driver: ObjectIdentifier, tick: SpringDriver.DebugTick)] = []
+
+        /// Ticks from the driver that ticked most during the slide (the slide's driver when there is one).
+        var ticks: [SpringDriver.DebugTick] {
+            let grouped = Dictionary(grouping: recordedTicks) { $0.driver }
+            guard let busiest = grouped.values.max(by: { $0.count < $1.count }) else {
+                return []
+            }
+            return busiest.map { $0.tick }
+        }
+
+        var travel: CGFloat {
+            guard let first = frames.first?.pane, let last = frames.last?.pane else { return 0 }
+            return abs(first - last)
+        }
+        #endif
 
         init(browser: BrowserViewController) {
             self.browser = browser
@@ -131,12 +166,20 @@ final class SidePaneSlideTests: XCTestCase {
 
         func start() {
             guard link == nil else { return }
+            #if DEBUG
+            SpringDriver.debugOnTick = { [weak self] driver, tick in
+                self?.recordedTicks.append((ObjectIdentifier(driver), tick))
+            }
+            #endif
             let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
             link.add(to: .main, forMode: .common)
             self.link = link
         }
 
         func stop() {
+            #if DEBUG
+            SpringDriver.debugOnTick = nil
+            #endif
             link?.invalidate()
             link = nil
         }
@@ -232,6 +275,65 @@ final class SidePaneSlideTests: XCTestCase {
             print("[slide-trace] \(name) \(index) t=\(t) pane=\(pane) pageEnd=\(pageEnd) laneEnd=\(laneEnd) stall=\(frame.stalled)")
         }
     }
+
+    #if DEBUG
+    private static func dumpTicks(_ ticks: [SpringDriver.DebugTick], name: String) {
+        guard let firstTime = ticks.first?.time else { return }
+        for (index, tick) in ticks.enumerated() {
+            let t = String(format: "%.4f", tick.time - firstTime)
+            let springTime = String(format: "%.4f", tick.springTime)
+            let step = String(format: "%.4f", tick.springStep)
+            let value = String(format: "%.1f", Double(tick.value))
+            let prev = String(format: "%.1f", Double(tick.previousValue))
+            print("[slide-tick] \(name) \(index) t=\(t) springTime=\(springTime) step=\(step) value=\(value) prev=\(prev) capped=\(tick.capped) first=\(tick.first)")
+        }
+    }
+
+    private static func checkTicks(_ ticks: [SpringDriver.DebugTick], travel: CGFloat, name: String) {
+        XCTAssertGreaterThanOrEqual(
+            ticks.count,
+            8,
+            "\(name): the slide runs on a frame-capped driver clock (driver ticks logged)"
+        )
+        guard let firstTime = ticks.first?.time else { return }
+
+        // Top speed of a 0.35 s spring with no bounce over `travel`: v_max = travel * (2 * pi / 0.35) / e.
+        let maxSpeed = Double(travel) * 2 * .pi / 0.35 / M_E
+        let cappedStep = 1.0 / 30
+
+        for (index, tick) in ticks.enumerated() where !tick.first {
+            let t = String(format: "%.4f", tick.time - firstTime)
+            let step = String(format: "%.4f", tick.springStep)
+            let value = String(format: "%.1f", Double(tick.value))
+            let prev = String(format: "%.1f", Double(tick.previousValue))
+            XCTAssertLessThanOrEqual(
+                tick.springStep,
+                cappedStep + 1e-4,
+                "\(name): tick \(index) step in spring time is at most one capped frame (t=\(t), springStep=\(step), value=\(value), previousValue=\(prev))"
+            )
+            let moved = Double(abs(tick.value - tick.previousValue))
+            let allowed = maxSpeed * tick.springStep + 0.5
+            XCTAssertLessThanOrEqual(
+                moved,
+                allowed,
+                "\(name): tick \(index) value step within spring top speed (t=\(t), springStep=\(step), value=\(value), previousValue=\(prev), moved=\(String(format: "%.1f", moved)), allowed=\(String(format: "%.1f", allowed)))"
+            )
+        }
+
+        XCTAssertTrue(
+            ticks.contains { $0.capped },
+            "\(name): expected at least one capped tick (the stall reached the driver)"
+        )
+        if let firstCapped = ticks.first(where: { $0.capped }) {
+            XCTAssertEqual(
+                firstCapped.springStep,
+                cappedStep,
+                accuracy: 1e-3,
+                "\(name): first capped tick advances a single capped step (springStep=\(String(format: "%.4f", firstCapped.springStep)))"
+            )
+        }
+    }
+    #endif
 
     private static func check(_ frames: [Frame], opening: Bool, name: String) {
         let samples = frames.map(\.pane)

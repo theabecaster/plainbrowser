@@ -2010,4 +2010,9 @@ public enum FixedChoices {
     public static let legacyOtherDeviceLifetime: TimeInterval = 2 * 24 * 3600
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300
+
+    // MARK: Messages
+
+    /// Measured gallery header and status heights kept in memory: about 2 widths x 2 categories x 60 months, enough for one screen's life, small in memory.
+    public static let messagesGalleryHeightCacheLimit = 256
 }

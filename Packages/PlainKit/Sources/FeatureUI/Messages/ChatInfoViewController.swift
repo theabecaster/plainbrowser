@@ -4017,7 +4017,7 @@ final class ChatGalleryNotice {
 /// items, cached per (kind, text/item, width, preferredContentSizeCategory) so compositional
 /// layout stays off its estimated solver during gallery landings.
 @MainActor
-private final class ChatGalleryHeightCache {
+final class ChatGalleryHeightCache {
     nonisolated enum Kind: Hashable, Sendable {
         case header(String)
         case status(ChatInfoViewController.Item)
@@ -4033,6 +4033,10 @@ private final class ChatGalleryHeightCache {
     private var sectionTitles: [ChatInfoViewController.Section: String] = [:]
     private let headerSizingCell = UICollectionViewListCell()
 
+    #if DEBUG
+    var countForTest: Int { heights.count }
+    #endif
+
     func invalidate() {
         heights.removeAll()
         sectionTitles.removeAll()
@@ -4042,6 +4046,9 @@ private final class ChatGalleryHeightCache {
     func title(for section: ChatInfoViewController.Section) -> String? {
         if let cached = sectionTitles[section] { return cached }
         guard let value = ChatInfoViewController.title(of: section) else { return nil }
+        if sectionTitles.count >= FixedChoices.messagesGalleryHeightCacheLimit {
+            sectionTitles.removeAll(keepingCapacity: true)
+        }
         sectionTitles[section] = value
         return value
     }
@@ -4052,6 +4059,9 @@ private final class ChatGalleryHeightCache {
         let key = Key(kind: .header(title), widthKey: Self.widthKey(width), category: traits.preferredContentSizeCategory)
         if let cached = heights[key] { return cached }
         let measured = measureHeader(title: title, width: width, traits: traits)
+        if heights.count >= FixedChoices.messagesGalleryHeightCacheLimit {
+            heights.removeAll(keepingCapacity: true)
+        }
         heights[key] = measured
         return measured
     }
@@ -4066,6 +4076,9 @@ private final class ChatGalleryHeightCache {
         let key = Key(kind: .status(item), widthKey: Self.widthKey(width), category: traits.preferredContentSizeCategory)
         if let cached = heights[key] { return cached }
         let measured = measureStatus(width: width, traits: traits, content: content)
+        if heights.count >= FixedChoices.messagesGalleryHeightCacheLimit {
+            heights.removeAll(keepingCapacity: true)
+        }
         heights[key] = measured
         return measured
     }

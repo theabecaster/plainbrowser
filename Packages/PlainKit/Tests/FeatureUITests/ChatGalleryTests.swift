@@ -2492,6 +2492,17 @@ import UIKit
         }
     }
 
+    @MainActor @Test func theHeightCacheStaysBounded() {
+        let cache = ChatGalleryHeightCache()
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        for index in 0..<(FixedChoices.messagesGalleryHeightCacheLimit + 50) {
+            let month = ChatGalleryRules.Month(year: 2000 + index / 12, month: (index % 12) + 1)
+            _ = cache.headerHeight(for: .month(.media, month), width: 390, traits: traits)
+        }
+        #expect(cache.countForTest > 0)
+        #expect(cache.countForTest <= FixedChoices.messagesGalleryHeightCacheLimit)
+    }
+
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.
     @MainActor final class StubHost: ChatGalleryHost {
         struct NoteCall {

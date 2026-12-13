@@ -323,8 +323,8 @@ func modNoticesAt(t *testing.T, ms []db.Migration) int {
 }
 
 // prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
-// server-prod = d555a500a (2026-12-12). Move it, and productionSums, after each promotion.
-const prodVersion = 36
+// server-prod = f42fad961 (2026-12-13; checked against its migrations folder). Move it, and productionSums, after each promotion.
+const prodVersion = 38
 
 // The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
 // (migrations 1 to 15, the same files, checksums enforced), every later migration applies; the
@@ -528,19 +528,22 @@ func TestUpgradeFromProduction(t *testing.T) {
 	// keys without the new columns (auth/session.go, devices/devices.go at d555a500a); they take
 	// their defaults, so its sessions never count as bound and its Start Freshes never as the
 	// extra one.
-	fourth := [16]byte{0xAC, 4}
-	if _, err := pool.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id) VALUES ($1, 'device_replaced', now(), $2)`,
-		[]byte{0xE0, 4}, fourth); err != nil {
-		t.Fatalf("the old build's ended session after 0037: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO retired_account_keys (account_key, account_id, retired_at) VALUES ($1, $2, now())`,
-		make([]byte, 32), fourth); err != nil {
-		t.Fatalf("the old build's retired key after 0037: %v", err)
-	}
-	var bound, extra bool
-	if err := pool.QueryRow(ctx, `SELECT (SELECT bound FROM ended_sessions WHERE token_hash = $1), (SELECT extra FROM retired_account_keys WHERE account_id = $2)`,
-		[]byte{0xE0, 4}, fourth).Scan(&bound, &extra); err != nil || bound || extra {
-		t.Fatalf("0037's defaults for the old build's rows: bound %v extra %v: %v", bound, extra, err)
+	// Only while production is before 0037; once it has run there, the upgrade never meets it.
+	if prodVersion < 37 {
+		fourth := [16]byte{0xAC, 4}
+		if _, err := pool.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id) VALUES ($1, 'device_replaced', now(), $2)`,
+			[]byte{0xE0, 4}, fourth); err != nil {
+			t.Fatalf("the old build's ended session after 0037: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO retired_account_keys (account_key, account_id, retired_at) VALUES ($1, $2, now())`,
+			make([]byte, 32), fourth); err != nil {
+			t.Fatalf("the old build's retired key after 0037: %v", err)
+		}
+		var bound, extra bool
+		if err := pool.QueryRow(ctx, `SELECT (SELECT bound FROM ended_sessions WHERE token_hash = $1), (SELECT extra FROM retired_account_keys WHERE account_id = $2)`,
+			[]byte{0xE0, 4}, fourth).Scan(&bound, &extra); err != nil || bound || extra {
+			t.Fatalf("0037's defaults for the old build's rows: bound %v extra %v: %v", bound, extra, err)
+		}
 	}
 }
 
@@ -575,8 +578,8 @@ func checkModNoticesBackfill(t *testing.T, pool *pgxpool.Pool, banned, author, h
 	}
 }
 
-// productionSums are the checksums of migrations 1 to 36 as production applied them
-// (server-prod = d3d25e5e3). The dry run above builds production's state from this tree's files;
+// productionSums are the checksums of migrations 1 to 38 as production applied them
+// (server-prod = f42fad961). The dry run above builds production's state from this tree's files;
 // this pins those files to what production ran, so an edited applied migration (which
 // production would refuse at start) fails here first.
 var productionSums = map[int]string{
@@ -616,6 +619,8 @@ var productionSums = map[int]string{
 	34: "a9f68f30bb506f97460c13abda3d4eefdcc5697a2aedc478c94a18aaac121a86",
 	35: "3897c52c2eb66dde40c334e6308762455f437396e1e7bc22c711aaa730b825d4",
 	36: "cb9779d4d13016f3da8f147c7648cda357dbd5af978dee3cbdcbc085823e71aa",
+	37: "ab5e07219774c6fb80d1cf041b839a6b5f5173fd56b5a17c050e0acbd5eae2cd",
+	38: "85b8cc647909dd0b12dff703d36113fdc2dca1cdd845233bf7410ad127824637",
 }
 
 func TestProductionMigrationsUnchanged(t *testing.T) {

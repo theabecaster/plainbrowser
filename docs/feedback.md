@@ -67,6 +67,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   failed read has run, which a loaded host makes visible. The chat-send-scroll lane does not touch
   launch reads. Fix: let `readsFinished()` wait for the retry the failure scheduled.
 
+- **test.sh: a parameterized Swift Testing id asked alone reads as an unreadable list (lead, seen
+  in chat-send-scroll, 2026-12-13, pre-existing, scripts):** `--package-ios
+  'ShellUITests/ConversationStateCostTests/aMessageComingIn(_:)'` runs the test (it passes), but
+  xcodebuild's `-enumerate-tests` with that `-only-testing` id lists every test of the suite as
+  disabled and none enabled, so `run_tests` reports "FAIL ... the run's test list could not be
+  read". The same happened at cab8af91c with `hideAgainDrawsEachMovingRowOnce(_:)`, before the
+  cost-suite split. Ids ending in `()` and whole suites list fine. Fix: when the list enables
+  nothing and every `-only-testing` id is a Swift Testing function, check the run's results
+  against the asked ids instead.
+
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the
   first seven pages contain only blocked authors and a later page holds a visible comment, so the

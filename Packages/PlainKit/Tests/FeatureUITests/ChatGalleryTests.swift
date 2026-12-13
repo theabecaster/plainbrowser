@@ -1321,13 +1321,14 @@ import UIKit
         #expect(Set(listed) == expected, "every item listed")
     }
 
-    /// A tap during a read again never feels slow, and the read again's landing never holds a
-    /// scroll frame (lead): with all 2,400 of Trail Crew's photos and videos listed, each change
-    /// reads every page again; an action meanwhile is held only while its one item is read, and
-    /// the landing's plan (the diff included) is worked out off the main thread. Random rounds
-    /// (lead, 2026-12-11; findings class B): a pin, an unpin, a download landing; through each
-    /// round no pass over the whole list runs on the main thread. The worst hold and the worst
-    /// landing's main-thread time are printed for the report.
+    /// A tap during a read again never feels slow, and no landing or pin move holds a scroll frame
+    /// (lead): with 2,400+ of Trail Crew's photos and videos loaded, pins and unpins go through
+    /// `pinForTest` (the menu's path, driving `pinMotion` and `movePinned` through animation
+    /// application and layout), covering a page that brings an older month, a last unpin, a first
+    /// pin (pinned section empty before), a held media tap that opens the viewer during a landing,
+    /// an unsend that empties a month, and random pin, unpin and download rounds. Through every
+    /// round no pass over the whole list runs on the main thread, and the worst hold and worst
+    /// landing main-thread CPU (pin moves included) stay under 8.3 ms.
     @MainActor @Test(arguments: [7, 8] as [UInt64])
     func aHeldTapAndAReadAgainStayUnderAFrameOnTheLargeGallery(_ seed: UInt64) async throws {
         var random = SplitMix(seed: seed &* 0x2545_f491)
@@ -1335,11 +1336,27 @@ import UIKit
         let chat = MessagesFixtureModel.GalleryConversation.crew
         let host = StubHost()
         host.hidesMedia = false
+        await model.picturesWritten()
+        // One own photo in its own month (January 2027, newer than Trail Crew's 18 months):
+        // already loaded before the rounds so unsending it empties an existing month section.
+        let soloFile = try #require(model.galleryPhotoFiles.first)
+        let soloDate = try #require(Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: 12)))
+        let soloMessageID = UUID()
+        let soloMedia = ChatMedia(id: "\(soloMessageID.uuidString)/0", index: 0, kind: .photo, aspect: 1, file: soloFile, state: .ready)
+        var history = model.messages(in: chat)
+        history.append(ChatMessage(
+            id: soloMessageID, sender: model.me, isOwn: true, text: "", media: [soloMedia], date: soloDate, canUnsend: true
+        ))
+        model.replaceHistory(history, in: chat)
+
         let (controller, window) = try await openInfo(model, chat, host: host)
         defer { window.isHidden = true }
         controller.measuresLayoutForTest = true
+
+        // Load most pages (~2,040+ items), leaving the tail pages so the first measured round
+        // brings a brand-new older month onto an already-large gallery.
         var pages = 0
-        while !controller.tabAtEndForTest {
+        while controller.listedForTest.count < 2_040 && !controller.tabAtEndForTest {
             let before = controller.listedForTest.count
             let list = controller.collectionView!
             list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
@@ -1349,100 +1366,325 @@ import UIKit
             pages += 1
             try #require(pages <= 40, "no more pages than the tab has")
         }
+        try #require(!controller.tabAtEndForTest, "at least one older-month page remains")
+        controller.collectionView.contentOffset.y = 0
+        controller.view.layoutIfNeeded()
+        try await until(controller, "setup settles before measured rounds", each: { controller.view.layoutIfNeeded() }) {
+            !controller.readingForTest && controller.pageReadsForTest == 0
+                && !controller.listedForTest.contains { $0.media?.state == .loading }
+        }
+
+        let passesStart = controller.wholeListPassesForTest
+        let appliesStart = controller.readAgainAppliesForTest.count
+        let holdsStart = controller.holdsForTest.count
+        let listAppliesStart = controller.listAppliesForTest.count
+
+        // Structural round 1: a page that brings an older month onto the large gallery.
+        let monthsBefore = Set(controller.listedForTest.map { ChatGalleryRules.month(of: $0.date) })
+        while !controller.tabAtEndForTest {
+            let before = controller.listedForTest.count
+            let list = controller.collectionView!
+            list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+            try await until(controller, "older-month page joins", each: { controller.view.layoutIfNeeded() }) {
+                controller.listedForTest.count > before || controller.tabAtEndForTest
+            }
+            pages += 1
+            try #require(pages <= 40, "no more pages than the tab has")
+        }
+        try await until(controller, "older-month page settles", each: { controller.view.layoutIfNeeded() }) {
+            !controller.readingForTest && controller.pageReadsForTest == 0
+                && !controller.listedForTest.contains { $0.media?.state == .loading }
+        }
+        let monthsAfter = Set(controller.listedForTest.map { ChatGalleryRules.month(of: $0.date) })
+        #expect(monthsAfter.count > monthsBefore.count, "page brought at least one older month")
+        #expect(controller.wholeListPassesForTest == passesStart, "older-month page: no whole-list pass on main")
+
+        // Scroll back to the top so pinned items and top tiles are on screen during pin moves,
+        // exercising `stepFadeOut` and `Motion.contentSpring` as well as off-screen moves.
+        controller.collectionView.contentOffset.y = 0
+        controller.view.layoutIfNeeded()
+        try await until(controller, "top tiles settle", each: { controller.view.layoutIfNeeded() }) {
+            !controller.readingForTest && !controller.listedForTest.contains { $0.media?.state == .loading }
+        }
+
         let listed = controller.listedForTest
         try #require(listed.count >= 2_400, "the whole gallery listed")
         // Save's targets: photos and videos here to save (review code-12).
-        let saveable = listed.filter { $0.media?.state == .ready && $0.media?.file != nil }.sorted { $0.id < $1.id }
-        var remote = listed.filter { $0.media?.state == .remote }.sorted { $0.id < $1.id }
-        var pinnedHere = [ChatGalleryItem]()
-        let rounds = 12
-        try #require(saveable.count >= rounds)
-        for round in 0..<rounds {
-            // A change Info has not taken in, then reads again: a pin, an unpin of one pinned
-            // here, or a download that lands (the tile's content changes in place).
+        let saveable = listed.filter {
+            $0.message != soloMessageID && $0.media?.state == .ready && $0.media?.file != nil
+        }.sorted { $0.id < $1.id }
+        var remote = listed.filter {
+            $0.message != soloMessageID && $0.media?.state == .remote
+        }.sorted { $0.id < $1.id }
+        let pinnable = listed.filter {
+            $0.message != soloMessageID && !$0.isPinned && $0.media?.state != .unavailable
+        }.sorted { $0.id < $1.id }
+        try #require(saveable.count >= 12 && pinnable.count >= 12)
+
+        // Structural round 2: unpin every pinned item through `pinForTest`, ending with the last unpin.
+        let initialPins = listed.filter(\.isPinned).sorted { $0.id < $1.id }
+        try #require(!initialPins.isEmpty)
+        for item in initialPins {
+            let movesBefore = controller.pinMovesAppliedForTest
             let passes = controller.wholeListPassesForTest
+            controller.pinForTest(item.id, false)
+            #expect(controller.readingForTest, "unpin \(item.id): read is due")
+            try await until(controller, "unpin \(item.id) move applies", each: { controller.view.layoutIfNeeded() }) {
+                !controller.readingForTest && controller.pinMovesAppliedForTest > movesBefore
+            }
+            #expect(controller.wholeListPassesForTest == passes, "unpin \(item.id): no whole-list pass on main")
+        }
+        #expect(!controller.listedForTest.contains(where: \.isPinned), "pinned section is empty after last unpin")
+
+        // Structural round 3: first pin (pinned section empty before) through `pinForTest`, with a held Save.
+        let firstPin = pinnable.first { controller.cellForTest($0.id) != nil } ?? pinnable[0]
+        var pinnedHere = [ChatGalleryItem]()
+        do {
+            let movesBefore = controller.pinMovesAppliedForTest
+            let passes = controller.wholeListPassesForTest
+            controller.pinForTest(firstPin.id, true)
+            #expect(controller.readingForTest, "first pin: read is due")
+            let target = saveable[Int.random(in: 0..<saveable.count, using: &random)].id
+            var answer: Bool?
+            controller.saveForTest(target) { answer = $0 }
+            #expect(controller.heldForTest == 1, "first pin: Save is held")
+            try await until(controller, "first pin move applies and Save runs", each: { controller.view.layoutIfNeeded() }) {
+                answer != nil && !controller.readingForTest && controller.heldForTest == 0
+                    && controller.pinMovesAppliedForTest > movesBefore
+            }
+            #expect(answer == true)
+            #expect(controller.listedForTest.contains { $0.id == firstPin.id && $0.isPinned })
+            #expect(controller.wholeListPassesForTest == passes, "first pin: no whole-list pass on main")
+            pinnedHere.append(firstPin)
+        }
+
+        // Structural round 4: held media tap that opens the viewer during a landing.
+        do {
+            let pinItem = try #require(pinnable.first { candidate in
+                !pinnedHere.contains { $0.id == candidate.id } && controller.cellForTest(candidate.id) != nil
+            } ?? pinnable.first { candidate in
+                !pinnedHere.contains { $0.id == candidate.id }
+            })
+            let tapTarget = try #require(saveable.first { $0.id != pinItem.id })
+            let movesBefore = controller.pinMovesAppliedForTest
+            let passes = controller.wholeListPassesForTest
+            controller.pinForTest(pinItem.id, true)
+            #expect(controller.readingForTest, "held viewer tap: read is due")
+            controller.tapForTest(tapTarget.id)
+            #expect(controller.heldForTest == 1, "held viewer tap: tap is held")
+            try await until(controller, "held media tap opens viewer during landing", each: { controller.view.layoutIfNeeded() }) {
+                controller.viewerForTest != nil && !controller.leaseForTest.presenting
+                    && !controller.readingForTest && controller.heldForTest == 0
+                    && controller.pinMovesAppliedForTest > movesBefore
+            }
+            let viewer = try #require(controller.viewerForTest)
+            #expect(viewer.collectionViewItemCount >= 2_000, "viewer opened with the full gallery order")
+            #expect(controller.wholeListPassesForTest == passes, "held media tap landing: no whole-list pass on main")
+            try await bounded("viewer closes") { done in
+                viewer.dismiss(animated: false) { done() }
+            }
+            pinnedHere.append(pinItem)
+        }
+
+        // Structural round 5: an unsend that empties a month section, with a held Save.
+        do {
+            try #require(controller.listedForTest.contains { $0.message == soloMessageID })
+            let appliesBefore = controller.readAgainAppliesForTest.count
+            let passes = controller.wholeListPassesForTest
+            model.unsend(soloMessageID, in: chat)
+            #expect(controller.readingForTest, "unsend emptying month: read is due")
+            let target = saveable[Int.random(in: 0..<saveable.count, using: &random)].id
+            var answer: Bool?
+            controller.saveForTest(target) { answer = $0 }
+            #expect(controller.heldForTest == 1, "unsend emptying month: Save is held")
+            try await until(controller, "unsend emptying month lands", each: { controller.view.layoutIfNeeded() }) {
+                answer != nil && !controller.readingForTest && controller.heldForTest == 0
+                    && controller.readAgainAppliesForTest.count > appliesBefore
+            }
+            #expect(answer == true)
+            #expect(!controller.listedForTest.contains { $0.message == soloMessageID })
+            #expect(controller.wholeListPassesForTest == passes, "unsend emptying month: no whole-list pass on main")
+        }
+
+        // Random rounds: pins and unpins through `pinForTest`, plus downloads landing.
+        let rounds = 10
+        var downloads = 0
+        for round in 0..<rounds {
+            let passes = controller.wholeListPassesForTest
+            let movesBefore = controller.pinMovesAppliedForTest
+            var expectsPinMove = false
+            var downloadID: String?
             switch Int.random(in: 0..<3, using: &random) {
             case 0 where !pinnedHere.isEmpty:
-                model.setGalleryPinned(false, item: pinnedHere.removeLast(), in: chat)
-            case 1 where !remote.isEmpty:
+                expectsPinMove = true
+                controller.pinForTest(pinnedHere.removeLast().id, false)
+            case 1 where !remote.isEmpty && downloads < 2:
+                downloads += 1
                 let item = remote.removeLast()
+                downloadID = item.id
                 model.loadGalleryItem(item, in: chat)
-                // The download lands later, on its own; this round's read waits for it.
-                try await until(controller, "round \(round): the download lands") { controller.readingForTest }
+                // The download starts and later lands on its own; wait for the read to begin.
+                try await until(controller, "round \(round): the download starts") { controller.readingForTest }
             default:
-                var at = Int.random(in: 0..<listed.count, using: &random)
-                while listed[at].isPinned || pinnedHere.contains(where: { $0.id == listed[at].id }) { at = (at + 1) % listed.count }
-                let other = listed[at]
+                expectsPinMove = true
+                var at = Int.random(in: 0..<pinnable.count, using: &random)
+                while pinnedHere.contains(where: { $0.id == pinnable[at].id }) { at = (at + 1) % pinnable.count }
+                let other = pinnable[at]
                 pinnedHere.append(other)
-                model.setGalleryPinned(true, item: other, in: chat)
+                controller.pinForTest(other.id, true)
             }
             #expect(controller.readingForTest, "round \(round): a read is due")
             let target = saveable[Int.random(in: 0..<saveable.count, using: &random)].id
             var answer: Bool?
             controller.saveForTest(target) { answer = $0 }
             #expect(controller.heldForTest == 1, "round \(round): the action is held")
-            try await until(controller, "round \(round): the action ran and the read landed", each: { controller.view.layoutIfNeeded() }) {
+            try await until(controller, "round \(round): the action ran and the landing applied", each: { controller.view.layoutIfNeeded() }) {
                 answer != nil && !controller.readingForTest && controller.heldForTest == 0
+                    && (!expectsPinMove || controller.pinMovesAppliedForTest > movesBefore)
+                    && (downloadID.map { id in controller.listedForTest.first { $0.id == id }?.media?.state == .ready } ?? true)
             }
             #expect(answer == true, "round \(round): the item is still there")
             #expect(controller.wholeListPassesForTest == passes, "round \(round): no pass over the whole list on the main thread")
         }
-        // Landings that change the sections (the last pin goes, then a first pin comes): the whole
-        // list goes to the collection view at once, its diff on the main thread. Timed apart and
-        // held to the same frame (review code-15, independent 12).
-        let roundApplies = controller.readAgainAppliesForTest.count
-        for (round, change) in [false, true].enumerated() {
-            if change {
-                let one = try #require(listed.first { !$0.isPinned })
-                model.setGalleryPinned(true, item: one, in: chat)
-            } else {
-                for id in model.galleryPins[chat] ?? [] {
-                    if let item = listed.first(where: { $0.id == id }) ?? pinnedHere.first(where: { $0.id == id }) {
-                        model.setGalleryPinned(false, item: item, in: chat)
-                    }
-                }
-            }
-            try await until(controller, "sections round \(round): the read lands", each: { controller.view.layoutIfNeeded() }) {
-                !controller.readingForTest && controller.readAgainAppliesForTest.count > roundApplies + round
-            }
-        }
-        let frame = Duration.microseconds(8_333)
-        let structural = Array(controller.readAgainAppliesForTest.dropFirst(roundApplies))
-        let structuralCPU = Array(controller.readAgainCPUForTest.dropFirst(roundApplies))
-        print("gallery 3000 sections (seed \(seed)): \(structural.count) landings that change the sections, worst main-thread CPU \(structuralCPU.max() ?? .zero), worst wall \(structural.max() ?? .zero)")
-        // The main thread's own CPU time: load on a shared test Mac cannot inflate it (lead,
-        // 2026-12-11); wall time is reported only.
-        #expect(structuralCPU.allSatisfy { $0 < frame }, "landings that change the sections, main-thread CPU: \(structuralCPU)")
-        let holds = controller.holdsForTest
-        let holdsCPU = controller.holdsCPUForTest
-        let applies = Array(controller.readAgainAppliesForTest.prefix(roundApplies))
-        let appliesCPU = Array(controller.readAgainCPUForTest.prefix(roundApplies))
-        // A read again that moved a pin keeps the sections: it lands section by section.
-        let bySection = controller.listAppliesForTest.filter(\.bySection).map(\.cost)
-        #expect(!bySection.isEmpty, "a read again lands section by section")
-        print("gallery 3000 list: \(bySection.count) section-by-section applies, worst \(bySection.max() ?? .zero); whole-list applies \(controller.listAppliesForTest.filter { !$0.bySection }.map(\.cost))")
-        // Each round's Save is held at least once (the menu's gate; its permission through
-        // `gated` too while the read again is still under way).
-        #expect(holds.count >= rounds)
-        // A landing a newer apply took over is applied by that one, and not counted.
+
+        let frame = Duration.microseconds(8_300)
+        let holds = Array(controller.holdsForTest.dropFirst(holdsStart))
+        let holdsCPU = Array(controller.holdsCPUForTest.dropFirst(holdsStart))
+        let applies = Array(controller.readAgainAppliesForTest.dropFirst(appliesStart))
+        let appliesCPU = Array(controller.readAgainCPUForTest.dropFirst(appliesStart))
+        let listApplies = Array(controller.listAppliesForTest.dropFirst(listAppliesStart))
+        let bySection = listApplies.filter(\.bySection).map(\.cost)
+        #expect(!bySection.isEmpty, "landings apply section by section")
+        #expect(listApplies.allSatisfy(\.bySection), "no landing fell back to a whole-list apply")
+        #expect(controller.wholeListPassesForTest == passesStart, "wholeListPassesForTest unchanged across all rounds")
+        #expect(controller.pinMovesAppliedForTest >= initialPins.count + 2, "pin moves went through movePinned")
+        #expect(holds.count >= rounds + 2)
         #expect(!applies.isEmpty)
         let worstHold = holds.max() ?? .zero
         let worstApply = applies.max() ?? .zero
         let worstHoldCPU = holdsCPU.max() ?? .zero
         let worstApplyCPU = appliesCPU.max() ?? .zero
-        print("gallery 3000 gate (seed \(seed)): \(holds.count) held actions, worst hold main-thread CPU \(worstHoldCPU) (wall \(worstHold)); \(applies.count) reads again over \(listed.count) items, worst landing main-thread CPU \(worstApplyCPU) (wall \(worstApply))")
-        // Under one frame at 120 Hz, in the main thread's own CPU time, its layout pass included.
-        #expect(worstHoldCPU < frame, "worst hold, main-thread CPU \(worstHoldCPU)")
-        #expect(worstApplyCPU < frame, "worst landing, main-thread CPU \(worstApplyCPU)")
+        print("gallery 3000 list (seed \(seed)): \(bySection.count) section-by-section applies, worst \(bySection.max() ?? .zero); whole-list applies \(listApplies.filter { !$0.bySection }.map(\.cost))")
+        print("gallery 3000 gate (seed \(seed)): \(holds.count) held actions, worst hold CPU \(worstHoldCPU) (wall \(worstHold)); \(applies.count) landings (\(controller.pinMovesAppliedForTest) pin moves) over \(listed.count) items, worst landing CPU \(worstApplyCPU) (wall \(worstApply))")
+        // Under one frame at 120 Hz (< 8.3 ms), in the main thread's own CPU time, its layout pass included.
+        #expect(worstHoldCPU < frame, "worst hold CPU \(worstHoldCPU)")
+        #expect(worstApplyCPU < frame, "worst landing CPU \(worstApplyCPU)")
+    }
+
+    /// First-page, inactive-tab and stale-page landings compute the visit's notes off the main
+    /// thread rather than scanning all previously loaded tabs in synchronous `noteItems()`
+    /// (review round 1, 3.1).
+    @MainActor @Test func noteItemsRunsOffMainOnEveryLanding() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer {
+            model.holdsGalleryReads = false
+            window.isHidden = true
+        }
+        var pages = 0
+        while !controller.tabAtEndForTest {
+            let before = controller.listedForTest.count
+            let list = controller.collectionView!
+            list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+            try await until(controller, "media page joins", each: { controller.view.layoutIfNeeded() }) {
+                controller.listedForTest.count > before || controller.tabAtEndForTest
+            }
+            pages += 1
+            try #require(pages <= 40, "no more pages than the tab has")
+        }
+        try #require(controller.listedForTest.count >= 2_400, "all 2,400 media loaded")
+        controller.collectionView.contentOffset.y = 0
+        controller.view.layoutIfNeeded()
+        try await until(controller, "media tab settles", each: { controller.view.layoutIfNeeded() }) {
+            !controller.readingForTest && controller.pageReadsForTest == 0
+                && !controller.listedForTest.contains { $0.media?.state == .loading }
+        }
+
+        // Switch to Files and let its first page land: no synchronous `noteItems()` or whole-list pass.
+        model.holdsGalleryReads = true
+        controller.pickForTest(.files)
+        let passesBeforeFilesFirstPage = controller.wholeListPassesForTest
+        model.holdsGalleryReads = false
+        try await until(controller, "Files first page lands and notes", each: { controller.view.layoutIfNeeded() }) {
+            controller.selectedTab == .files
+                && !controller.readingForTest
+                && !controller.listedForTest.isEmpty
+                && controller.listedForTest.allSatisfy { $0.file != nil }
+                && host.noted.contains { noted in controller.listedForTest.contains { $0.message == noted.message } }
+        }
+        #expect(controller.wholeListPassesForTest == passesBeforeFilesFirstPage, "Files first-page landing ran off main")
+        try #require(!controller.tabAtEndForTest, "Files has a second page")
+
+        // Start Files' second page, switch back to Media so Files is inactive, then let that page
+        // land: `noteItems` runs off main and `wholeListPassesForTest` does not grow.
+        model.holdsGalleryReads = true
+        let list = controller.collectionView!
+        try await until(controller, "Files second page read starts", each: {
+            controller.view.layoutIfNeeded()
+            list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+            controller.view.layoutIfNeeded()
+        }) {
+            controller.pageReadsForTest > 0
+        }
+        controller.pickForTest(.media)
+        let passesBeforeInactivePage = controller.wholeListPassesForTest
+        let notedBeforeInactivePage = host.noted.count
+        model.holdsGalleryReads = false
+        try await until(controller, "inactive Files page lands and notes off main") {
+            controller.pageReadsForTest == 0 && host.noted.count > notedBeforeInactivePage
+        }
+        #expect(controller.wholeListPassesForTest == passesBeforeInactivePage, "inactive tab page landing ran noteItems off main")
+
+        // Stale-page landing: switch to Links, let its first page land, start its second page and
+        // mutate the chat while that page is in flight so it lands stale.
+        model.holdsGalleryReads = true
+        controller.pickForTest(.links)
+        let passesBeforeLinksFirstPage = controller.wholeListPassesForTest
+        model.holdsGalleryReads = false
+        try await until(controller, "Links first page lands and notes", each: { controller.view.layoutIfNeeded() }) {
+            controller.selectedTab == .links
+                && !controller.readingForTest
+                && !controller.listedForTest.isEmpty
+                && controller.listedForTest.allSatisfy { $0.link != nil }
+        }
+        #expect(controller.wholeListPassesForTest == passesBeforeLinksFirstPage, "Links first-page landing ran off main")
+        try #require(!controller.tabAtEndForTest, "Links has more pages")
+
+        model.holdsGalleryReads = true
+        try await until(controller, "Links second page read starts", each: {
+            controller.view.layoutIfNeeded()
+            list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+            controller.view.layoutIfNeeded()
+        }) {
+            controller.pageReadsForTest > 0
+        }
+        let linkToPin = try #require(controller.listedForTest.first { !$0.isPinned })
+        let passesBeforeStalePage = controller.wholeListPassesForTest
+        model.setGalleryPinned(true, item: linkToPin, in: chat)
+        try await until(controller, "Links observes the change while page 2 is held") {
+            !controller.changeUnreadForTest
+        }
+        model.holdsGalleryReads = false
+        try await until(controller, "stale Links page lands and refreshes off main", each: { controller.view.layoutIfNeeded() }) {
+            !controller.readingForTest && controller.pageReadsForTest == 0
+                && controller.listedForTest.count > MessagesFixtureModel.galleryPageSize
+                && controller.listedForTest.contains { $0.id == linkToPin.id && $0.isPinned }
+        }
+        #expect(controller.wholeListPassesForTest == passesBeforeStalePage, "stale page landing ran noteItems and refresh off main")
     }
 
     /// A landing's section-by-section change, applied step by step from the old list, never
     /// holds an item twice and ends at the new list: a pin moving between sections, a reorder,
-    /// an item new to the list and one that left; with other sections, none.
+    /// an item new to the list and one that left, appended older months, and kept empty sections;
+    /// a removed section or a new month before an existing one returns nil (whole apply).
     @Test func aLandingsStepsHoldEachItemOnceAndEndAtTheNewList() throws {
         typealias S = ChatInfoViewController.Section
         typealias I = ChatInfoViewController.Item
-        let march = ChatGalleryRules.Month(year: 2026, month: 3), april = ChatGalleryRules.Month(year: 2026, month: 4)
+        let feb = ChatGalleryRules.Month(year: 2026, month: 2), march = ChatGalleryRules.Month(year: 2026, month: 3)
+        let april = ChatGalleryRules.Month(year: 2026, month: 4), may = ChatGalleryRules.Month(year: 2026, month: 5)
         func list(_ sections: [(S, [String])]) -> NSDiffableDataSourceSnapshot<S, I> {
             var snapshot = NSDiffableDataSourceSnapshot<S, I>()
             for (section, ids) in sections {
@@ -1451,21 +1693,55 @@ import UIKit
             }
             return snapshot
         }
+        func applySteps(
+            from old: NSDiffableDataSourceSnapshot<S, I>, to new: NSDiffableDataSourceSnapshot<S, I>
+        ) throws {
+            let steps = try #require(ChatInfoViewController.steps(from: old, to: new))
+            var sectionOrder = old.sectionIdentifiers
+            var now = Dictionary(uniqueKeysWithValues: old.sectionIdentifiers.map { ($0, old.itemIdentifiers(inSection: $0)) })
+            for step in steps {
+                if !sectionOrder.contains(step.section) { sectionOrder.append(step.section) }
+                now[step.section] = step.items
+                let all = now.values.flatMap { $0 }
+                #expect(all.count == Set(all).count, "each item once after \(step.section)")
+            }
+            #expect(sectionOrder == new.sectionIdentifiers, "section order matches new snapshot")
+            for section in new.sectionIdentifiers { #expect(now[section] == new.itemIdentifiers(inSection: section)) }
+        }
         let old = list([(.tabs, []), (.pinned(.media), ["p1"]), (.month(.media, april), ["a1", "a2", "a3"]), (.month(.media, march), ["m1", "m2"])])
         // a2 pinned (leaves April for the pins), p1 unpinned (back to March), April reordered, m2
         // gone, n1 new.
         let new = list([(.tabs, []), (.pinned(.media), ["a2"]), (.month(.media, april), ["a3", "a1", "n1"]), (.month(.media, march), ["p1", "m1"])])
-        let steps = try #require(ChatInfoViewController.steps(from: old, to: new))
-        var now = Dictionary(uniqueKeysWithValues: old.sectionIdentifiers.map { ($0, old.itemIdentifiers(inSection: $0)) })
-        for step in steps {
-            now[step.section] = step.items
-            let all = now.values.flatMap { $0 }
-            #expect(all.count == Set(all).count, "each item once after \(step.section)")
-        }
-        for section in new.sectionIdentifiers { #expect(now[section] == new.itemIdentifiers(inSection: section)) }
+        try applySteps(from: old, to: new)
         #expect(ChatInfoViewController.steps(from: old, to: old)?.isEmpty == true, "nothing changed: no step")
+        // Appended older month at the end, plus emptied pinned and month sections kept in place.
+        let appendedAndEmptied = list([
+            (.tabs, []), (.pinned(.media), []), (.month(.media, april), ["a1", "a2", "a3", "p1"]),
+            (.month(.media, march), []), (.month(.media, feb), ["f1", "f2"]),
+        ])
+        try applySteps(from: old, to: appendedAndEmptied)
+        // First pin from an empty pinned section.
+        let firstPin = list([
+            (.tabs, []), (.pinned(.media), ["a1"]), (.month(.media, april), ["a2", "a3", "p1"]),
+            (.month(.media, march), []), (.month(.media, feb), ["f1", "f2"]),
+        ])
+        try applySteps(from: appendedAndEmptied, to: firstPin)
+        // Appended empty pinned section followed by a month (first page after loading status).
+        var loading = NSDiffableDataSourceSnapshot<S, I>()
+        loading.appendSections([.tabs, .status])
+        loading.appendItems([.loading], toSection: .status)
+        var loaded = NSDiffableDataSourceSnapshot<S, I>()
+        loaded.appendSections([.tabs, .status, .pinned(.files), .month(.files, april)])
+        loaded.appendItems([.gallery("d1")], toSection: .month(.files, april))
+        try applySteps(from: loading, to: loaded)
+        // Removed section or a new month at the top: nil (whole apply).
         let otherSections = list([(.tabs, []), (.pinned(.media), ["p1"]), (.month(.media, april), ["a1", "a2", "a3"])])
-        #expect(ChatInfoViewController.steps(from: old, to: otherSections) == nil, "the sections changed: the whole list")
+        #expect(ChatInfoViewController.steps(from: old, to: otherSections) == nil, "section removed: whole list")
+        let newMonthAtTop = list([
+            (.tabs, []), (.pinned(.media), ["p1"]), (.month(.media, may), ["y1"]),
+            (.month(.media, april), ["a1", "a2", "a3"]), (.month(.media, march), ["m1", "m2"]),
+        ])
+        #expect(ChatInfoViewController.steps(from: old, to: newMonthAtTop) == nil, "new month at top: whole list")
     }
 
     /// A scroll to the end while the tab is read again finds the list busy: the next page is read

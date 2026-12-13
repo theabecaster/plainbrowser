@@ -7,7 +7,7 @@ import PerfSignposts
 import UIKit
 
 /// One photo or video the viewer pages through, with who sent it and when.
-struct MediaViewerItem: Hashable {
+nonisolated struct MediaViewerItem: Hashable, Sendable {
     var media: ChatMedia
     var message: UUID
     var sender: String
@@ -78,9 +78,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private var dragLatched = false
     private var openInterval: OSSignpostIntervalState?
 
-    init(items: [MediaViewerItem], index: Int, source: any MediaViewerSource, pictures: ChatMediaPictures) {
+    init(items: [MediaViewerItem], index: Int, source: any MediaViewerSource, pictures: ChatMediaPictures, mediaIDs: Set<String>? = nil) {
         self.items = items
-        mediaIDs = Set(items.map(\.media.id))
+        self.mediaIDs = mediaIDs ?? Set(items.map(\.media.id))
         self.index = min(max(0, index), max(0, items.count - 1))
         self.source = source
         self.pictures = pictures

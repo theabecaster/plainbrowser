@@ -23,6 +23,27 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   that changed and let go of the earlier pages when the person is back at the newest message.
   docs/decisions.md, "Messages: one owner of the history's scroll position".
 
+- **Messages: the plan's apply on the main thread costs 2-5.75 ms per arriving message (lead,
+  chat-send-scroll, 2026-12-13, perf follow-up):** with every arrival measured off the main thread
+  (`FixedChoices.messagesMeasureOnMainLimit` 0), what stays on it is the plan's apply
+  (`lastContinuation`): 2.0-5.75 ms per message at 60 and 100 messages, 2.0-2.4 ms at 3,000, on test
+  Mac 1 (7 passes, 423ffa3ac, build/chat-send-scroll-proof/costs/sweep-parts-mac1-423ffa3ac.txt).
+  Flat in the history and under a frame, but the whole arrival should sit under 4 ms. Look for a
+  smaller apply (fewer cells reconfigured, one layout pass). Picked up by the end-of-plan perf loop.
+
+- **Messages: a reply swipe can quote the wrong message when rows move under it (Codex round 1 on
+  chat-send-scroll 41623e1c7, 2026-12-13, pre-existing on messages):** the swipe keeps the
+  `IndexPath` from where it began (ConversationViewController `case .reply(let indexPath)`); a row
+  deleted above it, or the window sliding, before the release puts another message at that path,
+  and the composer quotes it. Fix: keep the message id from the start of the swipe.
+
+- **Messages: smaller chat-send-scroll review points left for later (Codex round 1 on 41623e1c7,
+  2026-12-13, polish):** the `messages.send` signpost can end while the new bubble is still
+  transparent and rising (it checks the layout frame, not the drawn one); a quote's flash after a
+  glide that a page load moved uses the old index path and a 350 ms literal not in FixedChoices;
+  the real-finger UI checks stop on drag and skip frames whose rows changed; the throw and
+  replacement-glide package tests drive UIKit's delegate calls instead of a real deceleration.
+
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the
   first seven pages contain only blocked authors and a later page holds a visible comment, so the

@@ -188,20 +188,21 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 
 | Cap | Value | Where | Size and time |
 |---|---|---|---|
-| smoke | unset (default) | tiers 1 and 2, and tier 3's package run | 150,000 states per depth, every seed to depth 4, 400 walks per seed; minutes |
-| full | `full` | `check.sh --all` only, as its own job | 2 million states per depth, every seed to depth 6, 4,000 walks per seed; about an hour |
-| slow | `slow` | by hand only | 8 million states per depth, every seed to depth 7, 20,000 walks per seed; hours |
+| quick | unset (default) | tiers 1 and 2, and tier 3's package run | 10,000 states per depth, every seed to depth 3, 80 walks per seed (40 in R5, 10 in L7/L8, 150 in coverage); ExplorerTests about 20 s, DifferentialTests about 11 s alone |
+| smoke | `smoke` | `PLAIN_COUNTDOWN_MODEL=smoke`, by hand | 150,000 states per depth, every seed to depth 4, 400 walks per seed (3,000 in coverage); about 4 minutes |
+| full | `full` | `check.sh --all` only, as its own job | 2 million states per depth, every seed to depth 6, 4,000 walks per seed (30,000 in coverage); about an hour |
+| slow | `slow` | by hand only | 8 million states per depth, every seed to depth 7, 20,000 walks per seed (150,000 in coverage); hours |
 
-- `check.sh --all` queues the full cap as a second job, alongside the main one: build kind
+- The full walk counts run only under `check.sh --all`. `check.sh --all` queues the full cap as a second job, alongside the main one: build kind
   (`PLAIN_REMOTE_KIND=build`, no simulator), pinned to test Mac 2 (`mac2`, or
   `PLAIN_COUNTDOWN_HOST`), in its own lane folder (`<lane>-countdown`). An hour-long search never
   holds this Mac's single slot or a simulator slot, so other lanes do not wait behind it.
-- A change to the model runs tier 1 as usual (smoke). Before the model lane is called ready, it
+- A change to the model runs tier 1 as usual (quick). Before the model lane is called ready, it
   runs the full cap once on its final commit, the same way: one build job on test Mac 2.
 - `DifferentialTests` (`Packages/PlainKit/Tests/CountdownModelTests/DifferentialTests.swift`, with
   `ProductMapping.swift`) proves the shipping countdown core (`Sources/Messages/Countdowns/`)
   against the model on the same seeded random walks and prefixes used by `ExplorerTests`, following
-  the same `PLAIN_COUNTDOWN_MODEL` cap (smoke by default, `full` under `check.sh --all`). At every
+  the same `PLAIN_COUNTDOWN_MODEL` cap (quick by default, `smoke` by hand, `full` under `check.sh --all`). At every
   visited state for every phone it compares `desired`, `effectWork` across all five scopes and three
   reaches, `owedAtOnce`, `stopStep`, and every `recordIntent` / `recordResult` / `reconciled`
   transition, plus asserts that the product's 2 s tolerance never changes a whole-tick decision and

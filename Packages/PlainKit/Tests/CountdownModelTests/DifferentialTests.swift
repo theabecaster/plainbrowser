@@ -4,8 +4,8 @@ import Testing
 
 /// Differential proof of the L2 countdown effects port (`CountdownEffects` in `Messages` vs. the
 /// executable model in `Model/`). Runs the same seeded random walks as `ExplorerTests` (following
-/// `ExplorerTests.Cap` via `PLAIN_COUNTDOWN_MODEL`: smoke by default, full under `full`, slow under
-/// `slow`) and compares model vs. product at every state for every phone:
+/// `ExplorerTests.Cap` via `PLAIN_COUNTDOWN_MODEL`: quick by default, smoke under `smoke`, full
+/// under `full`, slow under `slow`) and compares model vs. product at every state for every phone:
 /// - `desired` (request, add, rowGoes, ends with rules, needRecord, start)
 /// - `effectWork` across all 5 `Scope`s and all 3 `Reach`es
 /// - `owedAtOnce` and `stopStep` across all 3 `Reach`es
@@ -145,6 +145,49 @@ import Testing
                     break
                 }
             }
+
+            // 4. Short deterministic differential prefixes driven by `Explorer.drive` so rarer
+            //    `coreTableRules` (`13.4#5`, `13.3#7`, `13.4#8left`, `13.4#3`) stay reached at
+            //    `quick` without weakening any check.
+            if firstMismatch == nil {
+                let (_, p0In, p0Prefix) = Explorer.seeds(tierACfg)[2]
+                firstMismatch = runDifferentialPrefix(
+                    label: "deterministic local re-time", cfg: tierACfg, from: p0In, prefix: p0Prefix,
+                    goals: [.event(.extend), .event(.readStart(0)), .event(.queueRead(0))], settle: true,
+                    checkTolerance: true, stats: &stats
+                )
+            }
+            if firstMismatch == nil {
+                var leaveCfg = tierACfg
+                leaveCfg.families.insert(.member)
+                leaveCfg.budget.membership = 1
+                let (_, p0In, p0Prefix) = Explorer.seeds(leaveCfg)[2]
+                firstMismatch = runDifferentialPrefix(
+                    label: "deterministic conversation leave", cfg: leaveCfg, from: p0In, prefix: p0Prefix,
+                    goals: [.event(.member(.leave, 0))], settle: true,
+                    checkTolerance: true, stats: &stats
+                )
+            }
+            if firstMismatch == nil {
+                let tierBCfg: Config = {
+                    var c = Config()
+                    c.budget = ExplorerTests.walkBudget
+                    return c
+                }()
+                let (_, p0In, p0Prefix) = Explorer.seeds(tierBCfg)[2]
+                firstMismatch = runDifferentialPrefix(
+                    label: "deterministic pushed card ends local card", cfg: tierBCfg, from: p0In, prefix: p0Prefix,
+                    goals: [
+                        .event(.deliverStart(0)),
+                        Explorer.Goal("p0 ends local card under pushed card") { w, ev in
+                            guard ev == .appStep(0),
+                                  case .begin(.cardEnd, "13.4#3")? = w.queueWork(0, tierBCfg) else { return false }
+                            return true
+                        },
+                    ],
+                    settle: true, checkTolerance: true, stats: &stats
+                )
+            }
         }
 
         print(
@@ -259,6 +302,84 @@ import Testing
             }
         }
         return nil
+    }
+
+    private func runDifferentialPrefix(
+        label: String, cfg: Config, from seed: World, prefix: [Ev],
+        goals: [Explorer.Goal], settle: Bool, checkTolerance: Bool, stats: inout Stats
+    ) -> Mismatch? {
+        stats.walksRun += 1
+        var w = seed
+        var trace = prefix
+        var step = 0
+        var mismatch: Mismatch?
+
+        // Step 0: compare the seed state itself.
+        stats.statesCompared += 1
+        for p in w.phones.indices {
+            if let m = compareState(
+                w, phone: p, cfg: cfg, label: label, rngSeed: 0,
+                walkIndex: 0, stepIndex: 0, trace: trace,
+                checkTolerance: checkTolerance, stats: &stats
+            ) {
+                return m
+            }
+        }
+
+        var prefixCov = Coverage()
+        let drove = Explorer.drive(&w, cfg, goals: goals, cov: &prefixCov, label: label) { hook in
+            observePrefixHook(
+                hook, cfg: cfg, label: label, checkTolerance: checkTolerance,
+                step: &step, trace: &trace, mismatch: &mismatch, stats: &stats
+            )
+        }
+        stats.modelCov.hits.formUnion(prefixCov.hits)
+        if let mismatch { return mismatch }
+        guard drove else { return nil }
+
+        if settle {
+            var settleCov = Coverage()
+            Explorer.settlePhone(&w, cfg, phone: 0, cov: &settleCov, label: label) { hook in
+                observePrefixHook(
+                    hook, cfg: cfg, label: label, checkTolerance: checkTolerance,
+                    step: &step, trace: &trace, mismatch: &mismatch, stats: &stats
+                )
+            }
+            stats.modelCov.hits.formUnion(settleCov.hits)
+        }
+        return mismatch
+    }
+
+    private func observePrefixHook(
+        _ hook: Explorer.DriveHook, cfg: Config, label: String, checkTolerance: Bool,
+        step: inout Int, trace: inout [Ev], mismatch: inout Mismatch?, stats: inout Stats
+    ) -> Bool {
+        switch hook {
+        case .before(let current, let ev):
+            step += 1
+            if let m = compareEventWrites(
+                current, event: ev, cfg: cfg, label: label, rngSeed: 0,
+                walkIndex: 0, stepIndex: step, trace: trace, stats: &stats
+            ) {
+                mismatch = m
+                return false
+            }
+            return true
+        case .after(let updated, let ev):
+            trace.append(ev)
+            stats.statesCompared += 1
+            for p in updated.phones.indices {
+                if let m = compareState(
+                    updated, phone: p, cfg: cfg, label: label, rngSeed: 0,
+                    walkIndex: 0, stepIndex: step, trace: trace,
+                    checkTolerance: checkTolerance, stats: &stats
+                ) {
+                    mismatch = m
+                    return false
+                }
+            }
+            return true
+        }
     }
 
     // MARK: Per-State Differential Comparison

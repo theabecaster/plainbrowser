@@ -2861,7 +2861,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let sent = model.send(text: body, mentions: mentions, card: card, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.insert(sent)
         followSend(sent)
-        hiddenVisit.sent([sent])
+        if hiddenVisit.mayShow || hiddenVisit.showsAny || hidesMedia { hiddenVisit.sent([sent]) }
         replyingTo = nil
         composer.clearContext()
         composer.reset()
@@ -2922,7 +2922,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let ids = model.send(text: message.text, mentions: message.mentions, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.formUnion(ids)
         if let last = ids.last { followSend(last) }
-        hiddenVisit.sent(ids)
+        if hiddenVisit.mayShow || hiddenVisit.showsAny || hidesMedia { hiddenVisit.sent(ids) }
         replyingTo = nil
         composer.clearContext()
         composer.reset()

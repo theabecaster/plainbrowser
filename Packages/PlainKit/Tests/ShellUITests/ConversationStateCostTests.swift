@@ -416,28 +416,6 @@ import UIKit
         }
     }
 
-    @inline(never)
-    private func profiledSend(_ screen: Screen, step: Int) async throws -> Double {
-        let controller = screen.controller
-        let text = "On my way \(step)"
-        var shown = false
-        // The newest rows only: a walk of 3,000 here would count.
-        controller.onRowsShownForTests = { controller in
-            guard !shown else { return }
-            let there = controller.rows.suffix(4).contains { row in
-                if case .bubble(_, let bubble) = row.row { bubble.message.text == text } else { false }
-            }
-            if there { shown = true }
-        }
-        defer { controller.onRowsShownForTests = nil }
-        controller.composer.text = text
-        let start = Self.cpu()
-        controller.composer.send()
-        try await until("the bubble") { shown }
-        try await quiet(screen)
-        return Self.cpu() - start
-    }
-
     /// The user's own message sent, at 60 and 3,000 loaded: the main thread's cost follows the
     /// send, not the history (Codex review on 72a3e659d: the bubble copied the window and the
     /// adapter walked it, on the main thread), and how soon the bubble shows, the tap to its row
@@ -446,40 +424,6 @@ import UIKit
     /// history loaded: the send takes this one to its newest message, which alone would let the
     /// earlier pages go.
     @Test(.timeLimit(.minutes(5))) func aSendShows() async throws {
-        let env = ProcessInfo.processInfo.environment
-        if let rawSize = env["PLAIN_SEND_PROFILE_SIZE"], let size = Int(rawSize) {
-            let sends = env["PLAIN_SEND_PROFILE_SENDS"].flatMap(Int.init) ?? 40
-            let marker = env["PLAIN_SEND_PROFILE_MARKER"].flatMap { $0.isEmpty ? nil : $0 }
-            let screen = try await open(size: size, state: .twoScreens)
-            var wroteDone = false
-            if let marker {
-                #expect(
-                    FileManager.default.createFile(atPath: marker, contents: Data()),
-                    "failed to create profile marker at \(marker)"
-                )
-            }
-            defer {
-                if let marker, !wroteDone {
-                    _ = FileManager.default.createFile(atPath: "\(marker).done", contents: Data())
-                }
-            }
-            try await Task.sleep(for: .seconds(3))
-            var costs: [Double] = []
-            costs.reserveCapacity(max(0, sends))
-            for step in 0..<sends {
-                costs.append(try await profiledSend(screen, step: step))
-            }
-            if let marker {
-                wroteDone = true
-                #expect(
-                    FileManager.default.createFile(atPath: "\(marker).done", contents: Data()),
-                    "failed to create profile done marker at \(marker).done"
-                )
-            }
-            print("COST state.send.profile n=\(size) sends=\(sends) cpu=\(String(format: "%.2f", Self.median(costs)))")
-            withExtendedLifetime(screen) {}
-            return
-        }
         let twoScreens = try await measureSends(state: .twoScreens, recordWalks: true)
         for size in Self.sizes {
             print(

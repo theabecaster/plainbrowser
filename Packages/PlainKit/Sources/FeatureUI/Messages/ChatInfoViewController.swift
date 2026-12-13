@@ -2177,9 +2177,27 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// to reconfigure by the collection view itself (it throws, tier1-n), so the cell on screen
     /// is configured again here; one prepared off screen is configured again as it shows.
     private func redraw(_ items: [Item]) {
+        guard !items.isEmpty else { return }
+        var visiblePaths: Set<IndexPath>?
         for case .gallery(let id) in items {
             guard let item = byID[id], let indexPath = dataSource.indexPath(for: .gallery(id)) else { continue }
-            switch collectionView.cellForItem(at: indexPath) {
+            guard let cell = onScreenCandidateCell(at: indexPath) else {
+                redrawOnShow.insert(id)
+                continue
+            }
+            let paths: Set<IndexPath>
+            if let cached = visiblePaths {
+                paths = cached
+            } else {
+                let current = Set(collectionView.indexPathsForVisibleItems)
+                visiblePaths = current
+                paths = current
+            }
+            guard paths.contains(indexPath) else {
+                redrawOnShow.insert(id)
+                continue
+            }
+            switch cell {
             case let cell as ChatGalleryTileCell: configureTile(cell, item)
             case let cell as UICollectionViewListCell: configureLine(cell, item)
             default: redrawOnShow.insert(id)
@@ -3464,7 +3482,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             pinMoving = true
             let tab = selectedTab
             let crossfade = Motion.prefersCrossfade || view.window == nil
-            let cell: UICollectionViewCell? = crossfade ? nil : dataSource.indexPath(for: .gallery(id)).flatMap(collectionView.cellForItem(at:))
+            let cell: UICollectionViewCell? = crossfade ? nil : dataSource.indexPath(for: .gallery(id)).flatMap(visibleCell(at:))
             return (moveTurn, tab, crossfade, cell)
         }
         let planAndApply: @MainActor () -> Void = { [weak self] in
@@ -3732,14 +3750,30 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #endif
     }
 
+    /// The cell currently visible on screen for `indexPath` (never a cell UIKit keeps off screen
+    /// for prefetch or reuse).
+    private func visibleCell(at indexPath: IndexPath) -> UICollectionViewCell? {
+        guard let cell = onScreenCandidateCell(at: indexPath),
+              collectionView.indexPathsForVisibleItems.contains(indexPath) else { return nil }
+        return cell
+    }
+
+    private func onScreenCandidateCell(at indexPath: IndexPath) -> UICollectionViewCell? {
+        guard let cell = collectionView.cellForItem(at: indexPath),
+              !cell.isHidden,
+              cell.superview != nil else { return nil }
+        let frame = cell.superview === collectionView ? cell.frame : collectionView.convert(cell.bounds, from: cell)
+        return frame.intersects(collectionView.bounds) ? cell : nil
+    }
+
     /// The cell showing the item now, brought on screen when it is listed but scrolled away.
     private func liveCell(_ id: String) -> UICollectionViewCell? {
         guard let indexPath = dataSource.indexPath(for: .gallery(id)) else { return nil }
-        if collectionView.cellForItem(at: indexPath) == nil {
+        if visibleCell(at: indexPath) == nil {
             collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
             collectionView.layoutIfNeeded()
         }
-        return collectionView.cellForItem(at: indexPath)
+        return visibleCell(at: indexPath)
     }
 
     // MARK: MediaViewerSource
@@ -3748,7 +3782,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard let id = byMedia[item.media.id], let indexPath = dataSource.indexPath(for: .gallery(id)) else {
             return nil
         }
-        return (collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell)?.tile
+        return (visibleCell(at: indexPath) as? ChatGalleryTileCell)?.tile
     }
 
     func viewerHide(_ item: MediaViewerItem?) {
@@ -3819,7 +3853,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
     /// The cell showing the item now, if it is on screen.
     func cellForTest(_ id: String) -> UICollectionViewCell? {
-        dataSource.indexPath(for: .gallery(id)).flatMap(collectionView.cellForItem(at:))
+        dataSource.indexPath(for: .gallery(id)).flatMap(visibleCell(at:))
     }
     /// Configures a file or link row cell as the list's `line` registration does.
     func configureLineForTest(_ cell: UICollectionViewListCell, _ item: ChatGalleryItem) {
@@ -3978,7 +4012,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
         view.layoutIfNeeded()
         collectionView.layoutIfNeeded()
-        return collectionView.cellForItem(at: indexPath) != nil
+        return visibleCell(at: indexPath) != nil
     }
     /// Count of list applies completed so far.
     var listAppliesCountForTest: Int { listApplies }

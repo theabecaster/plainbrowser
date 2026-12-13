@@ -142,6 +142,8 @@ import UIKit
         var requestedSceneIDs: [String?] = []
         /// Optional per-scene window lookup; nil falls back to `window`.
         var windowForScene: ((String?) -> Window?)?
+        /// Optional list of currently open windows; nil falls back to `window`.
+        var openWindows: (() -> [Window])?
         var log: [String] = []
         /// What the chat path opened, in any of the windows: the chat's id, or "Messages".
         var chats: [String] = []
@@ -181,6 +183,10 @@ import UIKit
                     requestedSceneIDs.append(sceneID)
                     if let windowForScene { return windowForScene(sceneID) }
                     return window
+                },
+                windows: { [self] in
+                    if let openWindows { return openWindows().map { $0 as any CommentMentionWindow } }
+                    return window.map { [$0 as any CommentMentionWindow] } ?? []
                 },
                 chatPlace: { [self] _ in chatPlace },
                 changes: { [self] _ in changes },
@@ -1138,6 +1144,7 @@ import UIKit
             other.onChat = { otherChats.append($0) }
             target.onChat = { targetChats.append($0) }
             var targetBuilt = false
+            script.openWindows = { targetBuilt ? [other, target] : [other] }
             script.windowForScene = { sceneID in
                 var candidates = [
                     CommentMentionRoute.WindowCandidate(
@@ -1208,6 +1215,7 @@ import UIKit
             tapped.onChat = { tappedChats.append($0) }
             fallback.onChat = { fallbackChats.append($0) }
             var tappedConnected = true
+            script.openWindows = { tappedConnected ? [tapped, fallback] : [fallback] }
             script.windowForScene = { sceneID in
                 let connected: Set<String> = tappedConnected ? ["scene-1", "scene-2"] : ["scene-2"]
                 let candidates = [
@@ -1266,6 +1274,7 @@ import UIKit
             var fallbackChats: [String?] = []
             fallback.onChat = { fallbackChats.append($0) }
             var tappedConnected = true
+            script.openWindows = { tappedConnected ? [tapped, fallback] : [fallback] }
             script.windowForScene = { sceneID in
                 let connected: Set<String> = tappedConnected ? ["scene-1", "scene-2"] : ["scene-2"]
                 let candidates = [
@@ -1302,6 +1311,127 @@ import UIKit
             #expect(fallback.opened.isEmpty)
             #expect(fallbackChats.isEmpty)
             #expect(!route.isPending)
+        }
+    }
+
+    /// Codex round 61, item 1: on cold launch, no browser exists at `take`. When the browser
+    /// appears during catch-up and the person acts before catch-up ends, the route counts that
+    /// new window from zero and cancels instead of adopting its already-incremented count.
+    @Test func coldLaunchWindowCreatedDuringCatchUpCancelsWhenUserActsBeforeCatchUpEnds() async throws {
+        for caughtUp in [true, false] {
+            let script = Script()
+            script.window = nil
+            script.caughtUp = nil
+            script.heldAnswer = caughtUp
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap())
+            try await eventually("\(caughtUp): catching up") { script.log == ["catchUp"] }
+            let window = Window()
+            window.isReadyForCommentMention = true
+            window.actions = 1
+            script.window = window
+            script.gate.open()
+            try await settled(route)
+            #expect(window.opened.isEmpty, "\(caughtUp): must not open over the person's work")
+            #expect(script.chats.isEmpty, "\(caughtUp): cancelled, not the chat path")
+        }
+    }
+
+    /// Codex round 61, item 1: a fallback window that already existed at `take` with earlier
+    /// actions takes its own baseline when it becomes the target and opens, while a window
+    /// created after `take` with actions counts from zero and cancels.
+    @Test func preExistingFallbackWindowWithEarlierActionsOpensWhilePostTapWindowCancels() async throws {
+        for caughtUp in [true, false] {
+            let script = Script()
+            script.caughtUp = nil
+            script.heldAnswer = caughtUp
+            let fallback = Window()
+            fallback.isReadyForCommentMention = true
+            fallback.mark = "fallback-tab"
+            fallback.actions = 5
+            var fallbackChats: [String?] = []
+            fallback.onChat = { fallbackChats.append($0) }
+            var tappedConnected = true
+            script.openWindows = { [fallback] }
+            script.windowForScene = { sceneID in
+                let connected: Set<String> = tappedConnected ? ["scene-1", "scene-2"] : ["scene-2"]
+                let candidates = [
+                    CommentMentionRoute.WindowCandidate(
+                        window: fallback, sceneID: "scene-2", isConnected: true,
+                        isKeyWindow: true, isForegroundActive: true
+                    ),
+                ]
+                return CommentMentionRoute.pickWindow(
+                    candidates: candidates, connectedSceneIDs: connected,
+                    sceneID: sceneID, recentSceneIDs: ["scene-2"]
+                )
+            }
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap(), sceneID: "scene-1")
+            try await eventually("\(caughtUp): catching up") { script.log == ["catchUp"] }
+            tappedConnected = false
+            script.gate.open()
+            try await settled(route)
+            if caughtUp {
+                #expect(fallback.opened.count == 1)
+                #expect(fallback.checks == [true])
+                #expect(fallbackChats.isEmpty)
+            } else {
+                #expect(fallbackChats == [tap().conversationID])
+                #expect(fallback.chatChecks == [true])
+                #expect(fallback.opened.isEmpty)
+            }
+
+            let postTapScript = Script()
+            postTapScript.caughtUp = nil
+            postTapScript.heldAnswer = caughtUp
+            let tapped = Window()
+            tapped.isReadyForCommentMention = true
+            tapped.actions = 2
+            var postTapWindow: Window?
+            var postTapChats: [String?] = []
+            var firstConnected = true
+            postTapScript.openWindows = {
+                var list: [Window] = []
+                if firstConnected { list.append(tapped) }
+                if let postTapWindow { list.append(postTapWindow) }
+                return list
+            }
+            postTapScript.windowForScene = { sceneID in
+                var connected: Set<String> = []
+                var candidates: [CommentMentionRoute.WindowCandidate<Window>] = []
+                if firstConnected {
+                    connected.insert("scene-1")
+                    candidates.append(.init(
+                        window: tapped, sceneID: "scene-1", isConnected: true,
+                        isKeyWindow: true, isForegroundActive: true
+                    ))
+                }
+                if let postTapWindow {
+                    connected.insert("scene-3")
+                    candidates.append(.init(
+                        window: postTapWindow, sceneID: "scene-3", isConnected: true,
+                        isKeyWindow: !firstConnected, isForegroundActive: true
+                    ))
+                }
+                return CommentMentionRoute.pickWindow(
+                    candidates: candidates, connectedSceneIDs: connected,
+                    sceneID: sceneID, recentSceneIDs: firstConnected ? ["scene-1"] : ["scene-3"]
+                )
+            }
+            let postTapRoute = CommentMentionRoute(postTapScript.environment())
+            postTapRoute.take(tap(), sceneID: "scene-1")
+            try await eventually("\(caughtUp): catching up (post-tap)") { postTapScript.log == ["catchUp"] }
+            let created = Window()
+            created.isReadyForCommentMention = true
+            created.actions = 1
+            created.onChat = { postTapChats.append($0) }
+            postTapWindow = created
+            firstConnected = false
+            postTapScript.gate.open()
+            try await settled(postTapRoute)
+            #expect(created.opened.isEmpty, "\(caughtUp): post-tap window counts from zero")
+            #expect(postTapChats.isEmpty, "\(caughtUp): cancelled, not the chat path")
         }
     }
 

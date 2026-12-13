@@ -29,9 +29,11 @@ extension AppServices {
         // page with Site Comments at the comment, after a fresh catch-up and the check; else the
         // chat, as any row, through the route's own chat path, so its checks hold until the chat
         // opens (Codex code round 6, item 3).
-        let route = CommentMentionRoute(.live(service: service, window: { [weak self] sceneID in
-            self?.commentMentionBrowser(sceneID: sceneID)
-        }))
+        let route = CommentMentionRoute(.live(
+            service: service,
+            window: { [weak self] sceneID in self?.commentMentionBrowser(sceneID: sceneID) },
+            windows: { [weak self] in self?.commentMentionBrowsers() ?? [] }
+        ))
         // A UI test's made-up route (`-PlainTestCommentMentionTap`) keeps its place.
         if commentMentionRoute == nil { commentMentionRoute = route }
         MessagesPushWiring.install(
@@ -164,9 +166,11 @@ extension AppServices {
     /// each time the test posts `CommentMentionRoute.testTapNotification`.
     func startTestCommentMentionTapIfRequested() {
         guard let test = CommentMentionRoute.testTap else { return }
-        let route = CommentMentionRoute(CommentMentionRoute.testEnvironment(target: test.target, window: { [weak self] sceneID in
-            self?.commentMentionBrowser(sceneID: sceneID)
-        }))
+        let route = CommentMentionRoute(CommentMentionRoute.testEnvironment(
+            target: test.target,
+            window: { [weak self] sceneID in self?.commentMentionBrowser(sceneID: sceneID) },
+            windows: { [weak self] in self?.commentMentionBrowsers() ?? [] }
+        ))
         commentMentionRoute = route
         guard CommentMentionRoute.testTapComesLater else { return route.take(test.tap) }
         CFNotificationCenterAddObserver(
@@ -182,11 +186,12 @@ extension AppServices {
     }
     #endif
 
-    /// The window a comment-mention tap opens in: the tapped scene's browser, else the most
-    /// recently activated scene's, else the front-window order (key, foregroundActive, first).
-    /// Only connected scenes are candidates, and a connected target scene whose browser is not
-    /// built yet returns nil so the route waits for it (Codex round 60, items 1 and 2).
-    private func commentMentionBrowser(sceneID: String?) -> BrowserViewController? {
+    /// Every browser currently attached to a connected scene, in candidate form. Retained browsers
+    /// whose scene disconnected are excluded (Codex round 60, item 1).
+    private func commentMentionCandidates() -> (
+        candidates: [CommentMentionRoute.WindowCandidate<BrowserViewController>],
+        connectedSceneIDs: Set<String>
+    ) {
         let all = browsers.allObjects
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let connectedSceneIDs = Set(scenes.map(\.session.persistentIdentifier))
@@ -209,6 +214,21 @@ extension AppServices {
                 isForegroundActive: scene.activationState == .foregroundActive
             ))
         }
+        return (candidates, connectedSceneIDs)
+    }
+
+    /// All browsers currently attached to connected scenes, so `CommentMentionRoute` records at
+    /// `take` which windows already existed (Codex round 61, item 1).
+    private func commentMentionBrowsers() -> [any CommentMentionWindow] {
+        commentMentionCandidates().candidates.map { $0.window as any CommentMentionWindow }
+    }
+
+    /// The window a comment-mention tap opens in: the tapped scene's browser, else the most
+    /// recently activated scene's, else the front-window order (key, foregroundActive, first).
+    /// Only connected scenes are candidates, and a connected target scene whose browser is not
+    /// built yet returns nil so the route waits for it (Codex round 60, items 1 and 2).
+    private func commentMentionBrowser(sceneID: String?) -> BrowserViewController? {
+        let (candidates, connectedSceneIDs) = commentMentionCandidates()
         return CommentMentionRoute.pickWindow(
             candidates: candidates,
             connectedSceneIDs: connectedSceneIDs,

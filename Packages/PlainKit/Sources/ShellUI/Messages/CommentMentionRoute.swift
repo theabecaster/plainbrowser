@@ -105,6 +105,9 @@ import UIKit
         public var changes: @MainActor (CommentMentionTap) -> Int
         /// The window for a tap: the tapped scene's (`sceneID`), else the front window.
         public var window: @MainActor (String?) -> (any CommentMentionWindow)?
+        /// All currently open browser windows, read at `take` so pre-existing fallback windows
+        /// can be told apart from windows created after the tap (Codex round 61, item 1).
+        public var windows: @MainActor () -> [any CommentMentionWindow]
         /// Where the tap's chat is, for the account the route is on.
         public var chatPlace: @MainActor (CommentMentionTap) -> ChatPlace
         public var accountWait: Duration
@@ -122,6 +125,7 @@ import UIKit
             target: @escaping @MainActor (CommentMentionTap) async -> CommentMentionTarget?,
             stillValid: @escaping @MainActor (CommentMentionTap) -> Bool,
             window: @escaping @MainActor (String?) -> (any CommentMentionWindow)?,
+            windows: @escaping @MainActor () -> [any CommentMentionWindow] = { [] },
             chatPlace: @escaping @MainActor (CommentMentionTap) -> ChatPlace = { _ in .chats },
             changes: @escaping @MainActor (CommentMentionTap) -> Int = { _ in 0 },
             accountWait: Duration = .seconds(NotificationChoices.openWait), catchUpWait: Duration = .seconds(NotificationChoices.openWait),
@@ -135,6 +139,7 @@ import UIKit
             self.stillValid = stillValid
             self.changes = changes
             self.window = window
+            self.windows = windows
             self.chatPlace = chatPlace
             self.accountWait = accountWait
             self.catchUpWait = catchUpWait
@@ -183,7 +188,7 @@ import UIKit
         let signpost = CommentMentionSignpost(source: "notification")
         self.signpost = signpost
         // What the person had started by the tap, in this turn (`Baseline`).
-        let baseline = Baseline(environment.window(sceneID))
+        let baseline = Baseline(environment.window(sceneID), existing: environment.windows())
         generation += 1
         let generation = generation
         startTask { await $0.run(tap, sceneID: sceneID, baseline: baseline, signpost: signpost, generation: generation) }
@@ -235,30 +240,54 @@ import UIKit
             var state: AnyHashable?
             var watched = false
 
-            init(_ window: any CommentMentionWindow) {
+            init(_ window: any CommentMentionWindow, actions: Int) {
                 self.window = window
-                actions = window.commentMentionActions
+                self.actions = actions
                 if window.isReadyForCommentMention { state = window.commentMentionMark }
             }
+        }
+
+        private struct WeakWindow {
+            weak var window: (any CommentMentionWindow)?
         }
 
         // Key baselines by window identity so falling back after the tapped scene closes takes a
         // fresh baseline from the new window instead of comparing across windows (Codex round 60,
         // item 3).
         private var entries: [ObjectIdentifier: Entry] = [:]
+        // Record which windows already existed at `take` (by identity) so only pre-existing
+        // fallback windows take their own action count; windows created after the tap count from
+        // zero (Codex round 61, item 1).
+        private var existingAtTap: [ObjectIdentifier: WeakWindow] = [:]
 
-        init(_ window: (any CommentMentionWindow)?) {
+        init(_ window: (any CommentMentionWindow)?, existing: [any CommentMentionWindow]) {
+            for candidate in existing {
+                existingAtTap[ObjectIdentifier(candidate)] = WeakWindow(window: candidate)
+            }
+            if let window {
+                existingAtTap[ObjectIdentifier(window)] = WeakWindow(window: window)
+            }
             watch(window)
         }
 
+        /// Whether `window` already existed when the tap was taken (Codex round 61, item 1).
+        private func existedAtTap(_ window: any CommentMentionWindow) -> Bool {
+            guard let tracked = existingAtTap[ObjectIdentifier(window)]?.window else { return false }
+            return tracked === window
+        }
+
         /// The baseline entry for `window`, creating a fresh one when `window` is first seen.
+        /// Pre-existing windows take their own action count; windows created after the tap count
+        /// from zero (Codex round 61, item 1).
         private func entry(for window: any CommentMentionWindow) -> Entry {
             let id = ObjectIdentifier(window)
             if let existing = entries[id], let tracked = existing.window, tracked === window {
                 return existing
             }
             entries = entries.filter { $0.value.window != nil }
-            let fresh = Entry(window)
+            existingAtTap = existingAtTap.filter { $0.value.window != nil }
+            let actions = existedAtTap(window) ? window.commentMentionActions : 0
+            let fresh = Entry(window, actions: actions)
             entries[id] = fresh
             attachReadyWatch(to: fresh, window: window)
             return fresh
@@ -621,14 +650,16 @@ extension CommentMentionRoute.Environment {
     /// The app's: Messages' service for the account, the catch-up, the stored card and the chat's
     /// place; the tapped scene's window (else the front window).
     public static func live(
-        service: MessagesService, window: @escaping @MainActor (String?) -> (any CommentMentionWindow)?
+        service: MessagesService,
+        window: @escaping @MainActor (String?) -> (any CommentMentionWindow)?,
+        windows: @escaping @MainActor () -> [any CommentMentionWindow] = { [] }
     ) -> Self {
         Self(
             account: { Self.account(of: service.account) },
             catchUp: { await service.catchUpForCommentMention() },
             target: { await service.commentMentionTarget(for: $0) },
             stillValid: { Self.stillValid($0, in: service) },
-            window: window, chatPlace: { Self.chatPlace($0, in: service) },
+            window: window, windows: windows, chatPlace: { Self.chatPlace($0, in: service) },
             changes: { service.messageChangeCount(for: $0.conversationID) }
         )
     }
@@ -705,11 +736,13 @@ extension CommentMentionRoute {
     /// The route for `testTap`: every check passes; the made-up chat is never stored, so the
     /// chat path waits for nothing and opens Messages.
     public static func testEnvironment(
-        target: CommentMentionTarget, window: @escaping @MainActor (String?) -> (any CommentMentionWindow)?
+        target: CommentMentionTarget,
+        window: @escaping @MainActor (String?) -> (any CommentMentionWindow)?,
+        windows: @escaping @MainActor () -> [any CommentMentionWindow] = { [] }
     ) -> Environment {
         Environment(
             account: { .ready("00000000-0000-7000-8000-000000000001") }, catchUp: { true }, target: { _ in target },
-            stillValid: { _ in true }, window: window, chatPlace: { _ in .missing }, chatWait: .zero
+            stillValid: { _ in true }, window: window, windows: windows, chatPlace: { _ in .missing }, chatWait: .zero
         )
     }
 }

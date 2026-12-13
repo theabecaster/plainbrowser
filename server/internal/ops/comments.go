@@ -181,8 +181,21 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 			case mistake:
 				logNote += ": mistake: " + res.Note
 			}
-			return e.logRowIn(ctx, tx, "comments "+verb, res.Author, nil, rule, logNote)
+			if err := e.logRowIn(ctx, tx, "comments "+verb, res.Author, nil, rule, logNote); err != nil {
+				return err
+			}
+			return e.moveFields(ctx, tx, id, res, rule, silentFlag)
 		}}
+	if e.op != nil {
+		// A hold that changed nothing writes no row of its own: the op's row,
+		// in the same transaction.
+		t.Unmoved = func(ctx context.Context, tx pgx.Tx, res *comments.Result) error {
+			if err := e.recordOp(ctx, tx, "comments "+verb, nil, nil, false); err != nil {
+				return err
+			}
+			return e.moveFields(ctx, tx, id, res, rule, silentFlag)
+		}
+	}
 	var res *comments.Result
 	switch verb {
 	case "hold":
@@ -230,6 +243,26 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 		line += "  (" + res.Note + ")"
 	}
 	e.printf("%s\n", line)
+	return nil
+}
+
+// moveFields are a comment move's members of its --json object, as its
+// transaction leaves them.
+func (e *Env) moveFields(ctx context.Context, tx pgx.Tx, id ids.ID, res *comments.Result, rule *int, silent bool) error {
+	if e.op == nil {
+		return nil
+	}
+	dec, err := decisionIn(ctx, tx, res.Event, false)
+	if err != nil {
+		return err
+	}
+	var note any
+	if res.Note != "" {
+		note = res.Note
+	}
+	e.set(map[string]any{
+		"comment":  map[string]any{"id": id, "state": res.State, "rule": rule, "silent": silent, "author": res.Author},
+		"decision": dec, "note": note})
 	return nil
 }
 

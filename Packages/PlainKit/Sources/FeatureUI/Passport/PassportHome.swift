@@ -47,11 +47,18 @@ public final class PassportHomeModel {
     public private(set) var isSettingUpAgain = false
     public private(set) var setUpFailure: PassportFailure?
     public private(set) var leaveFailure: PassportFailure?
+    /// Which leave `leaveFailure` is about.
+    private var failedLeave: Leaving?
     public private(set) var isSavingProfile = false
     public private(set) var profileFailure: PassportFailure?
 
     /// Opens a conversation by id (Add on the scanner's row, Message on a found card).
     @ObservationIgnored public var onOpenConversation: ((String) -> Void)?
+    /// Captures originating browser and side-pane ticket synchronously at the person's tap, BEFORE
+    /// `answerScan()` awaits `service.accept` (B3).
+    @ObservationIgnored public var prepareOpenConversation: (() -> (@MainActor (String) -> Void))?
+    /// Delivers a conversation using a delivery closure captured before async work (B3).
+    @ObservationIgnored public var onDeliverPreparedConversation: ((String, @escaping @MainActor (String) -> Void) -> Void)?
 
     @ObservationIgnored let service: any PassportService
     @ObservationIgnored let authorizer: any PassportAuthorizing
@@ -146,23 +153,37 @@ public final class PassportHomeModel {
         }
     }
 
-    /// Add or Message on the scanner's row.
-    public func answerScan() async {
+    /// Add or Message on the scanner's row. Captures the prepared delivery synchronously BEFORE
+    /// awaiting `service.accept` (or uses `preparedDelivery` captured at the button tap; B3).
+    public func answerScan(preparedDelivery: (@MainActor (String) -> Void)? = nil) async {
         guard let scan else { return }
+        let deliver = preparedDelivery ?? prepareOpenConversation?()
         self.scan = nil
         if let requestID = scan.requestID {
             let request = service.requests.first { $0.id == requestID }
                 ?? FriendRequest(id: requestID, direction: .incoming, from: scan.from, preview: nil, receivedAt: Date())
             do {
                 try await service.accept(request)
-                onOpenConversation?(requestID)
+                deliverConversation(requestID, deliver: deliver)
             } catch {
                 self.scan = scan
                 Haptic.failed.play()
             }
         } else if let conversation = scan.from.conversationID {
-            onOpenConversation?(conversation)
+            deliverConversation(conversation, deliver: deliver)
         }
+    }
+
+    private func deliverConversation(_ id: String, deliver: (@MainActor (String) -> Void)?) {
+        if let deliver {
+            if let onDeliverPreparedConversation {
+                onDeliverPreparedConversation(id, deliver)
+            } else {
+                deliver(id)
+            }
+            return
+        }
+        onOpenConversation?(id)
     }
 
     /// Not Now: the row leaves; the request stays.
@@ -253,7 +274,8 @@ public final class PassportHomeModel {
     /// "Messages on this iPhone are deleted. 2 unsent messages are deleted."
     public func signOutMessage(device: String) -> String {
         let unsent = service.unsentCount
-        let base = "Messages on this \(device) are deleted."
+        // A key a scan brought goes too (key-recovery-design §0.1, §7.3): one sentence says both.
+        let base = service.holdsJoinedKey ? "Messages and the key on this \(device) are deleted." : "Messages on this \(device) are deleted."
         switch unsent {
         case 0: return base
         case 1: return base + " 1 unsent message is deleted."
@@ -268,9 +290,16 @@ public final class PassportHomeModel {
         leaving = .signOut
         leaveFailure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportLeave, "signOut")
-        await service.signOut()
+        do {
+            try await service.signOut()
+            forget()
+        } catch {
+            // Nothing was erased: the person can try again.
+            leaveFailure = PassportFailure(error, isOnline: isOnline())
+            failedLeave = .signOut
+            Haptic.failed.play()
+        }
         Signposts.signposter.endInterval(Signposts.passportLeave, interval)
-        forget()
         leaving = nil
     }
 
@@ -305,6 +334,7 @@ public final class PassportHomeModel {
             let failure = work.isCancelled ? .cancelled : PassportFailure(error, isOnline: isOnline())
             if failure != .cancelled {
                 leaveFailure = failure
+                failedLeave = .delete
                 Haptic.failed.play()
             }
         }
@@ -378,7 +408,7 @@ public final class PassportHomeModel {
     /// running, no code alert up. The confirmation and the code alert sit on the same screen and
     /// only one can show (Delete Account's code alert, owner 2026-12-09).
     private var canAskStartFresh: Bool {
-        setupStep == .keyMissing && !isSettingUpAgain && leaving == nil && !asksForEmailCode
+        (setupStep == .keyMissing || setupStep == .tooManyDevices) && !isSettingUpAgain && leaving == nil && !asksForEmailCode
     }
 
     /// The choice is gone (the key came, setup finished, the Passport closed): nothing is asked
@@ -423,7 +453,8 @@ public final class PassportHomeModel {
                 try await reauthenticate(for: .setUp)
                 // Closed while the code was checked: the new key waits for the person.
                 guard !isClosed else { throw PassportFailure.cancelled }
-                guard let chosen, service.account.account?.id == chosen, setupStep == .keyMissing else { throw MessagesError.notSignedIn }
+                guard let chosen, service.account.account?.id == chosen, setupStep == .keyMissing || setupStep == .tooManyDevices
+                else { throw MessagesError.notSignedIn }
                 try await service.replaceAccountKey()
             }
         } catch {
@@ -446,14 +477,14 @@ public final class PassportHomeModel {
         }
     }
 
-    /// The line under Delete Account after a failure.
+    /// The line under Delete Account after it or Sign Out failed.
     public var leaveLine: String? {
         switch leaveFailure {
         case nil: nil
         case .offline?, .unreachable?, .rateLimited?: leaveFailure?.line
         case .codeExpired?: "That code has expired. Tap Delete Account for a new one."
         case .codeNotSent?: leaveFailure?.line
-        default: "Couldn't delete the account."
+        default: failedLeave == .signOut ? "Couldn't sign out." : "Couldn't delete the account."
         }
     }
 

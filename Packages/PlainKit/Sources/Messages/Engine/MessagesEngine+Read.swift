@@ -80,7 +80,9 @@ extension MessagesEngine {
         // The pump runs if it does not: a task started during a round carries the round's mark
         // with it (`Task {}` inherits it) and may call this long after that round and the pump
         // ended. The mark only means "do not wait".
-        if publishPump == nil { publishPump = Task { await self.pumpPublishes() } }
+        if publishPump == nil {
+            publishPump = Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.pumpPublishes() } }
+        }
         if PublishRound.inside { return }
         await withCheckedContinuation { publishWaiters.append((target: mine, done: $0)) }
     }

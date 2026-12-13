@@ -81,6 +81,9 @@ public struct MessagesSharedFiles: Sendable {
     public var trustSnapshot: URL { root.appending(path: "trust.snapshot") }
     public var avatars: URL { root.appending(path: "avatars", directoryHint: .isDirectory) }
     public var session: URL { root.appending(path: "session") }
+    /// Present while this phone is signed in and still setting Messages up: the Share sheet says
+    /// "Finish setting up Messages in Plain." instead of asking to sign in.
+    public var settingUp: URL { root.appending(path: "setting-up") }
     /// What the Share extension heard from the server about the session (`MessagesSessionEndMark`).
     public var sessionEndMark: URL { root.appending(path: "session-ended") }
     public var handoff: URL { root.appending(path: "Handoff", directoryHint: .isDirectory) }

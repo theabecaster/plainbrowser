@@ -86,6 +86,31 @@ struct StoredSession: Codable, Sendable, Equatable {
     /// stays across returns to Plain and launches: the short wait before it never runs twice for
     /// one sign-in (docs/research/new-device-keys.md §3.1).
     var keyAsked: Bool?
+    /// The list the device that let this one in had accepted (Use Another Device): a head
+    /// signed by the key it brought (`joinCheckpointKey`) must be it or chain from it before
+    /// this phone enrolls under it, however the key came (protocol §6A step 4). It stays for the
+    /// session: a check that fails never drops it, and only a newer scan replaces it.
+    var joinCheckpointVersion: UInt64?
+    var joinCheckpointHash: String?
+    var joinCheckpointKey: String?
+    /// The id of the session's token (`PendingSignOuts.id`), written with it at sign-in. The file
+    /// and the Keychain item are written apart, and either can fail, so this file names the
+    /// account of that token only: an older build's file (no id) or one left from another
+    /// session names no token's owner (review rx-adv16).
+    var tokenID: String?
+
+    /// The server ended the session that scanned (this device removed, or the key replaced), or
+    /// the session is gone without a word: a key a scan brought has nothing left to serve, and
+    /// without its checkpoint no later session of the account takes it up again (it goes as an
+    /// orphan at the next setup), whatever happened to the note that deletes it.
+    mutating func dropJoinCheckpoint() {
+        joinCheckpointVersion = nil
+        joinCheckpointHash = nil
+        joinCheckpointKey = nil
+    }
+
+    /// A block list sync that could not finish goes again (`MessagesEngine.blocksSyncOwed`).
+    var blocksSyncOwed: Bool?
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").
@@ -138,13 +163,68 @@ actor MessagesEngine: MessagesBackend {
     nonisolated let clientHeader: String
 
     var session: StoredSession?
-    var token: String?
+    private var tokenStorage: String?
+    /// Moves on whenever `token` changes (set, replaced, or cleared); paired with `sessionEpoch`
+    /// and `storeEpoch` in `currentBatchEpoch` so invalidating a session makes any running queue
+    /// batch stale without disturbing `enroll`'s checks on `sessionEpoch`.
+    var tokenEpoch = 0
+    var token: String? {
+        get { tokenStorage }
+        set {
+            if tokenStorage != newValue { tokenEpoch += 1 }
+            tokenStorage = newValue
+        }
+    }
+    /// The account status asks, numbered, and the newest whose answer applied: an older answer
+    /// arriving after it says nothing (two asks at once, an activation's, a push's or the
+    /// stream's, can land in either order), while an answer is never lost to a newer ask that
+    /// failed.
+    var statusAsks = 0
+    var statusApplied = 0
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
-    var store: MessagesStore?
+    /// Tests: `signouts.json` writes fail while reads still succeed, so Keychain-only pending
+    /// sign-outs are exercised even when `.listOrphan` cannot write the list.
+    var pendingSignOutsWriteFails = false
+    func setPendingSignOutsWriteFails(_ value: Bool) { pendingSignOutsWriteFails = value }
+    private var storeStorage: MessagesStore?
+    private var ownStorage: OwnIdentity?
+    /// Moves on with every assignment to `store` (nil included); paired with `sessionEpoch` and
+    /// `tokenEpoch` in `currentBatchEpoch` so any sign-in, erase, token change, or store
+    /// replacement makes an older queue batch see nil `store` and `own` without disturbing
+    /// `enroll`'s checks on `sessionEpoch`.
+    var storeEpoch = 0
+    /// The `currentBatchEpoch` of the queue batch running on the current task, if any.
+    @TaskLocal static var batchEpoch: Int? = nil
+
+    var currentBatchEpoch: Int { sessionEpoch + storeEpoch + tokenEpoch }
+
+    /// True when the current task runs a queue batch whose session, store, or token has since changed.
+    var batchIsStale: Bool {
+        if let batch = Self.batchEpoch, batch != currentBatchEpoch { return true }
+        return false
+    }
+
+    var store: MessagesStore? {
+        get { batchIsStale ? nil : storeStorage }
+        set {
+            storeStorage = newValue
+            storeEpoch += 1
+        }
+    }
     var deviceKey: DeviceKey?
-    var own: OwnIdentity?
+    var own: OwnIdentity? {
+        get { batchIsStale ? nil : ownStorage }
+        set { ownStorage = newValue }
+    }
+
+    /// Closes and clears the underlying store directly (teardown can start from inside a batch
+    /// whose epoch has already advanced).
+    func closeStore() {
+        storeStorage?.close()
+        store = nil
+    }
 
     // Protocol state, cached from the store.
     var trust: [ID16: ContactTrust] = [:]
@@ -205,7 +285,7 @@ actor MessagesEngine: MessagesBackend {
     // Photos, videos and files (`MessagesEngine+Media`).
     /// Uploads running, by message row; downloads running, by attachment row.
     var uploadTasks: [Int64: Task<Void, Never>] = [:]
-    var loadTasks: [Int64: Task<Void, Never>] = [:]
+    var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Messages whose card picture is being fetched now (`downloadCardImage`), so a resume never
     /// fetches one twice.
     var cardImageLoads: Set<Int64> = []
@@ -241,6 +321,8 @@ actor MessagesEngine: MessagesBackend {
     var profileSyncing = false
     /// `syncAccountData` passes under way (tests wait for them to end: `closeForTest`).
     var accountDataSyncs = 0
+    /// `didConnect` passes under way (as `accountDataSyncs`).
+    var connectWorks = 0
     /// A read asked for while one was running: it runs again after (a `profile` event).
     var profileAgain = false
     /// When the profile was last read from the server.
@@ -279,6 +361,12 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in a sweep between its read of what names the files and its removals.
     var sweepHook: (@Sendable () async -> Void)?
     func setSweepHook(_ hook: (@Sendable () async -> Void)?) { sweepHook = hook }
+    /// Tests only: called in `processNow` right before each row is handled.
+    var queueRowBeforeHandle: (@Sendable () async -> Void)?
+    func setQueueRowBeforeHandle(_ hook: (@Sendable () async -> Void)?) { queueRowBeforeHandle = hook }
+    /// Tests only: called in `applyBody` right after its committing write returns.
+    var applyAfterWrite: (@Sendable () async -> Void)?
+    func setApplyAfterWrite(_ hook: (@Sendable () async -> Void)?) { applyAfterWrite = hook }
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.
@@ -312,6 +400,9 @@ actor MessagesEngine: MessagesBackend {
     /// Moves on with every sign-in and every erase: work begun under an older value stops
     /// before it writes (a Sign Out during setup stays signed out).
     var sessionEpoch = 0
+    /// Bumped whenever the vault is emptied (Delete Account, another account signed in): an answer
+    /// that left before never writes into it after (`checkEndedAccount`).
+    var vaultGeneration = 0
     /// The one enrollment running; a second resume waits for it instead of starting another.
     var enrollTask: Task<Void, any Error>?
     var setupStep: MessagesSetupStep = .publishing
@@ -323,6 +414,8 @@ actor MessagesEngine: MessagesBackend {
     var keyWatch: Task<Void, Never>?
     /// The next try of a setup the network stopped (`scheduleEnrollRetry`).
     var enrollRetry: Task<Void, Never>?
+    /// Use Another Device's state (MessagesEngine+Join.swift).
+    var joins = JoinEngineState()
     /// Why the session ended (`MessagesSessionEnd`), until read or signed in again. Kept here
     /// too because an account deleted elsewhere leaves no session to keep it in.
     var endNotice: MessagesSessionEnd?
@@ -333,6 +426,21 @@ actor MessagesEngine: MessagesBackend {
     /// The ids of sign-outs the server has not confirmed (their tokens are Keychain items), when
     /// there is no folder to keep them in (tests).
     var memorySignOuts: [String] = []
+    /// Token ids the server last said are live (200 on `/v1/account/status`), or live signed-out
+    /// tokens whose pending sign-out could not be persisted yet (`AccountLifecycle.State`).
+    var liveTokens: Set<ID16> = []
+    /// Accounts whose Delete Account (`deleteEverything`) did not finish yet, with their scope,
+    /// when there is no folder to keep them in (tests).
+    var memoryPendingDeletes: [ID16: AccountLifecycle.DeletionScope] = [:]
+    /// Pending sign-out token ids currently being signed out on the server, so concurrent passes
+    /// never sign out the same token twice.
+    var signingOutIDs: Set<ID16> = []
+    /// FIFO gate serializing local lifecycle transitions on this engine (`AccountLifecycle`).
+    let lifecycleGateID = UUID()
+    var lifecycleGateHeld = false
+    var lifecycleGateWaiters: [CheckedContinuation<Void, Never>] = []
+    /// `forget-joined-key` where there is no folder to keep it in (tests).
+    var joinedToForgetInMemory: Set<String> = []
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
     /// Counts block changes (Block, Unblock, a `block` row): a block list read meanwhile is read
@@ -340,6 +448,30 @@ actor MessagesEngine: MessagesBackend {
     var blockChanges = 0
     /// Block or Unblock calls under way: a list read during one may be older than its change.
     var blocksInFlight = 0
+    /// A block list sync is running (`syncBlocks`): one at a time, because an older list applied
+    /// after a newer sync saved the restore mark would delete a block that went back up. A sync
+    /// asked for meanwhile (`blocksSyncAgain`) runs when it ends.
+    var blocksSync: Task<Void, Never>?
+    var blocksSyncAgain = false
+    /// A block list sync that could not finish (the network, a failed read or write): it goes
+    /// again at the next connect, and after a rest when this phone's storage failed
+    /// (`blocksRetry`, one at a time), until one finishes. Kept in the session file, not the
+    /// store, so a relaunch keeps it even when the store's reads were failing.
+    var blocksSyncOwed: Bool {
+        get { session?.blocksSyncOwed == true }
+        set {
+            // Written again while the file does not hold it yet: storage that failed the store
+            // may fail the session file too.
+            guard session != nil, blocksSyncOwed != newValue || !blocksOwedSaved else { return }
+            session?.blocksSyncOwed = newValue ? true : nil
+            blocksOwedSaved = saveSession()
+            // Whatever the network does next, the write goes again until it holds.
+            if newValue, !blocksOwedSaved { scheduleBlocksRetry() }
+        }
+    }
+    /// The session file holds `blocksSyncOwed` as it is now: the last write of it held.
+    var blocksOwedSaved = true
+    var blocksRetry: Task<Void, Never>?
     /// The pass over pending sign-outs in progress: passes run one after another, and an
     /// enrollment waits for it (a reinstall's old entry must read as signed out first).
     var signOutTask: Task<Void, Never>?
@@ -407,7 +539,13 @@ actor MessagesEngine: MessagesBackend {
 
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 
-    deinit { try? FileManager.default.removeItem(at: scratchFolder) }
+    deinit {
+        // A listener never holds the engine; the engine ends its listeners.
+        for c in continuations.values { c.finish() }
+        for c in scanContinuations.values { c.finish() }
+        for c in acceptContinuations.values { c.finish() }
+        try? FileManager.default.removeItem(at: scratchFolder)
+    }
 
     init(_ config: MessagesEngineConfiguration) {
         self.config = config
@@ -423,7 +561,7 @@ actor MessagesEngine: MessagesBackend {
     nonisolated func events() -> AsyncStream<MessagesBackendEvent> {
         AsyncStream { continuation in
             let key = UUID()
-            continuation.onTermination = { _ in Task { await self.removeContinuation(key) } }
+            continuation.onTermination = { [weak self] _ in Task { await self?.removeContinuation(key) } }
             Task { await self.addContinuation(key, continuation) }
         }
     }
@@ -445,6 +583,7 @@ actor MessagesEngine: MessagesBackend {
 
     func emit(_ event: MessagesBackendEvent) {
         for c in continuations.values { c.yield(event) }
+        if case .account(let state) = event { noteSettingUpForExtensions(state) }
         // A chat changed (an unsend or a delete among the reasons): the pins of messages gone
         // leave the account's at once (chat-gallery design §6.3; review round 4).
         if case .messagesChanged = event {
@@ -501,22 +640,30 @@ actor MessagesEngine: MessagesBackend {
     /// Tests without a folder keep the session here.
     private var memorySession: Data?
 
-    func saveSession() {
+    /// Writes the session to disk. False when it could not: a caller that must not go on before
+    /// the session is on disk (a session's end, before its token goes) checks it.
+    @discardableResult
+    func saveSession() -> Bool {
         guard let session else {
             memorySession = nil
-            if let sessionURL { try? FileManager.default.removeItem(at: sessionURL) }
-            return
+            guard let sessionURL, FileManager.default.fileExists(atPath: sessionURL.path) else { return true }
+            return (try? FileManager.default.removeItem(at: sessionURL)) != nil
         }
-        guard let data = try? JSONEncoder().encode(session) else { return }
+        guard let data = try? JSONEncoder().encode(session) else { return false }
         memorySession = data
-        guard let sessionURL, let directory = config.directory else { return }
+        guard let sessionURL, let directory = config.directory else { return true }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: sessionURL, options: [.atomic])
+        do { try data.write(to: sessionURL, options: [.atomic]) } catch {
+            blocksOwedSaved = false
+            return false
+        }
+        blocksOwedSaved = true
         #if os(iOS)
         try? FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: sessionURL.path
         )
         #endif
+        return true
     }
 
     /// Reads the session, the token and the keys. No network, no database unless signed in and
@@ -525,7 +672,7 @@ actor MessagesEngine: MessagesBackend {
     func boot() async {
         // A second caller waits for the boot in progress (its store opening), never returns
         // before it: a background launch's first call may be a notification's reply.
-        if bootTask == nil { bootTask = Task { await self.bootOnce() } }
+        if bootTask == nil { bootTask = MessagesEngine.$batchEpoch.withValue(nil) { Task { await self.bootOnce() } } }
         await bootTask?.value
     }
 
@@ -535,16 +682,45 @@ actor MessagesEngine: MessagesBackend {
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
         session = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
         endNotice = session?.ended
+        // Read apart from a failure: only a token that is surely gone says the session is over.
+        let read = Result { try config.secrets.read(.session) }
+        let raw = (try? read.get()).flatMap { $0 }
+        let signingOut = raw.flatMap(PendingSignOuts.id(of:)).map { id in
+            pendingSignOutIDs().contains(id) || ((try? config.secrets.signOutTokenIDs()) ?? []).contains(id)
+        } ?? false
+        // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
+        // phone) goes now.
+        forgetNotedJoinedKeys()
+        // The launch's sweep (reset-extra-inventory.md): whatever an older build left where the
+        // steps below and later may destroy it is in the vault first. A failure is tried again
+        // by each of those steps, which destroy nothing without it.
+        do { try sweepTokens() } catch { Self.logFailure("messages.resetProof", error) }
         guard session != nil else { return }
-        let raw = (try? config.secrets.read(.session)).flatMap { $0 }
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
         // is pending was being signed out when the app stopped, so the erase finishes now.
-        if let raw, let id = PendingSignOuts.id(of: raw), pendingSignOutIDs().contains(id) {
-            eraseLocalNow(deleteAccountKey: false)
+        if signingOut {
+            // An erase the vault cannot back yet erases nothing (review rx-code16): the session
+            // counts as ended, so its token is never used again, and the next start, sign-in or
+            // Sign Out sweeps it and finishes.
+            if !runLifecycleSync(.signOut) {
+                session?.invalid = true
+                saveSession()
+            }
             return
         }
-        token = raw.map { Base64URL.encode($0) }
-        if token == nil { session?.invalid = true }
+        // An ended session's token is never used again (a reset proof may still sit there).
+        token = session?.invalid == true ? nil : raw.map { Base64URL.encode($0) }
+        if token == nil {
+            // A session whose token is gone though nothing marked its end (an erase that could
+            // not delete the session's file): its scan's checkpoint goes with it, so a key a scan
+            // brought never serves a later sign-in on its word (review adv24).
+            if case .success(nil) = read, session?.invalid != true {
+                session?.dropJoinCheckpoint()
+                session?.invalid = true
+                saveSession()
+            }
+            session?.invalid = true
+        }
         // The ask was on screen when Plain last ran: it is there again at once.
         if session?.enrolled != true, session?.keyAsked == true { setupStep = .keyMissing }
         if session?.enrolled == true { await openEnrolledStore() }
@@ -600,12 +776,16 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
-            // A sign-out the server never heard of, and a ban that may have been lifted: both
-            // asked once per activation, beside everything else (review M15, account minors).
-            Task { await self.retryPendingSignOut() }
+            // A sign-out the server never heard of, then the start's owed clean-up and ended-token
+            // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
+            // status checks never race on the same token.
+            MessagesEngine.$batchEpoch.withValue(nil) {
+                _ = Task {
+                    await self.retryPendingSignOut()
+                    await self.checkEndedAccount()
+                }
+            }
             if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
-            // "Sign in again": was the account deleted since (review N15)?
-            if session?.invalid == true { Task { await self.checkEndedAccount() } }
             // The Share extension heard the server refuse the session: Plain asks it too.
             Task { await self.checkSessionEndMark() }
             // The extensions' copy, written again at each return to Plain: the Share sheet lists
@@ -641,8 +821,25 @@ actor MessagesEngine: MessagesBackend {
                 Self.logFailure("messages.enroll", error)
                 handleSessionError(error, token: token)
                 scheduleEnrollRetry(after: error)
+                // The card's line says why setup is not moving (key-recovery-design §2), and
+                // whether a scan can bring the key.
+                if let error = error as? APIError, error.isUnknownOutcome {
+                    setSetupProblem(error.status == nil ? .offline : .unreachable)
+                } else {
+                    setSetupProblem(nil)
+                }
+                if setupStep == .keyMissing || setupStep == .tooManyDevices { await refreshJoinAvailability() }
                 return
             }
+        }
+        setSetupProblem(nil)
+        emit(.joinedKey(holdsJoinedKey()))
+        // A device that can scan says so; the codes other devices show now; a late copy of a key
+        // this device replaced is written over (key-recovery-design §4.1, §7.3).
+        Task {
+            await self.reportJoinCapable()
+            await self.refreshLiveJoins()
+            await self.repairSyncedAccountKey()
         }
         // The account's profile and settings, and history this device holds that the log does not
         // have yet (docs/messages-account-data.md): at every activation, beside the loops, and
@@ -662,10 +859,12 @@ actor MessagesEngine: MessagesBackend {
               error.isUnknownOutcome || error.status == 429 || error.status == 409
         else { return }
         let epoch = sessionEpoch, sleep = config.sleep
-        enrollRetry = Task { [weak self] in
-            await sleep(delay)
-            guard !Task.isCancelled else { return }
-            await self?.retryEnrollment(epoch: epoch)
+        enrollRetry = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self] in
+                await sleep(delay)
+                guard !Task.isCancelled else { return }
+                await self?.retryEnrollment(epoch: epoch)
+            }
         }
     }
 
@@ -681,7 +880,9 @@ actor MessagesEngine: MessagesBackend {
     /// (api §14). `used` is the token the failed call carried, when the caller knows it: an
     /// answer for a session this device no longer holds says nothing about the current one (a
     /// late error for an old sign-in never ends a new one).
-    func handleSessionError(_ error: any Error, token used: String? = nil) {
+    /// `asksRule` false: the refusal answered the status call itself, which is not asked again
+    /// from here (review 127-1: a server refusing every status call would be asked without end).
+    func handleSessionError(_ error: any Error, token used: String? = nil, asksRule: Bool = true) {
         guard let error = error as? APIError, let code = error.code else { return }
         // Only "this build is too old" holds whatever session the call carried.
         if let used, used != token, code != "upgrade_required" { return }
@@ -693,32 +894,71 @@ actor MessagesEngine: MessagesBackend {
                 // Deleted from another device (or this one's answer was lost): everything this
                 // device holds for the account goes, the account key too (review M14).
                 // At once, with no suspension: exactly the account this answer was about.
-                eraseLocalNow(deleteAccountKey: true, notice: deletingAccount ? nil : .accountDeleted)
+                MessagesEngine.$batchEpoch.withValue(nil) {
+                    _ = runLifecycleSync(.deleteAccount, notice: deletingAccount ? nil : .accountDeleted)
+                }
                 return
             }
+            // This device's own copy of the key (key-recovery-design §7.3): a replacement elsewhere
+            // made it worthless, and a removal ends a key a scan brought, so a borrowed or lost
+            // phone the owner removed keeps nothing. Both go on the server's word: a key a scan
+            // brought is still on the device that let this one in, and a replaced key is one the
+            // server could retire by itself (Start Fresh needs only a session). A key nothing has
+            // settled (made here, iCloud Keychain without it) may be the account's only copy: it
+            // stays, as at every end of a session (`eraseLocalNow`).
+            // A joined key goes the durable way, noted before the token goes (`forgetJoinedKey`):
+            // a locked phone cannot read or delete it now, and the note finishes it at the next
+            // start or sign-in (review final25/adv17).
+            if let account = session.flatMap({ ID16(uuidString: $0.accountID) }), reason == .replaced || reason == .removed {
+                do { try forgetJoinedKey(of: account) } catch {
+                    if (try? config.secrets.localAccountKey(account))?.provenance == .joined {
+                        try? config.secrets.deleteLocalAccountKey(account)
+                    }
+                }
+                if reason == .replaced { try? config.secrets.dropSettledLocalCopy(account) }
+            }
+            // A key a scan brought serves no later session of the account once the server
+            // removed this device or replaced the key: its checkpoint goes now, whether or not
+            // its note or its delete above worked (a locked phone, a full disk: review adv24).
+            if reason == .replaced || reason == .removed { session?.dropJoinCheckpoint() }
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
-            // Another phone ended this session, and the server keeps its token's reason: the
-            // token stays as the check credential that tells this phone of a later deletion
-            // (review N15). A session that just expired leaves nothing to ask.
-            if reason != nil, let token, let raw = Base64URL.decode(token), raw.count == 32 {
-                try? config.secrets.write(.endedSession, raw)
+            // The end is on disk before the token goes: a session file that could not be written
+            // still holds the session as it was, and the token kept beside it makes the next
+            // start hear the same answer again and finish this.
+            let sessionSaved = saveSession()
+            // The token goes to the vault (auth §7.8) and becomes the check credential (review
+            // N15), planned by `AccountLifecycle` and executed synchronously with no suspension
+            // point: sweep any older check first, keep the check, record the server's answer (`.abort`),
+            // and delete `.session` only once the vault has recorded it and the session file saved.
+            if let token, let raw = Base64URL.decode(token), let tokenID = AccountLifecycle.tokenID(of: raw) {
+                let word = Self.word(error, bare: .cannotSay)
+                MessagesEngine.$batchEpoch.withValue(nil) {
+                    _ = runLifecycleSync(
+                        .sessionEnded(tokenID: tokenID, word: word, sessionSaved: sessionSaved),
+                        endedTokenRaw: raw
+                    )
+                }
             }
-            // The token is deleted only if it is still the one that failed (auth §7.3): `used`
-            // above, or a call that did not say, in which case the one token this process holds.
-            try? config.secrets.delete(.session)
             token = nil
-            saveSession()
             stopLoops()
             emitAccount()
         case "account_banned":
-            guard session?.banned != true else { return }
+            // A fact newer than any status ask under way, each time the server says it: their
+            // answers say nothing now.
+            statusAsks &+= 1
+            statusApplied = statusAsks
+            guard session?.banned != true else {
+                // A rule ask this refusal overtook is asked again: the ban shows its rule.
+                if asksRule, session?.bannedRule == nil { Task { _ = try? await self.banRule() } }
+                return
+            }
             session?.banned = true
             saveSession()
             stopLoops()
             emitAccount()
-            Task { _ = try? await self.banRule() }
+            if asksRule { Task { _ = try? await self.banRule() } }
         case "upgrade_required":
             // Kept: later events must not flip the screen back (account minors).
             guard !updateRequired else { return }
@@ -727,6 +967,53 @@ actor MessagesEngine: MessagesBackend {
             emitAccount()
         default: break
         }
+    }
+
+    /// The one owner of this device's ended tokens (auth §7.8).
+    var vault: ResetProofVault { ResetProofVault(config.secrets) }
+
+    /// What a `session_invalid` answer says of the token it refused (auth §7.8): a proof when
+    /// the server says "proof" for the account it names (`device_replaced`), with when it ended
+    /// the session; "cannot say" when the answer cannot be read, or says "proof" without whose or
+    /// when (review rx-adv6); no proof when it
+    /// gives another reason. A bare answer (no reason) is `bare`: from a request that met the end
+    /// (it could not say), or the server's no when the token itself was asked about.
+    static func word(_ error: APIError, bare: ResetProofVault.Word) -> ResetProofVault.Word {
+        guard case .http(_, _, let body, _) = error else { return bare }
+        struct Body: Decodable {
+            let reason: String?
+            let proof: Bool?
+            let account: String?
+            let endedMs: UInt64?
+            enum CodingKeys: String, CodingKey { case reason, proof, account, endedMs = "ended_ms" }
+        }
+        guard let answer = try? JSONDecoder().decode(Body.self, from: body) else { return .cannotSay }
+        if answer.proof == true {
+            if answer.reason == MessagesSessionEnd.replaced.rawValue, let named = answer.account.flatMap(ID16.init(uuidString:)),
+               let endedMs = answer.endedMs {
+                return .proof(named, endedMs: endedMs)
+            }
+            return .cannotSay
+        }
+        return answer.reason == nil ? bare : .no
+    }
+
+    /// What this phone's files say of `raw` (`ResetProofVault.Holder`).
+    func holder(for raw: Data) -> ResetProofVault.Holder {
+        Self.holder(for: raw, session: session, item: try? config.secrets.read(.session))
+    }
+
+    /// The session's file, whether it names `raw`, and whether it names the token in the
+    /// session's Keychain item (`item`; nil when there is none or the Keychain cannot say): only
+    /// then does it say who is signed in here (inventory row T9).
+    static func holder(for raw: Data, session: StoredSession?, item: Data?) -> ResetProofVault.Holder {
+        guard let session else { return .none }
+        let bound = session.tokenID
+        return ResetProofVault.Holder(
+            fileAccount: ID16(uuidString: session.accountID),
+            fileNamesToken: bound != nil && PendingSignOuts.id(of: raw)?.hex == bound,
+            fileNamesSignedIn: bound != nil && item.flatMap { PendingSignOuts.id(of: $0)?.hex } == bound
+        )
     }
 
     /// The reason a 401 `session_invalid` carries (auth §7.6), when there is one.
@@ -762,8 +1049,8 @@ actor MessagesEngine: MessagesBackend {
 
     /// The error a seam method throws, after the session-wide effects. `used`: the token the
     /// failed call carried, when the caller did not go through `authed` (which checks it).
-    func surfaced(_ error: any Error, token used: String? = nil) -> MessagesError {
-        handleSessionError(error, token: used)
+    func surfaced(_ error: any Error, token used: String? = nil, asksRule: Bool = true) -> MessagesError {
+        handleSessionError(error, token: used, asksRule: asksRule)
         if let e = error as? MessagesError { return e }
         if let e = error as? APIError { return e.public_ }
         return .server(code: "internal")
@@ -794,6 +1081,36 @@ actor MessagesEngine: MessagesBackend {
         return (data, response)
     }
 
+    /// Any session's token, bound to this device or not, banned too: the routes that take one
+    /// (Notices, `NeedBanOK`) answer every session of the account. A 401 ends the session here as
+    /// for every call; nothing else does. A transport error comes back as it is, so the caller
+    /// tells no connection (offline) from a timeout on a working one (try again).
+    nonisolated func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard let token = await sessionToken() else { throw MessagesError.notSignedIn }
+        var request = request
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
+        let data: Data, response: HTTPURLResponse
+        do {
+            // Bounded (review 121-1): a body past it throws as it arrives, as a timeout does.
+            (data, response) = try await config.transport.data(for: request, limit: FixedChoices.noticesAnswerBytes)
+        } catch let error as URLError {
+            throw error
+        } catch {
+            throw MessagesError.offline
+        }
+        if response.statusCode == 401 || response.statusCode == 426 {
+            await handleSessionError(MessagesAPI.error(status: response.statusCode, data: data, response: response), token: token)
+        }
+        return (data, response)
+    }
+
+    private func sessionToken() async -> String? {
+        await boot()
+        guard let session, !session.invalid else { return nil }
+        return token
+    }
+
     private func boundToken() async -> String? {
         await boot()
         guard let session, session.enrolled, !session.invalid else { return nil }
@@ -807,4 +1124,10 @@ enum PublishStage: Sendable { case beforeRead, afterRead }
 /// Whether the running task is inside a round of `publishAll`.
 enum PublishRound {
     @TaskLocal static var inside = false
+}
+
+/// Engine gate IDs currently held by the running task, so nested lifecycle runs on the same
+/// engine proceed inside the same turn without deadlocking.
+enum LifecycleGateContext {
+    @TaskLocal static var heldEngines: Set<UUID> = []
 }

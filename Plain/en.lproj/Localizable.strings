@@ -1,3 +1,7 @@
 /* A message push before the Notification Service Extension opens it, and whenever it cannot
    (docs/messages-api.md §13: alert.loc-key). It says nothing about the message. */
 "NEW_MESSAGE" = "New message";
+
+/* The moderation push (docs/messages-api.md §12b: alert.loc-key). The key is the English words, so
+   a build without this entry shows the same. Nothing about the account's change. */
+"An update about your account" = "An update about your account";

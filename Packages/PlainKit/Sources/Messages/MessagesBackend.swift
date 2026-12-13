@@ -31,6 +31,15 @@ enum MessagesBackendEvent: Sendable {
     case transfer(conversationID: String, messageID: String, fraction: Double?)
     /// Who is typing in a conversation now, the first to start first; empty when nobody is.
     case typing(conversationID: String, people: [Friend])
+    /// Use Another Device (key-recovery-design §4): whether a scan can work for this phone, the
+    /// code screen's state, and the codes other devices of the account show now.
+    case joinAvailability(JoinAvailability)
+    case joinCode(JoinCodeState)
+    case pendingJoins([PendingJoin])
+    /// Why setup is not moving (offline, the server unreachable); nil once it moves.
+    case setupProblem(SetupProblem?)
+    /// This device holds the account key a scan brought (Sign Out asks before it forgets it).
+    case joinedKey(Bool)
 }
 
 /// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.
@@ -47,6 +56,9 @@ protocol MessagesBackend: Sendable {
     var clientHeader: String { get }
     /// Sends `request` with the bound session's token. Any HTTP status is returned, not thrown.
     func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// Sends `request` with any session's token: bound or not, banned too (the account's own
+    /// Notices, docs/messages-api.md §12b). Any HTTP status is returned, not thrown.
+    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
 
     // Account.
     /// `name`: the one Apple shared, kept for a new account's profile.
@@ -54,7 +66,7 @@ protocol MessagesBackend: Sendable {
     func signInForDevelopment(name: String) async throws
     func checkHandle(_ handle: String) async throws -> HandleAvailability
     func setHandle(_ handle: String) async throws
-    func signOut() async
+    func signOut() async throws
     func registerPushToken(_ token: Data, sandbox: Bool) async
     /// Sets Messages up again on this device with a new account key, after the person chose to
     /// (`.keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh.
@@ -69,6 +81,14 @@ protocol MessagesBackend: Sendable {
     func cancelAccountSwitch() async
     /// iOS woke Plain in the background: prekeys and a pending sign-out, nothing else.
     func backgroundRefresh() async
+
+    // Use Another Device (key-recovery-design §4).
+    func refreshJoinAvailability() async
+    func startJoinCode(isPad: Bool) async
+    func stopJoinCode() async
+    func refreshLiveJoins() async
+    func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest
+    func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome
 
     // People.
     func lookUp(handle: String) async throws -> Friend

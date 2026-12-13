@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import FeatureUI
+import Observation
 import PerfSignposts
 import TabGalleryUI
 import UIKit
@@ -9,11 +10,21 @@ import WebEngine
 
 /// What the browser keeps for tabs besides the tab on screen: the gallery while it shows, the bar
 /// swipe, swipe previews and the toast. One stored property on `BrowserViewController`.
-final class TabsUIState {
+final class TabsUIState: Observable {
+    private let observation = ObservationRegistrar()
     /// The Search Tabs sheet's model while it is up: tab changes reach its results.
     weak var tabSearch: TabSearchModel?
+    private var _gallery: TabGalleryViewController?
     var gallery: TabGalleryViewController? {
-        didSet { if (gallery == nil) != (oldValue == nil) { onGalleryChange?() } }
+        get {
+            observation.access(self, keyPath: \.gallery)
+            return _gallery
+        }
+        set {
+            let oldValue = _gallery
+            observation.withMutation(of: self, keyPath: \.gallery) { _gallery = newValue }
+            if (newValue == nil) != (oldValue == nil) { onGalleryChange?() }
+        }
     }
     /// The switcher opened or closed (`BrowserViewController.reconcileStatusItems`).
     var onGalleryChange: (() -> Void)?
@@ -38,6 +49,14 @@ final class TabsUIState {
     var galleryTabs: GalleryTabs?
     let swipe = TabSwipe()
     let toast = ShellToast()
+    /// The center whose toast this window offers; set by `attachNotices`.
+    weak var noticesCenter: NoticesCenter?
+    /// Calls the app's shared toast-offer path when a blocked offer's page comes free.
+    var onNoticePageFree: (() -> Void)?
+    /// Bumped whenever the attached center changes so an older observation chain stops.
+    var noticeWatch = 0
+    /// Watches `UIScene.didActivateNotification` for this window's scene.
+    var noticeSceneObserver: (any NSObjectProtocol)?
     /// Full-screen pictures of the tab on screen's two neighbours, for a bar swipe toward a tab
     /// without a web view: a 2x snapshot taken when it left the screen, else its thumbnail.
     var previews: [TabID: UIImage] = [:]
@@ -82,6 +101,10 @@ final class TabsUIState {
     /// The recently closed batch the gallery's last close made: nil when it made none (a private
     /// tab, an empty tab), so its Reopen offer never brings back an older close.
     var galleryCloseBatch: UUID?
+
+    isolated deinit {
+        if let noticeSceneObserver { NotificationCenter.default.removeObserver(noticeSceneObserver) }
+    }
 }
 
 // MARK: - The tab gallery
@@ -122,6 +145,8 @@ extension BrowserViewController: GalleryHost {
                   privateCount: session.tabs.userTabCount(private: true)
               )
         else { return nil }
+        // Opening the tab switcher takes over from any running tab slide and its queued presses.
+        tabsUI.swipe.cancel()
         let tabs = galleryTabs()
         tabs.setShowingProfile(profile)
         tabs.setShowingPrivateTabs(showsPrivate)
@@ -381,6 +406,8 @@ extension BrowserViewController: GalleryHost {
         updatePageState()
         showPendingToast()
         tabsUI.tip.showIfPossible(in: self)
+        // The browser held the keys under the switcher (or Back's zoom gave them to it): the
+        // page back on screen gets them (Codex r63).
         claimKeyFocusIfFree()
     }
 
@@ -874,7 +901,7 @@ extension BrowserViewController: GalleryHost {
                 id: StartShortcutIDs.messages, title: String(localized: "Messages"), symbol: Glyph.messages.rawValue,
                 badge: MessagesUnreadWatch.unread.badge, accessibilityValue: MessagesUnreadWatch.unread.spoken
             ) {
-                [weak self] in self?.messagesEntryTapped(source: "start")
+                [weak self] in self?.messagesEntryTapped(source: "start", cause: .user)
             }
         case .importData:
             EmptyTabView.Shortcut(
@@ -941,7 +968,7 @@ extension BrowserViewController: GalleryHost {
     /// The gallery's Open in Other Pane: the gallery fades and the tab shows beside the page.
     func galleryOpenInOtherPane(_ id: TabID) {
         dismissGalleryFading()
-        openInOtherPaneFromMenu(id)
+        openInOtherPaneFromMenu(id, cause: .user)
     }
 }
 #endif

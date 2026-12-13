@@ -58,6 +58,15 @@ public final class MessagesService {
     /// Bumped, by lowercased conversation id, whenever a chat's messages or gallery pins change:
     /// an open gallery reads what it has loaded again.
     public private(set) var galleryRevisions: [String: Int] = [:]
+    /// Use Another Device (key-recovery-design §4): whether a scan can work for this phone, the
+    /// code screen's state, and the codes the account's other devices show now.
+    public private(set) var joinAvailability: JoinAvailability = .none
+    public private(set) var joinCode: JoinCodeState = .idle
+    public private(set) var pendingJoins: [PendingJoin] = []
+    /// Why setup is not moving, for the card's line; nil while it moves.
+    public private(set) var setupProblem: SetupProblem?
+    /// This device holds the account key a scan brought: Sign Out says it forgets it.
+    public private(set) var holdsJoinedKey = false
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
@@ -129,6 +138,16 @@ public final class MessagesService {
         case .typing(let id, let people):
             let value = people.isEmpty ? nil : people
             if typing[id] != value { typing[id] = value }
+        case .joinAvailability(let value):
+            if joinAvailability != value { joinAvailability = value }
+        case .joinCode(let value):
+            if joinCode != value { joinCode = value }
+        case .pendingJoins(let list):
+            if pendingJoins != list { pendingJoins = list }
+        case .setupProblem(let value):
+            if setupProblem != value { setupProblem = value }
+        case .joinedKey(let value):
+            if holdsJoinedKey != value { holdsJoinedKey = value }
         }
     }
 
@@ -162,6 +181,14 @@ public final class MessagesService {
         try await backend.authorizedData(for: request)
     }
 
+    /// Sends `request` with any session's token, bound or not and banned too (the account's own
+    /// Notices, docs/messages-api.md §12b). Throws `.notSignedIn` with no session, a transport's
+    /// `URLError` as it is (no connection or a timeout: the caller tells them apart), `.offline`
+    /// for any other transport failure; a 401 ends the session as for Messages' own calls.
+    public nonisolated func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await backend.accountData(for: request)
+    }
+
     // MARK: Account
 
     /// The nonce for `ASAuthorizationAppleIDRequest.nonce` (docs/messages-auth.md §4.2). Hash it
@@ -189,7 +216,7 @@ public final class MessagesService {
 
     /// Signs out and removes Messages' data and keys from this device. Offline, the data goes at
     /// once and the server is told when Plain next can reach it (review M15).
-    public func signOut() async { await backend.signOut() }
+    public func signOut() async throws { try await backend.signOut() }
 
     /// Sets Messages up again on this iPhone with a new account key, after the person chose to
     /// (`setupStep == .keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh:
@@ -198,6 +225,21 @@ public final class MessagesService {
 
     /// Try Again: setup runs once more.
     public func retrySetup() { Task { await backend.retrySetup() } }
+
+    // MARK: Use Another Device (key-recovery-design §4)
+
+    /// Asks whether a scan can work for this phone (the card's Use Another Device).
+    public func refreshJoinAvailability() { Task { await backend.refreshJoinAvailability() } }
+    /// The code screen opened (`isPad`: the code names the device's kind for the other screen).
+    public func startJoinCode(isPad: Bool) { Task { await backend.startJoinCode(isPad: isPad) } }
+    /// The code screen closed: its codes end, and the other devices' rows go.
+    public func stopJoinCode() { Task { await backend.stopJoinCode() } }
+    /// The codes the account's other devices show now (a device opening Plain after the event).
+    public func refreshLiveJoins() { Task { await backend.refreshLiveJoins() } }
+    /// A scanned join code: what to ask, or why not.
+    public func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest { try await backend.inspectJoin(text: text) }
+    /// Allow, after Face ID or the passcode: sends the sealed key and waits for the new device.
+    public func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome { try await backend.allowJoin(request) }
 
     /// The session-ended line was read.
     public func clearSessionEnd() {
@@ -729,3 +771,7 @@ public final class MessagesThread {
         return true
     }
 }
+
+/// Notices' live transport (docs/messages-api.md §12b): Messages' session, any of the
+/// account's. In this file: a `Sendable` conformance must sit beside the class.
+extension MessagesService: NoticesTransport {}

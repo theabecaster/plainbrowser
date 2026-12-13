@@ -21,6 +21,14 @@ New items go under "Open" or "New".
 
 ## New
 
+### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
+
+- **Passport's found card is full screen on a phone on its side** (2026-12-11, fix-page-sheet-landscape): a SwiftUI sheet sized to its content (`.presentationDetents([.height])`), and SwiftUI has no edge-attached setting for a sheet in compact height, so it fills the screen there; its Done button closes it. Kept as is (lead). UIKit sheets sized to their content go through `fitContent` (docs/decisions.md, "Content-sized sheets stay on the bottom edge").
+
+### Holds at the accessibility sizes (2026-12-11, fix-page-sheet-landscape)
+
+- **The pill's Reload, Page Appearance and Listen: the large-content viewer and a hold menu on the same glyph** (lead, 2026-12-11). The bar's buttons with a menu dropped the viewer (`BarButton.menu`; docs/decisions.md, "Large Content Viewer"): any viewer interaction on a button or above it holds its menu back to about 1.5 s at the accessibility sizes, even one that shows no item there. The pill's three still show the viewer first (`LargeContent.show` with their own interaction in `AddressPill.swift`), so their menus are likely out of reach by touch at the accessibility sizes too. Do after bar-scroll-followup merges (it rewrites `AddressPill.swift`): the same rule, a glyph with a hold menu shows no viewer, and a one-second hold in `LargeContentViewerTests` for each.
+
 ### Keyboard sheets (2026-12-10, signin-sheet-stutter)
 
 - **Edit Profile's sheet does not move when dragged** from its header with the keyboard up (iPhone

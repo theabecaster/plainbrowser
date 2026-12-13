@@ -132,15 +132,7 @@ func (e *Env) appealRowOf(ctx context.Context, ev *modevents.Event, ap *modevent
 	return r
 }
 
-func (e *Env) routesState() string {
-	if e.Notices == "routes" || e.Notices == "all" {
-		return "on"
-	}
-	return "off"
-}
-
-// appealsList is `appeals list [--json]`: every waiting appeal, oldest
-// first. It works whatever PLAIN_MOD_NOTICES says, and says it.
+// appealsList is `appeals list [--json]`: every waiting appeal, oldest first.
 func (e *Env) appealsList(ctx context.Context) error {
 	now := e.Clock.Now()
 	rows, err := e.Pool.Query(ctx, `SELECT `+modevents.AppealColumns+` FROM mod_appeals WHERE state = 'waiting' ORDER BY at, event_id`)
@@ -163,10 +155,7 @@ func (e *Env) appealsList(ctx context.Context) error {
 		out = append(out, e.appealRowOf(ctx, ev, ap, now))
 	}
 	if e.JSON {
-		return e.printJSON(map[string]any{"now": jt(now), "routes": e.routesState(), "appeals": out})
-	}
-	if e.routesState() == "off" {
-		e.printf("the app's notices are off here (PLAIN_MOD_NOTICES); appeals still count\n")
+		return e.printJSON(map[string]any{"now": jt(now), "routes": "on", "appeals": out})
 	}
 	e.printf("%-36s  %-7s  %-7s  %-9s  %-20s  %s\n", "decision", "kind", "phase", "waiting", "account", "")
 	for _, r := range out {
@@ -522,6 +511,9 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 	if account == nil {
 		return errors.New("--account none: a decision always has an account")
 	}
+	if err := e.bindAccount(ctx, *account, flags["account"]); err != nil {
+		return err
+	}
 	rev, err := optRev(flags)
 	if err != nil {
 		return err
@@ -573,6 +565,8 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 	if code != "" {
 		logNote += ": " + code
 	}
+	var answered map[string]any
+	var answer *string
 	audit := func(ctx context.Context, tx pgx.Tx) error {
 		switch {
 		case verb == "uphold" && ev.Kind == modevents.KindComment && ev.Phase != nil && *ev.Phase == modevents.PhaseHidden && ev.Comment != nil:
@@ -586,7 +580,24 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 				return err
 			}
 		}
-		return e.logRowIn(ctx, tx, "appeals "+verb, account, nil, logRule, logNote)
+		if err := e.logRowIn(ctx, tx, "appeals "+verb, account, nil, logRule, logNote); err != nil {
+			return err
+		}
+		if e.op == nil {
+			return nil
+		}
+		// The --json object's decision and answer, as this transaction
+		// leaves them (last in it).
+		var err error
+		if answered, err = decisionIn(ctx, tx, ev, true); err != nil {
+			return err
+		}
+		answer = nil
+		ap, err := modevents.AppealOf(ctx, tx, ev.ID, ev.AppealPhase(), false)
+		if err == nil && ap != nil {
+			answer = ap.Code
+		}
+		return err
 	}
 	// The note's warning and the note as the person will read it, on
 	// stderr before the answer is sent (review 90-1): seen while it can still
@@ -596,12 +607,16 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 	}
 	t := comments.Target{Account: account, Rev: rev, By: e.operator(), Now: e.Clock.Now(), Log: audit}
 	line := ""
+	// What the --json object says beside the decision: the comment's state
+	// after, and a ban's result.
+	var commentState, banResult *string
 	switch {
 	case verb == "uphold" && ev.Kind == modevents.KindComment:
 		res, err := comments.UpholdAppeal(ctx, e.Pool, id, t, rule, code, note)
 		if err != nil {
 			return err
 		}
+		commentState = statep(res.State)
 		phase := ""
 		if res.Event.Phase != nil {
 			phase = *res.Event.Phase
@@ -615,6 +630,8 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		if err != nil {
 			return err
 		}
+		kept := "kept"
+		banResult = &kept
 		line = fmt.Sprintf("%s: upheld (%s)  %s  ban  rev %d", id, code, e.handleOf(ctx, *account), upheld.Rev)
 	case ev.Kind == modevents.KindComment:
 		if rule != nil || code != "" {
@@ -624,6 +641,7 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		if err != nil {
 			return err
 		}
+		commentState = statep(res.State)
 		line = fmt.Sprintf("%s: reversed  %s  comment now %s  %q  rev %d", id, e.handleOf(ctx, *account), res.State, clip(res.Event.Body, 80), res.Event.Rev)
 		if res.Note != "" {
 			line += "  (" + res.Note + ")"
@@ -636,19 +654,50 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 			return errors.New("appeals reverse of a ban lifts it, which needs the bucket (PLAIN_BUCKET_*). Nothing changed")
 		}
 		res, err := e.Auth.Unban(ctx, *account, auth.Unbanning{Rev: rev, Event: &id, Note: note, By: e.operator(), RequireAppeal: true,
-			Log: func(ctx context.Context, tx pgx.Tx, _ string) error { return audit(ctx, tx) }})
+			Claim: e.claimHold, Fence: e.fence, Log: func(ctx context.Context, tx pgx.Tx, _ string) error { return audit(ctx, tx) }})
 		if err != nil {
+			if e.op != nil {
+				e.op.bucket = res.BucketChanged
+			}
 			return err
 		}
+		r := unbanResult(res.Result)
+		banResult = &r
 		line = fmt.Sprintf("%s: reversed  %s  ban lifted (%s)", id, e.handleOf(ctx, *account), res.Result)
 		if res.Event != nil {
 			line += fmt.Sprintf("  rev %d", res.Event.Rev)
 		}
 	}
+	if e.op != nil {
+		e.set(answerFields(ev, verb, answered, answer, logRule, commentState, banResult))
+	}
 	// Printed only once the answer went through: a refused command leaves
 	// stdout empty (docs/moderation-cli.md).
 	e.printf("%s\n", line)
 	return nil
+}
+
+func statep(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// answerFields are an appeal answer's members of its --json object, from
+// its transaction: the decision as it left it, the answer's code as stored, the rule, the
+// comment and a ban's result. An answer always changes its decision: there
+// is no answer that changes nothing (a repeat is refused at the revision).
+func answerFields(ev *modevents.Event, verb string, decision map[string]any, answer *string, rule *int, commentState, banResult *string) map[string]any {
+	var comment, ban any
+	if ev.Comment != nil {
+		comment = map[string]any{"id": *ev.Comment, "state": commentState}
+	}
+	if banResult != nil {
+		ban = map[string]any{"result": *banResult}
+	}
+	return map[string]any{"decision": decision, "verb": map[string]string{"uphold": "upheld", "reverse": "reversed"}[verb],
+		"answer": answer, "rule": rule, "comment": comment, "ban": ban}
 }
 
 // accountHistory is `account history <account_id|@handle> [--json]`

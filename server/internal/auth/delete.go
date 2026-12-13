@@ -199,7 +199,7 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	}
 	// Every phone still signed in learns that the account is gone and
 	// erases what it holds (auth §7.6, review M14).
-	if err := recordEnded(ctx, tx, hashes, EndDeleted, nil, now); err != nil {
+	if err := recordEnded(ctx, tx, hashes, nil, EndDeleted, nil, now); err != nil {
 		return err
 	}
 	// A phone another phone signed out earlier ("Sign in again") still holds

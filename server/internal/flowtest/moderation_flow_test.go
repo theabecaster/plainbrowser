@@ -130,6 +130,7 @@ func TestInviteMintListDelete(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 	for _, l := range lines {
+		e.secret(l)
 		e.secret(strings.ReplaceAll(l, "-", ""))
 	}
 	e.exec(`UPDATE settings SET invite_gate = true`)

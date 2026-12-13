@@ -33,6 +33,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case setupMissing = "setup-missing"
         /// The key did not come on a phone with nothing on it yet: the ask, with Start Fresh.
         case setupFresh = "setup-fresh"
+        /// As `setupFresh`, with another device that can scan: Use Another Device, Start Fresh
+        /// under it (key-recovery-design §2).
+        case setupJoin = "setup-join"
+        /// The standard world on a signed-in device while another shows a code: the Scan Code row.
+        case joinRow = "join-row"
         /// The App Store screenshots' world (`scripts/store-shots.sh`): a few friends and a group,
         /// everything delivered, no link cards (they show other companies' names) and no error.
         case store
@@ -87,6 +92,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var requestCount = 0
     public private(set) var connection: ChatConnection = .online
     public private(set) var setup: ChatSetup?
+    public private(set) var joinAvailable = false
+    public private(set) var pendingJoinIsPad: Bool?
     public let capabilities: ChatCapabilities = .all
     public private(set) var failure: ChatFailure?
 
@@ -144,9 +151,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
         self.now = now
         self.sendDelay = sendDelay
         me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
-        setup = scenario == .setupWaiting ? .waitingForKey : scenario == .setupMissing || scenario == .setupFresh ? .keyMissing : nil
+        setup = scenario == .setupWaiting ? .waitingForKey
+            : scenario == .setupMissing || scenario == .setupFresh || scenario == .setupJoin ? .keyMissing : nil
+        joinAvailable = scenario == .setupJoin
+        if scenario == .joinRow { pendingJoinIsPad = false }
         defer { pageHistories() }
-        guard scenario != .empty, scenario != .setupWaiting, scenario != .setupFresh else { return }
+        guard scenario != .empty, scenario != .setupWaiting, scenario != .setupFresh, scenario != .setupJoin else { return }
         if scenario == .media || scenario == .hidden || scenario == .gallery {
             buildMedia()
             if scenario == .hidden { buildHidden() }
@@ -1357,12 +1367,14 @@ extension MessagesFixtureModel {
     ]
 
     /// The square photo's card. `-PlainFixturePost <address>` (captures and UI tests of the post
-    /// viewer) gives it a real post's address, so its tap opens something that plays.
+    /// viewer) gives it a real post's address, so its tap opens something that plays, or the
+    /// local test server's stand-in for one (`http`, isolated test runs only, with
+    /// `-PlainPostViewTestSite`).
     private nonisolated static let squareCard: PostCard = {
         let arguments = ProcessInfo.processInfo.arguments
         var url = URL(string: "https://www.instagram.com/p/DSquare4567/")!
         if let index = arguments.firstIndex(of: "-PlainFixturePost"), index + 1 < arguments.count,
-           let asked = URL(string: arguments[index + 1]), asked.scheme == "https" {
+           let asked = URL(string: arguments[index + 1]), asked.scheme == "https" || (asked.scheme == "http" && TestIsolation.isActive) {
             url = asked
         }
         return PostCard(

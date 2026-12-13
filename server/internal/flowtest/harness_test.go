@@ -15,7 +15,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -86,6 +85,8 @@ func (h *hooks) DevicesSignedOut(_ context.Context, _ pgx.Tx, _ ids.ID, devices 
 	h.mu.Unlock()
 	return nil
 }
+
+func (h *hooks) SessionsEnded(context.Context, pgx.Tx, ids.ID, []ids.ID) error { return nil }
 
 func (h *hooks) DeleteAccountData(_ context.Context, _ pgx.Tx, account ids.ID, _ time.Time) error {
 	h.mu.Lock()
@@ -164,9 +165,20 @@ func newEnvWith(t *testing.T, realDevices bool) *env {
 	t.Cleanup(func() {
 		// X1: no test's log holds a secret the test handled.
 		logs := e.logs.String()
-		for _, s := range e.secrets {
-			if s != "" && strings.Contains(logs, s) {
-				t.Errorf("X1: the log holds a secret value %q", s)
+		e.mu.Lock()
+		secrets := append([]string(nil), e.secrets...)
+		e.mu.Unlock()
+		seen := make(map[string]struct{}, len(secrets))
+		for _, s := range secrets {
+			if s == "" {
+				continue
+			}
+			if _, dup := seen[s]; dup {
+				continue
+			}
+			seen[s] = struct{}{}
+			if hit, ok := findSecretInLogs(logs, s); ok {
+				t.Error(hit.Report())
 			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -309,6 +321,11 @@ func (e *env) callHeaders(headers map[string]string, addr, method, path, token s
 			e.t.Fatalf("%s %s: body is not JSON: %s", method, path, raw)
 		}
 	}
+	if out.Status >= 200 && out.Status < 300 {
+		if tok := out.str("session_token"); tok != "" {
+			e.secret(tok)
+		}
+	}
 	return out
 }
 
@@ -350,7 +367,7 @@ func (e *env) invite() string {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return code
+	return e.secret(code)
 }
 
 // --- Apple ---
@@ -385,6 +402,7 @@ func (e *env) appleBody(purpose, sub, token string, over map[string]any) map[str
 	n := e.codeN
 	e.mu.Unlock()
 	code := e.secret(fmt.Sprintf("authcode-%d-%s", n, enc.EncodeToString([]byte(sub))))
+	e.secret("refresh-" + code)
 	e.apple.AddCode(code, e.claims(sub, nonce, nil))
 	e.secret(sub)
 	return map[string]any{"purpose": purpose, "nonce": nonce,

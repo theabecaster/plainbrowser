@@ -47,7 +47,7 @@ public protocol CountdownFactsSource: Sendable {
 /// effect lock (plan §5.2).
 public actor CountdownEffectsRunner {
     private struct WaitingTap: Sendable {
-        enum Kind: Sendable { case cant, answer(CountdownAnswer?) }
+        enum Kind: Sendable { case cant, answer(CountdownAnswer?), plainReaction }
         var kind: Kind, fromRow: Bool, fired: Bool, rang: Bool
     }
 
@@ -164,6 +164,16 @@ public actor CountdownEffectsRunner {
         schedulePass()
     }
 
+    /// A plain emoji reaction replaced any prior In/Late answer on this countdown (plan §5.2 item 6).
+    public func handlePlainReaction(key: String) async {
+        resetPassGuards()
+        if !(waitingTaps[key]?.isEmpty ?? true) {
+            queueWaitingTap(WaitingTap(kind: .plainReaction, fromRow: false, fired: false, rang: false), for: key); return
+        }
+        await takePlainReaction(for: key)
+        schedulePass()
+    }
+
     public func handleHide(key: String) async {
         resetPassGuards(); await removeFirst(keys: [key], reach: .hide); await syncRecordAndFastRedraw(for: key); schedulePass()
     }
@@ -271,6 +281,9 @@ public actor CountdownEffectsRunner {
                 continue
             }
             break
+        }
+        if snap.ctx.signOutOpenForAccountTag != nil {
+            snap = await closeSignOutIfClean(snap)
         }
 
         // Step 6: reschedule single boundary task for the earliest future boundary.
@@ -430,9 +443,7 @@ public actor CountdownEffectsRunner {
     }
 
     private func closeSignOutIfClean(_ initial: PassSnapshot) async -> PassSnapshot {
-        guard let signOutTag = initial.ctx.signOutOpenForAccountTag, !signOutTag.isEmpty,
-              initial.ctx.signedInAccountTag == nil || initial.ctx.signedInAccountTag == signOutTag
-        else { return initial }
+        guard let signOutTag = initial.ctx.signOutOpenForAccountTag, !signOutTag.isEmpty else { return initial }
 
         guard !initial.allInputs.contains(where: { input in
             (input.pendingRequest.map { CountdownEffects.isPending(input) && ($0.accountTag == signOutTag || $0.accountTag == nil) } ?? false)
@@ -442,11 +453,13 @@ public actor CountdownEffectsRunner {
 
         let remainingRecords = initial.records.filter { $0.value.accountTag != signOutTag && !$0.value.accountTag.isEmpty }
         if remainingRecords != initial.records { await recordStore.write(revCounter: initial.revCounter, records: remainingRecords) }
-        for key in initial.keys {
-            guard let input = initial.inputsByKey[key], input.local.rem == .armed else { continue }
-            let fired = CountdownEffects.firedEvidence(input, initial.ctx)
-            await updateLocal(input.local, for: key, accountTag: signOutTag, onlyIfChanged: true) {
-                CountdownEffects.recordResult(&$0, result: .removed(.fired, fired: fired, rang: false), byOp: false)
+        if initial.ctx.signedInAccountTag == nil || initial.ctx.signedInAccountTag == signOutTag {
+            for key in initial.keys {
+                guard let input = initial.inputsByKey[key], input.local.rem == .armed else { continue }
+                let fired = CountdownEffects.firedEvidence(input, initial.ctx)
+                await updateLocal(input.local, for: key, accountTag: signOutTag, onlyIfChanged: true) {
+                    CountdownEffects.recordResult(&$0, result: .removed(.fired, fired: fired, rang: false), byOp: false)
+                }
             }
         }
         await facts.completeSignOut(for: signOutTag)
@@ -489,6 +502,7 @@ public actor CountdownEffectsRunner {
                     switch tap.kind {
                     case .cant: await takeCant(key: key, fromRow: tap.fromRow, priorFired: tap.fired, priorRang: tap.rang)
                     case .answer(let answer): await takeAnswer(answer, for: key, fromRow: tap.fromRow)
+                    case .plainReaction: await takePlainReaction(for: key)
                     }
                 }
             }
@@ -561,6 +575,11 @@ public actor CountdownEffectsRunner {
             if answer?.asksForReminder == true, outcome == .accepted, local.stopMark { Self.clearStop(in: &local, clearMark: true) }
             if outcome != .accepted, fromRow { local.rowAnsweredNothing = true }
         }
+        await syncRecordAndFastRedraw(for: key)
+    }
+
+    private func takePlainReaction(for key: String) async {
+        await removeFirst(keys: [key], reach: .pending)
         await syncRecordAndFastRedraw(for: key)
     }
 
@@ -653,7 +672,7 @@ public actor CountdownEffectsRunner {
             pendingID: atOnce.request ? targetID : nil,
             deliveredID: atOnce.row ? (input.deliveredRow?.id ?? targetID) : nil
         )
-        if record {
+        if record, !(atOnce.why == .notSignedIn && ctx.signedInAccountTag != nil) {
             await updateLocal(input.local, for: atOnce.key, accountTag: ctx.signedInAccountTag, onlyIfChanged: true) {
                 CountdownEffects.recordResult(&$0, result: .removed(atOnce.why.readback, fired: fired, rang: rang), byOp: false)
             }

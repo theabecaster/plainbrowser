@@ -62,15 +62,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var sweepAgain = false
     /// The incoming requests' askers the request rows were last cleared against.
     private var clearedRequests: Set<String>?
-    /// The countdowns' reminders are being reconciled (one at a time; another run follows).
-    private var countdownTask: Task<Void, Never>?
-    private var countdownRunning = false
-    private var clearedCountdowns = false
-    private var countdownDirty = false
-    /// A sign-out's clearing waits for the pass on its way, then runs alone (code review B2 #9).
-    private var countdownClear = false
-    /// The next zero or settle: one more pass then (B2 #11).
-    private var countdownBoundary: Task<Void, Never>?
+    /// Process-wide countdown effects runner (build/l2-design-plan.md §5.1, §5.2); nil in delegate tests.
+    let effectsRunner: CountdownEffectsRunner?
+    private var wasSignedInForCountdowns = false
+    private var lastCountdownAccountTag: String?
     private var timeObserver: (any NSObjectProtocol)?
 
     /// - Parameters:
@@ -99,13 +94,15 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         openNotices: @escaping @MainActor () -> Void = {},
         accountUpdated: @escaping @MainActor () -> Void = {},
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
-        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil
+        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
+        effectsRunner: CountdownEffectsRunner? = nil
     ) -> MessagesNotifications {
         let n = MessagesNotifications(
             service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
             keepAlive: keepAlive, open: open, openRequests: openRequests, openCommentMention: openCommentMention,
             openNotices: openNotices, accountUpdated: accountUpdated,
-            prepareOpen: prepareOpen, prepareOpenRequests: prepareOpenRequests
+            prepareOpen: prepareOpen, prepareOpenRequests: prepareOpenRequests,
+            effectsRunner: effectsRunner
         )
         current = n
         // An isolated test run never asks for permission, registers a token, or touches the
@@ -123,12 +120,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         ) { _ in
             Task { @MainActor in MessagesNotifications.current?.appBecameActive() }
         }
-        // A time change: every pending reminder is set again from server time (chat-timer-plan §14.8 R21).
+        // A time change: updates App Group offset, Live Activity staleDates, and pending reminders
+        // from server time (l2-design-plan §5.2 item 12; chat-timer-plan §14.8 R21).
         n.timeObserver = NotificationCenter.default.addObserver(
             forName: Notification.Name("UIApplicationSignificantTimeChangeNotification"), object: nil, queue: .main
         ) { _ in
             Task { @MainActor in
-                MessagesNotifications.current?.reconcileCountdowns(force: true)
+                MessagesNotifications.current?.handleTimeChange()
                 // Open chats convert their countdowns' ends again (code review B2 #15).
                 MessagesNotifications.current?.service.reloadOpenThreads()
             }
@@ -148,12 +146,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
         prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
         resolveThread: (@MainActor (String) async -> String?)? = nil,
-        badgeCenter: any BadgeCenter = SystemBadgeCenter()
+        badgeCenter: any BadgeCenter = SystemBadgeCenter(),
+        effectsRunner: CountdownEffectsRunner? = nil
     ) {
         self.openCommentMention = openCommentMention
         self.openNotices = openNotices
         self.accountUpdated = accountUpdated
         self.badgeCenter = badgeCenter
+        self.effectsRunner = effectsRunner
         self.service = service
         self.secrets = secrets
         self.environment = environment
@@ -275,9 +275,16 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             clear(conversations: read)
             followHiding()
             reconcileRequests()
-            // Read here so every change of messages (a local answer, a drain) reconciles.
-            _ = service.countdownRevision
-            reconcileCountdowns()
+            if !wasSignedInForCountdowns {
+                wasSignedInForCountdowns = true
+                Task { [weak self] in
+                    guard let self else { return }
+                    if let tag = await self.service.countdownAccountTag() {
+                        self.lastCountdownAccountTag = tag
+                    }
+                }
+                reconcileCountdowns()
+            }
         }
         let badge = NotificationBadge.rule(account: service.account, connection: service.connection, unread: service.unreadCount)
         if badge == .clear {
@@ -287,12 +294,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             registeredFor = nil
             clearedRequests = nil
             // Its countdowns' reminders and cards go with it (chat-timer-plan §14 P11).
-            if !clearedCountdowns {
-                clearedCountdowns = true
-                clearCountdowns()
+            if wasSignedInForCountdowns {
+                wasSignedInForCountdowns = false
+                let tag = lastCountdownAccountTag
+                lastCountdownAccountTag = nil
+                clearCountdowns(accountTag: tag)
             }
-        } else {
-            clearedCountdowns = false
         }
         applyBadge(badge)
     }
@@ -315,7 +322,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// Runs at each return to Plain. Internal for the tests.
     func clearIfSignedOut() {
         let badge = NotificationBadge.rule(account: service.account, connection: service.connection, unread: service.unreadCount)
-        if badge == .clear { applyBadge(.clear) }
+        if badge == .clear {
+            applyBadge(.clear)
+            let tag = lastCountdownAccountTag
+            lastCountdownAccountTag = nil
+            clearCountdowns(accountTag: tag)
+        }
     }
 
     /// Asks iOS for the device token when notifications are allowed, and never prompts: the one
@@ -344,65 +356,40 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         // A request row delivered while Plain was away, after its request was answered, goes now.
         clearedRequests = nil
         reconcileRequests()
-        reconcileCountdowns()
-    }
-
-    /// The reminders at zero follow the countdowns (chat-timer-plan §13.3): coalesced, so a burst
-    /// of changes makes one pass. `force`: every pending one is set again (a time change, R21).
-    /// One pass at a time: a request during a pass marks it dirty and one more pass follows, so an
-    /// older pass never lands after a newer one. `force` is accepted for the time change: every
-    /// pass sets each armed reminder again from server time anyway (R21).
-    func reconcileCountdowns(force: Bool = false) {
-        guard !TestIsolation.isActive else { return }
-        countdownDirty = true
-        runCountdownPasses()
-    }
-
-    private func runCountdownPasses() {
-        guard !countdownRunning else { return }
-        countdownRunning = true
-        countdownTask = Task { @MainActor [weak self] in
-            // Coalesced: a burst of changes makes one pass after it settles.
-            try? await Task.sleep(for: .milliseconds(300))
-            while let self, self.countdownDirty || self.countdownClear {
-                if self.countdownClear {
-                    self.countdownClear = false
-                    await self.clearCountdownsNow()
-                    continue
-                }
-                // R2: never from a half-read queue; a cancel may be on the next page. Bounded.
-                for _ in 0..<150 where await self.service.countdownCatchingUp() {
-                    try? await Task.sleep(for: .milliseconds(200))
-                }
-                self.countdownDirty = false
-                let next = await CountdownReminders.reconcile(service: self.service, center: self.center, openConversation: self.service.visibleConversationID)
-                self.countdownBoundary?.cancel()
-                self.countdownBoundary = next.map { seconds in
-                    Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .seconds(seconds + 0.5))
-                        guard !Task.isCancelled else { return }
-                        self?.reconcileCountdowns()
-                    }
-                }
-            }
-            self?.countdownRunning = false
+        // Trigger 2 (l2-design-plan §5.2): foreground clears startRefused and runs a pass.
+        if let runner = effectsRunner {
+            Task { await runner.handleForeground() }
         }
     }
 
-    /// Signed out (or the session ended): every reminder and card of the account goes (§14 P11).
-    func clearCountdowns() {
-        guard !TestIsolation.isActive else { return }
-        countdownBoundary?.cancel()
-        countdownClear = true
-        runCountdownPasses()
+    /// Schedules a serial countdown effects pass (`force`: routes as a time change; §5.2 item 12).
+    func reconcileCountdowns(force: Bool = false) {
+        guard !TestIsolation.isActive, let runner = effectsRunner else { return }
+        Task {
+            if force {
+                await runner.handleTimeChange()
+            } else {
+                await runner.schedulePass()
+            }
+        }
     }
 
-    private func clearCountdownsNow() async {
-        let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(CountdownNotifications.reminderPrefix) }
-        let delivered = await center.deliveredNotifications().map(\.request.identifier).filter { $0.hasPrefix(CountdownNotifications.reminderPrefix) }
-        center.removePendingNotificationRequests(withIdentifiers: pending)
-        center.removeDeliveredNotifications(withIdentifiers: delivered)
-        CountdownReminders.passed?()
+    /// Trigger 12 (l2-design-plan §5.2): significant time / timezone change.
+    func handleTimeChange() {
+        guard !TestIsolation.isActive, let runner = effectsRunner else { return }
+        Task { await runner.handleTimeChange() }
+    }
+
+    /// Signed out (or the session ended): routes through `CountdownEffectsRunner` (§5.2 item 8, §14 P11).
+    func clearCountdowns(accountTag: String? = nil) {
+        guard !TestIsolation.isActive, let runner = effectsRunner else { return }
+        Task {
+            if let accountTag, !accountTag.isEmpty {
+                await runner.handleSignOut(accountTag: accountTag)
+            } else {
+                await runner.schedulePass()
+            }
+        }
     }
 
     private func didRegister(token: Data) {
@@ -724,14 +711,28 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
-    /// In, Late or Can't from a countdown's row (chat-timer-plan §5.2): answered in the background
-    /// like Reply, usable on a locked phone (D7). On a countdown that ended or stopped it does
-    /// nothing but take the stale row away (§14.8 R14).
+    /// In, Late or Can't from a countdown's row (chat-timer-plan §5.2; l2-design-plan §5.2 items
+    /// 5–6): routes through `CountdownEffectsRunner` with `fromRow: true` so Can't / In / Late
+    /// fast paths run at once and a stale row that answers nothing is removed (`rowAnsweredNothing`).
     private func answerCountdown(_ answer: CountdownAnswer, response: ReceivedResponse) async {
-        guard let message = response.message, let conversation = response.conversation else { return }
-        Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "notification")
         let end = keepAlive()
         defer { end() }
+        if let runner = effectsRunner {
+            let key = response.countdownKey ?? CountdownNotifications.parseReminderID(response.identifier)?.key
+            if let key, !key.isEmpty {
+                if answer == .out {
+                    Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "notification")
+                    await runner.handleCant(key: key, fromRow: true)
+                } else {
+                    await runner.handleAnswer(answer, for: key, fromRow: true)
+                }
+                _ = await service.sendDueNow(within: TimeInterval(NotificationChoices.replyWait))
+                await runner.runPassAndWait()
+                return
+            }
+        }
+        guard let message = response.message, let conversation = response.conversation else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "notification")
         do {
             try await service.answerCountdown(answer, messageID: message, conversationID: conversation)
             _ = await service.sendDueNow(within: TimeInterval(NotificationChoices.replyWait))
@@ -744,8 +745,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     /// One pass, awaited (the background time of a notification action ends after it).
     public func reconcileCountdownsAndWait() async {
-        reconcileCountdowns()
-        await countdownTask?.value
+        guard !TestIsolation.isActive, let runner = effectsRunner else { return }
+        await runner.runPassAndWait()
     }
 
     /// A tap on a reminder opens its chat; the sender's Nudge first puts the mentions of who said

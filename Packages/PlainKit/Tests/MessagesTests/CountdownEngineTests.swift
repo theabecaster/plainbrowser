@@ -346,22 +346,43 @@ import Testing
         await stop([ana, ben])
     }
 
-    /// The reminder inputs: Ben's In makes his countdown remindable; the sender's own is.
+    /// Engine facts & persistence: Ben's In makes his countdown armable; the sender's own is;
+    /// local state persists through `EngineCountdownFacts` + `CountdownAccountEffectsStore`.
     @Test func reminderInputsFollowTheAnswers() async throws {
         let ana = try await person("ana"), ben = try await person("ben")
         let group = try await group(of: ana, with: [ben])
         let id = await sendCountdown(ana, "go", seconds: 600, in: group)
         try await eventually("Ben has it") { await countdown(ben, id, in: group)?.phase == .running }
         try await ben.engine.answerCountdown(.going, messageID: id, conversationID: group)
-        let inputs = await ben.engine.countdownReminderInputs()
-        let mine = try #require(inputs.first { $0.messageID == id })
-        #expect(mine.myAnswer == .going && mine.phase == .running && mine.member && !mine.isMine)
-        let plan = CountdownReminderPlanner.plan(inputs, serverNowMs: await ben.engine.serverNowMs, pending: [], delivered: [])
-        #expect(plan.schedule.count == 1)
-        try await eventually("Ana's own") { await ana.engine.countdownReminderInputs().first { $0.messageID == id }?.isMine == true }
-        // A tap's consent: noted, then the planner's records come back.
-        await ben.engine.noteCountdownReminders(armed: [mine.key: mine.endServerMs], cleared: [], consumed: [], suppressed: [])
-        #expect(await ben.engine.countdownReminderInputs().first { $0.key == mine.key }?.armed == true)
+
+        let nowMs = await ben.engine.serverNowMs
+        let benClock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let anaClock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let benFacts = EngineCountdownFacts(engine: ben.engine, clock: benClock)
+        let anaFacts = EngineCountdownFacts(engine: ana.engine, clock: anaClock)
+
+        let benSnap = await benFacts.snapshot()
+        let mine = try #require(benSnap.foldsByKey.values.first { $0.messageID == id })
+        #expect(mine.effectiveAnswer == .going && mine.state == .running && mine.member && !mine.isMine)
+        let benCtx = benFacts.phoneContext(from: benSnap)
+        let benInput = CountdownKeyInput(key: mine.key, fold: mine, local: benSnap.localByKey[mine.key] ?? CountdownLocalState())
+        let desired = CountdownEffects.desired(benInput, benCtx, totalLiveCards: 0, .default)
+        #expect(desired.add == true)
+
+        try await eventually("Ana's own") {
+            let snap = await anaFacts.snapshot()
+            let fold = snap.foldsByKey.values.first { $0.messageID == id }
+            return fold?.isMine == true && fold?.goingNames == ["ben"]
+        }
+
+        // Local state persisted via `saveLocalState` reloads on the next snapshot.
+        var armed = CountdownLocalState()
+        armed.rem = .armed
+        armed.remFireServerMs = mine.endServerMs
+        await benFacts.saveLocalState(armed, for: mine.key, accountTag: benSnap.signedInAccountTag)
+        let reloaded = await benFacts.snapshot()
+        #expect(reloaded.localByKey[mine.key]?.rem == .armed)
+        #expect(reloaded.localByKey[mine.key]?.remFireServerMs == mine.endServerMs)
         await stop([ana, ben])
     }
 

@@ -66,6 +66,7 @@ extension MessagesEngine {
             if caughtUp {
                 queueCaughtUpOnce = true
                 queueDrainsCompleted += 1
+                notifyCountdownDrained()
             }
             if Task.isCancelled { break }
             guard caughtUp else {
@@ -394,6 +395,7 @@ extension MessagesEngine {
             await MessagesEngine.$batchEpoch.withValue(nil) { await publishAll() }
             guard !batchIsStale, self.token == used, self.store === startStore else { return false }
             for conversation in touched { emit(.messagesChanged(conversationID: conversation.uuidString)) }
+            notifyCountdownDrained()
             wakeOutbox()
         } else {
             // A device list or a deleted account changes what the extensions trust, with no
@@ -537,6 +539,7 @@ extension MessagesEngine {
             guard !batchIsStale else { return nil }
             if !forget.isEmpty { Task { await self.flushHistory() } }
             if state == .deleted {
+                notifyCountdownDeleteConversation()
                 // Deleted on another phone: its photo's file goes here now, not at some later sweep.
                 await sweepAttachmentFiles()
             } else if state == .active {
@@ -576,7 +579,12 @@ extension MessagesEngine {
             }
             guard !batchIsStale else { return nil }
             // Blocked on another of the account's devices: their bubble leaves here too.
-            if r.blocked { await typingEnded(byBlocked: r.accountID) }
+            if r.blocked {
+                await typingEnded(byBlocked: r.accountID)
+                notifyCountdownBlock()
+            } else {
+                notifyCountdownDrained()
+            }
             return own.account
         case .void(let r):
             try await store.write { db in try self.commitQueue(r.q, in: db) }
@@ -1313,7 +1321,10 @@ extension MessagesEngine {
         }
         if !moved.isEmpty, !batchIsStale {
             await MessagesEngine.$batchEpoch.withValue(nil) { await publishAll() }
-            if !batchIsStale { for c in moved { emit(.messagesChanged(conversationID: c.uuidString)) } }
+            if !batchIsStale {
+                for c in moved { emit(.messagesChanged(conversationID: c.uuidString)) }
+                notifyCountdownDrained()
+            }
         }
         return moved
     }
@@ -1420,7 +1431,10 @@ extension MessagesEngine {
         }
         if !touched.isEmpty, !batchIsStale {
             await MessagesEngine.$batchEpoch.withValue(nil) { await publishAll() }
-            if !batchIsStale { for c in touched { emit(.messagesChanged(conversationID: c.uuidString)) } }
+            if !batchIsStale {
+                for c in touched { emit(.messagesChanged(conversationID: c.uuidString)) }
+                notifyCountdownDrained()
+            }
         }
     }
 }

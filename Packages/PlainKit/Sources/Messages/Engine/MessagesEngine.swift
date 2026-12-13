@@ -260,6 +260,14 @@ actor MessagesEngine: MessagesBackend {
     var queueCaughtUpOnce = false
     /// Queue reads that reached the end, counted: a pushed card waits for one after it was seen.
     var queueDrainsCompleted = 0
+    /// Process-wide countdown effects runner (weakly held to avoid a retain cycle through
+    /// `EngineCountdownFacts`).
+    nonisolated let countdownEffectsBox = CountdownEffectsHolder()
+    var countdownEffects: CountdownEffectsRunner? { countdownEffectsBox.get() }
+    nonisolated func attachCountdownEffects(_ runner: CountdownEffectsRunner?) { countdownEffectsBox.set(runner) }
+    /// In-flight sign-out fast-path task kicked off by `performEraseLocal` / session end so
+    /// `signOut()`, `deleteAccount()`, and `confirmAccountSwitch()` can await `handleSignOut`.
+    var lastCountdownSignOutTask: Task<Void, Never>?
     var pushRegistering = false
     var pushRegisterAgain = false
     /// What the last snapshot written for the extensions was made from (its trust generation,
@@ -1026,6 +1034,8 @@ actor MessagesEngine: MessagesBackend {
             // removed this device or replaced the key: its checkpoint goes now, whether or not
             // its note or its delete above worked (a locked phone, a full disk: review adv24).
             if reason == .replaced || reason == .removed { session?.dropJoinCheckpoint() }
+            let signOutTag = session.flatMap { ID16(uuidString: $0.accountID) }
+                .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
@@ -1049,6 +1059,7 @@ actor MessagesEngine: MessagesBackend {
             token = nil
             stopLoops()
             emitAccount()
+            notifyCountdownSignOut(accountTag: signOutTag)
         case "account_banned":
             // A fact newer than any status ask under way, each time the server says it: their
             // answers say nothing now.
@@ -1059,10 +1070,13 @@ actor MessagesEngine: MessagesBackend {
                 if asksRule, session?.bannedRule == nil { Task { _ = try? await self.banRule() } }
                 return
             }
+            let signOutTag = session.flatMap { ID16(uuidString: $0.accountID) }
+                .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
             session?.banned = true
             saveSession()
             stopLoops()
             emitAccount()
+            notifyCountdownSignOut(accountTag: signOutTag)
             if asksRule { Task { _ = try? await self.banRule() } }
         case "upgrade_required":
             // Kept: later events must not flip the screen back (account minors).

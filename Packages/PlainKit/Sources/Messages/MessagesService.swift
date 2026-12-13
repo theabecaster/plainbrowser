@@ -104,6 +104,8 @@ public final class MessagesService {
     public private(set) var holdsJoinedKey = false
 
     @ObservationIgnored let backend: any MessagesBackend
+    /// Process-wide countdown effects runner attached at app startup (nil for preview/unit fixtures).
+    @ObservationIgnored public private(set) var countdownEffects: CountdownEffectsRunner?
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     /// How many times each conversation's messages changed (`messagesCommitted` and
     /// `messagesChanged`), by lowercase id.
@@ -177,8 +179,6 @@ public final class MessagesService {
         case .messagesChanged(let id):
             messageChanges[id.lowercased(), default: 0] += 1
             threads[id]?.thread?.reload()
-            // Countdowns' reminders and cards follow every change of messages (chat-timer-plan §13.3).
-            countdownRevision &+= 1
         case .transfer(_, let message, let fraction):
             if transfers[message] != fraction { transfers[message] = fraction }
         case .typing(let id, let people):
@@ -213,6 +213,18 @@ public final class MessagesService {
     public func messageChangeCount(for conversationID: String) -> Int { messageChanges[conversationID.lowercased()] ?? 0 }
 
     // MARK: Lifecycle
+
+    /// Attaches the process-wide `CountdownEffectsRunner` to both the service and its engine.
+    public func attachCountdownEffects(_ runner: CountdownEffectsRunner?) {
+        countdownEffects = runner
+        (backend as? MessagesEngine)?.attachCountdownEffects(runner)
+    }
+
+    /// Returns the signed-in account's opaque countdown tag off the main thread, or nil when
+    /// signed out or when the per-install secret is unreadable.
+    func countdownAccountTag() async -> String? {
+        await (backend as? MessagesEngine)?.countdownAccountTag()
+    }
 
     /// Call when the app becomes active and when it leaves the foreground. The event stream is
     /// held only while active (docs/messages-api.md §6, client rule 1). Nothing runs at launch
@@ -332,8 +344,6 @@ public final class MessagesService {
     public func delete(_ request: FriendRequest) async throws { try await backend.delete(requestID: request.id) }
     public func block(accountID: String) async throws {
         try await backend.setBlocked(true, accountID: accountID)
-        // Their countdowns' reminders and cards go now (§14 P6, R4).
-        countdownRevision &+= 1
     }
     public func unblock(accountID: String) async throws { try await backend.setBlocked(false, accountID: accountID) }
 
@@ -527,7 +537,17 @@ public final class MessagesService {
     }
 
     /// Answers a countdown (In, Late, Can't; nil takes the answer back) (chat-timer-plan §13.2).
+    /// When `countdownEffects` is attached, routes through the runner first so Can't / In / Late
+    /// fast paths run at once before awaiting network work (l2-design-plan §5.2 items 5–6).
     public func answerCountdown(_ answer: CountdownAnswer?, to message: MessageItem) async throws {
+        if let runner = countdownEffects, let key = message.countdown?.key, !key.isEmpty {
+            if answer == .out {
+                await runner.handleCant(key: key, fromRow: false)
+            } else {
+                await runner.handleAnswer(answer, for: key, fromRow: false)
+            }
+            return
+        }
         try await backend.answerCountdown(answer, messageID: message.id, conversationID: message.conversationID)
     }
 
@@ -541,13 +561,6 @@ public final class MessagesService {
     /// been launched in the background.
     public func answerCountdown(_ answer: CountdownAnswer, messageID: String, conversationID: String) async throws {
         try await backend.answerCountdown(answer, messageID: messageID, conversationID: conversationID)
-    }
-
-    /// The countdowns the reminder and Live Activity planners look at (chat-timer-plan §13.3).
-    public func countdownReminderInputs() async -> [CountdownReminderInput] { await backend.countdownReminderInputs() }
-
-    public func noteCountdownReminders(armed: [String: UInt64], cleared: [String], consumed: [String], suppressed: [String]) async {
-        await backend.noteCountdownReminders(armed: armed, cleared: cleared, consumed: consumed, suppressed: suppressed)
     }
 
     public func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) {
@@ -572,10 +585,6 @@ public final class MessagesService {
 
     public func countdownNudgeHandles(key: String, conversationID: String) async -> [String] {
         await backend.countdownNudgeHandles(key: key, conversationID: conversationID)
-    }
-
-    public func noteCountdownActivity(key: String, activityID: String?, dismissed: Bool) async {
-        await backend.noteCountdownActivity(key: key, activityID: activityID, dismissed: dismissed)
     }
 
     /// Removes a message from this device only.
@@ -607,8 +616,6 @@ public final class MessagesService {
     /// is read at once and the server holds its pushes.
     public func setVisible(_ visible: Bool, conversationID: String) {
         if visible { visibleConversationID = conversationID } else if visibleConversationID == conversationID { visibleConversationID = nil }
-        // Opening a chat takes its delivered reminder away (R16), even with nothing to read.
-        if visible { countdownRevision &+= 1 }
         Task { await backend.setVisible(visible, conversationID: conversationID) }
     }
 

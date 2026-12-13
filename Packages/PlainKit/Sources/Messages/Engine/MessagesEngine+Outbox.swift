@@ -545,6 +545,7 @@ extension MessagesEngine {
         if changed {
             await publishAll()
             emit(.messagesChanged(conversationID: item.conversation.uuidString))
+            notifyCountdownDrained()
         }
         return true
     }

@@ -834,6 +834,7 @@ extension MessagesEngine {
         if result.readNow, heldID != nil { await flushReceipts() }
         if result.wake { wakeOutbox() }
         if result.erased {
+            if case .sync(.deleteConversation) = body { notifyCountdownDeleteConversation() }
             await sweepAttachmentFiles()
             // The App Group holds only what the store names now.
             await writeTrustSnapshotIfNeeded(force: true)

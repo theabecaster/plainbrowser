@@ -226,10 +226,6 @@ protocol MessagesBackend: Sendable {
     /// sender's +5 Min or Cancel Countdown, whose message says `words`.
     func answerCountdown(_ answer: CountdownAnswer?, messageID: String, conversationID: String) async throws
     func changeCountdown(messageID: String, conversationID: String, change: CountdownChange, words: String) async throws
-    /// The countdowns the reminder and Live Activity planners look at, and what they did.
-    func countdownReminderInputs() async -> [CountdownReminderInput]
-    func noteCountdownReminders(armed: [String: UInt64], cleared: [String], consumed: [String], suppressed: [String]) async
-    func noteCountdownActivity(key: String, activityID: String?, dismissed: Bool) async
     func countdownNudgeHandles(key: String, conversationID: String) async -> [String]
     func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int)
     func registerActivityToken(_ token: Data?) async
@@ -267,9 +263,6 @@ extension MessagesBackend {
     func changeCountdown(messageID: String, conversationID: String, change: CountdownChange, words: String) async throws {
         throw MessagesError.notAllowed
     }
-    func countdownReminderInputs() async -> [CountdownReminderInput] { [] }
-    func noteCountdownReminders(armed: [String: UInt64], cleared: [String], consumed: [String], suppressed: [String]) async {}
-    func noteCountdownActivity(key: String, activityID: String?, dismissed: Bool) async {}
     func countdownNudgeHandles(key: String, conversationID: String) async -> [String] { [] }
     func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) { (0, 0) }
     func registerActivityToken(_ token: Data?) async {}

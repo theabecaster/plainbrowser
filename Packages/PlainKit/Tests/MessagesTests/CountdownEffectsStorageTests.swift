@@ -559,9 +559,7 @@ import Testing
         let anaFacts = EngineCountdownFacts(engine: ana.engine, clock: anaClock)
         let cyFacts = EngineCountdownFacts(engine: cy.engine, clock: cyClock)
 
-        // 1. Held countdown produces the exact same fold fields as the old planner input.
-        let benOldInputs = await ben.engine.countdownReminderInputs()
-        let benOld = try #require(benOldInputs.first { $0.messageID == msgID })
+        // 1. Held countdown produces exact fold fields, lead-time gates, and sender goingNames.
         let benSnap = await benFacts.snapshot()
         let benAccountStr = await ben.accountID
         let benAccountID = try #require(ID16(uuidString: benAccountStr))
@@ -569,37 +567,30 @@ import Testing
         #expect(benSnap.signedInAccountTag != nil)
         #expect(benSnap.signedInAccountTag == expectedBenTag)
 
-        let benFold = try #require(benSnap.foldsByKey[benOld.key])
-        #expect(benFold.key == benOld.key)
-        #expect(benFold.conversationID == benOld.conversationID)
-        #expect(benFold.messageID == benOld.messageID)
-        #expect(benFold.thread == benOld.thread)
-        #expect(benFold.title == benOld.title)
-        #expect(benFold.senderName == benOld.senderName)
-        #expect(benFold.senderAccountID == benOld.sender)
-        #expect(benFold.isGroup == benOld.isGroup)
-        #expect(benFold.label == benOld.label)
-        #expect(benFold.seq == benOld.seq)
-        #expect(benFold.startServerMs == benOld.startServerMs)
-        #expect(benFold.endServerMs == benOld.endServerMs)
-        #expect(benFold.isHidden == benOld.isHidden)
-        #expect(benFold.isMuted == benOld.muted)
-        #expect(benFold.isMine == benOld.isMine)
-        #expect(benFold.effectiveAnswer == benOld.myAnswer)
-        #expect(benFold.selectionAnswer == benOld.myAnswer)
-        #expect(benFold.goingNames == benOld.goingNames)
-        #expect(benFold.member == benOld.member)
-        #expect(benFold.senderBlocked == benOld.senderBlocked)
+        let benFold = try #require(benSnap.foldsByKey.values.first { $0.messageID == msgID })
+        let key = benFold.key
+        #expect(benFold.conversationID == group)
+        #expect(benFold.messageID == msgID)
+        #expect(benFold.isGroup == true)
+        #expect(benFold.label == "I'm on")
+        #expect(benFold.isHidden == false)
+        #expect(benFold.isMuted == false)
+        #expect(benFold.isMine == false)
+        #expect(benFold.effectiveAnswer == .going)
+        #expect(benFold.selectionAnswer == .going)
+        #expect(benFold.goingNames == ["ben"])
+        #expect(benFold.member == true)
+        #expect(benFold.senderBlocked == false)
         #expect(benFold.state == .running && benFold.held == true && benFold.void == false)
         #expect(benFold.historyIncomplete == false)
-        #expect(!benSnap.leftKeys.contains(benOld.key))
+        #expect(!benSnap.leftKeys.contains(key))
 
-        // Lead-time gates on CountdownKeyInput match the old reminder & activity planners (5 s / 30 s).
+        // Lead-time gates on CountdownKeyInput (5 s reminder, 30 s Live Activity).
         let benKeyInput = CountdownKeyInput(
-            key: benFold.key,
+            key: key,
             fold: benFold,
-            local: benSnap.localByKey[benFold.key] ?? CountdownLocalState(),
-            conversationLeft: benSnap.leftKeys.contains(benFold.key)
+            local: benSnap.localByKey[key] ?? CountdownLocalState(),
+            conversationLeft: benSnap.leftKeys.contains(key)
         )
         let cfg = CountdownEffectsConfig.default
         let ctxFull = benFacts.phoneContext(from: benSnap, showPreviewsAlways: true)
@@ -610,50 +601,39 @@ import Testing
         ctxTenLeft.serverNowMs = benFold.endServerMs - 10_000
         #expect(CountdownEffects.armable(benKeyInput, ctxTenLeft, cfg) == true)
         #expect(CountdownEffects.cardStartable(benKeyInput, totalLiveCards: 0, ctxTenLeft, cfg) == false)
-        let oldPlanTenRem = CountdownReminderPlanner.plan([benOld], serverNowMs: benFold.endServerMs - 10_000, pending: [], delivered: [])
-        let oldPlanTenCard = CountdownActivityPlanner.plan([benOld], serverNowMs: benFold.endServerMs - 10_000, live: [], canStart: true)
-        #expect(oldPlanTenRem.schedule.count == 1 && oldPlanTenCard.show.isEmpty)
 
         var ctxFourLeft = ctxFull
         ctxFourLeft.serverNowMs = benFold.endServerMs - 4_000
         #expect(CountdownEffects.armable(benKeyInput, ctxFourLeft, cfg) == false)
         #expect(CountdownEffects.cardStartable(benKeyInput, totalLiveCards: 0, ctxFourLeft, cfg) == false)
-        let oldPlanFourRem = CountdownReminderPlanner.plan([benOld], serverNowMs: benFold.endServerMs - 4_000, pending: [], delivered: [])
-        let oldPlanFourCard = CountdownActivityPlanner.plan([benOld], serverNowMs: benFold.endServerMs - 4_000, live: [], canStart: true)
-        #expect(oldPlanFourRem.schedule.isEmpty && oldPlanFourCard.show.isEmpty)
 
-        // Sender's goingNames and isMine match old planner input.
-        let anaOldInputs = await ana.engine.countdownReminderInputs()
-        let anaOld = try #require(anaOldInputs.first { $0.messageID == msgID })
+        // Sender's goingNames and isMine.
         let anaSnap = await anaFacts.snapshot()
-        let anaFold = try #require(anaSnap.foldsByKey[anaOld.key])
+        let anaFold = try #require(anaSnap.foldsByKey[key])
         #expect(anaFold.isMine == true)
-        #expect(anaFold.goingNames == anaOld.goingNames)
         #expect(anaFold.goingNames == ["ben"])
 
         // Hide flips isHidden and redacts computed record.
         let hid = await ben.engine.setHidden(true, messageID: msgID, conversationID: group)
         #expect(hid == true)
-        let benHiddenOldInputs = await ben.engine.countdownReminderInputs()
-        let benHiddenOld = try #require(benHiddenOldInputs.first { $0.messageID == msgID })
         let benHiddenSnap = await benFacts.snapshot()
-        let benHiddenFold = try #require(benHiddenSnap.foldsByKey[benOld.key])
-        #expect(benHiddenFold.isHidden == true && benHiddenOld.isHidden == true)
+        let benHiddenFold = try #require(benHiddenSnap.foldsByKey[key])
+        #expect(benHiddenFold.isHidden == true)
         let benCtx = benFacts.phoneContext(from: benHiddenSnap, showPreviewsAlways: true)
         let redactedRecord = CountdownEffects.computeRecord(benHiddenFold, benCtx, rev: 1)
         #expect(redactedRecord.words == .redacted && redactedRecord.label == nil && redactedRecord.senderName == nil)
 
         // recordAnswer delegates to answerCountdown and maps outcomes.
-        let senderAttempt = await anaFacts.recordAnswer(.going, for: benOld.key, fromRow: false)
+        let senderAttempt = await anaFacts.recordAnswer(.going, for: key, fromRow: false)
         #expect(senderAttempt == .ignoredNotAnswerable)
-        let cyAccepted = await cyFacts.recordAnswer(.going, for: benOld.key, fromRow: false)
+        let cyAccepted = await cyFacts.recordAnswer(.going, for: key, fromRow: false)
         #expect(cyAccepted == .accepted)
         let cySnapAfterAnswer = await cyFacts.snapshot()
-        #expect(cySnapAfterAnswer.foldsByKey[benOld.key]?.effectiveAnswer == .going)
+        #expect(cySnapAfterAnswer.foldsByKey[key]?.effectiveAnswer == .going)
 
         // Late answer past end maps to .ignoredLate.
         cyClock.advanceServer(byMs: 700_000)
-        let cyLate = await cyFacts.recordAnswer(.late, for: benOld.key, fromRow: false)
+        let cyLate = await cyFacts.recordAnswer(.late, for: key, fromRow: false)
         #expect(cyLate == .ignoredLate)
 
         // 2. Fail closed to "no account" when the secret is unreadable.
@@ -670,18 +650,18 @@ import Testing
         //    Leave clears messages) and held (removed by admin keeps messages with state == 2).
         try await ben.engine.changeGroup(conversationID: group, change: .leave)
         let benAfterLeave = await benFacts.snapshot()
-        #expect(benAfterLeave.foldsByKey[benOld.key] == nil)
-        #expect(benAfterLeave.leftKeys.contains(benOld.key))
+        #expect(benAfterLeave.foldsByKey[key] == nil)
+        #expect(benAfterLeave.leftKeys.contains(key))
 
         let cyID = await cy.accountID
         try await ana.engine.changeGroup(conversationID: group, change: .remove([cyID]))
         try await eventually("Cy receives removal") {
             let s = await cyFacts.snapshot()
-            return s.leftKeys.contains(benOld.key)
+            return s.leftKeys.contains(key)
         }
         let cyAfterRemove = await cyFacts.snapshot()
-        #expect(cyAfterRemove.leftKeys.contains(benOld.key))
-        #expect(cyAfterRemove.foldsByKey[benOld.key]?.member == false)
+        #expect(cyAfterRemove.leftKeys.contains(key))
+        #expect(cyAfterRemove.foldsByKey[key]?.member == false)
 
         for d in [ana, ben, cy] { await d.engine.setActive(false) }
     }

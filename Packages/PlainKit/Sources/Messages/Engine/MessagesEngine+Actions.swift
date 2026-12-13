@@ -135,6 +135,7 @@ extension MessagesEngine {
         // A group's photo is fetched from Accept on, never before.
         Task { await self.fetchPendingGroupPhotos() }
         emit(.messagesChanged(conversationID: conversation.uuidString))
+        notifyCountdownDrained()
     }
 
     private func recheckHeldInConversation(_ conversation: ID16) async {
@@ -182,6 +183,7 @@ extension MessagesEngine {
             try Self.clearConversation(row.id, in: db)
             try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ?", arguments: [row.id])
         }
+        notifyCountdownDeleteConversation()
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
         await publishAll()
@@ -210,7 +212,12 @@ extension MessagesEngine {
                 try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [accountID])
             }
         } } catch { throw surfaced(error) }
-        if blocked { await typingEnded(byBlocked: account) }
+        if blocked {
+            await typingEnded(byBlocked: account)
+            notifyCountdownBlock()
+        } else {
+            notifyCountdownSchedulePass()
+        }
         await publishAll()
     }
 
@@ -442,6 +449,9 @@ extension MessagesEngine {
         }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
+        if countdownMember != nil {
+            notifyCountdownDrained(keys: [CountdownBody.key(conversation: conversation, sender: own.account, clientID: client)])
+        }
 
         if hasPicture, var withPicture = card, let jpeg = message.cardImage {
             // Encrypted and uploaded; then the stored body gains the picture's ref and goes.
@@ -584,24 +594,26 @@ extension MessagesEngine {
         guard !cleaned.isEmpty else { throw MessagesError.notAllowed }
         guard cleaned.unicodeScalars.count <= MessagesRules.maxTextScalars else { throw MessagesError.tooLong }
         let client = Identifiers.makeClientID(nowMs: now)
-        let outcome = try await store.write { db -> MessagesError? in
-            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
+        let outcome = try await store.write { db -> (error: MessagesError?, countdownKey: String?) in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil) }
             // Text, or a photo's or file's caption (a caption is never added where there is none).
             guard ref.author == own.account, Self.editableKinds.contains(ref.kind.rawValue), ref.kind == .text || !(ref.body ?? "").isEmpty,
                   ref.state != .unsent, ref.state != .failed
-            else { return .notAllowed }
+            else { return (.notAllowed, nil) }
             // The rules of plan §5: 15 minutes, 5 edits.
-            guard now - min(now, ref.sentAt) <= MessagesRules.editWindowMs, ref.editCount < MessagesRules.maxEdits else { return .tooLate }
+            guard now - min(now, ref.sentAt) <= MessagesRules.editWindowMs, ref.editCount < MessagesRules.maxEdits else { return (.tooLate, nil) }
             // A countdown's words keep the line old builds read: the edit field shows them without
             // it, and the edit puts the same line back (chat-timer-plan §14 T16).
             let edited = try Self.keepingCountdownLine(cleaned, of: ref.rowID, body: ref.body, in: db)
             // The limit counts the line too: the sent text is what the protocol measures (B2 #12).
-            guard edited.unicodeScalars.count <= MessagesRules.maxTextScalars else { return .tooLong }
+            guard edited.unicodeScalars.count <= MessagesRules.maxTextScalars else { return (.tooLong, nil) }
             // The mentions fit the body as it is sent, the countdown's line included (the line is
             // appended, so the ranges typed in `cleaned` stand in `edited`).
             let ranges = BodyEncoder.fitting(mentioned.ranges, text: edited) {
                 BodyEncoder.editText(target: ID16(hi: 0, lo: 0), text: edited, ranges: $0)
             }.ranges
+            let editedCountdownKey: String? = try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [ref.rowID]) != nil
+                ? CountdownBody.key(conversation: conversation, sender: own.account, clientID: ref.clientID) : nil
             try db.execute(
                 sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, 0)",
                 arguments: [ref.rowID, ref.editCount, ref.body, Int64(now)]
@@ -621,11 +633,12 @@ extension MessagesEngine {
             ) { copy, _ in
                 (BodyEncoder.editText(target: copy, text: edited, ranges: ranges), nil)
             }
-            return nil
+            return (nil, editedCountdownKey)
         }
-        if let outcome { throw outcome }
+        if let error = outcome.error { throw error }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
+        if let key = outcome.countdownKey { notifyCountdownDrained(keys: [key]) }
         wakeOutbox()
     }
 
@@ -641,12 +654,12 @@ extension MessagesEngine {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
         let client = Identifiers.makeClientID(nowMs: now)
-        let outcome = try await store.write { db -> MessagesError? in
-            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
-            guard ref.author == own.account, ref.state != .unsent else { return .notAllowed }
+        let outcome = try await store.write { db -> (error: MessagesError?, countdownKey: String?) in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil) }
+            guard ref.author == own.account, ref.state != .unsent else { return (.notAllowed, nil) }
             let age = now - min(now, ref.sentAt)
             guard Self.canUnsend(age: age, confirmed: ref.seq != nil) || (retracting && age <= MessagesRules.unsendAcceptWindowMs)
-            else { return .tooLate }
+            else { return (.tooLate, nil) }
             // Tier B: Undo Send of a countdown ends its Lock Screen cards on the server too.
             let unsendCountdown: Wire.BundleRequest.CountdownChange? = try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [ref.rowID]) != nil
                 ? .init(key: CountdownBody.key(conversation: conversation, sender: own.account, clientID: ref.clientID), unsend: true) : nil
@@ -666,13 +679,13 @@ extension MessagesEngine {
                         sql: "UPDATE outbox SET state = 2, attempts = 0, next_attempt_at = ?, created_at = ?, last_error = NULL WHERE message_id = ? AND kind = 0 AND state = 3",
                         arguments: [Int64(now), Int64(now), ref.rowID]
                     )
-                    return nil
+                    return (nil, unsendCountdown?.key)
                 }
                 // It never left this device: it simply goes.
                 try db.execute(sql: "DELETE FROM outbox WHERE message_id = ?", arguments: [ref.rowID])
                 try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [ref.rowID])
                 try Self.relist(ref.conversationRow, in: db)
-                return nil
+                return (nil, unsendCountdown?.key)
             }
             try Self.eraseMessage(ref.rowID, in: db)
             try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind IN (1, 3)", arguments: [ref.rowID])
@@ -685,13 +698,14 @@ extension MessagesEngine {
             try Self.followCopies(of: ref.rowID, conversationRow: ref.conversationRow, kind: .unsend, nowMs: now, in: db) { copy, copySeq in
                 (BodyEncoder.unsend(target: copy, targetSeq: copySeq), copySeq)
             }
-            return nil
+            return (nil, unsendCountdown?.key)
         }
-        if let outcome { throw outcome }
+        if let error = outcome.error { throw error }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
+        if let key = outcome.countdownKey { notifyCountdownDrained(keys: [key]) }
         wakeOutbox()
     }
 
@@ -701,15 +715,15 @@ extension MessagesEngine {
         let client = Identifiers.makeClientID(nowMs: now)
         let one = emoji.flatMap { $0.first.map(String.init) }
         if let one, one.utf8.count > 32 { throw MessagesError.notAllowed }
-        let outcome = try await store.write { db -> MessagesError? in
-            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
-            guard ref.state != .unsent, ref.kind != .undecryptable else { return .notAllowed }
+        let outcome = try await store.write { db -> (error: MessagesError?, countdownKey: String?) in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil) }
+            guard ref.state != .unsent, ref.kind != .undecryptable else { return (.notAllowed, nil) }
             let me = try db.contactID(own.account, nowMs: now)
             let existing = try Row.fetchOne(db, sql: "SELECT emoji, seq FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [ref.rowID, me])
             let current: String? = existing?["emoji"]
-            guard current != one else { return nil }
+            guard current != one else { return (nil, nil) }
             // A removal names the emoji it removes (the body needs one grapheme).
-            guard let wire = one ?? current else { return nil }
+            guard let wire = one ?? current else { return (nil, nil) }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
                 arguments: [ref.rowID, me, one, client.bytes, (existing?["seq"] as Int64?) ?? 0, Int64(now)]
@@ -723,10 +737,21 @@ extension MessagesEngine {
                 quietAccount: ref.author == own.account || one == nil ? nil : ref.author.uuidString
             )
             try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
-            return nil
+            let reactedCountdownKey: String? = try Row.fetchOne(
+                db,
+                sql: "SELECT sender_account, client_id FROM countdown WHERE message_id = ? AND void = 0",
+                arguments: [ref.rowID]
+            ).flatMap { r in
+                guard let sender = ID16(uuidString: r["sender_account"] as String),
+                      let cid = ID16(blob: r["client_id"] as Data)
+                else { return nil }
+                return CountdownBody.key(conversation: conversation, sender: sender, clientID: cid)
+            }
+            return (nil, reactedCountdownKey)
         }
-        if let outcome { throw outcome }
+        if let error = outcome.error { throw error }
         emit(.messagesChanged(conversationID: conversationID))
+        if let key = outcome.countdownKey { notifyCountdownPlainReaction(key: key) }
         wakeOutbox()
     }
 
@@ -740,8 +765,18 @@ extension MessagesEngine {
         let now = nowMs
         // The deletion, its record and its words' removal from the log commit together. Lost, the
         // message is still there, as the person sees it.
-        let deleted = await store.attempt("messages.deleteForMe") { db -> Bool in
-            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return false }
+        let deleted = await store.attempt("messages.deleteForMe") { db -> (deleted: Bool, countdownKey: String?) in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (false, nil) }
+            let deletedCountdownKey: String? = try Row.fetchOne(
+                db,
+                sql: "SELECT sender_account, client_id FROM countdown WHERE message_id = ? AND void = 0",
+                arguments: [ref.rowID]
+            ).flatMap { r in
+                guard let sender = ID16(uuidString: r["sender_account"] as String),
+                      let cid = ID16(blob: r["client_id"] as Data)
+                else { return nil }
+                return CountdownBody.key(conversation: conversation, sender: sender, clientID: cid)
+            }
             let entry = DeletedEntry(conversation: conversation, author: ref.author, client: ref.clientID, seq: ref.seq ?? 0, at: now)
             let target = try Self.deleteForMe(entry, in: db)
             if let keys, let plain = try? entry.record.plaintext() {
@@ -750,14 +785,15 @@ extension MessagesEngine {
                 try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
             }
             if let target { try Self.noteForget([target], keys: keys, in: db) }
-            return true
+            return (true, deletedCountdownKey)
         }
-        guard deleted == true else { return }
+        guard deleted?.deleted == true else { return }
         // Advance the conversation's change count as soon as the deletion commits, before
         // attachment cleanup or `publishAll` suspends, so a waiting mention tap sees it right away
         // (Codex round 49, item 4).
         emit(.messagesCommitted(conversationIDs: [conversationID]))
         if let hook = applyAfterCommit { await hook() }
+        if let key = deleted?.countdownKey { notifyCountdownDrained(keys: [key]) }
         Task { await self.flushHistory() }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
@@ -986,6 +1022,7 @@ extension MessagesEngine {
         guard let conversation = ID16(uuidString: conversationID) else { return }
         if visible {
             visibleConversation = conversation
+            notifyCountdownChatOpen(conversationID: conversation.uuidString)
             await markRead(conversationID: conversationID)
             startVisibleSignal()
         } else if visibleConversation == conversation {
@@ -1082,6 +1119,7 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET muted_until = ? WHERE server_id = ?", arguments: [stored, conversationID])
             }
         } catch { throw surfaced(error) }
+        notifyCountdownDrained()
         await publishAll()
     }
 
@@ -1115,6 +1153,9 @@ extension MessagesEngine {
             try Self.keepSettings([.clear(conversationID, through), .pin(conversationID, false), .mark(conversationID, false)], in: db)
             return through
         } } catch { throw surfaced(error) }
+        if deleted != nil {
+            notifyCountdownDeleteConversation()
+        }
         await cancelOrphanedUploads()
         await pruneGroupPhotoUploads()
         await sweepAttachmentFiles()

@@ -829,6 +829,7 @@ extension MessagesEngine {
     func sweepAfterLeaving() async {
         guard let store else { return }
         await store.attempt("messages.afterLeaving") { _ -> Void in }
+        notifyCountdownLeave()
         await pruneGroupPhotoUploads()
         await sweepAttachmentFiles()
         await writeTrustSnapshotIfNeeded(force: true)

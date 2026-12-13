@@ -289,6 +289,7 @@ extension MessagesEngine {
     func confirmAccountSwitch() async throws {
         guard let pending = pendingSwitch else { throw MessagesError.notSignedIn }
         try await adopt(pending.signedIn, method: pending.method, switchConfirmed: true)
+        await lastCountdownSignOutTask?.value
     }
 
     /// The person kept the device as it was: the other account's new session is ended.
@@ -1187,6 +1188,11 @@ extension MessagesEngine {
         if self.token == token { blocksSyncOwed = false }
         for account in missing.compactMap(ID16.init(uuidString:)) { await typingEnded(byBlocked: account) }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
+        if !missing.isEmpty {
+            notifyCountdownBlock()
+        } else if !gone.isEmpty {
+            notifyCountdownDrained()
+        }
         return .done
     }
 
@@ -1521,6 +1527,7 @@ extension MessagesEngine {
         leavingTask = MessagesEngine.$batchEpoch.withValue(nil) {
             Task { await self.retryPendingSignOut(removing: removal, sending: joined) }
         }
+        await lastCountdownSignOutTask?.value
     }
 
     /// A joined key's settings left over, sent once by the Sign Out that made them with the copy of
@@ -1954,6 +1961,7 @@ extension MessagesEngine {
         }
         endNotice = nil
         emit(.sessionEnd(nil))
+        await lastCountdownSignOutTask?.value
     }
 
     /// Removes Messages from this device: the loops, the store and its files, the session and
@@ -2718,6 +2726,8 @@ extension MessagesEngine {
         groupChangesWaiting = []
         groupPhotoUploads = [:]
         let account = session.flatMap { ID16(uuidString: $0.accountID) }
+        // Capture the accountTag BEFORE deleteDeviceItems() removes `.countdownTagKey`.
+        let signOutTag = account.flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
         closeStore()
         removeStoreFiles()
         if deleteAccountKey, account != nil {
@@ -2800,6 +2810,7 @@ extension MessagesEngine {
         // Comment mentions' rows went with the store (design §2.2: Sign Out and Delete Account
         // end them); what was in memory goes too.
         resetCommentMentions()
+        notifyCountdownSignOut(accountTag: signOutTag)
     }
 
     func banRule() async throws -> Int? {
@@ -2870,11 +2881,16 @@ extension MessagesEngine {
         statusApplied = ask
         let banned = status.state == "banned"
         if session?.banned != banned || session?.bannedRule != (banned ? status.rule : nil) {
+            let becameBanned = banned && session?.banned != true
+            let signOutTag = becameBanned
+                ? session.flatMap { ID16(uuidString: $0.accountID) }.flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
+                : nil
             session?.banned = banned
             session?.bannedRule = banned ? status.rule : nil
             saveSession()
             if banned { stopLoops() }
             emitAccount()
+            if becameBanned { notifyCountdownSignOut(accountTag: signOutTag) }
             if !banned { await resume() }
         }
         return true

@@ -10,7 +10,7 @@ import UserNotifications
 /// both account-tagged and legacy 2-part (`countdown.<key>`) identifiers when reading.
 public final class SystemNotificationCenter: NotificationCenterLike, @unchecked Sendable {
     /// `userInfo` boolean flag marking a redacted reminder request or delivered row (§13.3, R17).
-    public static let redactedKey = "plain.cd.redacted"
+    public static let redactedKey = CountdownNotifications.redactedKey
 
     private let center: UNUserNotificationCenter
     private let clock: (any CountdownClockLike)?

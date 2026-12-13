@@ -673,6 +673,7 @@ extension MessagesEngine {
         await takeBackLateMentionCards()
         await publishAll()
         for c in touched { emit(.messagesChanged(conversationID: c.uuidString)) }
+        notifyCountdownDrained()
     }
 
     /// Restored messages count as unread past the account's read position, the same rule and the

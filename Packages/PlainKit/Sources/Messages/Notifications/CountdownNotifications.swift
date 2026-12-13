@@ -24,8 +24,19 @@ public enum CountdownNotifications {
     public static let senderKey = "plain.s"
     public static let seqKey = "plain.q"
     public static let endKey = "plain.e"
+    /// `userInfo` boolean flag marking a redacted reminder request or delivered row (§13.3, R17).
+    public static let redactedKey = "plain.cd.redacted"
 
-    public static func reminderID(_ key: String) -> String { reminderPrefix + key }
+    /// Account-scoped reminder identifier: `"countdown.<accountTag>.<key>"` (§13.3).
+    public static func reminderID(accountTag: String, key: String) -> String {
+        CountdownEffects.reminderID(accountTag: accountTag, key: key)
+    }
+
+    /// Parses either an account-scoped `"countdown.<accountTag>.<key>"` or a legacy 2-part
+    /// `"countdown.<key>"` reminder identifier.
+    public static func parseReminderID(_ id: String) -> ParsedCountdownReminderID? {
+        CountdownEffects.parseReminderID(id)
+    }
 
     static var categories: [UNNotificationCategory] {
         let answers = [

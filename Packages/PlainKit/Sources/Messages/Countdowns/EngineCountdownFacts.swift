@@ -33,6 +33,28 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         self.openConversationProvider = openConversationID
     }
 
+    /// Creates an engine-backed facts source for a live `MessagesService`, or `nil` when the
+    /// service is backed by preview fixtures.
+    @MainActor
+    public convenience init?(
+        service: MessagesService,
+        effectsStore: CountdownAccountEffectsStore? = nil,
+        clock: any CountdownClockLike = SystemCountdownClock(),
+        ensureTagSecret: Bool = true,
+        isForeground: (@Sendable () async -> Bool)? = nil,
+        openConversationID: (@Sendable () async -> String?)? = nil
+    ) {
+        guard let engine = service.backend as? MessagesEngine else { return nil }
+        self.init(
+            engine: engine,
+            effectsStore: effectsStore,
+            clock: clock,
+            ensureTagSecret: ensureTagSecret,
+            isForeground: isForeground,
+            openConversationID: openConversationID
+        )
+    }
+
     public func snapshot() async -> CountdownFactsSnapshot {
         let engineCtx = await engine.countdownEffectsContext(ensureTagSecret: ensureTagSecret)
         let isForeground: Bool

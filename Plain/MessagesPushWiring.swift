@@ -20,7 +20,9 @@ enum MessagesPushWiring {
         openNotices: @escaping @MainActor () -> Void,
         accountUpdated: @escaping @MainActor () -> Void,
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
-        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil
+        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
+        effectsRunner: CountdownEffectsRunner? = nil,
+        activityKit: SystemActivityKit? = nil
     ) {
         // The fixtures service has no account on a server: nothing shared, nothing registered.
         let environment = MessagesService.wantsFixtures ? nil : MessagesSharedEnvironment.current(
@@ -42,11 +44,14 @@ enum MessagesPushWiring {
             openNotices: openNotices,
             accountUpdated: accountUpdated,
             prepareOpen: prepareOpen,
-            prepareOpenRequests: prepareOpenRequests
+            prepareOpenRequests: prepareOpenRequests,
+            effectsRunner: effectsRunner
         )
-        // Countdowns' Live Activities follow every reminder pass (docs/research/chat-timer-plan.md §13.4).
-        CountdownActivities.install(service: service)
-        CountdownReminders.passed = { CountdownActivities.schedule() }
+        // Countdowns' Live Activities and launch/ActivityKit triggers run through the single
+        // `CountdownEffectsRunner` (build/l2-design-plan.md §5.1, §5.2).
+        if let activityKit, let effectsRunner {
+            CountdownActivities.install(service: service, activityKit: activityKit, runner: effectsRunner)
+        }
     }
 }
 

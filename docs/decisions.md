@@ -16345,3 +16345,15 @@ Replaces the "whole rows only" rule on the search sheet:
   opens Messages through `messagesEntryTapped(source: "search", cause: .user)`.
 - **Why:** on an empty tab with the keyboard up the bar is hidden under the keyboard, leaving
   Messages unreachable from the start screen.
+
+## Composer: Send concentric with the field (owner, 2026-12-13)
+
+- **Chosen:** radius = Send radius + inset, circular corners (`.circular`), 40 pt one-line field
+  (`sendDiameter = 30`, `sendInset = 5`, `fieldRadius = 20`, `fieldMinHeight = 40`, text and
+  placeholder vertical inset `9.5` pt, `attachSlot` 40 pt). Applied the same concentric rule to
+  `PlainShare`'s note field (`plate = 34`, `plateInset = 5`, `noteRadius = 22`, circular corners,
+  updating corner radius as Dynamic Type scales the row) and `NoticeAppealField` (`plate = 28`,
+  `plateInset = 4`, `cornerRadius = 18`, circular corners).
+- **Why:** a 39 pt one-line field clamped the 20 pt corner to 19.5 pt and left Send 4 pt from the
+  top vs 5 pt from the bottom, and `.continuous` squircle corners can never be concentric with a
+  circular Send button (inner radius = outer radius − inset on circular arcs).

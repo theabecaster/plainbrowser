@@ -16,6 +16,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MessagesEntry.makeService = { _ = AppServices.shared.startMessages() }
         MessagesBackgroundRefresh.register()
         #if DEBUG
+        AppServices.shared.startTestCommentMentionTapIfRequested()
         // Fallback if the pre-launch install in `main.swift` missed (idempotent when already
         // installed); a late install suppresses synthetic stops for the whole run.
         TestAnimationIdle.balanceFreedStatesIfTesting()

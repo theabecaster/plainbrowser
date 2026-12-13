@@ -4,6 +4,49 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
+  review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the
+  first seven pages contain only blocked authors and a later page holds a visible comment, so the
+  sheet can show its empty state although a continuation cursor exists, with no last row or control
+  to continue. Proposed fix: show a continuation control whenever the empty-page budget expires
+  while more pages remain. (Independent round 49, item 5.)
+
+- **Site Comments: block/unblock mention deletion test coverage (lead, comment-mentions review
+  round 55, 2026-12-12):** `server/internal/comments/mentions_test.go`'s block/unblock test calls
+  the deletion helper directly and edits the block table itself, so removing the production
+  `DropMentionsBetween` calls in `devices/requests.go` would leave the test passing. Proposed fix:
+  exercise the real block and unblock handlers and verify permanent deletion after both.
+  (Independent round 49, item 6.)
+
+- **Site Comments: Clear History during an in-flight Delete (lead, comment-mentions review round 54,
+  2026-12-12):** A DELETE has left the phone, Clear History and Data drops its retraction row,
+  another open sheet re-reads before the server commits the deletion, and the DELETE then succeeds;
+  without a pending retraction row no confirmation is published, so the other open sheet keeps
+  showing the comment until its next re-read or reopen. Cost: rare double action; the sheet corrects
+  on reopen. Proposed fix: publish a confirmation for any server-confirmed delete even without a
+  pending row, without recreating cleared data. (Codex round 54, item 1, accepted by the lead as a
+  follow-up.)
+
+- **Site Comments: property-test oracle fidelity (lead, comment-mentions review round 53,
+  2026-12-12):** The window re-read property test oracle derives its expected window from numeric
+  offsets and the model's cursors instead of tracking requested extent independently. Proposed fix:
+  have the oracle track requested extent independently and exercise keyset pagination and ranked
+  batches. (Codex round 53, item 7.)
+
+- **Mention friends in Site Comments (owner, 2026-12-09 night):** "I should also be able to tag
+  my friends in site comments and they get a notification from it that when tapped it opens the
+  site comments for that page and opens a new tab." In progress on branch `comment-mentions`:
+  docs/research/comment-mentions-design.md. **Owner decided (2026-12-10):** D1 every reader sees
+  the friend's display name as a mention; D2 the friend is told by an encrypted card in your
+  Messages chat, no server mention push; D3 the exact page is shown above the field and sent
+  unless removed; D5 deleting the comment within 2 minutes takes the card back, later the friend
+  keeps it; D4 (not asked) no switch, mute or block. Consequences: the server stores the public
+  mention (account, range, name); only friends can be mentioned (server-checked); anyone
+  mentioned can Remove My Name. **Owner (2026-12-11):** Q1 yes, the Passport lists every comment
+  that shows your name, with Remove My Name; no feature ships switched off and no flags unless he
+  asks, so the mentions, the list and both approved policy texts (design §7) ship together, with
+  no flag. Decision: "Site Comments: mentions of friends".
+
 - **Bar motion probe:** for a shared host without leads both reported label opacities are 0 while the shared reveal shows, so BarScrollMotionTests skips its visible-host checks then; with leads it pairs the stand-ins' opacity with the original labels' geometry. Report the visible shared drawing and its presentation geometry. (Codex, bar-scroll-followup final round 1, MINOR.)
 
 - **Address pill collapse test:** in `aPrivateHebrewSearchCrossesOverWhole` (`Packages/PlainKit/Tests/ShellUITests/AddressPillCollapseTests.swift`), the short-word mutation asserts only that the band check fails. Also assert that coverage stays at or above 80% and the longest missing run is above 1, so it proves the run bound catches the gap on its own. (Codex review, MINOR, 2026-12-12.)
@@ -159,6 +202,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     UIKit's own interactive content pop cancelled at release (68 % complete, negative completion
     velocity) with no app code or re-push running. The test's long swipe ends with a hold that slows
     the finger near UIKit's complete-or-cancel boundary; owed: a release UIKit always completes.
+  - **UI tests (`CommentMentionsTests/testComposingAMention`, quarantined):**
+    flaked in 3 tier 1 runs (`cee85975d`, `b0af02c19`, `a2a3dfc16`), each failing `"picked again"`
+    after tapping the second `@an` mention row following `attachEveryScreen`, and passed when run
+    alone. Owed to leave quarantine: find why the second mention tap misses or drops under tier 1
+    load (keyboard hide/return after `attachEveryScreen` or mention-row hit/insert race), fix the
+    underlying cause in the app or test wait, and verify repeated clean tier 1 runs.
   - **`server/internal/flowtest` X1 log secret check (NOTE):**
     does not register the signed Apple notification payloads (JWTs) built in `apple_flow_test.go`
     (around lines 315 and 350), so logging one would not be caught. Owed: register them as secrets.

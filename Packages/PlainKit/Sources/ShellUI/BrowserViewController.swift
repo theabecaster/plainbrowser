@@ -324,6 +324,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // What is open at the side is one state: the bar's Messages button and Messages'
         // full-screen surface are drawn from it whenever it changes.
         sidePaneUI.onChange = { [weak self] in self?.sideRequestDidChange() }
+        // A mention row's tap waiting for the window takes its mark in the turn it is ready.
+        messagesUI.onZoomEnd = { [weak self] in self?.noteCommentMentionReadiness() }
         installGestures()
         updateButtons()
         layOut()
@@ -348,6 +350,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.openerSwipe.install(on: view, browser: self)
         tabsUI.sidebarSwipe.install(on: view, browser: self)
         session.tabs.onChange = { [weak self] in self?.tabsDidChange() }
+        session.tabs.onSessionLoadedLate = { [weak self] in self?.noteCommentMentionReadiness() }
         // Another window's "Switch to Tab" picked one of this window's tabs.
         session.tabs.onShowRequest = { [weak self] id in self?.showRequestedTab(id, cause: .user) ?? false }
         // Another window's tab loaded a page or got its title: this window's search follows.
@@ -890,6 +893,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         super.viewDidAppear(animated)
         // The screenshot editor's Full Page for this window's scene.
         claimScreenshotService()
+        // What the person starts in the window, for a mention row's tap waiting meanwhile.
+        watchPersonActivity()
+        noteCommentMentionReadiness()
         guard !didWarmUp else { return }
         didWarmUp = true
         // A dispatch to the main queue can run before Core Animation commits the first frame.
@@ -924,6 +930,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func pillTapped() {
         // Locked private tabs open nothing until they are unlocked (⌘L comes here too).
         guard !isPrivateLocked else { return }
+        notePersonAction()
         // A collapsed bar first comes back, as Safari's does; the next tap edits. A bar already
         // springing back out takes the tap as an edit.
         let restingProgress = snap.isRunning ? snap.target : collapse.progress
@@ -2087,6 +2094,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Going back under the user's action drops any running tab slide and its queued presses.
         tabsUI.swipe.cancel()
         Signposts.signposter.emitEvent(Signposts.navBack)
+        notePersonAction()
         performBack()
     }
 
@@ -2095,6 +2103,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Going forward under the user's action drops any running tab slide and its queued presses.
         tabsUI.swipe.cancel()
         Signposts.signposter.emitEvent(Signposts.navForward)
+        notePersonAction()
         dropLaunchCover(animated: true)
         tab.goForward()
     }

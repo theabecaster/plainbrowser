@@ -678,6 +678,7 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Mentions.swift",
+        "Packages/PlainKit/Sources/BrowserCore/SiteComments/FixedChoices+CommentMentions.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Join.swift",
         "PlainShare/**"
       ],
@@ -708,7 +709,10 @@
         "PostPreviewCaptureTests",
         "CommentPersonTests",
         "CommentPersonCaptureTests",
-        "MessagesListOrderTests"
+        "MessagesListOrderTests",
+        "CommentMentionsTests",
+        "CommentMentionTapTests",
+        "CommentNamesTests"
       ]
     },
     "autofill": {

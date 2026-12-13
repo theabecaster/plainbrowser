@@ -258,6 +258,27 @@ public struct MessageCard: Hashable, Sendable {
         self.imageFile = imageFile
         self.imageUnavailable = imageUnavailable
     }
+
+    /// A mention card (comment mentions, docs/research/comment-mentions-design.md §2.1): set only
+    /// when the card passes the recipient rules in its conversation (a DM, accepted, not a
+    /// request, the sender not blocked). Nil for an ordinary card, a comment card in a group or a
+    /// request included, whose `page` is never used.
+    public var commentMention: CommentMentionCard?
+}
+
+/// What a mention card adds to a comment card.
+public struct CommentMentionCard: Hashable, Sendable {
+    /// The exact page the card opens, when its `page` passed the rules; nil opens the host's
+    /// root.
+    public var page: URL?
+    /// This account removed its name from the comment (design §1.4): Remove My Name leaves the
+    /// card's menu.
+    public var nameRemoved: Bool
+
+    public init(page: URL?, nameRemoved: Bool = false) {
+        self.page = page
+        self.nameRemoved = nameRemoved
+    }
 }
 
 /// A photo, video or file of a message (protocol §9 `media` and `file`).

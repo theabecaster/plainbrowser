@@ -322,6 +322,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var mayMoveForTests: Bool { mayMove }
     /// Tests: rows stopped mid-glide under a finger, until it lifts.
     var frozenRowsForTests: [ChatTimeline.RowID: CGAffineTransform] { frozenRows }
+    /// Tests: whether a newer measure waits for the one off the main thread (`measure`).
+    var measureQueuedForTests: Bool { measureQueued }
+    /// Tests: counts changes of what rows are laid out for (width, text size).
+    var layoutEpochForTests: Int { layoutEpoch }
     #endif
     var replyingTo: ChatMessage?
     var editingMessage: ChatMessage?

@@ -67,31 +67,91 @@ struct HiddenRevealCaptionTests {
     func hideAgainDrawsEachMovingRowOnce(_ size: CGSize) async throws {
         // Reduce Motion covers in one frame: the 17-motion matrix row captures that path.
         try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the move runs as it does in the app, Reduce Motion off")
+        let repeats = max(1, ProcessInfo.processInfo.environment["PLAIN_HIDEAGAIN_REPEATS"].flatMap(Int.init) ?? 1)
+        for rep in 1...repeats {
+            try await runHideAgainDrawsEachMovingRowOnce(size: size, rep: rep)
+        }
+    }
+
+    private func runHideAgainDrawsEachMovingRowOnce(size: CGSize, rep: Int) async throws {
         let model = MessagesFixtureModel(.hidden)
         let conversation = MessagesFixtureModel.MediaConversation.ivy
         let controller = ConversationViewController(conversation: conversation, model: model, host: CaptionHost())
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = controller
         window.isHidden = false
-        defer { withExtendedLifetime(window) {} }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            withExtendedLifetime(window) {}
+        }
         controller.view.layoutIfNeeded()
         let history = controller.collectionView
-        try await until("covers on screen") { cells(controller).contains { $0.message?.isCovered == true } }
+        try await until("covers on screen", prefix: "rep \(rep): ") { cells(controller).contains { $0.message?.isCovered == true } }
         // The simulator has no passcode to ask with; confirmed, as after Face ID.
         controller.hiddenVisit.confirm()
         controller.showAllHidden()
-        try await until("Show All settled") { controller.coverMovesRunning == 0 && !cells(controller).contains { $0.message?.isCovered == true } && !moving(history) }
+        try await until("Show All settled", prefix: "rep \(rep): ") { controller.coverMovesRunning == 0 && !cells(controller).contains { $0.message?.isCovered == true } && !moving(history) }
         // At the end, as in the strip: Hide Again shortens the history above where it is read.
         history.contentOffset.y = max(0, history.contentSize.height - history.bounds.height)
         history.layoutIfNeeded()
         // A tenth of the speed: many drawn frames of the 0.32 s move.
         window.layer.speed = 0.1
-        controller.endHiddenVisit("hideAgain")
 
-        var twice: [String] = [], places: [UUID: Set<Int>] = [:], started = false
+        func diag(_ phase: String) -> String {
+            let visible = cells(controller)
+            let visCovered = visible.filter { $0.message?.isCovered == true }.count
+            let rowsCover = controller.rows.filter { $0.cover != nil }.count
+            let visCoverPending = visible.filter { $0.coverPending }.count
+            let visMoveID = visible.filter { $0.moveID != nil }.count
+            let notShown = controller.measuresNotShownForTests.joined(separator: ",")
+            let fields: [String] = [
+                "HIDEAGAIN-DIAG",
+                "rep=\(rep)",
+                "size=\(Int(size.width))x\(Int(size.height))",
+                "phase=\(phase)",
+                "measureInFlight=\(controller.measureInFlight)",
+                "measureQueued=\(controller.measureQueuedForTests)",
+                "measuresNotShown=[\(notShown)]",
+                "onMain=\(controller.onMainMeasuresForTests)",
+                "offMain=\(controller.offMainMeasuresForTests)",
+                "coverMovesRunning=\(controller.coverMovesRunning)",
+                "layoutEpoch=\(controller.layoutEpochForTests)",
+                "inputsVersion=\(controller.inputsVersion)",
+                "mayShow=\(controller.hiddenVisit.mayShow)",
+                "showsAny=\(controller.hiddenVisit.showsAny)",
+                "visCovered=\(visCovered)",
+                "rowsCover=\(rowsCover)",
+                "visCoverPending=\(visCoverPending)",
+                "visMoveID=\(visMoveID)",
+                "isShowing=\(controller.isShowing)",
+                "hasWindow=\(controller.view.window != nil)",
+                "moving=\(moving(history))",
+            ]
+            return fields.joined(separator: " ")
+        }
+
+        var snapshots: [String] = []
+        var dumpedSnapshots = false
+        func dumpSnapshots() {
+            guard !dumpedSnapshots else { return }
+            dumpedSnapshots = true
+            for line in snapshots { print(line) }
+        }
+
+        controller.endHiddenVisit("hideAgain")
+        snapshots.append(diag("afterEnd"))
+
+        var twice: [String] = [], places: [UUID: Set<Int>] = [:], started = false, timedOut = false, tickedOnce = false
         let clock = ContinuousClock(), start = clock.now, end = start.advanced(by: .seconds(30))
         while true {
-            guard clock.now < end else { Issue.record("the move never ended"); break }
+            guard clock.now < end else {
+                timedOut = true
+                dumpSnapshots()
+                print(diag("timeout"))
+                Issue.record("rep \(rep): the move never ended")
+                break
+            }
             let running = controller.coverMovesRunning > 0 || moving(history)
             started = started || running
             if let shown = history.layer.presentation()?.bounds {
@@ -113,12 +173,23 @@ struct HiddenRevealCaptionTests {
             if started, !running { break }
             // The poll's interval: a few drawn frames at a tenth of the speed.
             try await tick()
+            if !tickedOnce {
+                tickedOnce = true
+                snapshots.append(diag("afterTick1"))
+            }
         }
-        #expect(started, "the move was seen running")
         // One row seen in many places on its way: the move was sampled, not only its ends.
         let mostPlaces = places.values.map(\.count).max() ?? 0
-        #expect(mostPlaces > 5, "a row was sampled moving: \(mostPlaces) drawn places")
-        #expect(twice.isEmpty, "a message drawn twice:\n\(twice.prefix(6).joined(separator: "\n"))")
+        let failed = timedOut || !started || mostPlaces <= 5 || !twice.isEmpty
+        if failed {
+            dumpSnapshots()
+            if !started, !timedOut {
+                print(diag("end"))
+            }
+        }
+        #expect(started, "rep \(rep): the move was seen running")
+        #expect(mostPlaces > 5, "rep \(rep): a row was sampled moving: \(mostPlaces) drawn places")
+        #expect(twice.isEmpty, "rep \(rep): a message drawn twice:\n\(twice.prefix(6).joined(separator: "\n"))")
     }
 
     /// Hide Again, then the same message shown again while its cover is still closing: the
@@ -330,10 +401,10 @@ struct HiddenRevealCaptionTests {
 
     /// Returns as soon as `condition` holds; the deadline only guards against a hang (our own
     /// pipeline: 30 s, docs/testing.md).
-    private func until(_ what: String, _ condition: () -> Bool) async throws {
+    private func until(_ what: String, prefix: String = "", _ condition: () -> Bool) async throws {
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         while !condition() {
-            guard clock.now < end else { Issue.record("timed out: \(what)"); return }
+            guard clock.now < end else { Issue.record("\(prefix)timed out: \(what)"); return }
             // The poll's interval (a measure runs off the main thread).
             try await Task.sleep(for: .milliseconds(20))
         }

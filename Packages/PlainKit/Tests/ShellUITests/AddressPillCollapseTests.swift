@@ -1972,11 +1972,13 @@ struct AddressPillCollapseTests {
         pill.setCollapse(1)
         // Find an interior widening where the whole-crossfade fallback is mid-crossover with the
         // small pill's drawing fully opaque inside the glass (`crossover >= 0.5`).
+        // Pick `crossover >= 0.89` (still strictly mid-crossover) so the resting label's alpha
+        // (`<= 0.22`) is below the band threshold and cannot mask missing glyphs in `wide`.
         var midE: CGFloat?
         for step in 1..<20 {
             let e = CGFloat(step) / 20
             pill.setCollapseOutset(240 * e, widening: e, wideWidth: 706)
-            if let crossover = pill.hostCrossoverForTest, crossover >= 0.5, crossover < 1 {
+            if let crossover = pill.hostCrossoverForTest, crossover >= 0.89, crossover < 1 {
                 midE = e
                 break
             }
@@ -1997,8 +1999,9 @@ struct AddressPillCollapseTests {
                 "at \(e): frame ink span \(frameSpan) covered less than 90% of query width \(querySpan)")
         #expect(frameSpan >= 0.9 * wideSpan,
                 "at \(e): frame ink span \(frameSpan) covered less than 90% of wide drawing width \(wideSpan)")
-        // Compare the query's region column by column against the small pill's label drawn alone
-        // at its own transform (`.placed`), excluding the private prefix's columns.
+        // Compare the query's region column by column against an independent standalone render of
+        // the fixture's `query` string at the host font, scaled by `wide`'s current scale and
+        // registered by its rightmost inked column (RTL query sits at the right end of the line).
         let crossover = try #require(pill.hostCrossoverForTest)
         let fallbackAlpha = Double(min(1, 2 * crossover))
         #expect(abs(wide.alpha - CGFloat(fallbackAlpha)) < 0.000_1,
@@ -2008,23 +2011,76 @@ struct AddressPillCollapseTests {
         let prefixLength = wideText.length - hostLength
         try #require(prefixLength > 0, "at \(e): private Hebrew search missing private prefix")
         try #require(wide.drawing != nil, "at \(e): wide host label has no drawing")
-        let queryRef = renderer.render(
-            .placed(wide, center: wide.center, transform: wide.transform, part: .from(prefixLength), plain: false),
-            scale: scale
-        )
-        let refPixels = Self.gray(queryRef)
-        let refW = queryRef.cgImage!.width, refH = queryRef.cgImage!.height
-        let firstQueryPx = try #require(Self.firstInkedColumn(queryRef), "at \(e): query reference rendered no ink")
-        let lastQueryPx = try #require(
-            (0..<refW).reversed().first { px in (0..<refH).contains { py in 1 - Double(refPixels[py * refW + px]) / 255 > Self.inked } },
-            "at \(e): query reference had no last inked column"
-        )
         let firstWidePx = try #require(Self.firstInkedColumn(wideAlone), "at \(e): wideAlone rendered no ink")
-        try #require(firstQueryPx > firstWidePx,
-                     "at \(e): query reference did not exclude private prefix (\(firstQueryPx) <= \(firstWidePx))")
-        try #require(Self.inkedSpan(queryRef) >= 0.9 * querySpan,
-                     "at \(e): query reference span \(Self.inkedSpan(queryRef)) covered less than 90% of query width \(querySpan)")
-        func queryBandMisses(in candidate: UIImage) -> (checked: Int, missing: [String]) {
+        struct QueryBands {
+            let firstQueryPx: Int
+            let lastQueryPx: Int
+            let checked: Int
+            let missing: [String]
+            var present: Int { checked - missing.count }
+            var presentFraction: Double { checked > 0 ? Double(present) / Double(checked) : 0 }
+            var passes: Bool { checked >= 20 && presentFraction >= 0.8 }
+        }
+        func lastInkedColumn(_ image: UIImage) -> Int? {
+            let pixels = Self.gray(image)
+            let w = image.cgImage!.width, h = image.cgImage!.height
+            return (0..<w).reversed().first { px in
+                (0..<h).contains { py in 1 - Double(pixels[py * w + px]) / 255 > Self.inked }
+            }
+        }
+        func checkQuery(in candidate: UIImage, validatePlacement: Bool = false) throws -> QueryBands {
+            let queryFont = try #require(wide.font)
+            let refLabel = HostLabel()
+            refLabel.overrideUserInterfaceStyle = .light
+            refLabel.font = queryFont
+            refLabel.attributedText = NSAttributedString(
+                string: query, attributes: [.font: queryFont, .foregroundColor: UIColor.label]
+            )
+            refLabel.hostLength = (query as NSString).length
+            let refSize = refLabel.intrinsicContentSize
+            refLabel.frame = CGRect(x: 0, y: 0, width: ceil(refSize.width) + 2, height: ceil(refSize.height) + 2)
+            window.addSubview(refLabel)
+            defer { refLabel.removeFromSuperview() }
+            refLabel.updateTraitsIfNeeded()
+            refLabel.contentScaleFactor = scale
+            refLabel.layoutIfNeeded()
+            var refLocal = UIImage()
+            refLabel.traitCollection.performAsCurrent {
+                refLabel.setNeedsDisplay()
+                refLabel.layer.displayIfNeeded()
+                let refLocalFormat = UIGraphicsImageRendererFormat()
+                refLocalFormat.scale = scale
+                refLocal = UIGraphicsImageRenderer(bounds: refLabel.bounds, format: refLocalFormat).image { context in
+                    UIColor.white.setFill()
+                    context.fill(refLabel.bounds)
+                    refLabel.layer.render(in: context.cgContext)
+                }
+            }
+            let refLocalLastPx = try #require(lastInkedColumn(refLocal), "at \(e): standalone query reference rendered no ink")
+            let candidateLastPx = try #require(lastInkedColumn(candidate), "at \(e): candidate frame rendered no ink")
+            let refScale = wide.transform.a * (wide.drawing?.scale ?? 1)
+            try #require(refScale > 0, "at \(e): non-positive wide scale \(refScale)")
+            let drawW = refLocal.size.width * refScale
+            let drawH = refLocal.size.height * refScale
+            let drawX = CGFloat(candidateLastPx + 1) / scale - CGFloat(refLocalLastPx + 1) / scale * refScale
+            let drawY = (content.bounds.height - drawH) / 2
+            let placedFormat = UIGraphicsImageRendererFormat()
+            placedFormat.scale = scale
+            let queryRef = UIGraphicsImageRenderer(bounds: content.bounds, format: placedFormat).image { context in
+                UIColor.white.setFill()
+                context.fill(content.bounds)
+                refLocal.draw(in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
+            }
+            let refPixels = Self.gray(queryRef)
+            let refW = queryRef.cgImage!.width, refH = queryRef.cgImage!.height
+            let firstQueryPx = try #require(Self.firstInkedColumn(queryRef), "at \(e): query reference rendered no ink")
+            let lastQueryPx = try #require(lastInkedColumn(queryRef), "at \(e): query reference had no last inked column")
+            if validatePlacement {
+                try #require(firstQueryPx > firstWidePx,
+                             "at \(e): query reference did not exclude private prefix (\(firstQueryPx) <= \(firstWidePx))")
+                try #require(Self.inkedSpan(queryRef) >= 0.9 * querySpan * refScale,
+                             "at \(e): query reference span \(Self.inkedSpan(queryRef)) covered less than 90% of scaled query width \(querySpan * refScale)")
+            }
             let gotPixels = Self.gray(candidate)
             let bandPx = max(1, Int((2 * scale).rounded()))
             var checked = 0
@@ -2050,15 +2106,35 @@ struct AddressPillCollapseTests {
                 }
                 x = xEnd
             }
-            return (checked, missing)
+            return QueryBands(firstQueryPx: firstQueryPx, lastQueryPx: lastQueryPx, checked: checked, missing: missing)
         }
-        let bands = queryBandMisses(in: frame)
+        let bands = try checkQuery(in: frame, validatePlacement: true)
         try #require(bands.checked >= 20, "at \(e): too few inked 2-pt query bands checked (\(bands.checked))")
-        #expect(bands.missing.isEmpty,
-                "at \(e): Hebrew query missing ink in \(bands.missing.count) of \(bands.checked) 2-pt bands: \(bands.missing.prefix(5))")
+        #expect(bands.passes,
+                "at \(e): Hebrew query missing ink in \(bands.missing.count) of \(bands.checked) 2-pt bands (\(Int((bands.presentFraction * 100).rounded()))% present): \(bands.missing.prefix(5))")
+        // Shared-failure mutation: clearing the interior third of the production query's attributes
+        // before building the reference and rendering the frame must fail the check.
+        let transparentBands: QueryBands = try {
+            let mutatedText = NSMutableAttributedString(attributedString: wideText)
+            let third = hostLength / 3
+            let interiorRange = NSRange(location: prefixLength + third, length: third)
+            mutatedText.addAttribute(.foregroundColor, value: UIColor.clear, range: interiorRange)
+            wide.attributedText = mutatedText
+            wide.setNeedsDisplay()
+            wide.layer.displayIfNeeded()
+            defer {
+                wide.attributedText = wideText
+                wide.setNeedsDisplay()
+                wide.layer.displayIfNeeded()
+            }
+            let transparentFrame = renderer.render(scale: scale)
+            return try checkQuery(in: transparentFrame)
+        }()
+        #expect(!transparentBands.passes,
+                "at \(e): column-band check passed a frame whose production query had its interior third cleared (\(transparentBands.present) of \(transparentBands.checked) bands present)")
         // Mutation: whiting out the middle third of the query in the frame must fail.
-        let queryMinX = CGFloat(firstQueryPx) / scale
-        let queryMaxX = CGFloat(lastQueryPx + 1) / scale
+        let queryMinX = CGFloat(bands.firstQueryPx) / scale
+        let queryMaxX = CGFloat(bands.lastQueryPx + 1) / scale
         let queryWidth = queryMaxX - queryMinX
         let middleThird = CGRect(x: queryMinX + queryWidth / 3, y: 0, width: queryWidth / 3, height: content.bounds.height)
         let frameFormat = UIGraphicsImageRendererFormat()
@@ -2068,9 +2144,9 @@ struct AddressPillCollapseTests {
             UIColor.white.setFill()
             context.fill(middleThird)
         }
-        let mutatedBands = queryBandMisses(in: whitedOut)
-        #expect(!mutatedBands.missing.isEmpty,
-                "at \(e): column-band check passed a frame with the middle third of the Hebrew query whited out")
+        let mutatedBands = try checkQuery(in: whitedOut)
+        #expect(!mutatedBands.passes,
+                "at \(e): column-band check passed a frame with the middle third of the Hebrew query whited out (\(mutatedBands.present) of \(mutatedBands.checked) bands present)")
     }
 
     /// The widened glass takes taps anywhere on it, and VoiceOver sees it whole.

@@ -127,6 +127,8 @@ public enum Signposts {
     /// suggestions, laying them out, starting their animation). Main-thread work per update; a
     /// keystroke makes one or more updates (local pages, then the engine's suggestions).
     public static let suggestionsApply: StaticString = "search.suggestionsApply"
+    /// Event: the user began scrolling the search sheet's rows (one event per drag begin).
+    public static let suggestionsScroll: StaticString = "search.suggestionsScroll"
     /// Interval from the toolbar starting to collapse or expand to it settling.
     public static let toolbarCollapse: StaticString = "toolbar.collapse"
     /// Interval: one toolbar snap, from the finger lifting (or a tap or load expanding the bar) to

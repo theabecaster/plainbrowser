@@ -2,7 +2,6 @@ import Foundation
 import MessagesCore
 import PerfSignposts
 import PlainSQLite
-import Synchronization
 
 /// `messages.sqlite` (docs/messages-storage.md): the one writer of Messages' data. Foundation and
 /// PlainSQLite only. The engine owns the single instance; no UI code holds it. Every entry point
@@ -11,8 +10,6 @@ final class MessagesStore: Sendable {
     let writer: any DatabaseWriter
     /// The folder that holds the database and the attachments; nil in memory.
     let directory: URL?
-    /// The error from the most recent failed `write(_:_:)` or `attempt(_:_:)`, cleared on success.
-    private let lastFailure = Mutex<(any Error)?>(nil)
 
     static var migrator: Migrator {
         var m = Migrator()
@@ -411,15 +408,7 @@ final class MessagesStore: Sendable {
 
     /// A write whose failure is reported (`WriteFailures`, under `site`) and then passed up.
     func write<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
-        do {
-            let value = try await writer.write(body)
-            lastFailure.withLock { $0 = nil }
-            return value
-        } catch {
-            lastFailure.withLock { $0 = error }
-            WriteFailures.note(site, error)
-            throw error
-        }
+        do { return try await writer.write(body) } catch { WriteFailures.note(site, error); throw error }
     }
 
     /// A best-effort write: nil when it failed, and the failure is reported under `site`. Only for
@@ -427,24 +416,12 @@ final class MessagesStore: Sendable {
     /// row that is written again on the next pass); every other write passes its error up.
     @discardableResult
     func attempt<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> T? {
-        do {
-            let value = try await writer.write(body)
-            lastFailure.withLock { $0 = nil }
-            return value
-        } catch {
-            lastFailure.withLock { $0 = error }
-            WriteFailures.note(site, error)
-            return nil
-        }
+        do { return try await writer.write(body) } catch { WriteFailures.note(site, error); return nil }
     }
 
-    /// Returns and clears the error from the most recent failed `write(_:_:)` or `attempt(_:_:)`.
-    func takeLastWriteFailure() -> (any Error)? {
-        lastFailure.withLock { error in
-            let taken = error
-            error = nil
-            return taken
-        }
+    /// `attempt`, but a failure comes back as the error (reported under `site` as well).
+    func attemptReporting<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> Result<T, any Error> {
+        do { return .success(try await writer.write(body)) } catch { WriteFailures.note(site, error); return .failure(error) }
     }
 
     func close() { try? writer.close() }

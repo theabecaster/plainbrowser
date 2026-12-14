@@ -3,6 +3,7 @@ import Foundation
 import MessagesCore
 import PerfSignposts
 import PlainSQLite
+import SQLite3
 import Synchronization
 import os
 
@@ -911,6 +912,14 @@ actor MessagesEngine: MessagesBackend {
     func historyRetryDelaysRecorded() -> [TimeInterval] { historyRetryDelaysForTest } // test seam
     /// Tests only: whether this session stopped its history retries (HistoryRetry). // test seam
     func historyRetryStoppedForTest() -> Bool { scope?.historyRetry.stopped ?? false } // test seam
+    /// Tests only: whether this session's history stop is terminal (HistoryRetry). // test seam
+    func historyRetryTerminalForTest() -> Bool { scope?.historyRetry.terminal ?? false } // test seam
+    /// Tests only: stops this session's history retries as a busy spell past the last wait would. // test seam
+    func stopHistoryRetriesForTest() { // test seam
+        guard let s = scope else { return }
+        let busy = DatabaseError(resultCode: SQLITE_BUSY)
+        while !s.historyRetry.stopped { if s.historyRetry.failed(busy, fileGone: false, pass: .flush) == .waiting { s.historyRetry.timerFired(.flush) } }
+    } // test seam
     #endif
     var photosPublished: [String: ProfilePhotoFile]? {
         get { scope?.photosPublished }

@@ -487,7 +487,7 @@ extension MessagesEngine {
         let flush = MessagesEngine.$bound.withValue(flushKey) {
             MessagesEngine.$signOutRetry.withValue(true) {
                 MessagesEngine.$signOutRetryFlushID.withValue(retryFlushID) {
-                    Task { await self.flushHistory() }
+                    Task { await self.flushHistory(evenIfStopped: true) }
                 }
             }
         }

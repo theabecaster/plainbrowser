@@ -55,7 +55,8 @@ import Testing
 
         let before = await ana.engine.historyRetryDelaysRecorded().count
         // Remove the database files under the running engine, as a store deleted under it.
-        for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm"] {
+        try FileManager.default.removeItem(at: root.appending(path: "messages.sqlite"))
+        for name in ["messages.sqlite-wal", "messages.sqlite-shm"] {
             try? FileManager.default.removeItem(at: root.appending(path: name))
         }
         _ = await ana.engine.readHistory()
@@ -70,6 +71,14 @@ import Testing
 
         #expect(later == settled, "history retries kept going after the store's file was removed")
         #expect(settled - before <= 1, "a removed store file is retried as if it could heal")
+        #expect(await ana.engine.historyRetryStoppedForTest(), "history never failed and stopped after the file was removed")
+        #expect(await ana.engine.historyRetryTerminalForTest())
+
+        // The app goes to the background and comes back: a terminal stop stays stopped.
+        await ana.engine.setActive(false)
+        await ana.engine.setActive(true)
+        #expect(await ana.engine.historyRetryStoppedForTest(), "a terminal stop resumed in the foreground")
+        #expect(await ana.engine.historyRetryDelaysRecorded().count == later)
 
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)
@@ -102,9 +111,11 @@ import Testing
 
         _ = await pair.ana.send("one", in: pair.conversation)
         try await eventually("one arrives") { await pair.ben.texts(in: pair.conversation) == ["one"] }
+        try await eventually("ben's log holds a record") { await pair.server.historyCount("ben") >= 1 }
+        // One pass starts it; the retries after it are the engine's own.
+        _ = await pair.ben.engine.readHistory()
         try await eventually("ben's history cursor is stored", seconds: 30) {
-            await pair.ben.engine.readHistory()
-            return ((try? await store.read { db in try db.engineValue("history.cursor") }) ?? nil) != nil
+            ((try? await store.read { db in try db.engineValue("history.cursor") }) ?? nil) != nil
         }
 
         let delays = await pair.ben.engine.historyRetryDelaysRecorded()
@@ -138,9 +149,11 @@ import Testing
 
         _ = await pair.ana.send("one", in: pair.conversation)
         try await eventually("one arrives") { await pair.ben.texts(in: pair.conversation) == ["one"] }
+        try await eventually("ben's log holds a record") { await pair.server.historyCount("ben") >= 1 }
+        // One pass starts it; the retries after it are the engine's own.
+        _ = await pair.ben.engine.readHistory()
         try await eventually("the ladder runs out", seconds: 30) {
-            await pair.ben.engine.readHistory()
-            return await pair.ben.engine.historyRetryStoppedForTest()
+            await pair.ben.engine.historyRetryStoppedForTest()
         }
 
         let delays = await pair.ben.engine.historyRetryDelaysRecorded()
@@ -158,12 +171,75 @@ import Testing
         await pair.ben.engine.setActive(false)
         await pair.ben.engine.setActive(true)
         try await eventually("history resumes in the foreground", seconds: 30) {
-            await pair.ben.engine.readHistory()
-            return ((try? await store.read { db in try db.engineValue("history.cursor") }) ?? nil) != nil
+            ((try? await store.read { db in try db.engineValue("history.cursor") }) ?? nil) != nil
         }
         #expect(!(await pair.ben.engine.historyRetryStoppedForTest()))
 
         try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.busy_always_history_cursor") }
         await pair.stop()
+    }
+}
+
+/// Pure ladder rules for `HistoryRetry`, without an engine or store.
+struct HistoryRetryLadderTests {
+    /// An unrelated flush succeeding must not reset a failing read ladder, or reads would retry forever and drain the battery.
+    @Test func aFlushSuccessDoesNotResetTheReadLadder() {
+        var r = HistoryRetry()
+        let ladder = FixedChoices.messagesHistoryRetryBackoff
+        let busy = DatabaseError(resultCode: SQLITE_BUSY)
+        for i in ladder.indices {
+            #expect(r.failed(busy, fileGone: false, pass: .read) == .retry(after: ladder[i]))
+            r.timerFired(.read)
+            r.succeeded(.flush)
+        }
+        #expect(r.failed(busy, fileGone: false, pass: .read) == .stop)
+        #expect(r.stopped)
+    }
+
+    /// Overlapping failures while a retry timer is already waiting must not skip backoff steps or stop history early.
+    @Test func aFailureWhileATimerWaitsCountsNothing() {
+        var r = HistoryRetry()
+        let ladder = FixedChoices.messagesHistoryRetryBackoff
+        let busy = DatabaseError(resultCode: SQLITE_BUSY)
+        #expect(r.failed(busy, fileGone: false, pass: .read) == .retry(after: ladder[0]))
+        #expect(r.failed(busy, fileGone: false, pass: .read) == .waiting)
+        r.timerFired(.read)
+        #expect(r.failed(busy, fileGone: false, pass: .read) == .retry(after: ladder[1]))
+    }
+
+    /// A broken database found after the backoff ladder ran out must stay stopped in the foreground instead of retrying a corrupt store.
+    @Test func aTerminalErrorAfterTheLadderStaysStoppedInTheForeground() {
+        var r = HistoryRetry()
+        let ladder = FixedChoices.messagesHistoryRetryBackoff
+        let busy = DatabaseError(resultCode: SQLITE_BUSY)
+        for i in ladder.indices {
+            #expect(r.failed(busy, fileGone: false, pass: .read) == .retry(after: ladder[i]))
+            r.timerFired(.read)
+        }
+        #expect(r.failed(busy, fileGone: false, pass: .read) == .stop)
+        #expect(r.stopped)
+        #expect(!r.terminal)
+
+        #expect(r.failed(DatabaseError(resultCode: SQLITE_CORRUPT), fileGone: false, pass: .flush) == .stop)
+        #expect(r.terminal)
+
+        r.resumeInForeground()
+        #expect(r.stopped)
+    }
+
+    /// Transient locks must keep retrying so history catches up, while broken or missing store files must stop at once to save battery.
+    @Test func busyAndLockedMayPassAndTheBrokenFileKindsDoNot() {
+        #expect(!HistoryRetry.isTerminal(DatabaseError(resultCode: SQLITE_BUSY), fileGone: false))
+        #expect(!HistoryRetry.isTerminal(DatabaseError(resultCode: SQLITE_LOCKED), fileGone: false))
+        #expect(!HistoryRetry.isTerminal(DatabaseError(resultCode: SQLITE_FULL), fileGone: false))
+
+        #expect(HistoryRetry.isTerminal(DatabaseError(resultCode: 6922), fileGone: false))
+        #expect(HistoryRetry.isTerminal(DatabaseError(resultCode: SQLITE_CANTOPEN), fileGone: false))
+        #expect(HistoryRetry.isTerminal(DatabaseError(resultCode: SQLITE_READONLY), fileGone: false))
+        #expect(HistoryRetry.isTerminal(DatabaseError(resultCode: SQLITE_CORRUPT), fileGone: false))
+        #expect(HistoryRetry.isTerminal(DatabaseError(resultCode: SQLITE_NOTADB), fileGone: false))
+        #expect(HistoryRetry.isTerminal(StoreRetired(), fileGone: false))
+        #expect(HistoryRetry.isTerminal(DatabaseError(resultCode: SQLITE_BUSY), fileGone: true))
+        #expect(HistoryRetry.isTerminal(nil, fileGone: true))
     }
 }

@@ -3,16 +3,24 @@ import Foundation
 import PlainSQLite
 import SQLite3
 
-/// How a failed history write is retried (`FixedChoices.messagesHistoryRetryBackoff`): transient
-/// errors back off along the ladder and stop after the last wait until the app comes back to the
-/// foreground; terminal errors and a gone database file stop at once until the next start.
+/// How failed history writes are retried (`FixedChoices.messagesHistoryRetryBackoff`): each pass
+/// kind (read or flush) backs off along its own ladder with at most one retry timer pending at a
+/// time, and stops both until the app returns to the foreground after the last wait; terminal
+/// errors and a gone database file stop at once until the next start.
 struct HistoryRetry: Sendable {
+    enum Pass: Hashable, Sendable {
+        case read
+        case flush
+    }
+
     enum Verdict: Equatable, Sendable {
         case retry(after: TimeInterval)
+        case waiting
         case stop
     }
 
-    private(set) var failures = 0
+    private(set) var failures: [Pass: Int] = [:]
+    private(set) var pending: Set<Pass> = []
     private(set) var stopped = false
     private(set) var terminal = false
 
@@ -40,31 +48,46 @@ struct HistoryRetry: Sendable {
         }
     }
 
-    /// One more failure: the wait before the next try, or `.stop` (terminal, or past the last wait
-    /// of the ladder). Once stopped it stays stopped until `resumeInForeground()` (unless terminal).
-    mutating func failed(_ error: (any Error)?, fileGone: Bool) -> Verdict {
-        if stopped { return .stop }
-        failures += 1
-        let ladder = FixedChoices.messagesHistoryRetryBackoff
-        let isTerminal = Self.isTerminal(error, fileGone: fileGone)
-        if isTerminal || failures > ladder.count {
+    /// One more failure for `pass`: a terminal error always stops until the next start; a transient
+    /// failure returns `.waiting` when a timer for `pass` is already pending, otherwise returns the
+    /// next wait and marks `pass` pending, or `.stop` past the last wait of the ladder.
+    mutating func failed(_ error: (any Error)?, fileGone: Bool, pass: Pass) -> Verdict {
+        if Self.isTerminal(error, fileGone: fileGone) {
             stopped = true
-            if isTerminal { terminal = true }
+            terminal = true
             return .stop
         }
-        return .retry(after: ladder[failures - 1])
+        if stopped { return .stop }
+        if pending.contains(pass) { return .waiting }
+        let count = failures[pass, default: 0] + 1
+        failures[pass] = count
+        let ladder = FixedChoices.messagesHistoryRetryBackoff
+        if count > ladder.count {
+            stopped = true
+            return .stop
+        }
+        pending.insert(pass)
+        return .retry(after: ladder[count - 1])
     }
 
-    /// The app came back to the foreground: a stop after the last wait (an error that may pass)
-    /// ends and the ladder starts over; a terminal stop stays.
+    /// The retry timer for `pass` fired: clears its pending mark so another failure can advance the
+    /// ladder and schedule the next wait.
+    mutating func timerFired(_ pass: Pass) {
+        pending.remove(pass)
+    }
+
+    /// The app came back to the foreground: pending marks clear (a timer may have been lost), and
+    /// a non-terminal stop ends with both ladders reset; a terminal stop stays.
     mutating func resumeInForeground() {
-        guard stopped, !terminal else { return }
+        guard !terminal else { return }
+        pending.removeAll()
+        guard stopped else { return }
         stopped = false
-        failures = 0
+        failures.removeAll()
     }
 
-    /// A history write went through: the ladder starts over (does not clear `stopped`).
-    mutating func succeeded() {
-        failures = 0
+    /// A `pass` went through: that pass's ladder starts over (does not clear `stopped`).
+    mutating func succeeded(_ pass: Pass) {
+        failures.removeValue(forKey: pass)
     }
 }

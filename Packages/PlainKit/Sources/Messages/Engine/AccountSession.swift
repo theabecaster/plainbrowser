@@ -68,12 +68,19 @@ struct SessionStore: Sendable {
         }
     }
 
+    /// `attempt`, but a failure comes back as the error (reported under `site` as well).
+    func attemptReporting<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> Result<T, any Error> {
+        let lease = self.lease
+        return await base.attemptReporting(site) { db in
+            guard lease.isOpen else { throw StoreRetired() }
+            return try body(db)
+        }
+    }
+
     /// Waits for every write already queued on the underlying writer to finish or throw.
     func barrier() async {
         _ = try? await base.write { _ in }
     }
-
-    func takeLastWriteFailure() -> (any Error)? { base.takeLastWriteFailure() }
 
     func close() { base.close() }
 
@@ -445,6 +452,7 @@ final class AccountSession {
     var settingsWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
     var historyFlushing = false
     var historyFlushAgain = false
+    var historyFlushForceAgain = false
     /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
     var historyFlushPasses: UInt64 = 0
     var historyFlushWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []

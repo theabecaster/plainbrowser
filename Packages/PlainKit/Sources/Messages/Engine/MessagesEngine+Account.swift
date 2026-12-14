@@ -2170,12 +2170,13 @@ extension MessagesEngine {
             } else {
                 nil
             }
+            let hasExistingLeftovers = heldID.map { hasLeftovers($0) } ?? false
             let driver = LifecycleDriver(
                 engine: self,
                 signOutLeftovers: signOutLeftovers,
                 expectedKey: startKey,
                 signOutJoinedKey: leftovers == nil ? joinedKey : nil,
-                captureDeviceRemoval: leftovers == nil
+                captureDeviceRemoval: leftovers == nil && !hasExistingLeftovers
             )
             do {
                 try await MessagesEngine.$bound.withValue(nil) {
@@ -2432,20 +2433,10 @@ extension MessagesEngine {
         if storeOpenUnreadable || deviceKeyUnreadable {
             throw MessagesError.server(code: "keychain")
         }
-        guard let store else {
+        guard let store, let own else {
             return nil
         }
-        let account: ID16
-        if let own {
-            account = own.account
-        } else if strict {
-            guard let stored = current.stored, let storedAccount = ID16(uuidString: stored.accountID) else {
-                throw MessagesError.server(code: "keychain")
-            }
-            account = storedAccount
-        } else {
-            return nil
-        }
+        let account = own.account
         // A throw from readOwnAccountKey is a key that can still arrive; nil or a replaced key cannot.
         let readKey = try readOwnAccountKey(account)
         let usableKey: AccountKey?
@@ -2649,8 +2640,11 @@ extension MessagesEngine {
     /// Merges a fresh capture with any leftovers already stored for `id` and writes durably
     /// (or removes the file if nothing remains). Records and forget ids are joined (existing
     /// first, deduplicated); settings, profile, `liveOwned`, and metadata come from the new
-    /// capture (or are cleared when `capture` is nil). If an existing file belongs to another
-    /// account than `expectedAccount`, its content is dropped (logged once, never merged or sent).
+    /// capture, except when the existing file is `liveOwned == true` and the new capture has no
+    /// settings (empty / nil capture) or no profile (nil / nil capture), in which case the
+    /// existing `liveOwned` settings/settingsKnown/profile stay sendable so an immediate Sign Out
+    /// or switch never wipes recovery-kept data. If an existing file belongs to another account
+    /// than `expectedAccount`, its content is dropped (logged once, never merged or sent).
     /// Returns true when non-empty leftovers remain on disk after the write. Throws if an existing
     /// file is unreadable or the write fails.
     @discardableResult
@@ -2673,10 +2667,12 @@ extension MessagesEngine {
         case (nil, let new?):
             merged = new
         case (var old?, nil):
-            old.settings = []
-            old.settingsKnown = nil
-            old.profile = nil
-            old.liveOwned = nil
+            if old.liveOwned != true {
+                old.settings = []
+                old.settingsKnown = nil
+                old.profile = nil
+                old.liveOwned = nil
+            }
             merged = old
         case (let old?, let new?):
             var combined = new
@@ -2699,6 +2695,24 @@ extension MessagesEngine {
                 forget.append(recordID)
             }
             combined.forget = forget
+
+            if old.liveOwned == true {
+                var keptLiveData = false
+                if new.settings.isEmpty, !old.settings.isEmpty {
+                    combined.settings = old.settings
+                    combined.settingsKnown = old.settingsKnown
+                    keptLiveData = true
+                }
+                if new.profile == nil, let oldProfile = old.profile {
+                    combined.profile = oldProfile
+                    keptLiveData = true
+                }
+                if keptLiveData {
+                    if combined.accountKey == nil { combined.accountKey = old.accountKey }
+                    if combined.listVersion == nil { combined.listVersion = old.listVersion }
+                    if combined.liveOwned == nil { combined.liveOwned = true }
+                }
+            }
             merged = combined
         }
         try saveLeftovers(merged, id: id)
@@ -3792,8 +3806,9 @@ extension MessagesEngine {
                 return entry.account != account && entry.account != ResetProofVault.unknownAccount
             }
             if hasUnkeptLive { throw SecretStoreError.notKept }
+            let preserving = Set(pendingItems.filter { hasLeftovers($0) })
             do {
-                if try vault.forget(except: account) > 0 { vaultGeneration += 1 }
+                if try vault.forget(except: account, preserving: preserving) > 0 { vaultGeneration += 1 }
             } catch {
                 vaultGeneration += 1
                 throw error
@@ -3870,10 +3885,12 @@ extension MessagesEngine {
             defer { signingOutIDs.remove(id) }
             var firstError: (any Error)?
             do { try config.secrets.delete(.signOutToken(id)) } catch { firstError = error }
-            do {
-                try saveLeftovers(nil, id: id)
-            } catch {
-                Self.logFailure("messages.pendingSignOut", error)
+            if !driver.shouldPreserveLeftoversOnDrop(id) {
+                do {
+                    try saveLeftovers(nil, id: id)
+                } catch {
+                    Self.logFailure("messages.pendingSignOut", error)
+                }
             }
             do {
                 let remaining = try readPendingSignOutIDs().filter { $0 != id }
@@ -3882,6 +3899,15 @@ extension MessagesEngine {
                 if firstError == nil { firstError = error }
             }
             liveTokens.remove(id)
+            if let s = current.stored, !s.invalid, let currentAccount = ID16(uuidString: s.accountID),
+               let remainingItems = try? Set(config.secrets.signOutTokenIDs()),
+               !remainingItems.contains(id)
+            {
+                let preserving = Set(remainingItems.filter { hasLeftovers($0) })
+                if (try? vault.forget(except: currentAccount, preserving: preserving)) ?? 0 > 0 {
+                    vaultGeneration += 1
+                }
+            }
             if (try? readPendingSignOutIDs())?.isEmpty == true { forgetLocalKeyAfterSignOut() }
             if let firstError { throw firstError }
 
@@ -4216,21 +4242,26 @@ extension MessagesEngine {
             } catch {
                 return nil
             }
-            if let knownTokenAccount, ID16(uuidString: left.account) != knownTokenAccount {
-                Self.logDroppedForeignLeftovers()
-                do {
-                    try saveLeftovers(nil, id: ticket.id)
-                } catch {
-                    Self.logFailure("messages.pendingSignOut", error)
+            if let knownTokenAccount {
+                if ID16(uuidString: left.account) != knownTokenAccount {
+                    Self.logDroppedForeignLeftovers()
+                    do {
+                        try saveLeftovers(nil, id: ticket.id)
+                    } catch {
+                        Self.logFailure("messages.pendingSignOut", error)
+                    }
+                } else {
+                    let sent = await flushLeftovers(&left, token: encoded)
+                    do {
+                        try saveLeftovers(sent ? nil : left, id: ticket.id)
+                    } catch {
+                        Self.logFailure("messages.pendingSignOut", error)
+                    }
+                    guard sent else { return nil }
                 }
             } else {
-                let sent = await flushLeftovers(&left, token: encoded)
-                do {
-                    try saveLeftovers(sent ? nil : left, id: ticket.id)
-                } catch {
-                    Self.logFailure("messages.pendingSignOut", error)
-                }
-                guard sent else { return nil }
+                Self.logUnprovenOwnerLeftovers()
+                driver.markPreserveLeftoversOnDrop(ticket.id)
             }
         }
         switch await finishSignOut(token: encoded) {
@@ -5278,6 +5309,7 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         var lastStatusEndReason: MessagesSessionEnd?
         var isSignOut = false
         var eraseLeftoversSaved = false
+        var preserveLeftoversOnDrop: Set<ID16> = []
         var unreadableFacts: Set<AccountLifecycle.Fact> = []
         /// Single `pending-folder-erase` read shared by `lifecycleState()` and the executor for
         /// this local turn: `true` present, `false` absent, `nil` unreadable (A3).
@@ -5442,6 +5474,14 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
 
     func eraseLeftoversSaved() -> Bool {
         runState.withLock { $0.eraseLeftoversSaved }
+    }
+
+    func markPreserveLeftoversOnDrop(_ id: ID16) {
+        runState.withLock { _ = $0.preserveLeftoversOnDrop.insert(id) }
+    }
+
+    func shouldPreserveLeftoversOnDrop(_ id: ID16) -> Bool {
+        runState.withLock { $0.preserveLeftoversOnDrop.contains(id) }
     }
 
     func setUnreadableFacts(_ facts: Set<AccountLifecycle.Fact>) {

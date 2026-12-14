@@ -179,6 +179,19 @@ actor MessagesEngine: MessagesBackend {
         set { droppedForeignLeftoversLogBox.hook.withLock { $0 = newValue } }
     }
 
+    private final class UnprovenOwnerLeftoversLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let unprovenOwnerLeftoversLogBox = UnprovenOwnerLeftoversLogBox()
+
+    /// Test seam: receives the exact line logged when `performSignOutOnServer` refuses to send a
+    /// leftovers file because the pending token's account cannot be proven. Nil in production. // test seam
+    nonisolated static var unprovenOwnerLeftoversLog: (@Sendable (String) -> Void)? {
+        get { unprovenOwnerLeftoversLogBox.hook.withLock { $0 } }
+        set { unprovenOwnerLeftoversLogBox.hook.withLock { $0 = newValue } }
+    }
+
     #if DEBUG
     private final class HistoryRecordSealerOverrideBox: Sendable {
         let hook = Mutex<(@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))?>(nil)
@@ -221,6 +234,14 @@ actor MessagesEngine: MessagesBackend {
         let line = "messages.leftovers dropped foreign file"
         log.error("messages.leftovers dropped foreign file")
         droppedForeignLeftoversLog?(line)
+    }
+
+    /// Logs one public line when a leftovers file is kept unsent because the pending token's
+    /// account cannot be proven (no account ids, no content).
+    nonisolated static func logUnprovenOwnerLeftovers() {
+        let line = "messages.leftovers unproven owner"
+        log.error("messages.leftovers unproven owner")
+        unprovenOwnerLeftoversLog?(line)
     }
 
     /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and

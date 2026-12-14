@@ -844,7 +844,8 @@ extension MessagesEngine {
         }
         if signOutQuarantined {
             guard let intent = cachedPendingSignOutIntent,
-                  let intentTokenID = Hex.decode(intent.tokenID).flatMap(ID16.init)
+                  let intentTokenID = Hex.decode(intent.tokenID).flatMap(ID16.init),
+                  let intentAccount = ID16(uuidString: intent.accountID)
             else {
                 Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
                 return
@@ -865,6 +866,13 @@ extension MessagesEngine {
                     }
                 }
                 do {
+                    try vault.record(raw, .unknown(intentAccount), nowMs: nowMs)
+                } catch {
+                    Self.logFailure("messages.resetProof", error)
+                    Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
+                    return
+                }
+                do {
                     try config.secrets.write(.signOutToken(tokenID), raw)
                 } catch {
                     Self.logFailure("messages.pendingSignOut", error)
@@ -872,7 +880,7 @@ extension MessagesEngine {
                     return
                 }
             case .absent:
-                guard case .present = config.secrets.readThreeWay(.signOutToken(intentTokenID)) else {
+                guard case .present(let raw) = config.secrets.readThreeWay(.signOutToken(intentTokenID)) else {
                     Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
                     return
                 }
@@ -884,6 +892,13 @@ extension MessagesEngine {
                         Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
                         return
                     }
+                }
+                do {
+                    try vault.record(raw, .unknown(intentAccount), nowMs: nowMs)
+                } catch {
+                    Self.logFailure("messages.resetProof", error)
+                    Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
+                    return
                 }
             case .unreadable:
                 Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")

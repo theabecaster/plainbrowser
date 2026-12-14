@@ -16709,6 +16709,20 @@ remembers nothing, the same as an unreadable owner. Pinned by
 `signOutWithRefusedPendingListWriteSignsOutOnBackgroundRefreshWithoutDuplicate` and
 `signOutFailsVisiblyWhenSignOutTokenWriteFails`.
 
+## Sign Out carries unseeded history in its leftovers (owner, 2026-12-14, signout-seed-guard)
+
+When the history seed cannot be written at Sign Out, Sign Out still finishes (owner's ruling B over
+stopping Sign Out with a retry). The rows still waiting in `history_seed` become sealed records in
+the sign-out's leftovers (`accountDataLeftovers`), beside its token, and the pending sign-out sends
+them with that account's own token before it ends the session. This reuses the account-scoped
+store that already carried unsent `history_out` rows, so there is no new table, migration or text
+on screen; another account on the phone cannot read, send or delete them, and deleting the account
+drops them. They reach the account's log when the sign-out's pass reaches the server, usually at
+once, so they do not wait for the next sign-in to that account. Pinned by
+`aFailedSeedWriteAtSignOutNeverLosesUnseededMessages`, `keptSeedRowsNeverReachAnotherAccountOnThePhone`,
+`keptSeedRowsGoUpOnceWhenTheAccountSignsBackIn`, `deletingTheAccountRemovesKeptSeedRows` and
+`aFailedSeedReadAtSignOutDefersAndKeepsTheRows`.
+
 ## Damaged account ledgers: strict readers and 3-boot recovery (2026-12-13, account-ledger-parse)
 
 Owner chose recovery with a kept copy, 2026-12-13 (keeps the signed-in session; data reloads):

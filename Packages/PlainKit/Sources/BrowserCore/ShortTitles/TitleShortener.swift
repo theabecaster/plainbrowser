@@ -50,7 +50,7 @@ public enum TitleShortener {
     private static let issueNumberRegex = try! NSRegularExpression(pattern: #"^(issue|pull request|discussion|mls|item|no\.?) ?#\s?\d+"#)
     private static let repoOrCommunityRegex = try! NSRegularExpression(pattern: #"^(r/|u/)?[\w.-]+/[\w.-]+$|^(r|u)/[\w-]+$"#)
     private static let bareHostRegex = try! NSRegularExpression(pattern: #"^[\w-]+(\.[a-z]{2,})+$"#)
-    private static let fillerWords: Set<Substring> = Set(FixedChoices.shortTitleFillerWords.map(Substring.init))
+    private static let fillerWords: Set<Substring> = Set(FixedChoices.shortTitleFillerWords.map { Substring($0) })
 
     private static func firstRange(of regex: NSRegularExpression, in text: String) -> Range<String.Index>? {
         guard let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }

@@ -112,6 +112,20 @@ public final class MessagesFixtureModel: MessagesUIModel {
     #if DEBUG
     /// Gallery item ids passed to `loadGalleryItem`, in order, for tests.
     @ObservationIgnored public internal(set) var galleryItemLoadsForTest: [String] = []
+    /// Tests: while true, `setGalleryPinned` refuses/fails the pin write (leaves `galleryPins`
+    /// unchanged) and publishes a revision change so open galleries re-read the model's state.
+    @ObservationIgnored public var refusesGalleryPinWritesForTest = false
+    /// Tests: while true, gallery re-reads (`galleryPage` and `galleryPinned`, without blocking
+    /// single-item gate reads in `galleryItem`) wait before answering; false releases all waiters.
+    @ObservationIgnored public var holdsGalleryRereadsForTest = false {
+        didSet {
+            guard !holdsGalleryRereadsForTest else { return }
+            let waiting = heldGalleryRereadsForTest
+            heldGalleryRereadsForTest = []
+            for continuation in waiting { continuation.resume() }
+        }
+    }
+    @ObservationIgnored var heldGalleryRereadsForTest: [CheckedContinuation<Void, Never>] = []
     #endif
     /// Tests: told when a one-item read is held (`holdsGalleryReads`).
     @ObservationIgnored var itemReadHeld: (() -> Void)?

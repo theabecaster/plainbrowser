@@ -601,6 +601,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// the same pages, and the difference applied.
     private func refresh(_ tab: ChatGalleryTab) {
         guard let data = tabs[tab], data.loaded else { return }
+        let startPinTapTurn = pendingLocalPin?.tab == tab ? (pendingLocalPin?.latestTapTurn ?? 0) : pinMotionTapTurn
+        if tab == selectedTab, startPinTapTurn != 0 {
+            recordPinTapPhase("refreshStart", tapTurn: startPinTapTurn)
+        }
         let wanted = data.items.count
         let generation = data.generation + 1
         let readRevision = model.galleryRevision(of: conversation)
@@ -655,6 +659,62 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 Self.releaseLater((pinned, items))
                 return
             }
+            let backPinTapTurn = self.pendingLocalPin?.tab == tab ? (self.pendingLocalPin?.latestTapTurn ?? 0) : self.pinMotionTapTurn
+            if tab == self.selectedTab, backPinTapTurn != 0 {
+                self.recordPinTapPhase("refreshPageBack", tapTurn: backPinTapTurn)
+            }
+            // If an optimistic local pin move is pending on this tab and this read started after
+            // that tap, compare `fresh` against the local move's expected list off main so the
+            // main thread never scans the whole list to reconcile.
+            let localReconcile: (
+                outcome: LocalPinReconcile,
+                latestID: String,
+                latestPinned: Bool,
+                latestTapTurn: Int,
+                latestOptimisticTurn: Int,
+                appliedVisually: Bool,
+                activeMoveTurn: Int
+            )?
+            if tab == self.selectedTab,
+               let pending = self.pendingLocalPin,
+               pending.tab == tab,
+               self.tabs[tab]?.stale != true,
+               generation > pending.generationAtTap {
+                let activeMoveTurn = pending.activeMoveTurn
+                let latestTapTurn = pending.latestTapTurn
+                let baseData = pending.baseData
+                let outcome = await Self.reconcileLocalPinOffMain(
+                    freshPinned: pinned,
+                    freshItems: items,
+                    baseData: baseData,
+                    edits: pending.edits,
+                    latestID: pending.latestID,
+                    latestPinned: pending.latestPinned
+                )
+                Self.releaseLater(baseData)
+                guard self.tabs[tab]?.generation == generation else {
+                    Self.releaseLater((pinned, items))
+                    return
+                }
+                if let live = self.pendingLocalPin,
+                   live.tab == tab,
+                   live.activeMoveTurn == activeMoveTurn,
+                   live.latestTapTurn == latestTapTurn {
+                    localReconcile = (
+                        outcome: outcome,
+                        latestID: live.latestID,
+                        latestPinned: live.latestPinned,
+                        latestTapTurn: live.latestTapTurn,
+                        latestOptimisticTurn: live.latestOptimisticTurn,
+                        appliedVisually: live.appliedVisually,
+                        activeMoveTurn: live.activeMoveTurn
+                    )
+                } else {
+                    localReconcile = nil
+                }
+            } else {
+                localReconcile = nil
+            }
             // The landing's main-thread part (`messages.gallery.readAgainApply`): the visit's notes
             // and the list's plan are worked out off the main thread (`applyOffMain`).
             let landing = Signposts.signposter.beginInterval(Signposts.messagesGalleryReadAgainApply)
@@ -700,13 +760,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             self.collectingPhasesForTest = nil
             #endif
             if tab == self.selectedTab {
-                if changedMeanwhile {
-                    // Another change already invalidated this read: discard any older off-main plan
-                    // built on the previous tab counts, note off main, and start the fresh read
-                    // immediately while keeping `pinMotion` intact for that read to move once.
-                    self.measurePhase(.cover) {
-                        self.planTurn += 1
-                        self.planning = false
+                let supersededByTap = self.pendingLocalPin.map {
+                    $0.tab == tab && generation <= $0.generationAtTap
+                } ?? false
+                let revisionMovedMeanwhile = self.model.galleryRevision(of: self.conversation) != readRevision
+                if changedMeanwhile || ((supersededByTap || localReconcile != nil) && revisionMovedMeanwhile) {
+                    // Another change already invalidated this read: discard any older non-pin off-main
+                    // plan built on the previous tab counts, note off main, and start the fresh read
+                    // immediately while keeping any in-flight local pin move intact to land once.
+                    if !self.pinMoving {
+                        self.measurePhase(.cover) {
+                            self.planTurn += 1
+                            self.planning = false
+                        }
                     }
                     self.measurePhase(.notes) { self.noteOffMain() }
                     Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
@@ -716,6 +782,144 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     self.changedForTest()
                     #endif
                     self.refresh(tab)
+                } else if supersededByTap {
+                    // This read started before a local pin tap whose write has not yet published a
+                    // newer revision: wait for the post-tap read instead of contradicting the tap.
+                    Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
+                    #if DEBUG
+                    self.changedForTest()
+                    #endif
+                } else if let localReconcile {
+                    switch localReconcile.outcome {
+                    case .matches:
+                        let localMoveStillInFlight = !localReconcile.appliedVisually
+                            && self.pinMoving
+                            && (self.moveWaiting || self.pinMoveTurn == localReconcile.activeMoveTurn)
+                        if localMoveStillInFlight {
+                            // Local pin move is still planning, waiting for menu close, or fading,
+                            // and `fresh` matches it: `tabs[tab]` now holds `fresh`, so clear
+                            // `pendingLocalPin`, record the confirmed model revision for when the
+                            // move applies, and let the in-flight move finish uninterrupted.
+                            let moveTurn = localReconcile.activeMoveTurn
+                            self.clearPendingLocalPin()
+                            if !self.moveWaiting {
+                                self.confirmedPinMoveRevision = (
+                                    tab: tab,
+                                    moveTurn: moveTurn,
+                                    readRevision: fresh.readRevision,
+                                    readRemovalCursor: fresh.readRemovalCursor
+                                )
+                            }
+                            Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
+                            #if DEBUG
+                            self.changedForTest()
+                            #endif
+                        } else {
+                            // Local pin move already landed visually: if chrome and cover still match
+                            // what was applied, confirm the model revision with nothing visible applied.
+                            let moveTurn = localReconcile.activeMoveTurn
+                            self.clearPendingLocalPin()
+                            if self.confirmedPinMoveRevision?.moveTurn == moveTurn {
+                                self.confirmedPinMoveRevision = nil
+                            }
+                            let currentKey = self.listKey()
+                            if currentKey.showsTheSame(as: self.appliedKey) {
+                                self.measurePhase(.cover) {
+                                    self.appliedKey = currentKey
+                                    self.appliedRevision = fresh.readRevision
+                                    if self.reconcileGone(
+                                        readRevision: fresh.readRevision,
+                                        readRemovalCursor: fresh.readRemovalCursor,
+                                        empty: false,
+                                        isListed: { self.byID[$0] != nil },
+                                        tab: tab
+                                    ) {
+                                        self.needsOverflowReload = true
+                                    }
+                                }
+                                Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
+                                if self.needsOverflowReload {
+                                    self.listApplied()
+                                }
+                                self.openDeferredIfReady()
+                                #if DEBUG
+                                self.changedForTest()
+                                #endif
+                            } else {
+                                Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
+                                var start = LandingStart(wall: landed, cpu: landedCPU)
+                                #if DEBUG
+                                start.kind = "read-again"
+                                start.phases = refreshPhases
+                                #endif
+                                self.applyOffMain(animated: !Motion.prefersCrossfade, landing: start)
+                            }
+                        }
+                    case .contradicted:
+                        // Refused/failed pin write: the read landed with the item NOT in the new
+                        // pinned state while the item still exists in the model.
+                        let revertID = localReconcile.latestID
+                        let revertToPinned = !localReconcile.latestPinned
+                        let activeMoveTurn = localReconcile.activeMoveTurn
+                        self.clearPendingLocalPin()
+                        if self.confirmedPinMoveRevision?.moveTurn == activeMoveTurn {
+                            self.confirmedPinMoveRevision = nil
+                        }
+                        if localReconcile.appliedVisually,
+                           !self.closed,
+                           !self.isGone(revertID),
+                           !self.isCoveredNow(revertID) {
+                            if self.optimisticPinTurns[revertID] == localReconcile.latestOptimisticTurn {
+                                self.optimisticPinTurns.removeValue(forKey: revertID)
+                            }
+                            _ = self.showPinnedOnVisibleCell(revertID, pinned: revertToPinned)
+                            #if DEBUG
+                            let refreshCPU = Self.threadCPU() - landedCPU
+                            self.pinMoveElapsedForTest = (
+                                wall: ContinuousClock.now - landed,
+                                cpu: refreshCPU
+                            )
+                            self.pinMovePhasesForTest = [LandingPhase.cover.rawValue: refreshCPU]
+                            #endif
+                            Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
+                            self.movePinned(revertID, tapTurn: 0, optimisticTurn: 0, isLocal: false)
+                        } else {
+                            self.cancelInFlightPinMove(
+                                tapTurn: localReconcile.latestTapTurn,
+                                restoreID: revertID,
+                                optimisticTurn: localReconcile.latestOptimisticTurn,
+                                restorePinned: revertToPinned
+                            )
+                            Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
+                            var start = LandingStart(wall: landed, cpu: landedCPU)
+                            #if DEBUG
+                            start.kind = "read-again"
+                            start.phases = refreshPhases
+                            #endif
+                            self.applyOffMain(animated: !Motion.prefersCrossfade, landing: start)
+                        }
+                    case .differs:
+                        // List differs (items added/removed/changed meanwhile): reconcile via the
+                        // normal section-steps `applyOffMain` landing with no second pin fade.
+                        let activeMoveTurn = localReconcile.activeMoveTurn
+                        self.clearPendingLocalPin()
+                        if self.confirmedPinMoveRevision?.moveTurn == activeMoveTurn {
+                            self.confirmedPinMoveRevision = nil
+                        }
+                        if !localReconcile.appliedVisually {
+                            self.cancelPinTapToMotion(tapTurn: localReconcile.latestTapTurn, restoreID: nil, optimisticTurn: nil)
+                            if self.optimisticPinTurns[localReconcile.latestID] == localReconcile.latestOptimisticTurn {
+                                self.optimisticPinTurns.removeValue(forKey: localReconcile.latestID)
+                            }
+                        }
+                        Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
+                        var start = LandingStart(wall: landed, cpu: landedCPU)
+                        #if DEBUG
+                        start.kind = "read-again"
+                        start.phases = refreshPhases
+                        #endif
+                        self.applyOffMain(animated: !Motion.prefersCrossfade, landing: start)
+                    }
                 } else if let moving = self.pinMotion {
                     if fresh.pinned.contains(where: { $0.id == moving }) != self.pinMotionPinned {
                         // The read still has the old pin (the op not in yet): the next read moves it.
@@ -733,7 +937,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                             clearPinMotionIfMissing: moving
                         )
                     } else {
+                        let tapTurn = self.pinMotionTapTurn
+                        let optimisticTurn = self.pinMotionOptimisticTurn
                         self.pinMotion = nil
+                        self.pinMotionTapTurn = 0
+                        self.pinMotionOptimisticTurn = 0
                         #if DEBUG
                         let tap = self.pinActionElapsedForTest ?? (wall: .zero, cpu: .zero)
                         self.pinActionElapsedForTest = nil
@@ -745,7 +953,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         self.pinMovePhasesForTest = [LandingPhase.cover.rawValue: tap.cpu + refreshCPU]
                         #endif
                         Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
-                        self.movePinned(moving)
+                        self.recordPinTapPhase("refreshLanded", tapTurn: tapTurn)
+                        self.movePinned(moving, tapTurn: tapTurn, optimisticTurn: optimisticTurn, isLocal: false)
                     }
                 } else {
                     Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
@@ -1011,6 +1220,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 lastScheduledHidesMedia = nil
                 showAllCoverBefore = nil
                 pendingRemovedOnlyRule = nil
+                pinMotion = nil
+                pinMotionTapTurn = 0
+                pinMotionOptimisticTurn = 0
+                clearPendingLocalPin()
+                confirmedPinMoveRevision = nil
+                optimisticPinTurns = [:]
+                cancelActivePinTapToMotion()
                 pinMoveTurn += 1
                 pinMoving = false
                 if let fade = activePinFade {
@@ -1073,6 +1289,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         afterMenuCloses = nil
         moveWaiting = false
         pinMotion = nil
+        pinMotionTapTurn = 0
+        pinMotionOptimisticTurn = 0
+        clearPendingLocalPin()
+        confirmedPinMoveRevision = nil
+        optimisticPinTurns = [:]
+        cancelActivePinTapToMotion()
         pinMoveTurn += 1
         pinMoving = false
         if let fade = activePinFade {
@@ -1227,6 +1449,23 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// `plan`'s read began. Returns true when an overflow block on `tab` just cleared.
     @discardableResult
     private func reconcileGone(after plan: ListPlan, tab: ChatGalleryTab) -> Bool {
+        reconcileGone(
+            readRevision: plan.readRevision,
+            readRemovalCursor: plan.readRemovalCursor,
+            empty: plan.empty,
+            isListed: { plan.byID[$0] != nil },
+            tab: tab
+        )
+    }
+
+    @discardableResult
+    private func reconcileGone(
+        readRevision planRev: Int,
+        readRemovalCursor planCursor: Int,
+        empty: Bool,
+        isListed: (String) -> Bool,
+        tab: ChatGalleryTab
+    ) -> Bool {
         let hadOverflow = goneAllUntilCursor[tab] != nil
         guard hadOverflow || !goneItemMarks.isEmpty || !goneMessageMarks.isEmpty || !goneSinceApplied.isEmpty else {
             return false
@@ -1234,18 +1473,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var overflowCleared = false
         if let untilCursor = goneAllUntilCursor[tab] {
             let liveRevision = model.galleryRevision(of: conversation)
-            if !plan.empty, plan.readRemovalCursor >= untilCursor, plan.readRevision == liveRevision {
+            if !empty, planCursor >= untilCursor, planRev == liveRevision {
                 goneAllUntilCursor[tab] = nil
                 overflowCleared = true
             }
         }
-        let planCursor = plan.readRemovalCursor
-        let planRev = plan.readRevision
         var keptItems: [String: RemovalMark] = [:]
         for (id, mark) in goneItemMarks {
             let resolved: Bool = switch mark {
             case .model(let cursor): planCursor >= cursor
-            case .local(let rev): plan.byID[id] == nil || planRev > rev
+            case .local(let rev): !isListed(id) || planRev > rev
             }
             if !resolved { keptItems[id] = mark }
         }
@@ -1441,6 +1678,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     // MARK: The list
 
+    /// An optimistic local pin/unpin edit applied off main to `TabData` before planning so a
+    /// Pin/Unpin tap never scans or copies the whole loaded list on the main thread.
+    nonisolated struct LocalPinEdit: Equatable, Sendable {
+        var item: ChatGalleryItem
+        var pinned: Bool
+    }
+
+    private nonisolated enum LocalPinReconcile: Sendable {
+        case matches
+        case contradicted
+        case differs
+    }
+
     /// What the list is made of, as values: the plan is worked out from these alone.
     nonisolated struct ListInputs: Sendable {
         var structure: Structure?
@@ -1459,6 +1709,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// The clock time used to reserve the current month section at the top of the months.
         var now: Date = Date()
         var galleryIDs: ChatGalleryIDs
+        /// Optimistic local pin/unpin edits applied off main to `data` inside `plan(_:)`.
+        var localPins: [LocalPinEdit] = []
         #if DEBUG
         var planReleaseProbeForTest: ReleaseProbeForTest? = nil
         #endif
@@ -1547,10 +1799,29 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var waitsForRead: Bool { !loaded || (stale && !loading) }
     }
 
+    private static func effectivePinnedCount(base: [ChatGalleryItem], edits: [LocalPinEdit]) -> Int {
+        guard !edits.isEmpty else { return base.count }
+        if edits.count == 1, let edit = edits.first {
+            let had = base.contains { $0.id == edit.item.id }
+            return base.count + (edit.pinned ? 1 : 0) - (had ? 1 : 0)
+        }
+        var pinnedIDs = Set(base.map(\.id))
+        for edit in edits {
+            if edit.pinned {
+                pinnedIDs.insert(edit.item.id)
+            } else {
+                pinnedIDs.remove(edit.item.id)
+            }
+        }
+        return pinnedIDs.count
+    }
+
     private func listKey() -> ListKey {
         let data = tabs[selectedTab] ?? TabData()
+        let edits = activeLocalPinEdits(for: selectedTab)
         return ListKey(
-            structure: structure, tab: selectedTab, generation: data.generation, pinned: data.pinned.count, items: data.items.count,
+            structure: structure, tab: selectedTab, generation: data.generation,
+            pinned: Self.effectivePinnedCount(base: data.pinned, edits: edits), items: data.items.count,
             loaded: data.loaded, loading: data.loading, stale: data.stale, cover: coverNow()
         )
     }
@@ -1586,21 +1857,81 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let marks = summary?.hiddenMessageIDs
         let cover = Cover(rule: host?.galleryCoverRule(), marks: marks, hidesMedia: hidesMedia)
         let data = tabs[selectedTab] ?? TabData()
+        let localPins = activeLocalPinEdits(for: selectedTab)
         #if DEBUG
         let probe = (!data.items.isEmpty || !data.pinned.isEmpty || !byID.isEmpty) ? makeReleaseProbeForTest() : nil
         return ListInputs(
             structure: structure, tab: selectedTab, data: data, cover: cover,
             hidesMedia: hidesMedia, marks: marks, before: byID, shownItems: shownItems,
             applied: appliedSnapshot, basis: listApplies, now: currentNow(), galleryIDs: galleryIDs,
+            localPins: localPins,
             planReleaseProbeForTest: probe
         )
         #else
         return ListInputs(
             structure: structure, tab: selectedTab, data: data, cover: cover,
             hidesMedia: hidesMedia, marks: marks, before: byID, shownItems: shownItems,
-            applied: appliedSnapshot, basis: listApplies, now: currentNow(), galleryIDs: galleryIDs
+            applied: appliedSnapshot, basis: listApplies, now: currentNow(), galleryIDs: galleryIDs,
+            localPins: localPins
         )
         #endif
+    }
+
+    /// Applies optimistic local pin/unpin edits to `data` (pinned group gets/loses the item, and
+    /// its `isPinned` flag flips in `items`; everything else stays identical). Runs off main.
+    nonisolated static func applyingLocalPins(_ edits: [LocalPinEdit], to data: TabData) -> TabData {
+        guard !edits.isEmpty else { return data }
+        var adjusted = data
+        for edit in edits {
+            let id = edit.item.id
+            let existingPinned = adjusted.pinned.first { $0.id == id }
+            adjusted.pinned.removeAll { $0.id == id }
+            if edit.pinned {
+                var updated = adjusted.items.first { $0.id == id } ?? existingPinned ?? edit.item
+                updated.isPinned = true
+                adjusted.pinned.insert(updated, at: 0)
+            }
+        }
+        if edits.count == 1, let edit = edits.first {
+            let id = edit.item.id
+            if let index = adjusted.items.firstIndex(where: { $0.id == id }) {
+                adjusted.items[index].isPinned = edit.pinned
+            }
+        } else {
+            let byID = Dictionary(uniqueKeysWithValues: edits.map { ($0.item.id, $0.pinned) })
+            for index in adjusted.items.indices {
+                if let pinned = byID[adjusted.items[index].id] {
+                    adjusted.items[index].isPinned = pinned
+                }
+            }
+        }
+        return adjusted
+    }
+
+    /// Compares a model read-again's `(freshPinned, freshItems)` against what an optimistic local
+    /// pin move planned off main, classifying whether it matches identically, contradicts the pin
+    /// write (refused/failed while the item still exists), or differs (other changes / removal).
+    @concurrent
+    private nonisolated static func reconcileLocalPinOffMain(
+        freshPinned: [ChatGalleryItem],
+        freshItems: [ChatGalleryItem],
+        baseData: TabData,
+        edits: [LocalPinEdit],
+        latestID: String,
+        latestPinned: Bool
+    ) async -> LocalPinReconcile {
+        let expected = applyingLocalPins(edits, to: baseData)
+        if freshPinned == expected.pinned && freshItems == expected.items {
+            return .matches
+        }
+        let freshHasPinned = freshPinned.contains { $0.id == latestID }
+        if freshHasPinned != latestPinned {
+            let stillExists = freshHasPinned || freshItems.contains { $0.id == latestID }
+            if stillExists {
+                return .contradicted
+            }
+        }
+        return .differs
     }
 
     private nonisolated static func appendPage(
@@ -1671,7 +2002,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         plan.releaseProbeForTest = inputs.planReleaseProbeForTest
         #endif
         let galleryIDs = inputs.galleryIDs
-        let data = inputs.data
+        let data = inputs.localPins.isEmpty ? inputs.data : applyingLocalPins(inputs.localPins, to: inputs.data)
         let shown = shown(data, cover: inputs.cover)
         plan.shownIDs = Set((shown.pinned + shown.items).map(\.id))
         guard let structure = inputs.structure, structure.exists else {
@@ -2095,6 +2426,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             if !moveWaiting {
                 pinMoveTurn += 1
                 pinMoving = false
+                confirmedPinMoveRevision = nil
                 if let fade = activePinFade {
                     interruptedFade = fade
                     activePinFade = nil
@@ -2112,6 +2444,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         let plan = measurePhase(.steps) { Self.plan(inputs) }
         applyPlan(plan, key: key, animated: animated, openDeferred: openDeferred)
+        if !plan.empty, pendingLocalPin?.tab == key.tab {
+            pendingLocalPin?.appliedVisually = true
+        }
     }
 
     /// A plan worked out off the main thread is on its way (`reading` counts it).
@@ -2165,7 +2500,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var id: String
         var tab: ChatGalleryTab
         var moveTurn: Int
+        var tapTurn: Int
+        var optimisticTurn: Int
         var crossfade: Bool
+        var isLocal: Bool
         var land: @MainActor (ChatInfoViewController, UICollectionViewCell?, CFTimeInterval?, @escaping @MainActor () -> Void) -> Void
         var cancel: @MainActor (ChatInfoViewController?, Bool) -> Void
     }
@@ -2254,6 +2592,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         let fadeStart = CACurrentMediaTime()
         let fadeEnd = fadeStart + Motion.stepFadeOut
+        let hadPresentation = cell.layer.presentation() != nil
         let currentOpacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
         UIView.performWithoutAnimation {
             Self.removeOpacityAnimations(from: cell.layer)
@@ -2269,6 +2608,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         cell.layer.add(fadeOut, forKey: "opacity")
 
         var finished = false
+        var motionReported = false
         var watcher: PinFadeWatcher?
 
         let cancelFade: @MainActor (Bool) -> Void = { [weak self] notifyPinMove in
@@ -2326,8 +2666,39 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 pinMove.cancel(self, false)
                 return true
             }
+            guard !self.isGone(pinMove.id), !self.isCoveredNow(pinMove.id) else {
+                finished = true
+                watcher = nil
+                handoff.releaseLater()
+                if self.activePinFade?.turn == turn { self.activePinFade = nil }
+                if self.activePinFade?.cell !== cell { Self.restorePinCellAlpha(cell) }
+                if self.pendingLocalPin?.activeMoveTurn == pinMove.moveTurn {
+                    self.clearPendingLocalPin()
+                }
+                let clearedPlanning = self.planTurn == turn
+                if clearedPlanning { self.planning = false }
+                pinMove.cancel(self, clearedPlanning)
+                if !self.listKey().showsTheSame(as: self.appliedKey) {
+                    self.applyOffMain(animated: false)
+                }
+                return true
+            }
             let now = CACurrentMediaTime()
             let presentationOpacity = cell.layer.presentation()?.opacity
+            if !motionReported {
+                let dropped: Bool
+                if currentOpacity <= 0.015 {
+                    dropped = true
+                } else if let presentationOpacity {
+                    dropped = presentationOpacity < currentOpacity - 0.001
+                } else {
+                    dropped = !hadPresentation || now >= fadeEnd
+                }
+                if dropped || now >= fadeEnd {
+                    motionReported = true
+                    self.finishPinTapToMotion(tapTurn: pinMove.tapTurn)
+                }
+            }
             let reachedZero = now >= fadeEnd || (now > fadeStart && (presentationOpacity.map { $0 < 0.015 } ?? false))
             guard reachedZero else { return false }
             finished = true
@@ -2350,6 +2721,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
 
         activePinFade = ActivePinFade(cell: cell, turn: turn, cancel: cancelFade)
+        recordPinTapPhase("fadeStart", tapTurn: pinMove.tapTurn)
     }
 
     private func applyOffMain(
@@ -2380,6 +2752,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // The landing's first main-thread part ends here, its setup for the plan included.
         let landing = start.map { (wall: ContinuousClock.now - $0.wall, cpu: Self.threadCPU() - $0.cpu, signpost: $0.signpost) }
         let planTask = Self.startPlanOffMain(inputs)
+        if let pinMove {
+            recordPinTapPhase(pinMove.isLocal ? "localPlanStart" : "planStart", tapTurn: pinMove.tapTurn)
+        }
         Task { [weak self] in
             let handoff = await planTask.value
             let note = await noteCost.value
@@ -2412,6 +2787,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     pinMove.cancel(self, true)
                     return
                 }
+                guard !self.isGone(pinMove.id), !self.isCoveredNow(pinMove.id) else {
+                    handoff.releaseLater()
+                    self.planning = false
+                    if self.pendingLocalPin?.activeMoveTurn == pinMove.moveTurn {
+                        self.clearPendingLocalPin()
+                    }
+                    pinMove.cancel(self, true)
+                    if !self.listKey().showsTheSame(as: self.appliedKey) {
+                        self.applyOffMain(animated: false)
+                    }
+                    return
+                }
+                self.recordPinTapPhase(pinMove.isLocal ? "localPlanBack" : "planBack", tapTurn: pinMove.tapTurn)
             }
             #if DEBUG
             let checkWall = ContinuousClock.now
@@ -2482,8 +2870,20 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 }
                 if let pinMove {
                     pinMove.land(self, fadedCell, fadeInStart) {
-                        guard let plan = handoff.take() else { return }
+                        guard var plan = handoff.take() else { return }
+                        if let confirmed = self.confirmedPinMoveRevision,
+                           confirmed.tab == pinMove.tab,
+                           confirmed.moveTurn == pinMove.moveTurn {
+                            self.confirmedPinMoveRevision = nil
+                            plan.readRevision = confirmed.readRevision
+                            plan.readRemovalCursor = confirmed.readRemovalCursor
+                        }
                         self.applyPlan(plan, key: effectiveKey, animated: animated, openDeferred: false)
+                        if pinMove.isLocal,
+                           self.pendingLocalPin?.tab == pinMove.tab,
+                           self.pendingLocalPin?.activeMoveTurn == pinMove.moveTurn {
+                            self.pendingLocalPin?.appliedVisually = true
+                        }
                     }
                     handoff.releaseLater()
                     // Outside the Motion animation block and after `dataSource.apply`, layout and
@@ -2498,7 +2898,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 if let moving = clearPinMotionIfMissing {
                     self.measurePhase(.deferred) {
                         if self.pinMotion == moving, self.byID[moving] == nil {
+                            let tapTurn = self.pinMotionTapTurn
+                            let optimisticTurn = self.pinMotionOptimisticTurn
                             self.pinMotion = nil
+                            self.pinMotionTapTurn = 0
+                            self.pinMotionOptimisticTurn = 0
+                            self.cancelPinTapToMotion(tapTurn: tapTurn, restoreID: moving, optimisticTurn: optimisticTurn)
                             #if DEBUG
                             self.pinActionElapsedForTest = nil
                             #endif
@@ -3010,6 +3415,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         self.selectedTab = tab
         showAllCoverBefore = nil
         pinMotion = nil
+        pinMotionTapTurn = 0
+        pinMotionOptimisticTurn = 0
+        clearPendingLocalPin()
+        confirmedPinMoveRevision = nil
+        optimisticPinTurns = [:]
+        cancelActivePinTapToMotion()
         let interruptedFade = activePinFade
         if let fade = interruptedFade {
             activePinFade = nil
@@ -3520,6 +3931,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var background = UIBackgroundConfiguration.listCell()
         background.backgroundColor = Palette.paperCard
         cell.backgroundConfiguration = background
+        showPinnedOnLine(cell, item: item, pinned: item.isPinned)
+    }
+
+    private func lineAccessories(for cell: UICollectionViewListCell, item: ChatGalleryItem, pinned: Bool) -> [UICellAccessory] {
         var accessories: [UICellAccessory] = []
         if item.file?.state == .remote {
             detachFileRing(for: cell)
@@ -3535,11 +3950,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         } else {
             detachFileRing(for: cell)
         }
-        if item.isPinned {
+        if pinned {
             accessories.append(.customView(configuration: .init(customView: Self.accessory("pin.fill", color: Palette.inkSecondary), placement: .trailing())))
         }
-        cell.accessories = accessories
-        cell.accessibilityValue = item.isPinned ? MessagesWording.pinned : nil
+        return accessories
+    }
+
+    private func showPinnedOnLine(_ cell: UICollectionViewListCell, item: ChatGalleryItem, pinned: Bool) {
+        cell.accessories = lineAccessories(for: cell, item: item, pinned: pinned)
+        cell.accessibilityValue = pinned ? MessagesWording.pinned : nil
     }
 
     /// A file row's download ring: the row's trailing glyph's room.
@@ -4189,7 +4608,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 let pin = action == .pin
                 let element = UIAction(
                     title: pin ? MessagesWording.pin : MessagesWording.unpin, image: UIImage(glyph: pin ? .pin : .unpin),
-                    handler: live { $0.setPinned(pin, $1) }
+                    handler: { [weak self] _ in self?.requestPin(id, pinned: pin) }
                 )
                 element.accessibilityIdentifier = pin ? "chat.gallery.pin" : "chat.gallery.unpin"
                 top.append(element)
@@ -4226,6 +4645,216 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var pinMotion: String?
     /// Whether that change pins it (true) or unpins it.
     private var pinMotionPinned = false
+    /// Tap turn (`pinTapTurn`) associated with the pending `pinMotion` signpost interval.
+    private var pinMotionTapTurn = 0
+    /// Optimistic flip turn (`optimisticPinTurn`) associated with the pending `pinMotion`.
+    private var pinMotionOptimisticTurn = 0
+    /// Optimistic local pin move on `selectedTab` started at `setPinned` in parallel with the
+    /// model's read-again, awaiting confirmation or contradiction from a read started after the tap.
+    private struct PendingLocalPin {
+        var tab: ChatGalleryTab
+        var baseData: TabData
+        var edits: [LocalPinEdit]
+        var latestID: String
+        var latestPinned: Bool
+        var latestTapTurn: Int
+        var latestOptimisticTurn: Int
+        var generationAtTap: Int
+        var appliedVisually: Bool
+        var activeMoveTurn: Int
+    }
+    private var pendingLocalPin: PendingLocalPin?
+    /// Model revision confirmed by a matching read-again while an optimistic local pin move was
+    /// still planning or fading, applied onto `ListPlan.readRevision` when that move lands so
+    /// `appliedRevision` advances without a second apply.
+    private var confirmedPinMoveRevision: (tab: ChatGalleryTab, moveTurn: Int, readRevision: Int, readRemovalCursor: Int)?
+
+    private func clearPendingLocalPin() {
+        if let old = pendingLocalPin {
+            pendingLocalPin = nil
+            Self.releaseLater(old.baseData)
+        }
+    }
+
+    private func activeLocalPinEdits(for tab: ChatGalleryTab) -> [LocalPinEdit] {
+        guard let pending = pendingLocalPin, pending.tab == tab else { return [] }
+        return pending.edits
+    }
+
+    private func isCoveredNow(_ id: String) -> Bool {
+        byID[id].map { host?.galleryIsCovered(liveQuery($0)) ?? false } ?? false
+    }
+
+    /// Cancels any in-flight pin move (plan, menu wait, or fade) without landing it, restoring
+    /// the cell's ink and pinned look to `restorePinned`.
+    private func cancelInFlightPinMove(
+        tapTurn: Int,
+        restoreID: String,
+        optimisticTurn: Int,
+        restorePinned: Bool
+    ) {
+        planTurn += 1
+        planning = false
+        pinMoveTurn += 1
+        pinMoving = false
+        confirmedPinMoveRevision = nil
+        moveWaiting = false
+        afterMenuCloses = nil
+        if let fade = activePinFade {
+            activePinFade = nil
+            fade.cancel(false)
+            if let cell = fade.cell { fadePinCellBackIn(cell) }
+        }
+        cancelPinTapToMotion(tapTurn: tapTurn, restoreID: nil, optimisticTurn: nil)
+        if optimisticPinTurns[restoreID] == optimisticTurn {
+            optimisticPinTurns.removeValue(forKey: restoreID)
+        }
+        _ = showPinnedOnVisibleCell(restoreID, pinned: restorePinned)
+    }
+    /// Latest optimistic pin-look turn per item id, so a stale refusal or cancellation never
+    /// overwrites a newer Pin/Unpin tap on the same item.
+    private var optimisticPinTurns: [String: Int] = [:]
+    private var optimisticPinTurn = 0
+
+    /// Active `messages.gallery.pinTapToMotion` signpost interval from `setPinned` until the
+    /// first display frame showing the move's first motion (fade-out opacity drop or crossfade),
+    /// or its cancellation.
+    private struct ActivePinTapToMotion {
+        var tapTurn: Int
+        var id: String
+        var interval: OSSignpostIntervalState
+        var started: ContinuousClock.Instant
+        #if DEBUG
+        var startedCPU: Duration
+        var phaseIndex: Int
+        #endif
+        var frameWatcher: PinFadeWatcher?
+    }
+    private var activePinTapToMotion: ActivePinTapToMotion?
+    private var pinTapTurn = 0
+
+    private nonisolated static func milliseconds(_ duration: Duration) -> Double {
+        let (seconds, attoseconds) = duration.components
+        return Double(seconds) * 1_000.0 + Double(attoseconds) / 1e15
+    }
+
+    private func recordPinTapPhase(_ name: String, tapTurn: Int) {
+        guard let active = activePinTapToMotion, active.tapTurn == tapTurn else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesGalleryPinTapPhase, "\(name)")
+        #if DEBUG
+        let wallMs = name == "tap" ? 0.0 : Self.milliseconds(ContinuousClock.now - active.started)
+        if pinTapPhasesForTest.indices.contains(active.phaseIndex) {
+            pinTapPhasesForTest[active.phaseIndex].append((name: name, wallMs: wallMs))
+        }
+        #endif
+    }
+
+    private func beginPinTapToMotion(for id: String) -> Int {
+        cancelActivePinTapToMotion()
+        pinTapTurn += 1
+        let tapTurn = pinTapTurn
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryPinTapToMotion)
+        let started = ContinuousClock.now
+        #if DEBUG
+        let startedCPU = Self.threadCPU()
+        let phaseIndex = pinTapPhasesForTest.count
+        pinTapPhasesForTest.append([])
+        activePinTapToMotion = ActivePinTapToMotion(
+            tapTurn: tapTurn,
+            id: id,
+            interval: interval,
+            started: started,
+            startedCPU: startedCPU,
+            phaseIndex: phaseIndex,
+            frameWatcher: nil
+        )
+        #else
+        activePinTapToMotion = ActivePinTapToMotion(
+            tapTurn: tapTurn,
+            id: id,
+            interval: interval,
+            started: started,
+            frameWatcher: nil
+        )
+        #endif
+        recordPinTapPhase("tap", tapTurn: tapTurn)
+        return tapTurn
+    }
+
+    private func finishPinTapToMotion(tapTurn: Int) {
+        guard let active = activePinTapToMotion, active.tapTurn == tapTurn else { return }
+        #if DEBUG
+        let now = ContinuousClock.now
+        let cpuElapsed = Self.threadCPU() - active.startedCPU
+        #endif
+        Signposts.signposter.emitEvent(Signposts.messagesGalleryPinTapPhase, "firstMotionFrame")
+        #if DEBUG
+        if pinTapPhasesForTest.indices.contains(active.phaseIndex) {
+            pinTapPhasesForTest[active.phaseIndex].append((
+                name: "firstMotionFrame",
+                wallMs: Self.milliseconds(now - active.started)
+            ))
+        }
+        #endif
+        activePinTapToMotion = nil
+        active.frameWatcher?.invalidate()
+        Signposts.signposter.endInterval(Signposts.messagesGalleryPinTapToMotion, active.interval)
+        #if DEBUG
+        pinTapToMotionForTest.append(now - active.started)
+        pinTapToMotionCPUForTest.append(cpuElapsed)
+        changedForTest()
+        #endif
+    }
+
+    private func endPinTapToMotionOnNextFrame(tapTurn: Int) {
+        guard var active = activePinTapToMotion, active.tapTurn == tapTurn, active.frameWatcher == nil else { return }
+        active.frameWatcher = PinFadeWatcher { [weak self] _ in
+            self?.finishPinTapToMotion(tapTurn: tapTurn)
+            return true
+        }
+        activePinTapToMotion = active
+    }
+
+    private func cancelPinTapToMotion(tapTurn: Int, restoreID: String? = nil, optimisticTurn: Int? = nil) {
+        if let active = activePinTapToMotion, active.tapTurn == tapTurn {
+            activePinTapToMotion = nil
+            active.frameWatcher?.invalidate()
+            Signposts.signposter.endInterval(Signposts.messagesGalleryPinTapToMotion, active.interval)
+        }
+        if let restoreID, let optimisticTurn, optimisticPinTurns[restoreID] == optimisticTurn {
+            optimisticPinTurns.removeValue(forKey: restoreID)
+            restorePinnedOnVisibleCell(restoreID)
+        }
+    }
+
+    private func cancelActivePinTapToMotion() {
+        guard let active = activePinTapToMotion else { return }
+        activePinTapToMotion = nil
+        active.frameWatcher?.invalidate()
+        Signposts.signposter.endInterval(Signposts.messagesGalleryPinTapToMotion, active.interval)
+    }
+
+    /// Flips only the currently visible cell for `id` to show `pinned` without touching the data
+    /// source or any other cell. Returns true when an on-screen cell's pinned look was updated.
+    @discardableResult
+    private func showPinnedOnVisibleCell(_ id: String, pinned: Bool, item: ChatGalleryItem? = nil) -> Bool {
+        guard let indexPath = indexPath(forGalleryID: id),
+              let cell = visibleCell(at: indexPath) else { return false }
+        if let tile = cell as? ChatGalleryTileCell {
+            tile.showPinned(pinned)
+            return true
+        }
+        if let line = cell as? UICollectionViewListCell, let modelItem = item ?? byID[id] {
+            showPinnedOnLine(line, item: modelItem, pinned: pinned)
+            return true
+        }
+        return false
+    }
+
+    private func restorePinnedOnVisibleCell(_ id: String) {
+        guard let item = byID[id] else { return }
+        _ = showPinnedOnVisibleCell(id, pinned: item.isPinned, item: item)
+    }
     /// The hold menu's close is under way: a move waits for it, so the lifted tile goes back to
     /// its place before the place moves.
     private var menuClosing = false
@@ -4261,8 +4890,21 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// tile keeps full ink at its old place; once a matching plan arrives, the tile's ink fades
     /// out (`stepFadeOut`) and the move applies the plan's section steps inside the Motion block
     /// (whole apply only when steps are nil).
-    private func movePinned(_ id: String) {
-        guard !closed else { return }
+    private func movePinned(_ id: String, tapTurn: Int, optimisticTurn: Int, isLocal: Bool = false) {
+        guard !closed, !isGone(id), !isCoveredNow(id) else {
+            let wasWaiting = moveWaiting
+            if wasWaiting {
+                moveWaiting = false
+                pinMoving = false
+            }
+            if isLocal, pendingLocalPin?.tab == selectedTab, pendingLocalPin?.latestID == id {
+                clearPendingLocalPin()
+            }
+            cancelPinTapToMotion(tapTurn: tapTurn, restoreID: id, optimisticTurn: optimisticTurn)
+            if wasWaiting, !closed { openDeferredIfReady() }
+            return
+        }
+        recordPinTapPhase("moveStart", tapTurn: tapTurn)
         #if DEBUG
         let turnWall = ContinuousClock.now
         let turnCPU = Self.threadCPU()
@@ -4281,7 +4923,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #if DEBUG
             addTurnElapsed()
             #endif
-            afterMenuCloses = { [weak self] in self?.movePinned(id) }
+            afterMenuCloses = { [weak self] in self?.movePinned(id, tapTurn: tapTurn, optimisticTurn: optimisticTurn, isLocal: isLocal) }
             // A close whose end never comes (the interaction torn down) holds nothing for long.
             DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesGalleryMenuCloseWait) { [weak self] in
                 guard let self, self.menuClosing else { return }
@@ -4296,6 +4938,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             moveWaiting = false
             pinMoveTurn += 1
             let moveTurn = pinMoveTurn
+            confirmedPinMoveRevision = nil
+            if isLocal, pendingLocalPin?.tab == selectedTab {
+                pendingLocalPin?.activeMoveTurn = moveTurn
+            }
             pinMoving = true
             let tab = selectedTab
             #if DEBUG
@@ -4325,6 +4971,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     }
                     #endif
                 }
+                if controller.optimisticPinTurns[id] == optimisticTurn {
+                    controller.optimisticPinTurns.removeValue(forKey: id)
+                }
+                controller.endPinTapToMotionOnNextFrame(tapTurn: tapTurn)
             } else {
                 #if DEBUG
                 controller.pinMoveLandingMotionsForTest.append("spring")
@@ -4343,6 +4993,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         ChatInfoViewController.restorePinCellAlpha(current)
                     }
                 }
+                if controller.optimisticPinTurns[id] == optimisticTurn {
+                    controller.optimisticPinTurns.removeValue(forKey: id)
+                }
                 controller.measurePhase(.redraw) {
                     // The same cell moved (or a new one at the new place): bring its ink back with
                     // a linear `Motion.suggestionFade` fade-in in the same transaction as the spring move.
@@ -4355,18 +5008,26 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         ChatInfoViewController.fadePinCellInLinearly(cell, beginTime: beginTime)
                     }
                 }
+                controller.endPinTapToMotionOnNextFrame(tapTurn: tapTurn)
             }
         }
         let pinMove = PinMoveLanding(
             id: id,
             tab: tab,
             moveTurn: moveTurn,
+            tapTurn: tapTurn,
+            optimisticTurn: optimisticTurn,
             crossfade: crossfade,
+            isLocal: isLocal,
             land: { controller, cell, fadeInStart, applyChange in
                 land(controller, cell, fadeInStart: fadeInStart, applyChange: applyChange)
             },
             cancel: { controller, clearedPlanning in
                 if let controller {
+                    controller.cancelPinTapToMotion(tapTurn: tapTurn, restoreID: id, optimisticTurn: optimisticTurn)
+                    if controller.confirmedPinMoveRevision?.moveTurn == moveTurn {
+                        controller.confirmedPinMoveRevision = nil
+                    }
                     let clearedMoving = controller.pinMoveTurn == moveTurn
                     if clearedMoving {
                         if let fade = controller.activePinFade {
@@ -4399,14 +5060,23 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #endif
         if replan == 0 {
             guard !closed, pinMoveTurn == pinMove.moveTurn else {
+                cancelPinTapToMotion(tapTurn: pinMove.tapTurn, restoreID: pinMove.id, optimisticTurn: pinMove.optimisticTurn)
                 pinMove.cancel(nil, false)
                 return
             }
             guard selectedTab == pinMove.tab else {
+                cancelPinTapToMotion(tapTurn: pinMove.tapTurn, restoreID: pinMove.id, optimisticTurn: pinMove.optimisticTurn)
                 pinMoving = false
                 pinMove.cancel(nil, false)
                 openDeferredIfReady()
                 noteOffMain()
+                return
+            }
+            guard !isGone(pinMove.id), !isCoveredNow(pinMove.id) else {
+                if pendingLocalPin?.activeMoveTurn == pinMove.moveTurn {
+                    clearPendingLocalPin()
+                }
+                pinMove.cancel(self, false)
                 return
             }
         }
@@ -4420,7 +5090,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             planning = true
             return (turn, listInputs(), listKey())
         }
-        let noteCost = measurePhase(.notes) {
+        let noteCost: Task<NoteDelivery, Never>? = pinMove.isLocal ? nil : measurePhase(.notes) {
             let summary = model.summary(conversation)
             let marks = summary?.hiddenMessageIDs
             let hidesMedia = summary?.hidesMedia ?? false
@@ -4437,9 +5107,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         )
         #endif
         let planTask = Self.startPlanOffMain(inputs)
+        recordPinTapPhase(pinMove.isLocal ? "localPlanStart" : "planStart", tapTurn: pinMove.tapTurn)
         Task { [weak self] in
             let handoff = await planTask.value
-            let note = await noteCost.value
+            let note: NoteDelivery
+            if let noteCost {
+                note = await noteCost.value
+            } else {
+                note = NoteDelivery()
+            }
             #if DEBUG
             await self?.waitIfPinMovePlanHeldForTest()
             #endif
@@ -4465,6 +5141,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 pinMove.cancel(self, true)
                 return
             }
+            guard !self.isGone(pinMove.id), !self.isCoveredNow(pinMove.id) else {
+                handoff.releaseLater()
+                self.planning = false
+                if self.pendingLocalPin?.activeMoveTurn == pinMove.moveTurn {
+                    self.clearPendingLocalPin()
+                }
+                pinMove.cancel(self, true)
+                if !self.listKey().showsTheSame(as: self.appliedKey) {
+                    self.applyOffMain(animated: false)
+                }
+                return
+            }
+            self.recordPinTapPhase(pinMove.isLocal ? "localPlanBack" : "planBack", tapTurn: pinMove.tapTurn)
             #if DEBUG
             let checkWall = ContinuousClock.now
             let checkCPU = Self.threadCPU()
@@ -4533,8 +5222,20 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     if self.pinMoveTurn == pinMove.moveTurn { self.pinMoving = false }
                 }
                 pinMove.land(self, fadedCell, fadeInStart) {
-                    guard let plan = handoff.take() else { return }
+                    guard var plan = handoff.take() else { return }
+                    if let confirmed = self.confirmedPinMoveRevision,
+                       confirmed.tab == pinMove.tab,
+                       confirmed.moveTurn == pinMove.moveTurn {
+                        self.confirmedPinMoveRevision = nil
+                        plan.readRevision = confirmed.readRevision
+                        plan.readRemovalCursor = confirmed.readRemovalCursor
+                    }
                     self.applyPlan(plan, key: effectiveKey, animated: !pinMove.crossfade, openDeferred: false)
+                    if pinMove.isLocal,
+                       self.pendingLocalPin?.tab == pinMove.tab,
+                       self.pendingLocalPin?.activeMoveTurn == pinMove.moveTurn {
+                        self.pendingLocalPin?.appliedVisually = true
+                    }
                 }
                 handoff.releaseLater()
                 // Outside the Motion animation block and after `dataSource.apply`, layout and
@@ -4559,26 +5260,115 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
-    private func setPinned(_ pinned: Bool, _ item: ChatGalleryItem) {
+    private func requestPin(_ id: String, pinned: Bool) {
+        optimisticPinTurn += 1
+        let turn = optimisticPinTurn
+        let heldBefore = heldTurn
+        let preflipped: Bool
+        if reading, !closed, !isTabOverflowed, let listed = listedNow(id) {
+            preflipped = showPinnedOnVisibleCell(id, pinned: pinned, item: listed)
+            if preflipped { optimisticPinTurns[id] = turn }
+        } else {
+            preflipped = false
+        }
+        gate(id, refused: { [weak self] in
+            guard let self else { return }
+            if self.optimisticPinTurns[id] == turn {
+                self.optimisticPinTurns.removeValue(forKey: id)
+                self.restorePinnedOnVisibleCell(id)
+            }
+        }) { controller, item in
+            controller.setPinned(
+                pinned,
+                item,
+                alreadyFlipped: controller.heldTurn == heldBefore && preflipped,
+                optimisticTurn: turn
+            )
+        }
+    }
+
+    private func setPinned(_ pinned: Bool, _ item: ChatGalleryItem, alreadyFlipped: Bool = false, optimisticTurn: Int? = nil) {
         #if DEBUG
         let started = ContinuousClock.now
         let startedCPU = Self.threadCPU()
         #endif
-        measurePhase(.cover) {
+        let (flipped, tapTurn, resolvedOptimisticTurn, canPlanLocally): (Bool, Int, Int, Bool) = measurePhase(.cover) {
+            let tapTurn = beginPinTapToMotion(for: item.id)
+            let resolvedOptimisticTurn: Int
+            if let optimisticTurn {
+                resolvedOptimisticTurn = optimisticTurn
+            } else {
+                optimisticPinTurn += 1
+                resolvedOptimisticTurn = optimisticPinTurn
+            }
+            let didFlip: Bool
+            if alreadyFlipped {
+                didFlip = true
+            } else {
+                didFlip = showPinnedOnVisibleCell(item.id, pinned: pinned, item: item)
+                if didFlip { optimisticPinTurns[item.id] = resolvedOptimisticTurn }
+            }
+            recordPinTapPhase("flipped", tapTurn: tapTurn)
             Signposts.signposter.emitEvent(pinned ? Signposts.messagesGalleryPin : Signposts.messagesGalleryUnpin)
-            pinMotion = item.id
-            pinMotionPinned = pinned
             // The pinned group off screen: the change is not seen, so it is felt (design §8).
             let pinnedOnScreen = collectionView.indexPathsForVisibleItems.contains {
                 if case .pinned? = dataSource.sectionIdentifier(for: $0.section) { return true }
                 return false
             }
             if !pinnedOnScreen { Haptic.tap.play(in: view) }
+            let tab = selectedTab
+            let generationAtTap = tabs[tab]?.generation ?? 0
             model.setGalleryPinned(pinned, item: item, in: conversation)
+            recordPinTapPhase("modelSet", tapTurn: tapTurn)
+            let canPlanLocally = !closed && tabs[tab]?.loaded == true && !isGone(item.id) && !isCoveredNow(item.id)
+            if canPlanLocally {
+                let edit = LocalPinEdit(item: item, pinned: pinned)
+                var edits: [LocalPinEdit]
+                if let existing = pendingLocalPin, existing.tab == tab {
+                    edits = existing.edits.filter { $0.item.id != item.id }
+                    Self.releaseLater(existing.baseData)
+                } else {
+                    edits = []
+                }
+                edits.append(edit)
+                pendingLocalPin = PendingLocalPin(
+                    tab: tab,
+                    baseData: tabs[tab] ?? TabData(),
+                    edits: edits,
+                    latestID: item.id,
+                    latestPinned: pinned,
+                    latestTapTurn: tapTurn,
+                    latestOptimisticTurn: resolvedOptimisticTurn,
+                    generationAtTap: generationAtTap,
+                    appliedVisually: false,
+                    activeMoveTurn: 0
+                )
+                pinMotion = nil
+                pinMotionTapTurn = 0
+                pinMotionOptimisticTurn = 0
+            } else {
+                pinMotion = item.id
+                pinMotionPinned = pinned
+                pinMotionTapTurn = tapTurn
+                pinMotionOptimisticTurn = resolvedOptimisticTurn
+            }
+            return (didFlip, tapTurn, resolvedOptimisticTurn, canPlanLocally)
         }
         #if DEBUG
-        pinActionElapsedForTest = (wall: ContinuousClock.now - started, cpu: Self.threadCPU() - startedCPU)
+        pinGlyphShownOnTapFrameForTest.append(flipped)
+        let tapWall = ContinuousClock.now - started
+        let tapCPU = Self.threadCPU() - startedCPU
+        if canPlanLocally {
+            pinActionElapsedForTest = nil
+            pinMoveElapsedForTest = (wall: tapWall, cpu: tapCPU)
+            pinMovePhasesForTest = [LandingPhase.cover.rawValue: tapCPU]
+        } else {
+            pinActionElapsedForTest = (wall: tapWall, cpu: tapCPU)
+        }
         #endif
+        if canPlanLocally {
+            movePinned(item.id, tapTurn: tapTurn, optimisticTurn: resolvedOptimisticTurn, isLocal: true)
+        }
     }
 
     private func save(_ item: ChatGalleryItem) {
@@ -4999,6 +5789,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var pinMoveCPUForTest: [Duration] = []
     /// Motion wrapper used each time a pin-move landing applies ("crossfade" or "spring").
     private(set) var pinMoveLandingMotionsForTest: [String] = []
+    /// Wall time from each Pin/Unpin tap (`setPinned`) to the first display frame showing the
+    /// move's first motion (fade-out opacity drop or crossfade).
+    private(set) var pinTapToMotionForTest: [Duration] = []
+    /// Main-thread CPU time from each Pin/Unpin tap (`setPinned`) to its first motion frame.
+    private(set) var pinTapToMotionCPUForTest: [Duration] = []
+    /// Per-tap phase timestamps (`(name, wallMsSinceTap)` in order) for each Pin/Unpin tap.
+    private(set) var pinTapPhasesForTest: [[(name: String, wallMs: Double)]] = []
+    /// Whether the tapped item's on-screen cell had its pinned look flipped before `setPinned`
+    /// returned, in tap order.
+    private(set) var pinGlyphShownOnTapFrameForTest: [Bool] = []
     /// While true, `movePinned` takes the crossfade path regardless of Reduce Motion or window state.
     var forcesPinMoveCrossfadeForTest = false
     /// How long each read again's landing held the main thread, in order.
@@ -5036,7 +5836,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The item a tap asked for that opens once it is here.
     var openWhenHereForTest: String? { openWhenHere }
     /// The menu's Pin or Unpin, through the gate.
-    func pinForTest(_ id: String, _ pinned: Bool) { gate(id) { $0.setPinned(pinned, $1) } }
+    func pinForTest(_ id: String, _ pinned: Bool) { requestPin(id, pinned: pinned) }
     /// Stand-in for `UIActivityViewController` in iOS package tests (where UIKit refuses the real
     /// sheet): presented through the same `lease.open` call.
     var shareSheetForTest: ((Any) -> UIViewController)?
@@ -5351,7 +6151,6 @@ final class ChatGalleryTileCell: UICollectionViewCell {
         self.media = media
         tile.show(media, pictures: pictures, radius: 0)
         tile.isHidden = hidden
-        pinPlate.isHidden = !item.isPinned
         ring.isHidden = hidden || media.state != .loading
         setTransfer(transfer)
         let date = DateFormatter.localizedString(from: item.date, dateStyle: .medium, timeStyle: .none)
@@ -5359,11 +6158,21 @@ final class ChatGalleryTileCell: UICollectionViewCell {
         accessibilityLabel = media.kind == .video
             ? MessagesWording.galleryVideo(from: sender, date: date, length: media.durationSeconds.map(MessagesWording.duration) ?? "")
             : MessagesWording.galleryPhoto(from: sender, date: date)
+        showPinned(item.isPinned)
+    }
+
+    /// Flips the tile's pin badge and accessibility value in place without reconfiguring the tile.
+    func showPinned(_ pinned: Bool) {
+        pinPlate.isHidden = !pinned
         accessibilityValue = [
-            item.isPinned ? MessagesWording.pinned : nil,
-            media.state == .remote ? MessagesWording.tapToLoad : media.state == .unavailable ? MessagesWording.noLongerAvailable : nil,
+            pinned ? MessagesWording.pinned : nil,
+            media?.state == .remote ? MessagesWording.tapToLoad : media?.state == .unavailable ? MessagesWording.noLongerAvailable : nil,
         ].compactMap { $0 }.joined(separator: ", ")
     }
+
+    #if DEBUG
+    var pinPlateVisibleForTest: Bool { !pinPlate.isHidden }
+    #endif
 
     /// The picture's load was cancelled as the tile left the screen (`cancel`): shown again,
     /// it is asked for again.

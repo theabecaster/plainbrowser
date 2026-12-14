@@ -17,6 +17,11 @@ extension Signposts {
     /// Pin and Unpin on an item (events).
     public static let messagesGalleryPin: StaticString = "messages.gallery.pin"
     public static let messagesGalleryUnpin: StaticString = "messages.gallery.unpin"
+    /// Interval: a Pin or Unpin tap, to the first display frame showing the move's first motion
+    /// (fade-out or crossfade), or its cancel.
+    public static let messagesGalleryPinTapToMotion: StaticString = "messages.gallery.pinTapToMotion"
+    /// A phase along a Pin or Unpin tap's path to its first motion frame (event; phase name).
+    public static let messagesGalleryPinTapPhase: StaticString = "messages.gallery.pinTapPhase"
     /// An item opened: the viewer, Post View, a tab, Quick Look (event; which).
     public static let messagesGalleryOpenItem: StaticString = "messages.gallery.openItem"
     /// Save, Share or Copy Link from an item's menu (event; which).

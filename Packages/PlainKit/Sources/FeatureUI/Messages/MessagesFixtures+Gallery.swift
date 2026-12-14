@@ -18,6 +18,9 @@ extension MessagesFixtureModel {
 
     public func galleryPage(_ tab: ChatGalleryTab, in conversation: UUID, after cursor: ChatGalleryCursor?, includeHidden: Bool) async -> ChatGalleryPage {
         if holdsGalleryReads { await withCheckedContinuation { heldGalleryReads.append($0) } }
+        #if DEBUG
+        if holdsGalleryRereadsForTest { await withCheckedContinuation { heldGalleryRereadsForTest.append($0) } }
+        #endif
         galleryReads += 1
         return await Self.galleryPageOffMain(
             tab, history: history[conversation] ?? [], only: galleryOnly[conversation] ?? [], pins: galleryPins[conversation] ?? [],
@@ -27,6 +30,9 @@ extension MessagesFixtureModel {
 
     public func galleryPinned(_ tab: ChatGalleryTab, in conversation: UUID, includeHidden: Bool) async -> [ChatGalleryItem] {
         if holdsGalleryReads { await withCheckedContinuation { heldGalleryReads.append($0) } }
+        #if DEBUG
+        if holdsGalleryRereadsForTest { await withCheckedContinuation { heldGalleryRereadsForTest.append($0) } }
+        #endif
         galleryReads += 1
         let pins = galleryPins[conversation] ?? []
         return await Self.galleryPinnedOffMain(
@@ -85,6 +91,12 @@ extension MessagesFixtureModel {
     }
 
     public func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID) {
+        #if DEBUG
+        if refusesGalleryPinWritesForTest {
+            galleryRevisions[conversation, default: 0] += 1
+            return
+        }
+        #endif
         var pins = galleryPins[conversation] ?? []
         pins.removeAll { $0 == item.id }
         if pinned { pins.append(item.id) }

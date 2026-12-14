@@ -3338,6 +3338,623 @@ import UIKit
         }
     }
 
+    /// On the 2,400-item gallery with Reduce Motion off, a Pin/Unpin tap flips the on-screen
+    /// tile's `pinPlate` immediately on the tap frame (before any `await`) and commits the move's
+    /// first display-frame motion within 100 ms across 3 consecutive pin/unpin taps.
+    @MainActor @Test func aPinTapAnswersAtOnceAndMovesWithin100msOnTheLargeGallery() async throws {
+        try #require(!UIAccessibility.isReduceMotionEnabled, "requires Reduce Motion off")
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            var pages = 0
+            while !controller.tabAtEndForTest {
+                let before = controller.listedForTest.count
+                let list = controller.collectionView!
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "media page joins", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    controller.listedForTest.count > before || controller.tabAtEndForTest
+                }
+                pages += 1
+                try #require(pages <= 40, "no more pages than the tab has")
+            }
+
+            let list = controller.collectionView!
+            list.contentOffset.y = 0
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "2,400-item gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            await nextMainTurn()
+            try #require(controller.listedForTest.count >= 2_400, "all 2,400 media items loaded")
+
+            // Position the viewport so both `.pinned(.media)` and the newest month's top rows stay
+            // on screen across pin and unpin moves.
+            let pinnedSection = try #require(
+                controller.sectionIdentifiersForTest.firstIndex(of: .pinned(.media)),
+                "pinned section exists"
+            )
+            let pinnedAttrs = try #require(
+                list.layoutAttributesForItem(at: IndexPath(item: 0, section: pinnedSection)),
+                "pinned section has a laid-out tile"
+            )
+            let minY = -list.adjustedContentInset.top
+            let maxY = max(minY, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
+            list.contentOffset.y = min(maxY, max(minY, pinnedAttrs.frame.minY - ChatGalleryTabsBar.height - 48))
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "viewport settles before pin taps", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+
+            let targetCandidate = controller.listedForTest
+                .filter { !$0.isPinned && $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil }
+                .max { $0.date < $1.date }
+            let target = try #require(targetCandidate, "found an on-screen unpinned ready photo")
+            let targetID = target.id
+
+            let taps: [(label: String, pin: Bool)] = [
+                ("pin 1", true),
+                ("unpin", false),
+                ("pin 2", true),
+            ]
+            for (tapIndex, (label, pin)) in taps.enumerated() {
+                let tapNumber = tapIndex + 1
+                let tileBefore = try #require(
+                    controller.cellForTest(targetID) as? ChatGalleryTileCell,
+                    "\(label): target tile is visible before tap"
+                )
+                #expect(tileBefore.pinPlateVisibleForTest == !pin, "\(label): initial pinPlate matches model before tap")
+
+                let passesBefore = controller.wholeListPassesForTest
+                let movesBefore = controller.pinMovesAppliedForTest
+                let motionsBefore = controller.pinTapToMotionForTest.count
+                let glyphsBefore = controller.pinGlyphShownOnTapFrameForTest.count
+                let landingMotionsBefore = controller.pinMoveLandingMotionsForTest.count
+
+                controller.pinForTest(targetID, pin)
+
+                // Immediately after the tap call returns (before any await): the on-screen tile's
+                // pinPlate and accessibilityValue already reflect the new pinned state, with no
+                // snapshot apply or whole-list pass.
+                let tileOnTap = try #require(
+                    controller.cellForTest(targetID) as? ChatGalleryTileCell,
+                    "\(label): target tile remains visible on the tap frame"
+                )
+                #expect(tileOnTap.pinPlateVisibleForTest == pin, "\(label): pinPlate flipped before pinForTest returned")
+                #expect(
+                    (tileOnTap.accessibilityValue?.contains(MessagesWording.pinned) == true) == pin,
+                    "\(label): accessibilityValue flipped before pinForTest returned"
+                )
+                #expect(controller.pinGlyphShownOnTapFrameForTest.count == glyphsBefore + 1, "\(label): recorded tap-frame flip")
+                #expect(controller.pinGlyphShownOnTapFrameForTest.last == true, "\(label): tap-frame flip recorder is true")
+                #expect(controller.wholeListPassesForTest == passesBefore, "\(label): no whole-list pass on the tap frame")
+
+                try await until(controller, "\(label): pin move settles", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    !controller.readingForTest
+                        && controller.pinMovesAppliedForTest > movesBefore
+                        && controller.pinTapToMotionForTest.count > motionsBefore
+                        && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+                        && controller.listedForTest.contains { $0.id == targetID && $0.isPinned == pin }
+                }
+
+                #expect(controller.pinTapToMotionForTest.count == motionsBefore + 1, "\(label): recorded one tap-to-motion sample")
+                let elapsed = try #require(controller.pinTapToMotionForTest.last, "\(label): tap-to-motion sample present")
+                let (seconds, attoseconds) = elapsed.components
+                let ms = Double(seconds) * 1_000.0 + Double(attoseconds) / 1e15
+                print(String(format: "PIN-TAP-TO-MOTION ms=%.3f", ms))
+                if let phases = controller.pinTapPhasesForTest.last {
+                    let pairs = phases.map { "\($0.name)=\(String(format: "%.1f", $0.wallMs))" }.joined(separator: " ")
+                    var line = "PIN-TAP-PHASES tap=\(tapNumber) \(pairs)"
+                    if let cpu = controller.pinTapToMotionCPUForTest.last {
+                        let (cpuSeconds, cpuAttoseconds) = cpu.components
+                        let cpuMs = Double(cpuSeconds) * 1_000.0 + Double(cpuAttoseconds) / 1e15
+                        line += String(format: " mainCPU=%.1f", cpuMs)
+                    }
+                    print(line)
+                }
+                #expect(elapsed <= .milliseconds(100), "\(label): tap-to-motion \(String(format: "%.3f", ms)) ms exceeded 100 ms")
+                #expect(
+                    controller.pinMoveLandingMotionsForTest.count > landingMotionsBefore
+                        && controller.pinMoveLandingMotionsForTest.last == "spring",
+                    "\(label): moved through spring motion"
+                )
+                #expect(controller.wholeListPassesForTest == passesBefore, "\(label): zero whole-list passes")
+
+                // Let the spring and fade-in finish completely so the next tap starts from full ink.
+                let settleSampler = PinMoveFrameSampler(controller: controller, targetID: targetID)
+                settleSampler.start()
+                defer { settleSampler.stop() }
+                try await settleSampler.waitForFrames(24, seconds: 5) {
+                    guard let cell = controller.cellForTest(targetID), !cell.isHidden else { return false }
+                    let opacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+                    return opacity >= 0.99
+                }
+                settleSampler.stop()
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                let settledTile = try #require(
+                    controller.cellForTest(targetID) as? ChatGalleryTileCell,
+                    "\(label): tile remains visible after settle"
+                )
+                #expect(settledTile.pinPlateVisibleForTest == pin, "\(label): settled tile pinPlate matches model")
+            }
+        }
+    }
+
+    /// Hosted 2,400-item Trail Crew Media gallery settled with Reduce Motion off and both
+    /// `.pinned(.media)` and the newest month's top rows positioned on screen, returning an
+    /// on-screen unpinned ready photo for pin-move tests.
+    @MainActor private func withLargeMediaGalleryForPinTest<Setup>(
+        beforeOpen: @MainActor (MessagesFixtureModel, UUID) async throws -> Setup,
+        _ body: @MainActor (MessagesFixtureModel, UUID, ChatInfoViewController, ChatGalleryItem, Setup) async throws -> Void
+    ) async throws {
+        try #require(!UIAccessibility.isReduceMotionEnabled, "requires Reduce Motion off")
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        await model.picturesWritten()
+        let setup = try await beforeOpen(model, chat)
+        let host = StubHost()
+        host.hidesMedia = false
+
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            var pages = 0
+            while !controller.tabAtEndForTest {
+                let before = controller.listedForTest.count
+                let list = controller.collectionView!
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "media page joins", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    controller.listedForTest.count > before || controller.tabAtEndForTest
+                }
+                pages += 1
+                try #require(pages <= 40, "no more pages than the tab has")
+            }
+
+            let list = controller.collectionView!
+            list.contentOffset.y = 0
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "2,400-item gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            await nextMainTurn()
+            try #require(controller.listedForTest.count >= 2_400, "all 2,400 media items loaded")
+            try #require(controller.listsReleasedOnMainForTest == 0, "no main-thread release during setup")
+
+            let pinnedSection = try #require(
+                controller.sectionIdentifiersForTest.firstIndex(of: .pinned(.media)),
+                "pinned section exists"
+            )
+            let pinnedAttrs = try #require(
+                list.layoutAttributesForItem(at: IndexPath(item: 0, section: pinnedSection)),
+                "pinned section has a laid-out tile"
+            )
+            let minY = -list.adjustedContentInset.top
+            let maxY = max(minY, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
+            list.contentOffset.y = min(maxY, max(minY, pinnedAttrs.frame.minY - ChatGalleryTabsBar.height - 48))
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "viewport settles before pin", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+
+            let targetCandidate = controller.listedForTest
+                .filter { !$0.isPinned && $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil }
+                .max { $0.date < $1.date }
+            let target = try #require(targetCandidate, "found an on-screen unpinned ready photo")
+            try await body(model, chat, controller, target, setup)
+        }
+    }
+
+    @MainActor private func withLargeMediaGalleryForPinTest(
+        _ body: @MainActor (MessagesFixtureModel, UUID, ChatInfoViewController, ChatGalleryItem) async throws -> Void
+    ) async throws {
+        try await withLargeMediaGalleryForPinTest(beforeOpen: { _, _ in () }) { model, chat, controller, target, _ in
+            try await body(model, chat, controller, target)
+        }
+    }
+
+    /// Holding the model's re-read does not block a Pin move: the local off-main plan lands the
+    /// tile in `.pinned` with spring motion while the model's read-again is still held, and when
+    /// the matching read returns afterwards it applies no second landing motion or visible apply.
+    @MainActor @Test func aPinMoveLandsBeforeTheModelReadReturns() async throws {
+        try await withLargeMediaGalleryForPinTest { model, _, controller, target in
+            defer { model.holdsGalleryRereadsForTest = false }
+            let list = controller.collectionView!
+            let targetID = target.id
+            let passesBefore = controller.wholeListPassesForTest
+            let motionsBefore = controller.pinMoveLandingMotionsForTest.count
+            let movesBefore = controller.pinMovesAppliedForTest
+            let tapMotionsBefore = controller.pinTapToMotionForTest.count
+
+            let sampler = PinMoveFrameSampler(controller: controller, targetID: targetID)
+            sampler.start()
+            defer { sampler.stop() }
+
+            model.holdsGalleryRereadsForTest = true
+            controller.pinForTest(targetID, true)
+
+            try await until(controller, "local pin move lands while model re-read is still held", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                controller.pinMoveLandingMotionsForTest.count > motionsBefore
+                    && controller.pinMovesAppliedForTest > movesBefore
+                    && controller.listedForTest.contains { $0.id == targetID && $0.isPinned }
+                    && controller.refreshingForTest
+            }
+
+            try await sampler.waitForFrames(24, seconds: 5) {
+                guard let cell = controller.cellForTest(targetID), !cell.isHidden else { return false }
+                let opacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+                return opacity >= 0.99
+            }
+            #expect(controller.refreshingForTest, "model re-read is still held after local move landed")
+            #expect(
+                controller.pinMoveLandingMotionsForTest.count == motionsBefore + 1
+                    && controller.pinMoveLandingMotionsForTest.last == "spring",
+                "local move landed once through spring motion while read was held"
+            )
+            #expect(controller.pinTapToMotionForTest.count == tapMotionsBefore + 1, "tap-to-motion recorded during local move")
+            let phaseNames = (controller.pinTapPhasesForTest.last ?? []).map(\.name)
+            #expect(phaseNames.contains("localPlanStart"), "phase recorder captured localPlanStart")
+            #expect(phaseNames.contains("localPlanBack"), "phase recorder captured localPlanBack")
+            let targetIntID = try #require(controller.galleryIDs.existingID(for: targetID))
+            #expect(
+                controller.itemIdentifiersForTest(in: .pinned(.media)).contains(.gallery(targetIntID)),
+                "item is in .pinned section while read is still held"
+            )
+
+            let appliesAfterLocalMove = controller.listAppliesCountForTest
+            let motionsAfterLocalMove = controller.pinMoveLandingMotionsForTest.count
+            let movesAfterLocalMove = controller.pinMovesAppliedForTest
+
+            model.holdsGalleryRereadsForTest = false
+            try await until(controller, "held model re-read completes", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && !controller.refreshingForTest
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            try await sampler.waitForFrames(10, seconds: 5) {
+                guard let cell = controller.cellForTest(targetID), !cell.isHidden else { return false }
+                let opacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+                return opacity >= 0.99
+            }
+            sampler.stop()
+
+            #expect(controller.pinMoveLandingMotionsForTest.count == motionsAfterLocalMove, "matching read applied no second landing motion")
+            #expect(controller.pinMovesAppliedForTest == movesAfterLocalMove, "matching read applied no second pin move")
+            #expect(controller.listAppliesCountForTest == appliesAfterLocalMove, "matching read applied nothing visible")
+            #expect(controller.listedForTest.contains { $0.id == targetID && $0.isPinned }, "item remains pinned")
+            let settledTile = try #require(controller.cellForTest(targetID) as? ChatGalleryTileCell)
+            #expect(settledTile.pinPlateVisibleForTest, "pin plate stays visible")
+            #expect(sampler.longestBlankRun <= 1, "moving tile blank run \(sampler.longestBlankRun) exceeds 1 frame")
+            #expect(controller.wholeListPassesForTest == passesBefore, "zero whole-list passes")
+            #expect(controller.listsReleasedOnMainForTest == 0, "zero main-thread list releases")
+        }
+    }
+
+    /// When the model's re-read lands after a local pin move with a different list (one item added
+    /// and another removed while the read was held), Info reconciles to the model's exact list in
+    /// at most one further section-steps apply, with no second pin fade and no blank frame.
+    @MainActor @Test func aReadLandingAfterTheMoveWithADifferentListEndsAtTheModelList() async throws {
+        try await withLargeMediaGalleryForPinTest(beforeOpen: { model, chat in
+            let firstPage = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)
+            let sample = try #require(firstPage.items.first { $0.media?.state == .ready && $0.media?.file != nil })
+            let media = try #require(sample.media)
+            let olderMonthDate = model.now.addingTimeInterval(-60 * 86400)
+            let removedMessageID = UUID()
+            var removable = ChatMessage(
+                id: removedMessageID, sender: model.me, isOwn: true, text: "", date: olderMonthDate, canUnsend: true
+            )
+            removable.media = [ChatMedia(
+                id: "\(removedMessageID.uuidString)/0", index: 0, kind: .photo, aspect: 1,
+                thumb: media.thumb, file: media.file, state: .ready
+            )]
+            let removedItemID = "\(removedMessageID.uuidString.lowercased())/a0"
+            var history = model.messages(in: chat)
+            history.append(removable)
+            model.replaceHistory(history, in: chat)
+            return (
+                removedMessageID: removedMessageID,
+                removedItemID: removedItemID,
+                sampleFile: media.file,
+                sampleThumb: media.thumb,
+                olderMonthDate: olderMonthDate
+            )
+        }) { model, chat, controller, target, setup in
+            defer { model.holdsGalleryRereadsForTest = false }
+            let list = controller.collectionView!
+            let targetID = target.id
+            try #require(target.message != setup.removedMessageID, "target differs from removable item")
+            try #require(controller.listedForTest.contains { $0.id == setup.removedItemID }, "removable item starts listed")
+
+            let passesBefore = controller.wholeListPassesForTest
+            let appliesBefore = controller.listAppliesForTest.count
+            let motionsBefore = controller.pinMoveLandingMotionsForTest.count
+
+            let sampler = PinMoveFrameSampler(controller: controller, targetID: targetID)
+            sampler.start()
+            defer { sampler.stop() }
+
+            model.holdsGalleryRereadsForTest = true
+            controller.pinForTest(targetID, true)
+
+            try await until(controller, "local pin move lands while model re-read is held", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                controller.pinMoveLandingMotionsForTest.count == motionsBefore + 1
+                    && controller.listedForTest.contains { $0.id == targetID && $0.isPinned }
+                    && controller.refreshingForTest
+            }
+            try await sampler.waitForFrames(24, seconds: 5) {
+                guard let cell = controller.cellForTest(targetID), !cell.isHidden else { return false }
+                let opacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+                return opacity >= 0.99
+            }
+
+            let appliesAfterLocalMove = controller.listAppliesCountForTest
+            let motionsAfterLocalMove = controller.pinMoveLandingMotionsForTest.count
+
+            // While the re-read is still held: remove one item and add another (preserving total
+            // item count so reconciliation must verify list contents, not just counts).
+            model.unsend(setup.removedMessageID, in: chat)
+            let addedMessageID = UUID()
+            var added = ChatMessage(
+                id: addedMessageID, sender: model.me, isOwn: true, text: "",
+                date: setup.olderMonthDate.addingTimeInterval(60), canUnsend: true
+            )
+            added.media = [ChatMedia(
+                id: "\(addedMessageID.uuidString)/0", index: 0, kind: .photo, aspect: 1,
+                thumb: setup.sampleThumb, file: setup.sampleFile, state: .ready
+            )]
+            let addedItemID = "\(addedMessageID.uuidString.lowercased())/a0"
+            var history = model.messages(in: chat)
+            history.append(added)
+            model.replaceHistory(history, in: chat)
+            try await until(controller, "controller observes add and remove while re-read is held") {
+                !controller.changeUnreadForTest
+            }
+
+            model.holdsGalleryRereadsForTest = false
+            try await until(controller, "re-read reconciles added and removed items", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && !controller.refreshingForTest
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+                    && controller.listedForTest.contains { $0.id == addedItemID }
+                    && !controller.listedForTest.contains { $0.id == setup.removedItemID }
+            }
+            try await sampler.waitForFrames(12, seconds: 5) {
+                guard let cell = controller.cellForTest(targetID), !cell.isHidden else { return false }
+                let opacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+                return opacity >= 0.99
+            }
+            sampler.stop()
+
+            var expected = [String: ChatGalleryItem]()
+            for item in await model.galleryPinned(.media, in: chat, includeHidden: true) {
+                expected[item.id] = item
+            }
+            var cursor: ChatGalleryCursor?
+            repeat {
+                let page = await model.galleryPage(.media, in: chat, after: cursor, includeHidden: true)
+                for item in page.items where expected[item.id] == nil {
+                    expected[item.id] = item
+                }
+                cursor = page.next
+            } while cursor != nil
+
+            let listedByID = Dictionary(uniqueKeysWithValues: controller.listedForTest.map { ($0.id, $0) })
+            #expect(listedByID == expected, "listed items match the model's exact list")
+            #expect(controller.listAppliesCountForTest - appliesAfterLocalMove <= 1, "reconciled in at most one further apply")
+            #expect(controller.pinMoveLandingMotionsForTest.count == motionsAfterLocalMove, "no second pin fade or move")
+            #expect(sampler.longestBlankRun <= 1, "moving tile blank run \(sampler.longestBlankRun) exceeds 1 frame")
+            let landed = Array(controller.listAppliesForTest.dropFirst(appliesBefore))
+            let allBySection = !landed.isEmpty && landed.allSatisfy(\.bySection)
+            #expect(allBySection, "all applies landed via section steps")
+            #expect(controller.wholeListPassesForTest == passesBefore, "zero whole-list passes")
+            #expect(controller.listsReleasedOnMainForTest == 0, "zero main-thread list releases")
+        }
+    }
+
+    /// When the model refuses a pin write after the local move has landed, Info moves the tile
+    /// back to the model's list with the same spring motion, hides the pin plate again, and keeps
+    /// the tile from blanking across sampled frames.
+    @MainActor @Test func aRefusedPinWriteMovesTheTileBack() async throws {
+        try await withLargeMediaGalleryForPinTest { model, _, controller, target in
+            defer {
+                model.refusesGalleryPinWritesForTest = false
+                model.holdsGalleryRereadsForTest = false
+            }
+            let list = controller.collectionView!
+            let targetID = target.id
+            let passesBefore = controller.wholeListPassesForTest
+            let appliesBefore = controller.listAppliesForTest.count
+            let motionsBefore = controller.pinMoveLandingMotionsForTest.count
+
+            let sampler = PinMoveFrameSampler(controller: controller, targetID: targetID)
+            sampler.start()
+            defer { sampler.stop() }
+
+            model.refusesGalleryPinWritesForTest = true
+            model.holdsGalleryRereadsForTest = true
+            controller.pinForTest(targetID, true)
+
+            try await until(controller, "local pin move lands before refused re-read returns", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                controller.pinMoveLandingMotionsForTest.count == motionsBefore + 1
+                    && controller.listedForTest.contains { $0.id == targetID && $0.isPinned }
+                    && controller.refreshingForTest
+            }
+            try await sampler.waitForFrames(24, seconds: 5) {
+                guard let cell = controller.cellForTest(targetID), !cell.isHidden else { return false }
+                let opacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+                return opacity >= 0.99
+            }
+            #expect(controller.pinMoveLandingMotionsForTest.last == "spring", "local move landed with spring")
+            let movedTile = try #require(controller.cellForTest(targetID) as? ChatGalleryTileCell)
+            #expect(movedTile.pinPlateVisibleForTest, "pin plate visible after local move")
+
+            model.holdsGalleryRereadsForTest = false
+            try await until(controller, "refused pin write moves tile back to model state", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && !controller.refreshingForTest
+                    && controller.pinMoveLandingMotionsForTest.count == motionsBefore + 2
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+                    && controller.listedForTest.contains { $0.id == targetID && !$0.isPinned }
+            }
+            try await sampler.waitForFrames(24, seconds: 5) {
+                guard let cell = controller.cellForTest(targetID), !cell.isHidden else { return false }
+                let opacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+                return opacity >= 0.99
+            }
+            sampler.stop()
+
+            let recordedMotions = Array(controller.pinMoveLandingMotionsForTest.dropFirst(motionsBefore))
+            #expect(recordedMotions == ["spring", "spring"], "local move and revert move both used spring motion")
+            #expect(controller.listedForTest.contains { $0.id == targetID && !$0.isPinned }, "item ends unpinned as model has it")
+            let targetIntID = try #require(controller.galleryIDs.existingID(for: targetID))
+            #expect(!controller.itemIdentifiersForTest(in: .pinned(.media)).contains(.gallery(targetIntID)), "item left .pinned section")
+            let settledTile = try #require(controller.cellForTest(targetID) as? ChatGalleryTileCell)
+            #expect(!settledTile.pinPlateVisibleForTest, "pin plate is hidden again")
+            #expect(!settledTile.isHidden && settledTile.alpha >= 0.99, "reverted tile is visible at full ink")
+            #expect(sampler.longestBlankRun <= 1, "reverted tile blank run \(sampler.longestBlankRun) exceeds 1 frame")
+            let landed = Array(controller.listAppliesForTest.dropFirst(appliesBefore))
+            let allBySection = !landed.isEmpty && landed.allSatisfy(\.bySection)
+            #expect(allBySection, "local move and revert move both applied via section steps")
+            #expect(controller.wholeListPassesForTest == passesBefore, "zero whole-list passes")
+            #expect(controller.listsReleasedOnMainForTest == 0, "zero main-thread list releases")
+        }
+    }
+
+    /// A fast double tap (pin then unpin of the same photo before the first local plan returns)
+    /// discards the first plan off main via `releaseLater`, lands exactly once at the final
+    /// unpinned state with no stale move, and keeps the tile from blanking.
+    @MainActor @Test func aFastDoubleTapLandsOnceAtTheFinalState() async throws {
+        try await withLargeMediaGalleryForPinTest { model, _, controller, target in
+            defer {
+                controller.holdsPinMovePlanForTest = false
+                model.holdsGalleryRereadsForTest = false
+            }
+            let list = controller.collectionView!
+            let targetID = target.id
+            let passesBefore = controller.wholeListPassesForTest
+            let appliesBefore = controller.listAppliesForTest.count
+            let motionsBefore = controller.pinMoveLandingMotionsForTest.count
+            let movesBefore = controller.pinMovesAppliedForTest
+            let discardedBefore = controller.pinMovesDiscardedForTest
+            let heldBefore = controller.pinMovePlanHeldForTest
+
+            let sampler = PinMoveFrameSampler(controller: controller, targetID: targetID)
+            sampler.start()
+            defer { sampler.stop() }
+
+            controller.holdsPinMovePlanForTest = true
+            model.holdsGalleryRereadsForTest = true
+
+            controller.pinForTest(targetID, true)
+            try await until(controller, "first local pin plan pauses at hold") {
+                controller.pinMovePlanHeldForTest > heldBefore
+            }
+
+            let heldAfterFirst = controller.pinMovePlanHeldForTest
+            controller.pinForTest(targetID, false)
+            try await until(controller, "second local unpin plan pauses at hold") {
+                controller.pinMovePlanHeldForTest > heldAfterFirst
+            }
+            try await until(controller, "controller observes second tap revision before release") {
+                !controller.changeUnreadForTest
+            }
+
+            controller.holdsPinMovePlanForTest = false
+            model.holdsGalleryRereadsForTest = false
+
+            try await until(controller, "fast double tap settles at unpinned state", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && !controller.refreshingForTest
+                    && controller.pinMovesAppliedForTest > movesBefore
+                    && controller.pinMovesDiscardedForTest > discardedBefore
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+                    && controller.listedForTest.contains { $0.id == targetID && !$0.isPinned }
+            }
+            try await sampler.waitForFrames(24, seconds: 5) {
+                guard let cell = controller.cellForTest(targetID), !cell.isHidden else { return false }
+                let opacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+                return opacity >= 0.99
+            }
+            sampler.stop()
+
+            #expect(controller.pinMoveLandingMotionsForTest.count == motionsBefore + 1, "exactly one pin-move landing")
+            #expect(controller.pinMovesAppliedForTest == movesBefore + 1, "exactly one pin move applied")
+            #expect(controller.pinMovesDiscardedForTest == discardedBefore + 1, "first local plan was discarded")
+            #expect(controller.listedForTest.contains { $0.id == targetID && !$0.isPinned }, "final state is unpinned")
+            let targetIntID = try #require(controller.galleryIDs.existingID(for: targetID))
+            #expect(!controller.itemIdentifiersForTest(in: .pinned(.media)).contains(.gallery(targetIntID)), "no stale move into .pinned")
+            let settledTile = try #require(controller.cellForTest(targetID) as? ChatGalleryTileCell)
+            #expect(!settledTile.pinPlateVisibleForTest, "pin plate is hidden at final state")
+            #expect(!settledTile.isHidden && settledTile.alpha >= 0.99, "tile is visible at full ink")
+            #expect(sampler.longestBlankRun <= 1, "tile blank run \(sampler.longestBlankRun) exceeds 1 frame")
+            let landed = Array(controller.listAppliesForTest.dropFirst(appliesBefore))
+            let allBySection = !landed.isEmpty && landed.allSatisfy(\.bySection)
+            #expect(allBySection, "applied via section steps")
+            #expect(controller.wholeListPassesForTest == passesBefore, "zero whole-list passes")
+            #expect(controller.listsReleasedOnMainForTest == 0, "first plan released off main via releaseLater")
+        }
+    }
+
     #endif
 }
 

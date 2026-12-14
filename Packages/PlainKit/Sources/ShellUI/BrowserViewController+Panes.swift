@@ -229,7 +229,7 @@ extension BrowserViewController {
 
     func applyDuoLayout(noteSizes: Bool) {
         guard view.bounds.width > 0 else { return }
-        if sidePaneUI.slideLanes != nil, view.bounds.size != sidePaneUI.slideBoundsSize {
+        if sidePaneUI.slideLane != nil, view.bounds.size != sidePaneUI.slideBoundsSize {
             settleSidePane()
         }
         restoreSidebarStateIfNeeded()
@@ -238,6 +238,12 @@ extension BrowserViewController {
         let input = layoutInput()
         duo.laidOutPanes = (input.paneCount, input.focusedPane)
         let layout = DuoLayout(input)
+        // A fold's regions, the sidebar or a width request moved the column or lane under a
+        // running slide without changing the bounds: settle where the state says first.
+        if sidePaneUI.slideLane != nil, let start = sidePaneUI.slideStartLayout,
+           Self.slideGeometryChanged(from: start, to: layout) {
+            settleSidePane()
+        }
         let previous = duo.layout
         // Before anything is applied: the pages still have the layout the reader sees.
         if noteSizes { notePaneSizes(layout) }
@@ -246,7 +252,7 @@ extension BrowserViewController {
         // A slide that just ended or settled deferred the lane and (on open) the page's trailing
         // edge while `duo.layout` already matched the rest: apply both even when `layout == previous`.
         let flushSlide = sidePaneUI.slideDeferredLayout
-            && sidePaneUI.slideLanes == nil && sidePaneUI.heldPanesTrailing == nil
+            && sidePaneUI.slideLane == nil && sidePaneUI.heldPanesTrailing == nil
         if flushSlide {
             sidePaneUI.slideDeferredLayout = false
             if sidePaneUI.divider?.isActive != true {
@@ -279,7 +285,7 @@ extension BrowserViewController {
         if !duo.isChangingTabListPresence { removeLeavingTabLists() }
         applyStripLayout(layout)
         // While a side-pane slide runs, it drives the chrome lane on every frame.
-        if sidePaneUI.slideLanes == nil {
+        if sidePaneUI.slideLane == nil {
             duo.laneLeading.constant = layout.chromeLane.lowerBound
             duo.laneWidth.constant = layout.chromeLane.upperBound - layout.chromeLane.lowerBound
         } else {
@@ -298,9 +304,15 @@ extension BrowserViewController {
         // A pane's size changed without a window resize (a split, the side pane): its page may
         // switch between desktop and mobile once it settles. A resize says so at its completion.
         // A divider drag or settle says so itself at rest (`SidePaneDividerController.endMove`).
+        // An opening slide holds the page wide until its rest and sends the notice there.
         if let previous, !duo.isResizing, sidePaneUI.divider?.activeSpan == nil,
            previous.paneFrames.map(\.size) != layout.paneFrames.map(\.size) {
-            session.pool.panesDidChange()
+            if sidePaneUI.heldPanesTrailing != nil {
+                sidePaneUI.slideOwesPanesDidChange = true
+            } else {
+                sidePaneUI.slideOwesPanesDidChange = false
+                session.pool.panesDidChange()
+            }
         }
         // A pane that just came on screen or left it (a fold, a split opening).
         if previous?.splitShown != layout.splitShown || previous == nil { syncPanes() }
@@ -312,6 +324,25 @@ extension BrowserViewController {
         }
         // The side pane left the screen with the layout (a fold to the outer screen).
         if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil { sidePaneUI.controller?.paneWillHide() }
+    }
+
+    private static func slideGeometryChanged(
+        from start: (column: CGRect?, lane: ClosedRange<CGFloat>),
+        to layout: DuoLayout
+    ) -> Bool {
+        if abs(start.lane.lowerBound - layout.chromeLane.lowerBound) > 0.5
+            || abs(start.lane.upperBound - layout.chromeLane.upperBound) > 0.5 {
+            return true
+        }
+        switch (start.column, layout.sidePaneColumn) {
+        case (nil, nil):
+            return false
+        case let (a?, b?):
+            return abs(a.minX - b.minX) > 0.5 || abs(a.minY - b.minY) > 0.5
+                || abs(a.width - b.width) > 0.5 || abs(a.height - b.height) > 0.5
+        default:
+            return true
+        }
     }
 
     /// The panes' leading and trailing edges: beside a docked sidebar and the side pane, and past

@@ -156,6 +156,20 @@ public final class SpringDriver {
         target = value
     }
 
+    /// Moves the value to `value` when the frame it is measured from moved: what is drawn stays
+    /// where it is, and a running motion goes on at the same speed and clock.
+    public func shift(to value: CGFloat) {
+        if isRunning {
+            let delta = value - self.value
+            origin += delta
+            target += delta
+            self.value = value
+        } else {
+            self.value = value
+            target = value
+        }
+    }
+
     private func velocity(at time: TimeInterval) -> CGFloat {
         guard isRunning else { return 0 }
         return spring.velocity(target: target - origin, initialVelocity: initialVelocity, time: time - startTime)

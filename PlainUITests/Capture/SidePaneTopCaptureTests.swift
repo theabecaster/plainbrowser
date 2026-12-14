@@ -4,9 +4,10 @@ import XCTest
 /// screen, landscape: "the side pane top bar wastes too much space; it should be on the same line
 /// as the address bar"): every section at Narrow and Half, the keyboard up, the whole width and
 /// back, a private tab, the rail instead of the strip, right-to-left, the largest text the header
-/// takes, and a frame strip of the pane opening and of a rest change. For design review, not a
-/// test of behavior: it skips itself unless `PLAIN_CAPTURE=1` reaches the runner
-/// (`TEST_RUNNER_PLAIN_CAPTURE=1`), and on screens without the pane.
+/// takes, and frame strips of the pane opening, a rest change, closing, and opening and closing
+/// with a 300 ms stall. For design review, not a test of behavior: it skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner (`TEST_RUNNER_PLAIN_CAPTURE=1`), and on screens without
+/// the pane.
 /// `scripts/matrix.sh --rows duo-inner,duo-inner-portrait,ipad-pro-land -only-testing:PlainUITests/SidePaneTopCaptureTests`.
 @MainActor
 final class SidePaneTopCaptureTests: XCTestCase {
@@ -93,8 +94,8 @@ final class SidePaneTopCaptureTests: XCTestCase {
         }
         app.terminate()
 
-        // Frame strips at a tenth of the speed: the pane opening at Narrow, Half (the double tap
-        // on the handle) back to Narrow, and closing.
+        // Frame strips at a twentieth of the speed: the pane opening at Narrow, Half (the double
+        // tap on the handle) back to Narrow, and closing.
         // Opened by its key (⌃⌘S), so no sheet's dismissal runs slowed before the slide.
         app = launch(["-PlainAnimationSpeed", "0.05"])
         app.go(to: server.address("/long"), heading: "Long Read")
@@ -111,7 +112,25 @@ final class SidePaneTopCaptureTests: XCTestCase {
             if divider.exists {
                 divider.doubleTap()
                 for frame in 0..<10 { shot(String(format: "10-to-narrow-%02d", frame), every: 0.25) }
+                pause(8)
             }
+            app.typeKey("s", modifierFlags: [.control, .command])
+            for frame in 0..<10 { shot(String(format: "11-close-%02d", frame), every: 0.2) }
+            pause(8)
+        }
+        app.terminate()
+
+        // Open and close at a twentieth of the speed with a 300 ms stall mid-slide.
+        app = launch(["-PlainAnimationSpeed", "0.05", "-PlainStallSlide", "300"])
+        app.go(to: server.address("/long"), heading: "Long Read")
+        pause(2)
+        if app.buttons["more"].firstMatch.exists {
+            app.typeKey("s", modifierFlags: [.control, .command])
+            for frame in 0..<12 { shot(String(format: "12-open-stall-%02d", frame), every: 0.2) }
+            pause(8)
+            app.typeKey("s", modifierFlags: [.control, .command])
+            for frame in 0..<12 { shot(String(format: "13-close-stall-%02d", frame), every: 0.2) }
+            pause(8)
         }
         app.terminate()
     }

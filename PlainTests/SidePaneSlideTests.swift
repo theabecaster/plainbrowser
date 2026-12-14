@@ -44,6 +44,7 @@ final class SidePaneSlideTests: XCTestCase {
             browser.sheetUI.driver.jump(to: 0)
             browser.messagesUI.surfaceDriver.jump(to: 0)
             browser.sidePaneUI.divider?.cancel(relayout: false)
+            browser.setSidePane(open: false, flicked: false, animated: false, cause: .user)
             window.isHidden = true
             window.rootViewController = nil
         }
@@ -52,6 +53,9 @@ final class SidePaneSlideTests: XCTestCase {
         browser.view.layoutIfNeeded()
         XCTAssertEqual(browser.duo.layout?.sidePaneAvailable, true)
 
+        _ = browser.makeSidePaneIfNeeded()
+        browser.setSidePane(open: false, flicked: false, animated: false, cause: .user)
+        browser.view.layoutIfNeeded()
         await waitFrames(5)
         XCTAssertFalse(browser.sidePaneUI.isRequested)
         let probe = await runSlide(browser) {
@@ -68,7 +72,7 @@ final class SidePaneSlideTests: XCTestCase {
         Self.checkTicks(probe.ticks, travel: max(probe.travel, openOffset), name: "open")
         #endif
         Self.check(probe.frames, opening: true, name: "open")
-        Self.checkJoined(probe.frames, name: "open")
+        Self.checkJoined(probe.frames, opening: true, name: "open")
         Self.checkMeter(name: "open")
     }
 
@@ -83,6 +87,7 @@ final class SidePaneSlideTests: XCTestCase {
             browser.sheetUI.driver.jump(to: 0)
             browser.messagesUI.surfaceDriver.jump(to: 0)
             browser.sidePaneUI.divider?.cancel(relayout: false)
+            browser.setSidePane(open: false, flicked: false, animated: false, cause: .user)
             window.isHidden = true
             window.rootViewController = nil
         }
@@ -92,6 +97,10 @@ final class SidePaneSlideTests: XCTestCase {
         XCTAssertEqual(browser.duo.layout?.sidePaneAvailable, true)
 
         _ = browser.makeSidePaneIfNeeded()
+        browser.setSidePane(open: false, flicked: false, animated: false, cause: .user)
+        browser.view.layoutIfNeeded()
+        await waitFrames(5)
+
         browser.setSidePane(open: true, section: .history, flicked: false, animated: false, cause: .user)
         browser.view.layoutIfNeeded()
         await waitFrames(5)
@@ -117,7 +126,7 @@ final class SidePaneSlideTests: XCTestCase {
         Self.checkTicks(probe.ticks, travel: max(probe.travel, openOffset), name: "close")
         #endif
         Self.check(probe.frames, opening: false, name: "close")
-        Self.checkJoined(probe.frames, name: "close")
+        Self.checkJoined(probe.frames, opening: false, name: "close")
         Self.checkMeter(name: "close")
     }
 
@@ -129,6 +138,7 @@ final class SidePaneSlideTests: XCTestCase {
         let pageEnd: CGFloat
         let laneEnd: CGFloat
         let windowEnd: CGFloat
+        let animating: Bool
         let stalled: Bool
     }
 
@@ -143,16 +153,7 @@ final class SidePaneSlideTests: XCTestCase {
         private(set) var frames: [Frame] = []
         var samples: [CGFloat] { frames.map(\.pane) }
         #if DEBUG
-        private var recordedTicks: [(driver: ObjectIdentifier, tick: SpringDriver.DebugTick)] = []
-
-        /// Ticks from the driver that ticked most during the slide (the slide's driver when there is one).
-        var ticks: [SpringDriver.DebugTick] {
-            let grouped = Dictionary(grouping: recordedTicks) { $0.driver }
-            guard let busiest = grouped.values.max(by: { $0.count < $1.count }) else {
-                return []
-            }
-            return busiest.map { $0.tick }
-        }
+        private(set) var ticks: [SpringDriver.DebugTick] = []
 
         var travel: CGFloat {
             guard let first = frames.first?.pane, let last = frames.last?.pane else { return 0 }
@@ -168,7 +169,8 @@ final class SidePaneSlideTests: XCTestCase {
             guard link == nil else { return }
             #if DEBUG
             SpringDriver.debugOnTick = { [weak self] driver, tick in
-                self?.recordedTicks.append((ObjectIdentifier(driver), tick))
+                guard let self, driver === self.browser.sidePaneUI.slideDriver else { return }
+                self.ticks.append(tick)
             }
             #endif
             let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
@@ -195,6 +197,7 @@ final class SidePaneSlideTests: XCTestCase {
             let pageEnd = shown.convert(shown.bounds, to: root).maxX
             let laneEnd = browser.duo.chromeLane.layoutFrame.maxX
             let windowEnd = browser.view.bounds.maxX
+            let animating = browser.sidePaneUI.isAnimating
             var didStall = false
             if let first = frames.first?.pane, abs(x - first) > 0.5 {
                 movingTicks += 1
@@ -210,6 +213,7 @@ final class SidePaneSlideTests: XCTestCase {
                     pageEnd: pageEnd,
                     laneEnd: laneEnd,
                     windowEnd: windowEnd,
+                    animating: animating,
                     stalled: didStall
                 )
             )
@@ -241,6 +245,9 @@ final class SidePaneSlideTests: XCTestCase {
     }
 
     private func runSlide(_ browser: BrowserViewController, action: @MainActor () -> Void) async -> PaneProbe {
+        #if DEBUG
+        SidePaneDividerMeter.resetLastReport()
+        #endif
         let probe = PaneProbe(browser: browser)
         probe.start()
         defer { probe.stop() }
@@ -374,7 +381,18 @@ final class SidePaneSlideTests: XCTestCase {
         guard let report else { return }
         let p95 = String(format: "%.2f", report.workP95Ms)
         let max = String(format: "%.2f", report.workMaxMs)
-        print("[slide-meter] \(name) frames=\(report.frames) workP95Ms=\(p95) workMaxMs=\(max)")
+        let worst = SidePaneDividerMeter.lastWorks
+            .enumerated()
+            .sorted { $0.element > $1.element }
+            .prefix(3)
+            .map { "#\($0.offset):\(String(format: "%.2f", $0.element))" }
+            .joined(separator: ",")
+        print(
+            "[slide-meter] \(name) frames=\(report.frames) workP95Ms=\(p95) workMaxMs=\(max) worst=\(worst) worstParts="
+                + (SidePaneDividerMeter.lastWorstParts.map {
+                    "frame=#\($0.frame),transformMs=\(String(format: "%.2f", $0.transformMs)),laneMs=\(String(format: "%.2f", $0.laneMs)),layoutMs=\(String(format: "%.2f", $0.layoutMs)),wallMs=\(String(format: "%.2f", $0.wallMs)),cpuMs=\(String(format: "%.2f", $0.cpuMs))"
+                } ?? "none")
+        )
         XCTAssertLessThan(
             report.workMaxMs,
             50,
@@ -383,7 +401,7 @@ final class SidePaneSlideTests: XCTestCase {
         #endif
     }
 
-    private static func checkJoined(_ frames: [Frame], name: String) {
+    private static func checkJoined(_ frames: [Frame], opening: Bool, name: String) {
         for (index, frame) in frames.enumerated() {
             let gap = min(frame.pane, frame.windowEnd) - frame.pageEnd
             XCTAssertLessThanOrEqual(
@@ -396,6 +414,63 @@ final class SidePaneSlideTests: XCTestCase {
                 min(frame.pane, frame.windowEnd) + 0.5,
                 "\(name): frame \(index) bar lane never runs over pane (laneEnd=\(frame.laneEnd), pane=\(frame.pane), windowEnd=\(frame.windowEnd))"
             )
+        }
+
+        let moving: [(offset: Int, element: Frame)]
+        if let first = frames.first, let start = frames.firstIndex(where: { abs($0.pane - first.pane) > 0.5 }) {
+            moving = Array(frames.enumerated().dropFirst(start))
+        } else {
+            moving = []
+        }
+
+        let inside = moving.filter { $0.element.pane >= 0 && $0.element.pane < $0.element.windowEnd }
+        XCTAssertGreaterThanOrEqual(
+            inside.count,
+            2,
+            "\(name): expected frames with pane inside window (count=\(inside.count))"
+        )
+
+        if opening {
+            let sliding = inside.filter { $0.element.animating }
+            XCTAssertFalse(sliding.isEmpty, "\(name): expected animating frames with pane inside window")
+            for (index, frame) in sliding {
+                XCTAssertEqual(
+                    frame.pageEnd,
+                    frame.windowEnd,
+                    accuracy: 0.5,
+                    "\(name): frame \(index) page stays wide while opening (pane=\(frame.pane), pageEnd=\(frame.pageEnd), windowEnd=\(frame.windowEnd))"
+                )
+            }
+        } else {
+            for (index, frame) in moving {
+                XCTAssertEqual(
+                    frame.pageEnd,
+                    frame.windowEnd,
+                    accuracy: 0.5,
+                    "\(name): frame \(index) page stays wide while closing (pane=\(frame.pane), pageEnd=\(frame.pageEnd), windowEnd=\(frame.windowEnd))"
+                )
+            }
+        }
+
+        if let first = inside.first?.element, let last = inside.last?.element {
+            let span = last.pane - first.pane
+            XCTAssertGreaterThan(
+                abs(span),
+                100,
+                "\(name): expected pane travel inside window (first=\(first.pane), last=\(last.pane), span=\(span))"
+            )
+            if abs(span) > 0.001 {
+                for (index, frame) in inside {
+                    let t = (frame.pane - first.pane) / span
+                    let expected = first.laneEnd + (last.laneEnd - first.laneEnd) * t
+                    XCTAssertEqual(
+                        frame.laneEnd,
+                        expected,
+                        accuracy: 0.75,
+                        "\(name): frame \(index) lane follows pane linearly (pane=\(frame.pane), laneEnd=\(frame.laneEnd), expected=\(expected), first=(\(first.pane), \(first.laneEnd)), last=(\(last.pane), \(last.laneEnd)))"
+                    )
+                }
+            }
         }
     }
 

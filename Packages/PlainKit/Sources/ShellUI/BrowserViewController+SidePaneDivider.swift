@@ -1118,18 +1118,36 @@ final class SidePaneDividerHandle: UIView {
 /// `-PlainDividerLive` instead resizes the page's web view every frame, the way this avoids.
 @MainActor
 final class SidePaneDividerMeter {
+    /// Per-part wall times and main-thread CPU time for one slide frame, in milliseconds.
+    struct Parts: Sendable {
+        var transformMs: Double
+        var laneMs: Double
+        var layoutMs: Double
+        var wallMs: Double
+        var cpuMs: Double
+        var frame: Int
+    }
+
     private static let isOnByArgument = ProcessInfo.processInfo.arguments.contains("-PlainMeasureDivider")
     static var isOnForTests = false
     static var isOn: Bool { isOnByArgument || isOnForTests }
     static let resizesLive = ProcessInfo.processInfo.arguments.contains("-PlainDividerLive")
     private(set) static var lastReport: (workP95Ms: Double, workMaxMs: Double, frames: Int)?
+    private(set) static var lastWorks: [Double] = []
+    private(set) static var lastWorstParts: Parts?
     private static let logger = Logger(subsystem: Signposts.subsystem, category: "measure")
     let name: String
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0
     private var intervals: [CFTimeInterval] = []
     private var work: [CFTimeInterval] = []
+    private var workParts: [Parts?] = []
     private var nominal: CFTimeInterval = 1 / 120
+
+    /// The current thread's CPU time in seconds, to tell our work from host preemption.
+    static func threadCPUSeconds() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9
+    }
 
     init?(view: UIView, name: String = "divider") {
         guard Self.isOn else { return nil }
@@ -1146,7 +1164,15 @@ final class SidePaneDividerMeter {
         last = link.timestamp
     }
 
-    func record(work seconds: CFTimeInterval) { work.append(seconds) }
+    func record(work seconds: CFTimeInterval) {
+        work.append(seconds)
+        workParts.append(nil)
+    }
+
+    func record(work seconds: CFTimeInterval, parts: Parts) {
+        work.append(seconds)
+        workParts.append(parts)
+    }
 
     func cancel() {
         link?.invalidate()
@@ -1162,14 +1188,28 @@ final class SidePaneDividerMeter {
         let sortedWork = work.sorted()
         let p95 = sortedWork.isEmpty ? 0 : sortedWork[min(sortedWork.count - 1, Int(Double(sortedWork.count) * 0.95))] * 1000
         let maxWork = (sortedWork.last ?? 0) * 1000
+        let worstParts = work.indices.max { work[$0] < work[$1] }.flatMap { workParts[$0] }
         let mode = Self.resizesLive ? "live" : "frozen"
         Self.lastReport = (workP95Ms: p95, workMaxMs: maxWork, frames: intervals.count)
+        Self.lastWorks = work.map { $0 * 1000 }
+        Self.lastWorstParts = worstParts
+        let partsSuffix = worstParts.map { parts in
+            " worstFrame #\(parts.frame) transformMs \(String(format: "%.2f", parts.transformMs)) "
+                + "laneMs \(String(format: "%.2f", parts.laneMs)) layoutMs \(String(format: "%.2f", parts.layoutMs)) "
+                + "wallMs \(String(format: "%.2f", parts.wallMs)) cpuMs \(String(format: "%.2f", parts.cpuMs))"
+        } ?? ""
         Self.logger.notice("""
             [plain-measure] \(self.name, privacy: .public) \(mode, privacy: .public) frames \(self.intervals.count) long \(long) \
             maxFrameMs \(String(format: "%.1f", maxFrame), privacy: .public) \
             workP95Ms \(String(format: "%.2f", p95), privacy: .public) workMaxMs \(String(format: "%.2f", maxWork), privacy: .public) \
-            nominalMs \(String(format: "%.1f", self.nominal * 1000), privacy: .public)
+            nominalMs \(String(format: "%.1f", self.nominal * 1000), privacy: .public)\(partsSuffix, privacy: .public)
             """)
+    }
+
+    static func resetLastReport() {
+        lastReport = nil
+        lastWorks = []
+        lastWorstParts = nil
     }
 
     private final class Proxy: NSObject {

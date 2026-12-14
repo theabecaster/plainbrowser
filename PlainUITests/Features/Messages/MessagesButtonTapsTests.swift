@@ -74,6 +74,46 @@ final class MessagesButtonTapsTests: XCTestCase {
         }
     }
 
+    /// The app leaves the screen while the side pane slides and comes back: the bar's buttons work at
+    /// once (a slide's hold on the bar never outlives the slide). Beside the page only: elsewhere
+    /// Messages does not slide a pane.
+    func testTheBarWorksAtOnceAfterLeavingMidSlide() throws {
+        runInterrupted(
+            ["14@220"],
+            requireReturn: true,
+            interrupt: { app, _ in
+                leaveAppAndReturn(app)
+            },
+            afterReturn: { app in
+                let tabs = app.buttons["tabs"].firstMatch
+                let messages = app.buttons["bar.messages"].firstMatch
+                guard tabs.isHittable && messages.isHittable && !self.messagesOnScreen(app) else { return }
+
+                tabs.tap()
+                let galleryDone = app.buttons["galleryDone"].firstMatch
+                let openedTabs = galleryDone.waitFor(timeout: 3)
+                XCTAssertTrue(openedTabs, "Tabs works at once after the return")
+                if openedTabs {
+                    galleryDone.tap()
+                    pause(1.5)
+                }
+
+                messages.tap()
+                let openedMessages = waitUntil(timeout: 3) { self.messagesOnScreen(app) }
+                XCTAssertTrue(openedMessages, "Messages works at once after the return")
+                if openedMessages {
+                    if messages.isHittable {
+                        messages.tap()
+                    } else {
+                        app.buttons["messages.done"].firstMatch.tap()
+                    }
+                    pause(1.5)
+                    XCTAssertFalse(self.messagesOnScreen(app), "and closes again")
+                }
+            }
+        )
+    }
+
     /// A swipe that sends Messages away while it is still arriving, and at rest: beside the page
     /// the divider flung to the edge (refused while the pane still moves, and then nothing
     /// changes anywhere); over the window, Done. Whatever happens, the button shows the state.
@@ -323,8 +363,9 @@ final class MessagesButtonTapsTests: XCTestCase {
     /// Real touches, no wait between them: two, three, four and five taps on the button. Where
     /// the button keeps its place and stays in reach while Messages is open (beside the Duo's
     /// vertical bar) every tap must arrive and the last one win. Where it moves or is covered
-    /// when Messages opens (the pane narrows the bar, a phone's surface covers it) the later
-    /// touches land elsewhere, and the button still shows what is there.
+    /// when Messages opens (the pane narrows the bar, a phone's surface covers it) later touches
+    /// never reach another bar control while the pane slides, and the button still shows what is
+    /// there.
     func testRealTapsWithNoWait() throws {
         let app = launch([])
         let button = app.buttons["bar.messages"].firstMatch
@@ -345,9 +386,16 @@ final class MessagesButtonTapsTests: XCTestCase {
             button.tap(withNumberOfTaps: count, numberOfTouches: 1)
             pause(2)
             let shown = messagesOnScreen(app)
-            // A phone's full-screen Messages covers the bar: its Done goes back. Where the pane
-            // narrows the bar (an iPad), a later touch can land on the address that moved under
-            // the finger: its search covers the bar, and Cancel goes back.
+            let other = otherScreen(app)
+            XCTAssertNil(other, "\(count) taps on Messages opened \(other ?? "")")
+            if other == "the tab gallery" {
+                app.buttons["galleryDone"].firstMatch.tap()
+                pause(1.5)
+            }
+            // A phone's full-screen Messages covers the bar, and its Done goes back. Beside the
+            // page (an iPad, the Duo open) no other bar control takes a touch while the pane
+            // slides (rule C), so no search or gallery may open; the keyboard branch only
+            // recovers so later counts still run.
             guard button.exists, button.isHittable else {
                 XCTAssertFalse(stays, "\(count) taps: the button left a bar it stays in")
                 if !shown, app.keyboards.firstMatch.exists {
@@ -808,7 +856,8 @@ final class MessagesButtonTapsTests: XCTestCase {
         maxAttempts: Int = 3,
         requireReturn: Bool = false,
         prepareRetry: (Int) -> Void = { _ in },
-        interrupt: (XCUIApplication, Int) -> Void
+        interrupt: (XCUIApplication, Int) -> Void,
+        afterReturn: (XCUIApplication) -> Void = { _ in }
     ) {
         func cutValue(_ line: String) -> String? {
             line.split(separator: " ").first { $0.hasPrefix("cut=") }.map { String($0.dropFirst(4)) }
@@ -824,6 +873,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         }
         let text = finish(app, runs: script)
         check(text, requireReturn: requireReturn)
+        afterReturn(app)
         app.terminate()
 
         let lines = text.split(separator: "\n").filter { $0 != "done" }.map(String.init)
@@ -842,6 +892,7 @@ final class MessagesButtonTapsTests: XCTestCase {
                 interrupt(retryApp, index)
                 let retryText = finish(retryApp, runs: runScript)
                 check(retryText, requireReturn: requireReturn)
+                afterReturn(retryApp)
                 retryApp.terminate()
                 lastLine = retryText.split(separator: "\n").first { $0 != "done" }.map(String.init) ?? ""
                 cut = cutValue(lastLine)
@@ -906,6 +957,12 @@ final class MessagesButtonTapsTests: XCTestCase {
         guard messages.exists else { return false }
         let seen = messages.frame.intersection(window)
         return !seen.isNull && seen.width > messages.frame.width - 1 && seen.height > messages.frame.height - 1
+    }
+
+    private func otherScreen(_ app: XCUIApplication) -> String? {
+        if app.buttons["galleryDone"].firstMatch.exists { return "the tab gallery" }
+        if app.keyboards.firstMatch.exists { return "the address search" }
+        return nil
     }
 
     private func launch(_ extra: [String]) -> XCUIApplication {

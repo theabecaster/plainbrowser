@@ -316,6 +316,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self.dismissSearchSheet(.messages)
             self.messagesEntryTapped(source: "search", cause: .user)
         }
+        sheet.passesTouch = { [weak self] point in
+            self?.searchSheetPassesTouchToSidePane(at: point) ?? false
+        }
         installSearchSheetGestures()
         sheet.onEditFavorites = { [weak self] in self?.showFavoritesEditor(editing: true) }
         // A favorite shows its site's icon, from the window's profile's stored ones.
@@ -1344,6 +1347,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Closes the search sheet: it shrinks back into the pill while the keyboard leaves.
     func endEditing() {
+        clearPendingPaneTouch()
         applyEditingLayout(false, animated: true)
         pill.textField.resignFirstResponder()
     }

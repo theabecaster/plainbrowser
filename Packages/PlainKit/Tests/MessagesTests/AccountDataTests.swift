@@ -1909,6 +1909,92 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
+    /// A message stored before the history log existed must not be lost if seeding it fails during
+    /// Sign Out: if Sign Out erases local messages after `seedHistory` fails quietly and
+    /// `accountDataLeftovers` skips `history_seed`, those messages never reach the log and vanish
+    /// on every new phone.
+    @Test func aFailedSeedWriteAtSignOutNeverLosesUnseededMessages() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("unseeded", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["unseeded"] }
+        let keys = try #require(await ana1.engine.accountDataKeys())
+        let account = try #require(ID16(uuidString: await ana1.accountID))
+        let accountKey = try #require(try ana1.secrets.accountKey(account))
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-seed-signout-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        try secrets.store(accountKey, account: account)
+        let ana2 = await device(secrets, directory: directory)
+        try await ana2.engine.signInForDevelopment(name: "ana")
+        try await eventually("ana2 ready") { await ana2.probe.account.isReady }
+        try await online(ana2)
+        try await eventually("ana2 has the message") { await ana2.texts(in: chat) == ["unseeded"] }
+
+        // Stop ana1 and ben from writing to ana's log, then drop the log so the message only
+        // exists on ana2 as if it came before the log existed.
+        try await eventually("in the log") {
+            let logged = await logHolds("unseeded", of: "ana", keys: keys)
+            let count = await server.historyCount("ana")
+            let a1 = await unsent(ana1), a2 = await unsent(ana2)
+            let f1 = await ana1.engine.historyFlushing, f2 = await ana2.engine.historyFlushing
+            return logged && count >= 1 && a1 == 0 && a2 == 0 && !f1 && !f2
+        }
+        await ana1.engine.setActive(false)
+        await ben.engine.setActive(false)
+        await server.dropHistory("ana")
+        #expect(await logHolds("unseeded", of: "ana", keys: keys) == false)
+
+        // Queue the message for seeding and fail its seed delete atomically, so no flush can seed
+        // it before Sign Out runs.
+        let store = try #require(await ana2.engine.store)
+        let seeded = try await store.write { db -> Int64 in
+            try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
+            try db.execute(sql: "CREATE TEMP TRIGGER fail_seed BEFORE DELETE ON main.history_seed BEGIN SELECT RAISE(ABORT, 'injected seed failure'); END")
+            return try db.int("SELECT count(*) FROM history_seed") ?? 0
+        }
+        #expect(seeded > 0)
+
+        do { try await ana2.engine.signOut() } catch {}
+        if let openStore = await ana2.engine.store {
+            try? await openStore.write { db in
+                try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            }
+        }
+
+        if await ana2.engine.session != nil {
+            if await ana2.engine.signOutQuarantined {
+                let openStore = await ana2.engine.store
+                let kept = (try? await openStore?.read { db in
+                    try db.int("SELECT count(*) FROM message WHERE body = ?", ["unseeded"]) ?? 0
+                }) ?? 0
+                #expect(kept > 0, "Sign Out deferred but lost the message")
+                await ana2.engine.setActive(true)
+            } else {
+                #expect(await ana2.texts(in: chat).contains("unseeded"), "Sign Out stopped but lost the message")
+                await ana2.engine.flushHistory(evenIfStopped: true)
+            }
+            try await eventually("the message reaches the log") { await logHolds("unseeded", of: "ana", keys: keys) }
+        } else {
+            try await eventually("signed out") { await ana2.probe.account == .signedOut }
+            if (try? ana2.secrets.accountKey(account)) == nil {
+                try ana2.secrets.store(accountKey, account: account)
+            }
+            try await ana2.engine.signInForDevelopment(name: "ana")
+            try await eventually("ana2 ready again") { await ana2.probe.account.isReady }
+            try await online(ana2)
+            await ana2.engine.flushHistory()
+            try await eventually("the unseeded message reaches the log after the next sign-in", seconds: 30) {
+                await logHolds("unseeded", of: "ana", keys: keys)
+            }
+        }
+
+        #expect(await logHolds("unseeded", of: "ana", keys: keys), "an unseeded message was lost at Sign Out")
+        await stop(ana1, ana2, ben)
+    }
+
     /// A phone that read the log with a build before deletion records skipped them as an unknown
     /// kind and marked them seen. After the upgrade (`m10.deleted-for-me` sets the rescan) it
     /// reads the log once more for them and deletes the message.

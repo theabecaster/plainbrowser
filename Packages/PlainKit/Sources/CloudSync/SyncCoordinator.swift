@@ -391,8 +391,24 @@ public actor SyncCoordinator {
             var deletes: [CKRecord.ID] = []
             var zoneDeletes: [CKRecordZone.ID] = []
             if !ready.isEmpty {
-                // One read transaction for all outbox items of this database.
-                guard let snapshots = try? await database.syncOutboxSnapshots(for: ready, now: now()) else { continue }
+                // One read transaction for all outbox items of this database; if the batch read
+                // itself throws, fall back to per-item reads so one failure never stalls the rest.
+                let snapshots: [SyncOutboxSnapshot]
+                if let batched = try? await database.syncOutboxSnapshots(for: ready, now: now()) {
+                    snapshots = batched
+                } else {
+                    var fallback: [SyncOutboxSnapshot] = []
+                    fallback.reserveCapacity(ready.count)
+                    for change in ready {
+                        let known = try? await database.syncRecordName(for: change.entity, creating: false)
+                        // A read that failed is not a deletion: it waits for the next push.
+                        guard let snapshot = try? await database.syncSnapshot(for: change.entity, recordName: known, now: now()) else { continue }
+                        fallback.append(SyncOutboxSnapshot(
+                            change: change, recordName: known, value: snapshot.value,
+                            systemFields: snapshot.systemFields, lastHash: snapshot.lastHash))
+                    }
+                    snapshots = fallback
+                }
                 var toMarkSent: [(entity: SyncEntity, revision: Int64)] = []
                 var toCreate: [(entity: SyncEntity, proposed: String?, zone: CKRecordZone.ID)] = []
                 var loserWinners: [(winner: String, zone: CKRecordZone.ID)] = []
@@ -780,10 +796,59 @@ public actor SyncCoordinator {
         var modBatches: [ModificationBatch] = []
         var modBatchIndex: [ObjectIdentifier: Int] = [:]
 
-        let ordered = modifications.sorted { a, b in
-            (a.recordType == SyncRecordType.profile ? 0 : 1) < (b.recordType == SyncRecordType.profile ? 0 : 1)
+        var profileBatches: [ModificationBatch] = []
+        var profileBatchIndex: [ObjectIdentifier: Int] = [:]
+        var otherRecords: [CKRecord] = []
+        otherRecords.reserveCapacity(modifications.count)
+        for record in modifications {
+            if record.recordType == SyncRecordType.profile {
+                if !isSameRun(generation: fetchGeneration) { return }
+                guard let decoded = SyncRecordCodec.decode(record),
+                      case .payload(let payload, let modifiedAt) = decoded
+                else { continue }
+                guard let database = await resolveStartedDatabase(
+                    for: record.recordID.zoneID, generation: fetchGeneration,
+                    started: &startedZones, unavailable: &unavailableZones)
+                else { continue }
+                if !isSameRun(generation: fetchGeneration) { return }
+                let incoming = SyncIncomingRecord(
+                    recordName: record.recordID.recordName, payload: payload, modifiedAt: modifiedAt,
+                    systemFields: SyncRecordCodec.encodeSystemFields(record))
+                let key = ObjectIdentifier(database)
+                if let existing = profileBatchIndex[key] {
+                    profileBatches[existing].nonHistory.append(incoming)
+                } else {
+                    profileBatchIndex[key] = profileBatches.count
+                    profileBatches.append(ModificationBatch(database: database, nonHistory: [incoming]))
+                }
+            } else {
+                otherRecords.append(record)
+            }
         }
-        for record in ordered {
+        // Apply winning profiles to the database and host BEFORE resolving any dependent
+        // profile-zone databases, so a new profile's data and deletions arriving in the same
+        // fetch batch find the installed profile and never poison `unavailableZones`.
+        for batch in profileBatches where !batch.nonHistory.isEmpty {
+            if !isSameRun(generation: fetchGeneration) { return }
+            let database = batch.database
+            let records = batch.nonHistory
+            if let applied = await applyRetryingResult(generation: fetchGeneration, {
+                try await database.applySyncRecords(records, now: self.now())
+            }) {
+                profiles += applied.map { RemoteProfile(id: $0.id, name: $0.name, position: $0.position) }
+            }
+        }
+        if !isSameRun(generation: fetchGeneration) { return }
+        if !profiles.isEmpty {
+            if await host?.applyRemoteProfiles(profiles) == false {
+                if isSameRun(generation: fetchGeneration) { mustRefetch = true }
+            }
+            for profile in profiles {
+                unavailableZones.remove(SyncZone.profile(profile.id))
+            }
+        }
+
+        for record in otherRecords {
             if !isSameRun(generation: fetchGeneration) { return }
             guard let decoded = SyncRecordCodec.decode(record) else { continue }
             switch decoded {
@@ -837,10 +902,8 @@ public actor SyncCoordinator {
             if !batch.nonHistory.isEmpty {
                 if !isSameRun(generation: fetchGeneration) { return }
                 let records = batch.nonHistory
-                if let applied = await applyRetryingResult(generation: fetchGeneration, {
-                    try await database.applySyncRecords(records, now: self.now())
-                }) {
-                    profiles += applied.map { RemoteProfile(id: $0.id, name: $0.name, position: $0.position) }
+                await applyRetrying(generation: fetchGeneration) {
+                    _ = try await database.applySyncRecords(records, now: self.now())
                 }
             }
             if !batch.history.isEmpty {
@@ -852,9 +915,6 @@ public actor SyncCoordinator {
             }
         }
         if !isSameRun(generation: fetchGeneration) { return }
-        if !profiles.isEmpty, await host?.applyRemoteProfiles(profiles) == false {
-            if isSameRun(generation: fetchGeneration) { mustRefetch = true }
-        }
 
         struct DeletionBatch {
             let database: AppDatabase

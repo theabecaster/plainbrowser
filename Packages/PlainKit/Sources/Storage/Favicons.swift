@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import PlainSQLite
 
@@ -31,7 +32,7 @@ extension AppDatabase {
         return try await writer.read { db in
             var result: [String: Favicon] = [:]
             result.reserveCapacity(keys.count)
-            let chunkSize = 500
+            let chunkSize = FixedChoices.faviconHostQueryChunkSize
             var start = 0
             while start < keys.count {
                 let end = min(start + chunkSize, keys.count)
@@ -56,7 +57,7 @@ extension AppDatabase {
         guard !keys.isEmpty else { return [] }
         return try await writer.read { db in
             var found: Set<String> = []
-            let chunkSize = 500
+            let chunkSize = FixedChoices.faviconHostQueryChunkSize
             var start = 0
             while start < keys.count {
                 let end = min(start + chunkSize, keys.count)

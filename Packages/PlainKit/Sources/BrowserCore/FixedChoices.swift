@@ -911,6 +911,10 @@ public enum FixedChoices {
     public static let faviconMemoryBytes = 4 * 1024 * 1024
     /// Private tabs' icons live in memory only, for this many sites at most.
     public static let faviconPrivateSites = 64
+    /// Hosts bound per `IN (?, ...)` lookup when batch-reading cached favicons: well below
+    /// SQLite's parameter limit (999 on older builds, 32,766 on iOS) while reading thousands of
+    /// imported favorites' hosts in a handful of queries inside one read transaction.
+    public static let faviconHostQueryChunkSize = 500
     /// Daily maintenance (pruning, FTS and SQLite `optimize`) runs at most this often.
     public static let maintenanceInterval: TimeInterval = 24 * 3600
     /// After a clear, compaction (VACUUM) waits this long, so Clear History and Data (history,
@@ -1725,6 +1729,12 @@ public enum FixedChoices {
     /// never competes with the first frame or the first page load. Favorites rarely change; a
     /// few seconds late costs nothing.
     public static let systemSyncLaunchDelay = Duration.seconds(5)
+    /// Simultaneous network icon fetches across `SystemSync` for never-visited favorites: six
+    /// keeps imports responsive without saturating the network or spawning unbounded task groups.
+    public static let favoriteIconFetchConcurrency = 6
+    /// Fetched favorite icons persisted per SQLite write and shared-file refresh: commits progress
+    /// incrementally and bounds in-memory PNG retention even for 5,000 imported favorites.
+    public static let favoriteIconSaveBatchSize = 16
 
     // MARK: Gestures and keys (docs/research/gestures.md)
 
@@ -1961,6 +1971,10 @@ public enum FixedChoices {
     /// with an import's thousands a one-letter input would otherwise read them all. Far above
     /// what the bar shows, so variants of one page collapsing in the merge never empty it.
     public static let favoriteMatchLimit = 64
+    /// Most typed ASCII words whose favorites-search SQL shape is kept in SQLite's statement
+    /// cache: almost every address-bar query is one to four words, so four covers normal typing
+    /// without letting rare multi-word queries grow the cache with one-off shapes.
+    public static let favoriteSearchCachedWordLimit = 4
     /// A page's visit count from another browser is held to this: past it, the number means
     /// nothing more (the weight is capped at `importVisitWeightCap` anyway) and sums stay safe.
     public static let importMaxVisitCount = 1_000_000

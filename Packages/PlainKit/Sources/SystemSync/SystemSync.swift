@@ -59,10 +59,20 @@ public actor SystemSync {
     private var last: Task<Void, Never>?
     /// Fetches a never-visited favorite's icon; nil fetches nothing (an isolated test run).
     private let iconFetcher: (any SiteIconFetching)?
+    private struct PendingIconFetch: Sendable {
+        let url: URL
+        let site: String
+        let database: AppDatabase
+    }
+
     /// Sites whose icon was fetched (or tried) in this launch: each is asked once.
     private var triedIconSites: Set<String> = []
     /// Bumped by a clear: a fetch started before it stores nothing.
     private var iconGeneration = 0
+    /// Queued sites waiting for the single bounded background icon-fetch worker.
+    private var pendingIconFetches: [PendingIconFetch] = []
+    /// The single active background icon-fetch worker task, if any.
+    private var iconFetchTask: Task<Void, Never>?
 
     /// - Parameters:
     ///   - file: the App Group file; nil where the group is not available (then only Spotlight).
@@ -142,10 +152,19 @@ public actor SystemSync {
     /// The list and database last applied: what an icon that arrives later is written into.
     private var latest: (favorites: [SharedFavorite], database: AppDatabase?) = ([], nil)
 
-    /// Returns once every operation queued so far has ended, the list's icons, Spotlight and its
-    /// record included (tests: a write is seen in the shared file before the rest of it is done).
+    /// Returns once every operation queued so far has ended, the list's icons, Spotlight, its
+    /// record and any active background icon fetches included (tests: a write is seen in the
+    /// shared file before the rest of it is done).
     func settled() async {
-        await last?.value
+        while true {
+            let pendingLast = last
+            let pendingIcons = iconFetchTask
+            if let pendingLast { await pendingLast.value }
+            if let pendingIcons { await pendingIcons.value }
+            if last == pendingLast && iconFetchTask == pendingIcons {
+                break
+            }
+        }
     }
 
     private func serially(_ operation: @escaping @Sendable () async -> Void) async {
@@ -208,63 +227,176 @@ public actor SystemSync {
         iconGeneration == generation
     }
 
-    /// Fetches, in the background, the icon of each site in `favorites` that `database` has none
-    /// for, once per site per launch (and again after a clear), then writes the latest list again
-    /// with what arrived. Outside the operation queue: a slow site never holds up a change or a
-    /// clear.
+    /// Enqueues, for the single background icon-fetch worker, each site in `favorites` that has
+    /// not been tried yet in this launch (and again after a clear). The worker bounds network
+    /// concurrency across all invocations (`FixedChoices.favoriteIconFetchConcurrency`) and saves
+    /// results in bounded chunks (`FixedChoices.favoriteIconSaveBatchSize`), writing the latest
+    /// list again as icons arrive. Outside the operation queue: a slow site never holds up a
+    /// change or a clear.
     private func fetchMissingIcons(of favorites: [SharedFavorite], into database: AppDatabase) {
-        guard let iconFetcher, file != nil else { return }
-        let sites = favorites.compactMap { favorite in
-            favorite.iconSite.flatMap { triedIconSites.insert($0).inserted ? (favorite.url, $0) : nil }
+        guard iconFetcher != nil, file != nil else { return }
+        var added = false
+        for favorite in favorites {
+            guard let site = favorite.iconSite, triedIconSites.insert(site).inserted else { continue }
+            pendingIconFetches.append(PendingIconFetch(url: favorite.url, site: site, database: database))
+            added = true
         }
-        guard !sites.isEmpty else { return }
+        guard added else { return }
+        startIconFetchWorkerIfNeeded()
+    }
+
+    private func startIconFetchWorkerIfNeeded() {
+        guard iconFetchTask == nil, let iconFetcher else { return }
         let generation = iconGeneration
-        Task(priority: .background) {
-            guard self.iconGeneration == generation else { return }
-            let existing = (try? await database.cachedFaviconHosts(in: sites.map(\.1))) ?? []
-            guard self.iconGeneration == generation else { return }
-            let missing = sites.filter { !existing.contains($0.1) }
-            guard !missing.isEmpty else { return }
-            let maxConcurrent = 6
-            let fetched: [(String, Data)] = await withTaskGroup(of: (String, Data)?.self) { group in
-                var iterator = missing.makeIterator()
-                for _ in 0..<maxConcurrent {
-                    guard let (url, site) = iterator.next() else { break }
+        iconFetchTask = Task(priority: .background) { [weak self] in
+            guard let self else { return }
+            await self.runIconFetchLoop(generation: generation, iconFetcher: iconFetcher)
+        }
+    }
+
+    private func takePendingIconFetches(generation: Int) -> [PendingIconFetch] {
+        guard iconGeneration == generation, !pendingIconFetches.isEmpty else { return [] }
+        let batch = pendingIconFetches
+        pendingIconFetches.removeAll(keepingCapacity: false)
+        return batch
+    }
+
+    private func finishIconFetchWorkerIfDone(generation: Int) -> Bool {
+        guard iconGeneration == generation else { return true }
+        if !Task.isCancelled, !pendingIconFetches.isEmpty { return false }
+        iconFetchTask = nil
+        return true
+    }
+
+    private nonisolated func runIconFetchLoop(generation: Int, iconFetcher: any SiteIconFetching) async {
+        let maxConcurrent = FixedChoices.favoriteIconFetchConcurrency
+        let chunkSize = FixedChoices.favoriteIconSaveBatchSize
+
+        while !Task.isCancelled, await isCurrentIconGeneration(generation) {
+            var missing: [PendingIconFetch] = []
+            var missingIndex = 0
+            var pendingSaves: [(AppDatabase, Favicon)] = []
+            pendingSaves.reserveCapacity(chunkSize)
+
+            await withTaskGroup(of: (AppDatabase, String, Data)?.self) { group in
+                var inFlight = 0
+                while inFlight < maxConcurrent,
+                      let item = await nextMissingIcon(buffer: &missing, index: &missingIndex, generation: generation) {
+                    inFlight += 1
                     group.addTask {
-                        guard await self.isCurrentIconGeneration(generation) else { return nil }
-                        guard let data = await iconFetcher.icon(for: url) else { return nil }
-                        return (site, data)
+                        guard !Task.isCancelled, await self.isCurrentIconGeneration(generation) else { return nil }
+                        guard let data = await iconFetcher.icon(for: item.url) else { return nil }
+                        return (item.database, item.site, data)
                     }
                 }
-                var results: [(String, Data)] = []
-                while let item = await group.next() {
-                    if let item { results.append(item) }
-                    if self.iconGeneration == generation, let (url, site) = iterator.next() {
+                while let result = await group.next() {
+                    inFlight -= 1
+                    if let (database, site, data) = result,
+                       !Task.isCancelled,
+                       await isCurrentIconGeneration(generation) {
+                        pendingSaves.append((database, Favicon(host: site, data: data, updatedAt: .now)))
+                        if pendingSaves.count >= chunkSize {
+                            let chunk = pendingSaves
+                            pendingSaves.removeAll(keepingCapacity: true)
+                            await persistIconChunk(chunk, generation: generation)
+                        }
+                    }
+                    while inFlight < maxConcurrent,
+                          let item = await nextMissingIcon(buffer: &missing, index: &missingIndex, generation: generation) {
+                        inFlight += 1
                         group.addTask {
-                            guard await self.isCurrentIconGeneration(generation) else { return nil }
-                            guard let data = await iconFetcher.icon(for: url) else { return nil }
-                            return (site, data)
+                            guard !Task.isCancelled, await self.isCurrentIconGeneration(generation) else { return nil }
+                            guard let data = await iconFetcher.icon(for: item.url) else { return nil }
+                            return (item.database, item.site, data)
                         }
                     }
                 }
-                return results
             }
-            guard !fetched.isEmpty, self.iconGeneration == generation else { return }
-            // A visit may have stored the page's own icon meanwhile, or a clear run: that wins.
-            let toSave = fetched.map { Favicon(host: $0.0, data: $0.1, updatedAt: .now) }
-            do {
-                if try await database.saveFaviconsIfMissing(toSave) {
-                    await self.rewriteLatest(from: database)
-                }
-            } catch {
-                self.log.error("Saving favorite icons failed: \(error.localizedDescription, privacy: .public)")
+
+            if !pendingSaves.isEmpty {
+                await persistIconChunk(pendingSaves, generation: generation)
+            }
+
+            if await finishIconFetchWorkerIfDone(generation: generation) {
+                break
             }
         }
     }
 
-    /// Writes the latest list again with the icons now stored, when it is still `database`'s.
-    private func rewriteLatest(from database: AppDatabase) async {
+    private nonisolated func nextMissingIcon(
+        buffer: inout [PendingIconFetch], index: inout Int, generation: Int
+    ) async -> PendingIconFetch? {
+        while index >= buffer.count {
+            guard !Task.isCancelled, await isCurrentIconGeneration(generation) else { return nil }
+            let pending = await takePendingIconFetches(generation: generation)
+            guard !pending.isEmpty else { return nil }
+            buffer = await filterMissingIconFetches(pending, generation: generation)
+            index = 0
+        }
+        let next = buffer[index]
+        index += 1
+        return next
+    }
+
+    private nonisolated func filterMissingIconFetches(
+        _ pending: [PendingIconFetch], generation: Int
+    ) async -> [PendingIconFetch] {
+        var groups: [(database: AppDatabase, items: [PendingIconFetch])] = []
+        var groupIndex: [ObjectIdentifier: Int] = [:]
+        for item in pending {
+            let key = ObjectIdentifier(item.database)
+            if let index = groupIndex[key] {
+                groups[index].items.append(item)
+            } else {
+                groupIndex[key] = groups.count
+                groups.append((item.database, [item]))
+            }
+        }
+        var missing: [PendingIconFetch] = []
+        for group in groups {
+            guard !Task.isCancelled, await isCurrentIconGeneration(generation) else { return [] }
+            let existing = (try? await group.database.cachedFaviconHosts(in: group.items.map(\.site))) ?? []
+            for item in group.items where !existing.contains(item.site) {
+                missing.append(item)
+            }
+        }
+        return missing
+    }
+
+    private nonisolated func persistIconChunk(
+        _ chunk: [(AppDatabase, Favicon)], generation: Int
+    ) async {
+        guard !chunk.isEmpty, !Task.isCancelled, await isCurrentIconGeneration(generation) else { return }
+        var groups: [(database: AppDatabase, favicons: [Favicon])] = []
+        var groupIndex: [ObjectIdentifier: Int] = [:]
+        for (database, favicon) in chunk {
+            let key = ObjectIdentifier(database)
+            if let index = groupIndex[key] {
+                groups[index].favicons.append(favicon)
+            } else {
+                groupIndex[key] = groups.count
+                groups.append((database, [favicon]))
+            }
+        }
+        for group in groups {
+            guard !Task.isCancelled, await isCurrentIconGeneration(generation) else { return }
+            do {
+                // A visit may have stored the page's own icon meanwhile, or a clear run: that wins.
+                if try await group.database.saveFaviconsIfMissing(group.favicons) {
+                    guard !Task.isCancelled, await isCurrentIconGeneration(generation) else { return }
+                    await rewriteLatest(from: group.database, generation: generation)
+                }
+            } catch {
+                log.error("Saving favorite icons failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Writes the latest list again with the icons now stored, when it is still `database`'s and
+    /// no clear invalidated this fetch generation.
+    private func rewriteLatest(from database: AppDatabase, generation: Int) async {
         await serially {
+            guard await self.iconGeneration == generation else { return }
             let (favorites, current) = await self.latest
             guard current === database else { return }
             await self.write(favorites, database: database)
@@ -272,10 +404,13 @@ public actor SystemSync {
     }
 
     /// After a clear: the stored icons are gone, so the list loses them (they are fetched again
-    /// after), and fetches from before the clear store nothing.
+    /// after), and fetches from before the clear are cancelled and store nothing.
     private func dropIcons() async {
         iconGeneration += 1
         triedIconSites = []
+        pendingIconFetches = []
+        iconFetchTask?.cancel()
+        iconFetchTask = nil
         guard let database = latest.database else { return }
         await write(latest.favorites, database: database)
     }

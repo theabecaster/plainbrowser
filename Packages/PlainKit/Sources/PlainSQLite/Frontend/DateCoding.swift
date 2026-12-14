@@ -63,8 +63,14 @@ package enum DateCoding {
         }
         let floored = msFloat.rounded(.down)
         let fraction = msFloat - floored
-        // Fall back to ICU DateFormatter near half-millisecond ties to guarantee exact parity.
-        guard abs(fraction - 0.5) >= 1e-4 else {
+        // Converting `timeIntervalSinceReferenceDate` to milliseconds via `timeIntervalSince1970 * 1000`
+        // can differ from ICU's `DateFormatter` (`UDate`) by up to a couple ULPs of `msFloat`, and
+        // ICU applies its own half-millisecond tie-breaking. Falling back whenever `fraction` is
+        // within `max(1e-4, 4 * ulp)` of 0.5 guarantees exact parity across 1583...9999 (including
+        // adjacent IEEE-754 doubles around half-millisecond boundaries) while keeping stored dates
+        // (exact integer milliseconds, `fraction` near 0) on the fast path 100% of the time.
+        let tieBand = max(1e-4, 4.0 * msFloat.ulp)
+        guard abs(fraction - 0.5) >= tieBand else {
             return storageDateFormatter.string(from: date)
         }
         let roundedMillis = Int64(floored) + (fraction >= 0.5 ? 1 : 0)
@@ -146,10 +152,12 @@ package enum DateCoding {
            abs(tzOffset) <= 14 * 3600
         {
             let daysSinceRef = daysFromCivil(year: Int64(year), month: Int64(month), day: Int64(day)) - daysFrom1970To2001
-            let secondsSinceRef = daysSinceRef * 86_400
-                + Int64(hour) * 3600 + Int64(minute) * 60 + Int64(second)
-                - Int64(tzOffset)
-            let interval = Double(secondsSinceRef) + Double(nanosecond) / 1_000_000_000.0
+            // Match Foundation's UTC Gregorian `Calendar.date(from:)` operation order so the
+            // resulting `timeIntervalSinceReferenceDate` agrees bit for bit, including dates right
+            // before 2001-01-01 (where `daysSinceRef * 86_400 + secondOfDay` cancels near zero)
+            // and inputs carrying a timezone offset.
+            let secondOfDay = Double(hour * 3600 + minute * 60 + second) + Double(nanosecond) / 1_000_000_000.0
+            let interval = (Double(daysSinceRef * 86_400) + secondOfDay) - Double(tzOffset)
             return Date(timeIntervalSinceReferenceDate: interval)
         }
         guard let date = utcCalendar.date(from: components.dateComponents) else { return nil }

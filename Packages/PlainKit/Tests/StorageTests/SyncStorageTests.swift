@@ -201,6 +201,53 @@ import Testing
         #expect(remaining.map(\.url) == expectedRemaining)
         #expect(remaining.map(\.position) == Array(0..<10))
     }
+
+    @Test func twoFavoritesOrdersInOneBatchMatchSequentialConflictResolution() async throws {
+        let a = URL(string: "https://a.example/")!
+        let b = URL(string: "https://b.example/")!
+        let c = URL(string: "https://c.example/")!
+        // Sort three permutations by fingerprint so initial < loser < winner.
+        // Without materializing the first order before evaluating `localWins` for the second,
+        // the second equal-timestamp record would compare against the stale initial order and
+        // wrongly overwrite the higher-fingerprint winner.
+        let permutations = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]
+            .sorted { SyncPayload.favoritesOrder($0).fingerprint < SyncPayload.favoritesOrder($1).fingerprint }
+        let initial = permutations[0]
+        let loser = permutations[1]
+        let winner = permutations[5]
+        let stamp = Date(timeIntervalSince1970: 1_800_000_000)
+
+        func makeDatabase() async throws -> AppDatabase {
+            let db = try AppDatabase.inMemory()
+            for (index, url) in initial.enumerated() {
+                try await db.addFavorite(url: url, title: "F\(index)")
+            }
+            try await db.startSyncTracking()
+            for change in try await db.syncOutbox() {
+                try await db.markSyncSent(change.entity, revision: change.revision)
+            }
+            return db
+        }
+
+        let records = [
+            SyncIncomingRecord(recordName: "order-1", payload: .favoritesOrder(winner), modifiedAt: stamp, systemFields: nil),
+            SyncIncomingRecord(recordName: "order-2", payload: .favoritesOrder(loser), modifiedAt: stamp, systemFields: nil),
+        ]
+
+        let batched = try await makeDatabase()
+        try await batched.applySyncRecords(records, now: stamp)
+
+        let sequential = try await makeDatabase()
+        for record in records {
+            try await sequential.applySyncRecord(
+                recordName: record.recordName, payload: record.payload, modifiedAt: record.modifiedAt,
+                systemFields: record.systemFields, now: stamp)
+        }
+
+        #expect(try await sequential.favorites().map(\.url) == winner)
+        #expect(try await batched.favorites().map(\.url) == winner)
+        #expect(try await batched.favorites().map(\.url) == (try await sequential.favorites().map(\.url)))
+    }
 }
 
 /// What change tracking adds to history writes (the page-load path), in memory.

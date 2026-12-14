@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import PlainShared
 import Storage
@@ -74,6 +75,82 @@ private actor FakeIconFetcher: SiteIconFetching {
         let site = page.host() ?? ""
         asked.append(site)
         return icons[site]
+    }
+}
+
+/// Tracks peak concurrency and can hold selected hosts until released or cancelled.
+private actor GatedIconFetcher: SiteIconFetching {
+    private let icons: [String: Data]
+    private var heldHosts: Set<String>
+    private var waiters: [String: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)]] = [:]
+    private var cancelledTokens: Set<UUID> = []
+    private(set) var inFlight = 0
+    private(set) var peakInFlight = 0
+    private(set) var cancelledHosts: [String] = []
+    private(set) var asked: [String] = []
+
+    init(icons: [String: Data], heldHosts: Set<String> = []) {
+        self.icons = icons
+        self.heldHosts = heldHosts
+    }
+
+    func icon(for page: URL) async -> Data? {
+        let site = page.host() ?? ""
+        asked.append(site)
+        inFlight += 1
+        peakInFlight = max(peakInFlight, inFlight)
+        defer { inFlight -= 1 }
+
+        if heldHosts.contains(site) {
+            let released = await waitUntilReleasedOrCancelled(site: site)
+            guard released else { return nil }
+        } else {
+            await Task.yield()
+        }
+        return icons[site]
+    }
+
+    func release(_ site: String) {
+        heldHosts.remove(site)
+        guard let pending = waiters.removeValue(forKey: site) else { return }
+        for waiter in pending {
+            waiter.continuation.resume(returning: true)
+        }
+    }
+
+    private func waitUntilReleasedOrCancelled(site: String) async -> Bool {
+        let token = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if !heldHosts.contains(site) {
+                    continuation.resume(returning: true)
+                    return
+                }
+                if cancelledTokens.remove(token) != nil || Task.isCancelled {
+                    cancelledHosts.append(site)
+                    continuation.resume(returning: false)
+                    return
+                }
+                waiters[site, default: []].append((token, continuation))
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(site: site, token: token) }
+        }
+    }
+
+    private func cancelWaiter(site: String, token: UUID) {
+        if var list = waiters[site], let index = list.firstIndex(where: { $0.id == token }) {
+            let removed = list.remove(at: index)
+            if list.isEmpty {
+                waiters.removeValue(forKey: site)
+            } else {
+                waiters[site] = list
+            }
+            cancelledHosts.append(site)
+            removed.continuation.resume(returning: false)
+        } else {
+            cancelledTokens.insert(token)
+        }
     }
 }
 
@@ -177,8 +254,10 @@ private actor FakeIconFetcher: SiteIconFetching {
         let sync = SystemSync(file: file, indexed: indexed, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
         let favorites = (0..<10).map { favorite("site\($0)") }
         await sync.apply(favorites, database: database)
-        try await eventually("all 10 icons written") { file.read().allSatisfy { $0.icon != nil } }
+        await sync.settled()
         let shared = file.read()
+        #expect(shared.count == 10)
+        #expect(shared.allSatisfy { $0.icon != nil })
         #expect(file.iconData(for: shared[0]) == existingIcon)
         for index in 1..<10 {
             #expect(file.iconData(for: shared[index]) == Data("fetched-\(index)".utf8))
@@ -191,6 +270,70 @@ private actor FakeIconFetcher: SiteIconFetching {
         ])
         #expect(!inserted)
         #expect(try await database.favicon(forHost: "site0.example")?.data == existingIcon)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    @Test func iconFetchesStayBoundedAcrossRapidAppliesAndPersistInChunks() async throws {
+        let database = try AppDatabase.inMemory()
+        let chunk = FixedChoices.favoriteIconSaveBatchSize
+        let total = chunk + 4
+        var remoteIcons: [String: Data] = [:]
+        for index in 0..<total {
+            remoteIcons["site\(index).example"] = Data("icon-\(index)".utf8)
+        }
+        // Hold site0 so the worker stays active while the rest finish; at least one chunk must
+        // persist to SQLite and the shared file before site0 completes.
+        let fetcher = GatedIconFetcher(icons: remoteIcons, heldHosts: ["site0.example"])
+        let file = file
+        let sync = SystemSync(file: file, indexed: indexed, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
+        let favorites = (0..<total).map { favorite("site\($0)") }
+        for end in stride(from: 5, through: total, by: 5) {
+            await sync.apply(Array(favorites.prefix(end)), database: database)
+        }
+        await sync.apply(favorites, database: database)
+
+        let otherHosts = (1..<total).map { "site\($0).example" }
+        try await eventually("first chunk persisted and written before slowest fetch finishes") {
+            let cached = (try? await database.cachedFaviconHosts(in: otherHosts)) ?? []
+            let sharedWithIcons = file.read().filter { $0.icon != nil }.count
+            return cached.count >= chunk && sharedWithIcons >= chunk
+        }
+        let midShared = file.read()
+        #expect(midShared.count == total)
+        #expect(midShared.filter { $0.icon != nil }.count >= chunk)
+
+        await fetcher.release("site0.example")
+        await sync.settled()
+        let finalShared = file.read()
+        #expect(finalShared.count == total)
+        #expect(finalShared.allSatisfy { $0.icon != nil })
+        #expect(await fetcher.peakInFlight <= FixedChoices.favoriteIconFetchConcurrency)
+        for index in 0..<total {
+            #expect(file.iconData(for: finalShared[index]) == Data("icon-\(index)".utf8))
+        }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    @Test func clearingBrowsingDataCancelsInFlightIconFetchesAndRefetches() async throws {
+        let database = try AppDatabase.inMemory()
+        let iconData = Data("fresh-icon".utf8)
+        let fetcher = GatedIconFetcher(icons: ["a.example": iconData], heldHosts: ["a.example"])
+        let file = file
+        let sync = SystemSync(file: file, indexed: indexed, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
+        await sync.apply([favorite("a")], database: database)
+        try await eventually("initial fetch started") { await fetcher.inFlight == 1 }
+
+        await sync.browsingDataCleared()
+        try await eventually("old fetch cancelled and new fetch started") {
+            let cancelled = await fetcher.cancelledHosts
+            let askedCount = await fetcher.asked.count
+            return cancelled == ["a.example"] && askedCount >= 2
+        }
+        await fetcher.release("a.example")
+        await sync.settled()
+        let shared = file.read()
+        #expect(shared.count == 1)
+        #expect(file.iconData(for: shared[0]) == iconData)
         try? FileManager.default.removeItem(at: folder)
     }
 

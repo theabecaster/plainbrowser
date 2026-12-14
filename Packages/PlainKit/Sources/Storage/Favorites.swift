@@ -181,7 +181,7 @@ extension AppDatabase {
             } else {
                 narrowing = ""
             }
-            cacheable = asciiWords.count <= 4
+            cacheable = asciiWords.count <= FixedChoices.favoriteSearchCachedWordLimit
         }
         /// The favorites, in the order the address bar ranks them (frecency, then their order),
         /// narrowed by `condition`.

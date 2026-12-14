@@ -37,8 +37,10 @@ extension HistoryPlace {
     static func rebuild(url: String, in db: Database) throws {
         // One pass over the page's visits (borrowed cursor, cached statement) computes count,
         // last visit, frecency and the newest non-empty title without materializing rows.
+        // Secondary `id DESC` makes the last non-empty title on equal timestamps pick the
+        // lowest-id row, matching the prior `ORDER BY visitedAt DESC LIMIT 1` tie-breaker.
         let select = try db.cachedStatement(
-            sql: "SELECT visitedAt, kind, count, title FROM \(Schema.historyVisit) WHERE url = ? ORDER BY visitedAt"
+            sql: "SELECT visitedAt, kind, count, title FROM \(Schema.historyVisit) WHERE url = ? ORDER BY visitedAt ASC, id DESC"
         )
         var last: Date?
         var count = 0

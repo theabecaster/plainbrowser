@@ -617,6 +617,6 @@
       "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)",
       "USE TEMP B-TREE FOR ORDER BY"
     ],
-    "sql" : "SELECT visitedAt, kind, count, title FROM historyVisit WHERE url = ? ORDER BY visitedAt"
+    "sql" : "SELECT visitedAt, kind, count, title FROM historyVisit WHERE url = ? ORDER BY visitedAt ASC, id DESC"
   }
 ]

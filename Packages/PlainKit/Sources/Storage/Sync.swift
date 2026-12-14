@@ -242,6 +242,17 @@ public struct SyncOutboxSnapshot: Sendable {
     public var value: SyncSnapshot.Value
     public var systemFields: Data?
     public var lastHash: String?
+
+    public init(
+        change: SyncChange, recordName: String?, value: SyncSnapshot.Value,
+        systemFields: Data?, lastHash: String?
+    ) {
+        self.change = change
+        self.recordName = recordName
+        self.value = value
+        self.systemFields = systemFields
+        self.lastHash = lastHash
+    }
 }
 
 /// One record iCloud acknowledged saving, applied in a batched write.
@@ -797,23 +808,29 @@ extension AppDatabase {
             snapshots.reserveCapacity(changes.count)
             for change in changes {
                 let entity = change.entity
-                var recordName: String?
-                var systemFields: Data?
-                var lastHash: String?
-                if let recordRow = try Row.fetchCursor(
-                    recordStatement, arguments: [entity.kind.rawValue, entity.key]).next() {
-                    recordName = recordRow[0]
-                    systemFields = recordRow[1]
-                    lastHash = recordRow[2]
+                do {
+                    var recordName: String?
+                    var systemFields: Data?
+                    var lastHash: String?
+                    if let recordRow = try Row.fetchCursor(
+                        recordStatement, arguments: [entity.kind.rawValue, entity.key]).next() {
+                        recordName = recordRow[0]
+                        systemFields = recordRow[1]
+                        lastHash = recordRow[2]
+                    }
+                    let excluded = try Bool.fetchOne(excludedStatement, arguments: [entity.kind.rawValue, entity.key]) ?? false
+                    let value: SyncSnapshot.Value = excluded
+                        ? .excluded
+                        : try Self.payload(for: entity, now: now, checkExcluded: false, eligibleSince: .some(since), in: db)
+                            .map { .value($0) } ?? .gone
+                    snapshots.append(SyncOutboxSnapshot(
+                        change: change, recordName: recordName, value: value,
+                        systemFields: systemFields, lastHash: lastHash))
+                } catch {
+                    // A read that failed is not a deletion: skip only this item so one
+                    // undecodable row never stalls unrelated outbox items.
+                    continue
                 }
-                let excluded = try Bool.fetchOne(excludedStatement, arguments: [entity.kind.rawValue, entity.key]) ?? false
-                let value: SyncSnapshot.Value = excluded
-                    ? .excluded
-                    : try Self.payload(for: entity, now: now, checkExcluded: false, eligibleSince: .some(since), in: db)
-                        .map { .value($0) } ?? .gone
-                snapshots.append(SyncOutboxSnapshot(
-                    change: change, recordName: recordName, value: value,
-                    systemFields: systemFields, lastHash: lastHash))
             }
             return snapshots
         }
@@ -1322,7 +1339,28 @@ extension AppDatabase {
         var appliedProfiles: [SyncAppliedProfile] = []
         var needsReorderFromStored = false
         var appliedFavoritesOrder: [String]?
+        func flushPendingFavoritesOrder() throws {
+            if let order = appliedFavoritesOrder {
+                try Self.orderFavorites(by: order, in: db)
+                appliedFavoritesOrder = nil
+                needsReorderFromStored = false
+            } else if needsReorderFromStored {
+                if try Self.pendingChange(SyncEntity(.favoritesOrder, ""), in: db) == nil,
+                   let data = try Data.fetchOne(
+                       db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.favoritesOrderKey]),
+                   let order = try? JSONDecoder().decode([String].self, from: data) {
+                    try Self.orderFavorites(by: order, in: db)
+                }
+                needsReorderFromStored = false
+            }
+        }
         for record in records {
+            // Materialize any deferred order before evaluating `localWins` for another
+            // `.favoritesOrder`, so equal-timestamp conflict resolution fingerprints the exact
+            // positions sequential processing would see.
+            if case .favoritesOrder = record.payload, appliedFavoritesOrder != nil || needsReorderFromStored {
+                try flushPendingFavoritesOrder()
+            }
             let outcome = try Self.apply(
                 recordName: record.recordName, payload: record.payload, modifiedAt: record.modifiedAt,
                 systemFields: record.systemFields, now: now, deferFavoritesOrder: true, in: db)
@@ -1332,16 +1370,7 @@ extension AppDatabase {
             if outcome.insertedFavorite { needsReorderFromStored = true }
             if let order = outcome.appliedFavoritesOrder { appliedFavoritesOrder = order }
         }
-        if let order = appliedFavoritesOrder {
-            try Self.orderFavorites(by: order, in: db)
-        } else if needsReorderFromStored {
-            if try Self.pendingChange(SyncEntity(.favoritesOrder, ""), in: db) == nil,
-               let data = try Data.fetchOne(
-                   db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.favoritesOrderKey]),
-               let order = try? JSONDecoder().decode([String].self, from: data) {
-                try Self.orderFavorites(by: order, in: db)
-            }
-        }
+        try flushPendingFavoritesOrder()
         return appliedProfiles
     }
 

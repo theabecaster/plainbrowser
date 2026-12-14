@@ -710,13 +710,14 @@ import Testing
 
     private func secondPhone(
         of first: TestDevice, name: String, server: FakeServer, clock: TestClock,
+        sleep: @escaping @Sendable (TimeInterval) async -> Void,
         secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil
     ) async throws -> TestDevice {
         let account = try #require(ID16(uuidString: await first.accountID))
         try secrets.store(try #require(try first.secrets.accountKey(account)), account: account)
         let device = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory,
-            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }
+            sleep: sleep, now: { clock.now }
         )
         try await device.engine.signInForDevelopment(name: name)
         try await eventually("\(name) second phone ready") { await device.probe.account.isReady }
@@ -808,7 +809,7 @@ import Testing
         let pair = try await Pair.make()
         var ana2: TestDevice?
         do {
-            let other = try await secondPhone(of: pair.ana, name: "ana", server: pair.server, clock: pair.clock)
+            let other = try await secondPhone(of: pair.ana, name: "ana", server: pair.server, clock: pair.clock, sleep: pair.sleep)
             ana2 = other
             let service2 = await MainActor.run { MessagesService(backend: other.engine) }
             try await eventually("Ana's second phone service is ready") { await service2.account.isReady }
@@ -887,7 +888,7 @@ import Testing
             defer { try? FileManager.default.removeItem(at: directory) }
             let otherSecrets = InMemorySecretStore()
             let other = try await secondPhone(
-                of: pair.ana, name: "ana", server: pair.server, clock: pair.clock, secrets: otherSecrets, directory: directory
+                of: pair.ana, name: "ana", server: pair.server, clock: pair.clock, sleep: pair.sleep, secrets: otherSecrets, directory: directory
             )
             ana2 = other
             let raceID = await pair.ana.send("start", in: pair.conversation)
@@ -905,7 +906,7 @@ import Testing
             ana2 = nil
             let relaunched = await TestDevice.make(
                 transport: pair.server, baseURL: Pair.base, secret: "x", secrets: otherSecrets, directory: directory,
-                sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { pair.clock.now }
+                sleep: pair.sleep, now: { pair.clock.now }
             )
             ana2 = relaunched
             try await eventually("relaunched phone 2 is ready") { await relaunched.probe.account.isReady }
@@ -989,7 +990,7 @@ import Testing
         let bundles = "POST /v1/bundles"
         let settingsPut = "PUT /v1/account/settings"
         do {
-            let other = try await secondPhone(of: pair.ana, name: "ana", server: pair.server, clock: pair.clock)
+            let other = try await secondPhone(of: pair.ana, name: "ana", server: pair.server, clock: pair.clock, sleep: pair.sleep)
             ana2 = other
             let service1 = await MainActor.run { MessagesService(backend: pair.ana.engine) }
             let service2 = await MainActor.run { MessagesService(backend: other.engine) }

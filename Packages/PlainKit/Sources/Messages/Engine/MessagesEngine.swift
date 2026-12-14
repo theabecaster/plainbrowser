@@ -906,6 +906,9 @@ actor MessagesEngine: MessagesBackend {
     /// to simulate a crash after step 2. // test seam
     var ledgerRecoveryAbortAfterMoveForTest: (@Sendable () async -> Bool)? // test seam
     func setLedgerRecoveryAbortAfterMoveForTest(_ hook: (@Sendable () async -> Bool)?) { ledgerRecoveryAbortAfterMoveForTest = hook } // test seam
+    /// Tests only: every wait a history retry was scheduled with, in order. // test seam
+    var historyRetryDelaysForTest: [TimeInterval] = [] // test seam
+    func historyRetryDelaysRecorded() -> [TimeInterval] { historyRetryDelaysForTest } // test seam
     #endif
     var photosPublished: [String: ProfilePhotoFile]? {
         get { scope?.photosPublished }

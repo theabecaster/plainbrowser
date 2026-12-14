@@ -1,0 +1,120 @@
+import BrowserCore
+import Foundation
+@testable import Messages
+import MessagesCore
+import PlainSQLite
+import SQLite3
+import Synchronization
+import Testing
+
+/// History retries after a store write fails: a missing store file stops retrying instead of
+/// burning battery, while a brief busy lock backs off and lands once the store is free.
+@Suite(.serialized) struct HistoryRetryTests {
+    /// If the store's file disappears under a running engine, history passes must stop retrying
+    /// instead of waking the phone forever and draining the battery.
+    @Test func aDeletedStoreStopsHistoryRetries() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "plain-history-retry-\(UUID().uuidString)")
+        let server = FakeServer()
+        let sleeps = Sleeps()
+        let clock = TestClock()
+        let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            sleeps.record(seconds)
+            clock.advance(seconds)
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let base = URL(string: "https://fake.invalid")!
+        let ana = await TestDevice.make(
+            transport: server, baseURL: base, secret: "x",
+            directory: root, sleep: sleep, now: { clock.now }
+        )
+        let ben = await TestDevice.make(
+            transport: server, baseURL: base, secret: "x",
+            sleep: sleep, now: { clock.now }
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("connected", seconds: 30) {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+
+        let friend = try await ana.engine.lookUp(handle: "ben")
+        let chat = try await ana.engine.openConversation(withAccount: friend.id)
+        _ = await ana.send("one", in: chat)
+        try await eventually("one arrives", seconds: 30) { await ben.texts(in: chat) == ["one"] }
+        try await eventually("ana's history cursor is stored", seconds: 30) {
+            await ana.engine.readHistory()
+            guard let store = await ana.engine.store else { return false }
+            return ((try? await store.read { db in try db.engineValue("history.cursor") }) ?? nil) != nil
+        }
+        // Rewind the cursor so the next pass reads those records again and must store it.
+        let store = try #require(await ana.engine.store)
+        try await store.write { db in try db.setEngineValue("history.cursor", nil) }
+
+        let before = await ana.engine.historyRetryDelaysRecorded().count
+        // Remove the database files under the running engine, as a store deleted under it.
+        for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm"] {
+            try? FileManager.default.removeItem(at: root.appending(path: name))
+        }
+        _ = await ana.engine.readHistory()
+        _ = await ana.engine.readHistory()
+
+        // Check that nothing happens; a slow Mac only makes this pass.
+        try await Task.sleep(for: .seconds(1))
+        let settled = await ana.engine.historyRetryDelaysRecorded().count
+        // Check again that nothing happens; a slow Mac only makes this pass.
+        try await Task.sleep(for: .milliseconds(500))
+        let later = await ana.engine.historyRetryDelaysRecorded().count
+
+        #expect(later == settled, "history retries kept going after the store's file was removed")
+        #expect(settled - before <= 1, "a removed store file is retried as if it could heal")
+
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+        await ana.probe.stop()
+        await ben.probe.stop()
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// A busy store keeps a history pass from saving its cursor; retries back off instead of
+    /// hammering the database, and the cursor lands once the lock clears so history stays caught up.
+    @Test func aBusyHistoryWriteBacksOffThenSucceeds() async throws {
+        let pair = try await Pair.make()
+        let store = try #require(await pair.ben.engine.store)
+        let calls = Mutex(0)
+        try await store.write { db in
+            db.add(function: DatabaseFunction("plain_test_busy", argumentCount: 0) { _ in
+                let attempt = calls.withLock { count in
+                    count += 1
+                    return count
+                }
+                if attempt <= 3 { throw DatabaseError(resultCode: SQLITE_BUSY) }
+                return nil
+            })
+            // Clear any cursor Pair.make stored, so only a write after the busy ones can bring it back.
+            try db.setEngineValue("history.cursor", nil)
+            try db.execute(
+                sql: "CREATE TEMP TRIGGER busy_history_cursor BEFORE INSERT ON main.engine_value WHEN NEW.key = 'history.cursor' BEGIN SELECT plain_test_busy(); END"
+            )
+        }
+
+        _ = await pair.ana.send("one", in: pair.conversation)
+        try await eventually("one arrives") { await pair.ben.texts(in: pair.conversation) == ["one"] }
+        try await eventually("ben's history cursor is stored", seconds: 30) {
+            await pair.ben.engine.readHistory()
+            return ((try? await store.read { db in try db.engineValue("history.cursor") }) ?? nil) != nil
+        }
+
+        let delays = await pair.ben.engine.historyRetryDelaysRecorded()
+        #expect(delays.count >= 3)
+        #expect(
+            Array(delays.prefix(3)) == Array(FixedChoices.messagesHistoryRetryBackoff.prefix(3)),
+            "a busy store was retried without backing off"
+        )
+
+        try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.busy_history_cursor") }
+        await pair.stop()
+    }
+}

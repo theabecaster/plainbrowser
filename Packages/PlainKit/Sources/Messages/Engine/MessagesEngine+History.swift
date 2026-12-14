@@ -674,8 +674,12 @@ extension MessagesEngine {
     /// (`messagesWriteRetryDelay`), not at once, and not only at the next start.
     private func retryHistoryAfterWriteFailure(flush: Bool) {
         let key = Self.bound ?? current.key
+        let delay = FixedChoices.messagesWriteRetryDelay
+        #if DEBUG
+        historyRetryDelaysForTest.append(delay)
+        #endif
         _ = Task { [weak self, sleep = config.sleep] in
-            await sleep(FixedChoices.messagesWriteRetryDelay)
+            await sleep(delay)
             guard let self else { return }
             await self.inSession(key) {
                 if flush { await self.flushHistory() } else { await self.readHistory() }

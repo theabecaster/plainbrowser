@@ -135,10 +135,10 @@
       "test": "PerfTests/testTabCloseHitches()",
       "filter": ".identifier | endswith(\"OSSignpost-tab.closeMotion.duration\")",
       "scale": 1000,
-      "target": 0,
-      "fail": 100000,
+      "target": 520,
+      "fail": 650,
       "slack": 8.3,
-      "why": "TODO(tab-close-motion): set from the measured head baseline"
+      "why": "From the close to the page cover's or strip's spring at rest (tab.closeMotion): Motion.surfaceLeaveSpring, 0.32 s with no bounce, which Core Animation reports at rest after ~0.5 s. The simulator A/B (iPhone Duo set device, iOS 27.2, 2026-12-14) read 514.3-521.6 ms, median 514.5. Target 520: that median plus under one 120 Hz frame. Fail 650: ~25% over, room for a slower phone. Set from the simulator; the device pass confirms them."
     },
     "cardCloseMs": {
       "label": "Gallery card close to reflow at rest (ms)",
@@ -146,10 +146,10 @@
       "test": "PerfTests/testGalleryCardCloseHitches()",
       "filter": ".identifier | endswith(\"OSSignpost-gallery.cardClose.duration\")",
       "scale": 1000,
-      "target": 0,
-      "fail": 100000,
+      "target": 455,
+      "fail": 565,
       "slack": 8.3,
-      "why": "TODO(tab-close-motion): set from the measured head baseline"
+      "why": "From the card's close to the card gone and the cards reflowed at rest (gallery.cardClose): the card's Motion.cardThrowSpring flight (0.3 s) and Motion.cardReflow (0.3 s, bounce 0.1). The simulator A/B (iPhone Duo set device, iOS 27.2, 2026-12-14) read 449.8-449.9 ms. Target 455: that plus under one 120 Hz frame. Fail 565: ~25% over. Set from the simulator; the device pass confirms them."
     },
     "newTabMs": {
       "label": "New Tab to keyboard at rest (ms)",

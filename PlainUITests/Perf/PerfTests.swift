@@ -832,6 +832,7 @@ final class PerfTests: XCTestCase {
         let tabs = app.buttons["tabs"]
         let gallery = app.scrollViews["tabGallery"]
         let done = app.buttons["galleryDone"]
+        let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard")
         let closeButtons = app.buttons.matching(identifier: "closeTab")
         var openTabs = 2
         var pageIndex = 0
@@ -872,19 +873,20 @@ final class PerfTests: XCTestCase {
                 }
                 return
             }
-            let closeCountBefore = closeButtons.count
+            let cardCountBefore = cards.count
 
             startMeasuring()
             closeCard.tap()
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "card close settles")], timeout: Self.closeMotionWait)
             stopMeasuring()
 
-            if waitUntil(timeout: 3, { closeButtons.count < closeCountBefore }) {
+            if waitUntil(timeout: 3, { cards.count < cardCountBefore }) {
                 openTabs -= 1
             } else {
                 XCTFail(
-                    "testGalleryCardCloseHitches: closeTab tap did not decrease card count (still \(closeButtons.count) of \(closeCountBefore))"
+                    "testGalleryCardCloseHitches: closeTab tap did not decrease the card count (still \(cards.count) of \(cardCountBefore))"
                 )
+                openTabs = cards.count
             }
             XCTAssertTrue(done.waitForExistence(timeout: 3), "testGalleryCardCloseHitches: the gallery's Done button did not appear")
             if done.exists {

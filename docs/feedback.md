@@ -4,6 +4,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Duo, first device: a fold change mid-slide waits for the side pane's rest (pane-spring Codex review round 2, minor, 2026-12-13):** while the side pane slides, `viewWillLayoutSubviews` skips `updateDuoLayout()`, and the slide settles only on a bounds change or a column/lane change seen by `slideGeometryChanged`. A fold change that keeps the same bounds (new reserved regions) is not re-checked until the slide rests, so for up to one slide the pane and bar keep the old regions. Fix: re-check the slide's geometry when the fold's reserved regions change (or settle the slide on any fold change), with a hosted test that changes the regions mid-slide. Check first on the Duo.
+
+- **The bar-recovery UI test probes after the script ends (pane-spring Codex review round 2, polish, 2026-12-13):** `testTheBarWorksAtOnceAfterLeavingMidSlide` taps Tabs and Messages after the script's remaining taps and settle delay, not right on the return. A hold that lasts until the slide rests is by design (rule C), so this does not hide the stop-rule bug it guards, but a probe right after the return would be tighter. Fix: probe in the interrupt closure once the app is back and the slide has rested.
+
+- **Side-pane turn-around test lacks a mid-close precondition (pane-spring Codex review round 2, polish, 2026-12-13):** `testAReopenMidCloseGoesOnFromWhereThePaneIs` can reopen after the close has finished or before the pane moved. Fix: assert an active close and a measurable displacement before reopening.
+
+- **Slide lane check derives both endpoints from observed frames (pane-spring Codex review round 2, polish, 2026-12-13):** in `SidePaneSlideTests` the expected lane endpoints come from the observed first and last frames, so a lane that never moves but is narrow enough could pass. Fix: compute the endpoints from the layout (`DuoLayout(...).chromeLane` before and after) and assert the lane travels.
+
+- **Side pane: the edge swipe's catch of a running slide is unreachable (pane-spring Codex review round 1, polish, 2026-12-13):** the gesture delegate rejects an edge swipe while the pane animates, so the `.began` branch that stops a running slide never runs, and the slide-back resets the offset from finger travel. Fix: decide whether a swipe may catch a moving pane; if yes, let the delegate accept it and start from the drawn offset; if no, remove the branch.
+
+- **Side pane: a cancelled edge-swipe slide-back has no signpost (pane-spring Codex review round 1, polish, 2026-12-13):** the slide back after a swipe that does not open has no `PerfSignposts` interval, unlike the open. Fix: add a signposted interval around the slide-back.
+
 - **Engine: a new tab's address does not load on the warm web view (lead, fix-mention-link-blank-tab,
   2026-12-13):** `newTab(url:)` makes a saved tab whose address is only the restore's fallback.
   The new tab takes the warm web view, which has loaded an empty page and so reports

@@ -707,6 +707,10 @@ extension BrowserViewController {
         barRow.slideStarter = nil
     }
 
+    /// Bounds for the chrome lane's slide progress: allows a bounce past the end (up to a quarter
+    /// of the travel), never back past where the slide started.
+    private static let slideLaneProgressBounds: ClosedRange<CGFloat> = 0...1.25
+
     /// Places the pane at `offset` points past its column toward the trailing edge, and while a
     /// slide drives the bar (`slideLane`), moves the chrome lane along the same clock.
     func placeSidePaneSlide(_ controller: SidePaneController, at offset: CGFloat) {
@@ -724,10 +728,19 @@ extension BrowserViewController {
         var layoutDuration: CFTimeInterval = 0
         #endif
         if let lane = sidePaneUI.slideLane {
-            // Not capped: a flick's slight overshoot keeps the bar joined to the pane.
-            let progress: CGFloat = lane.fromOffset == lane.toOffset
-                ? 1
-                : (lane.fromOffset - offset) / (lane.fromOffset - lane.toOffset)
+            // A bounce past the end (up to a quarter of the travel) keeps the bar joined to the
+            // pane; the lane never moves back past where the slide started, so a turn-around that
+            // still carries the old speed cannot push the bar past its first place. Under a point
+            // left puts the lane at its end.
+            let span = lane.fromOffset - lane.toOffset
+            let progress: CGFloat
+            if abs(span) < 1 {
+                progress = 1
+            } else {
+                let raw = (lane.fromOffset - offset) / span
+                let bounds = Self.slideLaneProgressBounds
+                progress = min(max(raw, bounds.lowerBound), bounds.upperBound)
+            }
             let lower = lane.from.lowerBound + (lane.to.lowerBound - lane.from.lowerBound) * progress
             let upper = lane.from.upperBound + (lane.to.upperBound - lane.from.upperBound) * progress
             let width = max(0, upper - lower)
@@ -890,6 +903,9 @@ extension BrowserViewController {
             if sidePaneUI.heldPanesTrailing == nil {
                 sidePaneUI.heldPanesTrailing = duo.panesTrailing.constant
                 session.pool.panesWillChange()
+                // Pair the hold's panesWillChange with panesDidChange at rest, snap or settle
+                // (even at Full Width), so content-mode checks never stay paused.
+                sidePaneUI.slideOwesPanesDidChange = true
             }
         } else {
             sidePaneUI.heldPanesTrailing = nil

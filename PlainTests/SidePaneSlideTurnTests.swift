@@ -175,6 +175,157 @@ final class SidePaneSlideTurnTests: XCTestCase {
         )
     }
 
+    /// An animated open pauses content-mode checks (`panesWillChange`) when it starts holding the
+    /// page; that pause must always be owed its end notice, whether or not the page's size changes
+    /// later.
+    func testAnOpensHoldOnThePageIsAlwaysOwedItsEnd() async throws {
+        let (browser, window) = try makeHostedBrowser()
+        defer { Self.cleanUp(browser, window: window) }
+        browser.updateTraitsIfNeeded()
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        XCTAssertEqual(browser.duo.layout?.sidePaneAvailable, true)
+
+        _ = browser.makeSidePaneIfNeeded()
+        browser.setSidePane(open: false, takesOver: false, flicked: false, animated: false, cause: .user)
+        browser.view.layoutIfNeeded()
+        await waitFrames(5)
+        XCTAssertFalse(browser.sidePaneUI.isRequested)
+        XCTAssertFalse(browser.session.pool.modeChecks.panesChanging)
+
+        browser.setSidePane(open: true, section: .history, takesOver: false, flicked: false, animated: true, cause: .user)
+        XCTAssertTrue(
+            browser.session.pool.modeChecks.panesChanging,
+            "precondition: the open's hold paused the checks"
+        )
+        XCTAssertTrue(
+            browser.sidePaneUI.slideOwesPanesDidChange,
+            "a paused check is owed its end notice from the moment the hold starts"
+        )
+
+        let waitDeadline = CACurrentMediaTime() + 4.0
+        while browser.sidePaneUI.isAnimating, CACurrentMediaTime() < waitDeadline {
+            await Task.yield()
+        }
+        await waitFrames(3)
+
+        XCTAssertTrue(browser.sidePaneUI.isRequested)
+        XCTAssertFalse(browser.sidePaneUI.isAnimating, "expected the open slide to finish within 4 s")
+        XCTAssertFalse(
+            browser.session.pool.modeChecks.panesChanging,
+            "the open's hold on the page ended at its rest"
+        )
+        XCTAssertFalse(browser.sidePaneUI.slideOwesPanesDidChange)
+    }
+
+    func testAReopenFromFullWidthNearItsRestKeepsTheBarInTheWindow() async throws {
+        let (browser, window) = try makeHostedBrowser()
+        defer { Self.cleanUp(browser, window: window) }
+        browser.updateTraitsIfNeeded()
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        XCTAssertEqual(browser.duo.layout?.sidePaneAvailable, true)
+
+        _ = browser.makeSidePaneIfNeeded()
+        browser.setSidePane(open: false, flicked: false, animated: false, cause: .user)
+        browser.view.layoutIfNeeded()
+        await waitFrames(5)
+        browser.setSidePane(open: true, section: .history, takesOver: true, flicked: false, animated: false, cause: .user)
+        browser.view.layoutIfNeeded()
+        await waitFrames(5)
+        XCTAssertTrue(browser.sidePaneUI.takesOver)
+
+        let recorder = LaneRecorder(browser: browser)
+        let probe = PaneProbe(browser: browser) { [weak recorder] in
+            recorder?.record(source: "probe")
+        }
+        probe.start()
+        defer { probe.stop() }
+
+        #if DEBUG
+        SpringDriver.debugOnTick = { [weak recorder, weak browser] driver, tick in
+            guard let recorder, let browser, driver === browser.sidePaneUI.slideDriver else { return }
+            if recorder.isRecording {
+                recorder.reopenDriverTicks += 1
+                recorder.record(source: "driver")
+            } else if !tick.first {
+                recorder.closeTicks += 1
+            }
+        }
+        defer { SpringDriver.debugOnTick = nil }
+        #endif
+
+        _ = browser.closeSidePane(animated: true, cause: .user)
+        let restColumn = try XCTUnwrap(
+            browser.sidePaneColumnIfOpened(),
+            "expected a resting side pane column when reopening from Full Width"
+        )
+        let restX = restColumn.minX
+        XCTAssertGreaterThan(restX, 0, "precondition: side pane column rests inside the window")
+
+        let turnDeadline = CACurrentMediaTime() + 4.0
+        var turnDrawnX: CGFloat = 0
+        while browser.sidePaneUI.isAnimating, CACurrentMediaTime() < turnDeadline {
+            let leading = browser.sidePaneUI.leading?.constant ?? 0
+            let tx = browser.sidePaneUI.controller?.view.transform.tx ?? 0
+            let drawnX = leading + browser.sidePaneDirection * tx
+            turnDrawnX = drawnX
+            if drawnX >= restX {
+                break
+            }
+            await Task.yield()
+        }
+        XCTAssertTrue(
+            browser.sidePaneUI.isAnimating,
+            "precondition: close from Full Width is still in flight when passing the side pane's resting column (drawnX=\(turnDrawnX), restX=\(restX))"
+        )
+
+        recorder.isRecording = true
+        recorder.record(source: "reopen")
+        _ = browser.openSidePane(.history, cause: .user)
+        await waitForSlideEnd(browser, probe: probe)
+        recorder.record(source: "rest")
+
+        let samples = recorder.samples
+        Self.dumpLane(samples, name: "reopen-full-width-near-rest", drawnX: turnDrawnX, restX: restX)
+
+        XCTAssertTrue(browser.sidePaneUI.isRequested)
+        XCTAssertFalse(browser.sidePaneUI.isAnimating, "expected the reopen slide to finish within 4 s")
+        #if DEBUG
+        XCTAssertGreaterThan(recorder.closeTicks, 0, "expected the close slide driver to tick before reopening")
+        XCTAssertGreaterThan(recorder.reopenDriverTicks, 0, "expected the reopen slide driver to tick")
+        #endif
+        XCTAssertGreaterThanOrEqual(
+            samples.count,
+            5,
+            "reopen from Full Width near rest: expected at least 5 lane samples, got \(samples.count)"
+        )
+
+        let windowWidth = window.bounds.width
+        let maxWidthJump = 0.25 * windowWidth
+        for (index, sample) in samples.enumerated() {
+            let leading = sample.laneLeading
+            let width = sample.laneWidth
+            XCTAssertTrue(
+                width.isFinite && width >= 0 && width <= windowWidth,
+                "the bar's lane stays in the window (sample \(index) [\(sample.source)]: laneLeading=\(leading), laneWidth=\(width), windowWidth=\(windowWidth))"
+            )
+            XCTAssertTrue(
+                leading.isFinite && leading >= -1 && leading <= windowWidth + 1,
+                "the bar's lane stays in the window (sample \(index) [\(sample.source)]: laneLeading=\(leading), laneWidth=\(width), windowWidth=\(windowWidth))"
+            )
+            if index > 0 {
+                let previous = samples[index - 1].laneWidth
+                let delta = abs(width - previous)
+                XCTAssertLessThanOrEqual(
+                    delta,
+                    maxWidthJump,
+                    "the bar's lane never jumps (sample \(index) [\(sample.source)]: previous=\(previous), laneWidth=\(width), delta=\(delta), limit=\(maxWidthJump))"
+                )
+            }
+        }
+    }
+
     // MARK: Probe & frame waiting
 
     private struct Frame {
@@ -185,17 +336,51 @@ final class SidePaneSlideTurnTests: XCTestCase {
         let windowEnd: CGFloat
     }
 
+    /// Records `duo.laneLeading.constant` and `duo.laneWidth.constant` on each driver tick and
+    /// display frame while a slide is being checked.
+    @MainActor
+    private final class LaneRecorder {
+        struct Sample {
+            let source: String
+            let laneLeading: CGFloat
+            let laneWidth: CGFloat
+        }
+
+        private let browser: BrowserViewController
+        var isRecording = false
+        var closeTicks = 0
+        var reopenDriverTicks = 0
+        private(set) var samples: [Sample] = []
+
+        init(browser: BrowserViewController) {
+            self.browser = browser
+        }
+
+        func record(source: String) {
+            guard isRecording else { return }
+            samples.append(
+                Sample(
+                    source: source,
+                    laneLeading: browser.duo.laneLeading.constant,
+                    laneWidth: browser.duo.laneWidth.constant
+                )
+            )
+        }
+    }
+
     /// Records the side pane's leading x, the page's trailing edge, and the bar's lane end on
     /// each drawn frame.
     @MainActor
     private final class PaneProbe: NSObject {
         private let browser: BrowserViewController
+        private let onTick: (@MainActor () -> Void)?
         private var link: CADisplayLink?
         private(set) var ticks = 0
         private(set) var frames: [Frame] = []
 
-        init(browser: BrowserViewController) {
+        init(browser: BrowserViewController, onTick: (@MainActor () -> Void)? = nil) {
             self.browser = browser
+            self.onTick = onTick
         }
 
         func start() {
@@ -212,6 +397,7 @@ final class SidePaneSlideTurnTests: XCTestCase {
 
         @objc private func tick(_ link: CADisplayLink) {
             ticks += 1
+            onTick?()
             guard let view = browser.sidePaneUI.controller?.view,
                   !view.isHidden,
                   !(view.layer.presentation()?.isHidden ?? true) else { return }
@@ -290,6 +476,17 @@ final class SidePaneSlideTurnTests: XCTestCase {
             let pageEnd = String(format: "%.1f", Double(frame.pageEnd))
             let laneEnd = String(format: "%.1f", Double(frame.laneEnd))
             print("[slide-turn-trace] \(name) \(index) t=\(t) pane=\(pane) pageEnd=\(pageEnd) laneEnd=\(laneEnd)")
+        }
+    }
+
+    private static func dumpLane(_ samples: [LaneRecorder.Sample], name: String, drawnX: CGFloat, restX: CGFloat) {
+        let drawn = String(format: "%.1f", Double(drawnX))
+        let rest = String(format: "%.1f", Double(restX))
+        print("[slide-turn-trace] \(name) turn drawnX=\(drawn) restX=\(rest)")
+        for (index, sample) in samples.enumerated() {
+            let leading = String(format: "%.1f", Double(sample.laneLeading))
+            let width = String(format: "%.1f", Double(sample.laneWidth))
+            print("[slide-turn-trace] \(name) \(index) [\(sample.source)] laneLeading=\(leading) laneWidth=\(width)")
         }
     }
 

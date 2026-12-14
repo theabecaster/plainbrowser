@@ -2693,6 +2693,24 @@ other indicators."
   geometry.
 - **Not verified:** the region's margins and the portrait region (Device Hub could not be driven
   from the test Macs: no UI scripting there). The logs above settle both.
+- **The width-share rule is gone (2026-12-14, fix-duo-field).** A region was a corner only in the
+  outer quarter of the width; in portrait (669 pt) a status region widened for an incoming call
+  starts near 470, under the 502 bound, so it was dropped and the bar fell back to the assumed
+  144 pt region and the camera's 57 pt reach, and the Messages button beside the open field sat
+  under the clock (owner report, TestFlight, Duo inner portrait). The width-share rule is now gone
+  for the status items' region, which may be any width wholly on one side of the screen's middle
+  (the island and other bands across the middle are still never one). A camera clear of the side
+  edge still needs to sit in the outer quarter, because a camera does not widen. The fixed
+  fallbacks (assumed region, camera reach) apply only when the system has reported no status
+  region yet. The corner is re-read on every layout pass, and UIKit asks for one
+  (`updateViewConstraints`) when the regions change, so the bar follows the region as it grows and
+  shrinks back.
+- **The address field logs its text layout (2026-12-14, fix-duo-field).** The TestFlight build on
+  the Duo's inner screen draws the address field's text against its top edge while simulators and
+  Plain Dev never do, so the shipped build logs (category `duo`, notice) the field's rects, font,
+  content size category, alignment, transforms and window geometry on focus and on each change while
+  editing, off the main thread, numbers and view type names only, never text or addresses; to be
+  removed once the cause is fixed.
 
 ## The archive clears itself after 30 days (2026-11-27)
 
@@ -16714,6 +16732,20 @@ remembers nothing, the same as an unreadable owner. Pinned by
 `signOutWithRefusedPendingListWriteSignsOutOnBackgroundRefreshWithoutDuplicate` and
 `signOutFailsVisiblyWhenSignOutTokenWriteFails`.
 
+## Sign Out carries unseeded history in its leftovers (owner, 2026-12-14, signout-seed-guard)
+
+When the history seed cannot be written at Sign Out, Sign Out still finishes (owner's ruling B over
+stopping Sign Out with a retry). The rows still waiting in `history_seed` become sealed records in
+the sign-out's leftovers (`accountDataLeftovers`), beside its token, and the pending sign-out sends
+them with that account's own token before it ends the session. This reuses the account-scoped
+store that already carried unsent `history_out` rows, so there is no new table, migration or text
+on screen; another account on the phone cannot read, send or delete them, and deleting the account
+drops them. They reach the account's log when the sign-out's pass reaches the server, usually at
+once, so they do not wait for the next sign-in to that account. Pinned by
+`aFailedSeedWriteAtSignOutNeverLosesUnseededMessages`, `keptSeedRowsNeverReachAnotherAccountOnThePhone`,
+`keptSeedRowsGoUpOnceWhenTheAccountSignsBackIn`, `deletingTheAccountRemovesKeptSeedRows` and
+`aFailedSeedReadAtSignOutDefersAndKeepsTheRows`.
+
 ## Damaged account ledgers: strict readers and 3-boot recovery (2026-12-13, account-ledger-parse)
 
 Owner chose recovery with a kept copy, 2026-12-13 (keeps the signed-in session; data reloads):
@@ -16771,4 +16803,19 @@ Owner chose recovery with a kept copy, 2026-12-13 (keeps the signed-in session; 
   `keepLocalKeyUntilSignedOut`, `keepUntilSignedInAgain`) with one content-free log line, keeping
   the file byte-identical while letting pending server sign-outs (`.retryPending` /
   `performSignOutOnServer` / `finishSignOut`) proceed.
+
+## Switch to Tab closes the empty tab it started from (2026-12-14)
+
+- **Chosen:** picking a "Switch to Tab" row in this window from an untouched empty tab closes that
+  empty tab with no trace (no Reopen) once the target tab is selected (`switchToOpenTab` →
+  `dropEmptyTab`). A tab with content stays as it was, and an empty half of a split stays with its
+  split (`TabStore.show` either replaces an untouched empty half with the chosen tab or keeps the
+  split as a pair off screen). `EngineTabs.select` also schedules a tab-list notification when the
+  store's selection moves, so the strip, sidebar and switcher update their selection even when no
+  tab was added or closed.
+- **Why:** owner report (2026-12-14). Someone who opens a New Tab, types an address, and taps
+  Switch to Tab only used that empty tab to reach the open one; leaving it behind cluttered the
+  strip with an unused New Tab and (before `EngineTabs.select` notified the lists) left that empty
+  tab looking selected. Matches Safari and records the explicit exception to "Leaving an empty tab
+  keeps it" in `docs/state-rules.md` principle 7.
 

@@ -679,6 +679,9 @@ nonisolated enum SplashPipelineCache {
     }
 
     static func loadArchive(device: MTLDevice, url: URL) -> (any MTLBinaryArchive)? {
+        #if targetEnvironment(simulator)
+        return nil
+        #else
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let desc = MTLBinaryArchiveDescriptor()
         desc.url = url
@@ -688,6 +691,7 @@ nonisolated enum SplashPipelineCache {
             try? FileManager.default.removeItem(at: url)
             return nil
         }
+        #endif
     }
 
     private nonisolated struct PendingSave: @unchecked Sendable {
@@ -735,8 +739,14 @@ nonisolated enum SplashPipelineCache {
     }
 
     static func saveAsync(device: MTLDevice, descriptors: [MTLRenderPipelineDescriptor], url: URL, kind: String) {
+        #if targetEnvironment(simulator)
+        // iOS Simulator's virtual Metal driver aborts inside MTLLoader sliceIDForDevice: when
+        // serializing an MTLBinaryArchive. Real iOS devices cache the compiled pipelines normally.
+        return
+        #else
         let pending = PendingSave(device: device, descriptors: descriptors, url: url, kind: kind)
         DispatchQueue.global(qos: .utility).async { pending.write() }
+        #endif
     }
 }
 #endif

@@ -378,56 +378,109 @@ public actor SyncCoordinator {
             // Only a database started for this account sends.
             guard await initialize(database, profile: profile) != nil else { continue }
             guard let changes = try? await database.syncOutbox() else { continue }
-            var saves: [CKRecord.ID] = []
-            var deletes: [CKRecord.ID] = []
-            var zoneDeletes: [CKRecordZone.ID] = []
+            var ready: [SyncChange] = []
+            ready.reserveCapacity(changes.count)
             for change in changes {
-                let entity = change.entity
-                if entity.kind == .device, !deviceNow, !deviceIsDue() {
+                if change.entity.kind == .device, !deviceNow, !deviceIsDue() {
                     scheduleDeviceSend()
                     continue
                 }
-                let zone = SyncZone.zone(for: entity.kind, profile: profile)
-                let known = try? await database.syncRecordName(for: entity, creating: false)
-                // A read that failed is not a deletion: it waits for the next push.
-                guard let snapshot = try? await database.syncSnapshot(for: entity, recordName: known, now: now()) else { continue }
-                let payload: SyncPayload
-                switch snapshot.value {
-                case .excluded:
-                    // Never sent to this account, and never deleted there either.
-                    do { try await database.markSyncSent(entity, revision: change.revision) } catch { WriteFailures.note("sync.markSent", error) }
-                    continue
-                case .gone:
-                    if let known {
-                        let id = CKRecord.ID(recordName: known, zoneID: zone)
-                        if inflight[id] == nil { inflight[id] = Sent(revision: change.revision) }
-                        deletes.append(id)
-                        if entity.kind == .profile, let gone = UUID(uuidString: entity.key), gone != Profile.defaultID {
-                            zoneDeletes.append(SyncZone.profile(gone))
+                ready.append(change)
+            }
+            var saves: [CKRecord.ID] = []
+            var deletes: [CKRecord.ID] = []
+            var zoneDeletes: [CKRecordZone.ID] = []
+            if !ready.isEmpty {
+                // One read transaction for all outbox items of this database; if the batch read
+                // itself throws, fall back to per-item reads so one failure never stalls the rest.
+                let snapshots: [SyncOutboxSnapshot]
+                if let batched = try? await database.syncOutboxSnapshots(for: ready, now: now()) {
+                    snapshots = batched
+                } else {
+                    var fallback: [SyncOutboxSnapshot] = []
+                    fallback.reserveCapacity(ready.count)
+                    for change in ready {
+                        // A read that failed is not a missing mapping or a deletion: it waits for the next push.
+                        do {
+                            let known = try await database.syncRecordName(for: change.entity, creating: false)
+                            let snapshot = try await database.syncSnapshot(for: change.entity, recordName: known, now: now())
+                            fallback.append(SyncOutboxSnapshot(
+                                change: change, recordName: known, value: snapshot.value,
+                                systemFields: snapshot.systemFields, lastHash: snapshot.lastHash))
+                        } catch {
+                            continue
                         }
-                    } else {
-                        do { try await database.markSyncSent(entity, revision: change.revision) } catch { WriteFailures.note("sync.markSent", error) }
                     }
-                    continue
-                case .value(let value):
-                    payload = value
+                    snapshots = fallback
                 }
-                let proposed: String? = switch entity.kind {
-                case .device: deviceID
-                case .profile, .historyClear: entity.key
-                default: nil
+                var toMarkSent: [(entity: SyncEntity, revision: Int64)] = []
+                var toCreate: [(entity: SyncEntity, proposed: String?, zone: CKRecordZone.ID)] = []
+                var loserWinners: [(winner: String, zone: CKRecordZone.ID)] = []
+                for snapshot in snapshots {
+                    let change = snapshot.change
+                    let entity = change.entity
+                    let zone = SyncZone.zone(for: entity.kind, profile: profile)
+                    let known = snapshot.recordName
+                    let payload: SyncPayload
+                    switch snapshot.value {
+                    case .excluded:
+                        // Never sent to this account, and never deleted there either.
+                        toMarkSent.append((entity, change.revision))
+                        continue
+                    case .gone:
+                        if let known {
+                            let id = CKRecord.ID(recordName: known, zoneID: zone)
+                            if inflight[id] == nil { inflight[id] = Sent(revision: change.revision) }
+                            deletes.append(id)
+                            if entity.kind == .profile, let gone = UUID(uuidString: entity.key), gone != Profile.defaultID {
+                                zoneDeletes.append(SyncZone.profile(gone))
+                            }
+                        } else {
+                            toMarkSent.append((entity, change.revision))
+                        }
+                        continue
+                    case .value(let value):
+                        payload = value
+                    }
+                    if let name = known {
+                        let id = CKRecord.ID(recordName: name, zoneID: zone)
+                        // The same value as last sent or applied: nothing to send (an echo of a fetched change).
+                        if snapshot.lastHash == payload.fingerprint, snapshot.systemFields != nil, !(entity.kind == .device && deviceRefreshDue) {
+                            toMarkSent.append((entity, change.revision))
+                            loserWinners.append((name, zone))
+                            continue
+                        }
+                        saves.append(id)
+                    } else {
+                        let proposed: String? = switch entity.kind {
+                        case .device: deviceID
+                        case .profile, .historyClear: entity.key
+                        default: nil
+                        }
+                        toCreate.append((entity, proposed, zone))
+                    }
                 }
-                guard let name = try? await database.syncRecordName(for: entity, creating: true, proposed: proposed) else { continue }
-                let id = CKRecord.ID(recordName: name, zoneID: zone)
-                // The same value as last sent or applied: nothing to send (an echo of a fetched change).
-                if snapshot.lastHash == payload.fingerprint, snapshot.systemFields != nil, !(entity.kind == .device && deviceRefreshDue) {
-                    do { try await database.markSyncSent(entity, revision: change.revision) } catch { WriteFailures.note("sync.markSent", error) }
-                    // iCloud holds this value already: records merged into it can go.
-                    let losers = (try? await database.takeSyncLosers(winner: name)) ?? []
-                    deletes += losers.map { CKRecord.ID(recordName: $0, zoneID: zone) }
-                    continue
+                if !toMarkSent.isEmpty || !toCreate.isEmpty || !loserWinners.isEmpty {
+                    do {
+                        let (createdNames, losersByWinner) = try await database.commitSyncPush(
+                            markSent: toMarkSent,
+                            createRecordNames: toCreate.map { ($0.entity, $0.proposed) },
+                            takeLosersFor: loserWinners.map(\.winner)
+                        )
+                        for item in toCreate {
+                            if let name = createdNames[item.entity] {
+                                saves.append(CKRecord.ID(recordName: name, zoneID: item.zone))
+                            }
+                        }
+                        for (winner, zone) in loserWinners {
+                            if let losers = losersByWinner[winner] {
+                                deletes += losers.map { CKRecord.ID(recordName: $0, zoneID: zone) }
+                            }
+                        }
+                    } catch {
+                        WriteFailures.note("sync.pushOutbox", error)
+                    }
                 }
-                saves.append(id)
             }
             transport.addPending(saves: saves, deletes: deletes)
             if !zoneDeletes.isEmpty { transport.addPending(zoneSaves: [], zoneDeletes: zoneDeletes) }
@@ -539,51 +592,117 @@ public actor SyncCoordinator {
     public func sent(
         saved: [CKRecord], failedSaves: [(CKRecord, CKError)], deleted: [CKRecord.ID], failedDeletes: [(CKRecord.ID, CKError)]
     ) async {
-        for record in saved {
-            let id = record.recordID
-            guard let (_, database) = await database(for: id.zoneID) else { continue }
-            let sent = inflight.removeValue(forKey: id)
-            let losers = (try? await database.saveSyncSystemFields(
-                SyncRecordCodec.encodeSystemFields(record), recordName: id.recordName, hash: sent?.hash,
-                modifiedAt: sent?.modifiedAt)) ?? []
-            if !losers.isEmpty {
-                transport?.addPending(saves: [], deletes: losers.map { CKRecord.ID(recordName: $0, zoneID: id.zoneID) })
+        var zoneCache: [CKRecordZone.ID: (ProfileID, AppDatabase)?] = [:]
+        if !saved.isEmpty {
+            struct SavedGroup {
+                let database: AppDatabase
+                var items: [(record: SyncSavedRecord, zoneID: CKRecordZone.ID, modificationDate: Date?)]
             }
-            if let entity = try? await database.syncEntity(forRecordName: id.recordName) {
-                if let revision = sent?.revision { do { try await database.markSyncSent(entity, revision: revision) } catch { WriteFailures.note("sync.markSent", error) } }
-                if entity.kind == .device {
-                    lastDeviceSend = now()
-                    deviceRefreshDue = false
-                    devicePurged = false
-                    do { try await main.setSyncState(AppDatabase.syncDevicePurgedKey, nil) } catch { WriteFailures.note("sync.devicePurged", error) }
-                    if let modified = record.modificationDate { await noteServerTime(modified) }
+            var groups: [SavedGroup] = []
+            var groupIndex: [ObjectIdentifier: Int] = [:]
+            for record in saved {
+                let id = record.recordID
+                guard let database = await resolveDatabase(for: id.zoneID, cache: &zoneCache) else { continue }
+                let sent = inflight.removeValue(forKey: id)
+                let savedRecord = SyncSavedRecord(
+                    recordName: id.recordName,
+                    systemFields: SyncRecordCodec.encodeSystemFields(record),
+                    hash: sent?.hash,
+                    modifiedAt: sent?.modifiedAt,
+                    revision: sent?.revision
+                )
+                let key = ObjectIdentifier(database)
+                if let index = groupIndex[key] {
+                    groups[index].items.append((savedRecord, id.zoneID, record.modificationDate))
+                } else {
+                    groupIndex[key] = groups.count
+                    groups.append(SavedGroup(database: database, items: [(savedRecord, id.zoneID, record.modificationDate)]))
+                }
+            }
+            for group in groups {
+                do {
+                    let result = try await group.database.recordSyncSaves(group.items.map(\.record))
+                    if !result.losers.isEmpty {
+                        var loserIDs: [CKRecord.ID] = []
+                        for item in group.items {
+                            if let losers = result.losers[item.record.recordName] {
+                                loserIDs += losers.map { CKRecord.ID(recordName: $0, zoneID: item.zoneID) }
+                            }
+                        }
+                        if !loserIDs.isEmpty {
+                            transport?.addPending(saves: [], deletes: loserIDs)
+                        }
+                    }
+                    if !result.savedDeviceRecordNames.isEmpty {
+                        let deviceNames = Set(result.savedDeviceRecordNames)
+                        lastDeviceSend = now()
+                        deviceRefreshDue = false
+                        devicePurged = false
+                        for item in group.items where deviceNames.contains(item.record.recordName) {
+                            if let modified = item.modificationDate { await noteServerTime(modified) }
+                        }
+                    }
+                } catch {
+                    WriteFailures.note("sync.markSent", error)
                 }
             }
         }
-        for id in deleted {
-            await forgetDeleted(id)
+        if !deleted.isEmpty {
+            await forgetDeletedBatch(deleted, zoneCache: &zoneCache)
         }
         for (record, error) in failedSaves {
             await failedSave(record, error)
         }
-        for (id, error) in failedDeletes where error.code == .unknownItem || error.code == .zoneNotFound {
-            await forgetDeleted(id)
+        let missingDeletes = failedDeletes.compactMap { id, error in
+            (error.code == .unknownItem || error.code == .zoneNotFound) ? id : nil
+        }
+        if !missingDeletes.isEmpty {
+            await forgetDeletedBatch(missingDeletes, zoneCache: &zoneCache)
         }
     }
 
-    private func forgetDeleted(_ id: CKRecord.ID) async {
-        guard let (_, database) = await database(for: id.zoneID) else { return }
-        let sent = inflight.removeValue(forKey: id)
-        if let entity = try? await database.syncEntity(forRecordName: id.recordName) {
-            do { try await database.forgetSyncRecord(id.recordName) } catch { WriteFailures.note("sync.forgetRecord", error) }
-            if let revision = sent?.revision { do { try await database.markSyncSent(entity, revision: revision) } catch { WriteFailures.note("sync.markSent", error) } }
+    private func resolveDatabase(
+        for zone: CKRecordZone.ID, cache: inout [CKRecordZone.ID: (ProfileID, AppDatabase)?]
+    ) async -> AppDatabase? {
+        if let cached = cache[zone] { return cached?.1 }
+        let resolved = await database(for: zone)
+        cache[zone] = .some(resolved)
+        return resolved?.1
+    }
+
+    private func forgetDeletedBatch(
+        _ ids: [CKRecord.ID], zoneCache: inout [CKRecordZone.ID: (ProfileID, AppDatabase)?]
+    ) async {
+        struct DeletedGroup {
+            let database: AppDatabase
+            var items: [SyncDeletedRecord]
+            var plainNames: [String]
         }
-        if id.zoneID == SyncZone.plain {
+        var groups: [DeletedGroup] = []
+        var groupIndex: [ObjectIdentifier: Int] = [:]
+        for id in ids {
+            guard let database = await resolveDatabase(for: id.zoneID, cache: &zoneCache) else { continue }
+            let sent = inflight.removeValue(forKey: id)
+            let isPlain = id.zoneID == SyncZone.plain
+            let item = SyncDeletedRecord(recordName: id.recordName, revision: sent?.revision, isPlainZone: isPlain)
+            let key = ObjectIdentifier(database)
+            if let index = groupIndex[key] {
+                groups[index].items.append(item)
+                if isPlain { groups[index].plainNames.append(id.recordName) }
+            } else {
+                groupIndex[key] = groups.count
+                groups.append(DeletedGroup(
+                    database: database, items: [item], plainNames: isPlain ? [id.recordName] : []))
+            }
+        }
+        for group in groups {
             do {
-                try await main.deviceDeleteDone(id.recordName)
-                retiredDeviceIDs.remove(id.recordName)
+                try await group.database.forgetSyncDeleted(group.items)
+                if !group.plainNames.isEmpty {
+                    retiredDeviceIDs.subtract(group.plainNames)
+                }
             } catch {
-                WriteFailures.note("sync.deviceDeleteDone", error)
+                WriteFailures.note("sync.forgetRecord", error)
             }
         }
     }
@@ -668,10 +787,72 @@ public actor SyncCoordinator {
         var profiles: [RemoteProfile] = []
         var devicesChanged = false
         var ownDeviceDeleted = false
-        let ordered = modifications.sorted { a, b in
-            (a.recordType == SyncRecordType.profile ? 0 : 1) < (b.recordType == SyncRecordType.profile ? 0 : 1)
+        var startedZones: [CKRecordZone.ID: AppDatabase] = [:]
+        var unavailableZones: Set<CKRecordZone.ID> = []
+
+        struct ModificationBatch {
+            let database: AppDatabase
+            var nonHistory: [SyncIncomingRecord] = []
+            var history: [SyncIncomingRecord] = []
         }
-        for record in ordered {
+        var otherDevices: [OtherDevice] = []
+        var retiredDeletes: [CKRecord.ID] = []
+        var modBatches: [ModificationBatch] = []
+        var modBatchIndex: [ObjectIdentifier: Int] = [:]
+
+        var profileBatches: [ModificationBatch] = []
+        var profileBatchIndex: [ObjectIdentifier: Int] = [:]
+        var otherRecords: [CKRecord] = []
+        otherRecords.reserveCapacity(modifications.count)
+        for record in modifications {
+            if record.recordType == SyncRecordType.profile {
+                if !isSameRun(generation: fetchGeneration) { return }
+                guard let decoded = SyncRecordCodec.decode(record),
+                      case .payload(let payload, let modifiedAt) = decoded
+                else { continue }
+                guard let database = await resolveStartedDatabase(
+                    for: record.recordID.zoneID, generation: fetchGeneration,
+                    started: &startedZones, unavailable: &unavailableZones)
+                else { continue }
+                if !isSameRun(generation: fetchGeneration) { return }
+                let incoming = SyncIncomingRecord(
+                    recordName: record.recordID.recordName, payload: payload, modifiedAt: modifiedAt,
+                    systemFields: SyncRecordCodec.encodeSystemFields(record))
+                let key = ObjectIdentifier(database)
+                if let existing = profileBatchIndex[key] {
+                    profileBatches[existing].nonHistory.append(incoming)
+                } else {
+                    profileBatchIndex[key] = profileBatches.count
+                    profileBatches.append(ModificationBatch(database: database, nonHistory: [incoming]))
+                }
+            } else {
+                otherRecords.append(record)
+            }
+        }
+        // Apply winning profiles to the database and host BEFORE resolving any dependent
+        // profile-zone databases, so a new profile's data and deletions arriving in the same
+        // fetch batch find the installed profile and never poison `unavailableZones`.
+        for batch in profileBatches where !batch.nonHistory.isEmpty {
+            if !isSameRun(generation: fetchGeneration) { return }
+            let database = batch.database
+            let records = batch.nonHistory
+            if let applied = await applyRetryingResult(generation: fetchGeneration, {
+                try await database.applySyncRecords(records, now: self.now())
+            }) {
+                profiles += applied.map { RemoteProfile(id: $0.id, name: $0.name, position: $0.position) }
+            }
+        }
+        if !isSameRun(generation: fetchGeneration) { return }
+        if !profiles.isEmpty {
+            if await host?.applyRemoteProfiles(profiles) == false {
+                if isSameRun(generation: fetchGeneration) { mustRefetch = true }
+            }
+            for profile in profiles {
+                unavailableZones.remove(SyncZone.profile(profile.id))
+            }
+        }
+
+        for record in otherRecords {
             if !isSameRun(generation: fetchGeneration) { return }
             guard let decoded = SyncRecordCodec.decode(record) else { continue }
             switch decoded {
@@ -680,37 +861,72 @@ public actor SyncCoordinator {
                 if retiredDeviceIDs.contains(other.id) {
                     // This phone's own earlier record, waiting to be deleted in iCloud: ignore it
                     // and keep its delete queued.
-                    transport?.addPending(saves: [], deletes: [record.recordID])
+                    retiredDeletes.append(record.recordID)
                     continue
                 }
-                if await applyRetrying(generation: fetchGeneration, { try await self.main.saveOtherDevice(other) }) {
-                    devicesChanged = true
-                }
+                otherDevices.append(other)
             case .payload(let payload, let modifiedAt):
-                guard let (_, database) = await startedDatabase(for: record.recordID.zoneID) else {
-                    if isSameRun(generation: fetchGeneration) {
-                        await unavailable(record.recordID.zoneID)
-                    }
-                    continue
-                }
+                guard let database = await resolveStartedDatabase(
+                    for: record.recordID.zoneID, generation: fetchGeneration,
+                    started: &startedZones, unavailable: &unavailableZones)
+                else { continue }
                 if !isSameRun(generation: fetchGeneration) { return }
-                if case .profile(let id, let name, let position) = payload {
-                    let entity = SyncEntity(.profile, id.uuidString)
-                    let localWins = (try? await database.syncLocalWins(entity, over: payload, modifiedAt: modifiedAt)) ?? false
-                    if !isSameRun(generation: fetchGeneration) { return }
-                    if !localWins { profiles.append(RemoteProfile(id: id, name: name, position: position)) }
+                let incoming = SyncIncomingRecord(
+                    recordName: record.recordID.recordName, payload: payload, modifiedAt: modifiedAt,
+                    systemFields: SyncRecordCodec.encodeSystemFields(record))
+                let key = ObjectIdentifier(database)
+                let index: Int
+                if let existing = modBatchIndex[key] {
+                    index = existing
+                } else {
+                    index = modBatches.count
+                    modBatchIndex[key] = index
+                    modBatches.append(ModificationBatch(database: database))
                 }
-                await applyRetrying(generation: fetchGeneration) {
-                    try await database.applySyncRecord(
-                        recordName: record.recordID.recordName, payload: payload, modifiedAt: modifiedAt,
-                        systemFields: SyncRecordCodec.encodeSystemFields(record), now: self.now())
+                switch payload {
+                case .historyPage, .historyClear:
+                    modBatches[index].history.append(incoming)
+                default:
+                    modBatches[index].nonHistory.append(incoming)
                 }
             }
         }
         if !isSameRun(generation: fetchGeneration) { return }
-        if !profiles.isEmpty, await host?.applyRemoteProfiles(profiles) == false {
-            if isSameRun(generation: fetchGeneration) { mustRefetch = true }
+        if !retiredDeletes.isEmpty {
+            transport?.addPending(saves: [], deletes: retiredDeletes)
         }
+        if !otherDevices.isEmpty {
+            let devices = otherDevices
+            if await applyRetrying(generation: fetchGeneration, { try await self.main.saveOtherDevices(devices) }) {
+                devicesChanged = true
+            }
+        }
+        for batch in modBatches {
+            let database = batch.database
+            if !batch.nonHistory.isEmpty {
+                if !isSameRun(generation: fetchGeneration) { return }
+                let records = batch.nonHistory
+                await applyRetrying(generation: fetchGeneration) {
+                    _ = try await database.applySyncRecords(records, now: self.now())
+                }
+            }
+            if !batch.history.isEmpty {
+                if !isSameRun(generation: fetchGeneration) { return }
+                let records = batch.history
+                await applyRetrying(generation: fetchGeneration) {
+                    try await database.applySyncHistoryRecords(records, now: self.now())
+                }
+            }
+        }
+        if !isSameRun(generation: fetchGeneration) { return }
+
+        struct DeletionBatch {
+            let database: AppDatabase
+            var recordNames: [String] = []
+        }
+        var delBatches: [DeletionBatch] = []
+        var delBatchIndex: [ObjectIdentifier: Int] = [:]
+
         for (id, type) in deletions {
             if !isSameRun(generation: fetchGeneration) { return }
             switch type {
@@ -745,25 +961,59 @@ public actor SyncCoordinator {
                 guard known != nil else { continue }
                 // The record's name is forgotten only once the profile is gone here, so a deletion
                 // that failed is fetched and done again.
-                if let profile = UUID(uuidString: id.recordName), profile != Profile.defaultID,
-                   await host?.deleteRemoteProfile(profile) == false {
-                    if isSameRun(generation: fetchGeneration) { mustRefetch = true }
-                    continue
+                if let profile = UUID(uuidString: id.recordName), profile != Profile.defaultID {
+                    if await host?.deleteRemoteProfile(profile) == false {
+                        if isSameRun(generation: fetchGeneration) { mustRefetch = true }
+                        continue
+                    }
+                    if let deletedDB = startedZones.removeValue(forKey: SyncZone.profile(profile)),
+                       let index = delBatchIndex[ObjectIdentifier(deletedDB)] {
+                        delBatches[index].recordNames.removeAll()
+                    }
                 }
                 await applyRetrying(generation: fetchGeneration) { try await self.main.applySyncDeletion(recordName: id.recordName) }
             default:
-                guard let (_, database) = await startedDatabase(for: id.zoneID) else {
-                    if isSameRun(generation: fetchGeneration) {
-                        await unavailable(id.zoneID)
-                    }
-                    continue
+                guard let database = await resolveStartedDatabase(
+                    for: id.zoneID, generation: fetchGeneration,
+                    started: &startedZones, unavailable: &unavailableZones)
+                else { continue }
+                let key = ObjectIdentifier(database)
+                if let existing = delBatchIndex[key] {
+                    delBatches[existing].recordNames.append(id.recordName)
+                } else {
+                    delBatchIndex[key] = delBatches.count
+                    delBatches.append(DeletionBatch(database: database, recordNames: [id.recordName]))
                 }
-                await applyRetrying(generation: fetchGeneration) { try await database.applySyncDeletion(recordName: id.recordName) }
+            }
+        }
+        for batch in delBatches where !batch.recordNames.isEmpty {
+            if !isSameRun(generation: fetchGeneration) { return }
+            let database = batch.database
+            let names = batch.recordNames
+            await applyRetrying(generation: fetchGeneration) {
+                try await database.applySyncDeletions(recordNames: names)
             }
         }
         if !isSameRun(generation: fetchGeneration) { return }
         if devicesChanged { await host?.otherDevicesChanged() }
         if ownDeviceDeleted { await pushOutbox(deviceNow: true) }
+    }
+
+    private func resolveStartedDatabase(
+        for zone: CKRecordZone.ID, generation: UInt64,
+        started: inout [CKRecordZone.ID: AppDatabase], unavailable unavailableZones: inout Set<CKRecordZone.ID>
+    ) async -> AppDatabase? {
+        if let cached = started[zone] { return cached }
+        if unavailableZones.contains(zone) { return nil }
+        guard let (_, database) = await startedDatabase(for: zone) else {
+            unavailableZones.insert(zone)
+            if isSameRun(generation: generation) {
+                await unavailable(zone)
+            }
+            return nil
+        }
+        started[zone] = database
+        return database
     }
 
     private func isSameRun(generation: UInt64) -> Bool {

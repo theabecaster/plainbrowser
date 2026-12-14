@@ -377,6 +377,9 @@ public enum Signposts {
     /// Interval: closing a tab (button, flick in the gallery, `window.close()`), until the next
     /// tab is on screen.
     public static let tabClose: StaticString = "tab.close"
+    /// Interval: a tab's close motion from the input to rest. The message names the surface:
+    /// strip, sidebar, page (the gallery's is galleryCardClose).
+    public static let tabCloseMotion: StaticString = "tab.closeMotion"
     /// Interval: choosing a tab (gallery, bar swipe, sidebar), until its page is on screen.
     public static let tabSelect: StaticString = "tab.select"
     /// Interval: the auto-archive check at launch or on returning to the foreground, until the
@@ -495,7 +498,8 @@ public enum Signposts {
     public static let galleryShowFirstFrame: StaticString = "gallery.showFirstFrame"
     /// Interval: the same for `gallery.openTab`, from the card's tap to its first moved frame.
     public static let galleryOpenTabFirstFrame: StaticString = "gallery.openTabFirstFrame"
-    /// Interval: a card flicked away (or closed from its button or menu), until the cards reflow.
+    /// Interval: a card flicked away (or closed from its button or menu), until the card has left
+    /// and the cards reflow.
     public static let galleryCardClose: StaticString = "gallery.cardClose"
     /// Interval: one scroll of the gallery, from the finger down until it stops moving.
     public static let galleryScroll: StaticString = "gallery.scroll"

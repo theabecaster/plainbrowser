@@ -694,6 +694,7 @@ one toast for the batch, nothing in private.
 | Next | Only when the closed tab was on screen: its opener (a child still on its first page), else the right neighbour, else the left one. A tab closed off screen (a card, a row, the unfocused half's own ×) changes nothing on screen besides its own pane. |
 | Undo | A close that made a batch (a regular tab with a page) registers ⌘Z and shake for exactly that batch, from every surface, Back and `window.close()` included; Reopen Closed Tab reaches it too. |
 | Toast | The Reopen toast for a close by hand (the switcher shows its own); none for Back, `window.close()` or a tab an app took the link of ("Links that belong to an app"). A toast is bound to its batch: Reopen brings back that close, never a later one. |
+| Motion | The tab on screen leaves with the close motion (rises `Motion.rowRise`, shrinks to `Motion.closeScale`, fades on `Motion.surfaceLeave`) over the next tab, already live; Reduce Motion: a 0.2 s fade; signpost `tab.closeMotion` `"page"`. |
 | Private | Tab undo is off while the window is private: no Reopen Closed Tab in the menus or on the start screen, no ⌘Z or shake, and a Reopen toast left from a regular close does nothing. It would leave private to bring back a regular tab. |
 
 ### Sheets (Sheet mode)

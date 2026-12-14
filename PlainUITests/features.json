@@ -167,6 +167,7 @@
         "TabsTests",
         "ShortTitleCaptureTests",
         "GalleryFeelCaptureTests",
+        "TabCloseCaptureTests",
         "TabCloseTests",
         "NewTabTests",
         "EmptyTabCardTests",

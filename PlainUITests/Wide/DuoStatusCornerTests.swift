@@ -11,6 +11,7 @@ import XCTest
 final class DuoStatusCornerTests: XCTestCase {
     func testControlsStayClearOfAWidenedStatusRegion() throws {
         try skipUnlessAWideWindowIsPossible()
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the Duo inner screen class is an iPhone")
         continueAfterFailure = false
 
         // Read the window's dimensions first and skip outside the Duo inner screen class.
@@ -46,8 +47,8 @@ final class DuoStatusCornerTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 8), "the empty start tab opens with the search field focused")
         let messages = app.buttons["search.messages"].firstMatch
         XCTAssertTrue(messages.waitFor(timeout: 5), "Messages appears beside the open search field")
-        field.waitForStableFrame()
-        messages.waitForStableFrame()
+        XCTAssertTrue(field.waitForStableFrame(), "the search field settled")
+        XCTAssertTrue(messages.waitForStableFrame(), "Messages settled")
         XCTAssertGreaterThan(messages.frame.width, 0, "Messages has a frame: \(messages.frame)")
         print("DUOCORNER field \(field.frame) messages \(messages.frame) itemsEdge \(itemsEdge) window \(width)")
 
@@ -58,6 +59,7 @@ final class DuoStatusCornerTests: XCTestCase {
             accuracy: 0.5,
             "the search field height matches FixedChoices.topBarHeight (44): \(field.frame)"
         )
+        XCTAssertTrue(app.showsInWindow(messages), "Messages beside the open search field is inside the window: \(messages.frame)")
         XCTAssertLessThanOrEqual(
             messages.frame.maxX,
             itemsEdge,
@@ -101,8 +103,9 @@ final class DuoStatusCornerTests: XCTestCase {
             waitUntil(timeout: 5) { more.exists && more.frame.width > 0 },
             "More is hittable after closing search"
         )
-        // Let the search-sheet close spring settle before reading resting button frames.
-        pause(0.4)
+        // Read resting button frames once the close spring settles.
+        XCTAssertTrue(more.waitForStableFrame(), "the resting More settled after the sheet closed")
+        XCTAssertTrue(app.showsInWindow(more), "More is inside the window: \(more.frame)")
 
         var checked = 0
         for identifier in ["bar.messages", "tabs", "newTab", "more"] {
@@ -117,5 +120,10 @@ final class DuoStatusCornerTests: XCTestCase {
             )
         }
         XCTAssertGreaterThan(checked, 0, "checked at least one trailing top-bar button")
+        XCTAssertLessThanOrEqual(
+            more.frame.maxX,
+            itemsEdge,
+            "more (\(more.frame)) must stay clear of the widened status items (edge \(itemsEdge))"
+        )
     }
 }

@@ -130,18 +130,20 @@ enum StatusCorner {
         )
     }
 
-    /// A region that can hold a corner element: inside the top safe area and wholly on one side
-    /// of the screen's middle (true for the trailing side, false for the leading side). Nil for
-    /// anything below the safe area's top or crossing the middle (such as the outer screen's
-    /// Dynamic Island). A region of any width on one side is still a corner, so a status region
-    /// the system widens for a call or a Live Activity is still read.
-    private static func cornerSide(_ region: Region, width: CGFloat, safeTop: CGFloat) -> Bool? {
+    /// A region that can hold a corner element: inside the top safe area and wholly within `reach`
+    /// of one side edge (true for the trailing side, false for the leading side). Nil for anything
+    /// below the safe area's top or further toward the middle (such as the outer screen's Dynamic
+    /// Island). The status items' region passes `width / 2` so it may be any width on its side of
+    /// the middle because the system widens it for a call or a Live Activity; a camera clear of
+    /// the edge keeps the outer-quarter rule (`width * 0.25`) because a camera never widens, and
+    /// a region further in is not the camera the status items wrap.
+    private static func cornerSide(_ region: Region, width: CGFloat, safeTop: CGFloat, reach: CGFloat) -> Bool? {
         let frame = region.frame
         // A point or two past the safe area's top is rounding (`FixedChoices.statusZoneRounding`).
         let rounding = CGFloat(FixedChoices.statusZoneRounding)
         guard frame.height > 0, frame.minY < safeTop, frame.maxY <= safeTop + rounding else { return nil }
-        if frame.minX >= width / 2 { return true }
-        if frame.maxX <= width / 2 { return false }
+        if frame.minX >= width - reach { return true }
+        if frame.maxX <= reach { return false }
         return nil
     }
 
@@ -164,7 +166,7 @@ enum StatusCorner {
     static func statusRegion(in regions: [Region], width: CGFloat, safeTop: CGFloat) -> CGRect? {
         let padding = CGFloat(FixedChoices.statusRegionPadding)
         for region in regions {
-            guard let trailing = cornerSide(region, width: width, safeTop: safeTop) else { continue }
+            guard let trailing = cornerSide(region, width: width, safeTop: safeTop, reach: width / 2) else { continue }
             let frame = region.frame
             let reserved = region.reserved
             let rowHeight = TopChromeGeometry.rowHeight
@@ -194,7 +196,7 @@ enum StatusCorner {
     static func camera(in regions: [Region], width: CGFloat, safeTop: CGFloat) -> CGRect? {
         let reach = CGFloat(FixedChoices.statusItemsReach)
         for region in regions {
-            guard let trailing = cornerSide(region, width: width, safeTop: safeTop) else { continue }
+            guard let trailing = cornerSide(region, width: width, safeTop: safeTop, reach: width * 0.25) else { continue }
             let camera = region.reserved
             let band = band(around: camera)
             if trailing {

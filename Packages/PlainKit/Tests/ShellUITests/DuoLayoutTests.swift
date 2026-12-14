@@ -1017,6 +1017,11 @@ struct DuoInnerStatusRowTests {
         #expect(landscapeWidened.source == .statusRegion)
         #expect(landscapeWidened.rect.minX == 752 + padding)
     }
+
+    @Test func aSensorNearTheMiddleIsNotTheCamera() {
+        let sensor = CGRect(x: 400, y: 29, width: 37, height: 37)
+        #expect(StatusCorner.rect(aroundOcclusions: [sensor], width: 669, safeTop: 82) == nil)
+    }
 }
 
 /// Phones and the Duo's outer screen keep the bottom pill: nothing of the inner screen's status

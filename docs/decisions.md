@@ -2697,12 +2697,14 @@ other indicators."
   outer quarter of the width; in portrait (669 pt) a status region widened for an incoming call
   starts near 470, under the 502 bound, so it was dropped and the bar fell back to the assumed
   144 pt region and the camera's 57 pt reach, and the Messages button beside the open field sat
-  under the clock (owner report, TestFlight, Duo inner portrait). A corner is now any region
-  wholly on one side of the screen's middle; the island and other bands across the middle are
-  still never one. The fixed fallbacks (assumed region, camera reach) apply only when the system
-  has reported no status region yet. The corner is re-read on every layout pass, and UIKit asks
-  for one (`updateViewConstraints`) when the regions change, so the bar follows the region as it
-  grows and shrinks back.
+  under the clock (owner report, TestFlight, Duo inner portrait). The width-share rule is now gone
+  for the status items' region, which may be any width wholly on one side of the screen's middle
+  (the island and other bands across the middle are still never one). A camera clear of the side
+  edge still needs to sit in the outer quarter, because a camera does not widen. The fixed
+  fallbacks (assumed region, camera reach) apply only when the system has reported no status
+  region yet. The corner is re-read on every layout pass, and UIKit asks for one
+  (`updateViewConstraints`) when the regions change, so the bar follows the region as it grows and
+  shrinks back.
 
 ## The archive clears itself after 30 days (2026-11-27)
 

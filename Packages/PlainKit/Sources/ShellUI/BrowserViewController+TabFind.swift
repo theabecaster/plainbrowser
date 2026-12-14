@@ -129,19 +129,32 @@ extension BrowserViewController {
             signposter.emitEvent(Signposts.tabSearchSwitch, "gone")
             return Haptic.nothingThere.play()
         }
+        let store = session.tabs.store
         guard candidate.isInOtherWindow else {
             signposter.emitEvent(Signposts.tabSearchSwitch, "here")
+            let windowID = session.tabs.windowID
+            let window = store.window(windowID)
             // As Safari, a switch that started from an untouched New Tab closes it; a tab with
-            // content stays as it was.
-            let left = currentTab.flatMap { session.tabs.isEmpty($0.id) ? $0 : nil }
+            // content stays as it was. A split's empty half stays with its split (TabStore keeps
+            // the split as a pair off screen, or replaces the empty half itself).
+            let left = currentTab.flatMap { tab in
+                session.tabs.isEmpty(tab.id)
+                    && window != nil
+                    && window?.split(of: tab.id) == nil
+                    && !store.emptyHalfTabIDs.contains(tab.id)
+                    ? tab
+                    : nil
+            }
             endAddressEditing()
             sideTabsSelect(id)
-            if session.tabs.store.selectedTabID(in: session.tabs.windowID) == id, let left, left.id != id {
+            if store.selectedTabID(in: windowID) == id,
+               let left,
+               left.id != id,
+               store.window(windowID)?.panes.contains(left.id) == false {
                 dropEmptyTab(left)
             }
             return
         }
-        let store = session.tabs.store
         guard let window = store.windowID(of: id) else { return Haptic.nothingThere.play() }
         signposter.emitEvent(Signposts.tabSearchSwitch, "window")
         endAddressEditing()

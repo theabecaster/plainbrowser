@@ -44,6 +44,9 @@ import UIKit
         }
     }
 
+    /// Notification pin: this is the test that fails without `EngineTabs.select`'s
+    /// `scheduleChange()`, because moving selection from an empty tab fires no thumbnail or page
+    /// observation for the outgoing tab.
     @Test func selectingAnotherTabTellsTheLists() async throws {
         let engine = try await makeEngine()
         let first = engine.newTab(url: URL(string: "https://example.invalid/a")!)
@@ -91,9 +94,19 @@ import UIKit
         #expect(sideTabs.focusedTabID == emptyID)
         #expect(galleryTabs.selectedTabID == emptyID)
 
+        await drainMainQueue()
+        var notifications = 0
+        let previousOnChange = browser.session.tabs.onChange
+        browser.session.tabs.onChange = {
+            notifications += 1
+            previousOnChange?()
+        }
+        defer { browser.session.tabs.onChange = previousOnChange }
+
         browser.switchToOpenTab(pageTab.id)
         await drainMainQueue()
 
+        #expect(notifications >= 1)
         #expect(browser.session.tabs.selectedID == pageTab.id)
         #expect(browser.currentTab?.id == pageTab.id)
         #expect(browser.session.tabs.entry(emptyID) == nil)
@@ -118,14 +131,105 @@ import UIKit
         #expect(sideTabs.focusedTabID == second.id)
         #expect(galleryTabs.selectedTabID == second.id)
 
+        await drainMainQueue()
+        var notifications = 0
+        let previousOnChange = browser.session.tabs.onChange
+        browser.session.tabs.onChange = {
+            notifications += 1
+            previousOnChange?()
+        }
+        defer { browser.session.tabs.onChange = previousOnChange }
+
         browser.switchToOpenTab(first.id)
         await drainMainQueue()
 
+        #expect(notifications >= 1)
         #expect(browser.session.tabs.selectedID == first.id)
         #expect(browser.currentTab?.id == first.id)
         #expect(browser.session.tabs.entry(second.id) != nil)
         #expect(sideTabs.focusedTabID == first.id)
         #expect(galleryTabs.selectedTabID == first.id)
+    }
+
+    @Test func switchToOpenTabFromAnEmptySplitHalfKeepsTheSplit() async throws {
+        let browser = try makeBrowser()
+        let first = browser.session.tabs.newTab(url: URL(string: "https://example.invalid/a")!)
+        let third = browser.session.tabs.newTab(url: URL(string: "https://example.invalid/c")!)
+        browser.show(first)
+        browser.session.tabs.split(showing: nil)
+
+        let emptyHalfID = try #require(browser.session.tabs.selectedID)
+        #expect(emptyHalfID != first.id && emptyHalfID != third.id)
+        #expect(browser.session.tabs.isEmpty(emptyHalfID))
+        #expect(browser.session.tabs.store.emptyHalfTabIDs.contains(emptyHalfID))
+        #expect(browser.session.tabs.split(of: emptyHalfID)?.tabs == [first.id, emptyHalfID])
+
+        browser.show(browser.session.tabs.tab(emptyHalfID))
+        #expect(browser.currentTab?.id == emptyHalfID)
+
+        await drainMainQueue()
+        var notifications = 0
+        let previousOnChange = browser.session.tabs.onChange
+        browser.session.tabs.onChange = {
+            notifications += 1
+            previousOnChange?()
+        }
+        defer { browser.session.tabs.onChange = previousOnChange }
+
+        browser.switchToOpenTab(third.id)
+        await drainMainQueue()
+
+        #expect(notifications >= 1)
+        #expect(browser.session.tabs.selectedID == third.id)
+        #expect(browser.currentTab?.id == third.id)
+        // TabStore.show's empty-half branch sees an untouched empty half (`emptyHalfTabIDs`) in
+        // the focused pane, `third` outside any split, and `canPair(first, third)`, so the store
+        // itself puts `third` in that half's place and removes `emptyHalfID` with no trace.
+        // `switchToOpenTab` skips `dropEmptyTab` for split halves and leaves the split a pair
+        // containing `first` and `third`.
+        #expect(browser.session.tabs.entry(emptyHalfID) == nil)
+        #expect(browser.session.tabs.panes == [first.id, third.id])
+        #expect(browser.session.tabs.focusedPane == 1)
+        #expect(browser.session.tabs.split(of: third.id)?.tabs == [first.id, third.id])
+        #expect(browser.session.tabs.store.recentlyClosed.isEmpty)
+    }
+
+    @Test func switchToOpenTabFromAPairedEmptyTabKeepsTheOffScreenSplit() async throws {
+        let browser = try makeBrowser()
+        let first = browser.session.tabs.newTab(url: URL(string: "https://example.invalid/a")!)
+        let empty = browser.session.tabs.newTab()
+        let third = browser.session.tabs.newTab(url: URL(string: "https://example.invalid/c")!)
+
+        let paired = browser.session.tabs.pair(first.id, empty.id, focused: 1, show: true)
+        #expect(paired)
+        #expect(browser.session.tabs.isEmpty(empty.id))
+        #expect(!browser.session.tabs.store.emptyHalfTabIDs.contains(empty.id))
+        #expect(browser.session.tabs.split(of: empty.id)?.tabs == [first.id, empty.id])
+
+        browser.show(empty)
+        #expect(browser.currentTab?.id == empty.id)
+
+        await drainMainQueue()
+        var notifications = 0
+        let previousOnChange = browser.session.tabs.onChange
+        browser.session.tabs.onChange = {
+            notifications += 1
+            previousOnChange?()
+        }
+        defer { browser.session.tabs.onChange = previousOnChange }
+
+        browser.switchToOpenTab(third.id)
+        await drainMainQueue()
+
+        #expect(notifications >= 1)
+        #expect(browser.session.tabs.selectedID == third.id)
+        #expect(browser.currentTab?.id == third.id)
+        // A user's empty tab paired in a split is not in `emptyHalfTabIDs`, so TabStore.show shows
+        // `third` alone and keeps `[first, empty]` as an off-screen pair; `switchToOpenTab` must
+        // not drop `empty` or it would break that split.
+        #expect(browser.session.tabs.panes == [third.id])
+        #expect(browser.session.tabs.entry(empty.id) != nil)
+        #expect(browser.session.tabs.split(of: empty.id)?.tabs == [first.id, empty.id])
     }
 }
 #endif

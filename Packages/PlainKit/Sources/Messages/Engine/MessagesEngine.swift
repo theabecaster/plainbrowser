@@ -1251,6 +1251,8 @@ actor MessagesEngine: MessagesBackend {
     var ledgerDamageCountUnreadableThisBoot = false
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
+    /// Live-session leftovers flush in progress, so at most one pass runs at a time.
+    var flushingSessionLeftovers = false
     var blockChanges: Int {
         get { scope?.blockChanges ?? 0 }
         set { scope?.blockChanges = newValue }

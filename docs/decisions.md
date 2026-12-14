@@ -16799,6 +16799,15 @@ Owner chose recovery with a kept copy, 2026-12-13 (keeps the signed-in session; 
   the file byte-identical while letting pending server sign-outs (`.retryPending` /
   `performSignOutOnServer` / `finishSignOut`) proceed.
 
+## Damaged-ledger recovery erases a store it cannot attribute (2026-12-14, signout-leftovers-lifecycle)
+
+Before damaged-ledger recovery erases `messages.sqlite`, it captures any unsent history and account
+data into sealed leftovers (`signout-<token-id>.json`) durably on disk, to be sent with the token
+that owns them (the remembered pending sign-out's token, or the live session's own token on its
+next history flush). A store whose `account` row does not match this phone's signed-in session and
+device key is erased without capture, because no token this phone holds may send those rows. Pinned
+by `aStoreOfAnotherAccountIsErasedWithoutLeftovers`.
+
 ## Switch to Tab closes the empty tab it started from (2026-12-14)
 
 - **Chosen:** picking a "Switch to Tab" row in this window from an untouched empty tab closes that

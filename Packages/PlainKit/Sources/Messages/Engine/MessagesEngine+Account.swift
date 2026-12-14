@@ -2296,7 +2296,7 @@ extension MessagesEngine {
             Task {
                 let pending = await self.pendingSettings()
                 if !pending.isEmpty { await self.syncSettings() }
-                await self.flushHistory(evenIfStopped: true)
+                await self.flushHistory(evenIfStopped: true, flushSessionLeftovers: false)
                 let profilePending = await self.session?.profilePending
                 if profilePending == .saved { await self.syncProfile(force: true) }
             }
@@ -2488,6 +2488,17 @@ extension MessagesEngine {
     }
 
     private func leftoversURL(_ id: ID16) -> URL? { config.directory?.appending(path: "signout-\(id.hex).json") }
+
+    /// Cheap check for a leftovers file for `id` (one stat on disk, or one lookup in memory).
+    func hasLeftovers(_ id: ID16) -> Bool {
+        guard let url = leftoversURL(id) else {
+            return memoryLeftovers[id.hex] != nil
+        }
+        if case .absent = FileRead.stat(at: url) {
+            return false
+        }
+        return true
+    }
 
     /// Writes or removes `id`'s leftovers file durably (replace semantics: nil or empty removes).
     func saveLeftovers(_ left: SignOutLeftovers?, id: ID16) throws {

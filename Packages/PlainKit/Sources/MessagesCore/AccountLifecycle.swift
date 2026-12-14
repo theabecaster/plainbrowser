@@ -1232,6 +1232,23 @@ public enum AccountLifecycle {
             ))
             epoch += 1
         }
+        let listed: Set<ID16> = listUnreadable ? [] : Set(state.pendingList)
+        // A confirmed switch from a live old session keeps its token pending after the old store
+        // is erased (and its leftovers saved), before `.writeSession` / `.forget` drops it.
+        var keptOldID: ID16?
+        if eraseOldAccount, pendingEraseAccounts.isEmpty, !state.pendingFolderErase,
+           let s = state.session, !s.invalid,
+           let old = state.sessionItemTokenID, old != tokenID
+        {
+            keptOldID = old
+            if state.pendingItems.contains(old) {
+                if !listUnreadable, !listed.contains(old) {
+                    steps.append(PlannedStep(.listOrphan(old), onFailure: .continueAndOwe))
+                }
+            } else {
+                steps.append(PlannedStep(.keepPending(old), onFailure: .abort))
+            }
+        }
         if state.pendingDeletes.values.contains(where: { $0.scope == .wholeVault }) {
             steps.append(PlannedStep(.scopePendingDeletes, onFailure: .abort))
         }
@@ -1246,8 +1263,7 @@ public enum AccountLifecycle {
         }
         // Any live unlisted vault token (e.g. an earlier Sign Out whose `.keepPending` failed) is
         // copied to `.signOutToken` before `.forget(except:)` deletes other accounts' vault entries.
-        let listed: Set<ID16> = listUnreadable ? [] : Set(state.pendingList)
-        for id in liveUnlistedTokens(in: state, excluding: listed) where id != tokenID {
+        for id in liveUnlistedTokens(in: state, excluding: listed) where id != tokenID && id != keptOldID {
             if state.pendingItems.contains(id) {
                 if !listUnreadable {
                     steps.append(PlannedStep(.listOrphan(id), onFailure: .continueAndOwe))

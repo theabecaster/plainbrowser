@@ -2364,6 +2364,9 @@ actor MessagesEngine: MessagesBackend {
             deviceKeyUnreadable = false
             storeOpenUnreadable = false
             pendingSignOutsUnreadable = false
+            if duringBoot {
+                sweepOrphanLeftoversAtBoot(sessionItemRead: read)
+            }
             if cachedPendingSignOutIntent != nil || pendingSignOutIntentClearOwed {
                 _ = clearPendingSignOutIntent()
             }
@@ -2391,6 +2394,13 @@ actor MessagesEngine: MessagesBackend {
             if let id = raw.flatMap(PendingSignOuts.id(of:)) {
                 let listedResult = Result { try readPendingSignOutIDs() }
                 let itemsRead = config.secrets.readSignOutTokenIDsThreeWay()
+                if duringBoot, case .success(let listed) = listedResult {
+                    sweepOrphanLeftoversAtBoot(
+                        sessionItemRead: read,
+                        listed: listed,
+                        pendingItemsRead: itemsRead
+                    )
+                }
                 let listedMatch = (try? listedResult.get())?.contains(id) == true
                 let itemsMatch: Bool
                 if case .present(let ids) = itemsRead {
@@ -2432,6 +2442,9 @@ actor MessagesEngine: MessagesBackend {
             } else {
                 pendingSignOutsUnreadable = false
                 signingOut = false
+                if duringBoot {
+                    sweepOrphanLeftoversAtBoot(sessionItemRead: read)
+                }
             }
             // A Sign Out keeps its token as pending before it erases anything: a session whose token
             // is pending was being signed out when the app stopped, so the erase finishes now.

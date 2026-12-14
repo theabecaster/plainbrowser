@@ -321,8 +321,49 @@ extension MessagesEngine {
                 let event: AccountLifecycle.Event = switching || switchConfirmed
                     ? .confirmSwitch(to: account, tokenID: tokenID)
                     : .signIn(account: account, tokenID: tokenID)
+                // Capture the old account's unsent data before `.erase` clears its store, so it is
+                // saved durably under the old token id and sent when the old token signs out.
+                var eraseLeftovers: LifecycleSignOutLeftovers?
+                if (switching || switchConfirmed),
+                   !storedIsPendingDelete,
+                   !pendingFolderErase,
+                   let oldStored = self.current.stored,
+                   oldStored.accountID != accountID,
+                   !oldStored.invalid
+                {
+                    if self.sessionItemUnreadable {
+                        throw MessagesError.server(code: "keychain")
+                    }
+                    let oldRaw: Data?
+                    do {
+                        oldRaw = try self.config.secrets.readThreeWay(.session).valueOrAbsent()
+                    } catch {
+                        throw MessagesError.server(code: "keychain")
+                    }
+                    if let oldRaw {
+                        guard let oldTokenID = AccountLifecycle.tokenID(of: oldRaw) else {
+                            throw MessagesError.server(code: "keychain")
+                        }
+                        let captured: SignOutLeftovers?
+                        do {
+                            captured = try await self.accountDataLeftovers()
+                        } catch {
+                            throw MessagesError.server(code: "keychain")
+                        }
+                        guard self.current.key == expectedKey, self.current.live else {
+                            if self.pendingSwitch?.originKey == expectedKey { self.pendingSwitch = nil }
+                            return nil
+                        }
+                        eraseLeftovers = LifecycleSignOutLeftovers(id: oldTokenID, leftovers: captured, joinedKey: nil)
+                    }
+                }
                 let adoption = LifecycleAdoption(signedIn: signedIn, raw: raw, method: method, suggestedName: suggestedName)
-                let driver = LifecycleDriver(engine: self, adoption: adoption, expectedKey: expectedKey)
+                let driver = LifecycleDriver(
+                    engine: self,
+                    adoption: adoption,
+                    eraseLeftovers: eraseLeftovers,
+                    expectedKey: expectedKey
+                )
                 do {
                     try await AccountLifecycle.run(event, on: driver)
                 } catch let error as MessagesError {
@@ -2580,6 +2621,100 @@ extension MessagesEngine {
         return try JSONDecoder().decode(SignOutLeftovers.self, from: data)
     }
 
+    /// Removes `signout-<hex>.json` leftovers files whose token id is not in `keeping`. Best effort
+    /// with logging; only called at boot once the pending list, `.signOutToken` items, and
+    /// `.session` item are all readable.
+    func sweepOrphanLeftovers(keeping: Set<ID16>) {
+        guard let directory = config.directory else {
+            for hex in Array(memoryLeftovers.keys) {
+                guard let id = Hex.decode(hex).flatMap(ID16.init), id.hex == hex else { continue }
+                if !keeping.contains(id) {
+                    memoryLeftovers.removeValue(forKey: hex)
+                }
+            }
+            return
+        }
+        let entries: [String]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        } catch {
+            if !FileRead.isNoSuchFile(error) {
+                Self.logFailure("messages.pendingSignOut", error)
+            }
+            return
+        }
+        for name in entries where name.hasPrefix("signout-") && name.hasSuffix(".json") {
+            let hex = String(name.dropFirst("signout-".count).dropLast(".json".count))
+            guard let id = Hex.decode(hex).flatMap(ID16.init), name == "signout-\(id.hex).json" else { continue }
+            guard !keeping.contains(id) else { continue }
+            do {
+                try FileRead.removeIfPresent(at: directory.appending(path: name))
+                Self.log.info("messages.pendingSignOut removed orphan leftovers file")
+            } catch {
+                Self.logFailure("messages.pendingSignOut", error)
+            }
+        }
+    }
+
+    /// Sweeps orphan `signout-<hex>.json` files at boot only when the pending list, `.signOutToken`
+    /// items, and `.session` item are all readable; skips otherwise.
+    func sweepOrphanLeftoversAtBoot(
+        sessionItemRead: Result<Data?, any Error>,
+        listed: [ID16]? = nil,
+        pendingItemsRead: ThreeWayRead<[ID16]>? = nil
+    ) {
+        guard case .success(let rawSession) = sessionItemRead else { return }
+        let sessionItemID: ID16?
+        if let rawSession {
+            guard let id = AccountLifecycle.tokenID(of: rawSession) else { return }
+            sessionItemID = id
+        } else {
+            sessionItemID = nil
+        }
+        if let directory = config.directory {
+            let entries: [String]
+            do {
+                entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            } catch {
+                if !FileRead.isNoSuchFile(error) {
+                    Self.logFailure("messages.pendingSignOut", error)
+                }
+                return
+            }
+            guard entries.contains(where: { $0.hasPrefix("signout-") && $0.hasSuffix(".json") }) else {
+                return
+            }
+        } else if memoryLeftovers.isEmpty {
+            return
+        }
+
+        let resolvedListed: [ID16]
+        if let listed {
+            resolvedListed = listed
+        } else {
+            do {
+                resolvedListed = try readPendingSignOutIDs()
+            } catch {
+                return
+            }
+        }
+        let resolvedItemsRead = pendingItemsRead ?? config.secrets.readSignOutTokenIDsThreeWay()
+        let resolvedItems: Set<ID16>
+        switch resolvedItemsRead {
+        case .present(let ids):
+            resolvedItems = Set(ids)
+        case .absent:
+            resolvedItems = []
+        case .unreadable:
+            return
+        }
+        var keeping = Set(resolvedListed).union(resolvedItems)
+        if let sessionItemID {
+            keeping.insert(sessionItemID)
+        }
+        sweepOrphanLeftovers(keeping: keeping)
+    }
+
     /// Sends a sign-out's leftovers with its token, forgets first. True when nothing is left to
     /// try (sent, or refused for good); false when an answer was missing, with what went taken
     /// off `left`.
@@ -3626,6 +3761,13 @@ extension MessagesEngine {
                 pendingDeleteAccounts: pendingDeleteAccounts,
                 plannedPendingFolderErase: driver.plannedPendingFolderErase() == true
             )
+            // Save the old account's captured leftovers durably before marking or erasing the folder.
+            if let capture = driver.eraseLeftovers {
+                guard expected.sessionItemTokenID == capture.id else {
+                    throw AccountLifecycle.StaleError.sessionChanged
+                }
+                try saveLeftovers(merging: capture.leftovers, id: capture.id)
+            }
             // Persist an outstanding folder-erase obligation durably BEFORE removing any ownership
             // evidence for every erase that leaves the folder (Sign Out, switch, delete). If local
             // presence cannot be read or the marker write fails, abort the erase step (keeping the
@@ -4978,6 +5120,7 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
     let engine: MessagesEngine
     let adoption: LifecycleAdoption?
     let signOutLeftovers: LifecycleSignOutLeftovers?
+    let eraseLeftovers: LifecycleSignOutLeftovers?
     let eraseNotice: MessagesSessionEnd?
     let startFreshCheck: SessionKey?
     let expectedKey: SessionKey?
@@ -4990,6 +5133,7 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         engine: MessagesEngine,
         adoption: LifecycleAdoption? = nil,
         signOutLeftovers: LifecycleSignOutLeftovers? = nil,
+        eraseLeftovers: LifecycleSignOutLeftovers? = nil,
         eraseNotice: MessagesSessionEnd? = nil,
         startFreshCheck: SessionKey? = nil,
         expectedKey: SessionKey? = nil,
@@ -5000,6 +5144,7 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         self.engine = engine
         self.adoption = adoption
         self.signOutLeftovers = signOutLeftovers
+        self.eraseLeftovers = eraseLeftovers
         self.eraseNotice = eraseNotice
         self.startFreshCheck = startFreshCheck
         self.expectedKey = expectedKey

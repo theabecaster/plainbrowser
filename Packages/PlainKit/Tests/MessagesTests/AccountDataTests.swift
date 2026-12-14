@@ -3141,6 +3141,158 @@ import Testing
         await stop(ana1, ana2, ben, cat1)
     }
 
+    /// When a same-account sign-in carries the store over while enrollment fails (leaving `store`
+    /// open and `own` nil), a later confirmed switch to another account must still capture and
+    /// upload the previous account's unsent history rather than erasing it.
+    @Test func aSwitchAfterFailedSameAccountEnrollmentStillCarriesUnsentHistory() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys
+        let anaAccountID = await ana1.accountID
+        let chatID = try #require(ID16(uuidString: setup.chat))
+
+        let cat1 = try await signUp("cat")
+        let catAccountID = await cat1.accountID
+        let catAccount = try #require(ID16(uuidString: catAccountID))
+        let catAccountKey = try #require(try cat1.secrets.accountKey(catAccount))
+        await cat1.engine.setActive(false)
+        try ana2.secrets.store(catAccountKey, account: catAccount)
+
+        let outText = "unsent-out-unenrolled"
+        let nowMs = await ana2.engine.nowMs
+        let outSnapshot = HistorySnapshot(
+            kind: 0, sentAt: Int64(nowMs), body: outText,
+            cardURL: nil, cardTitle: nil, cardCaption: nil, cardAuthor: nil, cardData: nil,
+            replyClient: nil, replyAuthor: nil, editCount: 0, editedAt: nil, lastEffectSeq: 0,
+            delivered: false, read: false, reactions: [], mentionRanges: nil
+        )
+        let outRecord = HistoryRecord.snapshot(.init(
+            conversation: chatID, seq: 99, at: nowMs,
+            author: setup.account, client: .random(), json: try JSONEncoder().encode(outSnapshot)
+        ))
+        let outPlain = try outRecord.plaintext()
+        let outID = keys.recordID(of: outRecord)
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        let store = try #require(await ana2.engine.store)
+        try await store.write { db in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)",
+                arguments: [outID, outPlain, Int64(nowMs)]
+            )
+        }
+
+        // Same-account adoption with failing enrollment leaves `store` open and `own == nil`.
+        await server.fail("/v1/devices", times: 1_000_000, of: "ana")
+        try await ana2.engine.signInForDevelopment(name: "ana")
+        #expect(await ana2.engine.session?.accountID == anaAccountID)
+        #expect(await ana2.engine.session?.enrolled == false)
+        #expect(await ana2.engine.store != nil)
+        #expect(await ana2.engine.own == nil)
+
+        let oldToken = Base64URL.encode(try #require(try ana2.secrets.read(.session)))
+
+        await #expect(throws: MessagesError.differentAccount) {
+            try await ana2.engine.signInForDevelopment(name: "cat")
+        }
+        try await ana2.engine.confirmAccountSwitch()
+        try await eventually("ana2 is cat and ready", seconds: 30) {
+            let ready = await ana2.probe.account.isReady
+            let id = await ana2.accountID
+            return ready && id == catAccountID
+        }
+        let catToken = try #require(await ana2.engine.token)
+        #expect(catToken != oldToken)
+
+        await server.fail("/v1/devices", times: 0, of: "ana")
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        await ana2.engine.retryPendingSignOut()
+        try await eventually("pending sign-out completed", seconds: 30) {
+            (try? await ana2.engine.readPendingSignOutIDs())?.isEmpty == true
+        }
+
+        #expect(await logHolds("unseeded", of: "ana", keys: keys), "switch with own == nil lost history_seed row")
+        #expect(await logHolds(outText, of: "ana", keys: keys), "switch with own == nil lost history_out row")
+        let unseededIDs = await logRecordIDs("unseeded", of: "ana", keys: keys)
+        let outIDs = await logRecordIDs(outText, of: "ana", keys: keys)
+        #expect(!unseededIDs.isEmpty)
+        #expect(!outIDs.isEmpty)
+        let uploaders = await server.historyUploader
+        for id in unseededIDs + outIDs {
+            #expect(uploaders[id] == oldToken)
+            #expect(uploaders[id] != catToken)
+        }
+        let catKeys = try #require(await ana2.engine.accountDataKeys())
+        #expect(await logHolds("unseeded", of: "cat", keys: catKeys) == false)
+        #expect(await logHolds(outText, of: "cat", keys: catKeys) == false)
+        await stop(ana1, ana2, ben, cat1)
+    }
+
+    /// An existing leftovers file belonging to another account under the signing-out session's
+    /// token id must be dropped (logging one public line) and its records must never reach any
+    /// account's history log.
+    @Test func aForeignLeftoversFileUnderSignOutsTokenIsDroppedAndNeverSent() async throws {
+        final class LogCapture: Sendable {
+            private let lines = Mutex<[String]>([])
+            func append(_ line: String) { lines.withLock { $0.append(line) } }
+            func snapshot() -> [String] { lines.withLock { $0 } }
+        }
+        let capturedLogs = LogCapture()
+        MessagesEngine.droppedForeignLeftoversLog = { line in capturedLogs.append(line) }
+        defer { MessagesEngine.droppedForeignLeftoversLog = nil }
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-foreign-leftovers-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ana = await device(directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let ben = try await signUp("ben")
+        await ben.engine.setActive(false)
+
+        let benAccount = try #require(ID16(uuidString: await ben.accountID))
+        let benAccountKey = try #require(try ben.secrets.accountKey(benAccount))
+        let benKeys = try #require(await ben.engine.accountDataKeys())
+        let benRecord = HistoryRecord.snapshot(.init(
+            conversation: ID16.random(),
+            seq: 1,
+            at: 1_750_000_000_009,
+            author: benAccount,
+            client: ID16.random(),
+            json: Data(#"{"body":"BEN_FOREIGN_RECORD"}"#.utf8)
+        ))
+        let benSealed = try benKeys.sealRecord(benRecord)
+
+        #expect(await unsent(ana) == 0)
+        #expect(try await ana.engine.readPendingSettings().isEmpty)
+
+        let rawSession = try #require(try ana.secrets.read(.session))
+        let anaTokenID = try #require(AccountLifecycle.tokenID(of: rawSession))
+        var foreign = MessagesEngine.SignOutLeftovers(account: benAccount.uuidString)
+        foreign.accountKey = benAccountKey.publicKey.raw
+        foreign.records = [.init(id: benSealed.id, blob: benSealed.blob)]
+        let leftoversURL = directory.appending(path: "signout-\(anaTokenID.hex).json")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(foreign).write(to: leftoversURL, options: [.atomic])
+        #expect(try await ana.engine.readLeftovers(anaTokenID)?.records.count == 1)
+
+        try await ana.engine.signOut()
+        try await eventually("signed out", seconds: 30) { await ana.probe.account == .signedOut }
+        let leaving = await ana.engine.leavingTask
+        await leaving?.value
+        await ana.engine.retryPendingSignOut()
+        try await eventually("pending sign-out completed", seconds: 30) {
+            (try? await ana.engine.readPendingSignOutIDs())?.isEmpty == true
+        }
+
+        #expect(capturedLogs.snapshot() == ["messages.leftovers dropped foreign file"])
+        #expect(!FileManager.default.fileExists(atPath: leftoversURL.path))
+        let allHistory = await server.history
+        #expect(allHistory.values.allSatisfy { records in !records.contains { $0.id == benSealed.id } })
+        await stop(ana, ben)
+    }
+
     /// A phone that read the log with a build before deletion records skipped them as an unknown
     /// kind and marked them seen. After the upgrade (`m10.deleted-for-me` sets the rescan) it
     /// reads the log once more for them and deletes the message.

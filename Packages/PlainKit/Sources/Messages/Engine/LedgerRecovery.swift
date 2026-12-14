@@ -857,7 +857,7 @@ extension MessagesEngine {
                 }
                 if hasCaptured {
                     do {
-                        try saveLeftovers(merging: capturedLeftovers, id: intentTokenID)
+                        try saveLeftovers(merging: capturedLeftovers, id: intentTokenID, expectedAccount: intent.accountID)
                     } catch {
                         Self.logFailure("messages.ledgerRecovery", error)
                         Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
@@ -878,7 +878,7 @@ extension MessagesEngine {
                 }
                 if hasCaptured {
                     do {
-                        try saveLeftovers(merging: capturedLeftovers, id: intentTokenID)
+                        try saveLeftovers(merging: capturedLeftovers, id: intentTokenID, expectedAccount: intent.accountID)
                     } catch {
                         Self.logFailure("messages.ledgerRecovery", error)
                         Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
@@ -890,6 +890,10 @@ extension MessagesEngine {
                 return
             }
         } else if hasCaptured {
+            guard let storedAccount = current.stored?.accountID else {
+                Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
+                return
+            }
             let liveTokenID: ID16
             switch config.secrets.readThreeWay(.session) {
             case .present(let raw):
@@ -906,14 +910,11 @@ extension MessagesEngine {
                 return
             }
             var liveLeftovers = capturedLeftovers
-            liveLeftovers?.settings = []
-            liveLeftovers?.settingsKnown = nil
-            liveLeftovers?.profile = nil
-            if liveLeftovers?.isEmpty == true {
-                liveLeftovers = nil
+            if liveLeftovers != nil {
+                liveLeftovers?.liveOwned = true
             }
             do {
-                try saveLeftovers(merging: liveLeftovers, id: liveTokenID)
+                try saveLeftovers(merging: liveLeftovers, id: liveTokenID, expectedAccount: storedAccount)
             } catch {
                 Self.logFailure("messages.ledgerRecovery", error)
                 Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")

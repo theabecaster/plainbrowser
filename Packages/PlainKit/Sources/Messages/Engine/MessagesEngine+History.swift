@@ -235,9 +235,10 @@ extension MessagesEngine {
     }
 
     /// Sends any leftovers file kept for the current live session's token id (for example,
-    /// unsent history captured before damaged-ledger recovery erased the store). Sends only
-    /// records and forgets (never stale settings or profile), leaving any settings/profile in the
-    /// file untouched for a later Sign Out to replace.
+    /// unsent history, settings, or profile captured before damaged-ledger recovery erased the
+    /// store). Sends settings and profile only when `liveOwned == true`; otherwise sends records
+    /// and forgets only, leaving any settings/profile in the file untouched for a later Sign Out
+    /// to replace.
     private func flushCurrentSessionLeftovers() async {
         guard !flushingSessionLeftovers else { return }
         guard let s = scope,
@@ -265,10 +266,13 @@ extension MessagesEngine {
         }
         guard loaded.account == stored.accountID else { return }
 
+        let sendSettingsAndProfile = loaded.liveOwned == true
         var sending = loaded
-        sending.settings = []
-        sending.settingsKnown = nil
-        sending.profile = nil
+        if !sendSettingsAndProfile {
+            sending.settings = []
+            sending.settingsKnown = nil
+            sending.profile = nil
+        }
         guard !sending.isEmpty else { return }
 
         let sent = await flushLeftovers(&sending, token: currentToken)
@@ -278,11 +282,37 @@ extension MessagesEngine {
         var remaining = loaded
         remaining.records = sent ? [] : sending.records
         remaining.forget = sent ? [] : sending.forget
+        if sendSettingsAndProfile {
+            remaining.settings = sent ? [] : sending.settings
+            remaining.settingsKnown = sent ? nil : sending.settingsKnown
+            remaining.profile = sent ? nil : sending.profile
+            if remaining.settings.isEmpty && remaining.profile == nil {
+                remaining.liveOwned = nil
+            }
+        }
         if remaining == loaded { return }
         do {
             try saveLeftovers(remaining.isEmpty ? nil : remaining, id: tokenID)
         } catch {
             Self.logFailure("messages.historyLeftovers", error)
+        }
+        if sendSettingsAndProfile {
+            let key = s.key
+            let sentSettings = !loaded.settings.isEmpty && remaining.settings.isEmpty
+            let sentProfile = loaded.profile != nil && remaining.profile == nil
+            if sentSettings || sentProfile {
+                MessagesEngine.$bound.withValue(nil) {
+                    LifecycleGateContext.$heldEngines.withValue([]) {
+                        _ = Task { [weak self] in
+                            guard let self else { return }
+                            await self.inSession(key) {
+                                if sentSettings { await self.syncSettings() }
+                                if sentProfile { await self.syncProfile(force: true) }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -166,6 +166,19 @@ actor MessagesEngine: MessagesBackend {
         set { unsendableLeftoversLogBox.hook.withLock { $0 = newValue } }
     }
 
+    private final class DroppedForeignLeftoversLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let droppedForeignLeftoversLogBox = DroppedForeignLeftoversLogBox()
+
+    /// Test seam: receives the exact line logged when a leftovers file belonging to another account
+    /// is dropped. Nil in production. // test seam
+    nonisolated static var droppedForeignLeftoversLog: (@Sendable (String) -> Void)? {
+        get { droppedForeignLeftoversLogBox.hook.withLock { $0 } }
+        set { droppedForeignLeftoversLogBox.hook.withLock { $0 = newValue } }
+    }
+
     #if DEBUG
     private final class HistoryRecordSealerOverrideBox: Sendable {
         let hook = Mutex<(@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))?>(nil)
@@ -193,11 +206,21 @@ actor MessagesEngine: MessagesBackend {
 
     /// Logs one public line when `accountDataLeftovers(strict: true)` proceeds without unsent
     /// history rows because the account key cannot arrive (`key_absent` or `key_replaced`),
-    /// carrying only the row count and reason (no ids, no content).
-    nonisolated static func logUnsendableLeftovers(rows: Int, reason: String) {
-        let line = "messages.leftovers unsendable rows=\(rows) reason=\(reason)"
-        log.error("messages.leftovers unsendable rows=\(rows, privacy: .public) reason=\(reason, privacy: .public)")
+    /// carrying only the row count (or `unknown` when counting failed) and reason (no ids, no
+    /// content).
+    nonisolated static func logUnsendableLeftovers(rows: Int?, reason: String) {
+        let countText = rows.map(String.init) ?? "unknown"
+        let line = "messages.leftovers unsendable rows=\(countText) reason=\(reason)"
+        log.error("messages.leftovers unsendable rows=\(countText, privacy: .public) reason=\(reason, privacy: .public)")
         unsendableLeftoversLog?(line)
+    }
+
+    /// Logs one public line when a leftovers file belonging to another account is dropped
+    /// (no account ids, no content).
+    nonisolated static func logDroppedForeignLeftovers() {
+        let line = "messages.leftovers dropped foreign file"
+        log.error("messages.leftovers dropped foreign file")
+        droppedForeignLeftoversLog?(line)
     }
 
     /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and

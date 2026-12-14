@@ -1922,10 +1922,11 @@ struct LedgerParseTests {
 
     // MARK: Damaged-ledger recovery leftovers
 
-    /// Damaged-ledger recovery on a live session whose `history_out` upload is refused by the server
-    /// must not lose the unsent row when it erases `messages.sqlite`: once uploads work again and
-    /// the live session activates, reaches `.ready`, and flushes, the record reaches the account's
-    /// log uploaded with the live session's own token (never another token).
+    /// Damaged-ledger recovery on a live session whose `history_out` and settings uploads are
+    /// refused by the server must not lose the unsent row or pending setting change when it erases
+    /// `messages.sqlite`: once uploads work again and the live session activates, reaches `.ready`,
+    /// and flushes, the record reaches the account's log uploaded with the live session's own token
+    /// (never another token) and the pending setting change reaches the server's settings record.
     @Test(.timeLimit(.minutes(2)))
     func aDamagedLedgerNeverErasesALiveSessionsUnsentHistory() async throws {
         let directory = try makeDirectory("pending-deletes-live-leftovers")
@@ -1945,6 +1946,7 @@ struct LedgerParseTests {
         let keysA = try #require(await ana.engine.accountDataKeys())
         let storeA = try #require(await ana.engine.store)
         let rawSession = try #require(try secrets.read(.session))
+        let liveTokenID = try #require(AccountLifecycle.tokenID(of: rawSession))
         let liveSessionToken = Base64URL.encode(rawSession)
         try await ana.engine.closeForTest()
 
@@ -1958,17 +1960,21 @@ struct LedgerParseTests {
         ))
         let recordAPlain = try recordA.plaintext()
         let recordAID = keysA.recordID(of: recordA)
+        let pinnedChat = ID16.random().uuidString
         try await storeA.write { db in
             try db.execute(
                 sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
                 arguments: [recordAID, recordAPlain]
             )
+            try MessagesEngine.keepSettings([.pin(pinnedChat, true)], in: db)
         }
         await ana.engine.closeStore()
         await ana.probe.stop()
 
         #expect(await server.historyCount("ana") == 0)
+        #expect(await server.settings["ana"] == nil)
         await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        await server.refuse("PUT /v1/account/settings", times: 1_000_000, status: 503, code: "unavailable")
 
         let readableAccount = ID16.random()
         let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
@@ -1995,6 +2001,7 @@ struct LedgerParseTests {
 
         #expect(await boot3.pendingDeletesUnreadable == false)
         #expect(await server.historyCount("ana") == 0)
+        #expect(await server.settings["ana"] == nil)
         #expect(await server.exact("POST /v1/auth/sign-out") == 0)
         #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
         #expect(!FileManager.default.fileExists(atPath: storeURL.path))
@@ -2002,8 +2009,12 @@ struct LedgerParseTests {
         #expect(try secrets.read(.session) == rawSession)
         #expect(await boot3.session?.accountID == anaIDString)
         #expect(try await boot3.readPendingSignOutIDs().isEmpty)
+        let savedLeftovers = try #require(try await boot3.readLeftovers(liveTokenID))
+        #expect(savedLeftovers.liveOwned == true)
+        #expect(savedLeftovers.settings == [.pin(pinnedChat, true)])
 
         await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        await server.refuse("PUT /v1/account/settings", times: 0, status: 503, code: "unavailable")
 
         let probe3 = Probe()
         await probe3.attach(boot3)
@@ -2016,9 +2027,14 @@ struct LedgerParseTests {
         }
         await boot3.flushHistory()
 
-        try await eventually("unsent history record reaches ana's log after recovery", seconds: 30) {
+        try await eventually("unsent history record and pending setting reach ana's server state after recovery", seconds: 30) {
             let records = await server.history["ana"] ?? []
-            return records.contains { $0.id == recordAID }
+            guard records.contains(where: { $0.id == recordAID }),
+                  let blob = await server.settings["ana"]?.blob,
+                  case .plaintext(let json) = keysA.openSettings(blob)
+            else { return false }
+            let pins = (MessagesEngine.settingsJSON(json)["pins"] as? [String]) ?? []
+            return pins.contains(pinnedChat)
         }
 
         let anaServerHistory = await server.history["ana"] ?? []
@@ -2026,6 +2042,15 @@ struct LedgerParseTests {
         #expect(keysA.openRecord(id: uploaded.id, blob: uploaded.blob) == .record(recordA))
         let uploaders = await server.historyUploader
         #expect(uploaders[recordAID] == liveSessionToken)
+        let settingsBlob = try #require(await server.settings["ana"]?.blob)
+        guard case .plaintext(let settingsJSONData) = keysA.openSettings(settingsBlob) else {
+            Issue.record("ana's settings blob on the server could not be opened after recovery")
+            try await boot3.closeForTest()
+            await probe3.stop()
+            return
+        }
+        let pins = (MessagesEngine.settingsJSON(settingsJSONData)["pins"] as? [String]) ?? []
+        #expect(pins.contains(pinnedChat))
         #expect(await server.exact("POST /v1/auth/sign-out") == 0)
 
         try await boot3.closeForTest()

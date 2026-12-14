@@ -538,6 +538,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if Self.reportsHoldDrift || Self.reportsSendRise {
             Self.watchAnimatedScrolls()
         }
+        if Self.reportsSendRise {
+            Self.watchSendScrolls()
+        }
         if Self.reportsHoldDrift {
             Self.stillScreen = self
         }
@@ -2416,7 +2419,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// `sendLateAt` ms), or the cell gone (`sendLateMissing`), is the bug (2026-12-13, Pro Max:
     /// hidden near 1 s after the send). `sendTrail` holds up to 60 frames where a tracked value
     /// changed by more than 0.5 pt, the cell appeared or disappeared, or `rows.count` changed.
-    /// A late missing sample counts only if followed by a miss, >= 8 ms later, or the watch ends.
+    /// A late missing sample while `collectionView` still needs layout (in a window) is skipped;
+    /// any other counts only if followed by a miss, >= 8 ms later (wall clock), or the watch ends.
     /// `sendCoveredMs` is the ms since the send of the last sample taken after `sendEntered`
     /// (0 if none); `sendSawDrop` is true when `apply` removed rows from the start of the history
     /// during the watch (earlier pages dropping).
@@ -2526,6 +2530,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendWatchMessage = id
         sendWatchStart = .now
         Self.watchAnimatedScrolls()
+        Self.watchSendScrolls()
         Self.sendScreen = self
         let watch = CADisplayLink(target: self, selector: #selector(lookSend(_:)))
         watch.add(to: .main, forMode: .common)
@@ -2546,9 +2551,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     @objc private func lookSend(_ link: CADisplayLink) {
         guard let start = sendWatchStart else { return stopSendWatch(publish: false) }
+        let now = CACurrentMediaTime()
         let elapsed = ContinuousClock.now - start
         let elapsedMs = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
-        sendFrames += 1
         let offsetY = collectionView.contentOffset.y
         let contentHeight = collectionView.contentSize.height
         let window = viewIfLoaded?.window
@@ -2556,6 +2561,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let trailSample: SendTrailSample
         if let id = sendWatchMessage, let window, let historyBottom, let index = indexByMessage[id],
            let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) {
+            sendFrames += 1
             let cellFrame = Self.drawnFrame(of: cell.layer, in: window, via: collectionView.layer)
             let fieldTop = Self.drawnFrame(of: composer.textView.layer, in: window, via: composer.layer).minY
             let opacity = (cell.layer.presentation() ?? cell.layer).opacity
@@ -2580,7 +2586,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             if sendEntered {
                 if let pendingAt = sendLatePendingMissAt {
-                    if link.timestamp - pendingAt >= 0.008 {
+                    if now - pendingAt >= 0.008 {
                         sendLateMissing += 1
                     }
                     sendLatePendingMissAt = nil
@@ -2599,6 +2605,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 historyBottom: historyBottom, opacity: opacity, rows: rows.count
             )
         } else {
+            if sendEntered, collectionView.window != nil, collectionView.layer.needsLayout() {
+                if elapsed >= .seconds(2) {
+                    stopSendWatch(publish: true)
+                }
+                return
+            }
+            sendFrames += 1
             sendMissing += 1
             if sendEntered {
                 sendLateFrames += 1
@@ -2606,7 +2619,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if sendLatePendingMissAt != nil {
                     sendLateMissing += 1
                 }
-                sendLatePendingMissAt = link.timestamp
+                sendLatePendingMissAt = now
             }
             trailSample = SendTrailSample(
                 cellMaxY: nil, offsetY: offsetY, contentHeight: contentHeight,
@@ -2679,6 +2692,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The screen whose send watch is running, for offset moves below.
     private nonisolated(unsafe) static weak var sendScreen: ConversationViewController?
     private nonisolated(unsafe) static var scrollsWatched = false
+    private nonisolated(unsafe) static var sendScrollsWatched = false
     /// Avoids recording the inner `setContentOffset:` call UIKit makes from `setContentOffset(_:animated:)`.
     private nonisolated(unsafe) static var suppressedOffsetMove: (view: ObjectIdentifier, y: CGFloat)?
     /// Avoids recording a `UIScrollView` animated scroll twice when `UICollectionView`'s override forwards to `super`.
@@ -2688,8 +2702,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// finger its start is an event (`A`), and each touch says how long before it the last began.
     private var lastAnimatedScroll: (at: ContinuousClock.Instant, from: String)?
 
-    /// `-PlainReportHoldDrift` and `-PlainReportSendRise` only: UIScrollView's offset setters
-    /// (and, under `-PlainReportSendRise`, UICollectionView's animated scroll methods) report who
+    /// `-PlainReportHoldDrift` and `-PlainReportSendRise` only: UIScrollView's animated scroll
+    /// methods (`setContentOffset(_:animated:)` and `scrollRectToVisible(_:animated:)`) report who
     /// asked for them.
     private static func watchAnimatedScrolls() {
         guard !scrollsWatched else { return }
@@ -2724,24 +2738,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             method_setImplementation(method, imp_implementationWithBlock(replaced))
         }
-        let plainOffset = #selector(setter: UIScrollView.contentOffset)
-        if let method = class_getInstanceMethod(UIScrollView.self, plainOffset) {
-            typealias Original = @convention(c) (UIScrollView, Selector, CGPoint) -> Void
-            let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
-            let replaced: @convention(block) (UIScrollView, CGPoint) -> Void = { view, point in
-                if sendScreen != nil {
-                    if let pending = suppressedOffsetMove, pending.view == ObjectIdentifier(view), pending.y == point.y {
-                        suppressedOffsetMove = nil
-                    } else {
-                        MainActor.assumeIsolated {
-                            _ = noteSendMove(view, from: view.contentOffset.y, to: point.y, animated: false)
-                        }
-                    }
-                }
-                original(view, plainOffset, point)
-            }
-            method_setImplementation(method, imp_implementationWithBlock(replaced))
-        }
         let rect = #selector(UIScrollView.scrollRectToVisible(_:animated:))
         if let method = class_getInstanceMethod(UIScrollView.self, rect) {
             typealias Original = @convention(c) (UIScrollView, Selector, CGRect, Bool) -> Void
@@ -2765,80 +2761,105 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             method_setImplementation(method, imp_implementationWithBlock(replaced))
         }
-        if reportsSendRise {
-            func swizzleCollectionView(_ selector: Selector, makeIMP: (IMP) -> IMP) {
-                guard let method = class_getInstanceMethod(UICollectionView.self, selector) else { return }
-                let originalIMP = method_getImplementation(method)
-                if let superMethod = class_getInstanceMethod(UIScrollView.self, selector),
-                   method_getImplementation(superMethod) == originalIMP {
-                    return
-                }
-                let imp = makeIMP(originalIMP)
-                if !class_addMethod(UICollectionView.self, selector, imp, method_getTypeEncoding(method)) {
-                    method_setImplementation(method, imp)
-                }
-            }
-            swizzleCollectionView(offset) { originalIMP in
-                typealias Original = @convention(c) (UICollectionView, Selector, CGPoint, Bool) -> Void
-                let original = unsafeBitCast(originalIMP, to: Original.self)
-                let replaced: @convention(block) (UICollectionView, CGPoint, Bool) -> Void = { view, point, animated in
-                    let recorded: Bool = (animated && sendScreen != nil) ? MainActor.assumeIsolated {
-                        noteSendAnimated(view, "sco", target: "\(roundedSendCoord(view.contentOffset.y))->\(roundedSendCoord(point.y))")
-                    } : false
-                    if recorded {
-                        let previousAnimated = suppressedAnimatedCall
-                        let previousOffset = suppressedOffsetMove
-                        suppressedAnimatedCall = (ObjectIdentifier(view), offset)
-                        suppressedOffsetMove = (ObjectIdentifier(view), point.y)
-                        defer {
-                            suppressedAnimatedCall = previousAnimated
-                            suppressedOffsetMove = previousOffset
-                        }
-                        original(view, offset, point, animated)
+    }
+
+    /// `-PlainReportSendRise` only: UIScrollView's plain `contentOffset` setter and
+    /// UICollectionView's animated scroll methods report who asked for them.
+    private static func watchSendScrolls() {
+        guard reportsSendRise, !sendScrollsWatched else { return }
+        sendScrollsWatched = true
+        let plainOffset = #selector(setter: UIScrollView.contentOffset)
+        if let method = class_getInstanceMethod(UIScrollView.self, plainOffset) {
+            typealias Original = @convention(c) (UIScrollView, Selector, CGPoint) -> Void
+            let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+            let replaced: @convention(block) (UIScrollView, CGPoint) -> Void = { view, point in
+                if sendScreen != nil {
+                    if let pending = suppressedOffsetMove, pending.view == ObjectIdentifier(view), pending.y == point.y {
+                        suppressedOffsetMove = nil
                     } else {
-                        original(view, offset, point, animated)
-                    }
-                }
-                return imp_implementationWithBlock(replaced)
-            }
-            swizzleCollectionView(rect) { originalIMP in
-                typealias Original = @convention(c) (UICollectionView, Selector, CGRect, Bool) -> Void
-                let original = unsafeBitCast(originalIMP, to: Original.self)
-                let replaced: @convention(block) (UICollectionView, CGRect, Bool) -> Void = { view, target, animated in
-                    let recorded: Bool = (animated && sendScreen != nil) ? MainActor.assumeIsolated {
-                        noteSendAnimated(view, "srv", target: "\(roundedSendCoord(target.minY))/\(roundedSendCoord(target.maxY))")
-                    } : false
-                    if recorded {
-                        let previous = suppressedAnimatedCall
-                        suppressedAnimatedCall = (ObjectIdentifier(view), rect)
-                        defer { suppressedAnimatedCall = previous }
-                        original(view, rect, target, animated)
-                    } else {
-                        original(view, rect, target, animated)
-                    }
-                }
-                return imp_implementationWithBlock(replaced)
-            }
-            let scrollToItem = #selector(UICollectionView.scrollToItem(at:at:animated:))
-            swizzleCollectionView(scrollToItem) { originalIMP in
-                typealias Original = @convention(c) (UICollectionView, Selector, NSIndexPath?, UInt, Bool) -> Void
-                let original = unsafeBitCast(originalIMP, to: Original.self)
-                let replaced: @convention(block) (UICollectionView, NSIndexPath?, UInt, Bool) -> Void = { view, indexPath, position, animated in
-                    if animated, sendScreen != nil {
-                        let target: String
-                        if let indexPath, indexPath.length >= 2 {
-                            target = "\(indexPath.index(atPosition: 1))"
-                        } else {
-                            target = "nil"
-                        }
                         MainActor.assumeIsolated {
-                            _ = noteSendAnimated(view, "sti", target: target)
+                            _ = noteSendMove(view, from: view.contentOffset.y, to: point.y, animated: false)
                         }
                     }
-                    original(view, scrollToItem, indexPath, position, animated)
                 }
-                return imp_implementationWithBlock(replaced)
+                original(view, plainOffset, point)
             }
+            method_setImplementation(method, imp_implementationWithBlock(replaced))
+        }
+        let offset = #selector(UIScrollView.setContentOffset(_:animated:))
+        let rect = #selector(UIScrollView.scrollRectToVisible(_:animated:))
+        func swizzleCollectionView(_ selector: Selector, makeIMP: (IMP) -> IMP) {
+            guard let method = class_getInstanceMethod(UICollectionView.self, selector) else { return }
+            let originalIMP = method_getImplementation(method)
+            if let superMethod = class_getInstanceMethod(UIScrollView.self, selector),
+               method_getImplementation(superMethod) == originalIMP {
+                return
+            }
+            let imp = makeIMP(originalIMP)
+            if !class_addMethod(UICollectionView.self, selector, imp, method_getTypeEncoding(method)) {
+                method_setImplementation(method, imp)
+            }
+        }
+        swizzleCollectionView(offset) { originalIMP in
+            typealias Original = @convention(c) (UICollectionView, Selector, CGPoint, Bool) -> Void
+            let original = unsafeBitCast(originalIMP, to: Original.self)
+            let replaced: @convention(block) (UICollectionView, CGPoint, Bool) -> Void = { view, point, animated in
+                let recorded: Bool = (animated && sendScreen != nil) ? MainActor.assumeIsolated {
+                    noteSendAnimated(view, "sco", target: "\(roundedSendCoord(view.contentOffset.y))->\(roundedSendCoord(point.y))")
+                } : false
+                if recorded {
+                    let previousAnimated = suppressedAnimatedCall
+                    let previousOffset = suppressedOffsetMove
+                    suppressedAnimatedCall = (ObjectIdentifier(view), offset)
+                    suppressedOffsetMove = (ObjectIdentifier(view), point.y)
+                    defer {
+                        suppressedAnimatedCall = previousAnimated
+                        suppressedOffsetMove = previousOffset
+                    }
+                    original(view, offset, point, animated)
+                } else {
+                    original(view, offset, point, animated)
+                }
+            }
+            return imp_implementationWithBlock(replaced)
+        }
+        swizzleCollectionView(rect) { originalIMP in
+            typealias Original = @convention(c) (UICollectionView, Selector, CGRect, Bool) -> Void
+            let original = unsafeBitCast(originalIMP, to: Original.self)
+            let replaced: @convention(block) (UICollectionView, CGRect, Bool) -> Void = { view, target, animated in
+                let recorded: Bool = (animated && sendScreen != nil) ? MainActor.assumeIsolated {
+                    noteSendAnimated(view, "srv", target: "\(roundedSendCoord(target.minY))/\(roundedSendCoord(target.maxY))")
+                } : false
+                if recorded {
+                    let previous = suppressedAnimatedCall
+                    suppressedAnimatedCall = (ObjectIdentifier(view), rect)
+                    defer { suppressedAnimatedCall = previous }
+                    original(view, rect, target, animated)
+                } else {
+                    original(view, rect, target, animated)
+                }
+            }
+            return imp_implementationWithBlock(replaced)
+        }
+        let scrollToItem = #selector(UICollectionView.scrollToItem(at:at:animated:))
+        swizzleCollectionView(scrollToItem) { originalIMP in
+            typealias Original = @convention(c) (UICollectionView, Selector, NSIndexPath?, UInt, Bool) -> Void
+            let original = unsafeBitCast(originalIMP, to: Original.self)
+            let replaced: @convention(block) (UICollectionView, NSIndexPath?, UInt, Bool) -> Void = { view, indexPath, position, animated in
+                if animated, sendScreen != nil {
+                    let target: String
+                    if let indexPath, indexPath.length >= 2 {
+                        target = "\(indexPath.index(atPosition: 1))"
+                    } else {
+                        target = "nil"
+                    }
+                    MainActor.assumeIsolated {
+                        _ = noteSendAnimated(view, "sti", target: target)
+                    }
+                }
+                original(view, scrollToItem, indexPath, position, animated)
+            }
+            return imp_implementationWithBlock(replaced)
         }
     }
 
@@ -2866,7 +2887,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard uncapped || screen.sendMoves.count < 16 else { return false }
         let elapsed = ContinuousClock.now - start
         let elapsedMs = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
-        let skipped = ["watchAnimatedScrolls", "swizzleCollectionView", "noteSendMove", "noteSendAnimated", "recordSendMove", "assumeIsolated", "Sendable", "TRTA", "ScM14"]
+        let skipped = ["watchAnimatedScrolls", "watchSendScrolls", "swizzleCollectionView", "noteSendMove", "noteSendAnimated", "recordSendMove", "assumeIsolated", "Sendable", "TRTA", "ScM14"]
         let frames = Thread.callStackSymbols.dropFirst(1).map { line -> String in
             guard let address = line.range(of: " 0x") else { return line }
             let rest = line[address.upperBound...].drop { $0 != " " }.dropFirst()
@@ -2907,7 +2928,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         // After this screen's own `scrollViewDidScroll` (and its Objective-C thunk): who set the
         // offset. A frame of this class further down names this screen's code; else UIKit's.
-        let below = frames.drop { $0.contains("DidScroll") || $0.contains("noteOffsetMove") }
+        let skipped = [
+            "watchAnimatedScrolls", "watchSendScrolls", "noteSendMove", "assumeIsolated",
+            "IeggyAbDIeyByy_TR", "IeggyyAbDSbIeyByyy_TR",
+        ]
+        let below = frames
+            .drop { $0.contains("DidScroll") || $0.contains("noteOffsetMove") }
+            .filter { name in !skipped.contains { name.contains($0) } }
         let own = below.prefix(30).first { $0.contains("ConversationViewController") }.flatMap { name in
             name.range(of: "ConversationViewController").map { String(name[$0.upperBound...].prefix(40)) }
         }

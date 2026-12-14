@@ -2394,8 +2394,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) var sendHidden = 0
     private(set) var sendMissing = 0
     private(set) var sendTrail: [String] = []
-    /// `sendMoves` holds up to 12 callers that moved `contentOffset.y` by more than 0.5 pt during
-    /// the watch.
+    /// `sendMoves` holds up to 16 callers (plus any animated `setContentOffset(_:animated:)` even
+    /// past the cap) that moved `contentOffset.y` by more than 0.5 pt during the watch.
     private(set) var sendMoves: [String] = []
     private static let reportsSendRise = ProcessInfo.processInfo.arguments.contains("-PlainReportSendRise")
     private struct SendTrailSample {
@@ -2629,7 +2629,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let replaced: @convention(block) (UIScrollView, CGPoint, Bool) -> Void = { view, point, animated in
                 let suppress: Bool = (animated || sendScreen != nil) ? MainActor.assumeIsolated {
                     if animated { noteAnimatedScroll(view, "setContentOffset") }
-                    return noteSendMove(view, from: view.contentOffset.y, to: point.y)
+                    return noteSendMove(view, from: view.contentOffset.y, to: point.y, animated: animated)
                 } : false
                 if suppress {
                     let previous = suppressedOffsetMove
@@ -2652,7 +2652,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                         suppressedOffsetMove = nil
                     } else {
                         MainActor.assumeIsolated {
-                            _ = noteSendMove(view, from: view.contentOffset.y, to: point.y)
+                            _ = noteSendMove(view, from: view.contentOffset.y, to: point.y, animated: false)
                         }
                     }
                 }
@@ -2672,20 +2672,26 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    private static func noteSendMove(_ view: UIScrollView, from: CGFloat, to: CGFloat) -> Bool {
+    private static func noteSendMove(_ view: UIScrollView, from: CGFloat, to: CGFloat, animated: Bool) -> Bool {
         guard let screen = sendScreen, view === screen.collectionView,
               screen.sendWatch != nil, let start = screen.sendWatchStart else { return false }
         guard from.isFinite, to.isFinite, abs(to - from) > 0.5 else { return false }
-        guard screen.sendMoves.count < 12 else { return false }
+        guard animated || screen.sendMoves.count < 16 else { return false }
         let elapsed = ContinuousClock.now - start
         let elapsedMs = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
-        let frames = Thread.callStackSymbols.dropFirst(3).prefix(6).map { line -> String in
-            guard let address = line.range(of: " 0x") else { return String(line.prefix(60)) }
+        let skipped = ["watchAnimatedScrolls", "noteSendMove", "assumeIsolated", "Sendable", "TRTA", "ScM14"]
+        let frames = Thread.callStackSymbols.dropFirst(1).map { line -> String in
+            guard let address = line.range(of: " 0x") else { return line }
             let rest = line[address.upperBound...].drop { $0 != " " }.dropFirst()
-            return String(String(rest.split(separator: " + ").first ?? "").prefix(60))
+            return String(rest.split(separator: " + ").first ?? "")
+        }.filter { name in
+            !skipped.contains { name.contains($0) }
+        }.prefix(10).map { name -> String in
+            name.hasPrefix("$s") ? String(name.suffix(70)) : String(name.prefix(70))
         }
         let stack = sanitizeSendToken(frames.joined(separator: "|"))
-        screen.sendMoves.append("\(elapsedMs):\(Int(from.rounded()))->\(Int(to.rounded())):\(stack)")
+        let kind = animated ? "A" : "P"
+        screen.sendMoves.append("\(kind)\(elapsedMs):\(Int(from.rounded()))->\(Int(to.rounded())):\(stack)")
         return true
     }
 

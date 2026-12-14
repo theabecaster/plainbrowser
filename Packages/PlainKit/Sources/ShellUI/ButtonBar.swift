@@ -686,6 +686,17 @@ final class BarButton: MenuReportingButton {
 final class ChromeRowView: UIView {
     weak var buttonBar: ButtonBar?
     weak var pill: UIView?
+    /// The bar slides under the finger with the side pane; while it moves (`isSliding`), only the
+    /// control that started the slide takes touches until rest, and any other bar control's hit is
+    /// swallowed here so it neither fires nor falls through to the page.
+    ///
+    /// Set by a bar control's action only for the duration of its synchronous call, then copied to
+    /// `slideStarter` when an animated slide starts.
+    weak var armedStarter: UIView?
+    /// The bar control that started the current slide, or `nil` when the slide began elsewhere.
+    weak var slideStarter: UIView?
+    /// Whether the side pane's slide is currently running.
+    var isSliding: () -> Bool = { false }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -697,7 +708,12 @@ final class ChromeRowView: UIView {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
-        return hit === self ? nil : hit
+        guard let hit, hit !== self else { return nil }
+        if isSliding() {
+            if let starter = slideStarter, hit.isDescendant(of: starter) { return hit }
+            return self
+        }
+        return hit
     }
 
     override var accessibilityElements: [Any]? {

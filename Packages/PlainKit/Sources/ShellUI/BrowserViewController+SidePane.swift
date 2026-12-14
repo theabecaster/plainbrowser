@@ -242,6 +242,40 @@ final class SidePaneUIState {
     var width: NSLayoutConstraint?
     /// The open and close spring is running: layout passes leave the pane's transform to it.
     var isAnimating = false
+    /// Drives the open and close slide frame by frame: its value is the pane's offset from its
+    /// column toward the trailing edge, in points (0 = in place). It lands on its rest once it is
+    /// within half a point and moves less than that a frame, as the divider's settle does: the
+    /// spring's sub-point tail would otherwise keep the slide running about 0.4 s after the eye
+    /// sees it stop, and the bar takes only the starting control's taps until the slide ends.
+    let slideDriver = SpringDriver(spring: Motion.sidebarSettleSpring(flicked: false), restDistance: 0.5)
+    /// The caller's completion for the running open or close slide, ended early if turned around.
+    var slideCompletion: (() -> Void)?
+    /// While an opening slides, the pages' trailing constant it keeps so the page stays wide under
+    /// the pane until the rest.
+    var heldPanesTrailing: CGFloat?
+    /// An opening slide held the page wide while `duo.layout` narrowed: the pool still owes a
+    /// `panesDidChange()` once the page gets its rest frame.
+    var slideOwesPanesDidChange = false
+    /// The chrome lane's endpoints for the running slide: what is drawn at `fromOffset` when the
+    /// slide starts or turns around, and the new layout's lane at `toOffset`. Set while a slide
+    /// drives the bar's lane per frame.
+    var slideLane: (from: ClosedRange<CGFloat>, fromOffset: CGFloat, to: ClosedRange<CGFloat>, toOffset: CGFloat)?
+    /// The pane's column and chrome lane right after the start layout: if either moves mid-slide
+    /// without a bounds change, the slide settles first.
+    var slideStartLayout: (column: CGRect?, lane: ClosedRange<CGFloat>)?
+    /// The root view's bounds size when `slideLane` was captured: a resize mid-slide settles first.
+    var slideBoundsSize: CGSize = .zero
+    /// A slide deferred the bar's lane or the page's trailing edge while `duo.layout` updated; the
+    /// next `updateDuoLayout` after the slide ends flushes both even when `layout == previous`.
+    var slideDeferredLayout = false
+    #if DEBUG
+    /// Frame and work timing for the running open or close slide (`-PlainMeasureDivider`).
+    var slideMeter: SidePaneDividerMeter?
+    /// Frames placed in the running animated slide (`-PlainStallSlide`).
+    var slideStallFrames = 0
+    /// Frame number recorded by `slideMeter` during the running slide.
+    var slideMeterFrame = 0
+    #endif
     /// The edge swipe that opens it, and the column it is dragging the pane into.
     let edgePan = UIScreenEdgePanGestureRecognizer()
     var dragColumn: CGRect?
@@ -505,7 +539,7 @@ extension BrowserViewController {
     func sidePaneHeaderPlacement(
         column: CGRect, layout: DuoLayout, pane: SidePaneController, moving: Bool = false
     ) -> SidePaneHeaderPlacement {
-        let laneEnd = duo.laneLeading.constant + duo.laneWidth.constant
+        let laneEnd = sidePaneUI.slideLane?.to.upperBound ?? (duo.laneLeading.constant + duo.laneWidth.constant)
         return SidePaneHeaderPlacement.make(
             geometry: makeTopGeometry(stripHeight: 0), shown: sidePaneScreenRect(column),
             barOverColumn: layout.chromeOnTop && laneEnd > column.minX + 1, rightToLeft: sidePaneDirection < 0,
@@ -629,38 +663,157 @@ extension BrowserViewController {
         settleSidePane()
     }
 
-    /// The scene left the screen mid-way: the pane is put where the state says, so nothing comes
-    /// back half way.
+    /// Settles a side-pane slide in flight (the scene left the screen or the window changed size),
+    /// putting the pane where the state says.
     func settleSidePane() {
         guard let controller = sidePaneUI.controller, sidePaneUI.isAnimating,
-              sidePaneUI.divider?.isActive != true else { return }
+              sidePaneUI.divider?.isActive != true else {
+            clearSlideLane()
+            sidePaneUI.heldPanesTrailing = nil
+            if sidePaneUI.slideOwesPanesDidChange {
+                if sidePaneUI.slideDeferredLayout {
+                    updateDuoLayout()
+                    UIView.performWithoutAnimation { view.layoutIfNeeded() }
+                }
+                if sidePaneUI.slideOwesPanesDidChange {
+                    sidePaneUI.slideOwesPanesDidChange = false
+                    session.pool.panesDidChange()
+                }
+            }
+            return
+        }
         if sidePaneUI.dragColumn != nil {
             guard !sidePaneUI.isRequested else { return }
             // An edge swipe sliding back out: stop it now so its completion does nothing.
+            sidePaneUI.slideDriver.stop()
+            clearSlideLane()
+            sidePaneUI.heldPanesTrailing = nil
             sidePaneUI.motionGeneration += 1
             controller.view.layer.removeAllAnimations()
             UIView.performWithoutAnimation { finishEdgeSwipeSlideBack(controller) }
+            if sidePaneUI.slideOwesPanesDidChange {
+                sidePaneUI.slideOwesPanesDidChange = false
+                session.pool.panesDidChange()
+            }
             return
         }
+        clearSlideLane()
+        sidePaneUI.heldPanesTrailing = nil
         reconcileSidePanePresentation(open: sidePaneUI.isRequested, animated: false)
+    }
+
+    /// Ends the slide's hold on the bar and the page: the lane, the start layout and the bar's starter.
+    /// Every path that ends a slide calls it (rest, snap, settle, edge swipe), so the bar never stays dead.
+    func clearSlideLane() {
+        sidePaneUI.slideLane = nil
+        sidePaneUI.slideStartLayout = nil
+        barRow.slideStarter = nil
+    }
+
+    /// Bounds for the chrome lane's slide progress: allows a bounce past the end (up to a quarter
+    /// of the travel), never back past where the slide started.
+    private static let slideLaneProgressBounds: ClosedRange<CGFloat> = 0...1.25
+
+    /// Places the pane at `offset` points past its column toward the trailing edge, and while a
+    /// slide drives the bar (`slideLane`), moves the chrome lane along the same clock.
+    func placeSidePaneSlide(_ controller: SidePaneController, at offset: CGFloat) {
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        let cpuStart = SidePaneDividerMeter.threadCPUSeconds()
+        let transformStart = CACurrentMediaTime()
+        #endif
+        controller.view.transform = offset == 0
+            ? .identity
+            : CGAffineTransform(translationX: sidePaneDirection * offset, y: 0)
+        #if DEBUG
+        let transformDuration = CACurrentMediaTime() - transformStart
+        var laneDuration: CFTimeInterval = 0
+        var layoutDuration: CFTimeInterval = 0
+        #endif
+        if let lane = sidePaneUI.slideLane {
+            // A bounce past the end (up to a quarter of the travel) keeps the bar joined to the
+            // pane; the lane never moves back past where the slide started, so a turn-around that
+            // still carries the old speed cannot push the bar past its first place. Under a point
+            // left puts the lane at its end.
+            let span = lane.fromOffset - lane.toOffset
+            let progress: CGFloat
+            if abs(span) < 1 {
+                progress = 1
+            } else {
+                let raw = (lane.fromOffset - offset) / span
+                let bounds = Self.slideLaneProgressBounds
+                progress = min(max(raw, bounds.lowerBound), bounds.upperBound)
+            }
+            let lower = lane.from.lowerBound + (lane.to.lowerBound - lane.from.lowerBound) * progress
+            let upper = lane.from.upperBound + (lane.to.upperBound - lane.from.upperBound) * progress
+            let width = max(0, upper - lower)
+            #if DEBUG
+            let laneStart = CACurrentMediaTime()
+            #endif
+            if duo.laneLeading.constant != lower { duo.laneLeading.constant = lower }
+            if duo.laneWidth.constant != width { duo.laneWidth.constant = width }
+            #if DEBUG
+            let layoutStart = CACurrentMediaTime()
+            laneDuration = layoutStart - laneStart
+            #endif
+            view.layoutIfNeeded()
+            #if DEBUG
+            layoutDuration = CACurrentMediaTime() - layoutStart
+            #endif
+        }
+        #if DEBUG
+        let cpu = SidePaneDividerMeter.threadCPUSeconds() - cpuStart
+        let wall = CACurrentMediaTime() - start
+        if let meter = sidePaneUI.slideMeter {
+            let frame = sidePaneUI.slideMeterFrame
+            sidePaneUI.slideMeterFrame += 1
+            meter.record(
+                work: wall,
+                parts: SidePaneDividerMeter.Parts(
+                    transformMs: transformDuration * 1000,
+                    laneMs: laneDuration * 1000,
+                    layoutMs: layoutDuration * 1000,
+                    wallMs: wall * 1000,
+                    cpuMs: cpu * 1000,
+                    frame: frame
+                )
+            )
+        }
+        if sidePaneUI.slideLane != nil {
+            sidePaneUI.slideStallFrames += 1
+            if sidePaneUI.slideStallFrames == 3, let stall = Self.debugSlideStall {
+                // Debug frame strips only; a stall in the middle of the slide shows it pausing and
+                // going on from where it was, never jumping.
+                let end = CACurrentMediaTime() + stall
+                while CACurrentMediaTime() < end {}
+            }
+        }
+        #endif
     }
 
     private func animateSidePanePresentation(
         controller: SidePaneController, open: Bool, flicked: Bool, animated: Bool, completion: (() -> Void)?
     ) {
+        // A run that is turned around ends its caller's wait at once.
+        let priorCompletion = sidePaneUI.slideCompletion
+        sidePaneUI.slideCompletion = nil
+        priorCompletion?()
+        sidePaneUI.slideCompletion = completion
         // Nothing is drawn in the background; a slide started there would come back already over,
         // in one frame.
         let animated = animated && view.window?.windowScene?.activationState != .background
         // Still on its way out (or in) from an earlier call: it turns around from there.
         let inFlight = sidePaneUI.isAnimating && !controller.view.isHidden
+        let wasDragging = sidePaneUI.dragColumn != nil
         sidePaneUI.motionGeneration += 1
         let generation = sidePaneUI.motionGeneration
         sidePaneUI.isAnimating = true
         // The column it opens into (the divider may have left the constraint at another width).
-        let offset = (open ? sidePaneColumnIfOpened().map { sidePaneTravel($0) } : nil) ?? (sidePaneUI.width?.constant ?? 0) + Spacing.s
+        let offset = (open ? sidePaneColumnIfOpened().map { sidePaneTravel($0) } : nil)
+            ?? (sidePaneUI.width?.constant ?? 0) + Spacing.s
         if open {
             controller.view.isHidden = false
-            if sidePaneUI.dragColumn == nil, !inFlight {
+            if !wasDragging, !inFlight {
                 controller.view.transform = CGAffineTransform(translationX: sidePaneDirection * offset, y: 0)
                 // Its content laid out at the open width before the spring, so only the slide
                 // moves: laid out inside it, from the closed pane's zero width, the picker and
@@ -677,23 +830,36 @@ extension BrowserViewController {
             }
         }
         sidePaneUI.dragColumn = nil
-        let changes = { [self] in
-            updateDuoLayout()
-            view.layoutIfNeeded()
-            let width = sidePaneUI.width?.constant ?? offset
-            controller.view.transform = open ? .identity : CGAffineTransform(translationX: sidePaneDirection * (width + Spacing.s), y: 0)
+        let shown = sidePaneDirection * controller.view.transform.tx
+        if !sidePaneUI.slideDriver.isRunning {
+            sidePaneUI.slideDriver.jump(to: shown)
         }
+        let target: CGFloat = open ? 0 : (sidePaneUI.width?.constant ?? offset) + Spacing.s
         let done = { [weak self] in
-            completion?()
             // A newer open or close took over: its own end does the rest.
             guard let self, generation == sidePaneUI.motionGeneration else { return }
+            let finish = sidePaneUI.slideCompletion
+            sidePaneUI.slideCompletion = nil
+            #if DEBUG
+            sidePaneUI.slideMeter?.report()
+            sidePaneUI.slideMeter = nil
+            #endif
+            clearSlideLane()
+            sidePaneUI.heldPanesTrailing = nil
             sidePaneUI.isAnimating = false
             let isOpen = sidePaneUI.isRequested
             if !isOpen {
                 controller.view.isHidden = true
                 controller.view.transform = .identity
             }
+            // Puts the page at its rest width under the pane (one re-wrap, at the rest) and the
+            // bar's lane at the layout's lane.
             updateDuoLayout()
+            UIView.performWithoutAnimation { view.layoutIfNeeded() }
+            if sidePaneUI.slideOwesPanesDidChange {
+                sidePaneUI.slideOwesPanesDidChange = false
+                session.pool.panesDidChange()
+            }
             updatePageInsets()
             updateButtons()
             if isOpen { sidePaneUI.controller?.pageDidChange() }
@@ -701,23 +867,123 @@ extension BrowserViewController {
                 Signposts.signposter.endInterval(Signposts.sidePaneOpen, interval)
                 sidePaneUI.openInterval = nil
             }
+            finish?()
+        }
+        let snap = { [self] in
+            // An open or close still sliding stops where the state puts it, not after its own end.
+            sidePaneUI.slideDriver.stop()
+            controller.view.layer.removeAllAnimations()
+            #if DEBUG
+            sidePaneUI.slideMeter?.cancel()
+            sidePaneUI.slideMeter = nil
+            #endif
+            sidePaneUI.heldPanesTrailing = nil
+            clearSlideLane()
+            UIView.performWithoutAnimation {
+                updateDuoLayout()
+                view.layoutIfNeeded()
+                sidePaneUI.slideDriver.jump(to: target)
+                placeSidePaneSlide(controller, at: target)
+            }
+            if sidePaneUI.slideOwesPanesDidChange {
+                sidePaneUI.slideOwesPanesDidChange = false
+                session.pool.panesDidChange()
+            }
         }
         guard animated else {
-            // An open or close still sliding stops where the state puts it, not after its own end.
-            controller.view.layer.removeAllAnimations()
-            UIView.performWithoutAnimation { changes() }
+            snap()
             done()
             return
         }
         // Reduce Motion: a 0.2 s crossfade of the window's content, as the side tabs do; the
         // pane never cuts in or out (docs/ui-motion.md, rule 5).
-        Motion.animate(Motion.sidebarSettle(flicked: flicked), crossfading: view, changes: changes, completion: done)
+        if Motion.prefersCrossfade {
+            Motion.crossfade(view, changes: snap, completion: done)
+            return
+        }
+        let wasHeld = sidePaneUI.heldPanesTrailing != nil
+        if open {
+            if sidePaneUI.heldPanesTrailing == nil {
+                sidePaneUI.heldPanesTrailing = duo.panesTrailing.constant
+                session.pool.panesWillChange()
+                // Pair the hold's panesWillChange with panesDidChange at rest, snap or settle
+                // (even at Full Width), so content-mode checks never stay paused.
+                sidePaneUI.slideOwesPanesDidChange = true
+            }
+        } else {
+            sidePaneUI.heldPanesTrailing = nil
+        }
+        let spring = Motion.sidebarSettleSpring(flicked: flicked)
+        let fromLeading = duo.laneLeading.constant
+        let fromLane = fromLeading...(fromLeading + max(0, duo.laneWidth.constant))
+        let initialToLane = DuoLayout(layoutInput()).chromeLane
+        // Record the pane's drawn leading x before the start layout: if a turn-around moves the
+        // column, the driver shifts so what is drawn stays put and keeps its speed.
+        let oldLeading = (inFlight || wasDragging) ? sidePaneUI.leading?.constant : nil
+        let drawnX = oldLeading.map { $0 + sidePaneDirection * controller.view.transform.tx }
+        sidePaneUI.slideStartLayout = nil
+        sidePaneUI.slideLane = (
+            from: fromLane,
+            fromOffset: sidePaneUI.slideDriver.value,
+            to: initialToLane,
+            toOffset: target
+        )
+        barRow.slideStarter = barRow.armedStarter
+        sidePaneUI.slideBoundsSize = view.bounds.size
+        sidePaneUI.slideDeferredLayout = true
+        let noted = !open && !wasHeld ? widenPanesForSidePaneClose() : false
+        applyDuoLayout(noteSizes: !noted)
+        if let oldLeading, let drawnX, let newLeading = sidePaneUI.leading?.constant, newLeading != oldLeading {
+            let shifted = drawnX - newLeading
+            sidePaneUI.slideDriver.shift(to: shifted)
+            let paneRect = sidePaneScreenRect(
+                CGRect(x: newLeading, y: 0, width: sidePaneUI.width?.constant ?? 0, height: view.bounds.height)
+            )
+            UIView.performWithoutAnimation {
+                controller.view.bounds = CGRect(origin: .zero, size: paneRect.size)
+                controller.view.center = CGPoint(x: paneRect.midX, y: paneRect.midY)
+                controller.view.transform = shifted == 0
+                    ? .identity
+                    : CGAffineTransform(translationX: sidePaneDirection * shifted, y: 0)
+                controller.view.layoutIfNeeded()
+            }
+        }
+        let startLayout = duo.layout ?? DuoLayout(layoutInput())
+        let toLane = startLayout.chromeLane
+        sidePaneUI.slideLane = (
+            from: fromLane,
+            fromOffset: sidePaneUI.slideDriver.value,
+            to: toLane,
+            toOffset: target
+        )
+        sidePaneUI.slideStartLayout = (column: startLayout.sidePaneColumn, lane: toLane)
+        // Core Animation carries the parts that are not the pane, the page edge or the bar (such
+        // as the sidebar going to its rail). The lane constants are skipped above and the page
+        // edge stays wide under the pane.
+        Motion.animate(spring: spring, changes: { self.view.layoutIfNeeded() })
+        #if DEBUG
+        sidePaneUI.slideMeter?.cancel()
+        sidePaneUI.slideMeter = SidePaneDividerMeter(view: view, name: "slide")
+        sidePaneUI.slideStallFrames = 0
+        sidePaneUI.slideMeterFrame = 0
+        #endif
+        // One clock for the pane, the page's edge and the bar, as the Messages surface does. It
+        // starts at the first frame drawn, and a late frame moves it on by two frames at most
+        // instead of catching up by the wall clock (the pane held at 946 then jumped to 836 on
+        // the Duo's inner screen under load).
+        sidePaneUI.slideDriver.animate(
+            to: target, spring: spring, fromFirstFrame: true, in: view,
+            onFrame: { [weak self] offset in self?.placeSidePaneSlide(controller, at: offset) },
+            completion: done
+        )
     }
 
     #if DEBUG
     /// `-PlainSidePane reader|find|history` (and `-PlainFind <text>` for Find), Debug builds: the
     /// pane open after launch's pages have loaded, for captures of states a test reaches by touch.
     /// `-PlainSidePaneWidth narrow|half|wide|full` opens it at that width (not saved).
+    /// `-PlainSidePaneCloseAfter <seconds>` closes the pane after that delay (Debug, for frame
+    /// strips of the close).
     public func debugSidePane(_ value: String?, find: String?) {
         guard let value, let section = SidePaneSection(rawValue: value) else { return }
         let arguments = ProcessInfo.processInfo.arguments
@@ -743,6 +1009,10 @@ extension BrowserViewController {
             if let walk = BrowserViewController.debugNumber("-PlainPaneWalk") {
                 try? await Task.sleep(for: .seconds(walk))
                 await sidePaneUI.controller?.debugWalkPicker()
+            }
+            if let closeAfter = BrowserViewController.debugNumber("-PlainSidePaneCloseAfter") {
+                try? await Task.sleep(for: .seconds(closeAfter))
+                _ = closeSidePane(animated: true, cause: .user)
             }
         }
     }
@@ -814,15 +1084,34 @@ extension BrowserViewController {
     /// The column the pane would take if it opened now.
     func sidePaneColumnIfOpened() -> CGRect? {
         guard duo.layout != nil else { return nil }
-        var input = layoutInput()
-        input.sidePaneOpen = true
-        return DuoLayout(input).sidePaneColumn
+        return DuoLayout(layoutInput(sidePaneOpen: true)).sidePaneColumn
     }
 
     func sidePaneEdgePanChanged(_ pan: UIScreenEdgePanGestureRecognizer) {
         let travel = max(0, -sidePaneDirection * pan.translation(in: view).x)
         switch pan.state {
         case .began:
+            if sidePaneUI.slideDriver.isRunning || sidePaneUI.slideLane != nil {
+                sidePaneUI.slideDriver.stop()
+                sidePaneUI.isAnimating = false
+                clearSlideLane()
+                sidePaneUI.heldPanesTrailing = nil
+                #if DEBUG
+                sidePaneUI.slideMeter?.cancel()
+                sidePaneUI.slideMeter = nil
+                #endif
+                let priorCompletion = sidePaneUI.slideCompletion
+                sidePaneUI.slideCompletion = nil
+                priorCompletion?()
+                if sidePaneUI.slideDeferredLayout {
+                    updateDuoLayout()
+                    UIView.performWithoutAnimation { view.layoutIfNeeded() }
+                }
+                if sidePaneUI.slideOwesPanesDidChange {
+                    sidePaneUI.slideOwesPanesDidChange = false
+                    session.pool.panesDidChange()
+                }
+            }
             sidePaneUI.divider?.cancel()
             sidePaneUI.set(takesOver: false, cause: .user)
             guard let column = sidePaneColumnIfOpened() else { return }
@@ -855,15 +1144,27 @@ extension BrowserViewController {
                 sidePaneUI.isAnimating = true
                 sidePaneUI.motionGeneration += 1
                 let generation = sidePaneUI.motionGeneration
-                Motion.animate(Motion.sidebarSettle(flicked: false), crossfading: view, changes: {
-                    controller.view.transform = CGAffineTransform(
-                        translationX: self.sidePaneDirection * self.sidePaneTravel(column), y: 0
-                    )
-                }, completion: { [weak self] in
+                let target = sidePaneTravel(column)
+                let shown = sidePaneDirection * controller.view.transform.tx
+                sidePaneUI.slideDriver.jump(to: shown)
+                let finish = { [weak self] in
                     // The pane was opened while it slid back out: that open's end decides.
                     guard let self, generation == sidePaneUI.motionGeneration else { return }
                     finishEdgeSwipeSlideBack(controller)
-                })
+                }
+                if Motion.prefersCrossfade {
+                    Motion.crossfade(view, changes: { [self] in
+                        sidePaneUI.slideDriver.jump(to: target)
+                        placeSidePaneSlide(controller, at: target)
+                    }, completion: finish)
+                } else {
+                    sidePaneUI.slideDriver.animate(
+                        to: target, spring: Motion.sidebarSettleSpring(flicked: false), fromFirstFrame: true,
+                        in: view,
+                        onFrame: { [weak self] offset in self?.placeSidePaneSlide(controller, at: offset) },
+                        completion: finish
+                    )
+                }
             }
         default:
             break
@@ -875,10 +1176,19 @@ extension BrowserViewController {
         sidePaneUI.dragColumn = nil
         // The swipe built the section to show it: it lets go of what it holds.
         controller.paneWillHide()
+        sidePaneUI.slideDriver.jump(to: 0)
         controller.view.transform = .identity
         if let layout = duo.layout { applySidePaneLayout(layout) }
     }
 }
+
+#if DEBUG
+extension BrowserViewController {
+    /// `-PlainStallSlide <ms>`: Debug frame strips only; a stall in the middle of the slide shows
+    /// it pausing and going on from where it was, never jumping.
+    static let debugSlideStall: TimeInterval? = debugNumber("-PlainStallSlide").map { $0 / 1000 }
+}
+#endif
 
 /// The side pane's gestures: the swipe in from the trailing edge opens it, a swipe toward the edge
 /// on the pane closes it. The edge swipe takes the trailing edge only where the pane can open and

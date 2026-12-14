@@ -2,6 +2,7 @@
 import BrowserCore
 import CoreText
 import DesignSystem
+import os
 import PerfSignposts
 import UIKit
 
@@ -3824,10 +3825,159 @@ private final class AddressField: UITextField, InlineCompletionField {
         if !hidden, tintColor == .clear { tintColor = nil }
     }
 
+    private struct LayoutLog: Equatable {
+        let bounds: CGRect
+        let textRect: CGRect
+        let editingRect: CGRect
+        let placeholderRect: CGRect
+        let editorFrame: CGRect?
+        let editorType: String?
+        let fragmentFrame: CGRect?
+        let fragmentType: String?
+        let fontSize: CGFloat?
+        let lineHeight: CGFloat?
+        let category: String
+        let verticalAlignment: Int
+        let transform: CGAffineTransform
+        let superviewTransform: CGAffineTransform?
+        let windowSize: CGSize?
+        let windowSafeArea: UIEdgeInsets?
+    }
+    private var lastLogged: LayoutLog?
+    private weak var loggedEditor: UIView?
+    private weak var loggedFragment: UIView?
+    private var loggedEditorType: String?
+    private var loggedFragmentType: String?
+    private var logSequence = 0
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { logLayoutIfChanged(refreshSubviews: true) }
+        return became
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        if isFirstResponder { logLayoutIfChanged() }
         guard completion != nil else { return }
         if canDrawCompletion { layoutCompletion() } else { onCompletionUndrawable() }
+    }
+
+    /// Logs the field's text layout geometry (`duo` category, notice level) on focus and whenever
+    /// it changes while editing, numbers and view type names only, never text or addresses.
+    private func logLayoutIfChanged(refreshSubviews: Bool = false) {
+        let editorValid = loggedEditor.map { $0.isDescendant(of: self) && !$0.isHidden } ?? false
+        let fragmentValid = loggedFragment.map { $0.isDescendant(of: self) && !$0.isHidden } ?? false
+        if refreshSubviews || !editorValid || !fragmentValid {
+            let found = findTextSubviews()
+            loggedEditor = found.editor?.view
+            loggedEditorType = found.editor?.type
+            loggedFragment = found.fragment?.view
+            loggedFragmentType = found.fragment?.type
+        }
+        let fieldBounds = bounds
+        let textRect = textRect(forBounds: fieldBounds)
+        let editingRect = editingRect(forBounds: fieldBounds)
+        let placeholderRect = placeholderRect(forBounds: fieldBounds)
+        let editorFrame = loggedEditor.map { $0.convert($0.bounds, to: self) }
+        let editorType = loggedEditor == nil ? nil : loggedEditorType
+        let fragmentFrame = loggedFragment.map { $0.convert($0.bounds, to: self) }
+        let fragmentType = loggedFragment == nil ? nil : loggedFragmentType
+        let fontSize = font?.pointSize
+        let lineHeight = font?.lineHeight
+        let category = traitCollection.preferredContentSizeCategory.rawValue
+        let verticalAlignment = contentVerticalAlignment.rawValue
+        let fieldTransform = transform
+        let superviewTransform = superview?.transform
+        let windowSize = window?.bounds.size
+        let windowSafeArea = window?.safeAreaInsets
+        let snapshot = LayoutLog(
+            bounds: fieldBounds, textRect: textRect, editingRect: editingRect, placeholderRect: placeholderRect,
+            editorFrame: editorFrame, editorType: editorType, fragmentFrame: fragmentFrame, fragmentType: fragmentType,
+            fontSize: fontSize, lineHeight: lineHeight, category: category, verticalAlignment: verticalAlignment,
+            transform: fieldTransform, superviewTransform: superviewTransform,
+            windowSize: windowSize, windowSafeArea: windowSafeArea
+        )
+        if snapshot == lastLogged { return }
+        lastLogged = snapshot
+        logSequence += 1
+        let seq = logSequence
+        Task.detached(priority: .utility) {
+            func rect(_ r: CGRect?) -> String {
+                guard let r else { return "none" }
+                return String(format: "%.1f,%.1f %.1fx%.1f", r.minX, r.minY, r.width, r.height)
+            }
+            func num(_ value: CGFloat?) -> String {
+                guard let value else { return "none" }
+                return String(format: "%.1f", value)
+            }
+            func size(_ s: CGSize?) -> String {
+                guard let s else { return "none" }
+                return String(format: "%.1fx%.1f", s.width, s.height)
+            }
+            func insets(_ i: UIEdgeInsets?) -> String {
+                guard let i else { return "none" }
+                return String(format: "%.1f,%.1f,%.1f,%.1f", i.top, i.left, i.bottom, i.right)
+            }
+            func xform(_ t: CGAffineTransform?) -> String {
+                guard let t else { return "none" }
+                if t == .identity { return "id" }
+                return String(format: "[%.3f,%.3f,%.3f,%.3f %.1f,%.1f]", t.a, t.b, t.c, t.d, t.tx, t.ty)
+            }
+            func subview(_ frame: CGRect?, _ typeName: String?) -> String {
+                guard let frame else { return "none" }
+                return "\(typeName ?? "?") \(rect(frame))"
+            }
+            DuoUIState.logger.notice("""
+                field #\(seq, privacy: .public): bounds \(rect(fieldBounds), privacy: .public) \
+                text \(rect(textRect), privacy: .public) \
+                edit \(rect(editingRect), privacy: .public) \
+                placeholder \(rect(placeholderRect), privacy: .public) \
+                editor \(subview(editorFrame, editorType), privacy: .public) \
+                frag \(subview(fragmentFrame, fragmentType), privacy: .public) \
+                font \(num(fontSize), privacy: .public)/\(num(lineHeight), privacy: .public) \
+                cat \(category, privacy: .public) \
+                valign \(verticalAlignment, privacy: .public) \
+                xf \(xform(fieldTransform), privacy: .public) \
+                sxf \(xform(superviewTransform), privacy: .public) \
+                win \(size(windowSize), privacy: .public) \
+                safe \(insets(windowSafeArea), privacy: .public)
+                """)
+        }
+    }
+
+    private func findTextSubviews() -> (editor: (view: UIView, type: String)?, fragment: (view: UIView, type: String)?) {
+        var editor: (view: UIView, type: String)?
+        var fragment: (view: UIView, type: String)?
+        var label: (view: UIView, type: String)?
+        var queue: [(view: UIView, depth: Int)] = []
+        queue.reserveCapacity(16)
+        let maxViews = 64
+        for child in subviews where !child.isHidden {
+            if queue.count >= maxViews { break }
+            queue.append((child, 1))
+        }
+        var index = 0
+        while index < queue.count, editor == nil || fragment == nil {
+            let (view, depth) = queue[index]
+            index += 1
+            let name = String(describing: type(of: view))
+            if editor == nil, name.contains("FieldEditor") {
+                editor = (view, name)
+            }
+            if fragment == nil, name.contains("LayoutFragment") {
+                fragment = (view, name)
+            } else if fragment == nil, label == nil, name.contains("UITextFieldLabel") {
+                label = (view, name)
+            }
+            if depth < 3, queue.count < maxViews {
+                for child in view.subviews where !child.isHidden {
+                    if queue.count >= maxViews { break }
+                    queue.append((child, depth + 1))
+                }
+            }
+        }
+        return (editor, fragment ?? label)
     }
 
     override func tintColorDidChange() {

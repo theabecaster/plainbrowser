@@ -2705,6 +2705,12 @@ other indicators."
   region yet. The corner is re-read on every layout pass, and UIKit asks for one
   (`updateViewConstraints`) when the regions change, so the bar follows the region as it grows and
   shrinks back.
+- **The address field logs its text layout (2026-12-14, fix-duo-field).** The TestFlight build on
+  the Duo's inner screen draws the address field's text against its top edge while simulators and
+  Plain Dev never do, so the shipped build logs (category `duo`, notice) the field's rects, font,
+  content size category, alignment, transforms and window geometry on focus and on each change while
+  editing, off the main thread, numbers and view type names only, never text or addresses; to be
+  removed once the cause is fixed.
 
 ## The archive clears itself after 30 days (2026-11-27)
 

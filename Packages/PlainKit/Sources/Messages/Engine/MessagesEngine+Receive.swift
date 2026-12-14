@@ -421,6 +421,7 @@ extension MessagesEngine {
         // Stop before handling any row if the session changed while reading the cursor.
         guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
         var touched = Set<ID16>()
+        var unnotifiedCommitted = Set<ID16>()
         var ok = true
         let canBatch = rows.count > 1 && queueRowBeforeHandle == nil && applyAfterCommit == nil && applyAfterWrite == nil
         if !canBatch {
@@ -439,7 +440,10 @@ extension MessagesEngine {
                     break
                 }
                 do {
-                    if let conversation = try await handle(row) { touched.insert(conversation) }
+                    if let conversation = try await handle(row) {
+                        touched.insert(conversation)
+                        unnotifiedCommitted.insert(conversation)
+                    }
                 } catch {
                     handleSessionError(error, token: used)
                     let e = error as NSError
@@ -455,20 +459,46 @@ extension MessagesEngine {
                 if case .envelope(let e) = row { return e }
                 return nil
             }
-            let envelopeKeys = envelopeRows.map { ReplayKey(senderAccount: $0.senderAccount, senderDevice: $0.senderDevice, clientID: $0.clientID) }
-            let preloaded = (try? await startStore.read { db -> (held: Set<String>, replayed: Set<ReplayKey>) in
-                let held = try String.fetchSet(db, sql: "SELECT DISTINCT conversation_server_id FROM held_commit")
-                var seen = Set<ReplayKey>()
-                for key in envelopeKeys {
-                    if try db.int(
-                        "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
-                        [key.senderAccount.uuidString, key.senderDevice.uuidString, key.clientID.bytes]
-                    ) != nil {
-                        seen.insert(key)
+            struct SenderDevice: Hashable, Sendable {
+                let account: ID16
+                let device: ID16
+            }
+            var keysBySender: [SenderDevice: [ID16]] = [:]
+            for e in envelopeRows {
+                keysBySender[SenderDevice(account: e.senderAccount, device: e.senderDevice), default: []].append(e.clientID)
+            }
+            let groupedKeys = keysBySender
+            let preloaded: (held: Set<String>, replayed: Set<ReplayKey>)
+            do {
+                preloaded = try await startStore.read { db -> (held: Set<String>, replayed: Set<ReplayKey>) in
+                    let held = try String.fetchSet(db, sql: "SELECT DISTINCT conversation_server_id FROM held_commit")
+                    var seen = Set<ReplayKey>()
+                    for (sender, clientIDs) in groupedKeys {
+                        let uniqueIDs = Array(Set(clientIDs))
+                        for start in stride(from: 0, to: uniqueIDs.count, by: 200) {
+                            let chunk = uniqueIDs[start..<min(start + 200, uniqueIDs.count)]
+                            let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+                            var args = StatementArguments([sender.account.uuidString, sender.device.uuidString])
+                            args += StatementArguments(chunk.map(\.bytes))
+                            let found = try Data.fetchAll(
+                                db,
+                                sql: "SELECT client_id FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id IN (\(placeholders))",
+                                arguments: args
+                            )
+                            for raw in found {
+                                if let cid = ID16(raw) {
+                                    seen.insert(ReplayKey(senderAccount: sender.account, senderDevice: sender.device, clientID: cid))
+                                }
+                            }
+                        }
                     }
+                    return (held, seen)
                 }
-                return (held, seen)
-            }) ?? ([], [])
+            } catch {
+                let e = error as NSError
+                Self.log.error("queue preload waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                return false
+            }
             guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
             let senders = Array(Set(envelopeRows.map(\.senderAccount)))
             if !senders.isEmpty { await loadPins(senders) }
@@ -489,60 +519,95 @@ extension MessagesEngine {
             var heldCommits = preloaded.held
             var batchReplays = preloaded.replayed
             var batch: [QueueBatchOp] = []
-            var batchChainConversations = Set<ID16>()
+            // Speculative chains stay local until `writeStore.write` commits; if any early exit,
+            // cancellation, or error abandons staged rows, `defer` invalidates them in `s.chains`.
+            var stagedChains: [ID16: MembershipChain] = [:]
+            defer {
+                if !stagedChains.isEmpty, s.live {
+                    for cid in stagedChains.keys { s.chains.removeValue(forKey: cid) }
+                }
+            }
             let batchKeys = accountDataKeys()
             var stagedThrough = cursor
 
-            func flushBatch(_ ops: [QueueBatchOp], chainConversations: Set<ID16>) async throws -> (lastQ: UInt64, touched: Set<ID16>) {
-                guard let lastQ = ops.last?.q else { return (0, []) }
-                guard s.live, s.token == used, let writeStore = s.store, startStore.sameLease(writeStore) else {
-                    if s.live {
-                        for conversation in chainConversations { s.chains[conversation] = nil }
+            func flushBatch(
+                _ ops: [QueueBatchOp], chains: [ID16: MembershipChain]
+            ) async throws -> (lastQ: UInt64, touched: Set<ID16>, notified: Set<ID16>) {
+                var batchCommitted = false
+                defer {
+                    if !batchCommitted, s.live {
+                        for cid in chains.keys { s.chains.removeValue(forKey: cid) }
                     }
+                }
+                guard let lastQ = ops.last?.q else { return (0, [], []) }
+                guard s.live, s.token == used, let writeStore = s.store, startStore.sameLease(writeStore) else {
                     throw StoreRetired()
                 }
-                do {
-                    let results = try await writeStore.write { db -> [(PreparedApply, ApplyResult, ID16, ID16, Bool)] in
-                        var applied: [(PreparedApply, ApplyResult, ID16, ID16, Bool)] = []
-                        for op in ops {
-                            switch op {
-                            case .commitOnly(let q):
-                                try self.commitQueue(q, in: db)
-                            case .duplicate(let conversation, let seq, let q):
-                                try Self.noteIngest(conversation, seq: seq, in: db)
-                                try self.commitQueue(q, in: db)
-                            case .envelope(let prepared, let conversation, let sender, let endTyping, _):
-                                let result = try prepared.write(db)
-                                applied.append((prepared, result, conversation, sender, endTyping))
+                let parkedOwn = s.own
+                let parkedShownName = ownShownName
+                let parkedNow = nowMs
+                let parkedActive = active
+                let parkedVisibleConv = visibleConversation
+                let parkedWaits = waitsSQL()
+                #if DEBUG
+                let beforeCommitHook = queueBatchBeforeCommitForTest
+                #endif
+                let results = try await writeStore.write { db -> [(PreparedApply, ApplyResult, ID16, ID16, Bool)] in
+                    var applied: [(PreparedApply, ApplyResult, ID16, ID16, Bool)] = []
+                    for op in ops {
+                        switch op {
+                        case .commitOnly(let q):
+                            try Self.commitQueue(q, in: db)
+                        case .duplicate(let conversation, let seq, let q):
+                            try Self.noteIngest(conversation, seq: seq, in: db)
+                            try Self.commitQueue(q, in: db)
+                        case .envelope(let prepared, let conversation, let sender, let endTyping, _):
+                            var result = try prepared.write(db)
+                            let parked = result.parked
+                            result.parked = []
+                            applied.append((prepared, result, conversation, sender, endTyping))
+                            if !parked.isEmpty, let own = parkedOwn {
+                                let ctx = ApplyContext(
+                                    own: own, ownShownName: parkedShownName, now: parkedNow,
+                                    visible: parkedActive && parkedVisibleConv == conversation, waits: parkedWaits, keys: batchKeys
+                                )
+                                for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: conversation, context: ctx, in: db) {
+                                    applied.append((parkedPrepared, parkedResult, conversation, parkedPrepared.fields.senderAccount, false))
+                                }
                             }
                         }
-                        return applied
                     }
-                    var batchTouched = Set<ID16>()
-                    if !results.isEmpty {
-                        var committed = Set<String>()
-                        for (prepared, _, conversation, _, _) in results {
-                            committed.insert(conversation.uuidString)
-                            if case .sync(.deleteConversation(let target, _)) = prepared.body {
-                                committed.insert(target.uuidString)
-                            }
-                        }
-                        emit(.messagesCommitted(conversationIDs: Array(committed)))
-                    }
-                    for (prepared, result, conversation, sender, endTyping) in results {
-                        batchTouched.insert(conversation)
-                        await finishApplyBody(prepared, result: result, emitCommitted: false)
-                        if s.live, endTyping, s.typingIn[conversation]?[sender] != nil {
-                            s.typingEndedInBatch.append((conversation, sender))
-                        }
-                    }
-                    return (lastQ, batchTouched)
-                } catch {
-                    if s.live {
-                        for conversation in chainConversations { s.chains[conversation] = nil }
-                    }
-                    throw error
+                    #if DEBUG
+                    if let beforeCommitHook { try beforeCommitHook() }
+                    #endif
+                    return applied
                 }
+                if s.live, s.token == used, startStore.sameLease(s.store) {
+                    for (cid, updatedChain) in chains { s.chains[cid] = updatedChain }
+                    batchCommitted = true
+                }
+                var batchTouched = Set<ID16>()
+                var notified = Set<ID16>()
+                if !results.isEmpty {
+                    var committed = Set<String>()
+                    for (prepared, _, conversation, _, _) in results {
+                        notified.insert(conversation)
+                        committed.insert(conversation.uuidString)
+                        if case .sync(.deleteConversation(let target, _)) = prepared.body {
+                            notified.insert(target)
+                            committed.insert(target.uuidString)
+                        }
+                    }
+                    emit(.messagesCommitted(conversationIDs: Array(committed)))
+                }
+                for (prepared, result, conversation, sender, endTyping) in results {
+                    batchTouched.insert(conversation)
+                    await finishApplyBody(prepared, result: result, emitCommitted: false)
+                    if s.live, endTyping, s.typingIn[conversation]?[sender] != nil {
+                        s.typingEndedInBatch.append((conversation, sender))
+                    }
+                }
+                return (lastQ, batchTouched, notified)
             }
 
             for row in pendingRows {
@@ -567,7 +632,12 @@ extension MessagesEngine {
                         let plaintext: EnvelopePlaintext? = if let prekey, let sealed {
                             try? Envelope.open(sealed, prekey: prekey, recipientAccount: own.account, recipientDevice: own.device)
                         } else { nil }
-                        var candidateChain = await chain(of: e.conversationID)
+                        var candidateChain: MembershipChain?
+                        if let existing = stagedChains[e.conversationID] {
+                            candidateChain = existing
+                        } else {
+                            candidateChain = await chain(of: e.conversationID)
+                        }
                         guard s.live, s.token == used, startStore.sameLease(s.store) else {
                             ok = false
                             break
@@ -598,8 +668,7 @@ extension MessagesEngine {
                                 if !deferToSingle,
                                    let prepared = prepareApplyBody(opened, fields: Wire.EnvelopeFields(e), heldID: nil, keys: batchKeys) {
                                     if let candidateChain {
-                                        s.chains[e.conversationID] = candidateChain
-                                        batchChainConversations.insert(e.conversationID)
+                                        stagedChains[e.conversationID] = candidateChain
                                     }
                                     if e.envelopeClass != .ephemeral { batchReplays.insert(rk) }
                                     let endTyping = opened.header.envelopeClass == .message && opened.body.kind != .reaction
@@ -608,8 +677,7 @@ extension MessagesEngine {
                                 }
                             case .failed(.duplicate):
                                 if let candidateChain {
-                                    s.chains[e.conversationID] = candidateChain
-                                    batchChainConversations.insert(e.conversationID)
+                                    stagedChains[e.conversationID] = candidateChain
                                 }
                                 batch.append(.duplicate(conversation: e.conversationID, seq: e.seq, q: e.q))
                                 staged = true
@@ -624,34 +692,44 @@ extension MessagesEngine {
                 if !ok { break }
                 if staged {
                     stagedThrough = row.q
+                    #if DEBUG
+                    if let hook = queueBatchAfterStageForTest { await hook(batch.count) }
+                    #endif
                     continue
                 }
                 do {
                     if !batch.isEmpty {
                         let ops = batch
-                        let chains = batchChainConversations
+                        let chains = stagedChains
                         batch = []
-                        batchChainConversations = []
-                        let flushed = try await flushBatch(ops, chainConversations: chains)
+                        stagedChains = [:]
+                        let flushed = try await flushBatch(ops, chains: chains)
                         cursor = flushed.lastQ
                         touched.formUnion(flushed.touched)
+                        unnotifiedCommitted.subtract(flushed.notified)
                     }
                     guard s.live, s.token == used, startStore.sameLease(s.store) else {
                         ok = false
                         break
                     }
-                    if let conversation = try await handle(row) { touched.insert(conversation) }
+                    if let conversation = try await handle(row) {
+                        touched.insert(conversation)
+                        unnotifiedCommitted.insert(conversation)
+                    }
                     cursor = row.q
                     stagedThrough = row.q
                     switch row {
                     case .commit, .deviceList:
-                        if s.live, let readStore = s.store, startStore.sameLease(readStore) {
-                            heldCommits = (try? await readStore.read { db in
-                                try String.fetchSet(db, sql: "SELECT DISTINCT conversation_server_id FROM held_commit")
-                            }) ?? heldCommits
+                        guard s.live, s.token == used, let readStore = s.store, startStore.sameLease(readStore) else {
+                            ok = false
+                            break
+                        }
+                        heldCommits = try await readStore.read { db in
+                            try String.fetchSet(db, sql: "SELECT DISTINCT conversation_server_id FROM held_commit")
                         }
                     default: break
                     }
+                    if !ok { break }
                 } catch {
                     handleSessionError(error, token: used)
                     let e = error as NSError
@@ -663,12 +741,13 @@ extension MessagesEngine {
             if ok, !batch.isEmpty {
                 do {
                     let ops = batch
-                    let chains = batchChainConversations
+                    let chains = stagedChains
                     batch = []
-                    batchChainConversations = []
-                    let flushed = try await flushBatch(ops, chainConversations: chains)
+                    stagedChains = [:]
+                    let flushed = try await flushBatch(ops, chains: chains)
                     cursor = flushed.lastQ
                     touched.formUnion(flushed.touched)
+                    unnotifiedCommitted.subtract(flushed.notified)
                 } catch {
                     handleSessionError(error, token: used)
                     let e = error as NSError
@@ -677,10 +756,11 @@ extension MessagesEngine {
                 }
             }
         }
-        if !touched.isEmpty {
+        if !unnotifiedCommitted.isEmpty {
             // Move each touched chat's change count as soon as the rows commit, before the network
-            // acknowledgement (Codex round 46, item 1).
-            emit(.messagesCommitted(conversationIDs: touched.map(\.uuidString)))
+            // acknowledgement (Codex round 46, item 1). Conversations already notified by
+            // `flushBatch` are omitted so they are not emitted twice.
+            emit(.messagesCommitted(conversationIDs: unnotifiedCommitted.map(\.uuidString)))
         }
         // A batch whose session changed leaves everything after the loop to the new account's own work.
         guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
@@ -743,6 +823,10 @@ extension MessagesEngine {
 
     /// Marks `q` committed inside the transaction that holds the row's effect.
     nonisolated func commitQueue(_ q: UInt64, in db: Database) throws {
+        try Self.commitQueue(q, in: db)
+    }
+
+    nonisolated static func commitQueue(_ q: UInt64, in db: Database) throws {
         try db.execute(sql: "UPDATE account SET queue_committed = max(queue_committed, ?) WHERE id = 1", arguments: [Int64(q)])
     }
 

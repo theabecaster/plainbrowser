@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
@@ -284,8 +285,6 @@ extension MessagesEngine {
         return t
     }
 
-    private static let maxDeviceFetchConcurrency = 6
-
     /// Fetches an account's current list and prekeys, and runs the list through the pin's rules
     /// (first contact pins it `tofu`; a later list must extend the accepted one, protocol §5).
     /// Returns the server's answer; the pin and the offered prekeys are updated.
@@ -320,7 +319,7 @@ extension MessagesEngine {
     }
 
     /// Fetches `/v1/accounts/{id}/devices` for each unique account in `accounts` concurrently
-    /// (bounded to `maxDeviceFetchConcurrency`), returning answers in deterministic caller order
+    /// (bounded to `FixedChoices.messagesDeviceFetchConcurrency`), returning answers in deterministic caller order
     /// so the caller applies `offerList` sequentially without non-deterministic trust interleaving.
     func fetchDevicesBatch(_ accounts: [ID16]) async -> [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)] {
         var seen = Set<ID16>()
@@ -341,7 +340,7 @@ extension MessagesEngine {
             }
         }
         let api = self.api
-        let limit = Self.maxDeviceFetchConcurrency
+        let limit = FixedChoices.messagesDeviceFetchConcurrency
         let fetched = await withTaskGroup(of: (Int, Result<Wire.DevicesResponse, APIError>).self) { group in
             var next = 0
             var results = Array<Result<Wire.DevicesResponse, APIError>?>(repeating: nil, count: ordered.count)

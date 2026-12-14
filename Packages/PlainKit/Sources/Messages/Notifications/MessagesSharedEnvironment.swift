@@ -150,7 +150,6 @@ public final class SnapshotCache: Sendable {
         let snapshot: TrustSnapshot
     }
 
-    private static let maxEntries = 4
     private let reuseKey: Bool
     private let state = Mutex<[String: Entry]>([:])
 
@@ -215,7 +214,7 @@ public final class SnapshotCache: Sendable {
 
     private func store(_ entry: Entry) {
         state.withLock { entries in
-            if entries.count >= Self.maxEntries, entries[entry.path] == nil {
+            if entries.count >= FixedChoices.messagesSnapshotCacheCapacity, entries[entry.path] == nil {
                 entries.removeAll(keepingCapacity: true)
             }
             entries[entry.path] = entry

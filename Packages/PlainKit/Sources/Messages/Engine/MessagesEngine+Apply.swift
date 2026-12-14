@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PerfSignposts
@@ -7,6 +8,15 @@ import PlainSQLite
 // rules of ConversationLedger): the message or the effect, its replay record and the queue
 // cursor, in one transaction.
 extension MessagesEngine {
+    struct ApplyContext: Sendable {
+        let own: OwnIdentity
+        let ownShownName: String
+        let now: UInt64
+        let visible: Bool
+        let waits: String
+        let keys: AccountData.Keys?
+    }
+
     struct PreparedApply: Sendable {
         let fields: Wire.EnvelopeFields
         let body: Body
@@ -38,11 +48,27 @@ extension MessagesEngine {
         keys preloadedKeys: AccountData.Keys? = nil
     ) -> PreparedApply? {
         guard let s = scope, s.store != nil, let own = s.own else { return nil }
-        let now = nowMs
+        let context = ApplyContext(
+            own: own,
+            ownShownName: ownShownName,
+            now: nowMs,
+            visible: active && visibleConversation == fields.conversationID,
+            waits: waitsSQL(),
+            keys: preloadedKeys ?? accountDataKeys()
+        )
+        return Self.makePreparedApply(opened, fields: fields, heldID: heldID, history: history, context: context)
+    }
+
+    nonisolated static func makePreparedApply(
+        _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
+        context: ApplyContext
+    ) -> PreparedApply {
+        let own = context.own
+        let now = context.now
         let header = opened.header
         // On screen only while Plain is active: a message a background send's queue read takes
         // is not read by anyone yet.
-        let visible = active && visibleConversation == fields.conversationID
+        let visible = context.visible
         let metN: String? = if case .unknown(kind: "met") = opened.body { BodyEncoder.metNonce(opened.plaintext.body) } else { nil }
         let evidence = SignedBlob.encode(opened.plaintext.headerBytes, SignedBlob.encode(opened.plaintext.body, opened.plaintext.sig))
         let notify = opened.notify
@@ -50,10 +76,10 @@ extension MessagesEngine {
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
         // One read of the account's keys, for the record and for what the effect erases.
-        let keys = preloadedKeys ?? accountDataKeys()
-        let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields, keys: keys) : nil
-        let waits = waitsSQL()
-        let received = ReceivedMentions(opened, own: own, ownName: ownShownName)
+        let keys = context.keys
+        let record = history == nil && heldID != -1 ? Self.historyRecord(opened, fields: fields, keys: keys) : nil
+        let waits = context.waits
+        let received = ReceivedMentions(opened, own: own, ownName: context.ownShownName)
 
         @Sendable func effect(_ db: Database) throws -> ApplyResult {
             var result = ApplyResult()
@@ -77,7 +103,7 @@ extension MessagesEngine {
                 try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID])
             } else {
                 try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
-                try self.commitQueue(fields.q, in: db)
+                try Self.commitQueue(fields.q, in: db)
             }
             // A word about a group's name or photo for a chat this account deleted or is no
             // longer in is ignored whole: not applied below, and not kept for the history log
@@ -825,6 +851,32 @@ extension MessagesEngine {
         await applyParked(result.parked, conversation: fields.conversationID)
     }
 
+    /// Applies parked effects immediately inside the same database transaction right after their
+    /// target message or snapshot is written, deleting each applied row from `pending_effect`.
+    /// Running parked effects inline preserves sequential ordering against later effects in the
+    /// same batch (for example, an earlier parked edit before a newer edit in the same batch).
+    nonisolated static func applyParkedInTransaction(
+        _ effects: [ParkedEffect], conversation: ID16, context: ApplyContext, in db: Database
+    ) throws -> [(PreparedApply, ApplyResult)] {
+        guard !effects.isEmpty else { return [] }
+        var applied: [(PreparedApply, ApplyResult)] = []
+        applied.reserveCapacity(effects.count)
+        for parked in effects {
+            if let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
+               let h = try? EnvelopeHeader(parsing: headerBytes), let bodyJSON = try? StrictJSON.parse(bodyBytes),
+               let parsed = try? Body.parse(bodyJSON) {
+                let p = EnvelopePlaintext(header: h, headerBytes: headerBytes, body: bodyBytes, sig: sig, bucket: MessagesRules.paddingBuckets[0])
+                let again = OpenedEnvelope(plaintext: p, body: parsed, notify: h.notify, mentionRanges: MessageMentions.ranges(inBody: bodyJSON))
+                let fields = Wire.EnvelopeFields(q: 0, seq: parked.seq, at: h.senderTs, conversationID: conversation, header: h)
+                let prepared = Self.makePreparedApply(again, fields: fields, heldID: -1, history: nil, context: context)
+                let result = try prepared.write(db)
+                applied.append((prepared, result))
+            }
+            try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [parked.id])
+        }
+        return applied
+    }
+
     /// Effects that waited for their message: each is opened again as if it had just come, and
     /// leaves the parked table only once it is applied, so a quit in between loses nothing.
     func applyParked(_ effects: [ParkedEffect], conversation: ID16) async {
@@ -884,8 +936,9 @@ extension MessagesEngine {
     }
 
     /// Unsend removes the picture's file with its row: files nothing names are deleted. A single
-    /// read picks the candidates; one `store.write` transaction then computes `namedAttachmentFiles`
-    /// once, unlinks every still-unnamed candidate, and clears its `file_removal` record atomically.
+    /// read picks the candidates; bounded `store.write` chunks then compute `namedAttachmentFiles`
+    /// once per chunk, unlink still-unnamed candidates, and clear their `file_removal` records
+    /// atomically without monopolizing the writer across thousands of files.
     func sweepAttachmentFiles() async {
         guard let s = scope, let startStore = s.store, let directory = attachmentsFolder() else { return }
         guard let initial = try? await startStore.read({ db -> (marked: [String], named: Set<String>) in
@@ -915,30 +968,41 @@ extension MessagesEngine {
             guard let written = fileModificationDate(at: url), Date().timeIntervalSince(written) > 60 else { continue }
             orphanCandidates.append(file)
         }
-        guard !markedCandidates.isEmpty || !orphanCandidates.isEmpty else { return }
-        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
-        let markedToSweep = markedCandidates
-        let orphansToSweep = orphanCandidates
-        await writeStore.attempt("messages.sweepFile") { db -> Void in
-            let liveNamed = try Self.namedAttachmentFiles(in: db)
-            let fileManager = FileManager.default
-            for name in markedToSweep where !liveNamed.contains(name) {
-                let url = directory.appending(path: name)
-                let gone: Bool
-                do {
-                    try fileManager.removeItem(at: url)
-                    gone = true
-                } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
-                    gone = true
-                } catch {
-                    gone = false
+        enum SweepItem: Sendable {
+            case marked(String)
+            case orphan(String)
+        }
+        let work = markedCandidates.map(SweepItem.marked) + orphanCandidates.map(SweepItem.orphan)
+        guard !work.isEmpty else { return }
+        let chunkSize = FixedChoices.messagesAttachmentSweepChunkSize
+        for start in stride(from: 0, to: work.count, by: chunkSize) {
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+            let chunk = Array(work[start..<min(start + chunkSize, work.count)])
+            await writeStore.attempt("messages.sweepFile") { db -> Void in
+                let liveNamed = try Self.namedAttachmentFiles(in: db)
+                let fileManager = FileManager.default
+                for item in chunk {
+                    switch item {
+                    case .marked(let name):
+                        guard !liveNamed.contains(name) else { continue }
+                        let url = directory.appending(path: name)
+                        let gone: Bool
+                        do {
+                            try fileManager.removeItem(at: url)
+                            gone = true
+                        } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
+                            gone = true
+                        } catch {
+                            gone = false
+                        }
+                        if gone {
+                            try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name])
+                        }
+                    case .orphan(let file):
+                        guard !liveNamed.contains(file) else { continue }
+                        try? fileManager.removeItem(at: directory.appending(path: file))
+                    }
                 }
-                if gone {
-                    try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name])
-                }
-            }
-            for file in orphansToSweep where !liveNamed.contains(file) {
-                try? fileManager.removeItem(at: directory.appending(path: file))
             }
         }
     }

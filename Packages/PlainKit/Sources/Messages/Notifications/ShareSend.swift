@@ -258,8 +258,9 @@ struct ShareSender: Sendable {
         let bearer = Base64URL.encode(token)
         let memberAccounts = conversation.members.map(\.account)
         // Fetch the first member after checking `stillCurrent`, then fan out remaining members
-        // concurrently (bounded to 6) so a session end mark published during the first request
-        // stops before any subsequent member is fetched, while large groups avoid N sequential RTTs.
+        // concurrently (bounded to `FixedChoices.messagesDeviceFetchConcurrency`) so a session end
+        // mark published during the first request stops before any subsequent member is fetched,
+        // while large groups avoid N sequential RTTs.
         var answers = Array<Wire.DevicesResponse?>(repeating: nil, count: memberAccounts.count)
         if let first = memberAccounts.first {
             try await stillCurrent(session, token: token)
@@ -271,7 +272,7 @@ struct ShareSender: Sendable {
             let fetched: [Result<Wire.DevicesResponse, any Error>?] = await withTaskGroup(
                 of: (Int, Result<Wire.DevicesResponse, any Error>).self
             ) { group in
-                let maxConcurrent = 6
+                let maxConcurrent = FixedChoices.messagesDeviceFetchConcurrency
                 var next = 0
                 var results = Array<Result<Wire.DevicesResponse, any Error>?>(repeating: nil, count: remaining.count)
                 var stopped = false
@@ -291,6 +292,7 @@ struct ShareSender: Sendable {
                 }
                 while let (idx, res) = await group.next() {
                     results[idx] = res
+                    if case .failure(let error) = res, case Refusal.ended = error { stopped = true }
                     if !stopped, next < remaining.count {
                         do {
                             try await self.stillCurrent(session, token: token)
@@ -312,6 +314,18 @@ struct ShareSender: Sendable {
                     }
                 }
                 return results
+            }
+            // Scan all completed results for a session-ending outcome before throwing ordinary
+            // per-member errors (such as `.offline`), so session-end handling always runs.
+            for case .failure(let error)? in fetched {
+                if case Refusal.ended(let ended) = error {
+                    throw Refusal.ended(ended)
+                }
+            }
+            for case .failure(let error)? in fetched {
+                if case Refusal.failed(.signedOut) = error {
+                    throw Refusal.failed(.signedOut)
+                }
             }
             for (offset, res) in fetched.enumerated() {
                 guard let res else {

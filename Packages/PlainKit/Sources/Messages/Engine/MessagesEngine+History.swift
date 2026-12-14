@@ -74,7 +74,7 @@ extension MessagesEngine {
     }
 
     /// The record of an envelope this device accepted, and its id.
-    func historyRecord(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, keys: AccountData.Keys?) -> (id: Data, plain: Data)? {
+    nonisolated static func historyRecord(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, keys: AccountData.Keys?) -> (id: Data, plain: Data)? {
         let isMet: Bool = if case .unknown(kind: "met") = opened.body { BodyEncoder.metNonce(opened.plaintext.body) != nil } else { false }
         guard Self.isRecorded(opened.body, met: isMet), let keys else { return nil }
         let record = HistoryRecord.envelope(.init(
@@ -650,15 +650,69 @@ extension MessagesEngine {
             }
             guard !page.records.isEmpty else { return true }
             let ids = page.records.map(\.id.data)
-            let (seen, knownConversations) = (try? await store.read { db -> (Set<Data>, Set<String>) in
-                let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
-                let seen = try Data.fetchSet(
-                    db, sql: "SELECT record_id FROM history_seen WHERE record_id IN (\(placeholders))",
-                    arguments: StatementArguments(ids)
-                )
-                let convs = try String.fetchSet(db, sql: "SELECT server_id FROM conversation")
-                return (seen, convs)
-            }) ?? ([], [])
+            let seen: Set<Data>
+            do {
+                seen = try await store.read { db in
+                    let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+                    return try Data.fetchSet(
+                        db, sql: "SELECT record_id FROM history_seen WHERE record_id IN (\(placeholders))",
+                        arguments: StatementArguments(ids)
+                    )
+                }
+            } catch {
+                let e = error as NSError
+                Self.log.error("history preload waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
+                await publishHistory(touched)
+                return false
+            }
+            guard s.live, s.token == token, store.sameLease(s.store) else { return false }
+
+            enum Preopened {
+                case seen
+                case opened(HistoryOpened)
+            }
+            var preopened: [Preopened] = []
+            preopened.reserveCapacity(page.records.count)
+            var pageConversationIDs = Set<String>()
+            for stored in page.records {
+                if seen.contains(stored.id.data) {
+                    preopened.append(.seen)
+                } else {
+                    let opened = keys.openRecord(id: stored.id.data, blob: stored.blob.data)
+                    preopened.append(.opened(opened))
+                    if case .record(let record) = opened {
+                        switch record {
+                        case .envelope(let e): pageConversationIDs.insert(e.conversation.uuidString)
+                        case .snapshot(let snap): pageConversationIDs.insert(snap.conversation.uuidString)
+                        case .deleted, .unsent: break
+                        }
+                    }
+                }
+            }
+
+            let knownConversations: Set<String>
+            if pageConversationIDs.isEmpty {
+                knownConversations = []
+            } else {
+                let convList = Array(pageConversationIDs)
+                do {
+                    knownConversations = try await store.read { db in
+                        let placeholders = Array(repeating: "?", count: convList.count).joined(separator: ",")
+                        return try String.fetchSet(
+                            db, sql: "SELECT server_id FROM conversation WHERE server_id IN (\(placeholders))",
+                            arguments: StatementArguments(convList)
+                        )
+                    }
+                } catch {
+                    let e = error as NSError
+                    Self.log.error("history preload waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                    if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
+                    await publishHistory(touched)
+                    return false
+                }
+            }
+            guard s.live, s.token == token, store.sameLease(s.store) else { return false }
 
             enum BatchOp: Sendable {
                 case markSeen(Data)
@@ -669,16 +723,27 @@ extension MessagesEngine {
             enum BatchOutcome: Sendable {
                 case none
                 case envelope(PreparedApply, ApplyResult, ID16)
-                case snapshot(HistoryRecord.Snapshot, parked: [ParkedEffect]?, forgetCopy: Bool)
+                case snapshot(HistoryRecord.Snapshot, changed: Bool, forgetCopy: Bool)
             }
 
             var batch: [BatchOp] = []
-            var through = cursor
+            var stagedThrough = cursor
+            var committedThrough = cursor
             var savedCursor = cursor
             let canBatch = applyAfterCommit == nil && applyAfterWrite == nil
 
             func flushBatch(_ ops: [BatchOp], upTo targetCursor: UInt64) async throws -> Set<ID16> {
                 guard !ops.isEmpty else { return [] }
+                guard s.live, s.token == token, store.sameLease(s.store) else { throw StoreRetired() }
+                let parkedOwn = s.own
+                let parkedShownName = ownShownName
+                let parkedNow = nowMs
+                let parkedActive = active
+                let parkedVisibleConv = visibleConversation
+                let parkedWaits = waitsSQL()
+                #if DEBUG
+                let beforeCommitHook = historyBatchBeforeCommitForTest
+                #endif
                 let outcomes = try await store.write("messages.historyBatch") { db -> [BatchOutcome] in
                     var out: [BatchOutcome] = []
                     out.reserveCapacity(ops.count)
@@ -695,15 +760,38 @@ extension MessagesEngine {
                             try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
                             out.append(.none)
                         case .envelope(let prepared, let conv):
-                            let result = try prepared.write(db)
+                            var result = try prepared.write(db)
+                            let parked = result.parked
+                            result.parked = []
                             out.append(.envelope(prepared, result, conv))
+                            if !parked.isEmpty, let own = parkedOwn {
+                                let ctx = ApplyContext(
+                                    own: own, ownShownName: parkedShownName, now: parkedNow,
+                                    visible: parkedActive && parkedVisibleConv == conv, waits: parkedWaits, keys: keys
+                                )
+                                for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: conv, context: ctx, in: db) {
+                                    out.append(.envelope(parkedPrepared, parkedResult, conv))
+                                }
+                            }
                         case .snapshot(let id, let snap, let value, let ownAccount, let now, let snapKeys):
                             let (parked, forgetCopy) = try Self.writeHistorySnapshot(
                                 snap, value: value, id: id, ownAccount: ownAccount, now: now, keys: snapKeys, in: db
                             )
-                            out.append(.snapshot(snap, parked: parked, forgetCopy: forgetCopy))
+                            out.append(.snapshot(snap, changed: parked != nil, forgetCopy: forgetCopy))
+                            if let parked, !parked.isEmpty, let own = parkedOwn {
+                                let ctx = ApplyContext(
+                                    own: own, ownShownName: parkedShownName, now: now,
+                                    visible: parkedActive && parkedVisibleConv == snap.conversation, waits: parkedWaits, keys: snapKeys
+                                )
+                                for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: snap.conversation, context: ctx, in: db) {
+                                    out.append(.envelope(parkedPrepared, parkedResult, snap.conversation))
+                                }
+                            }
                         }
                     }
+                    #if DEBUG
+                    if let beforeCommitHook { try beforeCommitHook() }
+                    #endif
                     try db.setEngineValue("history.cursor", Data(String(targetCursor).utf8))
                     return out
                 }
@@ -720,8 +808,8 @@ extension MessagesEngine {
                                 committed.insert(target.uuidString)
                             }
                         }
-                    case .snapshot(let snap, let parked, _):
-                        if parked != nil { batchTouched.insert(snap.conversation) }
+                    case .snapshot(let snap, let changed, _):
+                        if changed { batchTouched.insert(snap.conversation) }
                     }
                 }
                 if !committed.isEmpty { emit(.messagesCommitted(conversationIDs: Array(committed))) }
@@ -730,17 +818,19 @@ extension MessagesEngine {
                     case .none: break
                     case .envelope(let prepared, let result, _):
                         await finishApplyBody(prepared, result: result, emitCommitted: false)
-                    case .snapshot(let snap, let parked, let forgetCopy):
+                    case .snapshot(_, _, let forgetCopy):
                         if forgetCopy { Task { await self.flushHistory() } }
-                        if let parked, !parked.isEmpty { await applyParked(parked, conversation: snap.conversation) }
                     }
                 }
                 return batchTouched
             }
 
-            for stored in page.records {
-                if !seen.contains(stored.id.data) {
-                    switch keys.openRecord(id: stored.id.data, blob: stored.blob.data) {
+            for (stored, item) in zip(page.records, preopened) {
+                switch item {
+                case .seen:
+                    break
+                case .opened(let openedRecord):
+                    switch openedRecord {
                     case .record(let record):
                         var handledInBatch = false
                         if canBatch {
@@ -759,6 +849,7 @@ extension MessagesEngine {
                                     default: false
                                     }
                                     if !isErasure, let key = await pin(of: e.header.senderAccount)?.historicalDeviceKey(e.header.senderDevice) {
+                                        guard s.live, s.token == token, store.sameLease(s.store) else { return false }
                                         let plaintext = EnvelopePlaintext(
                                             header: e.header, headerBytes: e.headerBytes, body: e.body, sig: e.sig, bucket: MessagesRules.paddingBuckets[0]
                                         )
@@ -803,17 +894,18 @@ extension MessagesEngine {
                                 if !batch.isEmpty {
                                     let ops = batch
                                     batch = []
-                                    touched.formUnion(try await flushBatch(ops, upTo: through))
-                                    savedCursor = through
+                                    touched.formUnion(try await flushBatch(ops, upTo: stagedThrough))
+                                    committedThrough = stagedThrough
+                                    savedCursor = stagedThrough
                                 }
                                 if try await applyHistory(record, id: stored.id.data, keys: keys) { touched.insert(record.conversation) }
                             } catch {
                                 // No answer about the sender's keys, or its write failed: the cursor
-                                // stays before it.
+                                // stays at what actually committed — never past a rolled-back batch.
                                 let e = error as NSError
                                 Self.log.error("history record waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
                                 if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
-                                if through > savedCursor { await saveHistoryCursor(through) }
+                                if committedThrough > savedCursor { await saveHistoryCursor(committedThrough) }
                                 await publishHistory(touched)
                                 return false
                             }
@@ -827,24 +919,27 @@ extension MessagesEngine {
                         }
                     }
                 }
-                through = stored.pos
+                stagedThrough = stored.pos
+                if batch.isEmpty { committedThrough = stored.pos }
             }
             var cursorError: (any Error)?
             if !batch.isEmpty {
                 do {
                     let ops = batch
                     batch = []
-                    touched.formUnion(try await flushBatch(ops, upTo: through))
-                    savedCursor = through
+                    touched.formUnion(try await flushBatch(ops, upTo: stagedThrough))
+                    committedThrough = stagedThrough
+                    savedCursor = stagedThrough
                 } catch {
                     let e = error as NSError
                     Self.log.error("history record waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
                     if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
+                    if committedThrough > savedCursor { await saveHistoryCursor(committedThrough) }
                     await publishHistory(touched)
                     return false
                 }
-            } else if through > savedCursor {
-                cursorError = await saveHistoryCursor(through)
+            } else if committedThrough > savedCursor {
+                cursorError = await saveHistoryCursor(committedThrough)
             }
             await publishHistory(touched)
             // Not stored: this pass stops rather than reading the same page again and again.
@@ -852,7 +947,7 @@ extension MessagesEngine {
                 retryHistoryAfterWriteFailure(flush: false, error: cursorError)
                 return false
             }
-            if through >= page.head { return true }
+            if committedThrough >= page.head { return true }
         }
         return true
     }

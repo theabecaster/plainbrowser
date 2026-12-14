@@ -281,3 +281,21 @@ extension FixedChoices {
     /// that arrive closer together than they left. A "stopped" inside the gap waits for its end.
     public static let messagesTypingMinGap: TimeInterval = 3.5
 }
+
+// Batching, caching and cleanup bounds (Messages performance).
+extension FixedChoices {
+    /// Simultaneous `/v1/accounts/{id}/devices` fetches allowed when sealing to a group in the
+    /// app or Share extension: 6 matches URLSession's per-host comfort zone, cutting a 30-member
+    /// group from 30 sequential round trips to about 5 without spiking rate limits or memory in
+    /// an extension.
+    public static let messagesDeviceFetchConcurrency = 6
+    /// Maximum verified `TrustSnapshot` entries kept in `SnapshotCache` keyed by path and POSIX
+    /// `stat`: normal operation holds one App Group snapshot file, and 4 leaves room for tests or
+    /// container transitions without unbounded memory growth.
+    public static let messagesSnapshotCacheCapacity = 4
+    /// Maximum attachment file removals performed inside a single SQLite write transaction during
+    /// `sweepAttachmentFiles`: small cleanups finish in one transaction, while clearing a large
+    /// media conversation yields the writer lock between chunks so incoming messages and sends
+    /// never stall behind thousands of unlinks.
+    public static let messagesAttachmentSweepChunkSize = 64
+}

@@ -129,4 +129,44 @@ import Testing
             #expect(outcomes == [true, true, true, true, true], "\(literal)")
         }
     }
+
+    @Test func fastPathMatchesDateFormatterAndCalendarAcrossBoundaries() {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+
+        let samples: [Date] = [
+            // Pre-1583 Julian cutover fallback
+            Date(timeIntervalSince1970: -62_135_596_800 + 86_400),
+            Date(timeIntervalSince1970: -12_219_292_800), // 1582-10-15
+            // First and last fast-path years, leap days, pre-1970 negative timestamps, rollover
+            utc(1583, 1, 1, 0, 0, 0, ms: 0),
+            utc(1900, 2, 28, 23, 59, 59, ms: 999),
+            utc(1969, 12, 31, 23, 59, 59, ms: 999),
+            Date(timeIntervalSince1970: -0.0001),
+            Date(timeIntervalSince1970: -0.0009),
+            Date(timeIntervalSince1970: -1.0005),
+            Date(timeIntervalSince1970: 1.9999),
+            utc(2000, 2, 29, 12, 34, 56, ms: 789),
+            utc(2001, 1, 1, 0, 0, 0, ms: 0),
+            utc(2024, 2, 29, 23, 59, 59, ms: 999),
+            utc(2100, 3, 1, 0, 0, 0, ms: 1),
+            utc(9999, 12, 31, 23, 59, 59, ms: 999),
+            Date(timeIntervalSince1970: 253_402_300_799.9996), // rolls into year 10000
+        ]
+        for date in samples {
+            let expected = formatter.string(from: date)
+            #expect(date.databaseValue == .text(expected), "\(expected)")
+            if expected.count == 23 {
+                let reparsed = parse(expected)
+                #expect(reparsed != nil, "\(expected)")
+                #expect(reparsed?.databaseValue == .text(expected), "\(expected)")
+            }
+        }
+        // Out-of-range components and pre-1583 text still fall back to Calendar identically.
+        for text in ["0001-01-01 00:00:00.000", "1582-10-04 12:00:00.000", "2024-02-30", "2024-13-01", "2024-01-02 25:00"] {
+            #expect(parse(text) != nil, "\(text)")
+        }
+    }
 }

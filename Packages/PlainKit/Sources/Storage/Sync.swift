@@ -207,6 +207,81 @@ public enum SyncPayload: Hashable, Sendable {
     case device(tabs: [DeviceTab])
 }
 
+/// One record fetched from iCloud, applied as part of a batched write.
+public struct SyncIncomingRecord: Sendable {
+    public var recordName: String
+    public var payload: SyncPayload
+    public var modifiedAt: Date
+    public var systemFields: Data?
+
+    public init(recordName: String, payload: SyncPayload, modifiedAt: Date, systemFields: Data?) {
+        self.recordName = recordName
+        self.payload = payload
+        self.modifiedAt = modifiedAt
+        self.systemFields = systemFields
+    }
+}
+
+/// A fetched profile record whose remote value won over local state during `applySyncRecords`.
+public struct SyncAppliedProfile: Sendable, Hashable {
+    public var id: ProfileID
+    public var name: String
+    public var position: Int
+
+    public init(id: ProfileID, name: String, position: Int) {
+        self.id = id
+        self.name = name
+        self.position = position
+    }
+}
+
+/// One outbox item read in a single batched push snapshot.
+public struct SyncOutboxSnapshot: Sendable {
+    public var change: SyncChange
+    public var recordName: String?
+    public var value: SyncSnapshot.Value
+    public var systemFields: Data?
+    public var lastHash: String?
+}
+
+/// One record iCloud acknowledged saving, applied in a batched write.
+public struct SyncSavedRecord: Sendable {
+    public var recordName: String
+    public var systemFields: Data
+    public var hash: String?
+    public var modifiedAt: Date?
+    public var revision: Int64?
+
+    public init(recordName: String, systemFields: Data, hash: String?, modifiedAt: Date?, revision: Int64?) {
+        self.recordName = recordName
+        self.systemFields = systemFields
+        self.hash = hash
+        self.modifiedAt = modifiedAt
+        self.revision = revision
+    }
+}
+
+/// Outcome of applying a batch of acknowledged saves.
+public struct SyncSavedBatchResult: Sendable {
+    /// Loser record names to delete in iCloud, keyed by their winning record name.
+    public var losers: [String: [String]]
+    /// Record names whose entity was `.device` (main database).
+    public var savedDeviceRecordNames: [String]
+}
+
+/// One record whose deletion iCloud acknowledged (or reported missing), applied in a batched write.
+public struct SyncDeletedRecord: Sendable {
+    public var recordName: String
+    public var revision: Int64?
+    public var isPlainZone: Bool
+
+    public init(recordName: String, revision: Int64?, isPlainZone: Bool) {
+        self.recordName = recordName
+        self.revision = revision
+        self.isPlainZone = isPlainZone
+    }
+}
+
 extension SyncSchema {
     /// Records a history delete for every device, in the delete's own transaction. Only while
     /// this database syncs; the visits it removes mark their pages through the triggers.
@@ -580,9 +655,14 @@ extension AppDatabase {
     }
 
     private static func removeSyncStateName(_ name: String, from key: String, in db: Database) throws {
+        try removeSyncStateNames([name], from: key, in: db)
+    }
+
+    private static func removeSyncStateNames(_ removed: Set<String>, from key: String, in db: Database) throws {
+        guard !removed.isEmpty else { return }
         var names = try syncStateNames(key, in: db)
         let before = names.count
-        names.removeAll { $0 == name }
+        names.removeAll { removed.contains($0) }
         guard names.count != before else { return }
         if names.isEmpty {
             try db.execute(sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [key])
@@ -679,19 +759,226 @@ extension AppDatabase {
     /// `entity`'s record name: the one it has, or a new one (`proposed`, else a random UUID) when
     /// `creating`.
     public func syncRecordName(for entity: SyncEntity, creating: Bool = true, proposed: String? = nil) async throws -> String? {
-        try await writer.write { db in
+        if !creating {
+            return try await writer.read { db in
+                try String.fetchOne(
+                    db, sql: "SELECT recordName FROM \(Schema.syncRecord) WHERE kind = ? AND key = ?",
+                    arguments: [entity.kind.rawValue, entity.key])
+            }
+        }
+        return try await writer.write { db in
             if let name = try String.fetchOne(
                 db, sql: "SELECT recordName FROM \(Schema.syncRecord) WHERE kind = ? AND key = ?",
                 arguments: [entity.kind.rawValue, entity.key]) {
                 return name
             }
-            guard creating else { return nil }
             let name = proposed ?? UUID().uuidString
             try db.execute(
                 sql: "INSERT INTO \(Schema.syncRecord) (kind, key, recordName) VALUES (?, ?, ?)",
                 arguments: [entity.kind.rawValue, entity.key, name]
             )
             return name
+        }
+    }
+
+    /// Reads snapshots for `changes` in a single read transaction, avoiding per-item transactions
+    /// during `pushOutbox`.
+    public func syncOutboxSnapshots(for changes: [SyncChange], now: Date = Date()) async throws -> [SyncOutboxSnapshot] {
+        guard !changes.isEmpty else { return [] }
+        return try await writer.read { db in
+            let since = try Self.eligibleSince(in: db)
+            let recordStatement = try db.cachedStatement(
+                sql: "SELECT recordName, systemFields, lastHash FROM \(Schema.syncRecord) WHERE kind = ? AND key = ?"
+            )
+            let excludedStatement = try db.cachedStatement(
+                sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?)"
+            )
+            var snapshots: [SyncOutboxSnapshot] = []
+            snapshots.reserveCapacity(changes.count)
+            for change in changes {
+                let entity = change.entity
+                var recordName: String?
+                var systemFields: Data?
+                var lastHash: String?
+                if let recordRow = try Row.fetchCursor(
+                    recordStatement, arguments: [entity.kind.rawValue, entity.key]).next() {
+                    recordName = recordRow[0]
+                    systemFields = recordRow[1]
+                    lastHash = recordRow[2]
+                }
+                let excluded = try Bool.fetchOne(excludedStatement, arguments: [entity.kind.rawValue, entity.key]) ?? false
+                let value: SyncSnapshot.Value = excluded
+                    ? .excluded
+                    : try Self.payload(for: entity, now: now, checkExcluded: false, eligibleSince: .some(since), in: db)
+                        .map { .value($0) } ?? .gone
+                snapshots.append(SyncOutboxSnapshot(
+                    change: change, recordName: recordName, value: value,
+                    systemFields: systemFields, lastHash: lastHash))
+            }
+            return snapshots
+        }
+    }
+
+    /// Commits a batched `pushOutbox` pass in one write transaction: marks already-settled outbox
+    /// items sent, creates record names for new items, and takes losers for echoed winners.
+    public func commitSyncPush(
+        markSent: [(entity: SyncEntity, revision: Int64)],
+        createRecordNames: [(entity: SyncEntity, proposed: String?)],
+        takeLosersFor winners: [String]
+    ) async throws -> (createdNames: [SyncEntity: String], losers: [String: [String]]) {
+        guard !markSent.isEmpty || !createRecordNames.isEmpty || !winners.isEmpty else {
+            return ([:], [:])
+        }
+        return try await writer.write { db in
+            if !markSent.isEmpty {
+                let deleteOutbox = try db.cachedStatement(
+                    sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ? AND revision = ?"
+                )
+                for item in markSent {
+                    try deleteOutbox.execute(arguments: [item.entity.kind.rawValue, item.entity.key, item.revision])
+                }
+            }
+            var createdNames: [SyncEntity: String] = [:]
+            if !createRecordNames.isEmpty {
+                createdNames.reserveCapacity(createRecordNames.count)
+                let selectName = try db.cachedStatement(
+                    sql: "SELECT recordName FROM \(Schema.syncRecord) WHERE kind = ? AND key = ?"
+                )
+                let insertName = try db.cachedStatement(
+                    sql: "INSERT INTO \(Schema.syncRecord) (kind, key, recordName) VALUES (?, ?, ?)"
+                )
+                for item in createRecordNames {
+                    if let existing = try String.fetchOne(
+                        selectName, arguments: [item.entity.kind.rawValue, item.entity.key]) {
+                        createdNames[item.entity] = existing
+                    } else {
+                        let name = item.proposed ?? UUID().uuidString
+                        try insertName.execute(arguments: [item.entity.kind.rawValue, item.entity.key, name])
+                        createdNames[item.entity] = name
+                    }
+                }
+            }
+            var losersByWinner: [String: [String]] = [:]
+            if !winners.isEmpty {
+                let selectLosers = try db.cachedStatement(
+                    sql: "SELECT recordName FROM \(Schema.syncLoser) WHERE winnerName = ?"
+                )
+                let deleteLosers = try db.cachedStatement(
+                    sql: "DELETE FROM \(Schema.syncLoser) WHERE winnerName = ?"
+                )
+                for winner in winners {
+                    let losers = try String.fetchAll(selectLosers, arguments: [winner])
+                    if !losers.isEmpty {
+                        try deleteLosers.execute(arguments: [winner])
+                        losersByWinner[winner] = losers
+                    }
+                }
+            }
+            return (createdNames, losersByWinner)
+        }
+    }
+
+    /// Applies a batch of acknowledged saves in one write transaction: updates system fields,
+    /// clears outbox revisions, collects merged losers, updates stored favorites order if saved,
+    /// and clears the device purge marker if this device's record was saved.
+    public func recordSyncSaves(_ saves: [SyncSavedRecord]) async throws -> SyncSavedBatchResult {
+        guard !saves.isEmpty else { return SyncSavedBatchResult(losers: [:], savedDeviceRecordNames: []) }
+        return try await writer.write { db in
+            let updateRecord = try db.cachedStatement(
+                sql: """
+                UPDATE \(Schema.syncRecord) SET systemFields = ?, lastHash = COALESCE(?, lastHash),
+                    modifiedAt = COALESCE(?, modifiedAt)
+                WHERE recordName = ?
+                """
+            )
+            let selectEntity = try db.cachedStatement(
+                sql: "SELECT kind, key FROM \(Schema.syncRecord) WHERE recordName = ?"
+            )
+            let selectLosers = try db.cachedStatement(
+                sql: "SELECT recordName FROM \(Schema.syncLoser) WHERE winnerName = ?"
+            )
+            let deleteLosers = try db.cachedStatement(
+                sql: "DELETE FROM \(Schema.syncLoser) WHERE winnerName = ?"
+            )
+            let deleteOutbox = try db.cachedStatement(
+                sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ? AND revision = ?"
+            )
+            var losersByWinner: [String: [String]] = [:]
+            var savedDeviceRecordNames: [String] = []
+            var savedFavoritesOrder = false
+            for save in saves {
+                try updateRecord.execute(arguments: [save.systemFields, save.hash, save.modifiedAt, save.recordName])
+                let entity: SyncEntity?
+                if let row = try Row.fetchCursor(selectEntity, arguments: [save.recordName]).next(),
+                   let kind = SyncKind(rawValue: row[0] as String) {
+                    entity = SyncEntity(kind, row[1] as String)
+                } else {
+                    entity = nil
+                }
+                if save.hash != nil, entity?.kind == .favoritesOrder {
+                    savedFavoritesOrder = true
+                }
+                let losers = try String.fetchAll(selectLosers, arguments: [save.recordName])
+                if !losers.isEmpty {
+                    try deleteLosers.execute(arguments: [save.recordName])
+                    losersByWinner[save.recordName] = losers
+                }
+                if let entity {
+                    if let revision = save.revision {
+                        try deleteOutbox.execute(arguments: [entity.kind.rawValue, entity.key, revision])
+                    }
+                    if entity.kind == .device {
+                        savedDeviceRecordNames.append(save.recordName)
+                    }
+                }
+            }
+            if savedFavoritesOrder {
+                try Self.storeFavoritesOrder(try Self.favoritesInOrder(db).map(\.url.absoluteString), in: db)
+            }
+            if !savedDeviceRecordNames.isEmpty {
+                try db.execute(
+                    sql: "DELETE FROM \(Schema.syncState) WHERE key = ?",
+                    arguments: [SyncSchema.devicePurgedKey])
+            }
+            return SyncSavedBatchResult(losers: losersByWinner, savedDeviceRecordNames: savedDeviceRecordNames)
+        }
+    }
+
+    /// Forgets a batch of deleted (or already-missing) records in one write transaction.
+    public func forgetSyncDeleted(_ deletions: [SyncDeletedRecord]) async throws {
+        guard !deletions.isEmpty else { return }
+        try await writer.write { db in
+            let selectEntity = try db.cachedStatement(
+                sql: "SELECT kind, key FROM \(Schema.syncRecord) WHERE recordName = ?"
+            )
+            let deleteRecord = try db.cachedStatement(
+                sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?"
+            )
+            let deleteOutbox = try db.cachedStatement(
+                sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ? AND revision = ?"
+            )
+            var plainNames: Set<String> = []
+            for item in deletions {
+                let found: (SyncKind, String)?
+                if let row = try Row.fetchCursor(selectEntity, arguments: [item.recordName]).next(),
+                   let kind = SyncKind(rawValue: row[0] as String) {
+                    found = (kind, row[1] as String)
+                } else {
+                    found = nil
+                }
+                if let (kind, key) = found {
+                    try deleteRecord.execute(arguments: [item.recordName])
+                    if let revision = item.revision {
+                        try deleteOutbox.execute(arguments: [kind.rawValue, key, revision])
+                    }
+                }
+                if item.isPlainZone {
+                    plainNames.insert(item.recordName)
+                }
+            }
+            if !plainNames.isEmpty {
+                try Self.removeSyncStateNames(plainNames, from: SyncSchema.retiredDeviceIDsKey, in: db)
+            }
         }
     }
 
@@ -843,7 +1130,7 @@ extension AppDatabase {
                 try Row.fetchOne(db, sql: "SELECT systemFields, lastHash FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [$0])
             }
             let value: SyncSnapshot.Value = excluded
-                ? .excluded : try Self.payload(for: entity, now: now, in: db).map { .value($0) } ?? .gone
+                ? .excluded : try Self.payload(for: entity, now: now, checkExcluded: false, in: db).map { .value($0) } ?? .gone
             var devicePurgeHeld = false
             if entity.kind == .device, pending == nil {
                 devicePurgeHeld = try Data.fetchOne(
@@ -856,18 +1143,27 @@ extension AppDatabase {
         }
     }
 
-    static func payload(for entity: SyncEntity, now: Date, in db: Database) throws -> SyncPayload? {
-        // What this device had before another account: never sent to it.
-        let excluded = try Set(String.fetchAll(
-            db, sql: "SELECT key FROM \(Schema.syncExcluded) WHERE kind = ?",
-            arguments: [entity.kind == .favoritesOrder ? SyncKind.favorite.rawValue : entity.kind.rawValue]))
-        if entity.kind != .favoritesOrder, excluded.contains(entity.key) { return nil }
-        let since = try eligibleSince(in: db)
+    static func payload(
+        for entity: SyncEntity, now: Date, checkExcluded: Bool = true, eligibleSince cachedSince: Date?? = nil, in db: Database
+    ) throws -> SyncPayload? {
+        // What this device had before another account: never sent to it. Only `favoritesOrder`
+        // needs the full set of excluded favorites; every other kind checks its own key directly
+        // (and `syncSnapshot` / `syncOutboxSnapshots` already checked it).
+        if checkExcluded, entity.kind != .favoritesOrder {
+            let excluded = try Bool.fetchOne(
+                db, sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?)",
+                arguments: [entity.kind.rawValue, entity.key]) ?? false
+            if excluded { return nil }
+        }
+        let since = try cachedSince ?? eligibleSince(in: db)
         switch entity.kind {
         case .favorite:
             guard let favorite = try Self.favorite(url: entity.key, in: db) else { return nil }
             return .favorite(url: favorite.url, title: favorite.title)
         case .favoritesOrder:
+            let excluded = try Set(String.fetchAll(
+                db, sql: "SELECT key FROM \(Schema.syncExcluded) WHERE kind = ?",
+                arguments: [SyncKind.favorite.rawValue]))
             let urls = try Self.favoritesInOrder(db).map(\.url)
                 .filter { $0.absoluteString.count <= SyncLimits.url && !excluded.contains($0.absoluteString) }
                 .prefix(SyncLimits.orderedFavorites)
@@ -956,8 +1252,9 @@ extension AppDatabase {
         let apply: @Sendable (any DatabaseWriter) async throws -> Void = { writer in
             try await writer.write { db in
                 try flags.whileApplying {
-                    try Self.apply(
-                        recordName: recordName, payload: payload, modifiedAt: modifiedAt, systemFields: systemFields, now: now, in: db)
+                    _ = try Self.apply(
+                        recordName: recordName, payload: payload, modifiedAt: modifiedAt, systemFields: systemFields,
+                        now: now, deferFavoritesOrder: false, in: db)
                 }
             }
         }
@@ -969,6 +1266,83 @@ extension AppDatabase {
         default:
             try await apply(writer)
         }
+    }
+
+    /// Applies a batch of non-history records fetched from iCloud in a single write transaction,
+    /// deferring `orderFavorites` to run at most once at the end of the batch. Returns any remote
+    /// profiles that won over local state.
+    @discardableResult
+    public func applySyncRecords(
+        _ records: [SyncIncomingRecord], now: Date = Date()
+    ) async throws -> [SyncAppliedProfile] {
+        guard !records.isEmpty else { return [] }
+        let flags = syncFlags
+        let hasHistory = records.contains { record in
+            switch record.payload {
+            case .historyPage, .historyClear: true
+            default: false
+            }
+        }
+        let run: @Sendable (any DatabaseWriter) async throws -> [SyncAppliedProfile] = { writer in
+            try await writer.write { db in
+                try flags.whileApplying {
+                    try Self.applyBatch(records, now: now, in: db)
+                }
+            }
+        }
+        if hasHistory {
+            return try await historyRecorder.afterBufferedWrites(run)
+        }
+        return try await run(writer)
+    }
+
+    /// Applies a batch of history records (`.historyPage`, `.historyClear`) fetched from iCloud in
+    /// one write transaction serialized after `historyRecorder`'s buffered local writes.
+    public func applySyncHistoryRecords(_ records: [SyncIncomingRecord], now: Date = Date()) async throws {
+        guard !records.isEmpty else { return }
+        let flags = syncFlags
+        try await historyRecorder.afterBufferedWrites { writer in
+            try await writer.write { db in
+                try flags.whileApplying {
+                    _ = try Self.applyBatch(records, now: now, in: db)
+                }
+            }
+        }
+    }
+
+    private struct ApplyOutcome {
+        var localIsNewer: Bool
+        var insertedFavorite = false
+        var appliedFavoritesOrder: [String]?
+    }
+
+    private static func applyBatch(
+        _ records: [SyncIncomingRecord], now: Date, in db: Database
+    ) throws -> [SyncAppliedProfile] {
+        var appliedProfiles: [SyncAppliedProfile] = []
+        var needsReorderFromStored = false
+        var appliedFavoritesOrder: [String]?
+        for record in records {
+            let outcome = try Self.apply(
+                recordName: record.recordName, payload: record.payload, modifiedAt: record.modifiedAt,
+                systemFields: record.systemFields, now: now, deferFavoritesOrder: true, in: db)
+            if case .profile(let id, let name, let position) = record.payload, !outcome.localIsNewer {
+                appliedProfiles.append(SyncAppliedProfile(id: id, name: name, position: position))
+            }
+            if outcome.insertedFavorite { needsReorderFromStored = true }
+            if let order = outcome.appliedFavoritesOrder { appliedFavoritesOrder = order }
+        }
+        if let order = appliedFavoritesOrder {
+            try Self.orderFavorites(by: order, in: db)
+        } else if needsReorderFromStored {
+            if try Self.pendingChange(SyncEntity(.favoritesOrder, ""), in: db) == nil,
+               let data = try Data.fetchOne(
+                   db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.favoritesOrderKey]),
+               let order = try? JSONDecoder().decode([String].self, from: data) {
+                try Self.orderFavorites(by: order, in: db)
+            }
+        }
+        return appliedProfiles
     }
 
     private static func entity(of payload: SyncPayload) -> SyncEntity {
@@ -1049,17 +1423,19 @@ extension AppDatabase {
         let rank = Dictionary(urls.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let rows = try Row.fetchAll(db, sql: "SELECT id, url FROM \(Schema.favorite) ORDER BY position")
         let ordered = rows.enumerated().sorted { a, b in
-            (rank[a.element["url"] as String] ?? (urls.count + a.offset)) < (rank[b.element["url"] as String] ?? (urls.count + b.offset))
+            (rank[a.element[1] as String] ?? (urls.count + a.offset)) < (rank[b.element[1] as String] ?? (urls.count + b.offset))
         }
         let statement = try db.cachedStatement(sql: "UPDATE \(Schema.favorite) SET position = ? WHERE id = ?")
         for (position, row) in ordered.enumerated() {
-            try statement.execute(arguments: [position, row.element["id"] as Int64])
+            try statement.execute(arguments: [position, row.element[0] as Int64])
         }
     }
 
-    static func apply(
-        recordName: String, payload: SyncPayload, modifiedAt: Date, systemFields: Data?, now: Date, in db: Database
-    ) throws {
+    @discardableResult
+    private static func apply(
+        recordName: String, payload: SyncPayload, modifiedAt: Date, systemFields: Data?, now: Date,
+        deferFavoritesOrder: Bool = false, in db: Database
+    ) throws -> ApplyOutcome {
         let entity = Self.entity(of: payload)
         // Changed here after the other device wrote it: ours wins and goes next. History merges
         // instead (union of visits), so it always applies. Compared before the record's
@@ -1074,6 +1450,7 @@ extension AppDatabase {
                 sql: "UPDATE \(Schema.syncRecord) SET modifiedAt = ? WHERE kind = ? AND key = ?",
                 arguments: [modifiedAt, entity.kind.rawValue, entity.key])
         }
+        var outcome = ApplyOutcome(localIsNewer: localIsNewer)
         switch payload {
         case .favorite(let url, let title):
             guard !localIsNewer else { break }
@@ -1086,8 +1463,10 @@ extension AppDatabase {
                 let next = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(position) + 1, 0) FROM \(Schema.favorite)") ?? 0
                 var favorite = Favorite(id: nil, url: url, title: title, position: next)
                 try favorite.insert(db)
+                outcome.insertedFavorite = true
                 // Its place in the order fetched before it, unless the order changed here since.
-                if try pendingChange(SyncEntity(.favoritesOrder, ""), in: db) == nil,
+                if !deferFavoritesOrder,
+                   try pendingChange(SyncEntity(.favoritesOrder, ""), in: db) == nil,
                    let data = try Data.fetchOne(
                        db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.favoritesOrderKey]),
                    let order = try? JSONDecoder().decode([String].self, from: data) {
@@ -1098,9 +1477,14 @@ extension AppDatabase {
             guard !localIsNewer else { break }
             // Kept, so favorites that arrive after it take their place too; an older order
             // waiting here lost.
-            try storeFavoritesOrder(urls.map(\.absoluteString), in: db)
+            let order = urls.map(\.absoluteString)
+            try storeFavoritesOrder(order, in: db)
             try db.execute(sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ?", arguments: [SyncKind.favoritesOrder.rawValue])
-            try orderFavorites(by: urls.map(\.absoluteString), in: db)
+            if deferFavoritesOrder {
+                outcome.appliedFavoritesOrder = order
+            } else {
+                try orderFavorites(by: order, in: db)
+            }
         case .readingItem(let synced):
             guard !localIsNewer else { break }
             if var item = try Self.readingListItem(url: synced.url, in: db) {
@@ -1135,6 +1519,7 @@ extension AppDatabase {
         case .device:
             break
         }
+        return outcome
     }
 
     /// Adds the visits this database does not have (dates within `HistoryChange.visitDateTolerance`
@@ -1224,24 +1609,37 @@ extension AppDatabase {
     /// new record). A history page record's deletion only means it aged out of the window or its
     /// visits went by a history delete (which arrives on its own): local visits stay.
     public func applySyncDeletion(recordName: String) async throws {
+        try await applySyncDeletions(recordNames: [recordName])
+    }
+
+    /// Applies a batch of record deletions fetched from iCloud in one write transaction,
+    /// renumbering favorites at most once at the end of the batch.
+    public func applySyncDeletions(recordNames: [String]) async throws {
+        guard !recordNames.isEmpty else { return }
         let flags = syncFlags
         try await writer.write { db in
             try flags.whileApplying {
-                guard let entity = try Self.entity(forRecordName: recordName, in: db) else { return }
-                try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
-                guard try Self.pendingChange(entity, in: db) == nil else { return }
-                switch entity.kind {
-                case .favorite:
-                    try db.execute(sql: "DELETE FROM \"\(Schema.favorite)\" WHERE \"url\" = ?", arguments: [entity.key])
+                var deletedFavorite = false
+                for recordName in recordNames {
+                    guard let entity = try Self.entity(forRecordName: recordName, in: db) else { continue }
+                    try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
+                    guard try Self.pendingChange(entity, in: db) == nil else { continue }
+                    switch entity.kind {
+                    case .favorite:
+                        try db.execute(sql: "DELETE FROM \"\(Schema.favorite)\" WHERE \"url\" = ?", arguments: [entity.key])
+                        deletedFavorite = true
+                    case .readingItem:
+                        try db.execute(sql: "DELETE FROM \"\(Schema.readingListItem)\" WHERE \"url\" = ?", arguments: [entity.key])
+                    case .historyClear:
+                        try db.execute(sql: "DELETE FROM \(Schema.syncHistoryClear) WHERE id = ?", arguments: [entity.key])
+                    case .historyPage, .favoritesOrder, .profile, .device:
+                        break
+                    }
+                }
+                if deletedFavorite {
                     let ids = try Int64.fetchAll(db, sql: "SELECT id FROM \(Schema.favorite) ORDER BY position")
                     let statement = try db.cachedStatement(sql: "UPDATE \(Schema.favorite) SET position = ? WHERE id = ?")
                     for (position, id) in ids.enumerated() { try statement.execute(arguments: [position, id]) }
-                case .readingItem:
-                    try db.execute(sql: "DELETE FROM \"\(Schema.readingListItem)\" WHERE \"url\" = ?", arguments: [entity.key])
-                case .historyClear:
-                    try db.execute(sql: "DELETE FROM \(Schema.syncHistoryClear) WHERE id = ?", arguments: [entity.key])
-                case .historyPage, .favoritesOrder, .profile, .device:
-                    break
                 }
             }
         }
@@ -1290,14 +1688,25 @@ extension AppDatabase {
 
     /// Stores another device's tabs as it sent them.
     public func saveOtherDevice(_ device: OtherDevice) async throws {
-        let tabs = try JSONEncoder().encode(device.tabs)
+        try await saveOtherDevices([device])
+    }
+
+    /// Stores a batch of other devices' tabs in one write transaction.
+    public func saveOtherDevices(_ devices: [OtherDevice]) async throws {
+        guard !devices.isEmpty else { return }
+        let encoder = JSONEncoder()
+        let encoded = try devices.map { (device: $0, tabs: try encoder.encode($0.tabs)) }
         try await writer.write { db in
-            // A fetch retried after this phone learned its own id must never list it.
-            if try Self.isOwnDeviceName(device.id, in: db) { return }
-            try db.execute(
-                sql: "INSERT OR REPLACE INTO \(Schema.syncDevice) (id, name, kind, updatedAt, tabs) VALUES (?, ?, ?, ?, ?)",
-                arguments: [device.id, device.name, device.kind.rawValue, device.updatedAt, tabs]
+            let ownID = try Self.storedDeviceID(in: db)
+            let retired = Set(try Self.syncStateNames(SyncSchema.retiredDeviceIDsKey, in: db))
+            let statement = try db.cachedStatement(
+                sql: "INSERT OR REPLACE INTO \(Schema.syncDevice) (id, name, kind, updatedAt, tabs) VALUES (?, ?, ?, ?, ?)"
             )
+            for (device, tabs) in encoded {
+                // A fetch retried after this phone learned its own id must never list it.
+                if device.id == ownID || retired.contains(device.id) { continue }
+                try statement.execute(arguments: [device.id, device.name, device.kind.rawValue, device.updatedAt, tabs])
+            }
         }
     }
 

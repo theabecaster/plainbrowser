@@ -164,6 +164,36 @@ private actor FakeIconFetcher: SiteIconFetching {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    @Test func batchedFaviconLookupAndMissingFetchesKeepExistingIcons() async throws {
+        let database = try AppDatabase.inMemory()
+        let existingIcon = Data("existing".utf8)
+        try await database.saveFavicon(Favicon(host: "site0.example", data: existingIcon, updatedAt: .now))
+        var remoteIcons: [String: Data] = ["site0.example": Data("stale".utf8)]
+        for index in 1..<10 {
+            remoteIcons["site\(index).example"] = Data("fetched-\(index)".utf8)
+        }
+        let fetcher = FakeIconFetcher(icons: remoteIcons)
+        let file = file
+        let sync = SystemSync(file: file, indexed: indexed, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
+        let favorites = (0..<10).map { favorite("site\($0)") }
+        await sync.apply(favorites, database: database)
+        try await eventually("all 10 icons written") { file.read().allSatisfy { $0.icon != nil } }
+        let shared = file.read()
+        #expect(file.iconData(for: shared[0]) == existingIcon)
+        for index in 1..<10 {
+            #expect(file.iconData(for: shared[index]) == Data("fetched-\(index)".utf8))
+        }
+        // site0 already had a cached icon so it was never asked over the network.
+        #expect(await fetcher.asked.sorted() == (1..<10).map { "site\($0).example" })
+        // saveFaviconsIfMissing never overwrites an existing icon.
+        let inserted = try await database.saveFaviconsIfMissing([
+            Favicon(host: "site0.example", data: Data("overwrite".utf8), updatedAt: .now),
+        ])
+        #expect(!inserted)
+        #expect(try await database.favicon(forHost: "site0.example")?.data == existingIcon)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
     @Test func anUnchangedListTouchesNothing() async throws {
         let favorites = [favorite("a")]
         try file.write(favorites)

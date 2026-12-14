@@ -91,6 +91,32 @@ import Testing
         #expect(try await b.database.favorites().map(\.title) == ["three", "one", "two"])
     }
 
+    @Test func aBatchOfFavoritesOrderAndDeletionsSyncsCleanly() async throws {
+        let (a, b) = try await pair()
+        for index in 0..<15 {
+            try await a.database.addFavorite(url: url("item-\(index)"), title: "Item \(index)")
+        }
+        let last = try #require(try await a.database.favorite(for: url("item-14")))
+        try await a.database.moveFavorite(id: last.id!, to: 0)
+        await a.sync(server)
+        await b.sync(server)
+        let expected = try await a.database.favorites().map(\.url)
+        #expect(try await b.database.favorites().map(\.url) == expected)
+        #expect(try await b.database.favorites().map(\.position) == Array(0..<15))
+        #expect(try await a.database.syncOutbox().isEmpty)
+        #expect(try await b.database.syncOutbox().isEmpty)
+
+        for index in 0..<5 {
+            try await a.database.removeFavorite(url: url("item-\(index)"))
+        }
+        await a.sync(server)
+        await b.sync(server)
+        let remaining = try await b.database.favorites()
+        #expect(remaining.map(\.url) == (try await a.database.favorites().map(\.url)))
+        #expect(remaining.map(\.position) == Array(0..<10))
+        #expect(try await b.database.syncOutbox().isEmpty)
+    }
+
     @Test func anotherAccountNeverReceivesWhatWasHereBefore() async throws {
         let a = try FakeDevice("A", server: server)
         try await a.database.addFavorite(url: url("old"), title: "Old")

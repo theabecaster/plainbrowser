@@ -22,9 +22,19 @@
 
 import Foundation
 
-/// How dates are written and read: the writer is a `DateFormatter`, the reader the parser below
-/// plus a UTC Gregorian `Calendar`. Both halves are GRDB's, not reimplemented.
+/// How dates are written and read: valid proleptic Gregorian dates (years 1583...9999) use pure
+/// integer civil-calendar arithmetic (Howard Hinnant's `days_from_civil` / `civil_from_days`),
+/// falling back to GRDB's `DateFormatter` and UTC Gregorian `Calendar` for pre-1583 (Julian
+/// cutover), out-of-range components, or half-millisecond rounding boundaries so every date
+/// round-trips bit for bit as GRDB 7.12 did.
 package enum DateCoding {
+    /// `1583-01-01 00:00:00.000` UTC in milliseconds since 1970 (first full Gregorian year).
+    private static let minGregorianMillis: Int64 = -12_212_553_600_000
+    /// `9999-12-31 23:59:59.999` UTC in milliseconds since 1970 (last 4-digit year).
+    private static let maxGregorianMillis: Int64 = 253_402_300_799_999
+    /// Days between 1970-01-01 and Foundation's reference date 2001-01-01.
+    private static let daysFrom1970To2001: Int64 = 11_323
+
     /// `DateFormatter` is thread-safe for `string(from:)`; it is never mutated after this.
     private static let storageDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -34,7 +44,7 @@ package enum DateCoding {
         return formatter
     }()
 
-    /// The calendar for stored dates.
+    /// The calendar for stored dates (fallback for pre-1583 and out-of-range components).
     private static let utcCalendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = Locale(identifier: "en_US_POSIX")
@@ -44,7 +54,67 @@ package enum DateCoding {
 
     /// `yyyy-MM-dd HH:mm:ss.SSS`, UTC: the text a `Date` binds as.
     package static func storageString(from date: Date) -> String {
-        storageDateFormatter.string(from: date)
+        let msFloat = date.timeIntervalSince1970 * 1000.0
+        guard msFloat.isFinite,
+              msFloat >= Double(minGregorianMillis) - 0.5,
+              msFloat <= Double(maxGregorianMillis) + 0.5
+        else {
+            return storageDateFormatter.string(from: date)
+        }
+        let floored = msFloat.rounded(.down)
+        let fraction = msFloat - floored
+        // Fall back to ICU DateFormatter near half-millisecond ties to guarantee exact parity.
+        guard abs(fraction - 0.5) >= 1e-4 else {
+            return storageDateFormatter.string(from: date)
+        }
+        let roundedMillis = Int64(floored) + (fraction >= 0.5 ? 1 : 0)
+        guard roundedMillis >= minGregorianMillis, roundedMillis <= maxGregorianMillis else {
+            return storageDateFormatter.string(from: date)
+        }
+        var wholeSeconds = roundedMillis / 1000
+        var millis = roundedMillis % 1000
+        if millis < 0 {
+            millis += 1000
+            wholeSeconds -= 1
+        }
+        var days = wholeSeconds / 86_400
+        var secondOfDay = wholeSeconds % 86_400
+        if secondOfDay < 0 {
+            secondOfDay += 86_400
+            days -= 1
+        }
+        let (year, month, day) = civilFromDays(days)
+        let hour = Int(secondOfDay / 3600)
+        let minute = Int((secondOfDay % 3600) / 60)
+        let second = Int(secondOfDay % 60)
+        let ms = Int(millis)
+        return String(unsafeUninitializedCapacity: 23) { buf in
+            let zero = UInt8(ascii: "0")
+            buf[0] = zero + UInt8(year / 1000)
+            buf[1] = zero + UInt8((year / 100) % 10)
+            buf[2] = zero + UInt8((year / 10) % 10)
+            buf[3] = zero + UInt8(year % 10)
+            buf[4] = UInt8(ascii: "-")
+            buf[5] = zero + UInt8(month / 10)
+            buf[6] = zero + UInt8(month % 10)
+            buf[7] = UInt8(ascii: "-")
+            buf[8] = zero + UInt8(day / 10)
+            buf[9] = zero + UInt8(day % 10)
+            buf[10] = UInt8(ascii: " ")
+            buf[11] = zero + UInt8(hour / 10)
+            buf[12] = zero + UInt8(hour % 10)
+            buf[13] = UInt8(ascii: ":")
+            buf[14] = zero + UInt8(minute / 10)
+            buf[15] = zero + UInt8(minute % 10)
+            buf[16] = UInt8(ascii: ":")
+            buf[17] = zero + UInt8(second / 10)
+            buf[18] = zero + UInt8(second % 10)
+            buf[19] = UInt8(ascii: ".")
+            buf[20] = zero + UInt8(ms / 100)
+            buf[21] = zero + UInt8((ms / 10) % 10)
+            buf[22] = zero + UInt8(ms % 10)
+            return 23
+        }
     }
 
     /// Parses date text (`YYYY-MM-DD`, optionally followed by ` ` or `T` and a time). Time-only
@@ -58,14 +128,72 @@ package enum DateCoding {
     static func date(from components: SQLiteDateParser.Components) -> Date? {
         // Refuse to turn hours without any date information into Date.
         guard components.format.hasYMDComponents else { return nil }
+        let year = components.year
+        let month = components.month
+        let day = components.day
+        let hour = components.hour
+        let minute = components.minute
+        let second = components.second
+        let nanosecond = components.nanosecond
+        let tzOffset = components.timeZoneOffsetSeconds ?? 0
+        if year >= 1583, year <= 9999,
+           month >= 1, month <= 12,
+           day >= 1, day <= daysInMonth(year: year, month: month),
+           hour >= 0, hour <= 23,
+           minute >= 0, minute <= 59,
+           second >= 0, second <= 59,
+           nanosecond >= 0, nanosecond <= 999_000_000,
+           abs(tzOffset) <= 14 * 3600
+        {
+            let daysSinceRef = daysFromCivil(year: Int64(year), month: Int64(month), day: Int64(day)) - daysFrom1970To2001
+            let secondsSinceRef = daysSinceRef * 86_400
+                + Int64(hour) * 3600 + Int64(minute) * 60 + Int64(second)
+                - Int64(tzOffset)
+            let interval = Double(secondsSinceRef) + Double(nanosecond) / 1_000_000_000.0
+            return Date(timeIntervalSinceReferenceDate: interval)
+        }
         guard let date = utcCalendar.date(from: components.dateComponents) else { return nil }
         return Date(timeIntervalSinceReferenceDate: date.timeIntervalSinceReferenceDate)
+    }
+
+    /// Howard Hinnant's `civil_from_days` (days since 1970-01-01 -> proleptic Gregorian Y-M-D).
+    private static func civilFromDays(_ days: Int64) -> (year: Int, month: Int, day: Int) {
+        let z = days + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365
+        var year = yoe + era * 400
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let day = doy - (153 * mp + 2) / 5 + 1
+        let month = mp + (mp < 10 ? 3 : -9)
+        if month <= 2 { year += 1 }
+        return (Int(year), Int(month), Int(day))
+    }
+
+    /// Howard Hinnant's `days_from_civil` (proleptic Gregorian Y-M-D -> days since 1970-01-01).
+    private static func daysFromCivil(year: Int64, month: Int64, day: Int64) -> Int64 {
+        let y = month <= 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146_097 + doe - 719_468
+    }
+
+    private static func daysInMonth(year: Int, month: Int) -> Int {
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: 31
+        case 4, 6, 9, 11: 30
+        case 2: (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) ? 29 : 28
+        default: 0
+        }
     }
 }
 
 // inspired by: http://jordansmith.io/performant-date-parsing/
 struct SQLiteDateParser {
-    /// GRDB's `DatabaseDateComponents`, reduced to what the parser returns.
+    /// Parsed date fields as plain integers (zero heap allocations on the fast path).
     struct Components {
         enum Format {
             case YMD, YMD_HM, YMD_HMS, YMD_HMSS, HM, HMS, HMSS
@@ -78,8 +206,45 @@ struct SQLiteDateParser {
             }
         }
 
-        let dateComponents: DateComponents
-        let format: Format
+        var year: Int = 0
+        var month: Int = 0
+        var day: Int = 0
+        var hour: Int = 0
+        var minute: Int = 0
+        var second: Int = 0
+        var nanosecond: Int = 0
+        var timeZoneOffsetSeconds: Int?
+        var format: Format = .YMD
+
+        /// Constructs Foundation `DateComponents` only on the rare fallback path.
+        var dateComponents: DateComponents {
+            var components = DateComponents()
+            if format.hasYMDComponents {
+                components.year = year
+                components.month = month
+                components.day = day
+            }
+            switch format {
+            case .YMD:
+                break
+            case .YMD_HM, .HM:
+                components.hour = hour
+                components.minute = minute
+            case .YMD_HMS, .HMS:
+                components.hour = hour
+                components.minute = minute
+                components.second = second
+            case .YMD_HMSS, .HMSS:
+                components.hour = hour
+                components.minute = minute
+                components.second = second
+                components.nanosecond = nanosecond
+            }
+            if let offset = timeZoneOffsetSeconds {
+                components.timeZone = TimeZone(secondsFromGMT: offset)
+            }
+            return components
+        }
     }
 
     /// Parses all of the string's UTF-8 bytes. GRDB uses `withCString` and `strlen` here, which
@@ -103,26 +268,28 @@ struct SQLiteDateParser {
 
         // "YYYY-..." -> datetime
         if cString[4] == UInt8(ascii: "-") {
-            var components = DateComponents()
+            var components = Components()
             var parser = Parser(cString: cString, length: length)
             guard let format = parseDatetimeFormat(parser: &parser, into: &components),
                   parser.length == 0
             else {
                 return nil
             }
-            return Components(dateComponents: components, format: format)
+            components.format = format
+            return components
         }
 
         // "HH-:..." -> time
         if cString[2] == UInt8(ascii: ":") {
-            var components = DateComponents()
+            var components = Components()
             var parser = Parser(cString: cString, length: length)
             guard let format = parseTimeFormat(parser: &parser, into: &components),
                   parser.length == 0
             else {
                 return nil
             }
-            return Components(dateComponents: components, format: format)
+            components.format = format
+            return components
         }
 
         // Invalid
@@ -138,7 +305,7 @@ struct SQLiteDateParser {
     // - YYYY-MM-DDTHH:MM:SS.SSS
     private func parseDatetimeFormat(
         parser: inout Parser,
-        into components: inout DateComponents
+        into components: inout Components
     ) -> Components.Format? {
         guard let year = parser.parseNNNN(),
               parser.parse("-"),
@@ -170,7 +337,7 @@ struct SQLiteDateParser {
     // - HH:MM:SS.SSS
     private func parseTimeFormat(
         parser: inout Parser,
-        into components: inout DateComponents
+        into components: inout Components
     ) -> Components.Format? {
         guard let hour = parser.parseNN(),
               parser.parse(":"),
@@ -212,10 +379,10 @@ struct SQLiteDateParser {
 
     private func parseTimeZone(
         parser: inout Parser,
-        into components: inout DateComponents
+        into components: inout Components
     ) -> Bool {
         if parser.parse("Z") {
-            components.timeZone = TimeZone(secondsFromGMT: 0)
+            components.timeZoneOffsetSeconds = 0
             return true
         }
 
@@ -224,7 +391,7 @@ struct SQLiteDateParser {
            parser.parse(":"),
            let minute = parser.parseNN()
         {
-            components.timeZone = TimeZone(secondsFromGMT: hour * 3600 + minute * 60)
+            components.timeZoneOffsetSeconds = hour * 3600 + minute * 60
             return true
         }
 
@@ -233,7 +400,7 @@ struct SQLiteDateParser {
            parser.parse(":"),
            let minute = parser.parseNN()
         {
-            components.timeZone = TimeZone(secondsFromGMT: -(hour * 3600 + minute * 60))
+            components.timeZoneOffsetSeconds = -(hour * 3600 + minute * 60)
             return true
         }
 

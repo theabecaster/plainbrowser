@@ -185,17 +185,27 @@ public actor SystemSync {
     /// `favorites` with the icon each site has in `database`, written next to the shared file.
     private func withIcons(_ favorites: [SharedFavorite], from database: AppDatabase?) async -> [SharedFavorite] {
         guard let database, let file else { return favorites }
-        var names: [String: String?] = [:]
+        let uniqueSites = Set(favorites.compactMap(\.iconSite))
+        guard !uniqueSites.isEmpty else { return favorites }
+        let favicons = (try? await database.favicons(forHosts: uniqueSites)) ?? [:]
+        var names: [String: String] = [:]
+        names.reserveCapacity(favicons.count)
+        for (site, favicon) in favicons {
+            if let name = try? file.writeIcon(favicon.data) {
+                names[site] = name
+            }
+        }
         var result = favorites
         for index in result.indices {
-            guard let site = result[index].iconSite else { continue }
-            if names[site] == nil {
-                let data = try? await database.favicon(forHost: site)?.data
-                names[site] = .some(data.flatMap { try? file.writeIcon($0) })
+            if let site = result[index].iconSite {
+                result[index].icon = names[site]
             }
-            result[index].icon = names[site] ?? nil
         }
         return result
+    }
+
+    private func isCurrentIconGeneration(_ generation: Int) -> Bool {
+        iconGeneration == generation
     }
 
     /// Fetches, in the background, the icon of each site in `favorites` that `database` has none
@@ -210,22 +220,45 @@ public actor SystemSync {
         guard !sites.isEmpty else { return }
         let generation = iconGeneration
         Task(priority: .background) {
-            var stored = false
-            for (url, site) in sites {
-                guard self.iconGeneration == generation else { return }
-                guard (try? await database.favicon(forHost: site)) == nil else { continue }
-                guard let data = await iconFetcher.icon(for: url) else { continue }
-                // A visit may have stored the page's own icon meanwhile, or a clear run: that wins.
-                guard self.iconGeneration == generation,
-                      (try? await database.favicon(forHost: site)) == nil else { continue }
-                do {
-                    try await database.saveFavicon(Favicon(host: site, data: data, updatedAt: .now))
-                    stored = true
-                } catch {
-                    self.log.error("Saving a favorite's icon failed: \(error.localizedDescription, privacy: .public)")
+            guard self.iconGeneration == generation else { return }
+            let existing = (try? await database.cachedFaviconHosts(in: sites.map(\.1))) ?? []
+            guard self.iconGeneration == generation else { return }
+            let missing = sites.filter { !existing.contains($0.1) }
+            guard !missing.isEmpty else { return }
+            let maxConcurrent = 6
+            let fetched: [(String, Data)] = await withTaskGroup(of: (String, Data)?.self) { group in
+                var iterator = missing.makeIterator()
+                for _ in 0..<maxConcurrent {
+                    guard let (url, site) = iterator.next() else { break }
+                    group.addTask {
+                        guard await self.isCurrentIconGeneration(generation) else { return nil }
+                        guard let data = await iconFetcher.icon(for: url) else { return nil }
+                        return (site, data)
+                    }
                 }
+                var results: [(String, Data)] = []
+                while let item = await group.next() {
+                    if let item { results.append(item) }
+                    if self.iconGeneration == generation, let (url, site) = iterator.next() {
+                        group.addTask {
+                            guard await self.isCurrentIconGeneration(generation) else { return nil }
+                            guard let data = await iconFetcher.icon(for: url) else { return nil }
+                            return (site, data)
+                        }
+                    }
+                }
+                return results
             }
-            if stored { await self.rewriteLatest(from: database) }
+            guard !fetched.isEmpty, self.iconGeneration == generation else { return }
+            // A visit may have stored the page's own icon meanwhile, or a clear run: that wins.
+            let toSave = fetched.map { Favicon(host: $0.0, data: $0.1, updatedAt: .now) }
+            do {
+                if try await database.saveFaviconsIfMissing(toSave) {
+                    await self.rewriteLatest(from: database)
+                }
+            } catch {
+                self.log.error("Saving favorite icons failed: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 

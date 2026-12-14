@@ -170,6 +170,37 @@ import Testing
         #expect(payload.fingerprint == SyncPayload.favorite(url: page, title: "A").fingerprint)
         #expect(payload.fingerprint != SyncPayload.favorite(url: page, title: "B").fingerprint)
     }
+
+    @Test func batchedApplyPlacesFavoritesInOrderAndBatchedDeletionsRenumberDensely() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.startSyncTracking()
+        let now = Date()
+        let urls = (0..<20).map { URL(string: "https://fav\($0).example/")! }
+        let desiredOrder = Array(urls.reversed())
+        var batch: [SyncIncomingRecord] = [
+            SyncIncomingRecord(recordName: "order", payload: .favoritesOrder(desiredOrder), modifiedAt: now, systemFields: nil),
+        ]
+        for (index, url) in urls.enumerated() {
+            batch.append(SyncIncomingRecord(
+                recordName: "rec-\(index)", payload: .favorite(url: url, title: "Fav \(index)"),
+                modifiedAt: now, systemFields: nil))
+        }
+        try await database.applySyncRecords(batch, now: now)
+        let afterInsert = try await database.favorites()
+        #expect(afterInsert.map(\.url) == desiredOrder)
+        #expect(afterInsert.map(\.position) == Array(0..<20))
+        #expect(try await database.syncOutbox().isEmpty)
+
+        // Delete every even-indexed record in one batched call.
+        let toDelete = (0..<20).filter { $0.isMultiple(of: 2) }.map { "rec-\($0)" }
+        try await database.applySyncDeletions(recordNames: toDelete)
+        let remaining = try await database.favorites()
+        let expectedRemaining = desiredOrder.enumerated().compactMap { _, url in
+            urls.firstIndex(of: url).flatMap { $0.isMultiple(of: 2) ? nil : url }
+        }
+        #expect(remaining.map(\.url) == expectedRemaining)
+        #expect(remaining.map(\.position) == Array(0..<10))
+    }
 }
 
 /// What change tracking adds to history writes (the page-load path), in memory.

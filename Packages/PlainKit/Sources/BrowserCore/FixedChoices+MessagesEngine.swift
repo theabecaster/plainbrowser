@@ -92,7 +92,7 @@ extension FixedChoices {
     /// its writes failed with an error that may pass (a busy or locked database, a full disk). The
     /// first is `messagesWriteRetryDelay`; each doubles, so a disk that stays broken costs a few
     /// tries over about 15 minutes instead of one every 15 s for ever (battery). After the last,
-    /// the session stops retrying; the next start or catch-up tries once again.
+    /// history waits until the app comes back to the foreground.
     public static let messagesHistoryRetryBackoff: [TimeInterval] = [15, 30, 60, 120, 240, 480]
     /// An item the outbox could not deliver for this long shows "Not Delivered" with Retry
     /// instead of "Sending" forever. The server refuses a bundle older than 30 days anyway; a

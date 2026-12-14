@@ -4,8 +4,8 @@ import PlainSQLite
 import SQLite3
 
 /// How a failed history write is retried (`FixedChoices.messagesHistoryRetryBackoff`): transient
-/// errors back off along the ladder and stop after the last wait; terminal errors and a gone
-/// database file stop at once until the next start.
+/// errors back off along the ladder and stop after the last wait until the app comes back to the
+/// foreground; terminal errors and a gone database file stop at once until the next start.
 struct HistoryRetry: Sendable {
     enum Verdict: Equatable, Sendable {
         case retry(after: TimeInterval)
@@ -14,6 +14,7 @@ struct HistoryRetry: Sendable {
 
     private(set) var failures = 0
     private(set) var stopped = false
+    private(set) var terminal = false
 
     init() {}
 
@@ -40,16 +41,26 @@ struct HistoryRetry: Sendable {
     }
 
     /// One more failure: the wait before the next try, or `.stop` (terminal, or past the last wait
-    /// of the ladder). Once stopped it stays stopped.
+    /// of the ladder). Once stopped it stays stopped until `resumeInForeground()` (unless terminal).
     mutating func failed(_ error: (any Error)?, fileGone: Bool) -> Verdict {
         if stopped { return .stop }
         failures += 1
         let ladder = FixedChoices.messagesHistoryRetryBackoff
-        if Self.isTerminal(error, fileGone: fileGone) || failures > ladder.count {
+        let isTerminal = Self.isTerminal(error, fileGone: fileGone)
+        if isTerminal || failures > ladder.count {
             stopped = true
+            if isTerminal { terminal = true }
             return .stop
         }
         return .retry(after: ladder[failures - 1])
+    }
+
+    /// The app came back to the foreground: a stop after the last wait (an error that may pass)
+    /// ends and the ladder starts over; a terminal stop stays.
+    mutating func resumeInForeground() {
+        guard stopped, !terminal else { return }
+        stopped = false
+        failures = 0
     }
 
     /// A history write went through: the ladder starts over (does not clear `stopped`).

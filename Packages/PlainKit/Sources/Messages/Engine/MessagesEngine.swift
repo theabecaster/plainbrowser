@@ -2617,6 +2617,8 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
+            // History stopped by a busy spell runs again; the connect's catch-up reads it.
+            scope?.historyRetry.resumeInForeground()
             if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent != nil
                 || pendingSignOutIntentClearOwed || sharedSignOutInvalidation != nil
             {

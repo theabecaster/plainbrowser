@@ -692,7 +692,8 @@ extension MessagesEngine {
     }
 
     /// A history write failed: waits follow `messagesHistoryRetryBackoff`; a terminal error or a
-    /// gone file stops at once; after the last wait it stops until the next start.
+    /// gone file stops until the next start; after the last wait it stops until the app comes back
+    /// to the foreground.
     private func retryHistoryAfterWriteFailure(flush: Bool, error explicitError: (any Error)? = nil) {
         guard let s = scope else { return }
         let key = s.key
@@ -724,7 +725,11 @@ extension MessagesEngine {
                 } else {
                     code = fileGone ? "file_gone" : "unknown"
                 }
-                Self.log.error("history: writes failed (\(code, privacy: .public)); retries stop until the next start")
+                if s.historyRetry.terminal {
+                    Self.log.error("history: writes failed (\(code, privacy: .public)); retries stop until the next start")
+                } else {
+                    Self.log.error("history: writes failed (\(code, privacy: .public)); retries stop until the foreground")
+                }
             }
         case .retry(after: let delay):
             #if DEBUG

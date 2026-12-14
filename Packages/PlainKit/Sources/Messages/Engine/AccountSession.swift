@@ -362,6 +362,11 @@ final class AccountSession {
     /// before it looks again, for every caller (the active loop and a background send alike), so
     /// the same item is never posted again and again while writes fail.
     var outboxResting = false
+    /// Bounded-backoff retry wake for a countdown action held by a transient store write failure
+    /// (`checkCountdownDispatch` / `markCountdownActionInFlight`).
+    var countdownHoldRetryTask: Task<Void, Never>?
+    var countdownHoldRetryAttempts = 0
+    var countdownHoldRetryRun = 0
     /// The push token and environment the server last confirmed; nil until it does, so a failed
     /// upload is tried again on the next connect.
     var pushSentKey: String?
@@ -603,6 +608,10 @@ final class AccountSession {
         revocation = .none
         outboxTask?.cancel()
         outboxTask = nil
+        countdownHoldRetryRun &+= 1
+        countdownHoldRetryTask?.cancel()
+        countdownHoldRetryTask = nil
+        countdownHoldRetryAttempts = 0
         visibleTask?.cancel()
         visibleTask = nil
         enrollRetry?.cancel()

@@ -349,6 +349,13 @@ extension MessagesEngine {
         case proceed
         case dropped
         case hold
+        case writeFailed
+    }
+
+    enum CountdownInFlightMarkResult: Sendable {
+        case marked
+        case notReady
+        case writeFailed
     }
 
     /// Runs the dispatch end/cancel check for an unsealed countdown action (`CountdownOrder.shouldDropAtDispatch`).
@@ -362,44 +369,48 @@ extension MessagesEngine {
         }
         let ownAccount = own.account
         let ownDevice = own.device
-        let result = try? await store.write { db -> CountdownDispatchCheck in
-            guard let stored = try CountdownActionStore.readStoredAction(
-                accountTag: accountTag,
-                lc: actionLc,
-                in: db
-            ) else {
-                return .proceed
-            }
-            guard !stored.action.unread, stored.action.sentState == .queued else {
-                return .hold
-            }
-            if let lookup = try Self.lookupCountdownForOrder(
-                key: stored.action.key,
-                ownAccount: ownAccount,
-                ownDevice: ownDevice,
-                accountTag: accountTag,
-                sampledNow: sampledNow,
-                in: db
-            ),
-               CountdownOrder.shouldDropAtDispatch(
-                   action: stored.action,
-                   fold: lookup.orderFold,
-                   sampledServerNowMs: sampledNow
-               )
-            {
-                try CountdownActionStore.updateSentState(
+        let result: CountdownDispatchCheck
+        do {
+            result = try await store.write { db -> CountdownDispatchCheck in
+                guard let stored = try CountdownActionStore.readStoredAction(
                     accountTag: accountTag,
                     lc: actionLc,
-                    sentState: .dropped,
                     in: db
-                )
-                try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
-                try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
-                return .dropped
+                ) else {
+                    return .proceed
+                }
+                guard !stored.action.unread, stored.action.sentState == .queued else {
+                    return .hold
+                }
+                if let lookup = try Self.lookupCountdownForOrder(
+                    key: stored.action.key,
+                    ownAccount: ownAccount,
+                    ownDevice: ownDevice,
+                    accountTag: accountTag,
+                    sampledNow: sampledNow,
+                    in: db
+                ),
+                   CountdownOrder.shouldDropAtDispatch(
+                       action: stored.action,
+                       fold: lookup.orderFold,
+                       sampledServerNowMs: sampledNow
+                   )
+                {
+                    try CountdownActionStore.updateSentState(
+                        accountTag: accountTag,
+                        lc: actionLc,
+                        sentState: .dropped,
+                        in: db
+                    )
+                    try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                    try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
+                    return .dropped
+                }
+                return .proceed
             }
-            return .proceed
+        } catch {
+            return .writeFailed
         }
-        guard let result else { return .hold }
         if result == .dropped {
             emit(.messagesChanged(conversationID: item.conversation.uuidString))
             notifyCountdownDrained()
@@ -408,15 +419,33 @@ extension MessagesEngine {
     }
 
     /// Transitions a queued held countdown action to `.inFlight` right before sealing/posting.
-    func markCountdownActionInFlight(_ item: OutboxItem, actionLc: Int64) async -> Bool {
+    func markCountdownActionInFlight(_ item: OutboxItem, actionLc: Int64) async -> CountdownInFlightMarkResult {
         guard let store,
               let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false),
               !accountTag.isEmpty
-        else { return false }
-        let marked = try? await store.write { db -> Bool in
-            try CountdownActionStore.markInFlight(accountTag: accountTag, lc: actionLc, in: db)
+        else { return .notReady }
+        #if DEBUG
+        let shouldFailWrite: Bool
+        if countdownMarkInFlightFailuresRemaining > 0 {
+            countdownMarkInFlightFailuresRemaining -= 1
+            shouldFailWrite = true
+        } else {
+            shouldFailWrite = false
         }
-        return marked == true
+        #else
+        let shouldFailWrite = false
+        #endif
+        do {
+            let marked = try await store.write { db -> Bool in
+                if shouldFailWrite {
+                    throw StoreWriteFailed()
+                }
+                return try CountdownActionStore.markInFlight(accountTag: accountTag, lc: actionLc, in: db)
+            }
+            return marked ? .marked : .notReady
+        } catch {
+            return .writeFailed
+        }
     }
 
     /// Moves an `.inFlight` countdown action back to `.queued` when a send attempt stops or fails

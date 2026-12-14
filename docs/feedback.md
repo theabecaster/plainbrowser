@@ -51,6 +51,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   stopped the jump made the card tests pass. Fix: seal only when the outbox row's content is
   unchanged since it was read, and let the picture update win over a pending seal. Test: a slow
   upload that crosses the hold still delivers the picture.
+- **Countdowns: synchronous retirement does disk work on the engine actor (PRE-EXISTING in the
+  lane, Codex review of the pool fix, 2026-12-14):** the three engine steps that stay synchronous
+  to keep one actor turn (the erase local prefix, `applyAdoptedSession`, `handleSessionError`)
+  call the journal's synchronous path (`MessagesEngine+Account.swift` ~4735, `CountdownIntakeJournal`
+  `withJournalLock` ~1667). Even uncontended, it reads, writes and `fsync`s `journal.json` on the
+  engine's executor, and `MessagesSharedEnvironment.swift` ~447 does the same. It never waits on a
+  lock, but a slow disk holds a shared thread. Fix: record the retirement in the actor turn as
+  an in-memory intent, and write it from the journal's queue before the next journal read. Test:
+  stall the journal's file writes across engines, and require an unrelated task to finish promptly.
 - **Countdowns: `CountdownTimeline.overCap` still voids the 5th countdown in an hour (open ruling,
   2026-12-13):** `CountdownTimeline.overCap` still voids the 5th countdown in an hour
   (`MessagesEngine+Countdown.swift` ~188–192), but plan §13.1 says no count of earlier countdowns

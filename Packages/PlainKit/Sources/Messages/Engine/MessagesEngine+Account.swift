@@ -418,9 +418,13 @@ extension MessagesEngine {
             saveSession()
         }
         // Ensure the per-install countdown tag secret exists from sign-in on regardless of Live
-        // Activities settings so notifications always carry a tag once unlocked (F5).
+        // Activities settings so notifications always carry a tag once unlocked (F5), and record
+        // the adopted session epoch in the intake journal without blocking on `journal.lock`.
         if let account = ID16(uuidString: accountID) {
-            _ = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
+            let adoptedTag = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
+            if let adoptedTag, !adoptedTag.isEmpty {
+                countdownIntakeJournal?.noteSessionAdopted(accountTag: adoptedTag, sessionEpoch: currentBatchEpoch)
+            }
         }
         return newSession.key
     }
@@ -4749,22 +4753,105 @@ extension MessagesEngine {
         return signOutTag
     }
 
+    private func retirementLcBoundary(for accountTag: String, journal: CountdownIntakeJournal) -> Int64? {
+        guard !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else {
+            return nil
+        }
+        let journalHighest = journal.knownHighestLc(for: accountTag)
+        let engineHighest = countdownNextLcByAccount[accountTag].map { max($0 - 1, 0) }
+        switch (journalHighest, engineHighest) {
+        case (let j?, let e?): return max(j, e)
+        case (let j?, nil): return j
+        case (nil, let e?): return e
+        case (nil, nil): return nil
+        }
+    }
+
+    private func retirementLcBoundariesByAccount(journal: CountdownIntakeJournal) -> [String: Int64] {
+        var out = journal.knownHighestLcByAccount()
+        for (tag, nextLc) in countdownNextLcByAccount {
+            let engineHighest = max(nextLc - 1, 0)
+            if let existing = out[tag] {
+                out[tag] = max(existing, engineHighest)
+            } else {
+                out[tag] = engineHighest
+            }
+        }
+        return out
+    }
+
+    private func adoptedCountdownAccountTagForRetryCheck() -> String? {
+        guard !signOutQuarantined,
+              let session,
+              session.invalid == false,
+              session.banned == false,
+              token != nil,
+              let account = own?.account ?? ID16(uuidString: session.accountID)
+        else { return nil }
+        let tag = CountdownAccountTag.make(account: account, readingFrom: config.secrets)
+        guard let tag, !tag.isEmpty else { return nil }
+        return tag
+    }
+
+    private func retriedSignOutOpenDecision(
+        for signOutTag: String,
+        retiringEpoch: Int
+    ) -> (skip: Bool, keepingAccountTag: String?) {
+        guard currentBatchEpoch > retiringEpoch else { return (false, nil) }
+        guard let currentTag = adoptedCountdownAccountTagForRetryCheck() else {
+            return (false, nil)
+        }
+        if CountdownAccountEffectsStore.isWildcardSignOutTag(signOutTag) {
+            return (false, currentTag)
+        }
+        if currentTag == signOutTag {
+            return (true, nil)
+        }
+        return (false, nil)
+    }
+
+    #if DEBUG
+    func setOnCountdownTapRetirementRetry(_ hook: (@Sendable (Int, Int) async -> Void)?) {
+        onCountdownTapRetirementRetry = hook
+    }
+    #endif
+
     /// Nonblocking synchronous best-effort journal tap retirement for synchronous actor handlers,
     /// falling back to a cooperative async task with bounded lock-timeout backoff on contention.
+    /// Captures the highest known `lc` boundary at first retirement attempt so delayed retries
+    /// never mark taps appended by a re-adopted session lost.
     func markCountdownTapsLostBestEffortSync(for accountTag: String, retiringEpoch: Int) {
         guard let journal = countdownIntakeJournal else { return }
         do {
             try journal.markAllTapsLostSync(for: accountTag, retiringEpoch: retiringEpoch)
         } catch CountdownIntakeJournal.Failure.lockTimedOut {
+            let throughLc = retirementLcBoundary(for: accountTag, journal: journal)
+            let throughLcByAccount = CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag)
+                ? retirementLcBoundariesByAccount(journal: journal)
+                : nil
+            #if DEBUG
+            let retryHook = onCountdownTapRetirementRetry
+            #endif
             MessagesEngine.$bound.withValue(nil) {
                 _ = Task {
-                    for delay in [0.0] + CountdownChoices.lockTimeoutRetryBackoff {
+                    let delays = [0.0] + CountdownChoices.lockTimeoutRetryBackoff
+                    for (attempt, delay) in delays.enumerated() {
                         if delay > 0 {
                             try? await Task.sleep(for: .seconds(delay))
                         }
+                        #if DEBUG
+                        if let retryHook {
+                            await retryHook(retiringEpoch, attempt)
+                        }
+                        #endif
                         guard !Task.isCancelled else { return }
                         do {
-                            try await journal.markAllTapsLost(for: accountTag, retiringEpoch: retiringEpoch)
+                            try await journal.markAllTapsLost(
+                                for: accountTag,
+                                retiringEpoch: retiringEpoch,
+                                throughLc: throughLc,
+                                throughLcByAccount: throughLcByAccount
+                            )
                             return
                         } catch CountdownIntakeJournal.Failure.lockTimedOut {
                             continue
@@ -4788,14 +4875,23 @@ extension MessagesEngine {
             try effectsStore.openSignOutSync(for: signOutTag)
         } catch CountdownAccountEffectsStore.PersistenceError.lockTimedOut {
             MessagesEngine.$bound.withValue(nil) {
-                _ = Task {
+                _ = Task { [weak self] in
                     for delay in [0.0] + CountdownChoices.lockTimeoutRetryBackoff {
                         if delay > 0 {
                             try? await Task.sleep(for: .seconds(delay))
                         }
                         guard !Task.isCancelled else { return }
+                        var keepTag: String? = nil
+                        if let self {
+                            let decision = await self.retriedSignOutOpenDecision(
+                                for: signOutTag,
+                                retiringEpoch: retiringEpoch
+                            )
+                            if decision.skip { return }
+                            keepTag = decision.keepingAccountTag
+                        }
                         do {
-                            try await effectsStore.setSignOutOpen(for: signOutTag)
+                            try await effectsStore.setSignOutOpen(for: signOutTag, keepingAccountTag: keepTag)
                             return
                         } catch CountdownAccountEffectsStore.PersistenceError.lockTimedOut {
                             continue
@@ -5350,6 +5446,12 @@ extension MessagesEngine {
                 signOutTag = nil
                 if !banned, s.stored?.banned == true {
                     countdownEpochBumps &+= 1
+                    if let unbannedTag = s.stored.flatMap({ ID16(uuidString: $0.accountID) })
+                        .flatMap({ CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }),
+                       !unbannedTag.isEmpty
+                    {
+                        countdownIntakeJournal?.noteSessionAdopted(accountTag: unbannedTag, sessionEpoch: currentBatchEpoch)
+                    }
                 }
             }
             s.stored?.banned = banned

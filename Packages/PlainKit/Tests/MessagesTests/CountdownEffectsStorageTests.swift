@@ -3486,12 +3486,25 @@ import Testing
 
         // Part 1: CountdownAccountEffectsStore (many concurrent waiters across independent actors).
         do {
-            var builtStores: [CountdownAccountEffectsStore] = []
+            struct SeededEffectsStore: Sendable {
+                let store: CountdownAccountEffectsStore
+                let expected: CountdownAccountEffectsEntry
+            }
+            let seedNowMs: UInt64 = 10_000_000
+            let expectedUntilMs = seedNowMs + CountdownChoices.effectsRecordTTLMs
+            var builtStores: [SeededEffectsStore] = []
             builtStores.reserveCapacity(waiterCount)
             for idx in 0..<waiterCount {
                 let store = CountdownAccountEffectsStore(url: dir.appending(path: "effects-\(idx).json"))
                 store.setLockTimeoutMs(longDeadlineMs)
-                builtStores.append(store)
+                let seedKey = "k-pool-\(idx)"
+                await store.recordConsumed(key: seedKey, accountTag: "acctA", nowMs: seedNowMs)
+                let expected = CountdownAccountEffectsEntry(
+                    signOutOpen: false,
+                    consumed: [seedKey: expectedUntilMs],
+                    goneBoot: [:]
+                )
+                builtStores.append(SeededEffectsStore(store: store, expected: expected))
             }
             let stores = builtStores
 
@@ -3499,14 +3512,14 @@ import Testing
             let (doneStream, doneCont) = AsyncStream<Void>.makeStream()
             let releaseSem = DispatchSemaphore(value: 0)
             DispatchQueue.global(qos: .utility).async {
-                for store in stores {
-                    store.acquireLockForTesting()
+                for item in stores {
+                    item.store.acquireLockForTesting()
                 }
                 acquiredCont.yield()
                 acquiredCont.finish()
                 _ = releaseSem.wait(timeout: .now() + .seconds(15))
-                for store in stores {
-                    store.releaseLockForTesting()
+                for item in stores {
+                    item.store.releaseLockForTesting()
                 }
                 doneCont.yield()
                 doneCont.finish()
@@ -3528,10 +3541,12 @@ import Testing
 
             var builtTasks: [Task<Bool, Never>] = []
             builtTasks.reserveCapacity(waiterCount)
-            for store in stores {
+            for item in stores {
+                let store = item.store
+                let expected = item.expected
                 builtTasks.append(Task {
-                    _ = await store.entry(for: "acctA", nowMs: 10_000_000)
-                    return true
+                    let readEntry = await store.entry(for: "acctA", nowMs: seedNowMs)
+                    return readEntry == expected
                 })
             }
             let waiterTasks = builtTasks
@@ -4137,5 +4152,212 @@ import Testing
             try CountdownActionStore.durableNextLcFloor(accountTag: "acctA", in: db)
         }
         #expect(nextFloor > migratedActions[1].action.lc)
+    }
+
+    /// Delayed retirement pin (Finding 1): when `markCountdownTapsLostBestEffortSync` /
+    /// `persistCountdownSignOutBestEffortSync` hits `.lockTimedOut` while `journal.lock` is held,
+    /// and the same account is re-adopted and appends new taps during the backoff, letting the
+    /// delayed retry run after the lock releases MUST mark the old session's taps lost while
+    /// keeping the newer session's taps alive (both epoch-tagged and un-epoched taps).
+    @Test func delayedRetirementRetryMarksOldTapsLostAndPreservesNewerSessionTaps() async throws {
+        final class RetryGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var entered = false
+            private var released = false
+            private var enteredCont: CheckedContinuation<Void, Never>?
+            private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+            func onRetry(retiringEpoch: Int, targetEpoch: Int, attempt: Int) async {
+                if retiringEpoch == targetEpoch, attempt == 0 {
+                    return
+                }
+                if retiringEpoch == targetEpoch, attempt == 1 {
+                    let cont: CheckedContinuation<Void, Never>? = {
+                        lock.lock(); defer { lock.unlock() }
+                        entered = true
+                        let existing = enteredCont
+                        enteredCont = nil
+                        return existing
+                    }()
+                    cont?.resume()
+                }
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    let immediate: Bool = {
+                        lock.lock(); defer { lock.unlock() }
+                        if released { return true }
+                        releaseWaiters.append(continuation)
+                        return false
+                    }()
+                    if immediate { continuation.resume() }
+                }
+            }
+
+            func waitUntilEnteredBackoff() async {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    let immediate: Bool = {
+                        lock.lock(); defer { lock.unlock() }
+                        if entered { return true }
+                        enteredCont = continuation
+                        return false
+                    }()
+                    if immediate { continuation.resume() }
+                }
+            }
+
+            func releaseRetries() {
+                let waiters: [CheckedContinuation<Void, Never>] = {
+                    lock.lock(); defer { lock.unlock() }
+                    released = true
+                    let all = releaseWaiters
+                    releaseWaiters.removeAll()
+                    return all
+                }()
+                for waiter in waiters { waiter.resume() }
+            }
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-retire-retry-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: benDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ben = benPair.device
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        journal.setLockTimeoutMs(50)
+        await ben.engine.attachCountdownIntakeJournal(journal)
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTagOpt = CountdownAccountTag.make(account: benAccountID, ensuringIn: benPair.secrets)
+        let benTag = try #require(benTagOpt)
+        let epoch1 = await ben.engine.currentBatchEpoch
+        let oldTokenOpt = await ben.engine.token
+        let oldToken = try #require(oldTokenOpt)
+
+        // Seed both an ownership-fenced old tap and an un-epoched old tap under session 1.
+        let oldTapOwned = try await journal.appendTap(
+            accountTag: benTag,
+            key: "k-old-owned",
+            answer: .going,
+            momentServerMs: 10_000,
+            tappedWallMs: 10_000,
+            ownership: CountdownIntakeJournal.OwnershipFence(accountTag: benTag, sessionEpoch: epoch1)
+        )
+        let oldTapUnowned = try await journal.appendTap(
+            accountTag: benTag,
+            key: "k-old-unowned",
+            answer: .late,
+            momentServerMs: 10_100,
+            tappedWallMs: 10_100
+        )
+
+        // Hold `journal.lock` from a test holder to force a retirement lock timeout.
+        let lockURL = try #require(journal.lockURL)
+        let holderFD = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        try #require(holderFD >= 0)
+        var holderOpen = true
+        let gate = RetryGate()
+        defer {
+            gate.releaseRetries()
+            if holderOpen {
+                _ = flock(holderFD, LOCK_UN)
+                _ = close(holderFD)
+            }
+            Task {
+                await ben.engine.setOnCountdownTapRetirementRetry(nil)
+                await ben.engine.setActive(false)
+            }
+        }
+        let locked = flock(holderFD, LOCK_EX | LOCK_NB) == 0
+        try #require(locked == true)
+
+        await ben.engine.setOnCountdownTapRetirementRetry { retiringEpoch, attempt in
+            await gate.onRetry(retiringEpoch: retiringEpoch, targetEpoch: epoch1, attempt: attempt)
+        }
+
+        // Trigger synchronous best-effort retirement while `journal.lock` is held.
+        await ben.engine.handleSessionError(
+            APIError.http(
+                status: 401,
+                code: "session_invalid",
+                body: Data(#"{"reason":"device_removed"}"#.utf8),
+                retryAfter: nil
+            ),
+            token: oldToken
+        )
+
+        let enteredBackoffOpt = try await awaitBounded("retirement retry enters backoff", seconds: 3) { () async -> Bool in
+            await gate.waitUntilEnteredBackoff()
+            return true
+        }
+        let enteredBackoff = try #require(enteredBackoffOpt)
+        #expect(enteredBackoff == true)
+
+        // Re-adopt the exact same account while the delayed retry is waiting in backoff.
+        try await ben.engine.signInForDevelopment(name: "ben")
+        let epoch2 = await ben.engine.currentBatchEpoch
+        let readoptedAccount = await ben.engine.session?.accountID
+        #expect(readoptedAccount == benAccountStr)
+        #expect(epoch2 > epoch1)
+
+        // Release the lock holder, append new taps for the re-adopted session during the backoff,
+        // and then release the delayed retry to run against the journal.
+        _ = flock(holderFD, LOCK_UN)
+        _ = close(holderFD)
+        holderOpen = false
+
+        let newTapOwned = try await journal.appendTap(
+            accountTag: benTag,
+            key: "k-new-owned",
+            answer: .going,
+            momentServerMs: 20_000,
+            tappedWallMs: 20_000,
+            ownership: CountdownIntakeJournal.OwnershipFence(accountTag: benTag, sessionEpoch: epoch2)
+        )
+        let newTapUnowned = try await journal.appendTap(
+            accountTag: benTag,
+            key: "k-new-unowned",
+            answer: .late,
+            momentServerMs: 20_100,
+            tappedWallMs: 20_100
+        )
+
+        gate.releaseRetries()
+
+        try await eventually("delayed retirement retry marks old taps lost") {
+            let entries = (try? await journal.entries(for: benTag)) ?? []
+            guard entries.count == 4 else { return false }
+            return entries[0].lost == true && entries[1].lost == true
+        }
+
+        let entriesAfterRetry = try await journal.entries(for: benTag)
+        try #require(entriesAfterRetry.count == 4)
+        let entry0 = entriesAfterRetry[0]
+        let entry1 = entriesAfterRetry[1]
+        let entry2 = entriesAfterRetry[2]
+        let entry3 = entriesAfterRetry[3]
+        #expect(entry0.lc == oldTapOwned.lc)
+        #expect(entry0.lost == true)
+        #expect(entry1.lc == oldTapUnowned.lc)
+        #expect(entry1.lost == true)
+        #expect(entry2.lc == newTapOwned.lc)
+        #expect(entry2.lost == false)
+        #expect(entry3.lc == newTapUnowned.lc)
+        #expect(entry3.lost == false)
+
+        // A stale retirement call without an explicit `throughLc` after re-adoption is a no-op
+        // for the newer session's taps.
+        try await journal.markAllTapsLost(for: benTag, retiringEpoch: epoch1)
+        let entriesAfterStale = try await journal.entries(for: benTag)
+        try #require(entriesAfterStale.count == 4)
+        #expect(entriesAfterStale[2].lost == false)
+        #expect(entriesAfterStale[3].lost == false)
+
+        await ben.engine.setOnCountdownTapRetirementRetry(nil)
+        await ben.engine.setActive(false)
     }
 }

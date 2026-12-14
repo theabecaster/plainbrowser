@@ -243,8 +243,11 @@ extension MessagesEngine {
             let outcome = await deliver(item)
             let settled = await settle(item, outcome)
             if case .stop = outcome { return }
-            if case .hold = outcome {
+            if case .hold(let writeFailure) = outcome {
                 if item.countdownActionLc != nil {
+                    if writeFailure {
+                        scheduleCountdownHoldRetry()
+                    }
                     skipCountdownActions = true
                     continue
                 }
@@ -329,6 +332,10 @@ extension MessagesEngine {
     #if DEBUG
     func setOnCountdownInFlightResetAttempt(_ hook: (@Sendable (Bool) -> Void)?) {
         onCountdownInFlightResetAttempt = hook
+    }
+
+    func setCountdownMarkInFlightFailuresRemaining(_ count: Int) {
+        countdownMarkInFlightFailuresRemaining = max(0, count)
     }
     #endif
 
@@ -424,6 +431,46 @@ extension MessagesEngine {
         }
     }
 
+    /// Schedules one bounded-backoff outbox wake after a transient store write failure held a
+    /// countdown action (`checkCountdownDispatch` / `markCountdownActionInFlight`), using
+    /// `CountdownChoices.countdownOutboxRetryBackoff` and `config.sleep`.
+    func scheduleCountdownHoldRetry() {
+        guard let s = scope, active, s.outboxWake != nil, s.countdownHoldRetryTask == nil else { return }
+        let ladder = CountdownChoices.countdownOutboxRetryBackoff
+        let nextAttempt = min(s.countdownHoldRetryAttempts + 1, ladder.count)
+        let delay = Self.countdownOutboxDelay(attempts: nextAttempt)
+        s.countdownHoldRetryAttempts = nextAttempt
+        s.countdownHoldRetryRun &+= 1
+        let run = s.countdownHoldRetryRun
+        let key = Self.bound ?? current.key
+        let sleep = config.sleep
+        s.countdownHoldRetryTask = MessagesEngine.$bound.withValue(nil) {
+            Task { [weak self] in
+                await sleep(delay)
+                guard !Task.isCancelled, let self else { return }
+                await self.inSession(key) {
+                    await self.runScheduledCountdownHoldRetry(run: run)
+                }
+            }
+        }
+    }
+
+    private func runScheduledCountdownHoldRetry(run: Int) async {
+        guard !Task.isCancelled, let s = scope, s.countdownHoldRetryRun == run else { return }
+        s.countdownHoldRetryTask = nil
+        guard active, s.outboxWake != nil else { return }
+        wakeOutbox()
+    }
+
+    func cancelCountdownHoldRetry(resetAttempts: Bool = true) {
+        scope?.countdownHoldRetryRun &+= 1
+        scope?.countdownHoldRetryTask?.cancel()
+        scope?.countdownHoldRetryTask = nil
+        if resetAttempts {
+            scope?.countdownHoldRetryAttempts = 0
+        }
+    }
+
     enum SendOutcome: Sendable {
         /// `excluded`: the member accounts the bundle left out ("Not delivered to Ana").
         case sent(seq: UInt64, at: UInt64, excluded: [ID16])
@@ -442,8 +489,9 @@ extension MessagesEngine {
         case gone
         /// The sealed bundle could not be stored: nothing was posted, the item stays as it was.
         case notStored
-        /// A countdown action is held until server time is sampled or an earlier barrier clears.
-        case hold
+        /// A countdown action is held until server time is sampled, an earlier barrier clears, or
+        /// a transient store write failure (`writeFailure == true`) retries after bounded backoff.
+        case hold(writeFailure: Bool = false)
     }
 
     /// Seals (or takes the stored bundle) and posts one item, following api §14's actions.
@@ -454,18 +502,28 @@ extension MessagesEngine {
         var bundle: Wire.BundleRequest? = item.state == .sealed ? item.bundle.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) } : nil
         if let actionLc = item.countdownActionLc {
             // Sampled-clock gate (G2): never dispatch a countdown action without a server time sample.
-            guard sampledServerNowMs != nil else { return .hold }
+            guard sampledServerNowMs != nil else { return .hold() }
             // A countdown action that never left before its countdown stopped is marked `.dropped`
             // and never sent (§14 T24, R11). One already sealed may have reached the server: it
             // retries identically (api §14).
             if bundle == nil {
                 switch await checkCountdownDispatch(item, actionLc: actionLc) {
                 case .proceed: break
-                case .dropped: return .gone
-                case .hold: return .hold
+                case .dropped:
+                    cancelCountdownHoldRetry(resetAttempts: true)
+                    return .gone
+                case .hold: return .hold()
+                case .writeFailed: return .hold(writeFailure: true)
                 }
             }
-            guard await markCountdownActionInFlight(item, actionLc: actionLc) else { return .hold }
+            switch await markCountdownActionInFlight(item, actionLc: actionLc) {
+            case .marked:
+                cancelCountdownHoldRetry(resetAttempts: true)
+            case .notReady:
+                return .hold()
+            case .writeFailed:
+                return .hold(writeFailure: true)
+            }
         }
         // Accounts this send leaves out after the server showed a list this device refuses (a
         // server that is behind, a fork) or a key change: api §14 `devices_changed`.
@@ -842,8 +900,12 @@ extension MessagesEngine {
             return false
         case .stop, .gone, .hold:
             if let actionLc = item.countdownActionLc {
-                let reset = await resetCountdownActionInFlight(item, actionLc: actionLc)
-                if !reset { markNeedsCountdownInFlightReset(scheduleRetry: true) }
+                if case .hold(let writeFailure) = outcome, writeFailure {
+                    // A pre-send write failure left the row `.queued` (never `.inFlight`).
+                } else {
+                    let reset = await resetCountdownActionInFlight(item, actionLc: actionLc)
+                    if !reset { markNeedsCountdownInFlightReset(scheduleRetry: true) }
+                }
             }
             changed = false
         }
@@ -1127,11 +1189,17 @@ extension MessagesEngine {
                 await self.sendOwedAccepts()
             }
         }
-        guard moved > 0 else { return }
-        await publishAll()
-        guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
-        for conversation in (try? await readStore.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
-            emit(.messagesChanged(conversationID: conversation))
+        let hadHoldRetry = s.countdownHoldRetryTask != nil
+        if hadHoldRetry {
+            cancelCountdownHoldRetry(resetAttempts: true)
+        }
+        guard moved > 0 || hadHoldRetry else { return }
+        if moved > 0 {
+            await publishAll()
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
+            for conversation in (try? await readStore.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
+                emit(.messagesChanged(conversationID: conversation))
+            }
         }
         wakeOutbox()
     }

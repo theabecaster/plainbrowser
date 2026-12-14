@@ -562,6 +562,13 @@ actor MessagesEngine: MessagesBackend {
     /// Invoked after each `attemptCountdownInFlightReset` write attempt (`true` = succeeded,
     /// `false` = failed) for deterministic write-failure recovery tests (F16).
     var onCountdownInFlightResetAttempt: (@Sendable (Bool) -> Void)?
+    /// Invoked by `markCountdownTapsLostBestEffortSync`'s async lock-timeout retry loop before
+    /// each retry attempt `(retiringEpoch, attempt)` so tests can deterministically interleave
+    /// re-adoption and new-tap appends during backoff.
+    var onCountdownTapRetirementRetry: (@Sendable (Int, Int) async -> Void)?
+    /// Forces the next `n` calls to `markCountdownActionInFlight` to fail as a transient SQLite
+    /// write failure so automatic countdown hold-retry wakes can be pinned.
+    var countdownMarkInFlightFailuresRemaining = 0
     #endif
     var flushingReports: Bool {
         get { scope?.flushingReports ?? false }
@@ -2857,6 +2864,7 @@ actor MessagesEngine: MessagesBackend {
             }
             disarmServerTimeObserverForOutbox()
             cancelCountdownInFlightResetRetry(clearObligation: false)
+            cancelCountdownHoldRetry(resetAttempts: false)
         }
     }
 
@@ -3180,6 +3188,7 @@ actor MessagesEngine: MessagesBackend {
         outboxWake = nil
         disarmServerTimeObserverForOutbox()
         cancelCountdownInFlightResetRetry(clearObligation: token == nil)
+        cancelCountdownHoldRetry(resetAttempts: token == nil)
         visibleTask?.cancel()
         visibleTask = nil
         setConnection(.offline)

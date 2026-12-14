@@ -1701,4 +1701,109 @@ import Testing
         let idx1 = try #require(posted.firstIndex(of: finalStates[1].clientID))
         #expect(idx0 < idx1)
     }
+
+    /// Outbox write-failure hold-retry pin (Finding 3): a transient `markInFlight` SQLite write
+    /// failure for a due countdown action with a sampled clock and an otherwise idle connection
+    /// MUST schedule a bounded retry wake through `CountdownChoices.countdownOutboxRetryBackoff`
+    /// using `config.sleep` and deliver the answer automatically with no other wake.
+    @Test func transientMarkInFlightWriteFailureRetriesViaBackoffAndDeliversAutomatically() async throws {
+        final class SleepRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var delays: [TimeInterval] = []
+
+            func record(_ delay: TimeInterval) {
+                lock.lock(); defer { lock.unlock() }
+                delays.append(delay)
+            }
+
+            func reset() {
+                lock.lock(); defer { lock.unlock() }
+                delays.removeAll()
+            }
+
+            func snapshot() -> [TimeInterval] {
+                lock.lock(); defer { lock.unlock() }
+                return delays
+            }
+        }
+
+        let sleepRecorder = SleepRecorder()
+        let benSleep: @Sendable (TimeInterval) async -> Void = { wait in
+            sleepRecorder.record(wait)
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        let localServer = FakeServer()
+        let anaServerTime = ServerTime()
+        let benServerTime = ServerTime()
+        let anaPair = try await makeIsolatedEngine(name: "ana", server: localServer, serverTime: anaServerTime)
+        let benPair = try await makeIsolatedEngine(
+            name: "ben",
+            server: localServer,
+            serverTime: benServerTime,
+            sleep: benSleep
+        )
+        let ana = anaPair.engine, ben = benPair.engine
+        defer {
+            Task {
+                await ben.setCountdownMarkInFlightFailuresRemaining(0)
+                await ana.setActive(false)
+                await ben.setActive(false)
+            }
+        }
+
+        let groupID = try await makeGroupBetween(ana: ana, ben: ben)
+        let cdID = await sendCountdownOn(ana, "MarkInFlight retry", seconds: 600, in: groupID)
+        try await eventually("Ben has running countdown with sampled clock") {
+            let phase = await countdownOn(ben, cdID, in: groupID)?.phase
+            let sampled = benServerTime.sampledNowMs()
+            return phase == .running && sampled != nil
+        }
+        let cdKeyOpt = await ben.countdownKey(messageID: cdID, conversationID: groupID)
+        let cdKey = try #require(cdKeyOpt)
+        let benStoreOpt = await ben.store
+        let benStore = try #require(benStoreOpt)
+
+        // Ensure Ben's outbox is completely drained and connection is idle before injecting the
+        // single `markInFlight` write failure so no unrelated item or receipt wakes the outbox.
+        try await eventually("Ben outbox is idle before answer") {
+            let count = (try? await benStore.read { db in
+                try db.int("SELECT count(*) FROM outbox") ?? 1
+            }) ?? 1
+            let conn = await ben.connection
+            return count == 0 && conn == .connected
+        }
+        let sampledNow = benServerTime.sampledNowMs()
+        try #require(sampledNow != nil)
+
+        sleepRecorder.reset()
+        await ben.setCountdownMarkInFlightFailuresRemaining(1)
+        try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
+
+        // With no reconnect, no activation change, and no other outbox wake, the scheduled retry
+        // must automatically deliver Ben's answer within a bounded wait.
+        try await eventually("held countdown answer retries via backoff and settles sent") {
+            let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
+            guard let states = statesOpt, states.count == 1 else { return false }
+            let sent: Bool
+            if case .sent(let seq) = states[0].action.sentState { sent = seq > 0 } else { sent = false }
+            guard sent else { return false }
+            let anaAnswer = await countdownOn(ana, cdID, in: groupID)?.answers.first?.answer
+            return anaAnswer == .going
+        }
+
+        let remainingFailures = await ben.countdownMarkInFlightFailuresRemaining
+        let needsReset = await ben.needsCountdownInFlightReset
+        let finalStates = try await readStoredActions(on: ben, key: cdKey)
+        try #require(finalStates.count == 1)
+        let posted = await localServer.postedBundleClientIDs
+        let wasPosted = posted.contains(finalStates[0].clientID)
+        let recordedDelays = sleepRecorder.snapshot()
+        let firstBackoff = try #require(CountdownChoices.countdownOutboxRetryBackoff.first)
+        let usedCountdownBackoff = recordedDelays.contains(firstBackoff)
+        #expect(remainingFailures == 0)
+        #expect(needsReset == false)
+        #expect(wasPosted == true)
+        #expect(usedCountdownBackoff == true)
+    }
 }

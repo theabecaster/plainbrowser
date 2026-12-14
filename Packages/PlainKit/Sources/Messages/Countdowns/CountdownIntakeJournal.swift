@@ -178,21 +178,27 @@ public struct CountdownJournalEntry: Codable, Hashable, Sendable {
     /// Set to `true` synchronously on every pending `.tap` for an account when Sign Out opens
     /// (`Reducer.swift:703-710`, lead ruling Q1). A lost tap can never be sent.
     public var lost: Bool
+    /// Session epoch of the ownership fence that appended this entry, when known (`nil` for
+    /// cross-process extension writes or legacy entries without an ownership fence).
+    public var sessionEpoch: Int?
 
     public init(
         lc: Int64 = CountdownChoices.initialLc,
         kind: Kind = .cut(CountdownJournalCut()),
-        lost: Bool = false
+        lost: Bool = false,
+        sessionEpoch: Int? = nil
     ) {
         self.lc = lc
         self.kind = kind
         self.lost = lost
+        self.sessionEpoch = sessionEpoch
     }
 
     private enum CodingKeys: String, CodingKey {
         case lc
         case kind
         case lost
+        case sessionEpoch
         case key
         case answer
         case momentServerMs
@@ -213,6 +219,7 @@ public struct CountdownJournalEntry: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         lc = try c.decode(Int64.self, forKey: .lc)
         lost = try c.decode(Bool.self, forKey: .lost)
+        sessionEpoch = try c.decodeIfPresent(Int.self, forKey: .sessionEpoch)
         let kindTag = try c.decode(String.self, forKey: .kind)
         switch kindTag {
         case "tap":
@@ -251,6 +258,7 @@ public struct CountdownJournalEntry: Codable, Hashable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(lc, forKey: .lc)
         try c.encode(lost, forKey: .lost)
+        try c.encodeIfPresent(sessionEpoch, forKey: .sessionEpoch)
         switch kind {
         case .tap(let tap):
             try c.encode("tap", forKey: .kind)
@@ -532,12 +540,15 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     private var gateWaiters: [GateWaiter] = []
     private let floorLock = NSLock()
     private var lcFloorByAccount: [String: Int64] = [:]
-    /// Retired ownership epochs and highest observed session epoch, accessed exclusively while
-    /// the in-process gate (`withJournalLock` / `withJournalLockAsync`) is held so publication,
-    /// retirement, and orphan sweeps serialize atomically under the journal's own lock (F6, F7).
+    /// Guards O(1) in-memory ownership/retirement epoch tracking; never held across disk I/O or waits.
+    private let epochLock = NSLock()
+    /// Retired ownership epochs, highest active epoch per account tag, and highest observed session
+    /// epoch (F6, F7). Disk operations still serialize under `journal.lock`, while `epochLock`
+    /// allows non-blocking session-adoption notifications while `journal.lock` is contended.
     private var retiredMaxEpochByTag: [String: Int] = [:]
     private var retiredAllMaxEpochByKeepTag: [String: Int] = [:]
     private var retiredAllNoKeepMaxEpoch: Int? = nil
+    private var highestActiveEpochByTag: [String: Int] = [:]
     private var highestObservedEpoch: Int? = nil
     #if DEBUG
     private let hookLock = NSLock()
@@ -642,6 +653,40 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         floorLock.lock()
         defer { floorLock.unlock() }
         return max(lcFloorByAccount[accountTag] ?? CountdownChoices.initialLc, CountdownChoices.initialLc)
+    }
+
+    /// Highest `lc` observed by this instance for `accountTag` (`floor - 1`), or `nil` when no
+    /// floor has been observed for `accountTag` yet.
+    public func knownHighestLc(for accountTag: String) -> Int64? {
+        guard !accountTag.isEmpty else { return nil }
+        floorLock.lock()
+        defer { floorLock.unlock() }
+        guard let floor = lcFloorByAccount[accountTag] else { return nil }
+        return max(floor - 1, 0)
+    }
+
+    /// Snapshot of highest observed `lc` per account tag (`floor - 1`) for delayed wildcard retirements.
+    public func knownHighestLcByAccount() -> [String: Int64] {
+        floorLock.lock()
+        defer { floorLock.unlock() }
+        var out: [String: Int64] = [:]
+        out.reserveCapacity(lcFloorByAccount.count)
+        for (tag, floor) in lcFloorByAccount {
+            out[tag] = max(floor - 1, 0)
+        }
+        return out
+    }
+
+    /// Records that `accountTag` was adopted under `sessionEpoch` without acquiring `journal.lock`,
+    /// so delayed retirements for earlier epochs never mark taps of the newer session lost.
+    public func noteSessionAdopted(accountTag: String, sessionEpoch: Int) {
+        guard !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else {
+            return
+        }
+        epochLock.lock()
+        highestActiveEpochByTag[accountTag] = max(highestActiveEpochByTag[accountTag] ?? Int.min, sessionEpoch)
+        highestObservedEpoch = max(highestObservedEpoch ?? Int.min, sessionEpoch)
+        epochLock.unlock()
     }
 
     // MARK: Atomic Allocation & Append
@@ -810,7 +855,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     public func markAllTapsLostSync(
         for accountTag: String,
         keepingAccountTag: String? = nil,
-        retiringEpoch: Int? = nil
+        retiringEpoch: Int? = nil,
+        throughLc: Int64? = nil,
+        throughLcByAccount: [String: Int64]? = nil
     ) throws {
         #if DEBUG
         if shouldFailMarkAllTapsLostSync() {
@@ -826,16 +873,20 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 isWildcard: isWildcard,
                 keepTag: keepTag,
                 retiringEpoch: retiringEpoch,
+                throughLc: throughLc,
+                throughLcByAccount: throughLcByAccount,
                 dataURL: dataURL
             )
         }
     }
 
-    /// Async off-main wrapper around `markAllTapsLostSync(for:keepingAccountTag:retiringEpoch:)`.
+    /// Async off-main wrapper around `markAllTapsLostSync(for:keepingAccountTag:retiringEpoch:throughLc:throughLcByAccount:)`.
     public func markAllTapsLost(
         for accountTag: String,
         keepingAccountTag: String? = nil,
-        retiringEpoch: Int? = nil
+        retiringEpoch: Int? = nil,
+        throughLc: Int64? = nil,
+        throughLcByAccount: [String: Int64]? = nil
     ) async throws {
         #if DEBUG
         if shouldFailMarkAllTapsLostSync() {
@@ -851,6 +902,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 isWildcard: isWildcard,
                 keepTag: keepTag,
                 retiringEpoch: retiringEpoch,
+                throughLc: throughLc,
+                throughLcByAccount: throughLcByAccount,
                 dataURL: dataURL
             )
         }
@@ -944,6 +997,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         isWildcard: Bool,
         keepTag: String?,
         retiringEpoch: Int?,
+        throughLc: Int64?,
+        throughLcByAccount: [String: Int64]?,
         dataURL: URL
     ) throws {
         recordRetirementUnderLock(
@@ -957,13 +1012,27 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         if isWildcard {
             for tag in file.accounts.keys.sorted() where tag != keepTag {
                 guard var bucket = file.accounts[tag] else { continue }
-                if Self.markBucketTapsLost(&bucket) {
+                let superseded = retiringEpoch.map { isAccountSuperseded(accountTag: tag, retiringEpoch: $0) } ?? false
+                let tagBoundary = throughLcByAccount?[tag] ?? throughLc
+                if Self.markBucketTapsLost(
+                    &bucket,
+                    retiringEpoch: retiringEpoch,
+                    throughLc: tagBoundary,
+                    supersededByNewerEpoch: superseded
+                ) {
                     file.accounts[tag] = bucket
                     changed = true
                 }
             }
         } else if var bucket = file.accounts[accountTag] {
-            if Self.markBucketTapsLost(&bucket) {
+            let superseded = retiringEpoch.map { isAccountSuperseded(accountTag: accountTag, retiringEpoch: $0) } ?? false
+            let tagBoundary = throughLc ?? throughLcByAccount?[accountTag]
+            if Self.markBucketTapsLost(
+                &bucket,
+                retiringEpoch: retiringEpoch,
+                throughLc: tagBoundary,
+                supersededByNewerEpoch: superseded
+            ) {
                 file.accounts[accountTag] = bucket
                 changed = true
             }
@@ -1030,7 +1099,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             ) else {
                 return false
             }
-            noteObservedEpochUnderLock(expectedSessionEpoch)
+            noteObservedEpochUnderLock(expectedSessionEpoch, activeAccountTag: keepTag)
         }
         return true
     }
@@ -1048,7 +1117,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             ) else {
                 return false
             }
-            noteObservedEpochUnderLock(expectedSessionEpoch)
+            noteObservedEpochUnderLock(expectedSessionEpoch, activeAccountTag: keepTag)
         }
         var file = try loadStrict(from: dataURL)
         guard !file.accounts.isEmpty else { return true }
@@ -1118,7 +1187,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 plainReaction: plainReaction,
                 cantReminderRemoval: cantReminderRemoval
             )),
-            lost: false
+            lost: false,
+            sessionEpoch: ownership?.sessionEpoch
         )
         bucket.nextLc = nextLc
         bucket.entries.append(entry)
@@ -1164,7 +1234,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 senderAccountID: senderAccountID,
                 provisionalWallMs: provisionalWallMs
             )),
-            lost: false
+            lost: false,
+            sessionEpoch: ownership?.sessionEpoch
         )
         bucket.nextLc = nextLc
         bucket.entries.append(entry)
@@ -1228,32 +1299,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
 
     // MARK: Lock, Ownership Fence, Strict I/O, and Floor Helpers
 
-    /// Must be called only while `processLock` (`withJournalLock`) is held.
-    private func recordRetirementUnderLock(
-        accountTag: String,
-        keepingAccountTag keepTag: String?,
-        retiringEpoch: Int?
-    ) {
-        guard let retiringEpoch else { return }
-        if CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) {
-            if let keepTag {
-                retiredAllMaxEpochByKeepTag[keepTag] = max(retiredAllMaxEpochByKeepTag[keepTag] ?? Int.min, retiringEpoch)
-            } else {
-                retiredAllNoKeepMaxEpoch = max(retiredAllNoKeepMaxEpoch ?? Int.min, retiringEpoch)
-            }
-        } else if !accountTag.isEmpty {
-            retiredMaxEpochByTag[accountTag] = max(retiredMaxEpochByTag[accountTag] ?? Int.min, retiringEpoch)
-        }
-        noteObservedEpochUnderLock(retiringEpoch)
-    }
-
-    /// Must be called only while `processLock` (`withJournalLock`) is held.
-    private func noteObservedEpochUnderLock(_ epoch: Int) {
-        highestObservedEpoch = max(highestObservedEpoch ?? Int.min, epoch)
-    }
-
-    /// Must be called only while `processLock` (`withJournalLock`) is held.
-    private func isTagRetiredUnderLock(accountTag: String, sessionEpoch: Int) -> Bool {
+    /// Must be called only while `epochLock` is already held.
+    private func isTagRetiredLocked(accountTag: String, sessionEpoch: Int) -> Bool {
         if let maxRetired = retiredMaxEpochByTag[accountTag], sessionEpoch <= maxRetired {
             return true
         }
@@ -1268,7 +1315,47 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         return false
     }
 
-    /// Must be called only while `processLock` (`withJournalLock`) is held.
+    private func recordRetirementUnderLock(
+        accountTag: String,
+        keepingAccountTag keepTag: String?,
+        retiringEpoch: Int?
+    ) {
+        guard let retiringEpoch else { return }
+        epochLock.lock()
+        defer { epochLock.unlock() }
+        if CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) {
+            if let keepTag {
+                retiredAllMaxEpochByKeepTag[keepTag] = max(retiredAllMaxEpochByKeepTag[keepTag] ?? Int.min, retiringEpoch)
+            } else {
+                retiredAllNoKeepMaxEpoch = max(retiredAllNoKeepMaxEpoch ?? Int.min, retiringEpoch)
+            }
+        } else if !accountTag.isEmpty {
+            retiredMaxEpochByTag[accountTag] = max(retiredMaxEpochByTag[accountTag] ?? Int.min, retiringEpoch)
+        }
+        highestObservedEpoch = max(highestObservedEpoch ?? Int.min, retiringEpoch)
+    }
+
+    private func noteObservedEpochUnderLock(_ epoch: Int, activeAccountTag: String? = nil) {
+        epochLock.lock()
+        defer { epochLock.unlock() }
+        if let activeAccountTag,
+           !activeAccountTag.isEmpty,
+           !CountdownAccountEffectsStore.isWildcardSignOutTag(activeAccountTag)
+        {
+            highestActiveEpochByTag[activeAccountTag] = max(highestActiveEpochByTag[activeAccountTag] ?? Int.min, epoch)
+        }
+        highestObservedEpoch = max(highestObservedEpoch ?? Int.min, epoch)
+    }
+
+    private func isAccountSuperseded(accountTag: String, retiringEpoch: Int) -> Bool {
+        epochLock.lock()
+        defer { epochLock.unlock() }
+        if let active = highestActiveEpochByTag[accountTag], active > retiringEpoch {
+            return true
+        }
+        return false
+    }
+
     private func verifyOwnershipUnderLock(_ fence: OwnershipFence, expectedAccountTag: String) throws {
         guard fence.accountTag == expectedAccountTag,
               !fence.accountTag.isEmpty,
@@ -1276,19 +1363,23 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         else {
             throw Failure.retiredOwnership
         }
-        if isTagRetiredUnderLock(accountTag: fence.accountTag, sessionEpoch: fence.sessionEpoch) {
+        epochLock.lock()
+        defer { epochLock.unlock() }
+        if isTagRetiredLocked(accountTag: fence.accountTag, sessionEpoch: fence.sessionEpoch) {
             throw Failure.retiredOwnership
         }
         if let highest = highestObservedEpoch, fence.sessionEpoch < highest {
             throw Failure.retiredOwnership
         }
-        noteObservedEpochUnderLock(fence.sessionEpoch)
+        highestActiveEpochByTag[fence.accountTag] = max(highestActiveEpochByTag[fence.accountTag] ?? Int.min, fence.sessionEpoch)
+        highestObservedEpoch = max(highestObservedEpoch ?? Int.min, fence.sessionEpoch)
     }
 
-    /// Must be called only while `processLock` (`withJournalLock`) is held.
     private func isSweepStaleOrRetiredUnderLock(keepingAccountTag keepTag: String?, sessionEpoch: Int) -> Bool {
+        epochLock.lock()
+        defer { epochLock.unlock() }
         if let keepTag {
-            if isTagRetiredUnderLock(accountTag: keepTag, sessionEpoch: sessionEpoch) {
+            if isTagRetiredLocked(accountTag: keepTag, sessionEpoch: sessionEpoch) {
                 return true
             }
         } else if let maxAll = retiredAllNoKeepMaxEpoch, sessionEpoch <= maxAll {
@@ -1314,10 +1405,43 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         return keepingAccountTag
     }
 
-    private static func markBucketTapsLost(_ bucket: inout AccountBucket) -> Bool {
+    private static func tapBelongsToRetiringEpoch(
+        _ entry: CountdownJournalEntry,
+        retiringEpoch: Int?,
+        throughLc: Int64?,
+        supersededByNewerEpoch: Bool
+    ) -> Bool {
+        guard let retiringEpoch else {
+            if let throughLc {
+                return entry.lc <= throughLc
+            }
+            return true
+        }
+        if let entryEpoch = entry.sessionEpoch {
+            return entryEpoch <= retiringEpoch
+        }
+        if supersededByNewerEpoch {
+            guard let throughLc else { return false }
+            return entry.lc <= throughLc
+        }
+        return true
+    }
+
+    private static func markBucketTapsLost(
+        _ bucket: inout AccountBucket,
+        retiringEpoch: Int? = nil,
+        throughLc: Int64? = nil,
+        supersededByNewerEpoch: Bool = false
+    ) -> Bool {
         var changed = false
         for idx in bucket.entries.indices where !bucket.entries[idx].lost {
             guard case .tap = bucket.entries[idx].kind else { continue }
+            if !Self.tapBelongsToRetiringEpoch(
+                bucket.entries[idx],
+                retiringEpoch: retiringEpoch,
+                throughLc: throughLc,
+                supersededByNewerEpoch: supersededByNewerEpoch
+            ) { continue }
             bucket.entries[idx].lost = true
             changed = true
         }

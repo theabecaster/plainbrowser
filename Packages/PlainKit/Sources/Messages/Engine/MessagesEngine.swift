@@ -441,6 +441,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: fails the next `n` reads of `signout-<id>.json` (0 = normal reads).
     var leftoversReadFailuresRemaining = 0 // test seam
     func setLeftoversReadFailuresRemaining(_ count: Int) { leftoversReadFailuresRemaining = count } // test seam
+    /// Tests: fails the next `n` writes of `signout-<id>.json` (0 = normal writes).
+    var leftoversWriteFailuresRemaining = 0 // test seam
+    func setLeftoversWriteFailuresRemaining(_ count: Int) { leftoversWriteFailuresRemaining = count } // test seam
     /// Tests: fails the next `n` modification-date attribute reads in `sweepAttachmentFiles` (0 = normal reads).
     var fileModDateReadFailuresRemaining = 0 // test seam
     func setFileModDateReadFailuresRemaining(_ count: Int) { fileModDateReadFailuresRemaining = count } // test seam

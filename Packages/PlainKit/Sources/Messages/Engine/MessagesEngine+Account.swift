@@ -2490,6 +2490,11 @@ extension MessagesEngine {
     private func leftoversURL(_ id: ID16) -> URL? { config.directory?.appending(path: "signout-\(id.hex).json") }
 
     func saveLeftovers(_ left: SignOutLeftovers?, id: ID16) {
+        if leftoversWriteFailuresRemaining > 0 {
+            leftoversWriteFailuresRemaining -= 1
+            // The fix will make this throw instead of silently dropping the write.
+            return
+        }
         guard scope != nil else { return }
         let data = left.flatMap { $0.isEmpty ? nil : try? JSONEncoder().encode($0) }
         guard let url = leftoversURL(id), let directory = config.directory else {

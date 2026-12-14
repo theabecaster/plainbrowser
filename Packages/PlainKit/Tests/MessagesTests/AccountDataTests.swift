@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -2313,6 +2314,538 @@ import Testing
         #expect(expectedIDs.isSubset(of: storedIDs))
         #expect(postsAfter - postsBefore >= 2)
         await stop(ana)
+    }
+
+    /// When the phone cannot write the sign-out leftovers file (for example on a full disk),
+    /// Sign Out must stop before committing a pending sign-out token or erasing local messages;
+    /// otherwise any unseeded history that failed to upload during Sign Out is deleted locally
+    /// with no leftovers file and lost permanently.
+    @Test func aLeftoversFileThatCannotBeWrittenStopsSignOut() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys
+
+        await ana2.engine.setLeftoversWriteFailuresRemaining(1_000)
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+
+        var signOutError: (any Error)?
+        do { try await ana2.engine.signOut() } catch { signOutError = error }
+        #expect(setup.seedFailures.value >= 1, "the injected seed failure never fired: this run proves nothing")
+
+        #expect(await ana2.engine.session != nil, "Sign Out erased the session even though leftovers could not be written")
+        let pending = try await ana2.engine.readPendingSignOutIDs()
+        #expect(pending.isEmpty, "Sign Out committed a pending sign-out even though leftovers could not be written")
+        let quarantined = await ana2.engine.signOutQuarantined
+        #expect(signOutError != nil || quarantined, "Sign Out neither reported an error nor quarantined after failing to write leftovers")
+
+        let openStore = try #require(await ana2.engine.store)
+        let kept = try await openStore.read { db in
+            try db.int("SELECT count(*) FROM message WHERE body = ?", ["unseeded"]) ?? 0
+        }
+        #expect(kept > 0, "Sign Out lost the unseeded message when leftovers could not be written")
+
+        await ana2.engine.setLeftoversWriteFailuresRemaining(0)
+        try await openStore.write { db in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+        }
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        if quarantined {
+            await ana2.engine.setActive(true)
+        } else {
+            await ana2.engine.flushHistory(evenIfStopped: true)
+        }
+        try await eventually("the unseeded message reaches the log", seconds: 30) {
+            await logHolds("unseeded", of: "ana", keys: keys)
+        }
+        await stop(ana1, ana2, ben)
+    }
+
+    /// If the phone stops or the Keychain refuses to commit the pending sign-out token after
+    /// leftovers are captured, the next launch must not lose unseeded messages: either the phone
+    /// stays signed in with the message still in its local store, or it is signed out with a
+    /// pending sign-out whose leftovers file still holds the record so retrying uploads it.
+    @Test func aStopBetweenTheLeftoversAndTheTokenLosesNothing() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        ana2.secrets.refusesWrite = { item in
+            if case .signOutToken = item { true } else { false }
+        }
+        try? await ana2.engine.signOut()
+        #expect(setup.seedFailures.value >= 1, "the injected seed failure never fired: this run proves nothing")
+        ana2.secrets.refusesWrite = nil
+        let leaving = await ana2.engine.leavingTask
+        await leaving?.value
+        if let openStore = await ana2.engine.store {
+            try? await openStore.write { db in
+                try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            }
+        }
+
+        // Simulate the next launch on the same directory and Keychain.
+        try await ana2.engine.closeForTest()
+        await ana2.probe.stop()
+        await ana2.engine.closeStore()
+
+        let relaunched = await device(ana2.secrets, directory: setup.directory)
+        await relaunched.engine.boot()
+        await relaunched.engine.checkEndedAccount()
+
+        if await relaunched.engine.session != nil {
+            let openStore = try #require(await relaunched.engine.store)
+            let kept = try await openStore.read { db in
+                try db.int("SELECT count(*) FROM message WHERE body = ?", ["unseeded"]) ?? 0
+            }
+            #expect(kept > 0, "relaunch kept the session but lost the unseeded message")
+            await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+            await relaunched.engine.flushHistory(evenIfStopped: true)
+            try await eventually("the unseeded message reaches the log", seconds: 30) {
+                await logHolds("unseeded", of: "ana", keys: keys)
+            }
+        } else {
+            let pending = try await relaunched.engine.readPendingSignOutIDs()
+            #expect(!pending.isEmpty, "Sign Out erased the session without keeping a pending sign-out")
+            let signOutID = try #require(pending.first)
+            let leftovers = try #require(try await relaunched.engine.readLeftovers(signOutID))
+            #expect(leftovers.records.count >= 1, "pending sign-out leftovers lost the unseeded record")
+            await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+            await relaunched.engine.retryPendingSignOut()
+            try await eventually("pending sign-out completed", seconds: 30) {
+                (try? await relaunched.engine.readPendingSignOutIDs())?.isEmpty == true
+            }
+        }
+
+        #expect(await logHolds("unseeded", of: "ana", keys: keys))
+        await stop(ana1, relaunched, ben)
+    }
+
+    /// A leftovers file left behind by a crashed earlier Sign Out must never push old settings
+    /// over newer ones when the session later signs out with nothing left to send.
+    @Test func aStaleLeftoversFileNeverSendsOldSettings() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-stale-leftovers-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ana = await device(directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("hello", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hello"] }
+        try await eventually("delivered") { await ana.item("hello", in: chat)?.delivery == .delivered }
+        await ben.engine.setActive(false)
+
+        let keys = try #require(await ana.engine.accountDataKeys())
+        let account = try #require(ID16(uuidString: await ana.accountID))
+        let accountKey = try #require(try ana.secrets.accountKey(account))
+
+        await ana.engine.flushHistory()
+        try await eventually("history uploaded") {
+            let logged = await logHolds("hello", of: "ana", keys: keys)
+            let left = await unsent(ana)
+            let flushing = await ana.engine.historyFlushing
+            return logged && left == 0 && !flushing
+        }
+        #expect(try await ana.engine.readPendingSettings().isEmpty)
+
+        let rawSession = try #require(try ana.secrets.read(.session))
+        let sessionTokenID = try #require(AccountLifecycle.tokenID(of: rawSession))
+        var stale = MessagesEngine.SignOutLeftovers(account: account.uuidString)
+        stale.accountKey = accountKey.publicKey.raw
+        stale.settings = [.pin(chat, true)]
+        let orphanURL = directory.appending(path: "signout-\(sessionTokenID.hex).json")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(stale).write(to: orphanURL, options: [.atomic])
+        #expect(try await ana.engine.readLeftovers(sessionTokenID)?.settings == [.pin(chat, true)])
+
+        // A newer, opposite choice reaches the server the normal way before Sign Out.
+        await ana.engine.setPinned(false, conversationID: chat)
+        await ana.engine.syncSettings()
+        try await eventually("unpin reached the server") {
+            let pendingEmpty = (try? await ana.engine.readPendingSettings().isEmpty) == true
+            guard pendingEmpty, let blob = await server.settings["ana"]?.blob,
+                  case .plaintext(let json) = keys.openSettings(blob)
+            else { return false }
+            let pins = (MessagesEngine.settingsJSON(json)["pins"] as? [String]) ?? []
+            return !pins.contains(chat)
+        }
+        #expect(try await ana.engine.readPendingSettings().isEmpty)
+
+        let settingsWritesBefore = await server.requests(forAccount: "ana").filter { $0 == "PUT /v1/account/settings" }.count
+
+        try await ana.engine.signOut()
+        try await eventually("signed out", seconds: 30) { await ana.probe.account == .signedOut }
+        let leaving = await ana.engine.leavingTask
+        await leaving?.value
+        await ana.engine.retryPendingSignOut()
+        try await eventually("pending sign-out completed", seconds: 30) {
+            (try? await ana.engine.readPendingSignOutIDs())?.isEmpty == true
+        }
+
+        let settingsWritesAfter = await server.requests(forAccount: "ana").filter { $0 == "PUT /v1/account/settings" }.count
+        #expect(settingsWritesAfter == settingsWritesBefore, "stale settings from an orphan leftovers file were written to the server")
+        let blob = try #require(await server.settings["ana"]?.blob)
+        guard case .plaintext(let json) = keys.openSettings(blob) else {
+            Issue.record("ana's settings blob on the server could not be opened")
+            await stop(ana, ben)
+            return
+        }
+        let record = MessagesEngine.settingsJSON(json)
+        let pins = (record["pins"] as? [String]) ?? []
+        #expect(!pins.contains(chat), "stale pin from an orphan leftovers file overwrote the account's settings on the server")
+        await stop(ana, ben)
+    }
+
+    private func makeRecoveryEngine(secrets: InMemorySecretStore, directory: URL) -> MessagesEngine {
+        var config = MessagesEngineConfiguration(
+            server: .dev,
+            directory: directory,
+            clientHeader: "ios/1/1",
+            secrets: secrets,
+            transport: server,
+            devAuthSecret: "x"
+        )
+        config.baseURL = Self.base
+        config.accountKeyWait = 0.1
+        config.accountKeyPoll = 0.05
+        config.enrollRetryDelay = nil
+        config.historyUploadDelay = 0.02
+        return MessagesEngine(config)
+    }
+
+    /// Damaged-ledger recovery on a phone with a deferred, quarantined Sign Out must capture unsent
+    /// history (`history_out` / `history_seed`) into the pending sign-out's leftovers before erasing
+    /// `messages.sqlite`, so once uploads work again the pending sign-out uploads those rows with
+    /// its own token instead of losing them permanently.
+    @Test(.timeLimit(.minutes(2)))
+    func aDamagedLedgerNeverErasesADeferredSignOutsUnsentHistory() async throws {
+        struct RawPendingDeleteRecord: Encodable {
+            var account: String
+            var wholeVault: Bool
+            var localErased: Bool
+            var secretsDeleted: Bool
+        }
+        struct PreEraseState: Sendable {
+            var called = false
+            var storeExists = false
+            var intentExists = false
+            var damagedExists = false
+            var historyCount = 0
+        }
+
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys, directory = setup.directory
+        let secrets = ana2.secrets
+        let rawSession = try #require(try secrets.read(.session))
+        let signOutTokenID = try #require(AccountLifecycle.tokenID(of: rawSession))
+        let signOutToken = Base64URL.encode(rawSession)
+
+        // Defer and quarantine Sign Out by making `history_seed` unreadable, as in
+        // `aFailedSeedReadAtSignOutDefersAndKeepsTheRows`.
+        let store = try #require(await ana2.engine.store)
+        try await store.write { db in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            try db.execute(sql: "ALTER TABLE history_seed RENAME TO history_seed_held")
+        }
+
+        var signOutError: (any Error)?
+        do { try await ana2.engine.signOut() } catch { signOutError = error }
+        #expect(signOutError == nil, "deferred Sign Out threw an unexpected error: \(String(describing: signOutError))")
+        #expect(await ana2.engine.signOutQuarantined == true)
+        #expect(await ana2.engine.accountState == .loading)
+
+        let openStore = try #require(await ana2.engine.store)
+        let kept = try await openStore.read { db in
+            try db.int("SELECT count(*) FROM message WHERE body = ?", ["unseeded"]) ?? 0
+        }
+        #expect(kept == 1)
+
+        // Refuse history uploads before making `history_seed` readable again so nothing goes up
+        // before or during damaged-ledger recovery.
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        try await openStore.write { db in
+            try db.execute(sql: "ALTER TABLE history_seed_held RENAME TO history_seed")
+        }
+        try await ana2.engine.closeForTest()
+        await ana2.probe.stop()
+        await ana2.engine.closeStore()
+
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let damagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let pendingSignOutIntentURL = directory.appending(path: "pending-signout-intent")
+        let readableAccount = ID16.random()
+        let damagedBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
+        #expect(FileManager.default.fileExists(atPath: pendingSignOutIntentURL.path))
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+
+        // Boots 1 and 2: damaged ledger stays unreadable and the deferred Sign Out must not finish
+        // on its own before recovery runs.
+        for attempt in 1...2 {
+            let boot = makeRecoveryEngine(secrets: secrets, directory: directory)
+            await boot.boot()
+            let unreadable = await boot.pendingDeletesUnreadable
+            let quarantined = await boot.signOutQuarantined
+            let hasSession = await boot.session != nil
+            let storeStillPresent = FileManager.default.fileExists(atPath: storeURL.path)
+            let intentStillPresent = FileManager.default.fileExists(atPath: pendingSignOutIntentURL.path)
+            let damagedExists = FileManager.default.fileExists(atPath: damagedURL.path)
+            let signOuts = await server.exact("POST /v1/auth/sign-out")
+            if !quarantined || !hasSession || !storeStillPresent || !intentStillPresent || signOuts > 0 {
+                Issue.record(
+                    "deferred Sign Out finished by itself before damaged-ledger recovery ran (boot \(attempt)): "
+                        + "quarantined=\(quarantined) hasSession=\(hasSession) store=\(storeStillPresent) "
+                        + "intent=\(intentStillPresent) signOuts=\(signOuts)"
+                )
+            }
+            #expect(unreadable == true)
+            #expect(!damagedExists)
+            try await boot.closeForTest()
+        }
+
+        // Boot 3: recovery runs while history uploads are still refused (503).
+        let server = self.server
+        let preEraseBox = Mutex(PreEraseState())
+        let boot3 = makeRecoveryEngine(secrets: secrets, directory: directory)
+        await boot3.setLedgerRecoveryBeforeEraseForTest {
+            let storeExists = FileManager.default.fileExists(atPath: storeURL.path)
+            let intentExists = FileManager.default.fileExists(atPath: pendingSignOutIntentURL.path)
+            let damagedExists = FileManager.default.fileExists(atPath: damagedURL.path)
+            let historyCount = await server.historyCount("ana")
+            preEraseBox.withLock {
+                $0.called = true
+                $0.storeExists = storeExists
+                $0.intentExists = intentExists
+                $0.damagedExists = damagedExists
+                $0.historyCount = historyCount
+            }
+        }
+        await boot3.boot()
+
+        let preErase = preEraseBox.withLock { $0 }
+        if !preErase.called || !preErase.storeExists || !preErase.intentExists {
+            Issue.record(
+                "deferred Sign Out finished before damaged-ledger recovery erased the store: "
+                    + "hookCalled=\(preErase.called) storeExists=\(preErase.storeExists) intentExists=\(preErase.intentExists)"
+            )
+        }
+        #expect(preErase.damagedExists == true)
+        #expect(preErase.historyCount == 0)
+        #expect(await boot3.pendingDeletesUnreadable == false)
+        #expect(FileManager.default.fileExists(atPath: damagedURL.path))
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(try secrets.read(.signOutToken(signOutTokenID)) == rawSession)
+        #expect(await logHolds("unseeded", of: "ana", keys: keys) == false)
+
+        // Allow uploads again and let the pending sign-out run.
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        let probe3 = Probe()
+        await probe3.attach(boot3)
+        await boot3.setActive(true)
+        await boot3.retryPendingSignOut()
+
+        try await eventually("unseeded reaches ana's log via pending sign-out", seconds: 30) {
+            await logHolds("unseeded", of: "ana", keys: keys)
+        }
+        let recordIDs = await logRecordIDs("unseeded", of: "ana", keys: keys)
+        #expect(!recordIDs.isEmpty)
+        let uploaders = await server.historyUploader
+        for id in recordIDs {
+            #expect(uploaders[id] == signOutToken)
+        }
+        try await eventually("pending sign-out completed", seconds: 30) {
+            let pendingEmpty = (try? await boot3.readPendingSignOutIDs())?.isEmpty == true
+            let signOuts = await server.exact("POST /v1/auth/sign-out")
+            return pendingEmpty && signOuts == 1
+        }
+
+        try await boot3.closeForTest()
+        await probe3.stop()
+        await stop(ana1, ben)
+    }
+
+    /// A confirmed account switch must capture the previous account's unsent history
+    /// (`history_seed` and `history_out`) into durable leftovers under the old session's token id
+    /// before erasing the old store, so the pending sign-out of the old token later uploads those
+    /// records with the old token and never leaks them to the new account's log.
+    @Test func aConfirmedSwitchCarriesTheOldAccountsUnsentHistory() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys
+        let chatID = try #require(ID16(uuidString: setup.chat))
+
+        let cat1 = try await signUp("cat")
+        let catAccountID = await cat1.accountID
+        let catAccount = try #require(ID16(uuidString: catAccountID))
+        let catAccountKey = try #require(try cat1.secrets.accountKey(catAccount))
+        await cat1.engine.setActive(false)
+        try ana2.secrets.store(catAccountKey, account: catAccount)
+
+        let outText = "unsent-out"
+        let nowMs = await ana2.engine.nowMs
+        let outSnapshot = HistorySnapshot(
+            kind: 0, sentAt: Int64(nowMs), body: outText,
+            cardURL: nil, cardTitle: nil, cardCaption: nil, cardAuthor: nil, cardData: nil,
+            replyClient: nil, replyAuthor: nil, editCount: 0, editedAt: nil, lastEffectSeq: 0,
+            delivered: false, read: false, reactions: [], mentionRanges: nil
+        )
+        let outRecord = HistoryRecord.snapshot(.init(
+            conversation: chatID, seq: 99, at: nowMs,
+            author: setup.account, client: .random(), json: try JSONEncoder().encode(outSnapshot)
+        ))
+        let outPlain = try outRecord.plaintext()
+        let outID = keys.recordID(of: outRecord)
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        let store = try #require(await ana2.engine.store)
+        let queued = try await store.write { db -> (seed: Int64, out: Int64) in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)",
+                arguments: [outID, outPlain, Int64(nowMs)]
+            )
+            let seed = try db.int(
+                "SELECT count(*) FROM history_seed WHERE message_id IN (SELECT id FROM message WHERE body = ?)",
+                ["unseeded"]
+            ) ?? 0
+            let out = try db.int("SELECT count(*) FROM history_out WHERE record_id = ?", [outID]) ?? 0
+            return (seed, out)
+        }
+        #expect(queued.seed == 1)
+        #expect(queued.out == 1)
+        #expect(await logHolds("unseeded", of: "ana", keys: keys) == false)
+        #expect(await logHolds(outText, of: "ana", keys: keys) == false)
+
+        let oldToken = Base64URL.encode(try #require(try ana2.secrets.read(.session)))
+
+        await #expect(throws: MessagesError.differentAccount) {
+            try await ana2.engine.signInForDevelopment(name: "cat")
+        }
+        try await ana2.engine.confirmAccountSwitch()
+        try await eventually("ana2 is cat and ready", seconds: 30) {
+            let ready = await ana2.probe.account.isReady
+            let id = await ana2.accountID
+            return ready && id == catAccountID
+        }
+        let catToken = try #require(await ana2.engine.token)
+        #expect(catToken != oldToken)
+
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        await ana2.engine.retryPendingSignOut()
+        try await eventually("pending sign-out completed", seconds: 30) {
+            (try? await ana2.engine.readPendingSignOutIDs())?.isEmpty == true
+        }
+
+        #expect(await logHolds("unseeded", of: "ana", keys: keys), "confirmed account switch lost unseeded history_seed row")
+        #expect(await logHolds(outText, of: "ana", keys: keys), "confirmed account switch lost unsent history_out row")
+        let unseededIDs = await logRecordIDs("unseeded", of: "ana", keys: keys)
+        let outIDs = await logRecordIDs(outText, of: "ana", keys: keys)
+        #expect(!unseededIDs.isEmpty)
+        #expect(!outIDs.isEmpty)
+        let uploaders = await server.historyUploader
+        for id in unseededIDs + outIDs {
+            #expect(uploaders[id] == oldToken, "record was not uploaded with the old account's token")
+            #expect(uploaders[id] != catToken, "record was uploaded with the new account's token")
+        }
+        let anaRecordIDs = Set(unseededIDs + outIDs)
+        let catRecords = await server.history["cat"] ?? []
+        #expect(catRecords.allSatisfy { !anaRecordIDs.contains($0.id) })
+        let catKeys = try #require(await ana2.engine.accountDataKeys())
+        #expect(await logHolds("unseeded", of: "cat", keys: catKeys) == false)
+        #expect(await logHolds(outText, of: "cat", keys: catKeys) == false)
+        await stop(ana1, ana2, ben, cat1)
+    }
+
+    /// When the leftovers file cannot be written during a confirmed account switch, the switch
+    /// must abort before erasing the previous account's store: the old account stays signed in
+    /// with its unsent messages intact, and once the write fault clears the normal flush uploads
+    /// them to the old account's log.
+    @Test func aSwitchWhoseLeftoversCannotBeSavedKeepsTheOldAccount() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys
+        let anaAccountID = await ana1.accountID
+        let chatID = try #require(ID16(uuidString: setup.chat))
+
+        let cat1 = try await signUp("cat")
+        let catAccountID = await cat1.accountID
+        let catAccount = try #require(ID16(uuidString: catAccountID))
+        let catAccountKey = try #require(try cat1.secrets.accountKey(catAccount))
+        await cat1.engine.setActive(false)
+        try ana2.secrets.store(catAccountKey, account: catAccount)
+
+        let outText = "unsent-out"
+        let nowMs = await ana2.engine.nowMs
+        let outSnapshot = HistorySnapshot(
+            kind: 0, sentAt: Int64(nowMs), body: outText,
+            cardURL: nil, cardTitle: nil, cardCaption: nil, cardAuthor: nil, cardData: nil,
+            replyClient: nil, replyAuthor: nil, editCount: 0, editedAt: nil, lastEffectSeq: 0,
+            delivered: false, read: false, reactions: [], mentionRanges: nil
+        )
+        let outRecord = HistoryRecord.snapshot(.init(
+            conversation: chatID, seq: 99, at: nowMs,
+            author: setup.account, client: .random(), json: try JSONEncoder().encode(outSnapshot)
+        ))
+        let outPlain = try outRecord.plaintext()
+        let outID = keys.recordID(of: outRecord)
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        let store = try #require(await ana2.engine.store)
+        try await store.write { db in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)",
+                arguments: [outID, outPlain, Int64(nowMs)]
+            )
+        }
+        await ana2.engine.setLeftoversWriteFailuresRemaining(1_000)
+
+        await #expect(throws: MessagesError.differentAccount) {
+            try await ana2.engine.signInForDevelopment(name: "cat")
+        }
+
+        var switchError: (any Error)?
+        do {
+            try await ana2.engine.confirmAccountSwitch()
+        } catch {
+            switchError = error
+        }
+        let sessionAccountID = await ana2.engine.session?.accountID
+        #expect(switchError != nil, "confirmAccountSwitch succeeded even though leftovers could not be written")
+        #expect(sessionAccountID == anaAccountID, "failed switch did not keep ana's session")
+        let openStore = await ana2.engine.store
+        let kept = (try? await openStore?.read { db in
+            try db.int("SELECT count(*) FROM message WHERE body = ?", ["unseeded"]) ?? 0
+        }) ?? 0
+        #expect(kept == 1, "failed switch lost unseeded from ana2's store")
+        let pending = try await ana2.engine.readPendingSignOutIDs()
+        #expect(pending.isEmpty, "failed switch committed a pending sign-out even though leftovers could not be written")
+
+        await ana2.engine.setLeftoversWriteFailuresRemaining(0)
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        if sessionAccountID != anaAccountID || kept == 0 {
+            await stop(ana1, ana2, ben, cat1)
+            return
+        }
+
+        await ana2.engine.flushHistory()
+        try await eventually("unseeded reaches ana's log via normal flush", seconds: 30) {
+            let seedLogged = await logHolds("unseeded", of: "ana", keys: keys)
+            let outLogged = await logHolds(outText, of: "ana", keys: keys)
+            return seedLogged && outLogged
+        }
+        await stop(ana1, ana2, ben, cat1)
     }
 
     /// A phone that read the log with a build before deletion records skipped them as an unknown

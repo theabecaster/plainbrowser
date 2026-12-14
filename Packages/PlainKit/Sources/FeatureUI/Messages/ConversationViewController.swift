@@ -2394,8 +2394,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) var sendHidden = 0
     private(set) var sendMissing = 0
     private(set) var sendTrail: [String] = []
-    /// `sendMoves` holds up to 16 callers (plus any animated `setContentOffset(_:animated:)` even
-    /// past the cap) that moved `contentOffset.y` by more than 0.5 pt during the watch.
+    /// `sendMoves` holds up to 16 callers that moved `contentOffset.y` by more than 0.5 pt during
+    /// the watch, plus any animated scroll (`setContentOffset(_:animated:)`,
+    /// `scrollRectToVisible(_:animated:)`, `scrollToItem(at:at:animated:)`) even past the cap.
     private(set) var sendMoves: [String] = []
     private static let reportsSendRise = ProcessInfo.processInfo.arguments.contains("-PlainReportSendRise")
     private struct SendTrailSample {
@@ -2612,13 +2613,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private nonisolated(unsafe) static var scrollsWatched = false
     /// Avoids recording the inner `setContentOffset:` call UIKit makes from `setContentOffset(_:animated:)`.
     private nonisolated(unsafe) static var suppressedOffsetMove: (view: ObjectIdentifier, y: CGFloat)?
+    /// Avoids recording a `UIScrollView` animated scroll twice when `UICollectionView`'s override forwards to `super`.
+    private nonisolated(unsafe) static var suppressedAnimatedCall: (view: ObjectIdentifier, selector: Selector)?
     /// The last animated scroll asked of the history (`setContentOffset(_:animated:)`,
     /// `scrollRectToVisible(_:animated:)` with animation), when and from where: under a still
     /// finger its start is an event (`A`), and each touch says how long before it the last began.
     private var lastAnimatedScroll: (at: ContinuousClock.Instant, from: String)?
 
     /// `-PlainReportHoldDrift` and `-PlainReportSendRise` only: UIScrollView's offset setters
-    /// report who asked for them.
+    /// (and, under `-PlainReportSendRise`, UICollectionView's animated scroll methods) report who
+    /// asked for them.
     private static func watchAnimatedScrolls() {
         guard !scrollsWatched else { return }
         scrollsWatched = true
@@ -2627,9 +2631,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             typealias Original = @convention(c) (UIScrollView, Selector, CGPoint, Bool) -> Void
             let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
             let replaced: @convention(block) (UIScrollView, CGPoint, Bool) -> Void = { view, point, animated in
+                let alreadyNoted: Bool
+                if animated, let suppressed = suppressedAnimatedCall, suppressed.view == ObjectIdentifier(view), suppressed.selector == offset {
+                    alreadyNoted = true
+                } else {
+                    alreadyNoted = false
+                }
                 let suppress: Bool = (animated || sendScreen != nil) ? MainActor.assumeIsolated {
                     if animated { noteAnimatedScroll(view, "setContentOffset") }
-                    return noteSendMove(view, from: view.contentOffset.y, to: point.y, animated: animated)
+                    guard !alreadyNoted, sendScreen != nil else { return false }
+                    if animated {
+                        return noteSendAnimated(view, "sco", target: "\(roundedSendCoord(view.contentOffset.y))->\(roundedSendCoord(point.y))")
+                    }
+                    return noteSendMove(view, from: view.contentOffset.y, to: point.y, animated: false)
                 } : false
                 if suppress {
                     let previous = suppressedOffsetMove
@@ -2665,21 +2679,126 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             typealias Original = @convention(c) (UIScrollView, Selector, CGRect, Bool) -> Void
             let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
             let replaced: @convention(block) (UIScrollView, CGRect, Bool) -> Void = { view, target, animated in
-                if animated { MainActor.assumeIsolated { noteAnimatedScroll(view, "scrollRectToVisible") } }
+                if animated {
+                    let alreadyNoted: Bool
+                    if let suppressed = suppressedAnimatedCall, suppressed.view == ObjectIdentifier(view), suppressed.selector == rect {
+                        alreadyNoted = true
+                    } else {
+                        alreadyNoted = false
+                    }
+                    MainActor.assumeIsolated {
+                        noteAnimatedScroll(view, "scrollRectToVisible")
+                        if !alreadyNoted, sendScreen != nil {
+                            _ = noteSendAnimated(view, "srv", target: "\(roundedSendCoord(target.minY))/\(roundedSendCoord(target.maxY))")
+                        }
+                    }
+                }
                 original(view, rect, target, animated)
             }
             method_setImplementation(method, imp_implementationWithBlock(replaced))
         }
+        if reportsSendRise {
+            func swizzleCollectionView(_ selector: Selector, makeIMP: (IMP) -> IMP) {
+                guard let method = class_getInstanceMethod(UICollectionView.self, selector) else { return }
+                let originalIMP = method_getImplementation(method)
+                if let superMethod = class_getInstanceMethod(UIScrollView.self, selector),
+                   method_getImplementation(superMethod) == originalIMP {
+                    return
+                }
+                let imp = makeIMP(originalIMP)
+                if !class_addMethod(UICollectionView.self, selector, imp, method_getTypeEncoding(method)) {
+                    method_setImplementation(method, imp)
+                }
+            }
+            swizzleCollectionView(offset) { originalIMP in
+                typealias Original = @convention(c) (UICollectionView, Selector, CGPoint, Bool) -> Void
+                let original = unsafeBitCast(originalIMP, to: Original.self)
+                let replaced: @convention(block) (UICollectionView, CGPoint, Bool) -> Void = { view, point, animated in
+                    let recorded: Bool = (animated && sendScreen != nil) ? MainActor.assumeIsolated {
+                        noteSendAnimated(view, "sco", target: "\(roundedSendCoord(view.contentOffset.y))->\(roundedSendCoord(point.y))")
+                    } : false
+                    if recorded {
+                        let previousAnimated = suppressedAnimatedCall
+                        let previousOffset = suppressedOffsetMove
+                        suppressedAnimatedCall = (ObjectIdentifier(view), offset)
+                        suppressedOffsetMove = (ObjectIdentifier(view), point.y)
+                        defer {
+                            suppressedAnimatedCall = previousAnimated
+                            suppressedOffsetMove = previousOffset
+                        }
+                        original(view, offset, point, animated)
+                    } else {
+                        original(view, offset, point, animated)
+                    }
+                }
+                return imp_implementationWithBlock(replaced)
+            }
+            swizzleCollectionView(rect) { originalIMP in
+                typealias Original = @convention(c) (UICollectionView, Selector, CGRect, Bool) -> Void
+                let original = unsafeBitCast(originalIMP, to: Original.self)
+                let replaced: @convention(block) (UICollectionView, CGRect, Bool) -> Void = { view, target, animated in
+                    let recorded: Bool = (animated && sendScreen != nil) ? MainActor.assumeIsolated {
+                        noteSendAnimated(view, "srv", target: "\(roundedSendCoord(target.minY))/\(roundedSendCoord(target.maxY))")
+                    } : false
+                    if recorded {
+                        let previous = suppressedAnimatedCall
+                        suppressedAnimatedCall = (ObjectIdentifier(view), rect)
+                        defer { suppressedAnimatedCall = previous }
+                        original(view, rect, target, animated)
+                    } else {
+                        original(view, rect, target, animated)
+                    }
+                }
+                return imp_implementationWithBlock(replaced)
+            }
+            let scrollToItem = #selector(UICollectionView.scrollToItem(at:at:animated:))
+            swizzleCollectionView(scrollToItem) { originalIMP in
+                typealias Original = @convention(c) (UICollectionView, Selector, NSIndexPath?, UInt, Bool) -> Void
+                let original = unsafeBitCast(originalIMP, to: Original.self)
+                let replaced: @convention(block) (UICollectionView, NSIndexPath?, UInt, Bool) -> Void = { view, indexPath, position, animated in
+                    if animated, sendScreen != nil {
+                        let target: String
+                        if let indexPath, indexPath.length >= 2 {
+                            target = "\(indexPath.index(atPosition: 1))"
+                        } else {
+                            target = "nil"
+                        }
+                        MainActor.assumeIsolated {
+                            _ = noteSendAnimated(view, "sti", target: target)
+                        }
+                    }
+                    original(view, scrollToItem, indexPath, position, animated)
+                }
+                return imp_implementationWithBlock(replaced)
+            }
+        }
+    }
+
+    private static func roundedSendCoord(_ value: CGFloat) -> String {
+        value.isFinite ? "\(Int(value.rounded()))" : "nan"
     }
 
     private static func noteSendMove(_ view: UIScrollView, from: CGFloat, to: CGFloat, animated: Bool) -> Bool {
+        guard from.isFinite, to.isFinite, abs(to - from) > 0.5 else { return false }
+        return recordSendMove(
+            view,
+            prefix: animated ? "Asco" : "P",
+            detail: "\(Int(from.rounded()))->\(Int(to.rounded()))",
+            uncapped: animated
+        )
+    }
+
+    private static func noteSendAnimated(_ view: UIScrollView, _ short: String, target: String) -> Bool {
+        recordSendMove(view, prefix: "A\(short)", detail: target, uncapped: true)
+    }
+
+    private static func recordSendMove(_ view: UIScrollView, prefix: String, detail: String, uncapped: Bool) -> Bool {
         guard let screen = sendScreen, view === screen.collectionView,
               screen.sendWatch != nil, let start = screen.sendWatchStart else { return false }
-        guard from.isFinite, to.isFinite, abs(to - from) > 0.5 else { return false }
-        guard animated || screen.sendMoves.count < 16 else { return false }
+        guard uncapped || screen.sendMoves.count < 16 else { return false }
         let elapsed = ContinuousClock.now - start
         let elapsedMs = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
-        let skipped = ["watchAnimatedScrolls", "noteSendMove", "assumeIsolated", "Sendable", "TRTA", "ScM14"]
+        let skipped = ["watchAnimatedScrolls", "swizzleCollectionView", "noteSendMove", "noteSendAnimated", "recordSendMove", "assumeIsolated", "Sendable", "TRTA", "ScM14"]
         let frames = Thread.callStackSymbols.dropFirst(1).map { line -> String in
             guard let address = line.range(of: " 0x") else { return line }
             let rest = line[address.upperBound...].drop { $0 != " " }.dropFirst()
@@ -2690,8 +2809,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             name.hasPrefix("$s") ? String(name.suffix(70)) : String(name.prefix(70))
         }
         let stack = sanitizeSendToken(frames.joined(separator: "|"))
-        let kind = animated ? "A" : "P"
-        screen.sendMoves.append("\(kind)\(elapsedMs):\(Int(from.rounded()))->\(Int(to.rounded())):\(stack)")
+        screen.sendMoves.append("\(prefix)\(elapsedMs):\(detail):\(stack)")
         return true
     }
 

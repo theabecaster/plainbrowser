@@ -56,6 +56,17 @@ New items go under "Open" or "New".
   bottom against `chat.composer.field`'s top; a bubble under the composer's bar but above the
   field passes. Give the composer an identifier XCUITest sees and compare with its top.
 
+### Tab close motion (2026-12-14, tab-close-motion)
+
+- **A split's half closing on screen has no close motion.** Closing the focused half of a split on
+  screen collapses the split through `beginPaneCollapse` (BrowserViewController+SplitEntry.swift),
+  which animates the panes' frames rather than transforms, and takes no leaving-page cover
+  (`PageCloseCovers` skips it when the split layout changes). Under Reduce Motion the collapse
+  drops its picture at once. Every other close now shrinks to `Motion.closeScale` and fades
+  (docs/ui-motion.md §3). Fix: give the collapse the cover's rise, shrink and fade over the
+  remaining page, transform and opacity only, with a crossfade under Reduce Motion. Found by Codex
+  review round 1.
+
 ### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
 
 - **Passport's found card is full screen on a phone on its side** (2026-12-11, fix-page-sheet-landscape): a SwiftUI sheet sized to its content (`.presentationDetents([.height])`), and SwiftUI has no edge-attached setting for a sheet in compact height, so it fills the screen there; its Done button closes it. Kept as is (lead). UIKit sheets sized to their content go through `fitContent` (docs/decisions.md, "Content-sized sheets stay on the bottom edge").

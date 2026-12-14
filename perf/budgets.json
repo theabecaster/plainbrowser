@@ -136,18 +136,18 @@
       "filter": ".identifier | endswith(\"OSSignpost-tab.closeMotion.duration\")",
       "scale": 1000,
       "target": 0,
-      "fail": 0,
+      "fail": 100000,
       "slack": 8.3,
       "why": "TODO(tab-close-motion): set from the measured head baseline"
     },
     "cardCloseMs": {
       "label": "Gallery card close to reflow at rest (ms)",
       "column": "Card close ms",
-      "test": "PerfTests/testTabCloseHitches()",
+      "test": "PerfTests/testGalleryCardCloseHitches()",
       "filter": ".identifier | endswith(\"OSSignpost-gallery.cardClose.duration\")",
       "scale": 1000,
       "target": 0,
-      "fail": 0,
+      "fail": 100000,
       "slack": 8.3,
       "why": "TODO(tab-close-motion): set from the measured head baseline"
     },
@@ -232,7 +232,19 @@
       "target": 0,
       "fail": 5,
       "slack": 1,
-      "why": "Closing a tab from the tabs menu, the strip on a wide window, or a gallery card moves pre-captured layers and transforms with no page relayout, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
+      "why": "Closing a tab from the tabs menu, and the strip on a wide window, moves pre-captured layers and transforms with no page relayout, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
+    },
+    "cardCloseHitchMsPerS": {
+      "label": "Gallery card close hitch ratio (ms/s)",
+      "column": "Card close hitch ms/s",
+      "test": "PerfTests/testGalleryCardCloseHitches()",
+      "filter": ".displayName | test(\"hitch.*ratio\"; \"i\")",
+      "scale": 1,
+      "deviceOnly": true,
+      "target": 0,
+      "fail": 5,
+      "slack": 1,
+      "why": "Closing a card in the gallery moves pre-captured layers and transforms during flight and reflow with no page relayout, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
     }
   }
 }

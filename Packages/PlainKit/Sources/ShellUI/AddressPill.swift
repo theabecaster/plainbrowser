@@ -3842,6 +3842,10 @@ private final class AddressField: UITextField, InlineCompletionField {
         let superviewTransform: CGAffineTransform?
         let windowSize: CGSize?
         let windowSafeArea: UIEdgeInsets?
+        let displayScale: CGFloat
+        let windowTransform: CGAffineTransform?
+        let windowContentsScale: CGFloat?
+        let fieldContentsScale: CGFloat
     }
     private var lastLogged: LayoutLog?
     private weak var loggedEditor: UIView?
@@ -3891,12 +3895,18 @@ private final class AddressField: UITextField, InlineCompletionField {
         let superviewTransform = superview?.transform
         let windowSize = window?.bounds.size
         let windowSafeArea = window?.safeAreaInsets
+        let displayScale = traitCollection.displayScale
+        let windowTransform = window?.transform
+        let windowContentsScale = window?.layer.contentsScale
+        let fieldContentsScale = layer.contentsScale
         let snapshot = LayoutLog(
             bounds: fieldBounds, textRect: textRect, editingRect: editingRect, placeholderRect: placeholderRect,
             editorFrame: editorFrame, editorType: editorType, fragmentFrame: fragmentFrame, fragmentType: fragmentType,
             fontSize: fontSize, lineHeight: lineHeight, category: category, verticalAlignment: verticalAlignment,
             transform: fieldTransform, superviewTransform: superviewTransform,
-            windowSize: windowSize, windowSafeArea: windowSafeArea
+            windowSize: windowSize, windowSafeArea: windowSafeArea,
+            displayScale: displayScale, windowTransform: windowTransform,
+            windowContentsScale: windowContentsScale, fieldContentsScale: fieldContentsScale
         )
         if snapshot == lastLogged { return }
         lastLogged = snapshot
@@ -3941,7 +3951,11 @@ private final class AddressField: UITextField, InlineCompletionField {
                 xf \(xform(fieldTransform), privacy: .public) \
                 sxf \(xform(superviewTransform), privacy: .public) \
                 win \(size(windowSize), privacy: .public) \
-                safe \(insets(windowSafeArea), privacy: .public)
+                safe \(insets(windowSafeArea), privacy: .public) \
+                scale \(num(displayScale), privacy: .public) \
+                wxf \(xform(windowTransform), privacy: .public) \
+                wcs \(num(windowContentsScale), privacy: .public) \
+                fcs \(num(fieldContentsScale), privacy: .public)
                 """)
         }
     }

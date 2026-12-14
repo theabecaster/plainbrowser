@@ -15562,6 +15562,17 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   Duo open put the address keyboard over the toast's place (the safe area's bottom), so a
   claimed notice toast was never seen. `toastLow` now pins to the keyboard layout guide, whose
   top is the safe area's bottom when no keyboard is up: every toast there, not only Notices'.
+- **Only while a toast shows (2026-12-14):** the low toast rides the keyboard only while it shows;
+  at rest it sits at the safe area's bottom (`toastLowRest`) and the root view's keyboard guide is
+  not made (`toastLow` is lazy and deactivated on hide), because an always-active tie to it moved
+  the address field's text on the Duo inner screen in TestFlight builds (build 2612121405 on).
+- **AutoFill and Hide Items bars follow the same rule (2026-12-14):** their ties to the root
+  view's keyboard guide (`AutoFillUIState.keyboardTies`, `HiddenItemsUIState.keyboardTie`) activate
+  only while each bar shows and deactivate once its hide animation completes, falling back to a
+  low-priority safe-area rest constraint while hidden.
+- **Address field framed with its glass in one pass (2026-12-14):** `AddressPill.placeGlass()` sets
+  `textField`'s frame with `glass`, because constraints to a hand-framed glass lagged a pass behind
+  and a keyboard layout forced in between once left its text off-centre for good.
 - **Review rounds 6 and 7 (Codex):** the low toast rides the keyboard except while the AutoFill bar
   is up: the bar holds that place and is in front, so the toast keeps its old place then rather than
   lie under the bar and take its taps (`placeLowToast`). A held toast for an entry past the pages

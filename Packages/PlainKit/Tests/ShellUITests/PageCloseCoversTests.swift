@@ -64,5 +64,36 @@ struct PageCloseCoversTests {
         }
         #expect(cover.alpha == 0)
     }
+
+    @Test func skippingPendingIntervalTwiceIsSafe() {
+        let covers = PageCloseCovers()
+        let pending = covers.begin()
+        #expect(pending.isOpen)
+
+        pending.skip()
+        #expect(!pending.isOpen)
+
+        pending.skip()
+        #expect(!pending.isOpen)
+        #expect(covers.count == 0)
+    }
+
+    @Test func playWithPendingIntervalAddsOneCover() {
+        let covers = PageCloseCovers()
+        let clip = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let cover = UIView(frame: clip.bounds)
+
+        let pending = covers.begin()
+        #expect(pending.isOpen)
+        covers.play(cover, in: clip, pending: pending)
+
+        #expect(!pending.isOpen)
+        #expect(covers.count == 1)
+        #expect(cover.superview === clip)
+
+        // Calling skip after play already consumed the interval does nothing.
+        pending.skip()
+        #expect(covers.count == 1)
+    }
 }
 #endif

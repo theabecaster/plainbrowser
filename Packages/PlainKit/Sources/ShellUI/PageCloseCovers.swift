@@ -14,11 +14,42 @@ import UIKit
 final class PageCloseCovers {
     private static let maxInFlight = 2
 
+    /// An open `tab.closeMotion` ("page") signpost interval started before snapshot capture,
+    /// handed to `play(_:in:pending:)` or ended via `skip()` when the close skips the cover.
+    @MainActor
+    final class Pending {
+        private var interval: OSSignpostIntervalState?
+
+        /// Whether the interval is still open, exposed for tests.
+        var isOpen: Bool { interval != nil }
+
+        fileprivate init(interval: OSSignpostIntervalState) {
+            self.interval = interval
+        }
+
+        /// Ends the interval as skipped when no cover is played. Calling more than once, or
+        /// after `play(_:in:pending:)` has taken the interval, does nothing.
+        func skip() {
+            guard let interval else { return }
+            self.interval = nil
+            Signposts.signposter.endInterval(Signposts.tabCloseMotion, interval, "skipped")
+        }
+
+        fileprivate func take() -> OSSignpostIntervalState? {
+            defer { interval = nil }
+            return interval
+        }
+
+        isolated deinit {
+            skip()
+        }
+    }
+
     private final class Entry {
         let view: UIView
-        let interval: OSSignpostIntervalState
+        let interval: OSSignpostIntervalState?
 
-        init(view: UIView, interval: OSSignpostIntervalState) {
+        init(view: UIView, interval: OSSignpostIntervalState?) {
             self.view = view
             self.interval = interval
         }
@@ -29,17 +60,30 @@ final class PageCloseCovers {
     /// Covers currently in flight, exposed for tests.
     var count: Int { entries.count }
 
+    /// Begins a `tab.closeMotion` ("page") signpost interval before taking a snapshot, so the
+    /// metric covers snapshot capture, tab replacement and layout as well as the motion itself.
+    /// Pass the returned token to `play(_:in:pending:)`, or call `skip()` if no cover is played.
+    func begin() -> Pending {
+        Pending(interval: Self.beginInterval())
+    }
+
     /// Places `cover` on top of `clip`'s subviews and animates it away. When two covers are
     /// already in flight, the oldest is removed at once with no animation before this one begins.
-    func play(_ cover: UIView, in clip: UIView) {
+    /// When `pending` is supplied (from `begin()`), its open signpost interval is used instead of
+    /// starting a new one.
+    func play(_ cover: UIView, in clip: UIView, pending: Pending? = nil) {
         while entries.count >= Self.maxInFlight {
             let oldest = entries.removeFirst()
             interrupt(oldest)
         }
         cover.isUserInteractionEnabled = false
         clip.addSubview(cover)
-        let signposter = Signposts.signposter
-        let interval = signposter.beginInterval(Signposts.tabCloseMotion, id: signposter.makeSignpostID(), "page")
+        let interval: OSSignpostIntervalState?
+        if let pending {
+            interval = pending.take()
+        } else {
+            interval = Self.beginInterval()
+        }
         let entry = Entry(view: cover, interval: interval)
         entries.append(entry)
         if Motion.prefersCrossfade {
@@ -70,17 +114,26 @@ final class PageCloseCovers {
         }
     }
 
+    private static func beginInterval() -> OSSignpostIntervalState {
+        let signposter = Signposts.signposter
+        return signposter.beginInterval(Signposts.tabCloseMotion, id: signposter.makeSignpostID(), "page")
+    }
+
     private func finish(_ entry: Entry) {
         guard let index = entries.firstIndex(where: { $0 === entry }) else { return }
         entries.remove(at: index)
         entry.view.removeFromSuperview()
-        Signposts.signposter.endInterval(Signposts.tabCloseMotion, entry.interval)
+        if let interval = entry.interval {
+            Signposts.signposter.endInterval(Signposts.tabCloseMotion, interval)
+        }
     }
 
     private func interrupt(_ entry: Entry) {
         entry.view.layer.removeAllAnimations()
         entry.view.removeFromSuperview()
-        Signposts.signposter.endInterval(Signposts.tabCloseMotion, entry.interval, "interrupted")
+        if let interval = entry.interval {
+            Signposts.signposter.endInterval(Signposts.tabCloseMotion, interval, "interrupted")
+        }
     }
 
     isolated deinit {

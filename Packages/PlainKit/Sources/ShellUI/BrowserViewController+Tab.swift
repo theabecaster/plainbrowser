@@ -579,14 +579,22 @@ extension BrowserViewController {
         let collapse = beginPaneCollapse()
         let wasSplit = duo.layout?.splitShown == true
         let wasShown = closing.contains { $0 === self.currentTab }
-        let leaving: (cover: UIView, clip: UIView, page: UIView)?
+        let leaving: (cover: UIView, clip: UIView, page: UIView, pending: PageCloseCovers.Pending)?
         // The field belongs to the page that goes: its text must never load into the next tab.
         if wasShown {
             if isEditingAddress { endAddressEditing() }
+            // Skip the cover while a bar swipe owns the page's motion: capturing before
+            // `clearPage()` cancels the swipe would install the cover at rest under the finger.
             if animatesPage, offer != .gallery, view.window != nil,
                tabsUI.gallery == nil, tabsUI.galleryTransition == nil,
-               let cover = webContainer.snapshotView(afterScreenUpdates: false) {
-                leaving = (cover, pageClip, webContainer)
+               !tabsUI.swipe.isActive {
+                let pending = tabsUI.closeCovers.begin()
+                if let cover = webContainer.snapshotView(afterScreenUpdates: false) {
+                    leaving = (cover, pageClip, webContainer, pending)
+                } else {
+                    pending.skip()
+                    leaving = nil
+                }
             } else {
                 leaving = nil
             }
@@ -629,15 +637,25 @@ extension BrowserViewController {
         defer {
             settlePanesWithStore()
             collapse?()
-            if let leaving, currentTab != nil, !isEditingAddress,
-               pageClip === leaving.clip, webContainer === leaving.page,
-               wasSplit == (duo.layout?.splitShown == true) {
-                // The swap's own layout (the pill's text, the buttons) lands now, unanimated, so
-                // only the leaving page moves.
-                UIView.performWithoutAnimation { view.layoutIfNeeded() }
-                leaving.cover.frame = leaving.page.frame
-                leaving.cover.isUserInteractionEnabled = false
-                tabsUI.closeCovers.play(leaving.cover, in: leaving.clip)
+            // A mode change crossfades the whole screen on its own (`beginModeCrossfade` in
+            // `show`); drop any cover from the old mode so a private snapshot never stays over
+            // a regular pane.
+            if wasShown, currentTab?.isPrivate != tab.isPrivate {
+                tabsUI.closeCovers.removeAll()
+            }
+            if let leaving {
+                if let shown = currentTab, shown.isPrivate == tab.isPrivate, !isEditingAddress,
+                   pageClip === leaving.clip, webContainer === leaving.page,
+                   wasSplit == (duo.layout?.splitShown == true) {
+                    // The swap's own layout (the pill's text, the buttons) lands now, unanimated, so
+                    // only the leaving page moves.
+                    UIView.performWithoutAnimation { view.layoutIfNeeded() }
+                    leaving.cover.frame = leaving.page.frame
+                    leaving.cover.isUserInteractionEnabled = false
+                    tabsUI.closeCovers.play(leaving.cover, in: leaving.clip, pending: leaving.pending)
+                } else {
+                    leaving.pending.skip()
+                }
             }
         }
         guard wasShown else { return updateButtons() }

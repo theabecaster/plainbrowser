@@ -535,8 +535,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // A UI test's still press at the history's right edge would grab UIKit's scroll indicator,
         // which then moves the history itself (ChatSendScrollTests).
         if ProcessInfo.processInfo.arguments.contains("-PlainHideScrollIndicator") { collectionView.showsVerticalScrollIndicator = false }
-        if Self.reportsHoldDrift {
+        if Self.reportsHoldDrift || Self.reportsSendRise {
             Self.watchAnimatedScrolls()
+        }
+        if Self.reportsHoldDrift {
             Self.stillScreen = self
         }
         #endif
@@ -2392,6 +2394,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) var sendHidden = 0
     private(set) var sendMissing = 0
     private(set) var sendTrail: [String] = []
+    /// `sendMoves` holds up to 12 callers that moved `contentOffset.y` by more than 0.5 pt during
+    /// the watch.
+    private(set) var sendMoves: [String] = []
     private static let reportsSendRise = ProcessInfo.processInfo.arguments.contains("-PlainReportSendRise")
     private struct SendTrailSample {
         var cellMaxY: CGFloat?
@@ -2424,6 +2429,32 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         return layer.convert(layer.bounds, to: window.layer)
     }
 
+    private static func sanitizeSendToken(_ text: String) -> String {
+        text.replacingOccurrences(of: " ", with: "_")
+            .replacingOccurrences(of: ",", with: "_")
+            .replacingOccurrences(of: "=", with: "_")
+            .replacingOccurrences(of: ";", with: "_")
+    }
+
+    private func sendTrailFlags() -> String {
+        var flags = ""
+        if collectionView.isDecelerating { flags += "d" }
+        if collectionView.isTracking { flags += "t" }
+        if glide != nil { flags += "g" }
+        if hold != nil { flags += "h" }
+        if let pending {
+            switch pending {
+            case .jump: flags += "pjump"
+            case .reveal: flags += "preveal"
+            case .newest: flags += "pnewest"
+            }
+        }
+        if let keys = collectionView.layer.animationKeys(), !keys.isEmpty {
+            flags += "k" + keys.joined(separator: "+")
+        }
+        return Self.sanitizeSendToken(flags)
+    }
+
     private func startSendWatch(for id: UUID) {
         guard Self.reportsSendRise else { return }
         if sendWatch != nil { stopSendWatch(publish: true) }
@@ -2439,11 +2470,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendHidden = 0
         sendMissing = 0
         sendTrail = []
+        sendMoves = []
         sendEntered = false
         sendLateSeen = false
         lastSendTrail = nil
         sendWatchMessage = id
         sendWatchStart = .now
+        Self.watchAnimatedScrolls()
+        Self.sendScreen = self
         let watch = CADisplayLink(target: self, selector: #selector(lookSend))
         watch.add(to: .main, forMode: .common)
         sendWatch = watch
@@ -2522,8 +2556,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let cellText = trailSample.cellMaxY.map { "\(Int($0.rounded()))" } ?? "-"
             let historyText = trailSample.historyBottom.map { "\(Int($0.rounded()))" } ?? "-"
             let opacityText = trailSample.opacity.map { String(format: "%.2f", Double($0)) } ?? "-"
+            let flags = sendTrailFlags()
             sendTrail.append(
-                "\(elapsedMs):\(cellText)/\(Int(trailSample.offsetY.rounded()))/\(Int(trailSample.contentHeight.rounded()))/\(historyText)/\(opacityText)/\(trailSample.rows)"
+                "\(elapsedMs):\(cellText)/\(Int(trailSample.offsetY.rounded()))/\(Int(trailSample.contentHeight.rounded()))/\(historyText)/\(opacityText)/\(trailSample.rows)/\(flags)"
             )
         }
         if elapsed >= .seconds(2) {
@@ -2537,17 +2572,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendWatch = nil
         sendWatchMessage = nil
         sendWatchStart = nil
+        if Self.sendScreen === self { Self.sendScreen = nil }
         guard publish, wasRunning else { return }
         let below = abs(sendBelow) < 0.05 ? 0 : Double(sendBelow)
         let rawBelow = abs(sendRawBelow) < 0.05 ? 0 : Double(sendRawBelow)
         let lateBelow = abs(sendLateBelow) < 0.05 ? 0 : Double(sendLateBelow)
         let trail = sendTrail.isEmpty ? "none" : sendTrail.joined(separator: ",")
+        let moves = sendMoves.isEmpty ? "none" : sendMoves.joined(separator: ",")
         publishedSendReport =
             "sendBelow=\(String(format: "%.1f", below)) sendAt=\(sendAt)"
             + " sendRawBelow=\(String(format: "%.1f", rawBelow)) sendRawAt=\(sendRawAt)"
             + " sendLateBelow=\(String(format: "%.1f", lateBelow)) sendLateAt=\(sendLateAt) sendLateMissing=\(sendLateMissing)"
             + " sendFrames=\(sendFrames) sendSeen=\(sendSeen) sendHidden=\(sendHidden) sendMissing=\(sendMissing)"
-            + " sendTrail=\(trail)"
+            + " sendTrail=\(trail) sendMoves=\(moves)"
         reportHold()
     }
 
@@ -2570,13 +2607,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// The screen the still-finger report watches, for the animated scrolls below.
     private nonisolated(unsafe) static weak var stillScreen: ConversationViewController?
+    /// The screen whose send watch is running, for offset moves below.
+    private nonisolated(unsafe) static weak var sendScreen: ConversationViewController?
     private nonisolated(unsafe) static var scrollsWatched = false
+    /// Avoids recording the inner `setContentOffset:` call UIKit makes from `setContentOffset(_:animated:)`.
+    private nonisolated(unsafe) static var suppressedOffsetMove: (view: ObjectIdentifier, y: CGFloat)?
     /// The last animated scroll asked of the history (`setContentOffset(_:animated:)`,
     /// `scrollRectToVisible(_:animated:)` with animation), when and from where: under a still
     /// finger its start is an event (`A`), and each touch says how long before it the last began.
     private var lastAnimatedScroll: (at: ContinuousClock.Instant, from: String)?
 
-    /// `-PlainReportHoldDrift` only: UIScrollView's animated scrolls report who asked for them.
+    /// `-PlainReportHoldDrift` and `-PlainReportSendRise` only: UIScrollView's offset setters
+    /// report who asked for them.
     private static func watchAnimatedScrolls() {
         guard !scrollsWatched else { return }
         scrollsWatched = true
@@ -2585,8 +2627,36 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             typealias Original = @convention(c) (UIScrollView, Selector, CGPoint, Bool) -> Void
             let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
             let replaced: @convention(block) (UIScrollView, CGPoint, Bool) -> Void = { view, point, animated in
-                if animated { MainActor.assumeIsolated { noteAnimatedScroll(view, "setContentOffset") } }
-                original(view, offset, point, animated)
+                let suppress: Bool = (animated || sendScreen != nil) ? MainActor.assumeIsolated {
+                    if animated { noteAnimatedScroll(view, "setContentOffset") }
+                    return noteSendMove(view, from: view.contentOffset.y, to: point.y)
+                } : false
+                if suppress {
+                    let previous = suppressedOffsetMove
+                    suppressedOffsetMove = (ObjectIdentifier(view), point.y)
+                    defer { suppressedOffsetMove = previous }
+                    original(view, offset, point, animated)
+                } else {
+                    original(view, offset, point, animated)
+                }
+            }
+            method_setImplementation(method, imp_implementationWithBlock(replaced))
+        }
+        let plainOffset = #selector(setter: UIScrollView.contentOffset)
+        if let method = class_getInstanceMethod(UIScrollView.self, plainOffset) {
+            typealias Original = @convention(c) (UIScrollView, Selector, CGPoint) -> Void
+            let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+            let replaced: @convention(block) (UIScrollView, CGPoint) -> Void = { view, point in
+                if sendScreen != nil {
+                    if let pending = suppressedOffsetMove, pending.view == ObjectIdentifier(view), pending.y == point.y {
+                        suppressedOffsetMove = nil
+                    } else {
+                        MainActor.assumeIsolated {
+                            _ = noteSendMove(view, from: view.contentOffset.y, to: point.y)
+                        }
+                    }
+                }
+                original(view, plainOffset, point)
             }
             method_setImplementation(method, imp_implementationWithBlock(replaced))
         }
@@ -2600,6 +2670,23 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             method_setImplementation(method, imp_implementationWithBlock(replaced))
         }
+    }
+
+    private static func noteSendMove(_ view: UIScrollView, from: CGFloat, to: CGFloat) -> Bool {
+        guard let screen = sendScreen, view === screen.collectionView,
+              screen.sendWatch != nil, let start = screen.sendWatchStart else { return false }
+        guard from.isFinite, to.isFinite, abs(to - from) > 0.5 else { return false }
+        guard screen.sendMoves.count < 12 else { return false }
+        let elapsed = ContinuousClock.now - start
+        let elapsedMs = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+        let frames = Thread.callStackSymbols.dropFirst(3).prefix(6).map { line -> String in
+            guard let address = line.range(of: " 0x") else { return String(line.prefix(60)) }
+            let rest = line[address.upperBound...].drop { $0 != " " }.dropFirst()
+            return String(String(rest.split(separator: " + ").first ?? "").prefix(60))
+        }
+        let stack = sanitizeSendToken(frames.joined(separator: "|"))
+        screen.sendMoves.append("\(elapsedMs):\(Int(from.rounded()))->\(Int(to.rounded())):\(stack)")
+        return true
     }
 
     private static func noteAnimatedScroll(_ view: UIScrollView, _ kind: String) {

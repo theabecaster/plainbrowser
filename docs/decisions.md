@@ -7073,9 +7073,14 @@ Eight backlog items from the strip-on-band, stripsplit, tab-menus and split-entr
   apart (between two flat tabs, around a parked split's joined icons in the strip, around a
   parked split's row in the sidebar) are the plate edge's color at 0.2 and 0.24 instead of 0.12
   and 0.14 (`tabListHairlineInk`). A plate's own edge is unchanged.
-- **A tab closed leaves its content first.** Its title, tile and plate fade in
-  `Motion.tabContentLeave` (0.1 s, linear) while its width narrows in the list's own update, so
-  no cramped outlined remnant shows. An entry another takes the place of still cross-fades.
+- **A tab closed shrinks and fades behind its neighbours (2026-12-14; owner: "the tab close motion
+  is just a fade it doesn't feel right").** Replaced the earlier 0.1 s content pre-fade
+  (`Motion.tabContentLeave`) while narrowing the width to zero. Now the closing tab keeps its frame
+  size and position, scales to `Motion.closeScale` (0.9) and fades to zero at `zIndex = -1` while
+  its neighbours slide over its place on one `Motion.contentSpring` Core Animation spring (no
+  pre-fade). Under Reduce Motion the closing tab keeps identity transform (alpha 0 only) and the
+  strip update runs as a 0.2 s cross-dissolve (`Motion.crossfade`). An entry another takes the
+  place of still cross-fades.
 - **The cut edge.** Each icon fades on its own as it nears a faded edge, gone before it reaches
   the clear room under the "+N" chip and whole a fade's length (40 pt) past it. Rejected: a wider
   clear room for the chip, which cut more of the row for every tab, not just the icon.

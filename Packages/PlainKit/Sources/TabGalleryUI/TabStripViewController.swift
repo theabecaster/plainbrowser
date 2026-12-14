@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import os
 import PerfSignposts
 import UIKit
 
@@ -125,6 +126,15 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private var pointerInside = false
     /// The row's width the tabs' share was last worked out for.
     private var sharedWidth: CGFloat = 0
+    /// The in-flight `Signposts.tabCloseMotion` interval, with a token per close so a second close
+    /// retargets the first and an earlier completion never ends the newer close's interval.
+    private struct CloseMotion {
+        let id: UInt64
+        let state: OSSignpostIntervalState
+        var attachedToApply = false
+    }
+    private var closeMotion: CloseMotion?
+    private var nextCloseMotionID: UInt64 = 0
 
     /// The row's look follows the window's mode: the band behind it is Night while private
     /// (`TopBand.setPrivate`), and the tabs resolve their dark colors on it.
@@ -168,6 +178,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
 
     isolated deinit {
         if let shortTitleObserver { NotificationCenter.default.removeObserver(shortTitleObserver) }
+        if let closeMotion { Signposts.signposter.endInterval(Signposts.tabCloseMotion, closeMotion.state) }
     }
 
     @available(*, unavailable)
@@ -651,10 +662,12 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             },
             closeHalf: { [weak self] half in self?.close(half == 1 ? split.right : split.left) },
             closeSplit: { [weak self] in
-                self?.releaseHold(animated: false)
+                guard let self else { return }
+                releaseHold(animated: false)
+                let token = beginCloseMotion()
                 Haptic.close.play()
-                self?.dataSource.closeSplit(split.id)
-                self?.reloadTabs()
+                dataSource.closeSplit(split.id)
+                finishCloseReload(token)
             }
         )
     }
@@ -663,7 +676,14 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// focus moved. A change of mode swaps the whole list in one crossfade: the other mode's tabs
     /// never slide in among these.
     public func reloadTabs() {
-        guard isViewLoaded else { return }
+        reloadTabs(completion: nil)
+    }
+
+    func reloadTabs(completion: (() -> Void)?) {
+        guard isViewLoaded else {
+            completion?()
+            return
+        }
         reloadRequests += 1
         let modeChanged = dataSource.showsPrivate != showsPrivate
         // As the strip draws them: it shows no thumbnails, so a new one (taken of the tab just
@@ -679,6 +699,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         // pass): the second finds nothing new, and a snapshot of the same tabs is skipped.
         if hasShownTabs, !modeChanged, order == shownOrder, next == items, focusedTab == focusedTabID, other == otherID {
             Signposts.signposter.emitEvent(Signposts.tabListReload, "strip.skip")
+            completion?()
             return
         }
         Signposts.signposter.emitEvent(Signposts.tabListReload, "strip")
@@ -725,11 +746,24 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
            let after = shown.firstIndex(where: { $0.contains(swap.tab) }), shown[after].id != swap.old {
             flow.replaced = (IndexPath(item: before, section: Self.regularSection), IndexPath(item: after, section: Self.regularSection))
         }
-        if animated { fadeOutLeaving(old.itemIdentifiers, staying: Set(order)) }
+        var onDone = completion
+        if let motion = closeMotion, !motion.attachedToApply {
+            closeMotion?.attachedToApply = true
+            if onDone == nil {
+                onDone = { [weak self] in self?.endCloseMotion(motion.id) }
+            }
+        }
+        let reduceMotion = Motion.prefersCrossfade
+        let animateDiff = animated && !reduceMotion
+        let callCompletionInApply = !(animated && reduceMotion)
         let apply: () -> Void = { [weak self] in
-            guard let self else { return }
+            guard let self else {
+                if callCompletionInApply { onDone?() }
+                return
+            }
             defer { flow.replaced = nil }
-            diffable.apply(snapshot, animatingDifferences: animated) { [weak self] in
+            diffable.apply(snapshot, animatingDifferences: animateDiff) { [weak self] in
+                defer { if callCompletionInApply { onDone?() } }
                 guard let self else { return }
                 // The edges from the tabs as they now stand: a close that leaves the tabs fitting
                 // lifts the fade it set while they overflowed. Without this a strip shrunk to one
@@ -741,33 +775,29 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
                 updateDividers()
                 updateEdgeIcons()
                 guard focusMoved || countChanged || modeChanged else { return }
-                scrollFocusedIntoViewIfNeeded(animated: animated)
+                scrollFocusedIntoViewIfNeeded(animated: animateDiff)
             }
             updateDividers()
         }
         if modeChanged, view.window != nil {
             // The tabs of the mode left go in one quick fade, the new ones come in with it.
             Motion.crossfadeMode(fade, changes: apply)
+        } else if animated, reduceMotion {
+            // Reduce Motion: a 0.2 s cross-dissolve with no movement; the diff applies at once
+            // inside the transition.
+            Motion.crossfade(fade, changes: apply, completion: onDone)
+        } else if animated {
+            // A tab opened grows in from nothing at its place and the others narrow; a tab closed
+            // shrinks to `Motion.closeScale` and fades behind its neighbours while they slide over
+            // its place (`StripFlowLayout`). Run inside `Motion.animate(spring:)` (the classic Core
+            // Animation `UIView.animate(springDuration:...)` path, NOT UIKit's SwiftUI-animation
+            // bridge, which left the collection view stuck in its update so later width changes —
+            // the hold's release, a rotation — never laid out): the classic CA spring completes its
+            // transaction cleanly around a diffable apply, starts in the render server on the
+            // commit frame, and puts the closing tab and its neighbours on one spring.
+            Motion.animate(spring: Motion.contentSpring, changes: apply)
         } else {
-            // A tab opened grows in from nothing at its place and the others narrow, or a tab
-            // closed narrows to nothing and the others widen, in the collection view's own update
-            // animation (docs/research/tab-model-2026-11-30.md, 1.3.4; `StripFlowLayout`). Not
-            // inside a `Motion` spring: a diffable apply in a SwiftUI-animation block left the
-            // collection view in its update, and later width changes (the hold's release, a
-            // rotation) never laid out (30 fps strips, unit tests).
             apply()
-        }
-    }
-
-    /// An entry closed narrows to nothing in the list's update; its title, tile and plate leave
-    /// first (`Motion.tabContentLeave`), so it never shows as a cramped outlined remnant (design
-    /// review). An entry another takes the place of (`crossfadeEntry`) cross-fades instead.
-    private func fadeOutLeaving(_ old: [UUID], staying: Set<UUID>) {
-        for id in old where !staying.contains(id) && id != crossfadeEntry?.old {
-            guard let cell = diffable.indexPath(for: id).flatMap({ collectionView.cellForItem(at: $0) }) else { continue }
-            UIView.animate(withDuration: Motion.tabContentLeave, delay: 0, options: [.curveLinear, .beginFromCurrentState]) {
-                cell.contentView.alpha = 0
-            }
         }
     }
 
@@ -823,13 +853,47 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         scrollToFocused(indexPath, animated: animated)
     }
 
+    /// Begins a `Signposts.tabCloseMotion` interval for the strip; a second close while one is
+    /// still running ends the earlier interval with "retargeted" first.
+    private func beginCloseMotion() -> UInt64 {
+        let signposter = Signposts.signposter
+        if let previous = closeMotion {
+            signposter.endInterval(Signposts.tabCloseMotion, previous.state, "retargeted")
+            closeMotion = nil
+        }
+        nextCloseMotionID &+= 1
+        let id = nextCloseMotionID
+        let state = signposter.beginInterval(Signposts.tabCloseMotion, id: signposter.makeSignpostID(), "strip")
+        closeMotion = CloseMotion(id: id, state: state)
+        return id
+    }
+
+    /// Ends `Signposts.tabCloseMotion` when `id` is still the active close.
+    private func endCloseMotion(_ id: UInt64) {
+        guard let current = closeMotion, current.id == id else { return }
+        closeMotion = nil
+        Signposts.signposter.endInterval(Signposts.tabCloseMotion, current.state)
+    }
+
+    /// Reloads after a close, ending `token`'s interval when the animated apply finishes (or at
+    /// once if the reload is skipped or does not animate). If the store already reloaded the strip
+    /// synchronously during the close, that apply owns `token`'s completion.
+    private func finishCloseReload(_ token: UInt64) {
+        if closeMotion?.id == token, closeMotion?.attachedToApply == true {
+            reloadTabs()
+        } else {
+            reloadTabs { [weak self] in self?.endCloseMotion(token) }
+        }
+    }
+
     /// Closes the tab `id`. Unless `holding` (a close by ×, `closeHolding`), the tabs share the
     /// row again at once, in the close's own spring.
     private func close(_ id: UUID, holding: Bool = false) {
         if !holding { releaseHold(animated: false) }
+        let token = beginCloseMotion()
         Haptic.close.play()
         dataSource.closeTab(id)
-        reloadTabs()
+        finishCloseReload(token)
     }
 
     // MARK: UICollectionViewDelegate
@@ -985,8 +1049,9 @@ private final class StripView: UIView {
 }
 
 /// The row's flow layout: a tab opened grows in from no width at its place, and a tab closed
-/// narrows to none where it was, inside the change's spring, so the others slide rather than
-/// jump (docs/research/tab-model-2026-11-30.md, 1.3.4).
+/// shrinks to `Motion.closeScale` and fades behind its neighbours (`zIndex = -1`) at its frame
+/// while they slide over its place on `Motion.contentSpring` (docs/ui-motion.md §3). Under Reduce
+/// Motion a closing tab keeps identity transform and fades only.
 final class StripFlowLayout: UICollectionViewFlowLayout {
     private var inserted: Set<IndexPath> = []
     private var deleted: Set<IndexPath> = []
@@ -1018,11 +1083,30 @@ final class StripFlowLayout: UICollectionViewFlowLayout {
 
     override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
         let attributes = super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath)
-        guard deleted.contains(itemIndexPath), itemIndexPath != replaced?.before, let end = attributes?.copy() as? UICollectionViewLayoutAttributes else {
+        return disappearingAttributes(
+            for: itemIndexPath, base: attributes,
+            isDeleted: deleted.contains(itemIndexPath), reducedMotion: Motion.prefersCrossfade
+        )
+    }
+
+    /// Computes the disappearing attributes for `itemIndexPath` from UIKit's `base`: a deleted
+    /// entry (not `replaced`) keeps its frame size and position, fades to zero, and — unless
+    /// `reducedMotion` — shrinks to `Motion.closeScale` at `zIndex = -1` so its neighbours slide
+    /// over it.
+    func disappearingAttributes(
+        for itemIndexPath: IndexPath, base attributes: UICollectionViewLayoutAttributes?,
+        isDeleted: Bool, reducedMotion: Bool
+    ) -> UICollectionViewLayoutAttributes? {
+        guard isDeleted, itemIndexPath != replaced?.before, let end = attributes?.copy() as? UICollectionViewLayoutAttributes else {
             return attributes
         }
-        end.frame.size.width = 0
         end.alpha = 0
+        if reducedMotion {
+            end.transform = .identity
+        } else {
+            end.transform = CGAffineTransform(scaleX: Motion.closeScale, y: Motion.closeScale)
+            end.zIndex = -1
+        }
         return end
     }
 }

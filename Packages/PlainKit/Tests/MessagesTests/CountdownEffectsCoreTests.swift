@@ -42,15 +42,21 @@ import Testing
         isSuppressed: Bool = false, historyIncomplete: Bool = false,
         orderState: CountdownOrderState? = nil
     ) -> CountdownFoldSnapshot {
-        CountdownFoldSnapshot(
+        let resolvedOrder = orderState ?? CountdownOrderState.synthetic(
+            held: held,
+            state: state,
+            endServerMs: endServerMs,
+            answer: effectiveAnswer ?? selectionAnswer,
+            suppressed: isSuppressed
+        )
+        return CountdownFoldSnapshot(
             key: key, conversationID: conversationID, messageID: "m-" + key, thread: "t1",
             title: isGroup ? "Game night" : senderName, senderName: senderName, senderAccountID: "s1",
             isGroup: isGroup, label: label, seq: 7, startServerMs: nowMs - 60_000, endServerMs: endServerMs,
             state: state, held: held, void: void, member: member, deleted: deleted, isMine: isMine,
             provisional: provisional, senderLeft: senderLeft, goingNames: goingNames,
-            effectiveAnswer: effectiveAnswer, selectionAnswer: selectionAnswer, isHidden: isHidden,
-            isMuted: isMuted, senderBlocked: senderBlocked, isSuppressed: isSuppressed,
-            historyIncomplete: historyIncomplete, orderState: orderState
+            isHidden: isHidden, isMuted: isMuted, senderBlocked: senderBlocked,
+            historyIncomplete: historyIncomplete, orderState: resolvedOrder
         )
     }
 
@@ -1256,6 +1262,77 @@ import Testing
             #expect(action.sentState == .ignored && markRow == false)
         } else {
             Issue.record("expected .tap decision")
+        }
+    }
+
+    /// M3 pin (`CountdownOrder.drainDecision`, `Reducer.swift:159-165`): a signed-in `.tap` head
+    /// is blocked whenever `readLc <= head.lc` — strictly including `readLc == head.lc` — and
+    /// drains only once `readLc > head.lc`. A `.cut` head and a signed-out `.tap` are not blocked.
+    @Test func drainDecisionBlocksTapWhenReadLcEqualsHeadLcAndAllowsStrictlyGreater() {
+        let endMs = Self.nowMs + 600_000
+        let fold = CountdownOrderFold(held: true, state: .running, endServerMs: endMs)
+        let tapHead = CountdownJournalEntry(
+            lc: 5,
+            kind: .tap(CountdownJournalTap(
+                key: "k1", answer: .going, momentServerMs: Self.nowMs, fromRow: false, unread: false
+            )),
+            lost: false
+        )
+
+        // readLc < head.lc -> blocked.
+        let below = CountdownOrder.drainDecision(
+            head: tapHead, readLc: 4, isAccountSignedIn: true, signedIn: true,
+            fold: fold, answerable: true, cutLc: nil, stopLc: nil, hasOwnDeliveredRow: false, actionClientID: "c-below"
+        )
+        #expect(below == .blockedWaitingForRead)
+
+        // readLc == head.lc -> MUST STILL BE BLOCKED (strict `>` required; kills `readLc < head.lc`).
+        let equal = CountdownOrder.drainDecision(
+            head: tapHead, readLc: 5, isAccountSignedIn: true, signedIn: true,
+            fold: fold, answerable: true, cutLc: nil, stopLc: nil, hasOwnDeliveredRow: false, actionClientID: "c-equal"
+        )
+        #expect(equal == .blockedWaitingForRead)
+
+        // readLc > head.lc -> drains as queued `.going`.
+        let above = CountdownOrder.drainDecision(
+            head: tapHead, readLc: 6, isAccountSignedIn: true, signedIn: true,
+            fold: fold, answerable: true, cutLc: nil, stopLc: nil, hasOwnDeliveredRow: false, actionClientID: "c-above"
+        )
+        if case .tap(let action, let clearStop, let markRow) = above {
+            #expect(action.lc == 5)
+            #expect(action.value == .going)
+            #expect(action.sentState == .queued)
+            #expect(clearStop == false)
+            #expect(markRow == false)
+        } else {
+            Issue.record("expected .tap decision when readLc > head.lc")
+        }
+
+        // `.cut` at lc == 5 with readLc == 5 is never blocked by the tap read gate.
+        let cutHead = CountdownJournalEntry(
+            lc: 5,
+            kind: .cut(CountdownJournalCut(scope: .chat, conversationServerID: "c1", provisionalWallMs: Self.nowMs)),
+            lost: false
+        )
+        let cutDecision = CountdownOrder.drainDecision(
+            head: cutHead, readLc: 5, isAccountSignedIn: true, signedIn: true,
+            fold: fold, answerable: true, cutLc: nil, stopLc: nil, hasOwnDeliveredRow: false
+        )
+        if case .cut(_, let newCutLc) = cutDecision {
+            #expect(newCutLc == 5)
+        } else {
+            Issue.record("expected .cut decision without read gate blocking")
+        }
+
+        // Signed-out account (`isAccountSignedIn: false`) is not blocked at readLc == head.lc.
+        let signedOut = CountdownOrder.drainDecision(
+            head: tapHead, readLc: 5, isAccountSignedIn: false, signedIn: false,
+            fold: fold, answerable: true, cutLc: nil, stopLc: nil, hasOwnDeliveredRow: false, actionClientID: "c-out"
+        )
+        if case .tap(let action, _, _) = signedOut {
+            #expect(action.sentState == .ignored)
+        } else {
+            Issue.record("expected .tap(.ignored) when account is not signed in")
         }
     }
 }

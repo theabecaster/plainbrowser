@@ -577,9 +577,11 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let thread: String
         let action: String
         let text: String?
-        /// A countdown's row: its message (client id); a reminder: its countdown's key.
+        /// A countdown's row: its message (client id), key, sender account id, and account tag.
         var message: String?
         var countdownKey: String?
+        var senderAccountID: String?
+        var accountTag: String?
         var identifier = ""
         /// A mention row's tap, when its `userInfo` names one (comment mentions, design §3).
         let commentMention: CommentMentionTap?
@@ -599,6 +601,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             self.text = text
             message = userInfo[CountdownNotifications.messageKey] as? String
             countdownKey = userInfo[CountdownNotifications.keyKey] as? String
+            senderAccountID = userInfo[CountdownNotifications.senderKey] as? String
+            accountTag = userInfo[CountdownNotifications.accountTagKey] as? String
             commentMention = NotificationComposer.commentMentionTap(category: category, userInfo: userInfo)
             sceneID = nil
             isAccountUpdate = NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo)
@@ -615,6 +619,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             text = (response as? UNTextInputNotificationResponse)?.userText
             message = content.userInfo[CountdownNotifications.messageKey] as? String
             countdownKey = content.userInfo[CountdownNotifications.keyKey] as? String
+            senderAccountID = content.userInfo[CountdownNotifications.senderKey] as? String
+            accountTag = content.userInfo[CountdownNotifications.accountTagKey] as? String
             identifier = response.notification.request.identifier
             commentMention = NotificationComposer.commentMentionTap(category: content.categoryIdentifier, userInfo: content.userInfo)
             #if canImport(UIKit)
@@ -626,7 +632,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
         init(
             category: String, conversation: String? = nil, thread: String = "", action: String, text: String? = nil,
-            message: String? = nil, countdownKey: String? = nil, identifier: String = "",
+            message: String? = nil, countdownKey: String? = nil, senderAccountID: String? = nil,
+            accountTag: String? = nil, identifier: String = "",
             commentMention: CommentMentionTap? = nil, sceneID: String? = nil, isAccountUpdate: Bool = false
         ) {
             self.category = category
@@ -636,6 +643,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             self.text = text
             self.message = message
             self.countdownKey = countdownKey
+            self.senderAccountID = senderAccountID
+            self.accountTag = accountTag
             self.identifier = identifier
             self.commentMention = commentMention
             self.sceneID = sceneID
@@ -720,22 +729,56 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private func answerCountdown(_ answer: CountdownAnswer, response: ReceivedResponse) async {
         let end = keepAlive()
         defer { end() }
+        let parsedReminder = CountdownNotifications.parseReminderID(response.identifier)
+        let isReminderRow = parsedReminder != nil && parsedReminder?.isLegacy == false
+        let expectedAccountTag: String? = if let tag = response.accountTag, !tag.isEmpty {
+            tag
+        } else {
+            parsedReminder?.accountTag
+        }
+        let unreadTarget: CountdownUnreadTarget? = if let conv = response.conversation, !conv.isEmpty,
+            let msg = response.message, !msg.isEmpty,
+            let sender = response.senderAccountID, !sender.isEmpty
+        {
+            CountdownUnreadTarget(
+                conversationServerID: conv,
+                targetClientID: msg,
+                targetSenderAccountID: sender
+            )
+        } else {
+            nil
+        }
         if let runner = effectsRunner {
-            let parsedReminder = CountdownNotifications.parseReminderID(response.identifier)
-            let isReminderRow = parsedReminder != nil && parsedReminder?.isLegacy == false
             let key = response.countdownKey ?? parsedReminder?.key
             if let key, !key.isEmpty {
                 let incomingNotificationID: String? = isReminderRow ? nil : response.identifier
                 if answer == .out {
                     Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "notification")
-                    await runner.handleCant(key: key, fromRow: isReminderRow, notificationID: incomingNotificationID)
+                    await runner.handleCant(
+                        key: key,
+                        fromRow: isReminderRow,
+                        notificationID: incomingNotificationID,
+                        expectedAccountTag: expectedAccountTag,
+                        unreadTarget: unreadTarget
+                    )
                 } else {
-                    await runner.handleAnswer(answer, for: key, fromRow: isReminderRow, notificationID: incomingNotificationID)
+                    await runner.handleAnswer(
+                        answer,
+                        for: key,
+                        fromRow: isReminderRow,
+                        notificationID: incomingNotificationID,
+                        expectedAccountTag: expectedAccountTag,
+                        unreadTarget: unreadTarget
+                    )
                 }
                 _ = await service.sendDueNow(within: TimeInterval(NotificationChoices.replyWait))
-                await runner.runPassAndWait()
+                await runner.waitUntilSettled()
                 return
             }
+        }
+        if let expectedAccountTag, !expectedAccountTag.isEmpty {
+            let currentTag = await service.countdownAccountTag()
+            guard currentTag == expectedAccountTag else { return }
         }
         guard let message = response.message, let conversation = response.conversation else { return }
         Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "notification")

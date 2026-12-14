@@ -750,46 +750,198 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     }
 }
 
-/// Deterministic store-facts fake implementing `CountdownFactsSource`.
+/// Deterministic store-facts fake implementing `CountdownFactsSource` backed by a real
+/// `CountdownIntakeJournal` and `CountdownOrder`.
 final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     typealias AnswerHandler = @Sendable (CountdownAnswer?, String, Bool, inout CountdownFactsSnapshot) -> CountdownAnswerOutcome
     typealias BeforeAnswerHook = @Sendable (CountdownAnswer?, String, Bool) async -> Void
     typealias OnSaveLocalHook = @Sendable (CountdownLocalState, String, String?) async -> Void
     typealias CatchUpHandler = @Sendable (inout CountdownFactsSnapshot) -> Bool
     typealias BeforeCatchUpHook = @Sendable () async -> Void
+    typealias BeforeTapCatchUpHook = @Sendable (Int64) async -> Void
 
-    private struct AnswerSeqKey: Hashable {
-        var accountTag: String?
-        var sessionEpoch: Int
-        var key: String
+    enum TapCatchUpMode: Sendable {
+        case reachHead
+        case timeout
+        case noOp
     }
 
     private struct State {
         var snapshot: CountdownFactsSnapshot
+        var actionsByKey: [String: [CountdownActionRecord]] = [:]
+        var unreadTargetsByLc: [Int64: CountdownUnreadTarget] = [:]
+        var cutsByKey: [String: Int64] = [:]
+        var chatLeavesByConv: [String: (seen: Int, cut: Int)] = [:]
         var customAnswerHandler: AnswerHandler? = nil
         var beforeAnswerHook: BeforeAnswerHook? = nil
         var afterAnswerHook: BeforeAnswerHook? = nil
         var onSaveLocalHook: OnSaveLocalHook? = nil
         var customCatchUpHandler: CatchUpHandler? = nil
         var beforeCatchUpHook: BeforeCatchUpHook? = nil
+        var beforeTapCatchUpHook: BeforeTapCatchUpHook? = nil
+        var tapCatchUpMode: TapCatchUpMode = .reachHead
         var recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] = []
-        var highestAnswerSeqByKey: [AnswerSeqKey: Int] = [:]
-        var catchUpRequests = 0, signOutCompletions: [String] = []
+        var promotedKeys: [[Int64]] = []
+        var catchUpRequests = 0, tapCatchUpRequests = 0, signOutCompletions: [String] = []
+        var orphanSweeps: [String?] = []
         var failSignOutPersist = false
     }
 
+    let journal: CountdownIntakeJournal
+    private let ownsTempDir: URL?
     private let state: Locked<State>
-    init(initial: CountdownFactsSnapshot = CountdownFactsSnapshot()) { self.state = Locked(State(snapshot: initial)) }
+
+    init(
+        initial: CountdownFactsSnapshot = CountdownFactsSnapshot(),
+        journal: CountdownIntakeJournal? = nil
+    ) {
+        if let journal {
+            self.journal = journal
+            self.ownsTempDir = nil
+        } else {
+            let dir = FileManager.default.temporaryDirectory
+                .appending(path: "plain-cd-fake-journal-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            self.journal = CountdownIntakeJournal(directory: dir)
+            self.ownsTempDir = dir
+        }
+        var initState = State(snapshot: initial)
+        for (key, fold) in initial.foldsByKey {
+            if !fold.orderState.actions.isEmpty {
+                initState.actionsByKey[key] = fold.orderState.actions
+            }
+            if let cut = fold.orderState.cutLc {
+                initState.cutsByKey[key] = cut
+            }
+        }
+        self.state = Locked(initState)
+    }
+
+    deinit {
+        if let ownsTempDir {
+            try? FileManager.default.removeItem(at: ownsTempDir)
+        }
+    }
 
     var recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] { state.withLock { $0.recordedAnswers } }
     var catchUpRequests: Int { state.withLock { $0.catchUpRequests } }
+    var tapCatchUpRequests: Int { state.withLock { $0.tapCatchUpRequests } }
     var signOutCompletions: [String] { state.withLock { $0.signOutCompletions } }
+    var orphanSweeps: [String?] { state.withLock { $0.orphanSweeps } }
+    var promotedKeys: [[Int64]] { state.withLock { $0.promotedKeys } }
     var failSignOutPersist: Bool {
         get { state.withLock { $0.failSignOutPersist } }
         set { state.withLock { $0.failSignOutPersist = newValue } }
     }
+    var tapCatchUpMode: TapCatchUpMode {
+        get { state.withLock { $0.tapCatchUpMode } }
+        set { state.withLock { $0.tapCatchUpMode = newValue } }
+    }
 
-    func snapshot() async -> CountdownFactsSnapshot { currentSnapshot() }
+    func actions(for key: String) -> [CountdownActionRecord] {
+        state.withLock { $0.actionsByKey[key] ?? [] }
+    }
+
+    func seedAction(_ action: CountdownActionRecord) {
+        state.withLock { s in
+            var list = s.actionsByKey[action.key] ?? []
+            list.removeAll { $0.lc == action.lc }
+            list.append(action)
+            list.sort { $0.lc < $1.lc }
+            s.actionsByKey[action.key] = list
+            if var fold = s.snapshot.foldsByKey[action.key] {
+                fold.orderState.actions = list
+                s.snapshot.foldsByKey[action.key] = fold
+            }
+        }
+    }
+
+    func unreadTarget(forLc lc: Int64) -> CountdownUnreadTarget? {
+        state.withLock { $0.unreadTargetsByLc[lc] }
+    }
+
+    func cutLc(for key: String) -> Int64? {
+        state.withLock { $0.cutsByKey[key] }
+    }
+
+    func setCut(key: String, cutLc: Int64) {
+        state.withLock { s in
+            s.cutsByKey[key] = max(s.cutsByKey[key] ?? cutLc, cutLc)
+            if var fold = s.snapshot.foldsByKey[key] {
+                fold.orderState.cutLc = s.cutsByKey[key]
+                s.snapshot.foldsByKey[key] = fold
+            }
+        }
+    }
+
+    func setActionSentState(key: String, lc: Int64, sentState: CountdownActionSentState) {
+        state.withLock { s in
+            guard var list = s.actionsByKey[key], let idx = list.firstIndex(where: { $0.lc == lc }) else { return }
+            list[idx].sentState = sentState
+            s.actionsByKey[key] = list
+            if var fold = s.snapshot.foldsByKey[key] {
+                fold.orderState.actions = list
+                s.snapshot.foldsByKey[key] = fold
+            }
+        }
+    }
+
+    func recordChatLeaveSeen(conversationServerID: String) {
+        state.withLock { s in
+            var cur = s.chatLeavesByConv[conversationServerID] ?? (0, 0)
+            cur.seen += 1
+            s.chatLeavesByConv[conversationServerID] = cur
+        }
+    }
+
+    func resetAccountOrderState(from folds: [String: CountdownFoldSnapshot]) {
+        state.withLock { s in
+            s.actionsByKey = [:]
+            s.cutsByKey = [:]
+            s.unreadTargetsByLc = [:]
+            for (key, fold) in folds {
+                if !fold.orderState.actions.isEmpty {
+                    s.actionsByKey[key] = fold.orderState.actions
+                }
+                if let cut = fold.orderState.cutLc {
+                    s.cutsByKey[key] = cut
+                }
+            }
+        }
+    }
+
+    func snapshot() async -> CountdownFactsSnapshot {
+        let base = currentSnapshot()
+        guard let tag = base.signedInAccountTag, !tag.isEmpty else { return base }
+        journal.raiseLcFloor(to: base.nextLc, for: tag)
+        let journalSnap = (try? await journal.snapshot(for: tag)) ?? CountdownJournalAccountSnapshot()
+        let snap = state.withLock { s -> CountdownFactsSnapshot in
+            let resolvedNextLc = max(s.snapshot.nextLc, journalSnap.nextLc, CountdownChoices.initialLc)
+            s.snapshot.nextLc = resolvedNextLc
+            var snap = s.snapshot
+            snap.nextLc = resolvedNextLc
+            for (key, var fold) in snap.foldsByKey {
+                fold.orderState.fold.held = fold.held
+                fold.orderState.fold.state = fold.state
+                fold.orderState.fold.endServerMs = fold.endServerMs
+                fold.orderState.journal = journalSnap.entries.filter { entry in
+                    if case .tap(let tap) = entry.kind { return tap.key == key }
+                    return false
+                }
+                if let stored = s.actionsByKey[key] {
+                    fold.orderState.actions = stored
+                }
+                if let cut = s.cutsByKey[key] {
+                    fold.orderState.cutLc = cut
+                }
+                snap.foldsByKey[key] = fold
+            }
+            return snap
+        }
+        journal.raiseLcFloor(to: snap.nextLc, for: tag)
+        return snap
+    }
+
     func saveLocalState(
         _ local: CountdownLocalState,
         for key: String,
@@ -802,60 +954,446 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
             await hook(local, key, accountTag)
         }
     }
-    func setSignOutOpen(for accountTag: String, keepingAccountTag _: String? = nil) async throws {
-        try state.withLock { s in
-            if s.failSignOutPersist { throw CountdownAccountEffectsStore.PersistenceError.writeFailed }
+
+    func setSignOutOpen(for accountTag: String, keepingAccountTag: String? = nil) async throws {
+        let shouldFail = state.withLock { $0.failSignOutPersist }
+        if shouldFail { throw CountdownAccountEffectsStore.PersistenceError.writeFailed }
+        try await journal.markAllTapsLost(for: accountTag, keepingAccountTag: keepingAccountTag)
+        state.withLock { s in
             s.snapshot.signOutOpenForAccountTag = accountTag
             if s.snapshot.signedInAccountTag == accountTag { s.snapshot.signedInAccountTag = nil }
         }
     }
+
     func completeSignOut(for accountTag: String) async throws {
-        try state.withLock { s in
-            if s.failSignOutPersist { throw CountdownAccountEffectsStore.PersistenceError.writeFailed }
+        try await completeSignOut(for: accountTag, keepingAccountTag: nil)
+    }
+
+    func completeSignOut(for accountTag: String, keepingAccountTag: String?) async throws {
+        let shouldFail = state.withLock { $0.failSignOutPersist }
+        if shouldFail { throw CountdownAccountEffectsStore.PersistenceError.writeFailed }
+        try await journal.dropAccountBucket(for: accountTag, keepingAccountTag: keepingAccountTag)
+        state.withLock { s in
             if s.snapshot.signOutOpenForAccountTag == accountTag { s.snapshot.signOutOpenForAccountTag = nil }
             s.signOutCompletions.append(accountTag)
         }
     }
-    func recordAnswer(
-        _ answer: CountdownAnswer?,
-        for key: String,
+
+    func sweepOrphanJournalBuckets(keepingAccountTag: String?) async {
+        state.withLock { $0.orphanSweeps.append(keepingAccountTag) }
+        try? await journal.dropOrphanBuckets(keepingAccountTag: keepingAccountTag)
+    }
+
+    func allocateTapLc(for accountTag: String) async -> Int64? {
+        guard !accountTag.isEmpty else { return nil }
+        let floor = state.withLock { $0.snapshot.nextLc }
+        journal.raiseLcFloor(to: floor, for: accountTag)
+        guard let lc = try? await journal.allocateReadLc(accountTag: accountTag) else { return nil }
+        state.withLock { s in
+            s.snapshot.nextLc = max(s.snapshot.nextLc, lc + 1)
+        }
+        return lc
+    }
+
+    func appendJournalTap(
+        accountTag: String,
+        key: String,
+        answer: CountdownJournalAnswer,
+        momentServerMs: UInt64?,
         fromRow: Bool,
+        postEnd: Bool,
+        unread: Bool,
+        unreadTarget: CountdownUnreadTarget?,
+        tappedWallMs: UInt64,
+        preallocatedLc: Int64?
+    ) async -> CountdownJournalEntry? {
+        guard !accountTag.isEmpty else { return nil }
+        let floor = state.withLock { $0.snapshot.nextLc }
+        journal.raiseLcFloor(to: floor, for: accountTag)
+        let entry = try? await journal.appendTap(
+            accountTag: accountTag,
+            key: key,
+            answer: answer,
+            momentServerMs: momentServerMs,
+            fromRow: fromRow,
+            postEnd: postEnd,
+            unread: unread,
+            unreadTarget: unreadTarget,
+            tappedWallMs: tappedWallMs,
+            preallocatedLc: preallocatedLc
+        )
+        if let entry {
+            state.withLock { s in
+                s.snapshot.nextLc = max(s.snapshot.nextLc, entry.lc + 1)
+            }
+        }
+        return entry
+    }
+
+    /// Appends a `.cut` entry to `journal` while keeping `snapshot.nextLc` and `journal`'s lc
+    /// floor synchronized, mirroring `MessagesEngine.recordBlockCut` / `recordImmediateLeaveCut`.
+    @discardableResult
+    func appendJournalCut(
+        accountTag: String,
+        scope: CountdownCutScope,
+        key: String? = nil,
+        conversationServerID: String? = nil,
+        senderAccountID: String? = nil,
+        provisionalWallMs: UInt64
+    ) async -> CountdownJournalEntry? {
+        guard !accountTag.isEmpty else { return nil }
+        let floor = state.withLock { $0.snapshot.nextLc }
+        journal.raiseLcFloor(to: floor, for: accountTag)
+        guard let entry = try? await journal.appendCut(
+            accountTag: accountTag,
+            scope: scope,
+            key: key,
+            conversationServerID: conversationServerID,
+            senderAccountID: senderAccountID,
+            provisionalWallMs: provisionalWallMs
+        ) else { return nil }
+        state.withLock { s in
+            s.snapshot.nextLc = max(s.snapshot.nextLc, entry.lc + 1)
+        }
+        return entry
+    }
+
+    /// Mirrors `MessagesEngine.drainQueue()` reaching head: allocates a fresh `readLc` from the
+    /// unified monotonic `nextLc` / journal floor and advances `readLc`, `fullReadLc`, and `nextLc`.
+    @discardableResult
+    func completeFullQueueDrain() async -> Int64 {
+        let (tag, floor) = state.withLock { s -> (String?, Int64) in
+            let maxSeen = s.snapshot.localByKey.values.flatMap { $0.seenLcByCardID.values }.max() ?? 0
+            let resolvedFloor = max(
+                s.snapshot.nextLc,
+                s.snapshot.readLc + 1,
+                s.snapshot.fullReadLc + 1,
+                maxSeen,
+                CountdownChoices.initialLc
+            )
+            return (s.snapshot.signedInAccountTag, resolvedFloor)
+        }
+        let allocated: Int64
+        if let tag, !tag.isEmpty {
+            journal.raiseLcFloor(to: floor, for: tag)
+            if let journalLc = try? await journal.allocateReadLc(accountTag: tag) {
+                allocated = max(journalLc, floor)
+            } else {
+                allocated = floor
+            }
+            journal.raiseLcFloor(to: allocated + 1, for: tag)
+        } else {
+            allocated = floor
+        }
+        state.withLock { s in
+            s.snapshot.nextLc = max(s.snapshot.nextLc, allocated + 1)
+            s.snapshot.readLc = max(s.snapshot.readLc, allocated)
+            s.snapshot.fullReadLc = max(s.snapshot.fullReadLc, allocated)
+        }
+        return allocated
+    }
+
+    func headJournalEntry(for accountTag: String) async -> CountdownJournalEntry? {
+        guard !accountTag.isEmpty else { return nil }
+        return try? await journal.headEntry(for: accountTag)
+    }
+
+    func removeJournalEntry(accountTag: String, lc: Int64) async {
+        guard !accountTag.isEmpty else { return }
+        _ = try? await journal.removeEntry(accountTag: accountTag, lc: lc)
+    }
+
+    func drainJournalEntry(
+        _ entry: CountdownJournalEntry,
+        accountTag: String,
         expectedOwnership: CountdownOpOwnership?,
-        answerSeq: Int?
-    ) async -> CountdownAnswerOutcome {
-        let hook = state.withLock { $0.beforeAnswerHook }
-        if let hook {
-            await hook(answer, key, fromRow)
-        }
-        let outcome: CountdownAnswerOutcome = state.withLock { s in
-            if let expectedOwnership, !expectedOwnership.matchesSignedIn(s.snapshot) {
-                return .ignoredNotAnswerable
+        hasOwnDeliveredRow: Bool
+    ) async -> CountdownJournalDrainOutcome {
+        if case .tap(let tap) = entry.kind {
+            let isBlocked = state.withLock { s -> Bool in
+                s.snapshot.signedInAccountTag == accountTag && s.snapshot.readLc <= entry.lc
             }
-            if let answerSeq {
-                let seqKey = AnswerSeqKey(
-                    accountTag: s.snapshot.signedInAccountTag,
-                    sessionEpoch: s.snapshot.sessionEpoch,
-                    key: key
+            if isBlocked {
+                return .blockedWaitingForRead(entryLc: entry.lc)
+            }
+            let hook = state.withLock { $0.beforeAnswerHook }
+            if let hook {
+                await hook(tap.answer.countdownAnswer, tap.key, tap.fromRow)
+            }
+        }
+        let outcome: CountdownJournalDrainOutcome = state.withLock { s in
+            if let expectedOwnership, !expectedOwnership.matches(s.snapshot) {
+                return .ownershipMismatch
+            }
+            guard s.snapshot.signedInAccountTag == accountTag else {
+                return .ownershipMismatch
+            }
+            let signedIn = s.snapshot.signOutOpenForAccountTag != accountTag
+            switch entry.kind {
+            case .cut(let cut):
+                let decision = CountdownOrder.drainDecision(
+                    head: entry,
+                    readLc: s.snapshot.readLc,
+                    isAccountSignedIn: true,
+                    signedIn: signedIn,
+                    fold: CountdownOrderFold(),
+                    answerable: false,
+                    cutLc: nil,
+                    stopLc: nil,
+                    hasOwnDeliveredRow: false
                 )
-                if let highest = s.highestAnswerSeqByKey[seqKey], answerSeq <= highest {
-                    return .ignoredNotAnswerable
+                guard case .cut(let resolvedCut, let newCutLc) = decision else {
+                    return .ownershipMismatch
                 }
-                s.highestAnswerSeqByKey[seqKey] = answerSeq
+                var affectedKey: String? = resolvedCut.key
+                for (key, var fold) in s.snapshot.foldsByKey {
+                    let matches: Bool = switch resolvedCut.scope {
+                    case .key: resolvedCut.key == key
+                    case .chat: resolvedCut.conversationServerID == fold.conversationID
+                    case .sender: resolvedCut.senderAccountID == fold.senderAccountID
+                    }
+                    if matches {
+                        let merged = max(s.cutsByKey[key] ?? newCutLc, newCutLc)
+                        s.cutsByKey[key] = merged
+                        fold.orderState.cutLc = merged
+                        s.snapshot.foldsByKey[key] = fold
+                        if affectedKey == nil { affectedKey = key }
+                    }
+                }
+                return .drained(affectedKey: affectedKey, answerAccepted: false, markRowAnsweredNothing: false, enqueuedOutbox: false)
+
+            case .tap(let tap):
+                if s.snapshot.readLc <= entry.lc {
+                    return .blockedWaitingForRead(entryLc: entry.lc)
+                }
+                let existingFold = s.snapshot.foldsByKey[tap.key]
+                var orderFold = existingFold?.orderState.fold ?? CountdownOrderFold(
+                    held: existingFold?.held ?? false,
+                    state: existingFold?.state ?? .running,
+                    endServerMs: existingFold?.endServerMs ?? 0
+                )
+                var answerable: Bool
+                var tapForDecision = entry
+                if signedIn && !entry.lost {
+                    s.recordedAnswers.append((tap.answer.countdownAnswer, tap.key, tap.fromRow))
+                }
+                if let handler = s.customAnswerHandler, signedIn && !entry.lost {
+                    let custom = handler(tap.answer.countdownAnswer, tap.key, tap.fromRow, &s.snapshot)
+                    switch custom {
+                    case .accepted:
+                        answerable = true
+                        var t = tap
+                        t.momentServerMs = nil
+                        tapForDecision = CountdownJournalEntry(lc: entry.lc, kind: .tap(t), lost: entry.lost)
+                    case .ignoredLate:
+                        answerable = true
+                        var t = tap
+                        t.momentServerMs = orderFold.endServerMs
+                        tapForDecision = CountdownJournalEntry(lc: entry.lc, kind: .tap(t), lost: entry.lost)
+                    case .ignoredNotAnswerable:
+                        answerable = false
+                    }
+                } else {
+                    answerable = signedIn
+                        && (existingFold.map { f in
+                            f.held && f.state == .running && !f.senderBlocked && f.member
+                                && !f.deleted && !f.void && !f.historyIncomplete && !f.isMine
+                        } ?? false)
+                }
+                if let refreshedFold = s.snapshot.foldsByKey[tap.key] {
+                    orderFold.held = refreshedFold.held
+                    orderFold.state = refreshedFold.state
+                    orderFold.endServerMs = refreshedFold.endServerMs
+                }
+                let cutLc = s.cutsByKey[tap.key] ?? existingFold?.orderState.cutLc
+                let stopLc = s.snapshot.localByKey[tap.key]?.stopLc
+                let clientID = "fake-cid-\(entry.lc)"
+                let decision = CountdownOrder.drainDecision(
+                    head: tapForDecision,
+                    readLc: s.snapshot.readLc,
+                    isAccountSignedIn: true,
+                    signedIn: signedIn,
+                    fold: orderFold,
+                    answerable: answerable,
+                    cutLc: cutLc,
+                    stopLc: stopLc,
+                    hasOwnDeliveredRow: hasOwnDeliveredRow,
+                    actionClientID: clientID
+                )
+                switch decision {
+                case .empty, .cut:
+                    return .ownershipMismatch
+                case .blockedWaitingForRead:
+                    return .blockedWaitingForRead(entryLc: entry.lc)
+                case .tap(let action, let clearStop, let markRowAnsweredNothing):
+                    var actions = s.actionsByKey[tap.key] ?? []
+                    if !actions.contains(where: { $0.lc == action.lc }) {
+                        actions.append(action)
+                        actions.sort { $0.lc < $1.lc }
+                        s.actionsByKey[tap.key] = actions
+                    }
+                    if action.unread, let target = tap.unreadTarget {
+                        s.unreadTargetsByLc[action.lc] = target
+                    }
+                    if var fold = s.snapshot.foldsByKey[tap.key] {
+                        fold.orderState.actions = actions
+                        s.snapshot.foldsByKey[tap.key] = fold
+                    }
+                    if clearStop || markRowAnsweredNothing {
+                        var local = s.snapshot.localByKey[tap.key] ?? CountdownLocalState()
+                        if clearStop {
+                            local.stopLc = nil
+                            local.stopMark = false
+                            local.stopRemoveOpen = false
+                            local.stopEndOpen = []
+                        }
+                        if markRowAnsweredNothing {
+                            local.rowAnsweredNothing = true
+                        }
+                        s.snapshot.localByKey[tap.key] = local
+                    }
+                    return .drained(
+                        affectedKey: tap.key,
+                        answerAccepted: action.sentState != .ignored,
+                        markRowAnsweredNothing: markRowAnsweredNothing,
+                        enqueuedOutbox: !action.unread && action.sentState == .queued
+                    )
+                }
             }
-            s.recordedAnswers.append((answer, key, fromRow))
-            if let handler = s.customAnswerHandler { return handler(answer, key, fromRow, &s.snapshot) }
-            guard var fold = s.snapshot.foldsByKey[key], fold.held, fold.state == .running,
-                  !fold.senderBlocked, fold.member, !fold.deleted, !fold.void else { return .ignoredNotAnswerable }
-            fold.effectiveAnswer = answer; fold.selectionAnswer = answer
-            if answer?.asksForReminder == true { fold.isSuppressed = false }
-            s.snapshot.foldsByKey[key] = fold; return .accepted
         }
-        let afterHook = state.withLock { $0.afterAnswerHook }
-        if let afterHook {
-            await afterHook(answer, key, fromRow)
+        if case .tap(let tap) = entry.kind {
+            let afterHook = state.withLock { $0.afterAnswerHook }
+            if let afterHook {
+                await afterHook(tap.answer.countdownAnswer, tap.key, tap.fromRow)
+            }
         }
         return outcome
     }
+
+    @discardableResult
+    func promotePendingUnread(for accountTag: String) async -> Bool {
+        state.withLock { s in
+            guard s.snapshot.signedInAccountTag == accountTag,
+                  s.snapshot.signOutOpenForAccountTag != accountTag
+            else { return false }
+            var promotedAny = false
+            for key in s.actionsByKey.keys.sorted() {
+                guard var fold = s.snapshot.foldsByKey[key], fold.held else { continue }
+                let actions = s.actionsByKey[key] ?? []
+                guard actions.contains(where: \.unread) else { continue }
+                let answerable = fold.state == .running && !fold.senderBlocked && fold.member
+                    && !fold.deleted && !fold.void && !fold.historyIncomplete && !fold.isMine
+                let stopLc = s.snapshot.localByKey[key]?.stopLc
+                guard let decision = CountdownOrder.promoteDecision(
+                    actions: actions,
+                    foldHeld: true,
+                    answerable: answerable,
+                    stopLc: stopLc
+                ) else { continue }
+                s.actionsByKey[key] = decision.updatedActions
+                fold.orderState.actions = decision.updatedActions
+                s.snapshot.foldsByKey[key] = fold
+                s.promotedKeys.append(decision.promotedLcs)
+                if decision.clearStop {
+                    var local = s.snapshot.localByKey[key] ?? CountdownLocalState()
+                    local.stopLc = nil
+                    local.stopMark = false
+                    local.stopRemoveOpen = false
+                    local.stopEndOpen = []
+                    s.snapshot.localByKey[key] = local
+                }
+                promotedAny = true
+            }
+            return promotedAny
+        }
+    }
+
+    @discardableResult
+    func processPendingLeaveCuts(for accountTag: String) async -> Bool {
+        let pending = state.withLock { s -> [(conv: String, seen: Int, cut: Int)] in
+            guard s.snapshot.signedInAccountTag == accountTag,
+                  s.snapshot.signOutOpenForAccountTag != accountTag
+            else { return [] }
+            return s.chatLeavesByConv
+                .filter { $0.value.seen > $0.value.cut }
+                .sorted { $0.key < $1.key }
+                .map { ($0.key, $0.value.seen, $0.value.cut) }
+        }
+        guard !pending.isEmpty else { return false }
+        var didWork = false
+        for item in pending {
+            var currentCut = item.cut
+            while true {
+                let floor = state.withLock { $0.snapshot.nextLc }
+                journal.raiseLcFloor(to: floor, for: accountTag)
+                let nextLc = (try? await journal.peekNextLc(for: accountTag)) ?? CountdownChoices.initialLc
+                guard let decision = CountdownOrder.leaveCutDecision(
+                    isAccountSignedIn: true,
+                    leavesSeen: item.seen,
+                    leavesCut: currentCut,
+                    nextLc: nextLc
+                ) else { break }
+                guard let entry = try? await journal.appendCut(
+                    accountTag: accountTag,
+                    scope: .chat,
+                    conversationServerID: item.conv,
+                    provisionalWallMs: 0
+                ) else { break }
+                state.withLock { s in
+                    s.snapshot.nextLc = max(s.snapshot.nextLc, entry.lc + 1)
+                    s.chatLeavesByConv[item.conv] = (seen: item.seen, cut: decision.newLeavesCut)
+                    for (key, var fold) in s.snapshot.foldsByKey where fold.conversationID == item.conv {
+                        let merged = max(s.cutsByKey[key] ?? entry.lc, entry.lc)
+                        s.cutsByKey[key] = merged
+                        fold.orderState.cutLc = merged
+                        s.snapshot.foldsByKey[key] = fold
+                    }
+                }
+                currentCut = decision.newLeavesCut
+                didWork = true
+            }
+        }
+        return didWork
+    }
+
+    @discardableResult
+    func catchUpForTap(throughLc: Int64) async -> Bool {
+        let hook = state.withLock { s -> BeforeTapCatchUpHook? in
+            s.tapCatchUpRequests += 1
+            return s.beforeTapCatchUpHook
+        }
+        if let hook { await hook(throughLc) }
+        let (tag, mode, floor) = state.withLock { ($0.snapshot.signedInAccountTag, $0.tapCatchUpMode, $0.snapshot.nextLc) }
+        guard let tag, !tag.isEmpty else { return false }
+        switch mode {
+        case .noOp:
+            return false
+        case .timeout:
+            journal.raiseLcFloor(to: max(floor, throughLc + 1), for: tag)
+            guard let readLc = try? await journal.allocateReadLc(accountTag: tag) else { return false }
+            let nextFloor = state.withLock { s -> Int64 in
+                let target = max(readLc, throughLc + 1)
+                s.snapshot.readLc = max(s.snapshot.readLc, target)
+                s.snapshot.nextLc = max(s.snapshot.nextLc, target + 1)
+                return s.snapshot.nextLc
+            }
+            journal.raiseLcFloor(to: nextFloor, for: tag)
+            return false
+        case .reachHead:
+            journal.raiseLcFloor(to: max(floor, throughLc + 1), for: tag)
+            guard let readLc = try? await journal.allocateReadLc(accountTag: tag) else { return false }
+            let nextFloor = state.withLock { s -> Int64 in
+                let target = max(readLc, throughLc + 1)
+                s.snapshot.readLc = max(s.snapshot.readLc, target)
+                s.snapshot.fullReadLc = max(s.snapshot.fullReadLc, target)
+                s.snapshot.nextLc = max(s.snapshot.nextLc, target + 1)
+                return s.snapshot.nextLc
+            }
+            journal.raiseLcFloor(to: nextFloor, for: tag)
+            return true
+        }
+    }
+
     @discardableResult
     func requestCatchUp() async -> Bool {
         let hook = state.withLock { $0.beforeCatchUpHook }
@@ -880,18 +1418,59 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     func setOnSaveLocalHook(_ hook: OnSaveLocalHook?) { state.withLock { $0.onSaveLocalHook = hook } }
     func setCatchUpHandler(_ handler: CatchUpHandler?) { state.withLock { $0.customCatchUpHandler = handler } }
     func setBeforeCatchUpHook(_ hook: BeforeCatchUpHook?) { state.withLock { $0.beforeCatchUpHook = hook } }
+    func setBeforeTapCatchUpHook(_ hook: BeforeTapCatchUpHook?) { state.withLock { $0.beforeTapCatchUpHook = hook } }
     /// Mirrors process relaunch with durable L3b watermarks: `readLc`, `fullReadLc`, `nextLc`,
     /// and persisted `seenLcByCardID` survive relaunch untouched (no launch reset needed because
     /// `lc` values are durable).
     func simulateRelaunch() {
-        state.withLock { s in
+        let sync: (String?, Int64) = state.withLock { s in
             let maxSeen = s.snapshot.localByKey.values.flatMap { $0.seenLcByCardID.values }.max() ?? 0
-            s.snapshot.nextLc = max(s.snapshot.nextLc, s.snapshot.readLc + 1, s.snapshot.fullReadLc + 1, maxSeen, CountdownChoices.initialLc)
+            let resolved = max(s.snapshot.nextLc, s.snapshot.readLc + 1, s.snapshot.fullReadLc + 1, maxSeen, CountdownChoices.initialLc)
+            s.snapshot.nextLc = resolved
+            return (s.snapshot.signedInAccountTag, resolved)
+        }
+        if let tag = sync.0, !tag.isEmpty {
+            journal.raiseLcFloor(to: sync.1, for: tag)
         }
     }
-    func currentSnapshot() -> CountdownFactsSnapshot { state.withLock { $0.snapshot } }
+    func currentSnapshot() -> CountdownFactsSnapshot {
+        state.withLock { s in
+            var snap = s.snapshot
+            for (key, var fold) in snap.foldsByKey {
+                fold.orderState.fold.held = fold.held
+                fold.orderState.fold.state = fold.state
+                fold.orderState.fold.endServerMs = fold.endServerMs
+                if let stored = s.actionsByKey[key] {
+                    fold.orderState.actions = stored
+                }
+                if let cut = s.cutsByKey[key] {
+                    fold.orderState.cutLc = cut
+                }
+                snap.foldsByKey[key] = fold
+            }
+            return snap
+        }
+    }
     func localState(for key: String) -> CountdownLocalState { state.withLock { $0.snapshot.localByKey[key] ?? CountdownLocalState() } }
-    func setFold(_ fold: CountdownFoldSnapshot) { state.withLock { $0.snapshot.foldsByKey[fold.key] = fold } }
+    func setFold(_ fold: CountdownFoldSnapshot) {
+        state.withLock { s in
+            var updated = fold
+            updated.orderState.fold.held = updated.held
+            updated.orderState.fold.state = updated.state
+            updated.orderState.fold.endServerMs = updated.endServerMs
+            if let existingActions = s.actionsByKey[fold.key], !existingActions.isEmpty, updated.orderState.actions.isEmpty {
+                updated.orderState.actions = existingActions
+            } else if !updated.orderState.actions.isEmpty {
+                s.actionsByKey[fold.key] = updated.orderState.actions
+            }
+            if let existingCut = s.cutsByKey[fold.key], updated.orderState.cutLc == nil {
+                updated.orderState.cutLc = existingCut
+            } else if let cut = updated.orderState.cutLc {
+                s.cutsByKey[fold.key] = cut
+            }
+            s.snapshot.foldsByKey[fold.key] = updated
+        }
+    }
     func setLocalState(_ local: CountdownLocalState, for key: String) { state.withLock { $0.snapshot.localByKey[key] = local } }
 }
 

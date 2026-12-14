@@ -40,6 +40,20 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   once more after the same account signs in again. Option (not a plan step): consumed countdown
   state could follow the account in its synced data so a re-sign-in never rings a consumed reminder
   again.
+- **Messages: history write failures retry forever (lead, 2026-12-14, pre-existing; a lane for a
+  bounded retry with backoff is queued):** `MessagesEngine+History.swift`
+  `retryHistoryAfterWriteFailure` schedules another pass after every failed history write, with
+  no limit and no backoff. A failure that never clears is retried until the process ends. In
+  `MessagesTests` that happens when a test's store files are deleted while its engine still runs:
+  every write fails with SQLite 6922 (`SQLITE_IOERR_VNODE`, the file was removed). On test Mac 1,
+  one 8-minute window logged about 134,000 failures each at `messages.historyInbox`,
+  `messages.historyCursor` and `messages.expireParked`. The same counts appear on the countdowns
+  L3b step 2 base, so step 3 did not cause it. In 1 run of 9, `swift test` spun for 25 minutes and
+  never finished. The stack was `readHistory`, then `readHistoryPages`, `readHistoryOnce`,
+  `retryHistoryAfterWriteFailure`, and `readHistory` again, in `ProfilePhotoTests` frames. On a
+  phone, the same loop costs battery for as long as a write keeps failing. Fix: give the retry a
+  bound and a backoff, and stop it when the store is closed or its files are gone. Add a test with
+  a store whose file is deleted: the engine must stop retrying.
 - **Countdowns: `CountdownTimeline.overCap` still voids the 5th countdown in an hour (open ruling,
   2026-12-13):** `CountdownTimeline.overCap` still voids the 5th countdown in an hour
   (`MessagesEngine+Countdown.swift` ~188–192), but plan §13.1 says no count of earlier countdowns

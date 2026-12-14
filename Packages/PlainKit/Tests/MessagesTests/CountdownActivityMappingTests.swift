@@ -312,25 +312,31 @@ import Testing
         await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: "acctA")
         await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: "")
         await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: nil)
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
-        #expect(env.facts.recordedAnswers.isEmpty)
+        let journalAfterDropped = try await env.facts.journal.snapshot(for: "acctB")
+        #expect(journalAfterDropped.entries.isEmpty)
+        #expect(env.facts.actions(for: "k1").isEmpty)
         #expect(env.facts.localState(for: "k1").stopMark == false)
         #expect(env.notifications.pendingSnapshot().count == 1)
         #expect(env.activityKit.liveSnapshot().count == 1)
 
-        // Matching account B's card tap succeeds.
+        // Matching account B's card tap succeeds and drains into one queued action.
         await env.runner.handleCardAnswer(.late, for: "k1", cardAccountTag: "acctB")
-        await env.runner.waitUntilIdle()
-        #expect(env.facts.recordedAnswers.count == 1)
-        #expect(env.facts.recordedAnswers[0].answer == .late)
-        #expect(env.facts.recordedAnswers[0].key == "k1")
+        await env.runner.waitUntilSettled()
+        let actionsAfterB = env.facts.actions(for: "k1")
+        #expect(actionsAfterB.count == 1)
+        #expect(actionsAfterB[0].value == .late)
+        #expect(actionsAfterB[0].key == "k1")
+        #expect(actionsAfterB[0].sentState == .queued)
 
         // Signed out: even B's card tap is dropped.
         env.facts.mutate { $0.signedInAccountTag = nil }
         await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: "acctB")
-        await env.runner.waitUntilIdle()
-        #expect(env.facts.recordedAnswers.count == 1)
+        await env.runner.waitUntilSettled()
+        let journalAfterSignOutTap = try await env.facts.journal.snapshot(for: "acctB")
+        #expect(journalAfterSignOutTap.entries.isEmpty)
+        #expect(env.facts.actions(for: "k1").count == 1)
         #expect(env.facts.localState(for: "k1").stopMark == false)
     }
 }

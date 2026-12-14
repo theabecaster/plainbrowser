@@ -689,6 +689,41 @@ public struct CountdownOrderState: Hashable, Sendable {
         self.cutLc = cutLc
         self.fold = fold
     }
+
+    /// Convenience builder for synthetic unit-test folds without raw SQLite rows, deriving
+    /// `effective`, `selection`, and `lifted` strictly through `CountdownOrder`.
+    public static func synthetic(
+        held: Bool = true,
+        state: CountdownFoldSnapshot.State = .running,
+        endServerMs: UInt64 = 0,
+        answer: CountdownAnswer? = nil,
+        suppressed: Bool = false,
+        cutLc: Int64? = nil,
+        journal: [CountdownJournalEntry] = [],
+        actions: [CountdownActionRecord] = []
+    ) -> CountdownOrderState {
+        let ownAnswer: CountdownOrderFold.OwnAnswer? = answer.map {
+            CountdownOrderFold.OwnAnswer(
+                answer: CountdownJournalAnswer($0),
+                seq: 1,
+                atServerMs: 1,
+                fromThisDevice: true,
+                lc: 1
+            )
+        }
+        let resolvedCutLc: Int64? = cutLc ?? (suppressed ? 2 : nil)
+        return CountdownOrderState(
+            journal: journal,
+            actions: actions,
+            cutLc: resolvedCutLc,
+            fold: CountdownOrderFold(
+                held: held,
+                state: state,
+                endServerMs: endServerMs,
+                ownAnswer: ownAnswer
+            )
+        )
+    }
 }
 
 /// Durable + derived local state for one countdown key (ports non-ghost `Phone` fields,
@@ -817,24 +852,14 @@ public struct CountdownFoldSnapshot: Hashable, Sendable {
     public var provisional: Bool
     public var senderLeft: Bool
     public var goingNames: [String]
-    /// Legacy pre-computed effective answer used while the live engine still builds L2 snapshots
-    /// (ignored whenever `orderState != nil`, where `CountdownEffects` derives via `CountdownOrder`).
-    public var effectiveAnswer: CountdownAnswer?
-    /// Legacy pre-computed selection used while the live engine still builds L2 snapshots
-    /// (ignored whenever `orderState != nil`, where `CountdownEffects` derives via `CountdownOrder`).
-    public var selectionAnswer: CountdownAnswer?
     public var isHidden: Bool
     public var isMuted: Bool
     public var senderBlocked: Bool
-    /// Legacy suppression flag used while the live engine still builds L2 snapshots
-    /// (ignored whenever `orderState != nil`, where `CountdownEffects` derives `!CountdownOrder.lifted`).
-    public var isSuppressed: Bool
     /// Chat history gap (§5.3, L3 input field; caller sets `false` until L3).
     public var historyIncomplete: Bool
-    /// Raw L3b order state (journal, actions, `cutLc`, fold metadata). When non-nil,
-    /// `CountdownEffects` derives `effective`, `selection`, and `lifted` exclusively through
-    /// `CountdownOrder` and ignores `effectiveAnswer`, `selectionAnswer`, and `isSuppressed`.
-    public var orderState: CountdownOrderState?
+    /// Raw L3b order state (journal, actions, `cutLc`, fold metadata). `CountdownEffects` derives
+    /// `effective`, `selection`, and `lifted` exclusively through `CountdownOrder`.
+    public var orderState: CountdownOrderState
 
     public init(
         key: String,
@@ -858,14 +883,11 @@ public struct CountdownFoldSnapshot: Hashable, Sendable {
         provisional: Bool,
         senderLeft: Bool,
         goingNames: [String],
-        effectiveAnswer: CountdownAnswer?,
-        selectionAnswer: CountdownAnswer?,
         isHidden: Bool,
         isMuted: Bool,
         senderBlocked: Bool,
-        isSuppressed: Bool,
         historyIncomplete: Bool,
-        orderState: CountdownOrderState? = nil
+        orderState: CountdownOrderState = CountdownOrderState()
     ) {
         self.key = key
         self.conversationID = conversationID
@@ -888,12 +910,9 @@ public struct CountdownFoldSnapshot: Hashable, Sendable {
         self.provisional = provisional
         self.senderLeft = senderLeft
         self.goingNames = goingNames
-        self.effectiveAnswer = effectiveAnswer
-        self.selectionAnswer = selectionAnswer
         self.isHidden = isHidden
         self.isMuted = isMuted
         self.senderBlocked = senderBlocked
-        self.isSuppressed = isSuppressed
         self.historyIncomplete = historyIncomplete
         self.orderState = orderState
     }

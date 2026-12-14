@@ -376,6 +376,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     private let hookLock = NSLock()
     private var beforePublishHook: (@Sendable () -> Void)?
     private var insideLockHook: (@Sendable () -> Void)?
+    private var failMarkAllTapsLostSyncFlag = false
     #endif
 
     public init(directory: URL?) {
@@ -395,6 +396,14 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         insideLockHook = hook
     }
 
+    /// Test seam injecting a write failure inside `markAllTapsLostSync` (for example on the
+    /// account-ban path) so orphan-bucket sweep recovery at next launch can be pinned.
+    public func setFailMarkAllTapsLostSync(_ fail: Bool) {
+        hookLock.lock()
+        defer { hookLock.unlock() }
+        failMarkAllTapsLostSyncFlag = fail
+    }
+
     private func getBeforePublishHook() -> (@Sendable () -> Void)? {
         hookLock.lock()
         defer { hookLock.unlock() }
@@ -405,6 +414,12 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         hookLock.lock()
         defer { hookLock.unlock() }
         return insideLockHook
+    }
+
+    private func shouldFailMarkAllTapsLostSync() -> Bool {
+        hookLock.lock()
+        defer { hookLock.unlock() }
+        return failMarkAllTapsLostSyncFlag
     }
     #endif
 
@@ -418,8 +433,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
 
     // MARK: Atomic Allocation & Append
 
-    /// Atomically allocates the next `lc` for `accountTag`, appends a `.tap` entry, and publishes
-    /// `journal.json` durably under `journal.lock`.
+    /// Atomically allocates the next `lc` for `accountTag` (or uses `preallocatedLc` when the
+    /// caller already reserved an `lc` from this journal), appends a `.tap` entry in ascending
+    /// `lc` order, and publishes `journal.json` durably under `journal.lock`.
     public func appendTap(
         accountTag: String,
         key: String,
@@ -429,7 +445,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         postEnd: Bool = false,
         unread: Bool = false,
         unreadTarget: CountdownUnreadTarget? = nil,
-        tappedWallMs: UInt64
+        tappedWallMs: UInt64,
+        preallocatedLc: Int64? = nil
     ) async throws -> CountdownJournalEntry {
         try await runOnIOQueue {
             try self.appendTapSync(
@@ -441,20 +458,22 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 postEnd: postEnd,
                 unread: unread,
                 unreadTarget: unreadTarget,
-                tappedWallMs: tappedWallMs
+                tappedWallMs: tappedWallMs,
+                preallocatedLc: preallocatedLc
             )
         }
     }
 
-    /// Atomically allocates the next `lc` for `accountTag`, appends a `.cut` entry, and publishes
-    /// `journal.json` durably under `journal.lock`.
+    /// Atomically allocates the next `lc` for `accountTag` (or uses `preallocatedLc`), appends a
+    /// `.cut` entry in ascending `lc` order, and publishes `journal.json` durably under `journal.lock`.
     public func appendCut(
         accountTag: String,
         scope: CountdownCutScope,
         key: String? = nil,
         conversationServerID: String? = nil,
         senderAccountID: String? = nil,
-        provisionalWallMs: UInt64
+        provisionalWallMs: UInt64,
+        preallocatedLc: Int64? = nil
     ) async throws -> CountdownJournalEntry {
         try await runOnIOQueue {
             try self.appendCutSync(
@@ -463,7 +482,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 key: key,
                 conversationServerID: conversationServerID,
                 senderAccountID: senderAccountID,
-                provisionalWallMs: provisionalWallMs
+                provisionalWallMs: provisionalWallMs,
+                preallocatedLc: preallocatedLc
             )
         }
     }
@@ -533,6 +553,16 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
+    /// Returns every account tag currently holding a bucket in `journal.json`, sorted.
+    public func accountTags() async throws -> [String] {
+        try await runOnIOQueue {
+            try self.withJournalLock { _, dataURL in
+                let file = try self.loadStrict(from: dataURL)
+                return file.accounts.keys.sorted()
+            }
+        }
+    }
+
     // MARK: Trim / Move-Out (For Store Drain in Step 4)
 
     /// Removes the single entry with `lc` from `accountTag`'s bucket while preserving `nextLc`.
@@ -561,6 +591,11 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     /// publishes durably before destructive sign-out erasure. Leaves `.cut` entries and every
     /// other account's bucket untouched. Must only be called off the main thread.
     public func markAllTapsLostSync(for accountTag: String, keepingAccountTag: String? = nil) throws {
+        #if DEBUG
+        if shouldFailMarkAllTapsLostSync() {
+            throw Failure.writeFailed
+        }
+        #endif
         guard !accountTag.isEmpty else { return }
         let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag)
         let keepTag = normalizedKeepingTag(keepingAccountTag)
@@ -638,6 +673,42 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
+    /// Sweeps orphan journal buckets: drops every bucket whose account tag is not
+    /// `keepingAccountTag` (when signed out / `nil`, drops all buckets) and deletes `journal.json`
+    /// once empty. Runs at launch and whenever the signed-in account changes.
+    public func dropOrphanBuckets(keepingAccountTag: String?) async throws {
+        try await runOnIOQueue {
+            try self.dropOrphanBucketsSync(keepingAccountTag: keepingAccountTag)
+        }
+    }
+
+    /// Synchronous off-main orphan-bucket sweep (never call on the main thread).
+    public func dropOrphanBucketsSync(keepingAccountTag: String?) throws {
+        let keepTag = normalizedKeepingTag(keepingAccountTag)
+        try withJournalLock { dir, dataURL in
+            var file = try self.loadStrict(from: dataURL)
+            guard !file.accounts.isEmpty else { return }
+            var changed = false
+            for tag in Array(file.accounts.keys) where tag != keepTag {
+                file.accounts.removeValue(forKey: tag)
+                changed = true
+            }
+            guard changed else { return }
+            if file.accounts.isEmpty {
+                do {
+                    try FileManager.default.removeItem(at: dataURL)
+                    try DurableFile.sync(directory: dir)
+                } catch {
+                    if !Self.isFileNotFoundError(error) {
+                        throw Failure.deleteFailed
+                    }
+                }
+            } else {
+                try self.publish(file, to: dataURL)
+            }
+        }
+    }
+
     // MARK: Synchronous Core Implementations
 
     private func appendTapSync(
@@ -649,14 +720,23 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         postEnd: Bool,
         unread: Bool,
         unreadTarget: CountdownUnreadTarget?,
-        tappedWallMs: UInt64
+        tappedWallMs: UInt64,
+        preallocatedLc: Int64?
     ) throws -> CountdownJournalEntry {
         try validateAccountTag(accountTag)
         return try withJournalLock { _, dataURL in
             var file = try self.loadStrict(from: dataURL)
             var bucket = self.bucketWithFloor(for: accountTag, in: file)
-            let lc = bucket.nextLc
-            let nextLc = lc + 1
+            let lc: Int64
+            if let preallocatedLc, preallocatedLc >= CountdownChoices.initialLc {
+                lc = preallocatedLc
+                if let existing = bucket.entries.first(where: { $0.lc == lc }) {
+                    return existing
+                }
+            } else {
+                lc = bucket.nextLc
+            }
+            let nextLc = max(bucket.nextLc, lc + 1)
             let entry = CountdownJournalEntry(
                 lc: lc,
                 kind: .tap(CountdownJournalTap(
@@ -673,6 +753,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             )
             bucket.nextLc = nextLc
             bucket.entries.append(entry)
+            bucket.entries.sort { $0.lc < $1.lc }
             file.accounts[accountTag] = bucket
             try self.publish(file, to: dataURL)
             self.raiseLcFloor(to: nextLc, for: accountTag)
@@ -686,14 +767,23 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         key: String?,
         conversationServerID: String?,
         senderAccountID: String?,
-        provisionalWallMs: UInt64
+        provisionalWallMs: UInt64,
+        preallocatedLc: Int64?
     ) throws -> CountdownJournalEntry {
         try validateAccountTag(accountTag)
         return try withJournalLock { _, dataURL in
             var file = try self.loadStrict(from: dataURL)
             var bucket = self.bucketWithFloor(for: accountTag, in: file)
-            let lc = bucket.nextLc
-            let nextLc = lc + 1
+            let lc: Int64
+            if let preallocatedLc, preallocatedLc >= CountdownChoices.initialLc {
+                lc = preallocatedLc
+                if let existing = bucket.entries.first(where: { $0.lc == lc }) {
+                    return existing
+                }
+            } else {
+                lc = bucket.nextLc
+            }
+            let nextLc = max(bucket.nextLc, lc + 1)
             let entry = CountdownJournalEntry(
                 lc: lc,
                 kind: .cut(CountdownJournalCut(
@@ -707,6 +797,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             )
             bucket.nextLc = nextLc
             bucket.entries.append(entry)
+            bucket.entries.sort { $0.lc < $1.lc }
             file.accounts[accountTag] = bucket
             try self.publish(file, to: dataURL)
             self.raiseLcFloor(to: nextLc, for: accountTag)
@@ -798,7 +889,11 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         return bucket
     }
 
-    private func raiseLcFloor(to value: Int64, for accountTag: String) {
+    /// Raises the in-memory monotonic `nextLc` floor for `accountTag` (never decreases).
+    /// Used when attaching a journal to an engine/SQLite store that already allocated higher `lc`
+    /// values before the journal file existed.
+    public func raiseLcFloor(to value: Int64, for accountTag: String) {
+        guard !accountTag.isEmpty else { return }
         floorLock.lock()
         defer { floorLock.unlock() }
         let current = lcFloorByAccount[accountTag] ?? CountdownChoices.initialLc

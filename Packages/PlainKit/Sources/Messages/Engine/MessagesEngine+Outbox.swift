@@ -423,7 +423,9 @@ extension MessagesEngine {
                     }
                 }
                 // An own reaction the server took has its place: one from another phone of the
-                // account below it no longer replaces it (sync minors).
+                // account below it no longer replaces it (sync minors). On a countdown, HTTP 200
+                // only records `.sent(seq)` and leaves the action pending until the self-copy
+                // arrives via the queue and lands in `countdown_event` (lead ruling Q3, §13.2).
                 if item.kind == .reaction, seq > 0 {
                     try db.execute(sql: "UPDATE reaction SET seq = max(seq, ?) WHERE client_id = ?", arguments: [Int64(seq), item.clientID.bytes])
                     try CountdownActionStore.updateSentStateByClientID(
@@ -431,13 +433,6 @@ extension MessagesEngine {
                         sentState: .sent(seq: seq),
                         in: db
                     )
-                    // On a countdown: the reaction is an event of its fold from here (chat-timer-plan §13.2).
-                    if known, let message, let own = ownAccount, case .reaction(_, _, let emoji, let remove)? = try? Body.parse(item.content.body) {
-                        try Self.recordCountdownReaction(
-                            item.content.body, emoji: emoji, remove: remove, messageID: message, conversationRow: item.conversationRow, reactor: own,
-                            client: item.clientID, seq: seq, at: serverAt, authorDevice: ownDevice, in: db
-                        )
-                    }
                 }
                 if item.kind == .message, seq > 0, let own = ownAccount {
                     try Self.settleCountdownEvent(client: item.clientID, account: own, seq: seq, at: known ? serverAt : nil, in: db)

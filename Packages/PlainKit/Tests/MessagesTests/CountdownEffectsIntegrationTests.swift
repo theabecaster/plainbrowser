@@ -115,7 +115,7 @@ import Testing
         #expect(!key1.isEmpty)
 
         await runner.handleAnswer(.going, for: key1, fromRow: false)
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         let benAccountStr = await ben.accountID
         let benAccountID = try #require(ID16(uuidString: benAccountStr))
@@ -153,16 +153,21 @@ import Testing
         let cantTask = Task { await runner.handleCant(key: key1, fromRow: false) }
         await activityKit.waitForQueuedCalls(atLeast: 1)
 
-        // Inspect intermediate durable stop BEFORE system calls apply or answer runs.
+        // Inspect intermediate durable stop BEFORE system calls apply or journal drain runs.
+        // Journal selection already reflects `.out` (`tapShowsAtOnce`), while SQLite `countdown_action`
+        // still holds only the earlier `.going` action until `drainJournalEntry` unblocks.
         let midStopSnap = await baseFacts.snapshot()
         #expect(midStopSnap.localByKey[key1]?.stopMark == true)
         #expect(midStopSnap.localByKey[key1]?.stopRemoveOpen == true)
         #expect(midStopSnap.localByKey[key1]?.stopEndOpen == [card1.id])
         #expect(notifications.queuedCallCount >= 1)
-        let answerWhileCallsStalled = await countdown(ben, id1, in: group)
-        #expect(answerWhileCallsStalled?.myAnswer == CountdownAnswer.going)
+        let benStoreOpt = await ben.engine.store
+        let benStore = try #require(benStoreOpt)
+        let actionsWhileCallsStalled = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore)
+        let valuesWhileCallsStalled = actionsWhileCallsStalled.map { $0.value }
+        #expect(valuesWhileCallsStalled == [.going])
 
-        // Release system calls; Can't ends card & removes reminder and then stalls inside `recordAnswer`.
+        // Release system calls; Can't ends card & removes reminder and then stalls inside `drainJournalEntry`.
         notifications.deferCalls = false
         _ = notifications.calls.applyAll()
         activityKit.deferCalls = false
@@ -173,24 +178,29 @@ import Testing
         let releaseAnswer = try #require(nextAnswerCont)
         stallingFacts.setBeforeAnswerHook(nil)
 
-        // While answer processing is stalled, reminder and card are ALREADY gone under durable stop.
+        // While journal drain is stalled, reminder and card are ALREADY gone under durable stop,
+        // and SQLite still holds only the earlier `.going` action until the drain commits.
         #expect(notifications.pendingSnapshot().isEmpty)
         #expect(activityKit.liveSnapshot().isEmpty)
         let preAnswerSnap = await baseFacts.snapshot()
         #expect(preAnswerSnap.localByKey[key1]?.stopMark == true)
-        let stillGoingWhileAnswerStalled = await countdown(ben, id1, in: group)
-        #expect(stillGoingWhileAnswerStalled?.myAnswer == CountdownAnswer.going)
+        let actionsWhileDrainStalled = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore)
+        let valuesWhileDrainStalled = actionsWhileDrainStalled.map { $0.value }
+        #expect(valuesWhileDrainStalled == [.going])
 
         releaseAnswer.yield()
         releaseAnswer.finish()
         await cantTask.value
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         #expect(notifications.pendingSnapshot().isEmpty)
         #expect(activityKit.liveSnapshot().isEmpty)
         #expect(recordStore.record(for: key1) == nil)
         let afterCant = await countdown(ben, id1, in: group)
         #expect(afterCant?.myAnswer == CountdownAnswer.out)
+        let actionsAfterCant = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore)
+        let valuesAfterCant = actionsAfterCant.map { $0.value }
+        #expect(valuesAfterCant == [.going, .out])
 
         // 3. Sign Out (F4 + Ruling A): arm countdown #2 + legacy 2-part reminder + prior consumed/
         //    goneBoot entries, stall system calls, assert `signOutOpen` OPENED, then restart to
@@ -205,7 +215,7 @@ import Testing
         let key2 = cd2.key
 
         await runner.handleAnswer(.going, for: key2, fromRow: false)
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         let expectedID2 = CountdownNotifications.reminderID(accountTag: benTag, key: key2)
         let pendingIDs2 = notifications.pendingSnapshot().map { $0.id }
@@ -358,9 +368,10 @@ import Testing
         let cdRaw = await countdown(ben, id, in: group)
         let cd = try #require(cdRaw)
         await runner.handleAnswer(.going, for: cd.key, fromRow: false)
+        await runner.waitUntilSettled()
         let setupDelivery = await ben.engine.countdownDeliveryTask
         await setupDelivery?.value
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
         #expect(notifications.pendingSnapshot().first?.redacted == false)
         #expect(recordStore.record(for: cd.key)?.words == .full)
         #expect(activityKit.liveSnapshot().count == 1)
@@ -454,7 +465,7 @@ import Testing
         let cdRaw = await countdown(ben, id, in: group)
         let cd = try #require(cdRaw)
         await runner.handleAnswer(.going, for: cd.key, fromRow: false)
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
         #expect(notifications.pendingSnapshot().count == 1)
         #expect(activityKit.liveSnapshot().count == 1)
 
@@ -677,8 +688,9 @@ import Testing
             senderName: "Ana", senderAccountID: "s1", isGroup: false, label: "Ready", seq: 1,
             startServerMs: 9_940_000, endServerMs: 10_600_000, state: .running,
             held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
-            senderLeft: false, goingNames: [], effectiveAnswer: .going, selectionAnswer: .going,
-            isHidden: false, isMuted: false, senderBlocked: false, isSuppressed: false, historyIncomplete: false
+            senderLeft: false, goingNames: [],
+            isHidden: false, isMuted: false, senderBlocked: false, historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: 10_600_000, answer: .going)
         ))
         let runner = CountdownEffectsRunner(
             notifications: notifications, activityKit: activityKit, recordStore: recordStore,
@@ -740,8 +752,9 @@ import Testing
             title: "Ana", senderName: "Ana", senderAccountID: "s1", isGroup: false, label: label,
             seq: 1, startServerMs: startServerMs, endServerMs: endServerMs, state: .running,
             held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
-            senderLeft: false, goingNames: [], effectiveAnswer: answer, selectionAnswer: answer,
-            isHidden: false, isMuted: false, senderBlocked: false, isSuppressed: false, historyIncomplete: false
+            senderLeft: false, goingNames: [],
+            isHidden: false, isMuted: false, senderBlocked: false, historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: endServerMs, answer: answer)
         )
     }
 
@@ -801,23 +814,91 @@ import Testing
             try await base.completeSignOut(for: accountTag)
         }
 
-        func recordAnswer(
-            _ answer: CountdownAnswer?,
-            for key: String,
+        func completeSignOut(for accountTag: String, keepingAccountTag: String?) async throws {
+            try await base.completeSignOut(for: accountTag, keepingAccountTag: keepingAccountTag)
+        }
+
+        func sweepOrphanJournalBuckets(keepingAccountTag: String?) async {
+            await base.sweepOrphanJournalBuckets(keepingAccountTag: keepingAccountTag)
+        }
+
+        func allocateTapLc(for accountTag: String) async -> Int64? {
+            await base.allocateTapLc(for: accountTag)
+        }
+
+        func appendJournalTap(
+            accountTag: String,
+            key: String,
+            answer: CountdownJournalAnswer,
+            momentServerMs: UInt64?,
             fromRow: Bool,
-            expectedOwnership: CountdownOpOwnership?,
-            answerSeq: Int?
-        ) async -> CountdownAnswerOutcome {
-            let hook: BeforeAnswerHook? = {
-                lock.lock(); defer { lock.unlock() }
-                return beforeAnswerHook
-            }()
-            if let hook {
-                await hook(answer, key, fromRow)
-            }
-            return await base.recordAnswer(
-                answer, for: key, fromRow: fromRow, expectedOwnership: expectedOwnership, answerSeq: answerSeq
+            postEnd: Bool,
+            unread: Bool,
+            unreadTarget: CountdownUnreadTarget?,
+            tappedWallMs: UInt64,
+            preallocatedLc: Int64?
+        ) async -> CountdownJournalEntry? {
+            await base.appendJournalTap(
+                accountTag: accountTag,
+                key: key,
+                answer: answer,
+                momentServerMs: momentServerMs,
+                fromRow: fromRow,
+                postEnd: postEnd,
+                unread: unread,
+                unreadTarget: unreadTarget,
+                tappedWallMs: tappedWallMs,
+                preallocatedLc: preallocatedLc
             )
+        }
+
+        func headJournalEntry(for accountTag: String) async -> CountdownJournalEntry? {
+            await base.headJournalEntry(for: accountTag)
+        }
+
+        func removeJournalEntry(accountTag: String, lc: Int64) async {
+            await base.removeJournalEntry(accountTag: accountTag, lc: lc)
+        }
+
+        func drainJournalEntry(
+            _ entry: CountdownJournalEntry,
+            accountTag: String,
+            expectedOwnership: CountdownOpOwnership?,
+            hasOwnDeliveredRow: Bool
+        ) async -> CountdownJournalDrainOutcome {
+            if case .tap(let tap) = entry.kind {
+                let currentSnap = await base.snapshot()
+                if currentSnap.readLc > entry.lc {
+                    let hook: BeforeAnswerHook? = {
+                        lock.lock(); defer { lock.unlock() }
+                        return beforeAnswerHook
+                    }()
+                    if let hook {
+                        await hook(tap.answer.countdownAnswer, tap.key, tap.fromRow)
+                    }
+                }
+            }
+            return await base.drainJournalEntry(
+                entry,
+                accountTag: accountTag,
+                expectedOwnership: expectedOwnership,
+                hasOwnDeliveredRow: hasOwnDeliveredRow
+            )
+        }
+
+        @discardableResult
+        func promotePendingUnread(for accountTag: String) async -> Bool {
+            await base.promotePendingUnread(for: accountTag)
+        }
+
+        @discardableResult
+        func processPendingLeaveCuts(for accountTag: String) async -> Bool {
+            await base.processPendingLeaveCuts(for: accountTag)
+        }
+
+        @discardableResult
+        func catchUpForTap(throughLc: Int64) async -> Bool {
+            await base.catchUpForTap(throughLc: throughLc)
         }
 
         @discardableResult
@@ -967,16 +1048,79 @@ import Testing
             try await base.completeSignOut(for: accountTag)
         }
 
-        func recordAnswer(
-            _ answer: CountdownAnswer?,
-            for key: String,
+        func completeSignOut(for accountTag: String, keepingAccountTag: String?) async throws {
+            try await base.completeSignOut(for: accountTag, keepingAccountTag: keepingAccountTag)
+        }
+
+        func sweepOrphanJournalBuckets(keepingAccountTag: String?) async {
+            await base.sweepOrphanJournalBuckets(keepingAccountTag: keepingAccountTag)
+        }
+
+        func allocateTapLc(for accountTag: String) async -> Int64? {
+            await base.allocateTapLc(for: accountTag)
+        }
+
+        func appendJournalTap(
+            accountTag: String,
+            key: String,
+            answer: CountdownJournalAnswer,
+            momentServerMs: UInt64?,
             fromRow: Bool,
-            expectedOwnership: CountdownOpOwnership?,
-            answerSeq: Int?
-        ) async -> CountdownAnswerOutcome {
-            await base.recordAnswer(
-                answer, for: key, fromRow: fromRow, expectedOwnership: expectedOwnership, answerSeq: answerSeq
+            postEnd: Bool,
+            unread: Bool,
+            unreadTarget: CountdownUnreadTarget?,
+            tappedWallMs: UInt64,
+            preallocatedLc: Int64?
+        ) async -> CountdownJournalEntry? {
+            await base.appendJournalTap(
+                accountTag: accountTag,
+                key: key,
+                answer: answer,
+                momentServerMs: momentServerMs,
+                fromRow: fromRow,
+                postEnd: postEnd,
+                unread: unread,
+                unreadTarget: unreadTarget,
+                tappedWallMs: tappedWallMs,
+                preallocatedLc: preallocatedLc
             )
+        }
+
+        func headJournalEntry(for accountTag: String) async -> CountdownJournalEntry? {
+            await base.headJournalEntry(for: accountTag)
+        }
+
+        func removeJournalEntry(accountTag: String, lc: Int64) async {
+            await base.removeJournalEntry(accountTag: accountTag, lc: lc)
+        }
+
+        func drainJournalEntry(
+            _ entry: CountdownJournalEntry,
+            accountTag: String,
+            expectedOwnership: CountdownOpOwnership?,
+            hasOwnDeliveredRow: Bool
+        ) async -> CountdownJournalDrainOutcome {
+            await base.drainJournalEntry(
+                entry,
+                accountTag: accountTag,
+                expectedOwnership: expectedOwnership,
+                hasOwnDeliveredRow: hasOwnDeliveredRow
+            )
+        }
+
+        @discardableResult
+        func promotePendingUnread(for accountTag: String) async -> Bool {
+            await base.promotePendingUnread(for: accountTag)
+        }
+
+        @discardableResult
+        func processPendingLeaveCuts(for accountTag: String) async -> Bool {
+            await base.processPendingLeaveCuts(for: accountTag)
+        }
+
+        @discardableResult
+        func catchUpForTap(throughLc: Int64) async -> Bool {
+            await base.catchUpForTap(throughLc: throughLc)
         }
 
         @discardableResult
@@ -1024,9 +1168,10 @@ import Testing
         let cdRaw = await countdown(ben, id, in: group)
         let cd = try #require(cdRaw)
         await runner.handleAnswer(.going, for: cd.key, fromRow: false)
+        await runner.waitUntilSettled()
         let setupDelivery = await ben.engine.countdownDeliveryTask
         await setupDelivery?.value
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         #expect(notifications.pendingSnapshot().count == 1)
         #expect(activityKit.liveSnapshot().count == 1)
@@ -1104,9 +1249,10 @@ import Testing
         let cdRaw = await countdown(ben, id, in: group)
         let cd = try #require(cdRaw)
         await runner.handleAnswer(.going, for: cd.key, fromRow: false)
+        await runner.waitUntilSettled()
         let setupDelivery = await ben.engine.countdownDeliveryTask
         await setupDelivery?.value
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         let benAccountStr = await ben.accountID
         let benAccountID = try #require(ID16(uuidString: benAccountStr))
@@ -1423,9 +1569,10 @@ import Testing
         await runner.handleAnswer(.going, for: cdLeave.key, fromRow: false)
         await runner.handleAnswer(.going, for: cdOpen.key, fromRow: false)
         await runner.handleAnswer(.going, for: cdReact.key, fromRow: false)
+        await runner.waitUntilSettled()
         let setupDelivery = await ben.engine.countdownDeliveryTask
         await setupDelivery?.value
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         // Fire cdOpen's reminder so Ben holds a delivered reminder row awaiting chatOpen.
         let benTagRaw = await ben.engine.countdownAccountTag()
@@ -1607,7 +1754,7 @@ import Testing
         let cd1Raw = await countdown(ben, id1, in: group1)
         let cd1 = try #require(cd1Raw)
         await runner.handleAnswer(.going, for: cd1.key, fromRow: false)
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         let benAccountStr = await ben.accountID
         let benAccountID = try #require(ID16(uuidString: benAccountStr))
@@ -1627,7 +1774,7 @@ import Testing
         let cd2Raw = await countdown(ben, id2, in: group1)
         let cd2 = try #require(cd2Raw)
         await runner.handleAnswer(.going, for: cd2.key, fromRow: false)
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         let entryBefore = await effectsStore.entry(for: benTag, nowMs: baseNowMs)
         #expect(entryBefore.consumed.keys.contains(cd1.key))
@@ -1691,7 +1838,7 @@ import Testing
         let cd3Raw = await countdown(benCrash, id3, in: group2)
         let cd3 = try #require(cd3Raw)
         await crashRunner.handleAnswer(.going, for: cd3.key, fromRow: false)
-        await crashRunner.waitUntilIdle()
+        await crashRunner.waitUntilSettled()
 
         let crashAccountStr = await benCrash.accountID
         let crashAccountID = try #require(ID16(uuidString: crashAccountStr))
@@ -1795,7 +1942,7 @@ import Testing
         let cdRaw = await countdown(ben, id, in: group)
         let cd = try #require(cdRaw)
         await runner.handleAnswer(.going, for: cd.key, fromRow: false)
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         let benAccountStr = await ben.accountID
         let benAccountID = try #require(ID16(uuidString: benAccountStr))
@@ -1938,10 +2085,9 @@ import Testing
         let recordStore = FakeRecordStore()
         let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
         let baseFacts = EngineCountdownFacts(engine: phone.engine, clock: clock, isForeground: { true })
-        let stallingFacts = StallingEngineFacts(base: baseFacts)
         let runner = CountdownEffectsRunner(
             notifications: notifications, activityKit: activityKit, recordStore: recordStore,
-            clock: clock, lock: CountdownEffectLock(), facts: stallingFacts, scheduleBoundaryTimer: false
+            clock: clock, lock: CountdownEffectLock(), facts: baseFacts, scheduleBoundaryTimer: false
         )
         await phone.engine.attachCountdownEffects(runner)
 
@@ -1954,13 +2100,15 @@ import Testing
         let cd = try #require(cdRaw)
         let key = cd.key
 
-        // Part 1: stall right before `engine.answerCountdown` (after DB target lookup succeeded),
-        // then re-sign in so `sessionEpoch` advances while the same SQLite store still holds the
-        // running countdown. The engine actor must refuse to record or send the answer.
+        // Part 1: stall right before `engine.drainCountdownJournalEntry` (after post-tap read
+        // raised `read_lc > entry.lc`), then re-sign in so `sessionEpoch` advances while the same
+        // SQLite store still holds the running countdown. The engine actor must refuse to drain.
         let gate1 = OneShotGate()
         let (entered1, entered1Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
-        baseFacts.setBeforeEngineAnswerHook {
-            guard gate1.claim() else { return }
+        baseFacts.setBeforeJournalDrainHook { entry in
+            guard case .tap = entry.kind else { return }
+            let snap = await baseFacts.snapshot()
+            guard snap.readLc > entry.lc, gate1.claim() else { return }
             let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
             entered1Cont.yield(releaseCont)
             entered1Cont.finish()
@@ -1968,7 +2116,7 @@ import Testing
         }
 
         let inTask = Task { await runner.handleAnswer(.going, for: key, fromRow: false) }
-        let nextCont1Raw = try await awaitBounded("Part 1 Ben In enters beforeEngineAnswerHook") {
+        let nextCont1Raw = try await awaitBounded("Part 1 Ben In enters beforeJournalDrainHook") {
             var iter1 = entered1.makeAsyncIterator()
             return await iter1.next()
         }
@@ -1987,7 +2135,7 @@ import Testing
                 release1.finish()
             }
         }
-        baseFacts.setBeforeEngineAnswerHook(nil)
+        baseFacts.setBeforeJournalDrainHook(nil)
 
         let epochBefore = await baseFacts.snapshot().sessionEpoch
         try await phone.engine.signInForDevelopment(name: "ben")
@@ -2013,8 +2161,8 @@ import Testing
             await ana.engine.setActive(false)
             return
         }
-        let part1Idle = try await awaitBounded("Part 1 runner idle after epoch switch") {
-            await runner.waitUntilIdle()
+        let part1Idle = try await awaitBounded("Part 1 runner settled after epoch switch") {
+            await runner.waitUntilSettled()
         }
         guard part1Idle != nil else {
             await runner.stop()
@@ -2074,22 +2222,29 @@ import Testing
         }
         let benRow = try #require(benRowOpt)
 
+        let benSnapBeforeCant = await baseFacts.snapshot()
+        let benTag = try #require(benSnapBeforeCant.signedInAccountTag)
+        let benOwnership = CountdownOpOwnership(benSnapBeforeCant)
+
+        // Stall Ben's Can't inside `takeCant` right before `facts.appendJournalTap` (outside
+        // `runner`'s serial pass loop so Sign Out's runner handshake and Cy's passes never
+        // deadlock against the parked tap), then switch the phone from Ben to Cy.
         let gate2 = OneShotGate()
         let (entered2, entered2Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
-        stallingFacts.setBeforeAnswerHook { _, _, _ in
+        await runner.setBeforeCantJournalAppendHook { _, _ in
             guard gate2.claim() else { return }
             let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
             entered2Cont.yield(releaseCont)
             entered2Cont.finish()
             for await _ in releaseStream { break }
         }
-        defer { stallingFacts.setBeforeAnswerHook(nil) }
 
         let cantTask = Task { await runner.handleCant(key: key, fromRow: false) }
-        let nextCont2Raw = try await awaitBounded("Part 2 Ben Can't enters beforeAnswerHook") {
+        let nextCont2Raw = try await awaitBounded("Part 2 Ben Can't enters beforeCantJournalAppendHook") {
             var iter2 = entered2.makeAsyncIterator()
             return await iter2.next()
         }
+        await runner.setBeforeCantJournalAppendHook(nil)
         guard let nextCont2 = nextCont2Raw else {
             cantTask.cancel()
             await runner.stop()
@@ -2105,7 +2260,6 @@ import Testing
                 release2.finish()
             }
         }
-        stallingFacts.setBeforeAnswerHook(nil)
 
         try await phone.engine.signOut()
         try await phone.signUp(name: "cy", handle: "cy")
@@ -2171,16 +2325,19 @@ import Testing
         #expect(cyCountdownSeeded?.phase == .running)
         #expect(cyCountdownSeeded?.key == key)
 
-        // Answer In directly on the engine (`answerSeq == nil`) so `countdownAnswerSeqByKey` cannot
-        // mask a missing ownership/session-epoch check when Ben's stalled Can't resumes.
+        // Answer In directly on the engine so Cy's self-copy lands in Cy's fold.
         try await phone.engine.answerCountdown(.going, messageID: id, conversationID: group)
-        try await eventually("Ana sees Cy's In answer and Cy's outbox drains") {
+        try await eventually("Ana and Cy's self-copy see Cy's In answer and Cy's outbox drains") {
             let item = await countdown(ana, id, in: group)
+            let cyItem = await countdown(phone, id, in: group)
             let pendingOutboxOpt = try? await cyStoreUnwrapped.read { db in
                 try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind = 3") ?? 0
             }
             let pendingOutbox = pendingOutboxOpt ?? 1
-            return item?.answers.count == 1 && item?.answers.first?.answer == .going && pendingOutbox == 0
+            return item?.answers.count == 1
+                && item?.answers.first?.answer == .going
+                && cyItem?.myAnswer == .going
+                && pendingOutbox == 0
         }
         let cyArmedPass = try await awaitBounded("Cy pass arms reminder and starts live card") {
             await runner.runPassAndWait()
@@ -2225,8 +2382,8 @@ import Testing
             await ana.engine.setActive(false)
             return
         }
-        let postCantIdle = try await awaitBounded("Part 2 runner idle after Ben cantTask") {
-            await runner.waitUntilIdle()
+        let postCantIdle = try await awaitBounded("Part 2 runner settled after Ben cantTask") {
+            await runner.waitUntilSettled()
         }
         guard postCantIdle != nil else {
             await runner.stop()
@@ -2234,6 +2391,37 @@ import Testing
             await ana.engine.setActive(false)
             return
         }
+
+        // Also verify the engine-level journal drain ownership gate rejects a stale Ben `.tap(.out)`
+        // under Cy's signed-in session (whether presented under Ben's tag or Cy's tag).
+        let staleBenTap = CountdownJournalEntry(
+            lc: max(cySnapBefore.nextLc, benSnapBeforeCant.nextLc),
+            kind: .tap(CountdownJournalTap(
+                key: key,
+                answer: .out,
+                momentServerMs: clock.sampledServerNowMs(),
+                fromRow: false,
+                postEnd: false,
+                unread: false,
+                unreadTarget: nil,
+                tappedWallMs: clock.wallNowMs()
+            )),
+            lost: false
+        )
+        let drainWithBenTag = await baseFacts.drainJournalEntry(
+            staleBenTap,
+            accountTag: benTag,
+            expectedOwnership: benOwnership,
+            hasOwnDeliveredRow: false
+        )
+        let drainWithCyTag = await baseFacts.drainJournalEntry(
+            staleBenTap,
+            accountTag: cyTag,
+            expectedOwnership: benOwnership,
+            hasOwnDeliveredRow: false
+        )
+        #expect(drainWithBenTag == .ownershipMismatch)
+        #expect(drainWithCyTag == .ownershipMismatch)
 
         let cyPendingAfter = notifications.pendingSnapshot()
         let cyCardsAfter = activityKit.liveSnapshot()
@@ -2305,7 +2493,7 @@ import Testing
         let cdRaw = await countdown(ben, id, in: group)
         let cd = try #require(cdRaw)
         await runner.handleAnswer(.going, for: cd.key, fromRow: false)
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         let benAccountStr = await ben.accountID
         let benAccountID = try #require(ID16(uuidString: benAccountStr))
@@ -2826,7 +3014,6 @@ import Testing
                 }
                 for k in ["k-block-a", "k-block-b"] {
                     s.foldsByKey[k]?.senderBlocked = true
-                    s.foldsByKey[k]?.isSuppressed = true
                     s.blockedKeys.insert(k)
                 }
                 for (k, c) in [("k-delete-a", "c-delete-a"), ("k-delete-b", "c-delete-b")] {
@@ -3021,21 +3208,22 @@ import Testing
         }
         stallingFacts.setBeforeAnswerHook(nil)
 
-        // Can't arrives while In is delayed; Can't commits `.out` and sets stop.
+        // Can't arrives while In's drain is delayed; Can't appends `.out` at a higher lc and sets stop.
         await runner.handleCant(key: cd.key)
-        await runner.waitUntilIdle()
 
-        // Release delayed In: stale write is dropped by sequence check; final answer stays `.out`.
+        // Release delayed In: journal drains In (lc 1) then Can't (lc 2) in strict lc order;
+        // Can't wins as final answer with stopMark set.
         inReleased = true
         releaseIn.yield()
         releaseIn.finish()
         await inTask.value
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         let finalItem = await countdown(ben, id, in: group)
         #expect(finalItem?.myAnswer == .out)
         let finalSnap = await baseFacts.snapshot()
-        #expect(finalSnap.foldsByKey[cd.key]?.effectiveAnswer == .out)
+        let finalEffective = finalSnap.foldsByKey[cd.key].flatMap { CountdownEffects.resolvedEffectiveAnswer($0) }
+        #expect(finalEffective == .out)
         #expect(finalSnap.localByKey[cd.key]?.stopMark == true)
         #expect(notifications.pendingSnapshot().isEmpty)
         #expect(activityKit.liveSnapshot().isEmpty)
@@ -3763,7 +3951,6 @@ import Testing
 
             h.facts.mutate { s in
                 s.foldsByKey["k3"]?.senderBlocked = true
-                s.foldsByKey["k3"]?.isSuppressed = true
                 s.blockedKeys.insert("k3")
             }
             await h.device.engine.notifyCountdownBlock(keys: ["k3"])
@@ -3797,8 +3984,7 @@ import Testing
             await h.device.engine.notifyCountdownChatOpen(conversationID: "c5")
 
             h.facts.mutate { s in
-                s.foldsByKey["k6"]?.effectiveAnswer = nil
-                s.foldsByKey["k6"]?.selectionAnswer = nil
+                s.foldsByKey["k6"]?.orderState.fold.ownAnswer = nil
             }
             await h.device.engine.notifyCountdownPlainReaction(key: "k6")
             await h.device.engine.notifyCountdownSchedulePass()
@@ -4052,9 +4238,10 @@ import Testing
 
         await runner.handleAnswer(.going, for: cdDelete.key, fromRow: false)
         await runner.handleAnswer(.going, for: cdBlock.key, fromRow: false)
+        await runner.waitUntilSettled()
         let setupDelivery = await ben.engine.countdownDeliveryTask
         await setupDelivery?.value
-        await runner.waitUntilIdle()
+        await runner.waitUntilSettled()
 
         // Deliver pushed cards so the runner cleanly replaces the local cards via Row 3 / eviction
         // (without triggering `goneBoot`), proving pushed cards for a deleted conversation (fold
@@ -4177,8 +4364,9 @@ import Testing
         let benEngine = ben.engine
         let setupDelivery = await benEngine.countdownDeliveryTask
         let setupWaited = try await awaitBounded("setup delivery finishes") { () async -> Void in
+            await runner.waitUntilSettled()
             await setupDelivery?.value
-            await runner.waitUntilIdle()
+            await runner.waitUntilSettled()
         }
         guard setupWaited != nil else { return }
 
@@ -4286,9 +4474,10 @@ import Testing
         await cyRunner1.handleAnswer(.going, for: cd2.key, fromRow: false)
         let cyEngine = cy.engine
         let cySetup = try await awaitBounded("Cy setup settles") { () async -> Void in
+            await cyRunner1.waitUntilSettled()
             let delivery = await cyEngine.countdownDeliveryTask
             await delivery?.value
-            await cyRunner1.waitUntilIdle()
+            await cyRunner1.waitUntilSettled()
         }
         guard cySetup != nil else { return }
 
@@ -4434,9 +4623,10 @@ import Testing
         await runner1.handleAnswer(.going, for: cd.key, fromRow: false)
         let benEngine1 = ben.engine
         let setupWaited = try await awaitBounded("relaunch setup settles") { () async -> Void in
+            await runner1.waitUntilSettled()
             let delivery = await benEngine1.countdownDeliveryTask
             await delivery?.value
-            await runner1.waitUntilIdle()
+            await runner1.waitUntilSettled()
         }
         guard setupWaited != nil else { return }
 
@@ -4592,9 +4782,10 @@ import Testing
         await runner.handleAnswer(.going, for: cdA.key, fromRow: false)
         let devEngine = dev.engine
         let armedA = try await awaitBounded("Alice countdown armed") { () async -> Void in
+            await runner.waitUntilSettled()
             let delivery = await devEngine.countdownDeliveryTask
             await delivery?.value
-            await runner.waitUntilIdle()
+            await runner.waitUntilSettled()
         }
         guard armedA != nil else { return }
 
@@ -4915,5 +5106,1194 @@ import Testing
 
         await runner.stop()
         await dev.engine.setActive(false)
+    }
+
+    // MARK: L3b Step 4 — Real-Engine Pins (Q1, Orphan Sweep, Unread Promotion, Cut-by-LC)
+
+    /// L3b Step 4 Q1 pin (Ruling A): In -> Can't -> Sign Out -> sign in again to the SAME account:
+    /// no effect (reminder, card, or App Group record) runs before that account's history lands,
+    /// and the Can't stop/answer stays after history lands (still zero reminders/cards/records).
+    @Test func q1InThenCantThenSignOutThenReSignInNoEffectBeforeHistoryAndStopStaysAfter() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-q1-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: benDir)
+        await ben.engine.attachCountdownIntakeJournal(journal)
+        let facts = EngineCountdownFacts(
+            engine: ben.engine, effectsStore: effectsStore, intakeJournal: journal,
+            clock: clock, isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts, scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        // 1. Ana sends countdown; Ben receives it.
+        let id = await sendCountdown(ana, "Movie night", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(ben, id, in: group)
+        let cd = try #require(cdRaw)
+        let key = cd.key
+
+        // 2. Ben taps In -> armed reminder + live card + self-copy lands.
+        await runner.handleAnswer(.going, for: key, fromRow: false)
+        await runner.waitUntilSettled()
+        try await eventually("In reaches Ana and Ben self-copy") {
+            let anaCd = await countdown(ana, id, in: group)
+            let benCd = await countdown(ben, id, in: group)
+            return anaCd?.answers.first?.answer == .going && benCd?.myAnswer == .going
+        }
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(activityKit.liveSnapshot().count == 1)
+
+        // 3. Ben taps Can't -> reminder & card gone, stopMark durable, Can't self-copy lands & uploads to history.
+        await runner.handleCant(key: key, fromRow: false)
+        await runner.waitUntilSettled()
+        try await eventually("Can't reaches Ana and Ben self-copy") {
+            let anaCd = await countdown(ana, id, in: group)
+            let benCd = await countdown(ben, id, in: group)
+            return anaCd?.answers.first?.answer == .out && benCd?.myAnswer == .out
+        }
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.record(for: key) == nil)
+        await ben.engine.flushHistory()
+
+        // 4. Ben Signs Out -> bucket dropped, local store erased, zero artifacts left.
+        try await ben.engine.signOut()
+        await runner.waitUntilIdle()
+        let tagsAfterSignOut = try await journal.accountTags()
+        #expect(tagsAfterSignOut.isEmpty)
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.snapshot().records.isEmpty)
+        await runner.stop()
+        await ben.engine.setActive(false)
+
+        // 5. Hold history download while Ben signs in again to the SAME account on a fresh process.
+        await server.hold("GET /v1/history/records", of: "ben")
+        let ben2 = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: benPair.secrets,
+            directory: benDir, sleep: CountdownEngineTests.fastSleep
+        )
+        let journal2 = CountdownIntakeJournal(directory: journalDir)
+        let effectsStore2 = CountdownAccountEffectsStore(storeDirectory: benDir)
+        await ben2.engine.attachCountdownIntakeJournal(journal2)
+        let facts2 = EngineCountdownFacts(
+            engine: ben2.engine, effectsStore: effectsStore2, intakeJournal: journal2,
+            clock: clock, isForeground: { true }
+        )
+        let runner2 = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts2, scheduleBoundaryTimer: false
+        )
+        await ben2.engine.attachCountdownEffects(runner2)
+
+        try await ben2.engine.signInForDevelopment(name: "ben")
+        await ben2.engine.setActive(true)
+        try await eventually("ben2 enrolled and connected") {
+            let acc = await ben2.probe.account
+            let conn = await ben2.probe.connection
+            return acc.isReady && conn == .connected
+        }
+        await runner2.handleLaunch()
+        await runner2.waitUntilIdle()
+
+        // BEFORE history lands: ZERO effects run (no reminder, no live card, no App Group record).
+        let beforeHistoryCd = await countdown(ben2, id, in: group)
+        #expect(beforeHistoryCd == nil)
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.snapshot().records.isEmpty)
+
+        // 6. Release history -> countdown & Ben's Can't reaction land from history; stop holds (zero effects).
+        await server.release("GET /v1/history/records")
+        try await eventually("Ben's history lands with countdown and Can't answer") {
+            let item = await countdown(ben2, id, in: group)
+            return item?.phase == .running && item?.myAnswer == .out
+        }
+        await runner2.runPassAndWait()
+
+        let finalSnap = await facts2.snapshot()
+        let finalFold = try #require(finalSnap.foldsByKey[key])
+        let finalEffective = CountdownEffects.resolvedEffectiveAnswer(finalFold)
+        #expect(finalEffective == .out)
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.record(for: key) == nil)
+
+        await runner2.stop()
+        await ben2.engine.setActive(false)
+        await ana.engine.setActive(false)
+    }
+
+    /// L3b Step 4 orphan pin: injecting a failure on `markAllTapsLostSync` during the `account_banned`
+    /// path leaves the journal bucket on disk across a crash, yet the next launch sweeps all orphan
+    /// buckets whose account tag is not signed in — leaving NO bucket on disk and NEVER sending
+    /// that pending tap to the server.
+    @Test func orphanJournalBucketSweptAtNextLaunchWhenBanMarkLostFailsAndTapNeverSends() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-orphan-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let journal1 = CountdownIntakeJournal(directory: journalDir)
+        await ben.engine.attachCountdownIntakeJournal(journal1)
+        let facts1 = EngineCountdownFacts(
+            engine: ben.engine, intakeJournal: journal1, clock: clock, isForeground: { true }
+        )
+        let runner1 = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts1, scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner1)
+
+        let id = await sendCountdown(ana, "Late dinner", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(ben, id, in: group)
+        let cd = try #require(cdRaw)
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, ensuringIn: benPair.secrets))
+
+        // First settle initial launch sweep, then verify drain reads ONLY the signed-in account's
+        // bucket and rejects a foreign account's entry with `.ownershipMismatch` (never sending it).
+        await runner1.runPassAndWait()
+        let foreignTap = try await journal1.appendTap(
+            accountTag: "acctForeign", key: cd.key, answer: .going,
+            momentServerMs: baseNowMs, tappedWallMs: baseNowMs
+        )
+        await runner1.runPassAndWait()
+        let foreignDrainAttempt = await facts1.drainJournalEntry(
+            foreignTap, accountTag: "acctForeign", expectedOwnership: nil, hasOwnDeliveredRow: false
+        )
+        #expect(foreignDrainAttempt == .ownershipMismatch)
+        let anaCdAfterForeignAttempt = await countdown(ana, id, in: group)
+        #expect(anaCdAfterForeignAttempt?.answers.isEmpty == true)
+        try await journal1.dropAccountBucket(for: "acctForeign")
+
+        // Hold runner passes so Ben's In tap stays undrained in the journal (`lost == false`).
+        await runner1.setPassesHeld(true)
+        await runner1.handleAnswer(.going, for: cd.key, fromRow: false)
+        let entriesBeforeBan = try await journal1.entries(for: benTag)
+        #expect(entriesBeforeBan.count == 1)
+        #expect(entriesBeforeBan.first?.lost == false)
+
+        // Detach runner (simulating crash before runner sign-out finishes) and inject failure on
+        // `markAllTapsLostSync` right before the ban hits.
+        await ben.engine.attachCountdownEffects(nil)
+        await runner1.stop()
+        journal1.setFailMarkAllTapsLostSync(true)
+        await server.ban("ben", rule: 1)
+        _ = await ben.engine.runCountdownCatchUp()
+        try await eventually("Ben observes account_banned") {
+            let acc = await ben.probe.account
+            return acc == .banned
+        }
+        journal1.setFailMarkAllTapsLostSync(false)
+        await ben.engine.setActive(false)
+
+        // Because `markAllTapsLostSync` failed on the ban path and the runner was detached, the
+        // unlost tap bucket is still sitting on disk before the next launch.
+        let tagsBeforeRelaunch = try await journal1.accountTags()
+        #expect(tagsBeforeRelaunch == [benTag])
+        let entriesBeforeRelaunch = try await journal1.entries(for: benTag)
+        #expect(entriesBeforeRelaunch.count == 1)
+        #expect(entriesBeforeRelaunch.first?.lost == false)
+
+        // Next launch: fresh engine + fresh runner over the same disk directory & journal.
+        // Orphan-bucket sweep drops Ben's bucket at boot/launch and the tap is NEVER sent.
+        let ben2 = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: benPair.secrets,
+            directory: benDir, sleep: CountdownEngineTests.fastSleep
+        )
+        let journal2 = CountdownIntakeJournal(directory: journalDir)
+        await ben2.engine.attachCountdownIntakeJournal(journal2)
+        await ben2.engine.boot()
+        // `bootOnce()` runs the launch orphan sweep (`dropOrphanBucketsSync`) BEFORE any runner
+        // attaches or completes an open sign-out intent via `dropAccountBucketSync`.
+        let tagsAfterBoot = try await journal2.accountTags()
+        let hasBucketAfterBoot = try await journal2.hasAccountBucket(for: benTag)
+        #expect(tagsAfterBoot.isEmpty)
+        #expect(hasBucketAfterBoot == false)
+        let facts2 = EngineCountdownFacts(
+            engine: ben2.engine, intakeJournal: journal2, clock: clock, isForeground: { true }
+        )
+        let runner2 = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts2, scheduleBoundaryTimer: false
+        )
+        await ben2.engine.attachCountdownEffects(runner2)
+        await runner2.handleLaunch()
+        await runner2.waitUntilSettled()
+
+        let tagsAfterLaunch = try await journal2.accountTags()
+        let hasBucketAfterLaunch = try await journal2.hasAccountBucket(for: benTag)
+        #expect(tagsAfterLaunch.isEmpty)
+        #expect(hasBucketAfterLaunch == false)
+
+        // Verify Ana still sees zero answers from Ben (the orphaned tap was never sent).
+        let anaCd = await countdown(ana, id, in: group)
+        #expect(anaCd?.answers.isEmpty == true)
+
+        await runner2.stop()
+        await ben2.engine.setActive(false)
+        await ana.engine.setActive(false)
+    }
+
+    /// L3b Step 4 pin 6 (unread notification taps + Q2):
+    /// 1. Two unread notification taps (`.going` then `.late`) on an unheld countdown store as
+    ///    `unread = 1` with their target; when the countdown lands, BOTH promote in one SQLite
+    ///    transaction in ascending `lc` order so `.late` wins and arms effects.
+    /// 2. An unread Can't tap on a countdown that arrives `void = 1` (request chat) promotes to
+    ///    `.ignored` (NOT `.refused`, Q2) and clears `stop_lc`/`stop_mark` in lockstep.
+    @Test func unreadNotificationTapPromotesInOneTransactionInLcOrder() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-unread-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let cyPair = try await makePerson("cy", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, cy = cyPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        await ben.engine.attachCountdownIntakeJournal(journal)
+        // Short tap-read timeout so held-queue taps settle as unread quickly during the test.
+        let facts = EngineCountdownFacts(
+            engine: ben.engine, intakeJournal: journal, clock: clock,
+            tapReadTimeoutSeconds: 0.05, isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts, scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, ensuringIn: benPair.secrets))
+        let anaAccountStr = await ana.accountID
+        let anaAccountID = try #require(ID16(uuidString: anaAccountStr))
+        let groupID = try #require(ID16(uuidString: group))
+
+        // Pause Ben's queue & stream so Ana's countdown and Cy's DM-request countdown do NOT land yet.
+        await ben.engine.setActive(false)
+        await server.hold("GET /v1/queue", of: "ben")
+
+        let id1 = await sendCountdown(ana, "Soccer", seconds: 600, in: group)
+        try await eventually("Ana's countdown accepted by server") {
+            let item = await countdown(ana, id1, in: group)
+            return item?.phase == .running && item?.isProvisional == false
+        }
+        let msgID1 = try #require(ID16(uuidString: id1))
+        let key1 = CountdownBody.key(conversation: groupID, sender: anaAccountID, clientID: msgID1)
+        let target1 = CountdownUnreadTarget(
+            conversationServerID: group, targetClientID: id1, targetSenderAccountID: anaAccountStr
+        )
+
+        // Cy opens a DM request with Ben and sends a countdown that will land as `void = 1` on Ben.
+        await server.setDMRequestsAtCreate(true)
+        let dmIDStr = try await cy.engine.openConversation(withAccount: benAccountStr)
+        let idVoid = await sendCountdown(cy, "Request timer", seconds: 600, in: dmIDStr)
+        try await eventually("Cy's request countdown accepted by server") {
+            let item = await countdown(cy, idVoid, in: dmIDStr)
+            return item?.phase == .running && item?.isProvisional == false
+        }
+        let cyAccountStr = await cy.accountID
+        let cyAccountID = try #require(ID16(uuidString: cyAccountStr))
+        let dmID = try #require(ID16(uuidString: dmIDStr))
+        let msgIDVoid = try #require(ID16(uuidString: idVoid))
+        let keyVoid = CountdownBody.key(conversation: dmID, sender: cyAccountID, clientID: msgIDVoid)
+        let targetVoid = CountdownUnreadTarget(
+            conversationServerID: dmIDStr, targetClientID: idVoid, targetSenderAccountID: cyAccountStr
+        )
+
+        // Ben taps two unread notification actions on `key1` (.going then .late) and one unread
+        // Can't on `keyVoid` while neither countdown is held locally.
+        await runner.handleAnswer(.going, for: key1, fromRow: true, unreadTarget: target1)
+        await runner.handleAnswer(.late, for: key1, fromRow: true, unreadTarget: target1)
+        await runner.handleCant(key: keyVoid, fromRow: true, unreadTarget: targetVoid)
+        await runner.waitUntilSettled()
+
+        let benStoreOpt = await ben.engine.store
+        let benStore = try #require(benStoreOpt)
+        let unread1 = try await benStore.read { db in
+            try CountdownActionStore.readStoredActions(accountTag: benTag, key: key1, in: db)
+        }
+        let unreadVoid = try await benStore.read { db in
+            try CountdownActionStore.readStoredActions(accountTag: benTag, key: keyVoid, in: db)
+        }
+        let outboxBeforePromote = try await benStore.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind = 3") ?? 0
+        }
+        try #require(unread1.count == 2)
+        #expect(unread1[0].action.value == .going && unread1[0].action.unread == true && unread1[0].unreadTarget == target1)
+        #expect(unread1[1].action.value == .late && unread1[1].action.unread == true && unread1[1].unreadTarget == target1)
+        #expect(unread1[0].action.lc < unread1[1].action.lc)
+        #expect(unreadVoid.count == 1)
+        let unreadVoidFirst = try #require(unreadVoid.first)
+        #expect(unreadVoidFirst.action.value == .out && unreadVoidFirst.action.unread == true && unreadVoidFirst.unreadTarget == targetVoid)
+        #expect(outboxBeforePromote == 0)
+        let voidStopBefore = try await CountdownLocalStore.readAll(accountTag: benTag, from: benStore)[keyVoid]
+        #expect(voidStopBefore?.stopMark == true && voidStopBefore?.stopLc == unreadVoidFirst.action.lc)
+
+        // Release Ben's queue so both countdowns land: promotion runs in one transaction per key
+        // in ascending lc order; `key1` sends `.going` then `.late` (final `.late`), while `keyVoid`
+        // settles `.ignored` (Q2, never `.refused`) and clears its stop.
+        await server.release("GET /v1/queue")
+        await ben.engine.setActive(true)
+        try await eventually("Ana and Ben settle on Late for key1") {
+            let anaCd = await countdown(ana, id1, in: group)
+            let benCd = await countdown(ben, id1, in: group)
+            return anaCd?.answers.first?.answer == .late && benCd?.myAnswer == .late
+        }
+        try await eventually("Void request countdown lands and promotes to ignored") {
+            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: keyVoid, from: benStore)) ?? []
+            return actions.first?.unread == false && actions.first?.sentState == .ignored
+        }
+        await runner.waitUntilSettled()
+
+        let promoted1 = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore)
+        let promotedVoid = try await CountdownActionStore.readActions(accountTag: benTag, key: keyVoid, from: benStore)
+        let voidStopAfter = try await CountdownLocalStore.readAll(accountTag: benTag, from: benStore)[keyVoid]
+        let allPromoted1Read = promoted1.allSatisfy { !$0.unread }
+        try #require(promoted1.count == 2)
+        #expect(allPromoted1Read == true)
+        #expect(promoted1[0].value == .going && promoted1[1].value == .late)
+        #expect(promotedVoid.count == 1)
+        let promotedVoidFirst = try #require(promotedVoid.first)
+        #expect(promotedVoidFirst.unread == false)
+        #expect(promotedVoidFirst.sentState == .ignored)
+        #expect(voidStopAfter?.stopMark == false && voidStopAfter?.stopLc == nil)
+        let cyCd = await countdown(cy, idVoid, in: dmIDStr)
+        #expect(cyCd?.answers.isEmpty == true)
+
+        await runner.stop()
+        await ben.engine.setActive(false)
+        await ana.engine.setActive(false)
+        await cy.engine.setActive(false)
+    }
+
+    /// L3b Step 4 pin 7 (cut-by-lc suppression, lift, relock on refusal, and `.leaveCut` repair):
+    /// 1. Ben answers In -> arms reminder & live card.
+    /// 2. Ana removes Ben from `group` (keeping the conversation's countdown fold in `.left` state
+    ///    unlike local `.leave`, which calls `clearConversation` and sets `state = 3`) -> Ben's
+    ///    `saveChain` records `leaves_seen` and `.leaveCut` writes `cut_lc > firstInLc`, appends
+    ///    `.cut`, and ends reminder & live card.
+    /// 3. Ana adds Ben back -> Ben is an active member again (`state = 2 -> 0`), yet the cut still
+    ///    suppresses his prior In in the preserved fold (`lc <= cut_lc`, no reminder/card).
+    /// 4. Ben taps a newer In (`lc > cut_lc`) -> lifts the cut and re-arms reminder & live card.
+    /// 5. Newer In becomes `.refused` -> cut re-locks, suppressing the old In again and removing
+    ///    the reminder & card.
+    @Test func cutByLcSuppressionAndLiftAndRelockOnRefusal() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-cut-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        await ben.engine.attachCountdownIntakeJournal(journal)
+        let facts = EngineCountdownFacts(
+            engine: ben.engine, intakeJournal: journal, clock: clock, isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts, scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        let id = await sendCountdown(ana, "Hike", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(ben, id, in: group)
+        let cd = try #require(cdRaw)
+        let key = cd.key
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, ensuringIn: benPair.secrets))
+        let benStoreOpt = await ben.engine.store
+        let benStore = try #require(benStoreOpt)
+
+        // 1. Ben taps In -> self-copy lands in fold, reminder armed, live card started.
+        await runner.handleAnswer(.going, for: key, fromRow: false)
+        await runner.waitUntilSettled()
+        try await eventually("Ben's first In self-copy lands") {
+            let item = await countdown(ben, id, in: group)
+            return item?.myAnswer == .going
+        }
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(activityKit.liveSnapshot().count == 1)
+        let firstActions = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        let firstInLc = try #require(firstActions.first?.lc)
+
+        // 2. Ana removes Ben from `group`: Ben's `saveChain` transitions the group to `.left`
+        //    (preserving the countdown fold) and increments `leaves_seen`; `.leaveCut` writes
+        //    `cut_lc > firstInLc`, appends `.cut`, and ends reminder & live card.
+        try await ana.engine.changeGroup(conversationID: group, change: .remove([benAccountStr]))
+        try await eventually("Ben removed from group and leave cut recorded") {
+            let snap = await facts.snapshot()
+            guard snap.foldsByKey[key]?.member == false else { return false }
+            let cut = try? await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+            return cut != nil && notifications.pendingSnapshot().isEmpty && activityKit.liveSnapshot().isEmpty
+        }
+        await runner.waitUntilSettled()
+        let cutRow = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+        let cutLc = try #require(cutRow?.cutLc)
+        #expect(cutLc > firstInLc)
+        let pendingAfterRemove = notifications.pendingSnapshot()
+        let liveAfterRemove = activityKit.liveSnapshot()
+        #expect(pendingAfterRemove.isEmpty)
+        #expect(liveAfterRemove.isEmpty)
+
+        // 3. Ana adds Ben back to `group`: Ben is an active member again (`state = 2 -> 0`), yet
+        //    the cut still suppresses his old In (`firstInLc <= cutLc`), so NO reminder re-arms
+        //    and NO card restarts.
+        try await ana.engine.changeGroup(conversationID: group, change: .add([benAccountStr]))
+        try await eventually("Ben rejoins group") {
+            let snap = await facts.snapshot()
+            return snap.foldsByKey[key]?.member == true
+        }
+        await runner.runPassAndWait()
+
+        let rejoinedSnap = await facts.snapshot()
+        let rejoinedFold = try #require(rejoinedSnap.foldsByKey[key])
+        let liftedAfterRejoin = CountdownEffects.resolvedLifted(rejoinedFold)
+        let selectionAfterRejoin = CountdownEffects.resolvedSelectionAnswer(rejoinedFold, facts.phoneContext(from: rejoinedSnap))
+        #expect(liftedAfterRejoin == false)
+        #expect(selectionAfterRejoin == nil)
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+
+        // 4. Ben taps a newer In (`newInLc > cutLc`): lifts the cut and restores reminder & card.
+        //    Hold POST /v1/bundles briefly so we can deterministically mark the newer In `.refused`
+        //    before its self-copy could ever land in the fold.
+        await server.hold("POST /v1/bundles", of: "ben")
+        await runner.handleAnswer(.going, for: key, fromRow: false)
+        await runner.waitUntilSettled()
+
+        let actionsAfterNewIn = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        let newInAction = try #require(actionsAfterNewIn.last)
+        #expect(newInAction.lc > cutLc)
+        let liftedSnap = await facts.snapshot()
+        let liftedFold = try #require(liftedSnap.foldsByKey[key])
+        let liftedAfterNewIn = CountdownEffects.resolvedLifted(liftedFold)
+        let selectionAfterNewIn = CountdownEffects.resolvedSelectionAnswer(liftedFold, facts.phoneContext(from: liftedSnap))
+        #expect(liftedAfterNewIn == true)
+        #expect(selectionAfterNewIn == .going)
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(activityKit.liveSnapshot().count == 1)
+
+        // 5. Refuse the held POST /v1/bundles on the server (so no self-copy of the newer In ever
+        //    lands in the fold, and the engine's outbox `markFailed` path records `.refused` and
+        //    notifies the runner) -> cut RE-LOCKS and every effect ends.
+        try await eventually("Ben's newer In reaches POST /v1/bundles hold") {
+            await server.waitingCount("POST /v1/bundles") >= 1
+        }
+        await server.refuse("POST /v1/bundles", times: 1, status: 400, code: "bad_request")
+        await server.release("POST /v1/bundles")
+        try await eventually("refused newer In recorded and effects ended") {
+            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)) ?? []
+            let refused = actions.first(where: { $0.lc == newInAction.lc })?.sentState == .refused
+            return refused
+                && notifications.pendingSnapshot().isEmpty
+                && activityKit.liveSnapshot().isEmpty
+                && recordStore.record(for: key) == nil
+        }
+        let relockIdle = try await awaitBounded("relock pass settles after server refusal") {
+            await runner.waitUntilIdle()
+        }
+        if relockIdle == nil {
+            await runner.stop()
+            await ben.engine.setActive(false)
+            await ana.engine.setActive(false)
+            try #require(relockIdle != nil)
+        }
+
+        let actionsAfterRelock = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        let refusedNewInRaw = actionsAfterRelock.first { $0.lc == newInAction.lc }
+        let refusedNewIn = try #require(refusedNewInRaw)
+        #expect(refusedNewIn.sentState == .refused)
+        let relockedSnap = await facts.snapshot()
+        let relockedFold = try #require(relockedSnap.foldsByKey[key])
+        let liftedAfterRelock = CountdownEffects.resolvedLifted(relockedFold)
+        let selectionAfterRelock = CountdownEffects.resolvedSelectionAnswer(relockedFold, facts.phoneContext(from: relockedSnap))
+        let pendingAfterRelock = notifications.pendingSnapshot()
+        let liveAfterRelock = activityKit.liveSnapshot()
+        let recordAfterRelock = recordStore.record(for: key)
+        #expect(liftedAfterRelock == false)
+        #expect(selectionAfterRelock == nil)
+        #expect(pendingAfterRelock.isEmpty)
+        #expect(liveAfterRelock.isEmpty)
+        #expect(recordAfterRelock == nil)
+
+        // 6. Verify `.leaveCut` crash-recovery repairs `leaves_seen > leaves_cut` in a pass.
+        try await benStore.write { db in
+            _ = try CountdownActionStore.recordChatLeaveSeen(
+                accountTag: benTag, conversationServerID: group, in: db
+            )
+        }
+        await runner.runPassAndWait()
+        let chatCutAfter = try await benStore.read { db in
+            try CountdownActionStore.readChatCut(accountTag: benTag, conversationServerID: group, in: db)
+        }
+        let repairedCut = try #require(chatCutAfter)
+        #expect(repairedCut.leavesSeen == repairedCut.leavesCut)
+        let cutRowAfterRepair = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+        #expect((cutRowAfterRepair?.cutLc ?? 0) > cutLc)
+
+        await runner.stop()
+        await ben.engine.setActive(false)
+        await ana.engine.setActive(false)
+    }
+
+    /// P1 (cross-account / adopt-session — `markAllTapsLostSync` in `MessagesEngine.applyAdoptedSession`):
+    /// guards that adopting a new session (both same-account session re-adoption through
+    /// `applyAdoptedSession` without Sign Out, and switching from account A to account B through
+    /// the adopt-session `confirmAccountSwitch` path and later returning to A) marks A's pending
+    /// journal taps lost so they never reach the outbox or backend under B or under A after return.
+    @Test func adoptSessionMarksPendingTapLostAndNeverSendsAcrossSwitchAndReturn() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-p1-adopt-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let devDir = tempDir.appending(path: "device", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let acctAPair = try await makePerson("alice", server: server, directory: devDir)
+        let ana = anaPair.device, dev = acctAPair.device
+        let groupA = try await makeGroup(of: ana, with: [dev])
+
+        let baseNowMs = await dev.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: devDir)
+        await dev.engine.attachCountdownIntakeJournal(journal)
+        let facts = EngineCountdownFacts(
+            engine: dev.engine, effectsStore: effectsStore, intakeJournal: journal,
+            clock: clock, isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts, scheduleBoundaryTimer: false
+        )
+        await dev.engine.attachCountdownEffects(runner)
+
+        let id = await sendCountdown(ana, "Board game", seconds: 600, in: groupA)
+        try await eventually("countdown reaches Alice") {
+            let item = await countdown(dev, id, in: groupA)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(dev, id, in: groupA)
+        let cd = try #require(cdRaw)
+        let key = cd.key
+        let initialSnap = await facts.snapshot()
+        let tagA = try #require(initialSnap.signedInAccountTag)
+
+        // Part 1: Alice taps In while the post-tap read cannot complete (tap stays pending in A's
+        // journal bucket with `lost == false`), then re-adopts a session directly through
+        // `applyAdoptedSession` (no Sign Out, no `performEraseLocal`). Hold runner passes across
+        // the tap and re-adopt so no transient `signedInAccountTag == nil` pass during
+        // re-enrollment sweeps A's bucket before we observe `applyAdoptedSession`'s effect (keeping
+        // the pin sharp if `markAllTapsLostSync` is removed). `applyAdoptedSession` MUST mark A's
+        // pending tap `lost = true` so subsequent reads/passes settle it `.ignored` and never
+        // enqueue or send it.
+        await dev.engine.setActive(false)
+        await server.hold("GET /v1/queue", of: "alice")
+        await runner.setPassesHeld(true)
+        await runner.handleAnswer(.going, for: key, fromRow: false)
+
+        let entriesBeforeReadopt = try await journal.entries(for: tagA)
+        #expect(entriesBeforeReadopt.count == 1)
+        let pendingBeforeReadopt = try #require(entriesBeforeReadopt.first)
+        #expect(pendingBeforeReadopt.lost == false)
+
+        do {
+            try await dev.engine.signInForDevelopment(name: "alice")
+        } catch {
+            await runner.setPassesHeld(false)
+            await server.release("GET /v1/queue")
+            await runner.stop()
+            await dev.engine.setActive(false)
+            await ana.engine.setActive(false)
+            throw error
+        }
+
+        let entriesImmediatelyAfterReadopt = try await journal.entries(for: tagA)
+        let hasUnlostAfterReadopt = entriesImmediatelyAfterReadopt.contains { !$0.lost }
+        #expect(hasUnlostAfterReadopt == false)
+
+        await server.release("GET /v1/queue")
+        try await eventually("Alice re-adopted session enrolled and connected") {
+            let acc = await dev.probe.account
+            let conn = await dev.probe.connection
+            return acc.isReady && conn == .connected
+        }
+        await runner.setPassesHeld(false)
+        await runner.handleDrained()
+        let settledAfterReadopt = try await awaitBounded("P1 part 1 settles after read completes") {
+            await runner.waitUntilSettled()
+        }
+        if settledAfterReadopt == nil {
+            await runner.stop()
+            await dev.engine.setActive(false)
+            await ana.engine.setActive(false)
+            try #require(settledAfterReadopt != nil)
+        }
+
+        let entriesAfterReadoptDrain = try await journal.entries(for: tagA)
+        #expect(entriesAfterReadoptDrain.isEmpty)
+        let aliceStore1Opt = await dev.engine.store
+        let aliceStore1 = try #require(aliceStore1Opt)
+        let actionsAfterReadopt = try await CountdownActionStore.readActions(accountTag: tagA, key: key, from: aliceStore1)
+        let hasNonIgnoredAfterReadopt = actionsAfterReadopt.contains { $0.sentState != .ignored }
+        let outboxAfterReadopt = try await aliceStore1.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind = 3") ?? 0
+        }
+        let anaAfterReadopt = await countdown(ana, id, in: groupA)
+        let aliceAfterReadopt = await countdown(dev, id, in: groupA)
+        #expect(hasNonIgnoredAfterReadopt == false)
+        #expect(outboxAfterReadopt == 0)
+        #expect(anaAfterReadopt?.answers.isEmpty == true)
+        #expect(aliceAfterReadopt?.myAnswer == nil)
+
+        // Part 2: Alice taps In while the post-tap read cannot complete, then switches to account B
+        // ("bob") through the adopt-session `confirmAccountSwitch` path (not Sign Out); reads
+        // complete and passes run under B; later Alice signs back in via `confirmAccountSwitch`.
+        // Assert Alice's pending tap never reaches the outbox or backend under B or under A.
+        await dev.engine.setActive(false)
+        await server.hold("GET /v1/queue", of: "alice")
+        await runner.handleAnswer(.going, for: key, fromRow: false)
+        let idleBeforeSwitch = try await awaitBounded("P1 part 2 pass finishes while queue held") {
+            await runner.waitUntilIdle()
+        }
+        if idleBeforeSwitch == nil {
+            await server.release("GET /v1/queue")
+            await runner.stop()
+            await dev.engine.setActive(false)
+            await ana.engine.setActive(false)
+            try #require(idleBeforeSwitch != nil)
+        }
+
+        let entriesBeforeSwitch = try await journal.entries(for: tagA)
+        #expect(entriesBeforeSwitch.count == 1)
+        let pendingBeforeSwitch = try #require(entriesBeforeSwitch.first)
+        #expect(pendingBeforeSwitch.lost == false)
+
+        var sawDifferentAccountForBob = false
+        do {
+            try await dev.engine.signInForDevelopment(name: "bob")
+        } catch MessagesError.differentAccount {
+            sawDifferentAccountForBob = true
+        }
+        #expect(sawDifferentAccountForBob == true)
+        try await dev.engine.confirmAccountSwitch()
+        await server.release("GET /v1/queue")
+        try await dev.engine.setHandle("bob")
+        await dev.engine.setActive(true)
+        try await eventually("Bob enrolled and connected after adopt-session switch") {
+            let acc = await dev.probe.account
+            let conn = await dev.probe.connection
+            return acc.isReady && conn == .connected
+        }
+        await runner.handleDrained()
+        let settledUnderB = try await awaitBounded("P1 part 2 settles under Bob") {
+            await runner.waitUntilSettled()
+        }
+        try #require(settledUnderB != nil)
+
+        let aEntriesUnderB = try await journal.entries(for: tagA)
+        let aEntriesAllLostOrGoneUnderB = aEntriesUnderB.allSatisfy { $0.lost }
+        let bobStoreOpt = await dev.engine.store
+        let bobStore = try #require(bobStoreOpt)
+        let bobOutboxCount = try await bobStore.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind = 3") ?? 0
+        }
+        let bobActionCount = try await bobStore.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_action") ?? 0
+        }
+        let anaUnderB = await countdown(ana, id, in: groupA)
+        #expect(aEntriesAllLostOrGoneUnderB == true)
+        #expect(bobOutboxCount == 0)
+        #expect(bobActionCount == 0)
+        #expect(anaUnderB?.answers.isEmpty == true)
+
+        // Later, Alice signs back in through the adopt-session switch path; reads complete and
+        // passes run, and Alice's earlier pending tap still never sends or queues.
+        var sawDifferentAccountForAlice = false
+        do {
+            try await dev.engine.signInForDevelopment(name: "alice")
+        } catch MessagesError.differentAccount {
+            sawDifferentAccountForAlice = true
+        }
+        #expect(sawDifferentAccountForAlice == true)
+        try await dev.engine.confirmAccountSwitch()
+        await dev.engine.setActive(true)
+        try await eventually("Alice returned and connected") {
+            let acc = await dev.probe.account
+            let conn = await dev.probe.connection
+            return acc.isReady && conn == .connected
+        }
+        await runner.handleDrained()
+        let settledAfterReturn = try await awaitBounded("P1 part 2 settles after Alice returns") {
+            await runner.waitUntilSettled()
+        }
+        try #require(settledAfterReturn != nil)
+
+        let aEntriesAfterReturn = try await journal.entries(for: tagA)
+        let aEntriesAllLostOrGoneAfterReturn = aEntriesAfterReturn.allSatisfy { $0.lost }
+        let aliceReturnStoreOpt = await dev.engine.store
+        let aliceReturnStore = try #require(aliceReturnStoreOpt)
+        let aliceReturnOutboxCount = try await aliceReturnStore.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind = 3") ?? 0
+        }
+        let aliceReturnActionCount = try await aliceReturnStore.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_action") ?? 0
+        }
+        let anaAfterReturn = await countdown(ana, id, in: groupA)
+        #expect(aEntriesAllLostOrGoneAfterReturn == true)
+        #expect(aliceReturnOutboxCount == 0)
+        #expect(aliceReturnActionCount == 0)
+        #expect(anaAfterReturn?.answers.isEmpty == true)
+
+        await runner.stop()
+        await dev.engine.setActive(false)
+        await ana.engine.setActive(false)
+    }
+
+    /// P3 (cross-account — `ownership.matchesSignedIn` guard before `appendJournalTap` in
+    /// `CountdownEffectsRunner.takeCant`): a Can't stalled at `beforeCantJournalAppendHook` while
+    /// the phone switches from account A (Ben) to account B (Cy) must neither recreate Ben's
+    /// dropped journal bucket nor append/send a tap after resuming.
+    @Test func stalledCantBeforeJournalAppendAcrossAccountSwitchDoesNotRecreateOldBucketOrSend() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-p3-cant-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let phoneDir = tempDir.appending(path: "phone", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: phoneDir)
+        let ana = anaPair.device, phone = benPair.device
+        let group = try await makeGroup(of: ana, with: [phone])
+
+        let baseNowMs = await phone.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: phoneDir)
+        await phone.engine.attachCountdownIntakeJournal(journal)
+        let facts = EngineCountdownFacts(
+            engine: phone.engine, effectsStore: effectsStore, intakeJournal: journal,
+            clock: clock, isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts, scheduleBoundaryTimer: false
+        )
+        await phone.engine.attachCountdownEffects(runner)
+
+        let id = await sendCountdown(ana, "Dinner", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(phone, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(phone, id, in: group)
+        let cd = try #require(cdRaw)
+        let key = cd.key
+        let benSnap = await facts.snapshot()
+        let benTag = try #require(benSnap.signedInAccountTag)
+
+        // Stall Ben's Can't at `beforeCantJournalAppendHook`, right before the pre-append
+        // `ownership.matchesSignedIn` guard and `facts.appendJournalTap`.
+        let gate = OneShotGate()
+        let (entered, enteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        await runner.setBeforeCantJournalAppendHook { _, _ in
+            guard gate.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            enteredCont.yield(releaseCont)
+            enteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let cantTask = Task { await runner.handleCant(key: key, fromRow: false) }
+        let nextContRaw = try await awaitBounded("P3 Ben Can't enters beforeCantJournalAppendHook") {
+            var iter = entered.makeAsyncIterator()
+            return await iter.next()
+        }
+        await runner.setBeforeCantJournalAppendHook(nil)
+        guard let nextCont = nextContRaw else {
+            cantTask.cancel()
+            await runner.stop()
+            await phone.engine.setActive(false)
+            await ana.engine.setActive(false)
+            return
+        }
+        let releaseCant = try #require(nextCont)
+        var released = false
+        defer {
+            if !released {
+                releaseCant.yield()
+                releaseCant.finish()
+            }
+        }
+
+        // Switch the phone from Ben to Cy and settle so Ben's bucket is dropped and `sweepOrphans`
+        // has already recorded Cy as the current signed-in account.
+        try await phone.engine.signOut()
+        try await phone.signUp(name: "cy", handle: "cy")
+        await phone.engine.setActive(true)
+        try await eventually("Cy signed in and connected") {
+            let acc = await phone.probe.account
+            let conn = await phone.probe.connection
+            return acc.isReady && conn == .connected
+        }
+        let cySettledBeforeRelease = try await awaitBounded("P3 Cy settles before releasing Ben Can't") {
+            await runner.waitUntilIdle()
+        }
+        try #require(cySettledBeforeRelease != nil)
+
+        let hasBenBucketBefore = try await journal.hasAccountBucket(for: benTag)
+        #expect(hasBenBucketBefore == false)
+
+        // Release Ben's stalled Can't: the `ownership.matchesSignedIn` guard before
+        // `appendJournalTap` must drop it without recreating Ben's journal bucket or sending.
+        released = true
+        releaseCant.yield()
+        releaseCant.finish()
+        let cantDone = try await awaitBounded("P3 Ben cantTask finishes after release") {
+            await withTaskCancellationHandler {
+                await cantTask.value
+            } onCancel: {
+                cantTask.cancel()
+            }
+        }
+        try #require(cantDone != nil)
+        let settledAfterRelease = try await awaitBounded("P3 runner settles after Ben Can't release") {
+            await runner.waitUntilSettled()
+        }
+        try #require(settledAfterRelease != nil)
+
+        let hasBenBucketAfter = try await journal.hasAccountBucket(for: benTag)
+        let benEntriesAfter = try await journal.entries(for: benTag)
+        let tagsAfter = try await journal.accountTags()
+        let containsBenTag = tagsAfter.contains(benTag)
+        let cyStoreOpt = await phone.engine.store
+        let cyStore = try #require(cyStoreOpt)
+        let cyOutboxCount = try await cyStore.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind = 3") ?? 0
+        }
+        let cyActionCount = try await cyStore.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_action") ?? 0
+        }
+        let anaFinal = await countdown(ana, id, in: group)
+
+        #expect(hasBenBucketAfter == false)
+        #expect(benEntriesAfter.isEmpty)
+        #expect(containsBenTag == false)
+        #expect(cyOutboxCount == 0)
+        #expect(cyActionCount == 0)
+        #expect(anaFinal?.answers.isEmpty == true)
+
+        await runner.stop()
+        await phone.engine.setActive(false)
+        await ana.engine.setActive(false)
+    }
+
+    /// M1 pin (`CountdownIntakeJournal.dropOrphanBucketsSync`): with account A cleanly signed in
+    /// and NO open sign-out intent anywhere, a foreign account's journal bucket sitting on disk is
+    /// dropped by the launch orphan sweep (both `MessagesEngine.boot()` and
+    /// `CountdownEffectsRunner.handleLaunch()`) while keeping A's own bucket intact.
+    @Test func launchSweepDropsForeignJournalBucketWithNoSignOutOpen() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-m1-orphan-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ben = benPair.device
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, ensuringIn: benPair.secrets))
+        let foreignTagBoot = "acctForeignBoot"
+        let foreignTagRunner = "acctForeignRunner"
+        let baseNowMs = await ben.engine.serverNowMs
+
+        let journal1 = CountdownIntakeJournal(directory: journalDir)
+        _ = try await journal1.appendTap(
+            accountTag: benTag, key: "k-own", answer: .going,
+            momentServerMs: baseNowMs, tappedWallMs: baseNowMs
+        )
+        _ = try await journal1.appendTap(
+            accountTag: foreignTagBoot, key: "k-foreign-1", answer: .going,
+            momentServerMs: baseNowMs, tappedWallMs: baseNowMs
+        )
+        let hasForeignBeforeBoot = try await journal1.hasAccountBucket(for: foreignTagBoot)
+        let hasOwnBeforeBoot = try await journal1.hasAccountBucket(for: benTag)
+        #expect(hasForeignBeforeBoot == true)
+        #expect(hasOwnBeforeBoot == true)
+        await ben.engine.setActive(false)
+
+        // 1. Fresh launch boot (`MessagesEngine.boot()` -> `dropOrphanBucketsSync`): drops
+        //    `foreignTagBoot` and keeps `benTag` with zero open sign-out intents.
+        let ben2 = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: benPair.secrets,
+            directory: benDir, sleep: CountdownEngineTests.fastSleep
+        )
+        let journal2 = CountdownIntakeJournal(directory: journalDir)
+        let effectsStore2 = CountdownAccountEffectsStore(storeDirectory: benDir)
+        let openSignOutBeforeBoot = await effectsStore2.openSignOutAccountTag()
+        #expect(openSignOutBeforeBoot == nil)
+
+        await ben2.engine.attachCountdownIntakeJournal(journal2)
+        await ben2.engine.boot()
+
+        let hasForeignAfterBoot = try await journal2.hasAccountBucket(for: foreignTagBoot)
+        let foreignEntriesAfterBoot = try await journal2.entries(for: foreignTagBoot)
+        let tagsAfterBoot = try await journal2.accountTags()
+        let containsForeignAfterBoot = tagsAfterBoot.contains(foreignTagBoot)
+        let hasOwnAfterBoot = try await journal2.hasAccountBucket(for: benTag)
+        #expect(hasForeignAfterBoot == false)
+        #expect(foreignEntriesAfterBoot.isEmpty)
+        #expect(containsForeignAfterBoot == false)
+        #expect(hasOwnAfterBoot == true)
+
+        // 2. Runner launch sweep (`CountdownEffectsRunner.handleLaunch()` -> `dropOrphanBucketsSync`):
+        //    seed another foreign bucket after boot and assert `handleLaunch()` drops it too.
+        _ = try await journal2.appendTap(
+            accountTag: foreignTagRunner, key: "k-foreign-2", answer: .late,
+            momentServerMs: baseNowMs, tappedWallMs: baseNowMs
+        )
+        let hasForeignBeforeRunnerLaunch = try await journal2.hasAccountBucket(for: foreignTagRunner)
+        #expect(hasForeignBeforeRunnerLaunch == true)
+
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let facts2 = EngineCountdownFacts(
+            engine: ben2.engine, effectsStore: effectsStore2, intakeJournal: journal2,
+            clock: clock, isForeground: { true }
+        )
+        let runner2 = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts2, scheduleBoundaryTimer: false
+        )
+        await ben2.engine.attachCountdownEffects(runner2)
+        await runner2.handleLaunch()
+        let launchIdle = try await awaitBounded("M1 runner handleLaunch settles") {
+            await runner2.waitUntilIdle()
+        }
+        if launchIdle == nil {
+            await runner2.stop()
+            await ben2.engine.setActive(false)
+            try #require(launchIdle != nil)
+        }
+
+        let hasForeignAfterRunnerLaunch = try await journal2.hasAccountBucket(for: foreignTagRunner)
+        let foreignEntriesAfterRunnerLaunch = try await journal2.entries(for: foreignTagRunner)
+        let tagsAfterRunnerLaunch = try await journal2.accountTags()
+        let containsForeignAfterRunnerLaunch = tagsAfterRunnerLaunch.contains(foreignTagRunner)
+        #expect(hasForeignAfterRunnerLaunch == false)
+        #expect(foreignEntriesAfterRunnerLaunch.isEmpty)
+        #expect(containsForeignAfterRunnerLaunch == false)
+
+        await runner2.stop()
+        await ben2.engine.setActive(false)
+    }
+
+    /// M8 pin (`MessagesEngine+Groups.swift` `recordImmediateLeaveCut`): when Ben leaves a group
+    /// himself while holding an In with a live reminder, live card, and App Group record,
+    /// `changeGroup(.leave)` records a `countdown_cut` row immediately (before any echoed commit
+    /// row arrives from the queue/stream) with `cut_lc > firstInLc` (suppressing the prior In) and
+    /// ends every effect at once.
+    @Test func ownLeaveRecordsImmediateCutAndEndsAllEffects() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-m8-own-leave-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        await ben.engine.attachCountdownIntakeJournal(journal)
+        let facts = EngineCountdownFacts(
+            engine: ben.engine, intakeJournal: journal, clock: clock, isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts, scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        let id = await sendCountdown(ana, "Dinner run", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(ben, id, in: group)
+        let cd = try #require(cdRaw)
+        let key = cd.key
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, ensuringIn: benPair.secrets))
+        let benStoreOpt = await ben.engine.store
+        let benStore = try #require(benStoreOpt)
+
+        // 1. Ben taps In -> self-copy lands, reminder armed, live card started, record written.
+        await runner.handleAnswer(.going, for: key, fromRow: false)
+        let inSettled = try await awaitBounded("M8 Ben In settles") {
+            await runner.waitUntilSettled()
+        }
+        if inSettled == nil {
+            await runner.stop()
+            await ben.engine.setActive(false)
+            await ana.engine.setActive(false)
+            try #require(inSettled != nil)
+        }
+        try await eventually("Ben's In self-copy lands") {
+            let item = await countdown(ben, id, in: group)
+            return item?.myAnswer == .going
+        }
+        let pendingBefore = notifications.pendingSnapshot()
+        let liveBefore = activityKit.liveSnapshot()
+        let recordBefore = recordStore.record(for: key)
+        #expect(pendingBefore.count == 1)
+        #expect(liveBefore.count == 1)
+        #expect(recordBefore != nil)
+
+        let firstActions = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        let firstInLc = try #require(firstActions.first?.lc)
+        let preLeaveSnap = await facts.snapshot()
+        let preLeaveFold = try #require(preLeaveSnap.foldsByKey[key])
+        let cutBefore = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+        #expect(cutBefore == nil)
+
+        // 2. Pause Ben's stream and hold GET /v1/queue so the server's echoed leave commit stays
+        //    queued (cannot mask a missing `recordImmediateLeaveCut` via `handleCommit` ->
+        //    `saveChain` -> `.leaveCut`). Ben leaves the group himself.
+        await ben.engine.setActive(false)
+        await server.hold("GET /v1/queue", of: "ben")
+        let benEngine = ben.engine
+        do {
+            try await benEngine.changeGroup(conversationID: group, change: .leave)
+            let leaveSettled = try await awaitBounded("M8 own leave settles runner") { () async -> Void in
+                let delivery = await benEngine.countdownDeliveryTask
+                await delivery?.value
+                await runner.waitUntilSettled()
+            }
+            if leaveSettled == nil {
+                await server.release("GET /v1/queue")
+                await runner.stop()
+                await ben.engine.setActive(false)
+                await ana.engine.setActive(false)
+                try #require(leaveSettled != nil)
+            }
+        } catch {
+            await server.release("GET /v1/queue")
+            await runner.stop()
+            await ben.engine.setActive(false)
+            await ana.engine.setActive(false)
+            throw error
+        }
+
+        // 3. Assert `countdown_cut` was recorded immediately at own leave (`cutLc > firstInLc`,
+        //    suppressing the prior In) AND every effect ended at once (no reminder, card, record).
+        let cutAfter = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+        let pendingAfter = notifications.pendingSnapshot()
+        let liveAfter = activityKit.liveSnapshot()
+        let recordAfter = recordStore.record(for: key)
+
+        await server.release("GET /v1/queue")
+        await runner.stop()
+        await ben.engine.setActive(false)
+        await ana.engine.setActive(false)
+
+        let cutLc = try #require(cutAfter?.cutLc)
+        #expect(cutLc > firstInLc)
+        let liftedAfterOwnLeave = CountdownOrder.lifted(
+            cutLc: cutLc, actions: firstActions, fold: preLeaveFold.orderState.fold
+        )
+        #expect(liftedAfterOwnLeave == false)
+        #expect(pendingAfter.isEmpty)
+        #expect(liveAfter.isEmpty)
+        #expect(recordAfter == nil)
     }
 }

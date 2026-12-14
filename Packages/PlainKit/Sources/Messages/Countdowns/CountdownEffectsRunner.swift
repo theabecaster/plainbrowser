@@ -101,7 +101,7 @@ public struct CountdownOpOwnership: Hashable, Sendable {
     }
 }
 
-/// Store/engine boundary consumed by `CountdownEffectsRunner`. Real conformance lands in step D.
+/// Store/engine boundary consumed by `CountdownEffectsRunner`.
 public protocol CountdownFactsSource: Sendable {
     func snapshot() async -> CountdownFactsSnapshot
     func saveLocalState(
@@ -113,15 +113,48 @@ public protocol CountdownFactsSource: Sendable {
     func setSignOutOpen(for accountTag: String, keepingAccountTag: String?) async throws
     func completeSignOut(for accountTag: String) async throws
     func completeSignOut(for accountTag: String, keepingAccountTag: String?) async throws
-    func recordAnswer(
-        _ answer: CountdownAnswer?,
-        for key: String,
+    /// Drops every orphan journal bucket whose account tag does not match `keepingAccountTag`
+    /// (when `nil`, drops all buckets).
+    func sweepOrphanJournalBuckets(keepingAccountTag: String?) async
+    /// Allocates the next strictly increasing `lc` from the signed-in account's journal bucket.
+    func allocateTapLc(for accountTag: String) async -> Int64?
+    /// Appends a `.tap` entry to `accountTag`'s journal bucket (using `preallocatedLc` when set).
+    func appendJournalTap(
+        accountTag: String,
+        key: String,
+        answer: CountdownJournalAnswer,
+        momentServerMs: UInt64?,
         fromRow: Bool,
+        postEnd: Bool,
+        unread: Bool,
+        unreadTarget: CountdownUnreadTarget?,
+        tappedWallMs: UInt64,
+        preallocatedLc: Int64?
+    ) async -> CountdownJournalEntry?
+    /// Reads ONLY `accountTag`'s oldest pending journal entry (never another account's bucket).
+    func headJournalEntry(for accountTag: String) async -> CountdownJournalEntry?
+    /// Removes a drained journal entry by `lc` from `accountTag`'s bucket.
+    func removeJournalEntry(accountTag: String, lc: Int64) async
+    /// Executes one atomic drain transaction via `CountdownOrder.drainDecision` and `CountdownActionStore`.
+    func drainJournalEntry(
+        _ entry: CountdownJournalEntry,
+        accountTag: String,
         expectedOwnership: CountdownOpOwnership?,
-        answerSeq: Int?
-    ) async -> CountdownAnswerOutcome
-    /// Requests a queue drain; returns `true` only when a drain that started after this request
-    /// completed by reaching the queue's head (§13.4 row 8).
+        hasOwnDeliveredRow: Bool
+    ) async -> CountdownJournalDrainOutcome
+    /// Promotes all `unread = 1` actions for `accountTag` whose countdown is now held, each key
+    /// in one SQLite transaction in ascending `lc` order via `CountdownOrder.promoteDecision`.
+    @discardableResult
+    func promotePendingUnread(for accountTag: String) async -> Bool
+    /// Repairs any `leaves_seen > leaves_cut` entries via `CountdownOrder.leaveCutDecision`.
+    @discardableResult
+    func processPendingLeaveCuts(for accountTag: String) async -> Bool
+    /// Triggers a bounded queue read for a blocked journal tap at `throughLc`: raises `read_lc`
+    /// and `full_read_lc` on head reach, or `read_lc` ONLY on timeout/unreachable.
+    @discardableResult
+    func catchUpForTap(throughLc: Int64) async -> Bool
+    /// Requests a queue drain for Row 8 unmatched pushed cards; returns `true` only when a drain
+    /// that started after this request completed by reaching the queue's head (§13.4 row 8).
     @discardableResult
     func requestCatchUp() async -> Bool
     /// Synchronous, non-blocking check of whether `key`'s current fold is hidden (never performs
@@ -143,21 +176,6 @@ public extension CountdownFactsSource {
         try await completeSignOut(for: accountTag)
     }
 
-    func recordAnswer(
-        _ answer: CountdownAnswer?,
-        for key: String,
-        fromRow: Bool,
-        expectedOwnership: CountdownOpOwnership?
-    ) async -> CountdownAnswerOutcome {
-        await recordAnswer(
-            answer, for: key, fromRow: fromRow, expectedOwnership: expectedOwnership, answerSeq: nil
-        )
-    }
-
-    func recordAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async -> CountdownAnswerOutcome {
-        await recordAnswer(answer, for: key, fromRow: fromRow, expectedOwnership: nil, answerSeq: nil)
-    }
-
     func isFoldHiddenSync(for key: String) -> Bool { false }
 }
 
@@ -168,12 +186,17 @@ public actor CountdownEffectsRunner {
 
     private struct WaitingTap: Sendable {
         enum Kind: Sendable { case cant, answer(CountdownAnswer?), plainReaction }
-        enum StopPhaseState: Sendable { case pending, running, done(OpOwnership?) }
+        enum StopPhaseState: Sendable { case pending, running, done }
         var id: Int
         var kind: Kind, fromRow: Bool
         var notificationID: String? = nil
         var fired: Bool, rang: Bool
         var expectedAccountTag: String? = nil
+        var unreadTarget: CountdownUnreadTarget? = nil
+        var momentServerMs: UInt64? = nil
+        var tappedWallMs: UInt64 = 0
+        var preallocatedLc: Int64? = nil
+        var lcAllocationDone: Bool = false
         var ownership: OpOwnership? = nil
         var ready: Bool = false
         var stopPhase: StopPhaseState = .pending
@@ -249,29 +272,12 @@ public actor CountdownEffectsRunner {
 
     private let hiddenKeysBox = HiddenKeysBox()
 
-    /// Process-wide strictly monotonic sequence for tap intake and answer write ordering (B3,
-    /// L2 r2 G2). Process-wide so relaunching a runner in the same process never reuses an older
-    /// sequence number against an already-recorded answer.
-    private final class MonotonicTapSequence: @unchecked Sendable {
-        static let shared = MonotonicTapSequence()
-        private let lock = NSLock()
-        private var nextValue: Int = 1
-
-        func next() -> Int {
-            lock.lock(); defer { lock.unlock() }
-            let value = nextValue
-            nextValue += 1
-            return value
-        }
-    }
-
     private struct PassSnapshot: Sendable {
         var ctx: CountdownPhoneContext, keys: [String], inputsByKey: [String: CountdownKeyInput]
         var revCounter: Int, records: [String: CountdownRecordContent], liveCards: [CountdownCardSnapshot]
-        /// Per-key active stop token observed when this snapshot began (or negative recovered token
-        /// for a pre-existing durable stop), so stop-intent closes and reconciliation never touch a
-        /// newer stop opened concurrently (L2 r2 G2).
-        var stopTokenByKey: [String: Int] = [:]
+        /// Per-key durable `stop_lc` observed when this snapshot began, so stop-intent closes and
+        /// reconciliation never touch a newer stop opened concurrently.
+        var stopLcByKey: [String: Int64] = [:]
         var allInputs: [CountdownKeyInput] { keys.compactMap { inputsByKey[$0] } }
         var totalLiveCards: Int { Set(liveCards.map(\.id)).count }
         func input(for key: String) -> CountdownKeyInput { inputsByKey[key] ?? CountdownKeyInput(key: key) }
@@ -285,7 +291,13 @@ public actor CountdownEffectsRunner {
 
     private var dirty = false, isLoopRunning = false, isStopped = false, startRefused = false
     private var loopTask: Task<Void, Never>?, boundaryTask: Task<Void, Never>?, eventsTask: Task<Void, Never>?
+    private var tapCatchUpTask: Task<Void, Never>?
+    private var tapCatchUpTargetLc: Int64?
+    private var tapCatchUpExhaustedLc: Int64?
+    private var tapCatchUpResetGeneration: UInt64 = 0
     private var scheduledBoundary: UInt64?
+    private var hasSweptOrphans = false
+    private var lastSweptAccountTag: String? = nil
     private var redrawPendingCardIDs = Set<String>(), everArmedKeys = Set<String>(), catchUpSatisfiedCardIDs = Set<String>()
     private var lastDrawnByCardID: [String: LastDrawnKey] = [:]
     private var inFlightRedrawByCardID: [String: LastDrawnKey] = [:]
@@ -294,24 +306,23 @@ public actor CountdownEffectsRunner {
     private var localStartInFlightKeys = Set<String>()
     private var waitingTaps: [String: [WaitingTap]] = [:]
     private var drainingWaitingTapKeys = Set<String>()
+    private var nextWaitingTapID: Int = 1
+    /// Best-effort incoming message notification IDs keyed by journal `lc`, removed if that tap
+    /// drains as `.ignored` (not a reminder row, whose removal is durable via `row_answered_nothing`).
+    private var incomingNotificationIDByLc: [Int64: String] = [:]
     /// Runner-tracked awaiting `notifications.add` calls and per-pass anti-spin guards.
     private var inFlightAdds: [String: (total: Int, unredacted: Int)] = [:]
     private var removedPendingIDsThisPass = Set<String>(), removedDeliveredIDsThisPass = Set<String>()
     private var failedOpCountsThisPass: [FailedOpKey: Int] = [:]
     private var lockDeferredKeysThisPass = Set<String>()
     private var signOutInterval: OSSignpostIntervalState?
-    /// Negative monotonic token counter for pre-existing durable stops recovered from disk, always
-    /// strictly less than every live tap sequence (`>= 1`) so live taps supersede them cleanly (L2 r2 G2).
-    private var nextRecoveredStopToken: Int = -1
-    /// Per-key monotonic tap sequence of the active Can't stop (mirrors model `stopLc == e.lc`, B3, L2 r2 G2).
-    private var stopTokenByKey: [String: Int] = [:]
-    /// Per-key highest tap sequence of an accepted In/Late answer that cleared/preempted older stops.
-    private var latestPositiveAnswerSeqByKey: [String: Int] = [:]
-    /// Per-key highest tap sequence submitted to `facts.recordAnswer` or plain reaction (L2 r2 G2).
-    private var latestSubmittedAnswerSeqByKey: [String: Int] = [:]
     /// Per-key FIFO async fence serializing durable local-state read-modify-writes (L2 r1 #6).
     private var keyStateFenceHeld = Set<String>()
     private var keyStateFenceWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    /// Per-key FIFO async fence serializing `lc` allocation for R5 waiting taps so a later tap
+    /// never overtakes an earlier waiting tap in journal order (`Properties.tapsTakenInOrder`).
+    private var waitingTapLcFenceHeld = Set<String>()
+    private var waitingTapLcFenceWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     /// Sign-out account tags whose durable open/close write failed and must be retried on the next
     /// trigger without dropping recovery work (L2 r1 #5).
     private var pendingSignOutRecoveryTags = Set<String>()
@@ -319,6 +330,9 @@ public actor CountdownEffectsRunner {
     /// Test-only gate pausing scheduled background passes so tests can observe lock-free triggers
     /// (`hide.atOnce`, leave's `removeFirst`) before any pass runs (L2 r1 F5).
     private var passesHeld = false
+    /// Test-only hook invoked during Can't after durable stop (`stop_lc`/`stop_mark`) write and
+    /// immediately before appending `.tap(.out)` to the journal (R1b crash-before-append pin).
+    private var beforeCantJournalAppendHook: (@Sendable (String, Int64) async -> Void)?
     #endif
     private(set) var passesRunCount = 0
 
@@ -361,6 +375,12 @@ public actor CountdownEffectsRunner {
             loopTask = Task { await self.runLoop() }
         }
     }
+
+    /// Test-only hook invoked during Can't after durable stop write and right before appending
+    /// `.tap(.out)` to the journal (R1b crash-before-append pin).
+    func setBeforeCantJournalAppendHook(_ hook: (@Sendable (String, Int64) async -> Void)?) {
+        beforeCantJournalAppendHook = hook
+    }
     #endif
 
     public func startObservingActivityEvents() {
@@ -389,6 +409,8 @@ public actor CountdownEffectsRunner {
         isStopped = true
         boundaryTask?.cancel(); boundaryTask = nil
         eventsTask?.cancel(); eventsTask = nil
+        tapCatchUpTask?.cancel(); tapCatchUpTask = nil; tapCatchUpTargetLc = nil; tapCatchUpExhaustedLc = nil
+        tapCatchUpResetGeneration &+= 1
         loopTask?.cancel(); loopTask = nil
         isLoopRunning = false; dirty = false
         endSignOutInterval(emitFallback: false)
@@ -403,11 +425,31 @@ public actor CountdownEffectsRunner {
     }
 
     public func runPassAndWait() async { schedulePass(); await waitUntilIdle() }
-    public func waitUntilIdle() async { while let task = loopTask { await task.value } }
+    public func waitUntilIdle() async {
+        while !isStopped, !Task.isCancelled, let task = loopTask { await task.value }
+    }
+
+    /// Awaits both the serial pass loop and any in-flight tap-triggered bounded queue catch-up
+    /// (plus the follow-up drain pass it schedules) until completely quiescent.
+    public func waitUntilSettled() async {
+        while !isStopped, !Task.isCancelled {
+            if let task = loopTask {
+                await task.value
+                continue
+            }
+            if let catchUp = tapCatchUpTask {
+                await catchUp.value
+                continue
+            }
+            break
+        }
+    }
 
     // MARK: Trigger Entry Points (plan §5.2 items 1–14)
 
     public func handleLaunch() async {
+        let launchFacts = await facts.snapshot()
+        await sweepOrphansIfNeeded(for: launchFacts.signedInAccountTag, force: true)
         for card in await activityKit.liveActivities() { redrawPendingCardIDs.insert(card.id) }
         triggerPass("launch")
     }
@@ -430,36 +472,52 @@ public actor CountdownEffectsRunner {
     }
 
     public func handleCant(
-        key: String, fromRow: Bool = false, notificationID: String? = nil, expectedAccountTag: String? = nil
+        key: String,
+        fromRow: Bool = false,
+        notificationID: String? = nil,
+        expectedAccountTag: String? = nil,
+        unreadTarget: CountdownUnreadTarget? = nil
     ) async {
-        let tapSeq = MonotonicTapSequence.shared.next()
+        let momentServerMs = clock.sampledServerNowMs()
+        let tappedWallMs = clock.wallNowMs()
         // Reserve FIFO position synchronously BEFORE any await when a local start or earlier
-        // waiting tap is active on this key (L2 r1 #6).
+        // waiting tap is active on this key (L2 r1 #6, R5).
         if isKeyDeferredForWaitingTap(key) {
+            let waitID = allocateWaitingTapID()
             waitingTaps[key, default: []].append(WaitingTap(
-                id: tapSeq, kind: .cant, fromRow: fromRow, notificationID: notificationID,
-                fired: false, rang: false, expectedAccountTag: expectedAccountTag, ownership: nil, ready: false
+                id: waitID, kind: .cant, fromRow: fromRow, notificationID: notificationID,
+                fired: false, rang: false, expectedAccountTag: expectedAccountTag,
+                unreadTarget: unreadTarget, momentServerMs: momentServerMs, tappedWallMs: tappedWallMs,
+                preallocatedLc: nil, ownership: nil, ready: false
             ))
             dirty = true
             let initialFacts = await facts.snapshot()
             let ownership = OpOwnership(initialFacts)
+            guard ownership.matchesSignedIn(initialFacts),
+                  let accountTag = initialFacts.signedInAccountTag, !accountTag.isEmpty
+            else {
+                removeWaitingTap(id: waitID, for: key)
+                await allocateWaitingTapLcsInFIFOOrder(for: key)
+                if !localStartInFlightKeys.contains(key), hasReadyWaitingTaps() { schedulePass() }
+                return
+            }
             if let expectedAccountTag {
-                guard ownership.matchesSignedIn(initialFacts),
-                      CountdownActivityRecord.matchesAccountTag(initialFacts.signedInAccountTag, cardAccountTag: expectedAccountTag)
-                else {
-                    removeWaitingTap(id: tapSeq, for: key)
+                guard CountdownActivityRecord.matchesAccountTag(accountTag, cardAccountTag: expectedAccountTag) else {
+                    removeWaitingTap(id: waitID, for: key)
+                    await allocateWaitingTapLcsInFIFOOrder(for: key)
                     if !localStartInFlightKeys.contains(key), hasReadyWaitingTaps() { schedulePass() }
                     return
                 }
             }
             resetPassGuards()
             let first = await cantFirstRemoval(for: key, ownership: ownership)
-            updateWaitingTap(id: tapSeq, for: key) { tap in
+            updateWaitingTap(id: waitID, for: key) { tap in
                 tap.fired = first.fired
                 tap.rang = first.rang
                 tap.ownership = ownership
                 tap.ready = true
             }
+            await allocateWaitingTapLcsInFIFOOrder(for: key)
             emit(Signposts.messagesCountdownStop, rule: CountdownEffectsRule.tapWaitsForStart)
             dirty = true
             if !localStartInFlightKeys.contains(key) {
@@ -470,22 +528,26 @@ public actor CountdownEffectsRunner {
         }
         let initialFacts = await facts.snapshot()
         let ownership = OpOwnership(initialFacts)
+        guard ownership.matchesSignedIn(initialFacts),
+              let accountTag = initialFacts.signedInAccountTag, !accountTag.isEmpty
+        else { return }
         if let expectedAccountTag {
-            guard ownership.matchesSignedIn(initialFacts),
-                  CountdownActivityRecord.matchesAccountTag(initialFacts.signedInAccountTag, cardAccountTag: expectedAccountTag)
-            else { return }
+            guard CountdownActivityRecord.matchesAccountTag(accountTag, cardAccountTag: expectedAccountTag) else { return }
         }
         resetPassGuards()
         let first = await cantFirstRemoval(for: key, ownership: ownership)
         if isKeyDeferredForWaitingTap(key) {
+            let waitID = allocateWaitingTapID()
             queueWaitingTap(
                 WaitingTap(
-                    id: tapSeq, kind: .cant, fromRow: fromRow, notificationID: notificationID,
+                    id: waitID, kind: .cant, fromRow: fromRow, notificationID: notificationID,
                     fired: first.fired, rang: first.rang, expectedAccountTag: expectedAccountTag,
-                    ownership: ownership, ready: true
+                    unreadTarget: unreadTarget, momentServerMs: momentServerMs, tappedWallMs: tappedWallMs,
+                    preallocatedLc: nil, lcAllocationDone: false, ownership: ownership, ready: true
                 ),
                 for: key
             )
+            await allocateWaitingTapLcsInFIFOOrder(for: key)
             if !localStartInFlightKeys.contains(key) {
                 await drainPendingCantStopPhases(for: key)
                 schedulePass()
@@ -493,45 +555,66 @@ public actor CountdownEffectsRunner {
             return
         }
         await takeCant(
-            key: key, tapSeq: tapSeq, fromRow: fromRow, notificationID: notificationID,
+            key: key, fromRow: fromRow, notificationID: notificationID,
             priorFired: first.fired, priorRang: first.rang,
-            expectedAccountTag: expectedAccountTag, expectedOwnership: ownership
+            momentServerMs: momentServerMs, tappedWallMs: tappedWallMs,
+            preallocatedLc: nil, expectedAccountTag: expectedAccountTag,
+            unreadTarget: unreadTarget, expectedOwnership: ownership
         )
         schedulePass()
     }
 
     public func handleAnswer(
-        _ answer: CountdownAnswer?, for key: String, fromRow: Bool = false,
-        notificationID: String? = nil, expectedAccountTag: String? = nil
+        _ answer: CountdownAnswer?,
+        for key: String,
+        fromRow: Bool = false,
+        notificationID: String? = nil,
+        expectedAccountTag: String? = nil,
+        unreadTarget: CountdownUnreadTarget? = nil
     ) async {
         if answer == .out {
-            await handleCant(key: key, fromRow: fromRow, notificationID: notificationID, expectedAccountTag: expectedAccountTag)
+            await handleCant(
+                key: key, fromRow: fromRow, notificationID: notificationID,
+                expectedAccountTag: expectedAccountTag, unreadTarget: unreadTarget
+            )
             return
         }
-        let tapSeq = MonotonicTapSequence.shared.next()
+        let momentServerMs = clock.sampledServerNowMs()
+        let tappedWallMs = clock.wallNowMs()
         // Reserve FIFO position synchronously BEFORE any await when waiting taps already exist (L2 r1 #6).
         if !(waitingTaps[key]?.isEmpty ?? true) {
+            let waitID = allocateWaitingTapID()
             waitingTaps[key, default: []].append(WaitingTap(
-                id: tapSeq, kind: .answer(answer), fromRow: fromRow, notificationID: notificationID,
-                fired: false, rang: false, expectedAccountTag: expectedAccountTag, ownership: nil, ready: false
+                id: waitID, kind: .answer(answer), fromRow: fromRow, notificationID: notificationID,
+                fired: false, rang: false, expectedAccountTag: expectedAccountTag,
+                unreadTarget: unreadTarget, momentServerMs: momentServerMs, tappedWallMs: tappedWallMs,
+                preallocatedLc: nil, ownership: nil, ready: false
             ))
             dirty = true
             let initialFacts = await facts.snapshot()
             let ownership = OpOwnership(initialFacts)
+            guard ownership.matchesSignedIn(initialFacts),
+                  let accountTag = initialFacts.signedInAccountTag, !accountTag.isEmpty
+            else {
+                removeWaitingTap(id: waitID, for: key)
+                await allocateWaitingTapLcsInFIFOOrder(for: key)
+                if !localStartInFlightKeys.contains(key), hasReadyWaitingTaps() { schedulePass() }
+                return
+            }
             if let expectedAccountTag {
-                guard ownership.matchesSignedIn(initialFacts),
-                      CountdownActivityRecord.matchesAccountTag(initialFacts.signedInAccountTag, cardAccountTag: expectedAccountTag)
-                else {
-                    removeWaitingTap(id: tapSeq, for: key)
+                guard CountdownActivityRecord.matchesAccountTag(accountTag, cardAccountTag: expectedAccountTag) else {
+                    removeWaitingTap(id: waitID, for: key)
+                    await allocateWaitingTapLcsInFIFOOrder(for: key)
                     if !localStartInFlightKeys.contains(key), hasReadyWaitingTaps() { schedulePass() }
                     return
                 }
             }
             resetPassGuards()
-            updateWaitingTap(id: tapSeq, for: key) { tap in
+            updateWaitingTap(id: waitID, for: key) { tap in
                 tap.ownership = ownership
                 tap.ready = true
             }
+            await allocateWaitingTapLcsInFIFOOrder(for: key)
             emit(Signposts.messagesCountdownStop, rule: CountdownEffectsRule.tapWaitsForStart)
             dirty = true
             if !localStartInFlightKeys.contains(key) { schedulePass() }
@@ -539,47 +622,54 @@ public actor CountdownEffectsRunner {
         }
         let initialFacts = await facts.snapshot()
         let ownership = OpOwnership(initialFacts)
+        guard ownership.matchesSignedIn(initialFacts),
+              let accountTag = initialFacts.signedInAccountTag, !accountTag.isEmpty
+        else { return }
         if let expectedAccountTag {
-            guard ownership.matchesSignedIn(initialFacts),
-                  CountdownActivityRecord.matchesAccountTag(initialFacts.signedInAccountTag, cardAccountTag: expectedAccountTag)
-            else { return }
+            guard CountdownActivityRecord.matchesAccountTag(accountTag, cardAccountTag: expectedAccountTag) else { return }
         }
         resetPassGuards()
         if !(waitingTaps[key]?.isEmpty ?? true) {
+            let waitID = allocateWaitingTapID()
             queueWaitingTap(
                 WaitingTap(
-                    id: tapSeq, kind: .answer(answer), fromRow: fromRow, notificationID: notificationID,
+                    id: waitID, kind: .answer(answer), fromRow: fromRow, notificationID: notificationID,
                     fired: false, rang: false, expectedAccountTag: expectedAccountTag,
-                    ownership: ownership, ready: true
+                    unreadTarget: unreadTarget, momentServerMs: momentServerMs, tappedWallMs: tappedWallMs,
+                    preallocatedLc: nil, lcAllocationDone: false, ownership: ownership, ready: true
                 ),
                 for: key
             )
+            await allocateWaitingTapLcsInFIFOOrder(for: key)
             if !localStartInFlightKeys.contains(key) { schedulePass() }
             return
         }
         await takeAnswer(
-            answer, for: key, tapSeq: tapSeq, fromRow: fromRow, notificationID: notificationID,
-            expectedAccountTag: expectedAccountTag, expectedOwnership: ownership
+            answer, for: key, fromRow: fromRow, notificationID: notificationID,
+            momentServerMs: momentServerMs, tappedWallMs: tappedWallMs,
+            preallocatedLc: nil, expectedAccountTag: expectedAccountTag,
+            unreadTarget: unreadTarget, expectedOwnership: ownership
         )
         schedulePass()
     }
 
     /// A plain emoji reaction replaced any prior In/Late answer on this countdown (plan §5.2 item 6).
     public func handlePlainReaction(key: String) async {
-        let tapSeq = MonotonicTapSequence.shared.next()
         if !(waitingTaps[key]?.isEmpty ?? true) {
+            let waitID = allocateWaitingTapID()
             waitingTaps[key, default: []].append(WaitingTap(
-                id: tapSeq, kind: .plainReaction, fromRow: false, notificationID: nil,
+                id: waitID, kind: .plainReaction, fromRow: false, notificationID: nil,
                 fired: false, rang: false, ownership: nil, ready: false
             ))
             dirty = true
             let initialFacts = await facts.snapshot()
             let ownership = OpOwnership(initialFacts)
             resetPassGuards()
-            updateWaitingTap(id: tapSeq, for: key) { tap in
+            updateWaitingTap(id: waitID, for: key) { tap in
                 tap.ownership = ownership
                 tap.ready = true
             }
+            await allocateWaitingTapLcsInFIFOOrder(for: key)
             emit(Signposts.messagesCountdownStop, rule: CountdownEffectsRule.tapWaitsForStart)
             dirty = true
             if !localStartInFlightKeys.contains(key) { schedulePass() }
@@ -589,17 +679,19 @@ public actor CountdownEffectsRunner {
         let ownership = OpOwnership(initialFacts)
         resetPassGuards()
         if !(waitingTaps[key]?.isEmpty ?? true) {
+            let waitID = allocateWaitingTapID()
             queueWaitingTap(
                 WaitingTap(
-                    id: tapSeq, kind: .plainReaction, fromRow: false, notificationID: nil,
+                    id: waitID, kind: .plainReaction, fromRow: false, notificationID: nil,
                     fired: false, rang: false, ownership: ownership, ready: true
                 ),
                 for: key
             )
+            await allocateWaitingTapLcsInFIFOOrder(for: key)
             if !localStartInFlightKeys.contains(key) { schedulePass() }
             return
         }
-        await takePlainReaction(for: key, tapSeq: tapSeq, expectedOwnership: ownership)
+        await takePlainReaction(for: key, expectedOwnership: ownership)
         schedulePass()
     }
 
@@ -829,7 +921,11 @@ public actor CountdownEffectsRunner {
         await drainReadyWaitingTaps()
 
         // Step 2: snapshot phone context, system lists, records, and durable facts.
+        // Sweep orphan journal buckets whenever the signed-in account changes (or on first pass).
         var snap = await captureSnapshot()
+        if await sweepOrphansIfNeeded(for: snap.ctx.signedInAccountTag) {
+            snap = await captureSnapshot()
+        }
         let passInterval = Signposts.signposter.beginInterval(Signposts.messagesCountdownPass, "\(snap.keys.count, privacy: .public)")
         defer { Signposts.signposter.endInterval(Signposts.messagesCountdownPass, passInterval) }
 
@@ -849,7 +945,82 @@ public actor CountdownEffectsRunner {
         if shouldAbortPass() { return }
         snap = await closeSignOutIfClean(snap)
 
-        // Step 5: multi-countdown budget/room + scope .pass until quiescent. Card ends and
+        // Step 5 (.leaveCut): repair leaves_seen > leaves_cut via CountdownOrder.leaveCutDecision
+        // (Reducer.swift:156, 1458-1464).
+        if let signedInTag = snap.ctx.signedInAccountTag,
+           !signedInTag.isEmpty,
+           CountdownEffects.signedIn(snap.ctx),
+           await facts.processPendingLeaveCuts(for: signedInTag)
+        {
+            if shouldAbortPass() { return }
+            let afterLeaveCut = await captureSnapshot()
+            snap = await reconcileAll(afterLeaveCut)
+        }
+
+        // Step 6 (.drain): drain ONLY the signed-in account's journal bucket in lc order
+        // (Reducer.swift:159-165). If the head tap waits for read_lc > head.lc, trigger a bounded
+        // read without blocking the pass and fall through to .promote and .pass.
+        if let signedInTag = snap.ctx.signedInAccountTag, !signedInTag.isEmpty {
+            drainLoop: while stepCount < maxSteps {
+                if shouldAbortPass() { return }
+                guard let head = await facts.headJournalEntry(for: signedInTag) else { break drainLoop }
+                let hasOwnDeliveredRow: Bool
+                if case .tap(let tap) = head.kind {
+                    hasOwnDeliveredRow = snap.inputsByKey[tap.key].map {
+                        CountdownEffects.hasOwnDeliveredRow($0, snap.ctx)
+                    } ?? false
+                } else {
+                    hasOwnDeliveredRow = false
+                }
+                let drainOwnership = OpOwnership(snap.ctx)
+                let drainOutcome = await facts.drainJournalEntry(
+                    head,
+                    accountTag: signedInTag,
+                    expectedOwnership: drainOwnership,
+                    hasOwnDeliveredRow: hasOwnDeliveredRow
+                )
+                switch drainOutcome {
+                case .blockedWaitingForRead(let entryLc):
+                    startTapCatchUpIfNeeded(throughLc: entryLc)
+                    break drainLoop
+                case .drained(let affectedKey, let answerAccepted, _, _):
+                    if tapCatchUpExhaustedLc == head.lc {
+                        tapCatchUpExhaustedLc = nil
+                    }
+                    await facts.removeJournalEntry(accountTag: signedInTag, lc: head.lc)
+                    if let notifID = incomingNotificationIDByLc.removeValue(forKey: head.lc), !answerAccepted {
+                        markAndRemoveNotifications(pendingID: nil, deliveredID: notifID)
+                    }
+                    if let key = affectedKey {
+                        await rewriteRecordIfPresent(for: key, ownership: drainOwnership)
+                    }
+                    let afterDrain = await captureSnapshot()
+                    snap = await reconcileAll(afterDrain)
+                    stepCount += 1
+                case .ownershipMismatch:
+                    let latestFacts = await facts.snapshot()
+                    if !drainOwnership.matches(latestFacts) {
+                        dirty = true
+                    }
+                    break drainLoop
+                }
+            }
+        }
+        if shouldAbortPass() { return }
+
+        // Step 7 (.promote): promote unread actions whose countdown is now held in one transaction
+        // per key in ascending lc order (Reducer.swift:166, 1436-1457).
+        if let signedInTag = snap.ctx.signedInAccountTag,
+           !signedInTag.isEmpty,
+           CountdownEffects.signedIn(snap.ctx),
+           await facts.promotePendingUnread(for: signedInTag)
+        {
+            if shouldAbortPass() { return }
+            let afterPromote = await captureSnapshot()
+            snap = await reconcileAll(afterPromote)
+        }
+
+        // Step 8: multi-countdown budget/room + scope .pass until quiescent. Card ends and
         // reminder/row removals run across all keys BEFORE record writes/adds/redraws/starts so a
         // failing record write can never starve an end or removal (L2 r1 #7, L2 r2 G4).
         while stepCount < maxSteps {
@@ -901,13 +1072,16 @@ public actor CountdownEffectsRunner {
             let outstandingCards = Self.outstandingUnmatchedCards(in: snap, satisfied: catchUpSatisfiedCardIDs)
             if !outstandingCards.isEmpty {
                 attemptedCatchUpThisPass = true
-                let succeeded = await facts.requestCatchUp()
+                _ = await facts.requestCatchUp()
                 if !Task.isCancelled, !isStopped {
                     let postSnap = await captureSnapshot()
                     var shouldContinue = false
                     for item in outstandingCards {
                         let liveCard = postSnap.liveCards.first { $0.id == item.cardID }
-                        if succeeded && postSnap.ctx.fullReadLc >= item.seenLc {
+                        // An overlapping full drain that already reached head satisfies Row 8
+                        // (`fullReadLc >= seenLc`) even when `requestCatchUp()` returned `false`
+                        // because a drain was already in progress (`queueDrains > 0`).
+                        if postSnap.ctx.fullReadLc >= item.seenLc {
                             catchUpSatisfiedCardIDs.insert(item.cardID)
                             shouldContinue = true
                         } else if liveCard == nil {
@@ -1083,8 +1257,73 @@ public actor CountdownEffectsRunner {
 
     // MARK: Step Helpers (Snapshot, Reconcile, Sign-Out Close, Boundary)
 
+    @discardableResult
+    private func sweepOrphansIfNeeded(for signedInAccountTag: String?, force: Bool = false) async -> Bool {
+        let accountChanged = lastSweptAccountTag != signedInAccountTag
+        guard force || !hasSweptOrphans || accountChanged else { return false }
+        hasSweptOrphans = true
+        lastSweptAccountTag = signedInAccountTag
+        if accountChanged {
+            tapCatchUpExhaustedLc = nil
+            tapCatchUpResetGeneration &+= 1
+        }
+        await facts.sweepOrphanJournalBuckets(keepingAccountTag: signedInAccountTag)
+        return true
+    }
+
+    private func startTapCatchUpIfNeeded(throughLc: Int64) {
+        if tapCatchUpTask != nil {
+            return
+        }
+        if tapCatchUpExhaustedLc == throughLc {
+            return
+        }
+        tapCatchUpTargetLc = throughLc
+        let generation = tapCatchUpResetGeneration
+        let factsRef = self.facts
+        let task = Task { [weak self] in
+            _ = await factsRef.catchUpForTap(throughLc: throughLc)
+            await self?.finishTapCatchUp(targetLc: throughLc, generation: generation)
+        }
+        tapCatchUpTask = task
+    }
+
+    private func finishTapCatchUp(targetLc: Int64, generation: UInt64) async {
+        defer {
+            if tapCatchUpTargetLc == targetLc {
+                tapCatchUpTask = nil
+                tapCatchUpTargetLc = nil
+            }
+        }
+        guard !isStopped, !Task.isCancelled else { return }
+        let postSnap = await facts.snapshot()
+        guard !isStopped, !Task.isCancelled else { return }
+        let readAdvanced = postSnap.readLc > targetLc
+        let headStillBlocked: Bool
+        if let tag = postSnap.signedInAccountTag, !tag.isEmpty,
+           let head = await facts.headJournalEntry(for: tag),
+           case .tap = head.kind,
+           head.lc == targetLc,
+           !readAdvanced
+        {
+            headStillBlocked = true
+        } else {
+            headStillBlocked = false
+        }
+        if headStillBlocked && generation == tapCatchUpResetGeneration {
+            // Bounded stop rule: catch-up finished without advancing `read_lc` past `targetLc`
+            // (offline / no-op read that never started), and no external trigger arrived meanwhile.
+            // Wait for the next external trigger (`resetPassGuards()`) instead of spinning.
+            tapCatchUpExhaustedLc = targetLc
+            return
+        }
+        if tapCatchUpExhaustedLc == targetLc {
+            tapCatchUpExhaustedLc = nil
+        }
+        schedulePass()
+    }
+
     private func captureSnapshot() async -> PassSnapshot {
-        let tokensAtStart = stopTokenByKey
         let hiddenGenBefore = hiddenKeysBox.currentGeneration()
         let factsSnap = await facts.snapshot()
         if factsSnap.signedInAccountTag == nil {
@@ -1157,20 +1396,11 @@ public actor CountdownEffectsRunner {
                 senderBlocked: factsSnap.blockedKeys.contains(key)
             )
         }
-        var snapStopTokens: [String: Int] = [:]
-        snapStopTokens.reserveCapacity(sortedKeys.count)
+        var snapStopLcs: [String: Int64] = [:]
+        snapStopLcs.reserveCapacity(sortedKeys.count)
         for key in sortedKeys {
-            let local = factsSnap.localByKey[key] ?? CountdownLocalState()
-            let hadDurableStop = local.stopMark || local.stopRemoveOpen || !local.stopEndOpen.isEmpty
-            if let startToken = tokensAtStart[key] {
-                snapStopTokens[key] = startToken
-            } else if hadDurableStop {
-                if stopTokenByKey[key] == nil {
-                    let recovered = nextRecoveredStopToken
-                    nextRecoveredStopToken -= 1
-                    stopTokenByKey[key] = recovered
-                    snapStopTokens[key] = recovered
-                }
+            if let stopLc = factsSnap.localByKey[key]?.stopLc {
+                snapStopLcs[key] = stopLc
             }
         }
         let allLiveIDs = Set(liveCards.map(\.id))
@@ -1179,7 +1409,7 @@ public actor CountdownEffectsRunner {
         lastDrawnByCardID = lastDrawnByCardID.filter { allLiveIDs.contains($0.key) }
         return PassSnapshot(
             ctx: ctx, keys: sortedKeys, inputsByKey: inputsByKey, revCounter: revCounter,
-            records: records, liveCards: liveCards, stopTokenByKey: snapStopTokens
+            records: records, liveCards: liveCards, stopLcByKey: snapStopLcs
         )
     }
 
@@ -1204,7 +1434,7 @@ public actor CountdownEffectsRunner {
                 await acquireKeyStateFence(for: key)
                 defer { releaseKeyStateFence(for: key) }
                 let latestFacts = await facts.snapshot()
-                if stopTokenByKey[key] != snap.stopTokenByKey[key] {
+                if latestFacts.localByKey[key]?.stopLc != snap.stopLcByKey[key] {
                     // A stop opened or lifted concurrently while this snapshot was in flight: do
                     // not apply stale system lists over the newer stop state; let a fresh pass run.
                     dirty = true
@@ -1212,10 +1442,13 @@ public actor CountdownEffectsRunner {
                     var currentInput = input
                     currentInput.local = latestFacts.localByKey[key] ?? CountdownLocalState()
                     var currentCtx = snap.ctx
-                    currentCtx.readLc = latestFacts.readLc
-                    currentCtx.fullReadLc = latestFacts.fullReadLc
-                    currentCtx.nextLc = latestFacts.nextLc
+                    currentCtx.readLc = max(currentCtx.readLc, latestFacts.readLc)
+                    currentCtx.fullReadLc = max(currentCtx.fullReadLc, latestFacts.fullReadLc)
+                    currentCtx.nextLc = max(currentCtx.nextLc, latestFacts.nextLc)
                     currentCtx.signOutOpenForAccountTag = latestFacts.signOutOpenForAccountTag
+                    snap.ctx.readLc = currentCtx.readLc
+                    snap.ctx.fullReadLc = currentCtx.fullReadLc
+                    snap.ctx.nextLc = currentCtx.nextLc
                     let rec = CountdownEffects.reconciled(currentInput, currentCtx)
                     if rec.changed {
                         if !Self.shouldSkipCreatingLocalState(
@@ -1335,6 +1568,12 @@ public actor CountdownEffectsRunner {
 
     // MARK: R5 Waiting Taps & Fast Paths (§13.7, §13.9, R5)
 
+    private func allocateWaitingTapID() -> Int {
+        let id = nextWaitingTapID
+        nextWaitingTapID += 1
+        return id
+    }
+
     private func hasReadyWaitingTaps() -> Bool {
         waitingTaps.contains { key, queue in
             !localStartInFlightKeys.contains(key)
@@ -1362,14 +1601,47 @@ public actor CountdownEffectsRunner {
         waitingTaps[key] = queue.isEmpty ? nil : queue
     }
 
-    /// Runs the stop part (stop mark and stop intents under the state fence, lock-free `13.4#8a`
-    /// card ends, and stop fast path) of every ready queued `.cant` tap for `key` at once before
-    /// any queued answer write runs, so a card end never waits behind an earlier answer (L2 r1 #6, I1 #1).
+    /// Allocates journal `lc` values for ready waiting taps on `key` in strict FIFO arrival order
+    /// (stopping at the first unready entry) so a later tap can never receive a lower `lc` than an
+    /// earlier tap still suspended inside intake (`cantFirstRemoval`; R5, `Properties.tapsTakenInOrder`).
+    private func allocateWaitingTapLcsInFIFOOrder(for key: String) async {
+        await acquireWaitingTapLcFence(for: key)
+        defer { releaseWaitingTapLcFence(for: key) }
+        while !isStopped {
+            guard let queue = waitingTaps[key],
+                  let target = queue.first(where: { !$0.lcAllocationDone })
+            else { return }
+            guard target.ready else { return }
+            switch target.kind {
+            case .plainReaction:
+                updateWaitingTap(id: target.id, for: key) { tap in
+                    tap.lcAllocationDone = true
+                }
+            case .cant, .answer:
+                if let accountTag = target.ownership?.accountTag, !accountTag.isEmpty {
+                    let lc = await facts.allocateTapLc(for: accountTag)
+                    updateWaitingTap(id: target.id, for: key) { tap in
+                        tap.preallocatedLc = lc
+                        tap.lcAllocationDone = true
+                    }
+                } else {
+                    updateWaitingTap(id: target.id, for: key) { tap in
+                        tap.lcAllocationDone = true
+                    }
+                }
+            }
+        }
+    }
+
+    /// Runs the stop + journal append part of every ready queued `.cant` tap for `key` at once
+    /// before any queued answer append runs, so a card end never waits behind an earlier tap
+    /// (L2 r1 #6, I1 #1). Requires `lcAllocationDone` so FIFO `lc` order is already locked in.
     private func drainPendingCantStopPhases(for key: String) async {
+        await allocateWaitingTapLcsInFIFOOrder(for: key)
         while !isStopped, !localStartInFlightKeys.contains(key) {
             guard let queue = waitingTaps[key],
                   let tap = queue.first(where: { entry in
-                      if case .cant = entry.kind, entry.ready, case .pending = entry.stopPhase {
+                      if case .cant = entry.kind, entry.ready, entry.lcAllocationDone, case .pending = entry.stopPhase {
                           return true
                       }
                       return false
@@ -1378,13 +1650,17 @@ public actor CountdownEffectsRunner {
             updateWaitingTap(id: tap.id, for: key) { entry in
                 entry.stopPhase = .running
             }
-            let stopOwnership = await runCantStopPhase(
-                key: key, tapSeq: tap.id, fromRow: tap.fromRow,
+            await takeCant(
+                key: key, fromRow: tap.fromRow, notificationID: tap.notificationID,
                 priorFired: tap.fired, priorRang: tap.rang,
-                expectedAccountTag: tap.expectedAccountTag, expectedOwnership: tap.ownership
+                momentServerMs: tap.momentServerMs, tappedWallMs: tap.tappedWallMs,
+                preallocatedLc: tap.preallocatedLc,
+                expectedAccountTag: tap.expectedAccountTag,
+                unreadTarget: tap.unreadTarget,
+                expectedOwnership: tap.ownership
             )
             updateWaitingTap(id: tap.id, for: key) { entry in
-                entry.stopPhase = .done(stopOwnership)
+                entry.stopPhase = .done
             }
         }
     }
@@ -1404,28 +1680,25 @@ public actor CountdownEffectsRunner {
                 // Peek head and remove ONLY AFTER processing finishes so concurrent taps never
                 // jump ahead of an entry being processed (L2 r1 #6).
                 while !isStopped, !localStartInFlightKeys.contains(key), let tap = waitingTaps[key]?.first, tap.ready {
-                    // Run the stop phase of every ready queued Can't at once BEFORE any queued
-                    // answer write, then execute answer writes in tap order (I1 #1).
+                    await allocateWaitingTapLcsInFIFOOrder(for: key)
                     await drainPendingCantStopPhases(for: key)
                     guard !isStopped, !localStartInFlightKeys.contains(key),
-                          let currentTap = waitingTaps[key]?.first, currentTap.id == tap.id
+                          let currentTap = waitingTaps[key]?.first, currentTap.id == tap.id, currentTap.lcAllocationDone
                     else { break }
                     switch currentTap.kind {
                     case .cant:
                         switch currentTap.stopPhase {
-                        case .done(let stopOwnership):
-                            if let stopOwnership {
-                                await finishCantAnswer(
-                                    key: key, tapSeq: currentTap.id, fromRow: currentTap.fromRow,
-                                    notificationID: currentTap.notificationID, ownership: stopOwnership
-                                )
-                            }
+                        case .done:
+                            break
                         case .pending:
                             await takeCant(
-                                key: key, tapSeq: currentTap.id, fromRow: currentTap.fromRow,
-                                notificationID: currentTap.notificationID,
+                                key: key, fromRow: currentTap.fromRow, notificationID: currentTap.notificationID,
                                 priorFired: currentTap.fired, priorRang: currentTap.rang,
-                                expectedAccountTag: currentTap.expectedAccountTag, expectedOwnership: currentTap.ownership
+                                momentServerMs: currentTap.momentServerMs, tappedWallMs: currentTap.tappedWallMs,
+                                preallocatedLc: currentTap.preallocatedLc,
+                                expectedAccountTag: currentTap.expectedAccountTag,
+                                unreadTarget: currentTap.unreadTarget,
+                                expectedOwnership: currentTap.ownership
                             )
                         case .running:
                             await Task.yield()
@@ -1433,12 +1706,15 @@ public actor CountdownEffectsRunner {
                         }
                     case .answer(let answer):
                         await takeAnswer(
-                            answer, for: key, tapSeq: currentTap.id, fromRow: currentTap.fromRow,
-                            notificationID: currentTap.notificationID,
-                            expectedAccountTag: currentTap.expectedAccountTag, expectedOwnership: currentTap.ownership
+                            answer, for: key, fromRow: currentTap.fromRow, notificationID: currentTap.notificationID,
+                            momentServerMs: currentTap.momentServerMs, tappedWallMs: currentTap.tappedWallMs,
+                            preallocatedLc: currentTap.preallocatedLc,
+                            expectedAccountTag: currentTap.expectedAccountTag,
+                            unreadTarget: currentTap.unreadTarget,
+                            expectedOwnership: currentTap.ownership
                         )
                     case .plainReaction:
-                        await takePlainReaction(for: key, tapSeq: currentTap.id, expectedOwnership: currentTap.ownership)
+                        await takePlainReaction(for: key, expectedOwnership: currentTap.ownership)
                     }
                     removeWaitingTap(id: currentTap.id, for: key)
                 }
@@ -1462,37 +1738,38 @@ public actor CountdownEffectsRunner {
         return (fired, rang)
     }
 
+    /// Can't intake (§13.7, R1b, R5): lock-free first removal -> durable stop (`stop_lc` and
+    /// `stop_mark` together, leaving `rem` unchanged so a crash before journal append consumes an
+    /// armed reminder on relaunch) -> append `.tap(.out)` to the journal -> record reminder removal
+    /// -> lock-free 13.4#8a card ends -> stop fast path -> record rewrite.
     private func takeCant(
-        key: String, tapSeq: Int, fromRow: Bool, notificationID: String?, priorFired: Bool, priorRang: Bool,
-        expectedAccountTag: String? = nil, expectedOwnership: OpOwnership? = nil
+        key: String,
+        fromRow: Bool,
+        notificationID: String?,
+        priorFired: Bool,
+        priorRang: Bool,
+        momentServerMs: UInt64?,
+        tappedWallMs: UInt64,
+        preallocatedLc: Int64?,
+        expectedAccountTag: String? = nil,
+        unreadTarget: CountdownUnreadTarget? = nil,
+        expectedOwnership: OpOwnership? = nil
     ) async {
-        guard let ownership = await runCantStopPhase(
-            key: key, tapSeq: tapSeq, fromRow: fromRow,
-            priorFired: priorFired, priorRang: priorRang,
-            expectedAccountTag: expectedAccountTag, expectedOwnership: expectedOwnership
-        ) else { return }
-        await finishCantAnswer(
-            key: key, tapSeq: tapSeq, fromRow: fromRow, notificationID: notificationID, ownership: ownership
-        )
-    }
-
-    private func runCantStopPhase(
-        key: String, tapSeq: Int, fromRow: Bool, priorFired: Bool, priorRang: Bool,
-        expectedAccountTag: String? = nil, expectedOwnership: OpOwnership? = nil
-    ) async -> OpOwnership? {
         let snap = await captureSnapshot()
-        guard CountdownEffects.signedIn(snap.ctx) else { return nil }
+        guard CountdownEffects.signedIn(snap.ctx),
+              let accountTag = snap.ctx.signedInAccountTag, !accountTag.isEmpty
+        else { return }
         let ownership = expectedOwnership ?? OpOwnership(snap.ctx)
-        guard ownership.matchesSignedIn(snap.ctx) else { return nil }
+        guard ownership.matchesSignedIn(snap.ctx) else { return }
         if let expectedAccountTag {
-            guard CountdownActivityRecord.matchesAccountTag(snap.ctx.signedInAccountTag, cardAccountTag: expectedAccountTag) else { return nil }
+            guard CountdownActivityRecord.matchesAccountTag(accountTag, cardAccountTag: expectedAccountTag) else { return }
         }
         let input = snap.input(for: key)
         let second = await cantFirstRemoval(for: key, ownership: ownership)
-        guard !isStopped else { return nil }
+        guard !isStopped else { return }
 
         let freshSnap = await captureSnapshot()
-        guard !isStopped, ownership.matchesSignedIn(freshSnap.ctx) else { return nil }
+        guard !isStopped, ownership.matchesSignedIn(freshSnap.ctx) else { return }
         let freshInput = freshSnap.inputsByKey[key] ?? input
         let ownCardIDs = CountdownEffects.cardsForSignedInAccount(freshInput, freshSnap.ctx).map(\.id)
         let ownDeliveredRow = freshInput.deliveredRow.map {
@@ -1503,38 +1780,83 @@ public actor CountdownEffectsRunner {
         // incoming countdown message notification (L2 r1 #11).
         let rangNow = fromRow || priorRang || second.rang || ownDeliveredRow
 
-        // 1. Durably persist the stop mark and open stop intents under the per-key state fence
-        //    before card ends or answer wait (R5 / B3 / L2 r1 #6 / L2 r2 G2).
+        let tapLc: Int64
+        if let preallocatedLc {
+            tapLc = preallocatedLc
+        } else {
+            guard let allocated = await facts.allocateTapLc(for: accountTag) else { return }
+            tapLc = allocated
+        }
+        guard !isStopped else { return }
+
+        // 1. Durably persist stop_lc and stop_mark together BEFORE journal append, leaving
+        //    `local.rem` untouched until the journal append succeeds so a crash before append
+        //    consumes an armed reminder via `reconciled` (R1b / G8).
         var persistedLocal: CountdownLocalState?
         do {
             await acquireKeyStateFence(for: key)
             defer { releaseKeyStateFence(for: key) }
             let latestFacts = await facts.snapshot()
-            if !isStopped, ownership.matchesSignedIn(latestFacts),
-               (latestPositiveAnswerSeqByKey[key] ?? 0) <= tapSeq,
-               (latestSubmittedAnswerSeqByKey[key] ?? 0) <= tapSeq,
-               (stopTokenByKey[key] ?? Int.min) <= tapSeq {
-                stopTokenByKey[key] = tapSeq
+            if !isStopped, ownership.matchesSignedIn(latestFacts) {
                 var local = latestFacts.localByKey[key] ?? freshInput.local
-                local.stopMark = true
-                local.stopRemoveOpen = true
-                for id in ownCardIDs {
-                    if !local.stopEndOpen.contains(id) { local.stopEndOpen.append(id) }
-                    if !local.endingCardIDs.contains(id) { local.endingCardIDs.append(id) }
+                if (local.stopLc ?? Int64.min) <= tapLc {
+                    local.stopLc = tapLc
+                    local.stopMark = true
+                    local.stopRemoveOpen = true
+                    for id in ownCardIDs {
+                        if !local.stopEndOpen.contains(id) { local.stopEndOpen.append(id) }
+                        if !local.endingCardIDs.contains(id) { local.endingCardIDs.append(id) }
+                    }
+                    await facts.saveLocalState(
+                        local, for: key, accountTag: latestFacts.signedInAccountTag,
+                        expectedGeneration: latestFacts.effectsGeneration
+                    )
+                    persistedLocal = local
                 }
-                CountdownEffects.recordResult(&local, result: .removed(.fired, fired: firedNow, rang: rangNow), byOp: false)
-                await facts.saveLocalState(
-                    local, for: key, accountTag: latestFacts.signedInAccountTag,
-                    expectedGeneration: latestFacts.effectsGeneration
-                )
-                persistedLocal = local
             }
         }
-        guard !isStopped, let persistedLocal else { return nil }
+        guard !isStopped, let persistedLocal else { return }
 
-        // 2. R5 design (b): immediately issue every lock-free 13.4#8a end for `key` at once so a
-        //    stalled end never delays the others, then close stop intents BEFORE answer validation,
-        //    catch-up/network wait, or redraw (L2 r2 G1).
+        #if DEBUG
+        if let hook = beforeCantJournalAppendHook {
+            await hook(key, tapLc)
+        }
+        guard !isStopped else { return }
+        #endif
+
+        // Re-verify ownership right before appending to the journal so a sign-out or account
+        // switch during durable stop persistence never recreates the signed-out account's bucket
+        // or appends under a stale session epoch (B1, B2).
+        let preAppendFacts = await facts.snapshot()
+        guard !isStopped, ownership.matchesSignedIn(preAppendFacts) else { return }
+
+        // 2. Append `.tap(.out)` to the journal at `tapLc`, then record the reminder removal
+        //    matching `Reducer.swift:1196-1200`.
+        let foldHeld = freshInput.fold?.held == true
+        guard let appended = await facts.appendJournalTap(
+            accountTag: accountTag,
+            key: key,
+            answer: .out,
+            momentServerMs: momentServerMs,
+            fromRow: fromRow,
+            postEnd: false,
+            unread: !foldHeld,
+            unreadTarget: foldHeld ? nil : unreadTarget,
+            tappedWallMs: tappedWallMs,
+            preallocatedLc: tapLc
+        ) else { return }
+        if let notificationID, !notificationID.isEmpty {
+            incomingNotificationIDByLc[appended.lc] = notificationID
+        }
+        guard !isStopped else { return }
+
+        await mutateLocalState(for: key, ownership: ownership, onlyIfChanged: true) { current in
+            CountdownEffects.recordResult(&current, result: .removed(.fired, fired: firedNow, rang: rangNow), byOp: false)
+        }
+        guard !isStopped else { return }
+
+        // 3. R5 design (b): immediately issue every lock-free 13.4#8a end for `key` at once so a
+        //    stalled end never delays the others, then close stop intents under the lock/deadline.
         var stoppedInput = freshInput; stoppedInput.local = persistedLocal
         let stopEnds = CountdownEffects.desired(
             stoppedInput, freshSnap.ctx, totalLiveCards: freshSnap.totalLiveCards, config
@@ -1553,190 +1875,102 @@ public actor CountdownEffectsRunner {
                 }
                 await group.waitForAll()
             }
-            guard !isStopped else { return nil }
+            guard !isStopped else { return }
         }
-        await runStopFastPath(key: key, stopToken: tapSeq, ownership: ownership)
-        guard !isStopped else { return nil }
-        return ownership
-    }
-
-    private func finishCantAnswer(
-        key: String, tapSeq: Int, fromRow: Bool, notificationID: String?, ownership: OpOwnership
-    ) async {
-        // 3. Validate and record the answer (may await DB lookup / network catch-up), fenced by
-        //    decision-time `OpOwnership` and per-key `tapSeq` so stale writes drop (L2 r2 F1, G2).
-        //    A queued Can't whose stop phase already ran still submits `.out` in tap order even
-        //    when a later queued Can't already advanced `stopTokenByKey[key]` (I1 #1).
-        let preAnswerFacts = await facts.snapshot()
-        guard !isStopped, ownership.matchesSignedIn(preAnswerFacts) else { return }
-        guard (latestSubmittedAnswerSeqByKey[key] ?? 0) < tapSeq,
-              (latestPositiveAnswerSeqByKey[key] ?? 0) < tapSeq
-        else { return }
-        latestSubmittedAnswerSeqByKey[key] = tapSeq
-        let fromNotification = fromRow || (notificationID != nil)
-        let outcome = await facts.recordAnswer(
-            .out, for: key, fromRow: fromNotification, expectedOwnership: ownership, answerSeq: tapSeq
-        )
+        await runStopFastPath(key: key, stopLc: appended.lc, ownership: ownership)
         guard !isStopped else { return }
-
-        let supersededBeforeFence = (latestSubmittedAnswerSeqByKey[key] ?? 0) > tapSeq
-            || (stopTokenByKey[key] ?? Int.min) > tapSeq
-            || (latestPositiveAnswerSeqByKey[key] ?? 0) > tapSeq
-        // A rejected tap on the incoming countdown message notification removes that row by its real ID (L2 r1 #11).
-        if let notificationID, !notificationID.isEmpty, outcome != .accepted, !supersededBeforeFence {
-            markAndRemoveNotifications(pendingID: nil, deliveredID: notificationID)
-        }
-
-        // Model lift rule (`Reducer.swift:1525-1539`): only an unanswerable Can't lifts its own
-        // stop (carrying `tapSeq` == active `stopTokenByKey[key]`); a late Can't keeps the stop.
-        let markRowNothing = fromRow && !supersededBeforeFence && (outcome == .ignoredNotAnswerable || outcome == .ignoredLate)
-        do {
-            await acquireKeyStateFence(for: key)
-            defer { releaseKeyStateFence(for: key) }
-            let postFacts = await facts.snapshot()
-            if !isStopped, ownership.matchesSignedIn(postFacts) {
-                let activeStopToken = stopTokenByKey[key]
-                let supersededNow = (latestSubmittedAnswerSeqByKey[key] ?? 0) > tapSeq
-                    || (activeStopToken ?? Int.min) > tapSeq
-                    || (latestPositiveAnswerSeqByKey[key] ?? 0) > tapSeq
-                let shouldLiftStop = !supersededNow && outcome == .ignoredNotAnswerable && activeStopToken == tapSeq
-                let shouldMarkRow = markRowNothing && !supersededNow
-                if shouldLiftStop || shouldMarkRow {
-                    if shouldLiftStop { stopTokenByKey[key] = nil }
-                    var updated = postFacts.localByKey[key] ?? CountdownLocalState()
-                    let before = updated
-                    if shouldLiftStop { Self.clearStop(in: &updated, clearMark: true) }
-                    if shouldMarkRow { updated.rowAnsweredNothing = true }
-                    if updated != before {
-                        await facts.saveLocalState(
-                            updated, for: key, accountTag: postFacts.signedInAccountTag,
-                            expectedGeneration: postFacts.effectsGeneration
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4. Redraw the App Group record only after stop ends and answer settlement.
-        guard (latestSubmittedAnswerSeqByKey[key] ?? 0) <= tapSeq,
-              (stopTokenByKey[key] ?? Int.min) <= tapSeq,
-              (latestPositiveAnswerSeqByKey[key] ?? 0) <= tapSeq
-        else { return }
         await rewriteRecordIfPresent(for: key, ownership: ownership)
     }
 
     private func takeAnswer(
-        _ answer: CountdownAnswer?, for key: String, tapSeq: Int, fromRow: Bool, notificationID: String?,
-        expectedAccountTag: String? = nil, expectedOwnership: OpOwnership? = nil
+        _ answer: CountdownAnswer?,
+        for key: String,
+        fromRow: Bool,
+        notificationID: String?,
+        momentServerMs: UInt64?,
+        tappedWallMs: UInt64,
+        preallocatedLc: Int64?,
+        expectedAccountTag: String? = nil,
+        unreadTarget: CountdownUnreadTarget? = nil,
+        expectedOwnership: OpOwnership? = nil
     ) async {
         let preSnap = await captureSnapshot()
         let ownership = expectedOwnership ?? OpOwnership(preSnap.ctx)
-        guard ownership.matchesSignedIn(preSnap.ctx) else { return }
-        if let expectedAccountTag {
-            guard CountdownEffects.signedIn(preSnap.ctx),
-                  CountdownActivityRecord.matchesAccountTag(preSnap.ctx.signedInAccountTag, cardAccountTag: expectedAccountTag)
-            else { return }
-        }
-        guard (latestSubmittedAnswerSeqByKey[key] ?? 0) < tapSeq,
-              (stopTokenByKey[key] ?? Int.min) < tapSeq
+        guard ownership.matchesSignedIn(preSnap.ctx),
+              let accountTag = preSnap.ctx.signedInAccountTag, !accountTag.isEmpty
         else { return }
-        latestSubmittedAnswerSeqByKey[key] = tapSeq
+        if let expectedAccountTag {
+            guard CountdownActivityRecord.matchesAccountTag(accountTag, cardAccountTag: expectedAccountTag) else { return }
+        }
         let fromNotification = fromRow || (notificationID != nil)
         emitEvent(Signposts.messagesCountdownAnswer, fromNotification ? "notification" : "app")
-        let outcome = await facts.recordAnswer(
-            answer, for: key, fromRow: fromNotification, expectedOwnership: ownership, answerSeq: tapSeq
-        )
+        let fold = preSnap.inputsByKey[key]?.fold
+        let foldHeld = fold?.held == true
+        let postEnd = answer == nil
+            && foldHeld
+            && fold?.state == .running
+            && (momentServerMs.map { $0 >= (fold?.endServerMs ?? UInt64.max) } ?? false)
+        guard let appended = await facts.appendJournalTap(
+            accountTag: accountTag,
+            key: key,
+            answer: CountdownJournalAnswer(answer),
+            momentServerMs: momentServerMs,
+            fromRow: fromRow,
+            postEnd: postEnd,
+            unread: !foldHeld,
+            unreadTarget: foldHeld ? nil : unreadTarget,
+            tappedWallMs: tappedWallMs,
+            preallocatedLc: preallocatedLc
+        ) else { return }
+        if let notificationID, !notificationID.isEmpty {
+            incomingNotificationIDByLc[appended.lc] = notificationID
+        }
         guard !isStopped else { return }
-
-        let supersededBeforeFence = (latestSubmittedAnswerSeqByKey[key] ?? 0) > tapSeq
-            || (stopTokenByKey[key] ?? Int.min) > tapSeq
-        if let notificationID, !notificationID.isEmpty, outcome != .accepted, !supersededBeforeFence {
-            markAndRemoveNotifications(pendingID: nil, deliveredID: notificationID)
-        }
-
-        // Serialize same-key acceptance and stop lifting under the per-key fence so an earlier
-        // In resuming after a newer Can't never clears the newer Can't's stop (L2 r1 #6, L2 r2 G2).
-        var overtakenByNewerTap = true
-        do {
-            await acquireKeyStateFence(for: key)
-            defer { releaseKeyStateFence(for: key) }
-            let freshFacts = await facts.snapshot()
-            if !isStopped, ownership.matchesSignedIn(freshFacts) {
-                let activeStopToken = stopTokenByKey[key]
-                let newerCantExists = (activeStopToken ?? Int.min) > tapSeq
-                let newerTapExists = (latestSubmittedAnswerSeqByKey[key] ?? 0) > tapSeq || newerCantExists
-                let canLiftStop = answer?.asksForReminder == true && outcome == .accepted && !newerTapExists
-                if canLiftStop {
-                    if let active = activeStopToken, active < tapSeq {
-                        stopTokenByKey[key] = nil
-                    }
-                    if tapSeq > (latestPositiveAnswerSeqByKey[key] ?? 0) {
-                        latestPositiveAnswerSeqByKey[key] = tapSeq
-                    }
-                }
-                var local = freshFacts.localByKey[key] ?? CountdownLocalState()
-                let before = local
-                if canLiftStop, local.stopMark || local.stopRemoveOpen || !local.stopEndOpen.isEmpty {
-                    Self.clearStop(in: &local, clearMark: true)
-                }
-                if outcome != .accepted, !newerTapExists, fromRow {
-                    local.rowAnsweredNothing = true
-                }
-                if local != before {
-                    await facts.saveLocalState(
-                        local, for: key, accountTag: freshFacts.signedInAccountTag,
-                        expectedGeneration: freshFacts.effectsGeneration
-                    )
-                }
-                overtakenByNewerTap = newerTapExists
-            }
-        }
-        guard !overtakenByNewerTap else { return }
         await syncRecordAndFastRedraw(for: key, ownership: ownership)
     }
 
-    private func takePlainReaction(for key: String, tapSeq: Int, expectedOwnership: OpOwnership? = nil) async {
+    private func takePlainReaction(for key: String, expectedOwnership: OpOwnership? = nil) async {
         if let expectedOwnership {
             let checkFacts = await facts.snapshot()
             guard expectedOwnership.matchesSignedIn(checkFacts) else { return }
-        }
-        if (latestSubmittedAnswerSeqByKey[key] ?? 0) < tapSeq {
-            latestSubmittedAnswerSeqByKey[key] = tapSeq
         }
         await removeFirst(keys: [key], reach: .pending)
         await syncRecordAndFastRedraw(for: key, ownership: expectedOwnership)
     }
 
-    private func runStopFastPath(key: String, stopToken: Int, ownership: OpOwnership) async {
-        guard !isStopped, stopTokenByKey[key] == stopToken else { return }
+    private func runStopFastPath(key: String, stopLc: Int64, ownership: OpOwnership) async {
+        guard !isStopped else { return }
+        let checkFacts = await facts.snapshot()
+        guard checkFacts.localByKey[key]?.stopLc == stopLc else { return }
         let lockKey = CountdownEffectLock.lockKey(accountTag: ownership.accountTag ?? "", key: key)
         do {
             try await lock.withLock(key: lockKey, deadlineMs: config.stopFastPathDeadlineMs) {
-                await self.closeStopIntentsUnderLock(key: key, stopToken: stopToken, ownership: ownership)
+                await self.closeStopIntentsUnderLock(key: key, stopLc: stopLc, ownership: ownership)
             }
         } catch CountdownEffectLock.Failure.timedOut, CountdownEffectLock.Failure.lockUnavailable {
-            await stopWithoutLock(key: key, stopToken: stopToken, ownership: ownership)
+            await stopWithoutLock(key: key, stopLc: stopLc, ownership: ownership)
         } catch {}
     }
 
-    private func closeStopIntentsUnderLock(key: String, stopToken: Int, ownership: OpOwnership) async {
+    private func closeStopIntentsUnderLock(key: String, stopLc: Int64, ownership: OpOwnership) async {
         // Clear same-key pass-guard IDs from lock-free `cantFirstRemoval` so a racing add landing
         // with the same identifier before lock acquisition is never masked during the locked §13.7
         // second check; genuinely queued removals remain visible via `portInFlight`.
         removedPendingIDsThisPass = removedPendingIDsThisPass.filter { CountdownEffects.parseReminderID($0)?.key != key }
         removedDeliveredIDsThisPass = removedDeliveredIDsThisPass.filter { CountdownEffects.parseReminderID($0)?.key != key }
         for _ in 0..<CountdownChoices.maxStopFastPathSteps {
-            guard !isStopped, stopTokenByKey[key] == stopToken else { return }
+            guard !isStopped else { return }
             let snap = await captureSnapshot()
-            guard !isStopped, stopTokenByKey[key] == stopToken,
+            guard !isStopped,
                   ownership.matchesSignedIn(snap.ctx),
-                  let input = snap.inputsByKey[key]
+                  let input = snap.inputsByKey[key],
+                  input.local.stopLc == stopLc
             else { return }
             if let work = CountdownEffects.effectWork(input, snap.ctx, totalLiveCards: snap.totalLiveCards, config, scope: .stop, reach: .pending) {
                 switch work {
                 case .begin(let op, let rule):
                     await executeOpBodyUnderLock(
-                        op, rule: rule, key: key, snapshot: snap, ownership: ownership, stopToken: stopToken
+                        op, rule: rule, key: key, snapshot: snap, ownership: ownership, stopLc: stopLc
                     )
                 case .now(let atOnce):
                     await removeAtOnce(atOnce, input: input, ctx: snap.ctx, record: true, emitSignpost: true)
@@ -1747,7 +1981,7 @@ public actor CountdownEffectsRunner {
             }
             if input.local.stopRemoveOpen || !input.local.stopEndOpen.isEmpty {
                 let liveIDs = Set(input.liveCards.map(\.id))
-                await mutateLocalState(for: key, ownership: ownership, requiredStopToken: stopToken, onlyIfChanged: true) { current in
+                await mutateLocalState(for: key, ownership: ownership, requiredStopLc: stopLc, onlyIfChanged: true) { current in
                     current.stopRemoveOpen = false
                     current.stopEndOpen.removeAll { !liveIDs.contains($0) }
                 }
@@ -1757,28 +1991,28 @@ public actor CountdownEffectsRunner {
     }
 
     /// Stop fast path at its lock deadline (§13.7): removes and ends without the lock (`13.7.stopDeadline`).
-    private func stopWithoutLock(key: String, stopToken: Int, ownership: OpOwnership) async {
+    private func stopWithoutLock(key: String, stopLc: Int64, ownership: OpOwnership) async {
         // Clear same-key pass-guard IDs from earlier lock-free removals so a racing add with the
         // same identifier is never masked on the §13.7 deadline path (`portInFlight` still guards
         // queued removals).
         removedPendingIDsThisPass = removedPendingIDsThisPass.filter { CountdownEffects.parseReminderID($0)?.key != key }
         removedDeliveredIDsThisPass = removedDeliveredIDsThisPass.filter { CountdownEffects.parseReminderID($0)?.key != key }
         stopLoop: for _ in 0..<CountdownChoices.maxStopFastPathSteps {
-            guard !isStopped, stopTokenByKey[key] == stopToken else { return }
+            guard !isStopped else { return }
             let snap = await captureSnapshot()
-            guard !isStopped, stopTokenByKey[key] == stopToken,
+            guard !isStopped,
                   ownership.matchesSignedIn(snap.ctx),
                   let input = snap.inputsByKey[key],
+                  input.local.stopLc == stopLc,
                   let work = CountdownEffects.effectWork(input, snap.ctx, totalLiveCards: snap.totalLiveCards, config, scope: .stop, reach: .owned)
             else { break }
             switch work {
             case .now(let atOnce):
                 await removeAtOnce(atOnce, input: input, ctx: snap.ctx, record: true, emitSignpost: true)
-                await mutateLocalState(for: key, ownership: ownership, requiredStopToken: stopToken, onlyIfChanged: true) { current in
+                await mutateLocalState(for: key, ownership: ownership, requiredStopLc: stopLc, onlyIfChanged: true) { current in
                     current.stopRemoveOpen = false
                 }
             case .begin(.cardEnd(_, let cardID, _), _):
-                guard stopTokenByKey[key] == stopToken else { return }
                 let endSucceeded: Bool
                 do {
                     try await activityKit.end(cardID: cardID, timestampSeconds: endStamp(for: cardID, in: snap.liveCards))
@@ -1787,7 +2021,7 @@ public actor CountdownEffectsRunner {
                     endSucceeded = false
                 }
                 if endSucceeded {
-                    await mutateLocalState(for: key, ownership: ownership, requiredStopToken: stopToken, onlyIfChanged: true) { current in
+                    await mutateLocalState(for: key, ownership: ownership, requiredStopLc: stopLc, onlyIfChanged: true) { current in
                         Self.clearCardTracking(cardID, in: &current, clearStopEnd: true)
                     }
                 } else {
@@ -1796,13 +2030,15 @@ public actor CountdownEffectsRunner {
             default: break stopLoop
             }
         }
-        guard !isStopped, stopTokenByKey[key] == stopToken else { return }
+        guard !isStopped else { return }
         let finalSnap = await captureSnapshot()
-        guard !isStopped, stopTokenByKey[key] == stopToken, ownership.matchesSignedIn(finalSnap.ctx) else { return }
-        if let input = finalSnap.inputsByKey[key], input.local.stopRemoveOpen || !input.local.stopEndOpen.isEmpty {
+        guard !isStopped, ownership.matchesSignedIn(finalSnap.ctx),
+              let input = finalSnap.inputsByKey[key], input.local.stopLc == stopLc
+        else { return }
+        if input.local.stopRemoveOpen || !input.local.stopEndOpen.isEmpty {
             let liveIDs = Set(input.liveCards.map(\.id))
             let hasRemToRemove = CountdownEffects.removalWouldTake(input) || input.deliveredRow != nil
-            await mutateLocalState(for: key, ownership: ownership, requiredStopToken: stopToken, onlyIfChanged: true) { current in
+            await mutateLocalState(for: key, ownership: ownership, requiredStopLc: stopLc, onlyIfChanged: true) { current in
                 if !hasRemToRemove { current.stopRemoveOpen = false }
                 current.stopEndOpen.removeAll { !liveIDs.contains($0) }
             }
@@ -2036,11 +2272,11 @@ public actor CountdownEffectsRunner {
         case .begin(let op, let rule):
             let lockAccount = snapshot.ctx.signedInAccountTag ?? snapshot.ctx.signOutOpenForAccountTag ?? ""
             let lockKey = CountdownEffectLock.lockKey(accountTag: lockAccount, key: key)
-            let snapStopToken = snapshot.stopTokenByKey[key]
+            let snapStopLc = snapshot.stopLcByKey[key]
             do {
                 try await lock.withLock(key: lockKey) {
                     await self.executeOpBodyUnderLock(
-                        op, rule: rule, key: key, snapshot: snapshot, ownership: ownership, stopToken: snapStopToken
+                        op, rule: rule, key: key, snapshot: snapshot, ownership: ownership, stopLc: snapStopLc
                     )
                 }
             } catch CountdownEffectLock.Failure.lockUnavailable, CountdownEffectLock.Failure.timedOut {
@@ -2052,7 +2288,7 @@ public actor CountdownEffectsRunner {
 
     private func executeOpBodyUnderLock(
         _ op: CountdownOpKind, rule: String, key: String, snapshot: PassSnapshot,
-        ownership: OpOwnership, stopToken: Int? = nil
+        ownership: OpOwnership, stopLc: Int64? = nil
     ) async {
         switch op {
         case .remAdd(let payload):
@@ -2060,7 +2296,7 @@ public actor CountdownEffectsRunner {
         case .remRemove(_, let id, let rb, let stop, let delivered, let andThen):
             await executeRemRemoveUnderLock(
                 key: key, id: id, readback: rb, stop: stop, delivered: delivered, andThen: andThen,
-                rule: rule, ownership: ownership, stopToken: stopToken
+                rule: rule, ownership: ownership, stopLc: stopLc
             )
         case .rowRemove(_, let id):
             let freshFacts = await facts.snapshot()
@@ -2070,7 +2306,7 @@ public actor CountdownEffectsRunner {
         case .cardEnd(_, let cardID, let stop):
             await executeCardEndUnderLock(
                 key: key, cardID: cardID, stop: stop, rule: rule, fallbackCards: snapshot.liveCards,
-                ownership: ownership, stopToken: stopToken
+                ownership: ownership, stopLc: stopLc
             )
         case .cardStart:
             await executeCardStartUnderLock(key: key, rule: rule, ownership: ownership)
@@ -2251,32 +2487,26 @@ public actor CountdownEffectsRunner {
 
     private func executeRemRemoveUnderLock(
         key: String, id: String, readback: CountdownReadback, stop: Bool, delivered: Bool,
-        andThen: CountdownReminderPayload?, rule: String, ownership: OpOwnership, stopToken: Int? = nil
+        andThen: CountdownReminderPayload?, rule: String, ownership: OpOwnership, stopLc: Int64? = nil
     ) async {
-        if stop {
-            guard let stopToken, stopTokenByKey[key] == stopToken else { return }
-        }
         let op: CountdownOpKind = .remRemove(key: key, id: id, readback: readback, stop: stop, delivered: delivered, andThen: andThen)
         let freshSnap = await captureSnapshot()
         guard ownership.matches(freshSnap.ctx) else { return }
-        if stop {
-            guard let stopToken, stopTokenByKey[key] == stopToken else { return }
-        }
         let freshInput = freshSnap.input(for: key)
+        if stop {
+            guard let stopLc, freshInput.local.stopLc == stopLc else { return }
+        }
         let sawFire = CountdownEffects.firedEvidence(freshInput, freshSnap.ctx)
         let remTag = CountdownEffects.parseReminderID(id)?.accountTag
         let isForeignArtifact = CountdownEffects.isForeignAccount(remTag, freshSnap.ctx)
         if !isForeignArtifact {
             let recorded: Bool? = await mutateLocalState(
-                for: key, ownership: ownership, requiredStopToken: stop ? stopToken : nil
+                for: key, ownership: ownership, requiredStopLc: stop ? stopLc : nil
             ) { current in
                 CountdownEffects.recordIntent(&current, op: op, fold: freshInput.fold)
                 return true
             }
             if stop, recorded == nil { return }
-        }
-        if stop {
-            guard let stopToken, stopTokenByKey[key] == stopToken else { return }
         }
         markAndRemoveNotifications(pendingID: id, deliveredID: delivered ? id : nil)
         emit(Signposts.messagesCountdownReminder, rule: rule)
@@ -2288,13 +2518,12 @@ public actor CountdownEffectsRunner {
                 && ($0.accountTag == nil || $0.accountTag == ownership.accountTag)
         }
         // Merge ONLY the removal result fields into CURRENT durable local state under the fence
-        // and close `stopRemoveOpen` ONLY when this op's stop token is still the key's active
-        // token (`stopLc == e.lc`; L2 r1 #6, L2 r2 G2).
-        let postState: (rem: CountdownRemState, stopMark: Bool)? = await mutateLocalStateCheckingStopToken(
+        // and close `stopRemoveOpen` ONLY when this op's durable `stop_lc` still matches.
+        let postState: (rem: CountdownRemState, stopMark: Bool)? = await mutateLocalState(
             for: key, ownership: ownership
-        ) { current, activeStopToken in
+        ) { current in
             CountdownEffects.recordResult(&current, result: .removed(readback, fired: sawFire, rang: postDelivered), byOp: true)
-            if stop, let stopToken, activeStopToken == stopToken {
+            if stop, let stopLc, current.stopLc == stopLc {
                 current.stopRemoveOpen = false
             }
             return (current.rem, current.stopMark)
@@ -2306,15 +2535,12 @@ public actor CountdownEffectsRunner {
 
     private func executeCardEndUnderLock(
         key: String, cardID: String, stop: Bool, rule: String, fallbackCards: [CountdownCardSnapshot],
-        ownership: OpOwnership, stopToken: Int? = nil
+        ownership: OpOwnership, stopLc: Int64? = nil
     ) async {
-        if stop {
-            guard let stopToken, stopTokenByKey[key] == stopToken else { return }
-        }
         let freshSnap = await captureSnapshot()
         guard ownership.matches(freshSnap.ctx) else { return }
         if stop {
-            guard let stopToken, stopTokenByKey[key] == stopToken else { return }
+            guard let stopLc, freshSnap.input(for: key).local.stopLc == stopLc else { return }
         }
         let stamp = endStamp(for: cardID, in: freshSnap.liveCards, fallback: fallbackCards)
         let targetCard = freshSnap.liveCards.first(where: { $0.id == cardID })
@@ -2322,15 +2548,12 @@ public actor CountdownEffectsRunner {
         let isForeignCard = targetCard.map { CountdownEffects.isForeignAccount($0.accountTag, freshSnap.ctx) } ?? false
         if !isForeignCard {
             let recorded: Bool? = await mutateLocalState(
-                for: key, ownership: ownership, requiredStopToken: stop ? stopToken : nil, onlyIfChanged: true
+                for: key, ownership: ownership, requiredStopLc: stop ? stopLc : nil, onlyIfChanged: true
             ) { current in
                 if !current.endingCardIDs.contains(cardID) { current.endingCardIDs.append(cardID) }
                 return true
             }
             if stop, recorded == nil { return }
-        }
-        if stop {
-            guard let stopToken, stopTokenByKey[key] == stopToken else { return }
         }
         emit(Signposts.messagesCountdownActivityEnd, rule: rule)
         do {
@@ -2342,8 +2565,8 @@ public actor CountdownEffectsRunner {
             return
         }
         guard !isForeignCard else { return }
-        await mutateLocalStateCheckingStopToken(for: key, ownership: ownership, onlyIfChanged: true) { current, activeStopToken in
-            let shouldClearStopEnd = stop && stopToken != nil && activeStopToken == stopToken
+        await mutateLocalState(for: key, ownership: ownership, onlyIfChanged: true) { current in
+            let shouldClearStopEnd = stop && stopLc != nil && current.stopLc == stopLc
             Self.clearCardTracking(cardID, in: &current, clearStopEnd: shouldClearStopEnd)
         }
     }
@@ -2529,6 +2752,24 @@ public actor CountdownEffectsRunner {
     private func triggerPass(_ label: String) { emitEvent(Signposts.messagesCountdownPass, label); resetPassGuards(); schedulePass() }
     private func removeOwnedAndSchedule(keys: [String]?) async { resetPassGuards(); await removeFirst(keys: keys, reach: .owned); schedulePass() }
 
+    private func acquireWaitingTapLcFence(for key: String) async {
+        if waitingTapLcFenceHeld.insert(key).inserted { return }
+        await withCheckedContinuation { cont in
+            waitingTapLcFenceWaiters[key, default: []].append(cont)
+        }
+    }
+
+    private func releaseWaitingTapLcFence(for key: String) {
+        if var queue = waitingTapLcFenceWaiters[key], !queue.isEmpty {
+            let next = queue.removeFirst()
+            waitingTapLcFenceWaiters[key] = queue.isEmpty ? nil : queue
+            next.resume()
+        } else {
+            waitingTapLcFenceWaiters[key] = nil
+            waitingTapLcFenceHeld.remove(key)
+        }
+    }
+
     private func acquireKeyStateFence(for key: String) async {
         if keyStateFenceHeld.insert(key).inserted { return }
         await withCheckedContinuation { cont in
@@ -2547,15 +2788,15 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Re-reads the CURRENT durable local state under the per-key state fence, verifies ownership,
-    /// applies a field-level mutation, and persists only if changed (never writes back an old
-    /// whole-state snapshot; L2 r1 #6).
+    /// Re-reads the CURRENT durable local state under the per-key state fence, verifies ownership
+    /// and optional durable `requiredStopLc`, applies a field-level mutation, and persists only if
+    /// changed (never writes back an old whole-state snapshot; L2 r1 #6).
     @discardableResult
     private func mutateLocalState<T>(
         for key: String,
         ownership: OpOwnership? = nil,
         accountTagOverride: String? = nil,
-        requiredStopToken: Int? = nil,
+        requiredStopLc: Int64? = nil,
         onlyIfChanged: Bool = false,
         _ mutate: (inout CountdownLocalState) -> T
     ) async -> T? {
@@ -2563,10 +2804,10 @@ public actor CountdownEffectsRunner {
         defer { releaseKeyStateFence(for: key) }
         let latestFacts = await facts.snapshot()
         if let ownership, !ownership.matches(latestFacts) { return nil }
-        if let requiredStopToken, stopTokenByKey[key] != requiredStopToken {
+        let before = latestFacts.localByKey[key] ?? CountdownLocalState()
+        if let requiredStopLc, before.stopLc != requiredStopLc {
             return nil
         }
-        let before = latestFacts.localByKey[key] ?? CountdownLocalState()
         var next = before
         let result = mutate(&next)
         if !onlyIfChanged || next != before {
@@ -2579,42 +2820,9 @@ public actor CountdownEffectsRunner {
         return result
     }
 
-    /// Variant of `mutateLocalState` passing the live `stopTokenByKey[key]` observed under the
-    /// per-key state fence so completions can record ordinary removal/card fields while closing
-    /// stop intents strictly when their stop token still matches (L2 r2 G2).
-    @discardableResult
-    private func mutateLocalStateCheckingStopToken<T>(
-        for key: String,
-        ownership: OpOwnership? = nil,
-        onlyIfChanged: Bool = false,
-        _ mutate: (inout CountdownLocalState, _ activeStopToken: Int?) -> T
-    ) async -> T? {
-        await acquireKeyStateFence(for: key)
-        defer { releaseKeyStateFence(for: key) }
-        let latestFacts = await facts.snapshot()
-        if let ownership, !ownership.matches(latestFacts) { return nil }
-        let activeStopToken = stopTokenByKey[key]
-        let before = latestFacts.localByKey[key] ?? CountdownLocalState()
-        var next = before
-        let result = mutate(&next, activeStopToken)
-        if !onlyIfChanged || next != before {
-            await facts.saveLocalState(
-                next, for: key, accountTag: latestFacts.signedInAccountTag,
-                expectedGeneration: latestFacts.effectsGeneration
-            )
-        }
-        return result
-    }
-
     private func markAndRemoveNotifications(pendingID: String?, deliveredID: String?) {
         if let id = pendingID, !id.isEmpty { removedPendingIDsThisPass.insert(id); notifications.removePending(identifiers: [id]) }
         if let id = deliveredID, !id.isEmpty { removedDeliveredIDsThisPass.insert(id); notifications.removeDelivered(identifiers: [id]) }
-    }
-
-    private static func clearStop(in local: inout CountdownLocalState, clearMark: Bool) {
-        if clearMark { local.stopLc = nil }
-        local.stopRemoveOpen = false
-        local.stopEndOpen = []
     }
 
     private static func clearCardTracking(_ cardID: String, in local: inout CountdownLocalState, clearStopEnd: Bool) {
@@ -2633,6 +2841,8 @@ public actor CountdownEffectsRunner {
         lockDeferredKeysThisPass.removeAll()
         removedPendingIDsThisPass.removeAll()
         removedDeliveredIDsThisPass.removeAll()
+        tapCatchUpExhaustedLc = nil
+        tapCatchUpResetGeneration &+= 1
     }
 
     private static func workKey(for op: CountdownOpKind) -> String {

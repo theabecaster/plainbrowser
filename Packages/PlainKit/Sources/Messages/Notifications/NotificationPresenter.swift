@@ -40,9 +40,16 @@ public enum NotificationPresenter {
             userInfo: original.userInfo,
             presentation: PushPresentation(sound: original.sound != nil, passive: original.interruptionLevel == .passive)
         )
+        let accountTag: String? = if let session, session.signedIn, let accountID = session.accountID {
+            CountdownAccountTag.make(account: accountID, readingFrom: secrets)
+        } else {
+            nil
+        }
         let shown = await content(
             for: decision, original: original, files: environment.files,
-            picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets), recheck: { processor.stillShows($0, session: session) }
+            picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets),
+            recheck: { processor.stillShows($0, session: session) },
+            accountTag: accountTag
         )
         // A cancel or a newer countdown removes the pending reminder it is about (remove-only,
         // chat-timer-plan §14.8 R1). Best effort: a push the extension never sees removes nothing.
@@ -91,7 +98,8 @@ public enum NotificationPresenter {
     /// generic row with the server's thread, badge and collapse id, all of which are kept.
     public static func content(
         for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles,
-        picture: NotificationPictureLoad.Load? = nil, recheck: (@Sendable (NotificationPlan) -> Bool)? = nil
+        picture: NotificationPictureLoad.Load? = nil, recheck: (@Sendable (NotificationPlan) -> Bool)? = nil,
+        accountTag: String? = nil
     ) async -> UNNotificationContent {
         switch decision {
         case .untouched:
@@ -101,7 +109,7 @@ public enum NotificationPresenter {
                 // Judged again before anything of it is donated, and just before it shows
                 // (hidden messages, review rounds 1 and 2).
                 guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files) }
-                let shown = await content(for: plan, original: original, files: files)
+                let shown = await content(for: plan, original: original, files: files, accountTag: accountTag)
                 guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files) }
                 return shown
             }
@@ -113,7 +121,7 @@ public enum NotificationPresenter {
                 if let file { try? FileManager.default.removeItem(at: file) }
                 return await content(for: .generic, original: original, files: files)
             }
-            let shown = await content(for: plan, original: original, files: files)
+            let shown = await content(for: plan, original: original, files: files, accountTag: accountTag)
             guard recheck?(plan) ?? true else {
                 if let file { try? FileManager.default.removeItem(at: file) }
                 return await content(for: .generic, original: original, files: files)
@@ -138,7 +146,7 @@ public enum NotificationPresenter {
             if let rebuild, let id = ids.first, recheck?(rebuild) ?? true {
                 // The same identifier replaces the row in place, passive and silent, unless the
                 // message it would show may be hidden by now (judged before and just before).
-                let rebuilt = await content(for: rebuild, original: original, files: files)
+                let rebuilt = await content(for: rebuild, original: original, files: files, accountTag: accountTag)
                 if recheck?(rebuild) ?? true {
                     center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })
                     try? await center.add(UNNotificationRequest(identifier: id, content: rebuilt, trigger: nil))
@@ -241,7 +249,12 @@ public enum NotificationPresenter {
         )
     }
 
-    static func content(for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles) async -> UNNotificationContent {
+    static func content(
+        for plan: NotificationPlan,
+        original: UNNotificationContent,
+        files: MessagesSharedFiles,
+        accountTag: String? = nil
+    ) async -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
         // A mention row's own category, route and words (comment mentions, design §3); under
         // hidden previews it is an ordinary `msg` row with its ordinary card body (Codex round
@@ -259,7 +272,9 @@ public enum NotificationPresenter {
         c.categoryIdentifier = route.category
         // A countdown's row gets In, Late, Can't and the time left (chat-timer-plan §5.2).
         if plan.commentRoute == nil {
-            CountdownNotifications.decorate(c, plan: plan, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))
+            CountdownNotifications.decorate(
+                c, plan: plan, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)), accountTag: accountTag
+            )
         }
         if let conversation = plan.conversation {
             c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString

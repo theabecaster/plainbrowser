@@ -26,11 +26,12 @@ extension MessagesEngine {
     /// yet, stamps the new `countdown_known` row in the same server-time clock that retention
     /// compares against; when `nil`, leaves `created_at` `NULL` until `server_at` or a sampled
     /// clock arrives.
+    @discardableResult
     nonisolated static func recordCountdown(
         _ body: Data, messageID: Int64, conversationRow: Int64, sender: ID16, client: ID16,
         createdAtServerMs: UInt64? = nil, in db: Database
-    ) throws {
-        guard let c = CountdownBody.countdown(inBody: body) else { return }
+    ) throws -> String? {
+        guard let c = CountdownBody.countdown(inBody: body) else { return nil }
         let state = try db.int("SELECT state FROM conversation WHERE id = ?", [conversationRow]) ?? 0
         try db.execute(
             sql: """
@@ -52,6 +53,10 @@ extension MessagesEngine {
                 arguments: [Int64(clamping: createdAtServerMs), conversationRow, sender.uuidString, client.bytes]
             )
         }
+        guard let serverIDStr = try String.fetchOne(db, sql: "SELECT server_id FROM conversation WHERE id = ?", arguments: [conversationRow]),
+              let convID = ID16(uuidString: serverIDStr)
+        else { return nil }
+        return CountdownBody.key(conversation: convID, sender: sender, clientID: client)
     }
 
     /// A text message that carries a `countdown_change`: kept as an event when its reply header
@@ -77,12 +82,14 @@ extension MessagesEngine {
 
     /// A reaction on a message that carries a countdown: every reaction is an event (an answer,
     /// or one that clears it), with its own `seq`, `at`, and `author_device` (§13.2, lead ruling Q6).
+    /// Returns `true` when the target message carries a countdown and its event was recorded.
+    @discardableResult
     nonisolated static func recordCountdownReaction(
         _ body: Data, emoji: String, remove: Bool, messageID: Int64, conversationRow: Int64, reactor: ID16, client: ID16, seq: UInt64,
         at: UInt64, authorDevice: ID16? = nil, in db: Database
-    ) throws {
+    ) throws -> Bool {
         guard let row = try Row.fetchOne(db, sql: "SELECT sender_account, client_id FROM countdown WHERE message_id = ?", arguments: [messageID])
-        else { return }
+        else { return false }
         let answer = CountdownBody.answer(inBody: body, emoji: emoji, remove: remove)
         try db.execute(
             sql: """
@@ -97,6 +104,7 @@ extension MessagesEngine {
                 StoredCountdownEvent.reaction.rawValue, answer?.rawValue, Int64(seq), Int64(at), authorDevice?.uuidString,
             ]
         )
+        return true
     }
 
     /// A reaction whose target has not arrived: its event, in case the target is a countdown. The
@@ -478,17 +486,14 @@ extension MessagesEngine {
         )
     }
 
-    /// Ownership- and sequence-fenced countdown answer (L2 r2 F1 / B1, G2): verifies
-    /// `expectedOwnership` and monotonic per-key `answerSeq` inside the `MessagesEngine` actor in
-    /// the exact same turn that executes `store.write` (zero `await` between check and
-    /// `store.write`), refusing to record or enqueue under a switched account/session or out of
-    /// tap order.
+    /// Ownership-fenced countdown answer for direct engine callers (tests / fallback when no
+    /// runner is attached). Verifies `expectedOwnership` inside the `MessagesEngine` actor in the
+    /// exact same turn that executes `store.write`.
     func answerCountdown(
         _ answer: CountdownAnswer?,
         messageID: String,
         conversationID: String,
-        expectedOwnership: CountdownOpOwnership?,
-        answerSeq: Int? = nil
+        expectedOwnership: CountdownOpOwnership?
     ) async throws {
         await boot()
         if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
@@ -504,10 +509,6 @@ extension MessagesEngine {
         guard let initialStore = store, let initialOwn = own, let conversation = ID16(uuidString: conversationID) else {
             throw MessagesError.notSignedIn
         }
-        let seqKey = "\(conversationID)/\(messageID)"
-        if let answerSeq, let highest = countdownAnswerSeqByKey[seqKey], answerSeq <= highest {
-            throw MessagesError.notAllowed
-        }
         let initialAccountTag = CountdownAccountTag.make(account: initialOwn.account, ensuringIn: config.secrets)
         let actionLc: Int64?
         if let initialAccountTag, !initialAccountTag.isEmpty {
@@ -515,21 +516,11 @@ extension MessagesEngine {
         } else {
             actionLc = nil
         }
-        // Re-verify ownership and per-key sequence in the exact same actor turn that calls
-        // `store.write` (zero `await` between checks and `store.write`) so `store` and `own`
-        // belong to `expectedOwnership` and older delayed writes never overwrite newer taps
-        // (L2 r2 F1 / B1, G2).
         if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
             throw MessagesError.notSignedIn
         }
         guard let store, let own, store === initialStore, own.account == initialOwn.account else {
             throw MessagesError.notSignedIn
-        }
-        if let answerSeq {
-            if let highest = countdownAnswerSeqByKey[seqKey], answerSeq <= highest {
-                throw MessagesError.notAllowed
-            }
-            countdownAnswerSeqByKey[seqKey] = answerSeq
         }
         let now = nowMs
         let serverNow = serverNowMs
@@ -589,9 +580,6 @@ extension MessagesEngine {
             } else {
                 try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
             }
-            // A tap here is fresh consent: it ends a leave's or a block's suppression (§14.8 R28).
-            try db.execute(sql: "UPDATE countdown_local SET suppressed = 0 WHERE key = ?", arguments: [read.key])
-            try db.execute(sql: "DELETE FROM countdown_suppressed WHERE message_id = ?", arguments: [ref.rowID])
             return nil
         }
         if let outcome { throw outcome }
@@ -654,16 +642,11 @@ extension MessagesEngine {
         return false
     }
 
-    /// Allocates the next strictly increasing local order number (`lc`) for `accountTag`, using
-    /// the attached `CountdownIntakeJournal` when present or seeding monotonically above SQLite's
-    /// durable floor when running without an intake journal.
-    func allocateCountdownLc(for accountTag: String, in targetStore: MessagesStore? = nil) async -> Int64 {
-        if let journal = countdownIntakeJournal,
-           let lc = try? await journal.allocateReadLc(accountTag: accountTag)
-        {
-            countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, lc + 1)
-            return lc
-        }
+    /// Ensures `countdownIntakeJournal` (when attached) never allocates an `lc` below SQLite's
+    /// durable floor or this engine's in-process `countdownNextLcByAccount` counter.
+    @discardableResult
+    func syncCountdownJournalFloor(for accountTag: String, in targetStore: MessagesStore? = nil) async -> Int64 {
+        guard !accountTag.isEmpty else { return CountdownChoices.initialLc }
         let activeStore = targetStore ?? store
         let dbFloor: Int64
         if let activeStore {
@@ -673,7 +656,26 @@ extension MessagesEngine {
         } else {
             dbFloor = CountdownChoices.initialLc
         }
-        let lc = max(dbFloor, countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, CountdownChoices.initialLc)
+        let localFloor = countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc
+        let floor = max(dbFloor, localFloor, CountdownChoices.initialLc)
+        countdownNextLcByAccount[accountTag] = floor
+        countdownIntakeJournal?.raiseLcFloor(to: floor, for: accountTag)
+        return floor
+    }
+
+    /// Allocates the next strictly increasing local order number (`lc`) for `accountTag`, using
+    /// the attached `CountdownIntakeJournal` when present or seeding monotonically above SQLite's
+    /// durable floor when running without an intake journal.
+    func allocateCountdownLc(for accountTag: String, in targetStore: MessagesStore? = nil) async -> Int64 {
+        let floor = await syncCountdownJournalFloor(for: accountTag, in: targetStore)
+        if let journal = countdownIntakeJournal {
+            journal.raiseLcFloor(to: floor, for: accountTag)
+            if let lc = try? await journal.allocateReadLc(accountTag: accountTag) {
+                countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, lc + 1)
+                return lc
+            }
+        }
+        let lc = max(floor, countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, CountdownChoices.initialLc)
         countdownNextLcByAccount[accountTag] = lc + 1
         return lc
     }
@@ -689,6 +691,693 @@ extension MessagesEngine {
         }
         let localNext = countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc
         return max(dbFloor, localNext, journalNext, CountdownChoices.initialLc)
+    }
+
+    /// Returns the signed-in account's opaque countdown tag without calling `boot()` (safe to call
+    /// inside `bootOnce()`), or `nil` when signed out, invalid, or banned.
+    func currentSignedInCountdownAccountTag(ensureSecret: Bool) -> String? {
+        guard let account = own?.account,
+              store != nil,
+              session?.enrolled == true,
+              session?.invalid == false,
+              session?.banned == false,
+              token != nil
+        else { return nil }
+        return ensureSecret
+            ? CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
+            : CountdownAccountTag.make(account: account, readingFrom: config.secrets)
+    }
+
+    /// Drops every orphan journal bucket whose account tag does not match `keepingAccountTag`.
+    func sweepOrphanCountdownJournalBuckets(keepingAccountTag: String?) async {
+        guard let journal = countdownIntakeJournal else { return }
+        try? await journal.dropOrphanBuckets(keepingAccountTag: keepingAccountTag)
+    }
+
+    /// Runs a bounded queue read for a pending journal tap at `throughLc`: allocates a fresh
+    /// `readLc > throughLc` and races `drainQueue(preallocatedReadLc:)` against `seconds`.
+    /// Reaching head raises both `read_lc` and `full_read_lc`; timing out or failing raises
+    /// `read_lc` ONLY (never `full_read_lc`) so the tap can settle without falsely satisfying
+    /// Row 8's `full_read_lc` gate (`Reducer.swift:493-534`).
+    @discardableResult
+    func catchUpForCountdownTap(
+        throughLc: Int64,
+        within seconds: TimeInterval = CountdownChoices.tapReadTimeoutSeconds
+    ) async -> Bool {
+        await boot()
+        guard let startStore = store,
+              let currentToken = token,
+              let accountTag = currentSignedInCountdownAccountTag(ensureSecret: true),
+              !accountTag.isEmpty
+        else { return false }
+        let epoch = currentBatchEpoch
+        if let meta = try? await CountdownActionStore.readMeta(accountTag: accountTag, from: startStore),
+           meta.readLc > throughLc
+        {
+            return true
+        }
+        let minNextLc = max(throughLc + 1, CountdownChoices.initialLc)
+        countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, minNextLc)
+        countdownIntakeJournal?.raiseLcFloor(to: minNextLc, for: accountTag)
+        let readLc = await allocateCountdownLc(for: accountTag, in: startStore)
+        guard currentBatchEpoch == epoch, self.token == currentToken, self.store === startStore else {
+            return false
+        }
+        let gate = CountdownTapReadRaceGate()
+        let drainTask = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self] in
+                guard let self else {
+                    gate.finish(reachedHead: false)
+                    return
+                }
+                let ok = await self.drainQueue(preallocatedReadLc: (accountTag: accountTag, readLc: readLc))
+                gate.finish(reachedHead: ok)
+            }
+        }
+        let timeoutSeconds = max(0.01, seconds)
+        let timerTask = Task {
+            try? await Task.sleep(for: .seconds(timeoutSeconds))
+            if !Task.isCancelled {
+                gate.finish(reachedHead: false)
+            }
+        }
+        let reachedHead = await withTaskCancellationHandler {
+            await gate.wait()
+        } onCancel: {
+            drainTask.cancel()
+            timerTask.cancel()
+            gate.finish(reachedHead: false)
+        }
+        timerTask.cancel()
+        if !reachedHead {
+            drainTask.cancel()
+            if !Task.isCancelled,
+               currentBatchEpoch == epoch,
+               self.token == currentToken,
+               self.store === startStore
+            {
+                _ = try? await CountdownActionStore.recordQueueReadCompletion(
+                    accountTag: accountTag,
+                    readLc: readLc,
+                    reachedHead: false,
+                    in: startStore
+                )
+            }
+        }
+        notifyCountdownSchedulePass()
+        return reachedHead
+    }
+
+    /// Writes `cut_lc` immediately and appends a `.cut(scope: .chat)` journal entry on local leave,
+    /// advancing `leaves_cut` to `leaves_seen` in `countdown_chat_cut` (G11).
+    func recordImmediateLeaveCut(conversationServerID: String) async {
+        guard let store,
+              let accountTag = currentSignedInCountdownAccountTag(ensureSecret: true),
+              !accountTag.isEmpty,
+              !conversationServerID.isEmpty
+        else { return }
+        let now = nowMs
+        let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
+        let provisionalAtMs: UInt64? = sampledNow == nil ? now : nil
+        let expiresAtMs = CountdownActionStore.unreadAndCutExpiresAtMs(from: sampledNow ?? now)
+        let cut = CountdownJournalCut(
+            scope: .chat,
+            conversationServerID: conversationServerID,
+            provisionalWallMs: now
+        )
+        let cutLc: Int64
+        _ = await syncCountdownJournalFloor(for: accountTag, in: store)
+        if let journal = countdownIntakeJournal,
+           let entry = try? await journal.appendCut(
+               accountTag: accountTag,
+               scope: .chat,
+               conversationServerID: conversationServerID,
+               provisionalWallMs: now
+           )
+        {
+            cutLc = entry.lc
+            countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, cutLc + 1)
+        } else {
+            cutLc = await allocateCountdownLc(for: accountTag, in: store)
+        }
+        _ = try? await store.write { db in
+            _ = try CountdownActionStore.applyCutToKnownCountdowns(
+                accountTag: accountTag,
+                cut: cut,
+                cutLc: cutLc,
+                provisionalAtMs: provisionalAtMs,
+                expiresAtMs: expiresAtMs,
+                in: db
+            )
+            if let chatCut = try CountdownActionStore.readChatCut(
+                accountTag: accountTag,
+                conversationServerID: conversationServerID,
+                in: db
+            ), chatCut.leavesSeen > chatCut.leavesCut {
+                _ = try CountdownActionStore.advanceChatLeavesCut(
+                    accountTag: accountTag,
+                    conversationServerID: conversationServerID,
+                    to: chatCut.leavesSeen,
+                    in: db
+                )
+            }
+        }
+    }
+
+    /// Writes `cut_lc` immediately and appends a `.cut(scope: .sender)` journal entry on block (G11).
+    func recordBlockCut(senderAccountID: String) async {
+        guard let store,
+              let accountTag = currentSignedInCountdownAccountTag(ensureSecret: true),
+              !accountTag.isEmpty,
+              !senderAccountID.isEmpty
+        else { return }
+        let now = nowMs
+        let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
+        let provisionalAtMs: UInt64? = sampledNow == nil ? now : nil
+        let expiresAtMs = CountdownActionStore.unreadAndCutExpiresAtMs(from: sampledNow ?? now)
+        let cut = CountdownJournalCut(
+            scope: .sender,
+            senderAccountID: senderAccountID,
+            provisionalWallMs: now
+        )
+        let cutLc: Int64
+        _ = await syncCountdownJournalFloor(for: accountTag, in: store)
+        if let journal = countdownIntakeJournal,
+           let entry = try? await journal.appendCut(
+               accountTag: accountTag,
+               scope: .sender,
+               senderAccountID: senderAccountID,
+               provisionalWallMs: now
+           )
+        {
+            cutLc = entry.lc
+            countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, cutLc + 1)
+        } else {
+            cutLc = await allocateCountdownLc(for: accountTag, in: store)
+        }
+        _ = try? await store.write { db in
+            _ = try CountdownActionStore.applyCutToKnownCountdowns(
+                accountTag: accountTag,
+                cut: cut,
+                cutLc: cutLc,
+                provisionalAtMs: provisionalAtMs,
+                expiresAtMs: expiresAtMs,
+                in: db
+            )
+        }
+    }
+
+    /// Repairs any `leaves_seen > leaves_cut` entries in `countdown_chat_cut` using
+    /// `CountdownOrder.leaveCutDecision` (`.leaveCut` crash recovery, `Reducer.swift:156, 1458-1464`).
+    @discardableResult
+    func processPendingCountdownLeaveCuts(for accountTag: String) async -> Bool {
+        guard let store,
+              !accountTag.isEmpty,
+              currentSignedInCountdownAccountTag(ensureSecret: false) == accountTag,
+              !countdownEffectsStore.isSignOutOpenSync(for: accountTag)
+        else { return false }
+        let pending = (try? await store.read { db in
+            try CountdownActionStore.readPendingChatLeaveCuts(accountTag: accountTag, in: db)
+        }) ?? []
+        guard !pending.isEmpty else { return false }
+        var didWork = false
+        for record in pending {
+            var currentLeavesCut = record.leavesCut
+            while true {
+                let nextLc = await peekCountdownNextLc(for: accountTag)
+                guard let decision = CountdownOrder.leaveCutDecision(
+                    isAccountSignedIn: true,
+                    leavesSeen: record.leavesSeen,
+                    leavesCut: currentLeavesCut,
+                    nextLc: nextLc
+                ) else { break }
+                let now = nowMs
+                let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
+                let provisionalAtMs: UInt64? = sampledNow == nil ? now : nil
+                let expiresAtMs = CountdownActionStore.unreadAndCutExpiresAtMs(from: sampledNow ?? now)
+                let cut = CountdownJournalCut(
+                    scope: .chat,
+                    conversationServerID: record.conversationServerID,
+                    provisionalWallMs: now
+                )
+                let cutLc: Int64
+                _ = await syncCountdownJournalFloor(for: accountTag, in: store)
+                if let journal = countdownIntakeJournal,
+                   let entry = try? await journal.appendCut(
+                       accountTag: accountTag,
+                       scope: .chat,
+                       conversationServerID: record.conversationServerID,
+                       provisionalWallMs: now
+                   )
+                {
+                    cutLc = entry.lc
+                    countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, cutLc + 1)
+                } else {
+                    cutLc = await allocateCountdownLc(for: accountTag, in: store)
+                }
+                _ = try? await store.write { db in
+                    _ = try CountdownActionStore.applyCutToKnownCountdowns(
+                        accountTag: accountTag,
+                        cut: cut,
+                        cutLc: cutLc,
+                        provisionalAtMs: provisionalAtMs,
+                        expiresAtMs: expiresAtMs,
+                        in: db
+                    )
+                    _ = try CountdownActionStore.advanceChatLeavesCut(
+                        accountTag: accountTag,
+                        conversationServerID: record.conversationServerID,
+                        to: decision.newLeavesCut,
+                        in: db
+                    )
+                }
+                currentLeavesCut = decision.newLeavesCut
+                didWork = true
+            }
+        }
+        return didWork
+    }
+
+    /// Drains one journal entry for `accountTag` in a single atomic SQLite transaction using
+    /// `CountdownOrder.drainDecision` and `CountdownActionStore` (action row, outbox row when
+    /// queued & held, stop clearing, `row_answered_nothing`, or `countdown_cut` upsert).
+    func drainCountdownJournalEntry(
+        _ entry: CountdownJournalEntry,
+        accountTag: String,
+        expectedOwnership: CountdownOpOwnership?,
+        hasOwnDeliveredRow: Bool
+    ) async -> CountdownJournalDrainOutcome {
+        await boot()
+        if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
+            return .ownershipMismatch
+        }
+        guard let store, let own else { return .ownershipMismatch }
+        let currentTag = currentSignedInCountdownAccountTag(ensureSecret: false)
+        guard currentTag == accountTag else { return .ownershipMismatch }
+        let isSignedIn = !countdownEffectsStore.isSignOutOpenSync(for: accountTag)
+        let now = nowMs
+        let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
+        let tappedAtMs = sampledNow ?? now
+        let ownAccount = own.account
+        let ownDevice = own.device
+        let actionClientID = Identifiers.makeClientID(nowMs: now)
+
+        struct TxOutcome: Sendable {
+            var drainOutcome: CountdownJournalDrainOutcome
+            var conversationServerID: String?
+        }
+
+        let txResult: TxOutcome? = try? await store.write { db -> TxOutcome in
+            let meta = try CountdownActionStore.readMeta(accountTag: accountTag, in: db)
+            switch entry.kind {
+            case .cut(let cut):
+                let decision = CountdownOrder.drainDecision(
+                    head: entry,
+                    readLc: meta.readLc,
+                    isAccountSignedIn: true,
+                    signedIn: isSignedIn,
+                    fold: CountdownOrderFold(),
+                    answerable: false,
+                    cutLc: nil,
+                    stopLc: nil,
+                    hasOwnDeliveredRow: false
+                )
+                guard case .cut(let resolvedCut, let newCutLc) = decision else {
+                    return TxOutcome(drainOutcome: .ownershipMismatch, conversationServerID: nil)
+                }
+                let provisionalAtMs: UInt64? = sampledNow == nil ? resolvedCut.provisionalWallMs : nil
+                let expiresAtMs = CountdownActionStore.unreadAndCutExpiresAtMs(from: sampledNow ?? resolvedCut.provisionalWallMs)
+                _ = try CountdownActionStore.applyCutToKnownCountdowns(
+                    accountTag: accountTag,
+                    cut: resolvedCut,
+                    cutLc: newCutLc,
+                    provisionalAtMs: provisionalAtMs,
+                    expiresAtMs: expiresAtMs,
+                    in: db
+                )
+                return TxOutcome(
+                    drainOutcome: .drained(
+                        affectedKey: resolvedCut.key,
+                        answerAccepted: false,
+                        markRowAnsweredNothing: false,
+                        enqueuedOutbox: false
+                    ),
+                    conversationServerID: resolvedCut.conversationServerID
+                )
+
+            case .tap(let tap):
+                if meta.readLc <= entry.lc {
+                    return TxOutcome(drainOutcome: .blockedWaitingForRead(entryLc: entry.lc), conversationServerID: nil)
+                }
+                let lookup = try Self.lookupCountdownForOrder(
+                    key: tap.key,
+                    ownAccount: ownAccount,
+                    ownDevice: ownDevice,
+                    accountTag: accountTag,
+                    sampledNow: sampledNow,
+                    in: db
+                )
+                let orderFold = lookup?.orderFold ?? CountdownOrderFold(held: false)
+                let answerable = isSignedIn && (lookup?.answerable ?? false)
+                let cutLc = try CountdownActionStore.readCut(accountTag: accountTag, key: tap.key, in: db)?.cutLc
+                let stopLc = try Int64.fetchOne(
+                    db,
+                    sql: "SELECT stop_lc FROM countdown_local WHERE account_tag = ? AND key = ?",
+                    arguments: [accountTag, tap.key]
+                )
+                let decision = CountdownOrder.drainDecision(
+                    head: entry,
+                    readLc: meta.readLc,
+                    isAccountSignedIn: true,
+                    signedIn: isSignedIn,
+                    fold: orderFold,
+                    answerable: answerable,
+                    cutLc: cutLc,
+                    stopLc: stopLc,
+                    hasOwnDeliveredRow: hasOwnDeliveredRow,
+                    actionClientID: actionClientID.uuidString
+                )
+                switch decision {
+                case .empty:
+                    return TxOutcome(drainOutcome: .ownershipMismatch, conversationServerID: nil)
+                case .blockedWaitingForRead:
+                    return TxOutcome(drainOutcome: .blockedWaitingForRead(entryLc: entry.lc), conversationServerID: nil)
+                case .cut:
+                    return TxOutcome(drainOutcome: .ownershipMismatch, conversationServerID: nil)
+                case .tap(let action, let clearStop, let markRowAnsweredNothing):
+                    var outboxPayload: CountdownActionOutboxPayload? = nil
+                    if !action.unread, action.sentState == .queued, let target = lookup {
+                        outboxPayload = try Self.buildReactionOutboxPayload(
+                            answer: action.value.countdownAnswer,
+                            clientID: actionClientID,
+                            target: target,
+                            ownAccount: ownAccount,
+                            nowMs: now,
+                            in: db
+                        )
+                    }
+                    let insertResult = try CountdownActionStore.drainInsert(
+                        CountdownDrainInsertRequest(
+                            accountTag: accountTag,
+                            action: action,
+                            clientID: actionClientID,
+                            tappedAtMs: tappedAtMs,
+                            heldEndServerMs: lookup?.heldEndServerMs,
+                            outbox: outboxPayload,
+                            clearStop: clearStop,
+                            markRowAnsweredNothing: markRowAnsweredNothing,
+                            unreadTarget: action.unread ? tap.unreadTarget : nil
+                        ),
+                        in: db
+                    )
+                    return TxOutcome(
+                        drainOutcome: .drained(
+                            affectedKey: tap.key,
+                            answerAccepted: action.sentState != .ignored,
+                            markRowAnsweredNothing: markRowAnsweredNothing,
+                            enqueuedOutbox: insertResult.enqueuedOutbox
+                        ),
+                        conversationServerID: lookup?.conversationServerID ?? tap.unreadTarget?.conversationServerID
+                    )
+                }
+            }
+        }
+
+        guard let txResult else { return .ownershipMismatch }
+        if case .drained(_, _, _, let enqueuedOutbox) = txResult.drainOutcome {
+            if let convID = txResult.conversationServerID, !convID.isEmpty {
+                emit(.messagesChanged(conversationID: convID))
+            }
+            if enqueuedOutbox {
+                wakeOutbox()
+            }
+        }
+        return txResult.drainOutcome
+    }
+
+    /// Promotes every `unread = 1` action for `(accountTag, key)` inside the caller's SQLite
+    /// transaction once the countdown is held in `countdown` (ascending `lc` order, lead ruling Q2).
+    /// Returns `true` when at least one promoted action was enqueued into `outbox`.
+    @discardableResult
+    nonisolated static func promoteUnreadCountdownInTransaction(
+        key: String,
+        accountTag: String,
+        ownAccount: ID16,
+        ownDevice: ID16? = nil,
+        nowMs: UInt64,
+        in db: Database
+    ) throws -> Bool {
+        guard !key.isEmpty, !accountTag.isEmpty else { return false }
+        let hasUnread = try db.int(
+            "SELECT 1 FROM countdown_action WHERE account_tag = ? AND key = ? AND unread = 1 LIMIT 1",
+            [accountTag, key]
+        ) != nil
+        guard hasUnread else { return false }
+        guard let target = try lookupCountdownForOrder(
+            key: key,
+            ownAccount: ownAccount,
+            ownDevice: ownDevice,
+            accountTag: accountTag,
+            sampledNow: nil,
+            in: db
+        ) else { return false }
+        let result = try CountdownActionStore.promoteUnreadActions(
+            accountTag: accountTag,
+            key: key,
+            answerable: target.answerable,
+            heldEndServerMs: target.heldEndServerMs,
+            in: db
+        ) { stored in
+            try Self.buildReactionOutboxPayload(
+                answer: stored.action.value.countdownAnswer,
+                clientID: stored.clientID,
+                target: target,
+                ownAccount: ownAccount,
+                nowMs: nowMs,
+                in: db
+            )
+        }
+        return !result.enqueuedLcs.isEmpty
+    }
+
+    /// Promotes all `unread = 1` countdown actions for `accountTag` whose countdown is now held in
+    /// SQLite, each key in one atomic SQLite transaction in ascending `lc` order (`.promote` pass step).
+    @discardableResult
+    func promotePendingUnreadCountdowns(for accountTag: String) async -> Bool {
+        guard let store,
+              let own,
+              !accountTag.isEmpty,
+              currentSignedInCountdownAccountTag(ensureSecret: false) == accountTag,
+              !countdownEffectsStore.isSignOutOpenSync(for: accountTag)
+        else { return false }
+        let unreadKeys = (try? await store.read { db in
+            try CountdownActionStore.readPendingUnreadKeys(accountTag: accountTag, in: db)
+        }) ?? []
+        guard !unreadKeys.isEmpty else { return false }
+        let ownAccount = own.account
+        let ownDevice = own.device
+        let now = nowMs
+        var promotedAny = false
+        var enqueuedAny = false
+        var changedConversations = Set<String>()
+        for key in unreadKeys {
+            let outcome: (promoted: Bool, enqueued: Bool, conversationID: String?)? = try? await store.write { db in
+                guard let target = try Self.lookupCountdownForOrder(
+                    key: key,
+                    ownAccount: ownAccount,
+                    ownDevice: ownDevice,
+                    accountTag: accountTag,
+                    sampledNow: nil,
+                    in: db
+                ) else {
+                    return (false, false, nil)
+                }
+                let result = try CountdownActionStore.promoteUnreadActions(
+                    accountTag: accountTag,
+                    key: key,
+                    answerable: target.answerable,
+                    heldEndServerMs: target.heldEndServerMs,
+                    in: db
+                ) { stored in
+                    try Self.buildReactionOutboxPayload(
+                        answer: stored.action.value.countdownAnswer,
+                        clientID: stored.clientID,
+                        target: target,
+                        ownAccount: ownAccount,
+                        nowMs: now,
+                        in: db
+                    )
+                }
+                return (!result.promotedLcs.isEmpty, !result.enqueuedLcs.isEmpty, target.conversationServerID)
+            }
+            if let outcome, outcome.promoted {
+                promotedAny = true
+                if outcome.enqueued { enqueuedAny = true }
+                if let convID = outcome.conversationID { changedConversations.insert(convID) }
+            }
+        }
+        for convID in changedConversations.sorted() {
+            emit(.messagesChanged(conversationID: convID))
+        }
+        if enqueuedAny {
+            wakeOutbox()
+        }
+        return promotedAny
+    }
+
+    private struct CountdownOrderLookup: Sendable {
+        var messageRowID: Int64
+        var conversationRowID: Int64
+        var conversationServerID: String
+        var targetSender: ID16
+        var targetClientID: ID16
+        var orderFold: CountdownOrderFold
+        var heldEndServerMs: UInt64
+        var answerable: Bool
+    }
+
+    private nonisolated static func lookupCountdownForOrder(
+        key: String,
+        ownAccount: ID16,
+        ownDevice: ID16?,
+        accountTag: String,
+        sampledNow: UInt64?,
+        in db: Database
+    ) throws -> CountdownOrderLookup? {
+        let me = ownAccount.uuidString
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT d.message_id, d.conversation_id, d.sender_account, d.client_id, d.duration_s, d.void,
+                  m.state AS message_state, m.server_at, m.sent_at,
+                  c.server_id, c.kind, c.state AS conv_state,
+                  EXISTS (
+                    SELECT 1 FROM member mb JOIN contact s ON s.id = mb.contact_id
+                    WHERE mb.conversation_id = c.id AND s.account_id = ? AND mb.left_version IS NULL
+                  ) AS is_current_member,
+                  EXISTS (SELECT 1 FROM block b WHERE b.account_id = d.sender_account) AS sender_blocked
+                FROM countdown d
+                JOIN message m ON m.id = d.message_id
+                JOIN conversation c ON c.id = d.conversation_id
+                """,
+            arguments: [me]
+        )
+        for r in rows {
+            guard let convServerID = ID16(uuidString: r["server_id"] as String),
+                  let sender = ID16(uuidString: r["sender_account"] as String),
+                  let client = ID16(blob: r["client_id"] as Data)
+            else { continue }
+            guard CountdownBody.key(conversation: convServerID, sender: sender, clientID: client) == key else { continue }
+            let messageRowID: Int64 = r["message_id"]
+            let convRowID: Int64 = r["conversation_id"]
+            let isVoid = (r["void"] as Int64) == 1
+            let isGroup = (r["kind"] as Int64) == 1
+            let convState = StoredConversationState(rawValue: r["conv_state"]) ?? .active
+            let isMember = convState == .active && (!isGroup || (r["is_current_member"] as Int64) == 1)
+            let isDeleted = convState == .deleted
+            let unsent = (r["message_state"] as Int64) == StoredMessageState.unsent.rawValue
+            let senderBlocked = (r["sender_blocked"] as Int64) == 1
+            let isMine = sender == ownAccount
+            let durationS = UInt64(max(0, r["duration_s"] as Int64))
+            let baseAt = UInt64(max(0, (r["server_at"] as Int64?) ?? (r["sent_at"] as Int64)))
+            let fallbackEnd = baseAt + durationS * 1_000
+
+            if isVoid {
+                return CountdownOrderLookup(
+                    messageRowID: messageRowID,
+                    conversationRowID: convRowID,
+                    conversationServerID: convServerID.uuidString,
+                    targetSender: sender,
+                    targetClientID: client,
+                    orderFold: CountdownOrderFold(held: true, state: unsent ? .unsent : .running, endServerMs: fallbackEnd),
+                    heldEndServerMs: fallbackEnd,
+                    answerable: false
+                )
+            }
+            let read = try Self.readCountdowns(
+                [messageRowID],
+                conversationRow: convRowID,
+                me: me,
+                ownDevice: ownDevice,
+                accountTag: accountTag,
+                journalEntries: [],
+                serverNowMs: sampledNow,
+                in: db
+            )[messageRowID]
+            guard let read, let state = read.state else {
+                return CountdownOrderLookup(
+                    messageRowID: messageRowID,
+                    conversationRowID: convRowID,
+                    conversationServerID: convServerID.uuidString,
+                    targetSender: sender,
+                    targetClientID: client,
+                    orderFold: CountdownOrderFold(held: true, state: unsent ? .unsent : .running, endServerMs: fallbackEnd),
+                    heldEndServerMs: fallbackEnd,
+                    answerable: false
+                )
+            }
+            let orderFold = read.orderFold ?? CountdownOrderFold(held: true, timeline: state, actions: read.actions)
+            let answerable = !isMine
+                && !unsent
+                && isMember
+                && !isDeleted
+                && !senderBlocked
+                && state.terminal == nil
+            return CountdownOrderLookup(
+                messageRowID: messageRowID,
+                conversationRowID: convRowID,
+                conversationServerID: convServerID.uuidString,
+                targetSender: sender,
+                targetClientID: client,
+                orderFold: orderFold,
+                heldEndServerMs: state.end,
+                answerable: answerable
+            )
+        }
+        return nil
+    }
+
+    private nonisolated static func buildReactionOutboxPayload(
+        answer: CountdownAnswer?,
+        clientID: ID16,
+        target: CountdownOrderLookup,
+        ownAccount: ID16,
+        nowMs: UInt64,
+        in db: Database
+    ) throws -> CountdownActionOutboxPayload? {
+        let reactor = try db.contactID(ownAccount, nowMs: nowMs)
+        let existing = try Row.fetchOne(
+            db,
+            sql: "SELECT emoji, seq FROM reaction WHERE message_id = ? AND reactor_id = ?",
+            arguments: [target.messageRowID, reactor]
+        )
+        let current: String? = existing?["emoji"]
+        let emoji = answer?.emoji
+        guard let wire = emoji ?? current else { return nil }
+        try db.execute(
+            sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            arguments: [
+                target.messageRowID, reactor, emoji, clientID.bytes, (existing?["seq"] as Int64?) ?? 0, Int64(nowMs), answer?.rawValue,
+            ]
+        )
+        let content = OutboxContent(
+            body: BodyEncoder.reaction(
+                target: target.targetClientID,
+                targetAuthor: target.targetSender,
+                emoji: wire,
+                remove: emoji == nil,
+                answer: answer
+            ),
+            envelopeClass: EnvelopeClass.message.rawValue,
+            audience: .everyone,
+            quietAccount: emoji == nil ? nil : target.targetSender.uuidString
+        )
+        return CountdownActionOutboxPayload(
+            content: content,
+            conversationRow: target.conversationRowID,
+            messageID: target.messageRowID,
+            nowMs: nowMs
+        )
     }
 
     /// Returns the signed-in account's opaque countdown tag, or nil when signed out or when the
@@ -1478,4 +2167,47 @@ public enum CountdownChoices {
     /// cuts (`countdown_cut`, from creation/provisional time): 1 day plus the maximum 4 h 30 min
     /// countdown lifetime (4 h + three 5-min extensions + 15-min settle; l3b-design-plan §5.4).
     public static let unreadAndCutRetentionMs: UInt64 = MessagesRules.dayMs + 4 * MessagesRules.hourMs + 30 * 60 * 1_000
+    /// Maximum time a tap-triggered queue catch-up waits before advancing `read_lc` without
+    /// `full_read_lc` (matches `NotificationChoices.replyWait` so background notification taps
+    /// stay inside iOS's 30 s budget and never stall the journal drain indefinitely; §13.7).
+    public static let tapReadTimeoutSeconds: TimeInterval = 15
+}
+
+/// Result of draining one head entry from `CountdownIntakeJournal` into SQLite.
+public enum CountdownJournalDrainOutcome: Hashable, Sendable {
+    case blockedWaitingForRead(entryLc: Int64)
+    case drained(affectedKey: String?, answerAccepted: Bool, markRowAnsweredNothing: Bool, enqueuedOutbox: Bool)
+    case ownershipMismatch
+}
+
+private final class CountdownTapReadRaceGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Bool, Never>?
+    private var result: Bool?
+
+    func wait() async -> Bool {
+        await withCheckedContinuation { cont in
+            let ready: Bool? = {
+                lock.lock(); defer { lock.unlock() }
+                if let existing = result { return existing }
+                continuation = cont
+                return nil
+            }()
+            if let ready {
+                cont.resume(returning: ready)
+            }
+        }
+    }
+
+    func finish(reachedHead: Bool) {
+        let cont: CheckedContinuation<Bool, Never>? = {
+            lock.lock(); defer { lock.unlock() }
+            guard result == nil else { return nil }
+            result = reachedHead
+            let existing = continuation
+            continuation = nil
+            return existing
+        }()
+        cont?.resume(returning: reachedHead)
+    }
 }

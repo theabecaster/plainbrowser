@@ -65,8 +65,9 @@ import UserNotifications
             senderName: "Ana", senderAccountID: "s1", isGroup: false, label: "Go", seq: 1,
             startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000, state: .running,
             held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
-            senderLeft: false, goingNames: [], effectiveAnswer: .going, selectionAnswer: .going,
-            isHidden: false, isMuted: false, senderBlocked: false, isSuppressed: false, historyIncomplete: false
+            senderLeft: false, goingNames: [],
+            isHidden: false, isMuted: false, senderBlocked: false, historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: nowMs + 600_000, answer: .going)
         )
         env.facts.setFold(activeFold)
 
@@ -115,8 +116,9 @@ import UserNotifications
             senderName: "Ana", senderAccountID: "s1", isGroup: false, label: "I'm on", seq: 1,
             startServerMs: nowMs - 600_000, endServerMs: nowMs - 5_000, state: .running,
             held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
-            senderLeft: false, goingNames: [], effectiveAnswer: .going, selectionAnswer: .going,
-            isHidden: false, isMuted: false, senderBlocked: false, isSuppressed: false, historyIncomplete: false
+            senderLeft: false, goingNames: [],
+            isHidden: false, isMuted: false, senderBlocked: false, historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: nowMs - 5_000, answer: .going)
         )
         env.facts.setFold(stoppedFold)
         env.facts.setAnswerHandler { _, _, _, _ in .ignoredLate }
@@ -133,7 +135,7 @@ import UserNotifications
 
         // Answering In on a row whose countdown already ended answers nothing -> delivered row goes.
         await env.runner.handleAnswer(.going, for: "k1", fromRow: true)
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.notifications.deliveredSnapshot().isEmpty)
         #expect(env.rulesHit.contains(CountdownEffectsRule.rowRemoved))
@@ -149,7 +151,7 @@ import UserNotifications
         ))
         #expect(env.notifications.fire(id: scopedID))
         await env.runner.handleCant(key: "k1", fromRow: true)
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.notifications.deliveredSnapshot().isEmpty)
         #expect(env.facts.localState(for: "k1").stopMark == false)
@@ -167,8 +169,9 @@ import UserNotifications
             senderName: "Ana", senderAccountID: "s1", isGroup: false, label: "I'm on", seq: 1,
             startServerMs: nowMs - 600_000, endServerMs: nowMs - 5_000, state: .running,
             held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
-            senderLeft: false, goingNames: [], effectiveAnswer: .going, selectionAnswer: .going,
-            isHidden: false, isMuted: false, senderBlocked: false, isSuppressed: false, historyIncomplete: false
+            senderLeft: false, goingNames: [],
+            isHidden: false, isMuted: false, senderBlocked: false, historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: nowMs - 5_000, answer: .going)
         ))
         env.facts.setAnswerHandler { _, _, _, _ in .ignoredLate }
 
@@ -216,8 +219,9 @@ import UserNotifications
             senderName: "Ana", senderAccountID: "s1", isGroup: false, label: "I'm on", seq: 1,
             startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000, state: .running,
             held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
-            senderLeft: false, goingNames: [], effectiveAnswer: nil, selectionAnswer: nil,
-            isHidden: false, isMuted: false, senderBlocked: false, isSuppressed: false, historyIncomplete: false
+            senderLeft: false, goingNames: [],
+            isHidden: false, isMuted: false, senderBlocked: false, historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: nowMs + 600_000, answer: nil)
         ))
 
         let delegate = MessagesNotifications(
@@ -241,7 +245,7 @@ import UserNotifications
 
         // A later In lifts the stop and arms the reminder because it never rang.
         await env.runner.handleAnswer(.going, for: "k1", fromRow: false)
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
         #expect(env.facts.localState(for: "k1").rem == .armed)
         #expect(env.notifications.pendingSnapshot().count == 1)
 
@@ -258,6 +262,66 @@ import UserNotifications
             identifier: staleIncomingID
         ))
         #expect(env.notifications.removedDeliveredIdentifiers.contains(staleIncomingID))
+    }
+
+    /// L3b step 4 pin: a notification tap whose `accountTagKey` belongs to another account is
+    /// ignored BEFORE touching the journal, local state, or answers — both for In/Late and Can't.
+    @MainActor
+    @Test func notificationTapWithForeignAccountTagIsIgnoredBeforeTouchingJournal() async throws {
+        let nowMs: UInt64 = 10_000_000
+        let env = FakeCountdownEnvironment(accountTag: Self.accountTag, serverNowMs: nowMs)
+        env.facts.setFold(CountdownFoldSnapshot(
+            key: "k1", conversationID: "c1", messageID: "m1", thread: "t1", title: "Ana",
+            senderName: "Ana", senderAccountID: "s1", isGroup: false, label: "I'm on", seq: 1,
+            startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000, state: .running,
+            held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
+            senderLeft: false, goingNames: [],
+            isHidden: false, isMuted: false, senderBlocked: false, historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: nowMs + 600_000, answer: nil)
+        ))
+
+        let delegate = MessagesNotifications(
+            service: .preview(), secrets: nil, environment: nil, outbox: nil,
+            registerForRemote: {}, keepAlive: { {} }, open: { _ in },
+            effectsRunner: env.runner
+        )
+        // Foreign-tag In tap (on incoming push notification carrying accountTagKey != signed-in tag).
+        await delegate.respond(to: .init(
+            category: CountdownNotifications.category,
+            conversation: "c1",
+            thread: "t1",
+            action: CountdownNotifications.answerIn,
+            message: "m1",
+            countdownKey: "k1",
+            senderAccountID: "s1",
+            accountTag: "otherAccountTag",
+            identifier: "push-foreign-1"
+        ))
+        // Foreign-tag Can't tap (also must NOT set stopMark, touch journal, or record any answer).
+        await delegate.respond(to: .init(
+            category: CountdownNotifications.category,
+            conversation: "c1",
+            thread: "t1",
+            action: CountdownNotifications.answerOut,
+            message: "m1",
+            countdownKey: "k1",
+            senderAccountID: "s1",
+            accountTag: "otherAccountTag",
+            identifier: "push-foreign-2"
+        ))
+
+        let passesAfterForeign = await env.runner.passesRunCount
+        let ownEntries = try await env.facts.journal.entries(for: Self.accountTag)
+        let foreignEntries = try await env.facts.journal.entries(for: "otherAccountTag")
+        let nextLc = try await env.facts.journal.peekNextLc(for: Self.accountTag)
+        #expect(passesAfterForeign == 0)
+        #expect(ownEntries.isEmpty)
+        #expect(foreignEntries.isEmpty)
+        #expect(nextLc == CountdownChoices.initialLc)
+        #expect(env.facts.recordedAnswers.isEmpty)
+        #expect(env.facts.actions(for: "k1").isEmpty)
+        #expect(env.facts.localState(for: "k1").stopMark == false)
+        #expect(env.facts.localState(for: "k1").stopLc == nil)
     }
     #endif
 
@@ -310,18 +374,33 @@ import UserNotifications
         #expect(mine?.actions.first?.options.contains(.foreground) == true)
     }
 
-    /// The buttons and "10 min" only while it runs by the sender's clock; the key always.
+    /// The buttons and "10 min" only while it runs by the sender's clock; the key, sender, and account tag always.
     @Test func decorateOnlyWhileRunning() {
         let running = UNMutableNotificationContent()
         let now = Self.now
-        CountdownNotifications.decorate(running, plan: Self.plan(.countdown(key: "k", durationS: 600, senderTs: now, sender: Self.sender, seq: 3)), nowMs: now)
+        CountdownNotifications.decorate(
+            running,
+            plan: Self.plan(.countdown(key: "k", durationS: 600, senderTs: now, sender: Self.sender, seq: 3)),
+            nowMs: now,
+            accountTag: Self.accountTag
+        )
         #expect(running.categoryIdentifier == CountdownNotifications.category)
         #expect(running.subtitle == "10 min")
+        #expect(running.userInfo[CountdownNotifications.keyKey] as? String == "k")
+        #expect(running.userInfo[CountdownNotifications.senderKey] as? String == Self.sender.uuidString)
+        #expect(running.userInfo[CountdownNotifications.accountTagKey] as? String == Self.accountTag)
         let ended = UNMutableNotificationContent()
         ended.categoryIdentifier = NotificationChoices.category
-        CountdownNotifications.decorate(ended, plan: Self.plan(.countdown(key: "k", durationS: 600, senderTs: 1, sender: Self.sender, seq: 3)), nowMs: now)
+        CountdownNotifications.decorate(
+            ended,
+            plan: Self.plan(.countdown(key: "k", durationS: 600, senderTs: 1, sender: Self.sender, seq: 3)),
+            nowMs: now,
+            accountTag: Self.accountTag
+        )
         #expect(ended.categoryIdentifier == NotificationChoices.category)
         #expect(ended.userInfo[CountdownNotifications.keyKey] as? String == "k")
+        #expect(ended.userInfo[CountdownNotifications.senderKey] as? String == Self.sender.uuidString)
+        #expect(ended.userInfo[CountdownNotifications.accountTagKey] as? String == Self.accountTag)
     }
 
     /// S14: the generic row carries no countdown buttons.

@@ -633,10 +633,12 @@ import Testing
         // Ben answers Going, Cy answers Late.
         try await ben.engine.answerCountdown(.going, messageID: msgID, conversationID: group)
         try await cy.engine.answerCountdown(.late, messageID: msgID, conversationID: group)
-        try await eventually("Ana sees Ben going") {
-            let items = await ana.engine.messages(conversationID: group, limit: 200).items
-            let answers = items.first { $0.id == msgID }?.countdown?.answers ?? []
-            return answers.contains { $0.person.handle == "ben" && $0.answer == .going }
+        try await eventually("Ana and Ben see Ben going") {
+            let anaItems = await ana.engine.messages(conversationID: group, limit: 200).items
+            let anaAnswers = anaItems.first { $0.id == msgID }?.countdown?.answers ?? []
+            let benItems = await ben.engine.messages(conversationID: group, limit: 200).items
+            let benMyAnswer = benItems.first { $0.id == msgID }?.countdown?.myAnswer
+            return anaAnswers.contains { $0.person.handle == "ben" && $0.answer == .going } && benMyAnswer == .going
         }
 
         let nowMs = await ben.engine.serverNowMs
@@ -666,8 +668,10 @@ import Testing
         #expect(benFold.isHidden == false)
         #expect(benFold.isMuted == false)
         #expect(benFold.isMine == false)
-        #expect(benFold.effectiveAnswer == .going)
-        #expect(benFold.selectionAnswer == .going)
+        let benEffective = CountdownEffects.resolvedEffectiveAnswer(benFold)
+        let benSelection = CountdownEffects.resolvedSelectionAnswer(benFold, benFacts.phoneContext(from: benSnap))
+        #expect(benEffective == .going)
+        #expect(benSelection == .going)
         #expect(benFold.goingNames == ["ben"])
         #expect(benFold.member == true)
         #expect(benFold.senderBlocked == false)
@@ -713,18 +717,55 @@ import Testing
         let redactedRecord = CountdownEffects.computeRecord(benHiddenFold, benCtx, rev: 1)
         #expect(redactedRecord.words == .redacted && redactedRecord.label == nil && redactedRecord.senderName == nil)
 
-        // recordAnswer delegates to answerCountdown and maps outcomes.
-        let senderAttempt = await anaFacts.recordAnswer(.going, for: key, fromRow: false)
-        #expect(senderAttempt == .ignoredNotAnswerable)
-        let cyAccepted = await cyFacts.recordAnswer(.going, for: key, fromRow: false)
-        #expect(cyAccepted == .accepted)
-        let cySnapAfterAnswer = await cyFacts.snapshot()
-        #expect(cySnapAfterAnswer.foldsByKey[key]?.effectiveAnswer == .going)
+        // Journal drain validates through `CountdownOrder.drainDecision` and maps outcomes.
+        let anaTag = try #require(anaSnap.signedInAccountTag)
+        let senderEntryRaw = await anaFacts.appendJournalTap(
+            accountTag: anaTag, key: key, answer: .going, momentServerMs: nowMs,
+            fromRow: false, postEnd: false, unread: false, unreadTarget: nil,
+            tappedWallMs: nowMs, preallocatedLc: nil
+        )
+        let senderEntry = try #require(senderEntryRaw)
+        _ = await anaFacts.catchUpForTap(throughLc: senderEntry.lc)
+        let senderAttempt = await anaFacts.drainJournalEntry(
+            senderEntry, accountTag: anaTag, expectedOwnership: nil, hasOwnDeliveredRow: false
+        )
+        await anaFacts.removeJournalEntry(accountTag: anaTag, lc: senderEntry.lc)
+        #expect(senderAttempt == .drained(affectedKey: key, answerAccepted: false, markRowAnsweredNothing: false, enqueuedOutbox: false))
 
-        // Late answer past end maps to .ignoredLate.
+        let cySnapBefore = await cyFacts.snapshot()
+        let cyTag = try #require(cySnapBefore.signedInAccountTag)
+        let cyEntryRaw = await cyFacts.appendJournalTap(
+            accountTag: cyTag, key: key, answer: .going, momentServerMs: nowMs,
+            fromRow: false, postEnd: false, unread: false, unreadTarget: nil,
+            tappedWallMs: nowMs, preallocatedLc: nil
+        )
+        let cyEntry = try #require(cyEntryRaw)
+        _ = await cyFacts.catchUpForTap(throughLc: cyEntry.lc)
+        let cyAccepted = await cyFacts.drainJournalEntry(
+            cyEntry, accountTag: cyTag, expectedOwnership: nil, hasOwnDeliveredRow: false
+        )
+        await cyFacts.removeJournalEntry(accountTag: cyTag, lc: cyEntry.lc)
+        #expect(cyAccepted == .drained(affectedKey: key, answerAccepted: true, markRowAnsweredNothing: false, enqueuedOutbox: true))
+        let cySnapAfterAnswer = await cyFacts.snapshot()
+        let cyFoldAfterAnswer = try #require(cySnapAfterAnswer.foldsByKey[key])
+        let cyEffectiveAfter = CountdownEffects.resolvedEffectiveAnswer(cyFoldAfterAnswer)
+        #expect(cyEffectiveAfter == .going)
+
+        // Late answer past end drains as ignored (`answerAccepted == false`).
         cyClock.advanceServer(byMs: 700_000)
-        let cyLate = await cyFacts.recordAnswer(.late, for: key, fromRow: false)
-        #expect(cyLate == .ignoredLate)
+        let cyLateMs = cyClock.sampledServerNowMs()
+        let cyLateEntryRaw = await cyFacts.appendJournalTap(
+            accountTag: cyTag, key: key, answer: .late, momentServerMs: cyLateMs,
+            fromRow: false, postEnd: false, unread: false, unreadTarget: nil,
+            tappedWallMs: cyClock.wallNowMs(), preallocatedLc: nil
+        )
+        let cyLateEntry = try #require(cyLateEntryRaw)
+        _ = await cyFacts.catchUpForTap(throughLc: cyLateEntry.lc)
+        let cyLate = await cyFacts.drainJournalEntry(
+            cyLateEntry, accountTag: cyTag, expectedOwnership: nil, hasOwnDeliveredRow: false
+        )
+        await cyFacts.removeJournalEntry(accountTag: cyTag, lc: cyLateEntry.lc)
+        #expect(cyLate == .drained(affectedKey: key, answerAccepted: false, markRowAnsweredNothing: false, enqueuedOutbox: false))
 
         // 2. Fail closed to "no account" when the secret is unreadable.
         benPair.secrets.refusesRead = { $0 == .countdownTagKey }
@@ -1480,9 +1521,12 @@ import Testing
             label: "Dinner", seq: 1, startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000,
             state: .running, held: true, void: false, member: true, deleted: false,
             isMine: false, provisional: false, senderLeft: false, goingNames: [],
-            effectiveAnswer: .going, selectionAnswer: .going,
-            isHidden: false, isMuted: false, senderBlocked: false, isSuppressed: false,
-            historyIncomplete: false
+            isHidden: false, isMuted: false, senderBlocked: false,
+            historyIncomplete: false,
+            orderState: .synthetic(
+                held: true, state: .running, endServerMs: nowMs + 600_000,
+                answer: .going, suppressed: false
+            )
         ))
         let runner = CountdownEffectsRunner(
             notifications: notifications,
@@ -1867,6 +1911,39 @@ import Testing
         let benAccountID = try #require(ID16(uuidString: benAccountStr))
         let benTag = try #require(CountdownAccountTag.make(account: benAccountID, ensuringIn: benPair.secrets))
 
+        let nowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let facts = EngineCountdownFacts(
+            engine: ben.engine,
+            intakeJournal: journal,
+            clock: clock,
+            isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+        // Finish the initial attach replay and launch orphan sweep deterministically before
+        // seeding `benTag` and the foreign `"acctOther"` bucket below; otherwise the delayed
+        // attach replay can run the launch orphan sweep concurrently after seeding and drop
+        // `"acctOther"` before `signOut()`'s pre-erasure hook runs.
+        let initialDelivery = await ben.engine.countdownDeliveryTask
+        await initialDelivery?.value
+        await runner.handleLaunch()
+        await runner.waitUntilIdle()
+
+        // Seed both accounts' journal buckets after initial launch settle so the pre-erasure hook
+        // deterministically observes `markAllTapsLostSync` scoping to `benTag` before sign-out's
+        // orphan sweep drops foreign buckets.
         _ = try await journal.appendTap(
             accountTag: benTag, key: "k-ben", answer: .going, momentServerMs: 50_000, tappedWallMs: 50_000
         )
@@ -1904,28 +1981,6 @@ import Testing
             checkBox.record(benLost: benLost, otherUnmarked: otherUnmarked)
         }
 
-        let nowMs = await ben.engine.serverNowMs
-        let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
-        let notifications = FakeNotificationCenter(clock: clock)
-        let recordStore = FakeRecordStore()
-        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
-        let facts = EngineCountdownFacts(
-            engine: ben.engine,
-            intakeJournal: journal,
-            clock: clock,
-            isForeground: { true }
-        )
-        let runner = CountdownEffectsRunner(
-            notifications: notifications,
-            activityKit: activityKit,
-            recordStore: recordStore,
-            clock: clock,
-            lock: CountdownEffectLock(),
-            facts: facts,
-            scheduleBoundaryTimer: false
-        )
-        await ben.engine.attachCountdownEffects(runner)
-
         try await ben.engine.signOut()
         await runner.waitUntilIdle()
 
@@ -1934,13 +1989,15 @@ import Testing
         #expect(preErase.benLost == true)
         #expect(preErase.otherUnmarked == true)
 
+        // Step 4 orphan-bucket sweep: once signed out (`signedInAccountTag == nil`), the runner's
+        // orphan sweep drops every bucket not belonging to the signed-in account (both `benTag`
+        // and the foreign orphan `acctOther`). `preErase.otherUnmarked == true` already pinned
+        // that pre-erasure `markAllTapsLostSync` only marked `benTag`.
         let relaunchedJournal = CountdownIntakeJournal(directory: journalDir)
         let hasBenBucket = try await relaunchedJournal.hasAccountBucket(for: benTag)
         let hasOtherBucket = try await relaunchedJournal.hasAccountBucket(for: "acctOther")
-        let otherEntriesAfter = try await relaunchedJournal.entries(for: "acctOther")
         #expect(hasBenBucket == false)
-        #expect(hasOtherBucket == true)
-        #expect(otherEntriesAfter.count == 1 && otherEntriesAfter[0].lost == false)
+        #expect(hasOtherBucket == false)
 
         await runner.stop()
         await ben.engine.setActive(false)
@@ -2333,6 +2390,22 @@ import Testing
 
         let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
         #expect(applied.last == "countdown-journal")
+
+        // Verify legacy `countdown_suppressed` table and triggers are dropped, and unread target
+        // columns exist on `countdown_action`.
+        let legacySuppressedObjects = try db.bootstrapRead { db in
+            try String.fetchAll(
+                db,
+                sql: "SELECT name FROM sqlite_master WHERE name IN ('countdown_suppressed', 'countdown_suppress_left', 'countdown_suppress_blocked')"
+            )
+        }
+        #expect(legacySuppressedObjects.isEmpty)
+        let actionColumns = try db.bootstrapRead { db in
+            try String.fetchAll(db, sql: "SELECT name FROM pragma_table_info('countdown_action')")
+        }
+        #expect(actionColumns.contains("target_conversation_id"))
+        #expect(actionColumns.contains("target_sender"))
+        #expect(actionColumns.contains("target_client_id"))
 
         // 1. Backfill `countdown_suppressed` -> `countdown_cut`.
         let cutRows = try db.bootstrapRead { db in
@@ -2977,9 +3050,12 @@ import Testing
             return items.first { $0.id == msgID }?.countdown?.phase == .running
         }
         try await ben.engine.answerCountdown(.going, messageID: msgID, conversationID: group)
-        try await eventually("Ana receives Ben's reaction") {
-            let items = await ana.engine.messages(conversationID: group, limit: 200).items
-            return items.first { $0.id == msgID }?.countdown?.answers.first?.answer == .going
+        try await eventually("Ana and Ben's self-copy receive Ben's reaction") {
+            let anaItems = await ana.engine.messages(conversationID: group, limit: 200).items
+            let benItems = await ben.engine.messages(conversationID: group, limit: 200).items
+            let anaHas = anaItems.first { $0.id == msgID }?.countdown?.answers.first?.answer == .going
+            let benHas = benItems.first { $0.id == msgID }?.countdown?.answers.first?.answer == .going
+            return anaHas && benHas
         }
 
         let benDeviceID = await ben.engine.own?.device.uuidString

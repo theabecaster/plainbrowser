@@ -214,6 +214,7 @@ extension MessagesEngine {
         } } catch { throw surfaced(error) }
         if blocked {
             await typingEnded(byBlocked: account)
+            await recordBlockCut(senderAccountID: accountID)
             notifyCountdownBlock()
         } else {
             notifyCountdownSchedulePass()

@@ -499,8 +499,8 @@ final class MessagesStore: Sendable {
         m.registerMigration("countdown-journal") { db in
             // Countdowns L3b durable action log, suppression cuts, chat leave counters, and
             // per-account read watermarks (build/l3b-design-plan.md §3.1; lead rulings Q3, Q6–Q8).
-            // Legacy `countdown_suppressed` table and its triggers remain in place until step 4
-            // wires leave/block cut writes and removes the old suppression reads.
+            // Backfills legacy `countdown_suppressed` into `countdown_cut`, then drops the legacy
+            // table and triggers.
             try db.execute(sql: """
                 CREATE TABLE countdown_action (
                   account_tag TEXT NOT NULL,
@@ -516,6 +516,9 @@ final class MessagesStore: Sendable {
                   unread INTEGER NOT NULL DEFAULT 0,
                   from_row INTEGER NOT NULL DEFAULT 0,
                   expires_at_ms INTEGER NOT NULL,
+                  target_conversation_id TEXT,
+                  target_sender TEXT,
+                  target_client_id TEXT,
                   PRIMARY KEY (account_tag, lc)
                 ) WITHOUT ROWID;
                 CREATE INDEX countdown_action_by_key ON countdown_action (account_tag, key, lc);
@@ -557,7 +560,7 @@ final class MessagesStore: Sendable {
 
             // Backfill legacy `countdown_suppressed` (keyed by `message_id`) into `countdown_cut`
             // using `CountdownBody.key` and G12 unread/cut retention from the message's server_at
-            // (falling back to sent_at).
+            // (falling back to sent_at), then drop the legacy triggers and table.
             let suppressedRows = try Row.fetchAll(
                 db,
                 sql: """
@@ -585,6 +588,11 @@ final class MessagesStore: Sendable {
                     arguments: [key, expiresAt]
                 )
             }
+            try db.execute(sql: """
+                DROP TRIGGER IF EXISTS countdown_suppress_left;
+                DROP TRIGGER IF EXISTS countdown_suppress_blocked;
+                DROP TABLE IF EXISTS countdown_suppressed;
+                """)
         }
         return m
     }

@@ -577,6 +577,17 @@ public final class MessagesService {
     /// An answer from a notification's button (chat-timer-plan §5.2): by ids, Plain may have just
     /// been launched in the background.
     public func answerCountdown(_ answer: CountdownAnswer, messageID: String, conversationID: String) async throws {
+        if let runner = countdownEffects,
+           let key = await backend.countdownKey(messageID: messageID, conversationID: conversationID),
+           !key.isEmpty
+        {
+            if answer == .out {
+                await runner.handleCant(key: key, fromRow: false)
+            } else {
+                await runner.handleAnswer(answer, for: key, fromRow: false)
+            }
+            return
+        }
         try await backend.answerCountdown(answer, messageID: messageID, conversationID: conversationID)
     }
 

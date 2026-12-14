@@ -251,21 +251,46 @@ extension MessagesEngine {
     }
 
     /// Pages the queue to its head. False when the server could not be reached.
-    func drainQueue() async -> Bool {
+    /// When `preallocatedReadLc` is supplied (tap-triggered bounded catch-up), uses that `lc`
+    /// instead of allocating a fresh one. Reaching head raises both `read_lc` and `full_read_lc`;
+    /// a transport error or incomplete read (while still on the same session/store) raises
+    /// `read_lc` only so pending taps can settle without falsely satisfying Row 8 (`full_read_lc`).
+    func drainQueue(preallocatedReadLc: (accountTag: String, readLc: Int64)? = nil) async -> Bool {
         guard let token, let startStore = store else { return false }
         let epoch = currentBatchEpoch
-        let drainAccountTag = own.flatMap { CountdownAccountTag.make(account: $0.account, readingFrom: config.secrets) }
+        let drainAccountTag: String?
         let drainReadLc: Int64?
-        if let drainAccountTag, !drainAccountTag.isEmpty {
-            drainReadLc = await allocateCountdownLc(for: drainAccountTag, in: startStore)
+        if let pre = preallocatedReadLc {
+            drainAccountTag = pre.accountTag
+            drainReadLc = pre.readLc
         } else {
-            drainReadLc = nil
+            let canTag = session?.enrolled == true && session?.invalid == false && session?.banned == false
+            let tag = canTag ? own.flatMap { CountdownAccountTag.make(account: $0.account, ensuringIn: config.secrets) } : nil
+            drainAccountTag = tag
+            if let tag, !tag.isEmpty {
+                drainReadLc = await allocateCountdownLc(for: tag, in: startStore)
+            } else {
+                drainReadLc = nil
+            }
         }
         guard currentBatchEpoch == epoch, self.token == token, self.store === startStore else { return false }
-        queueDrainStartGeneration += 1
-        let startGen = queueDrainStartGeneration
         queueDrains += 1
         defer { queueDrains -= 1 }
+        func recordIncompleteReadIfStillCurrent() async {
+            guard !Task.isCancelled,
+                  currentBatchEpoch == epoch,
+                  self.token == token,
+                  self.store === startStore,
+                  let drainAccountTag, !drainAccountTag.isEmpty,
+                  let drainReadLc
+            else { return }
+            _ = try? await CountdownActionStore.recordQueueReadCompletion(
+                accountTag: drainAccountTag,
+                readLc: drainReadLc,
+                reachedHead: false,
+                in: startStore
+            )
+        }
         while !Task.isCancelled {
             let cursor = await committedQueue()
             // Stop before fetching if the session changed while reading the cursor.
@@ -278,6 +303,7 @@ extension MessagesEngine {
                 handleSessionError(error, token: token)
                 // An ack_ahead for an older session never resets another account's cursor.
                 if error.code == "ack_ahead", currentBatchEpoch == epoch, self.token == token, self.store === startStore { await resetQueueCursor() }
+                await recordIncompleteReadIfStillCurrent()
                 return false
             }
             // A page fetched as one account is never written into another's store.
@@ -293,7 +319,10 @@ extension MessagesEngine {
                 }
                 return await process(page.rows, expecting: (token: token, store: startStore))
             }
-            guard applied else { return false }
+            guard applied else {
+                await recordIncompleteReadIfStillCurrent()
+                return false
+            }
             if page.rows.isEmpty || (page.rows.last?.q ?? 0) >= page.head { break }
         }
         guard !Task.isCancelled, currentBatchEpoch == epoch, self.token == token, self.store === startStore else { return false }
@@ -307,9 +336,6 @@ extension MessagesEngine {
         }
         queueCaughtUpOnce = true
         queueDrainsCompleted += 1
-        if startGen > queueCompletedDrainStartGeneration {
-            queueCompletedDrainStartGeneration = startGen
-        }
         return true
     }
 
@@ -607,6 +633,7 @@ extension MessagesEngine {
             // Blocked on another of the account's devices: their bubble leaves here too.
             if r.blocked {
                 await typingEnded(byBlocked: r.accountID)
+                await recordBlockCut(senderAccountID: r.accountID.uuidString)
                 notifyCountdownBlock()
             } else {
                 notifyCountdownDrained()

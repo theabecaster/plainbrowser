@@ -18,8 +18,9 @@ import Testing
             title: "Ana", senderName: "Ana", senderAccountID: "s1", isGroup: false, label: label,
             seq: 7, startServerMs: nowMs - 60_000, endServerMs: endServerMs, state: .running,
             held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
-            senderLeft: false, goingNames: ["Leo"], effectiveAnswer: answer, selectionAnswer: answer,
-            isHidden: isHidden, isMuted: false, senderBlocked: false, isSuppressed: false, historyIncomplete: false
+            senderLeft: false, goingNames: ["Leo"],
+            isHidden: isHidden, isMuted: false, senderBlocked: false, historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: endServerMs, answer: answer)
         )
     }
 
@@ -67,7 +68,7 @@ import Testing
         #expect(env.activityKit.liveSnapshot().count == 1)
 
         await env.runner.handleCant(key: "k1")
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.activityKit.liveSnapshot().isEmpty)
@@ -106,7 +107,7 @@ import Testing
         // Let the suspended local start land (and allow verification + subsequent end to proceed).
         env.activityKit.deferCalls = false
         #expect(env.activityKit.applyNextCall())
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         // Waiting Can't drained first, set stopMark, and ended the newly landed card.
         let waitingAfter = await env.runner.waitingTapCount(for: "k1")
@@ -385,7 +386,7 @@ import Testing
 
         // tap(k1, in, row:false) — first add hits the transient failure and must retry to arm.
         await env.runner.handleAnswer(.going, for: "k1", fromRow: false)
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.notifications.failNextAdd == false)
         let pendingKeysAfterTap = env.notifications.pendingSnapshot().map { $0.key }
@@ -815,7 +816,7 @@ import Testing
         releaseCont.yield()
         releaseCont.finish()
         await cantTask.value
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.facts.recordedAnswers.count == 1)
         #expect(env.facts.recordedAnswers[0].answer == .out)
@@ -823,13 +824,16 @@ import Testing
         #expect(env.recordStore.record(for: "k1") == nil)
     }
 
-    /// B3.2: an ignored Can't (`.ignoredNotAnswerable`) still ended the live card first before
-    /// lifting its stop per the model's lift rule (`Reducer.swift:1525-1533`); a late Can't
-    /// (`.ignoredLate`) ends the card and keeps the stop.
-    @Test func ignoredCantStillEndedCardBeforeLiftingStop() async {
-        // Subcase A: an unmatched pushed card (`fold == nil`, `seenDrain == drainsCompleted`) keeps
-        // its card alive across passes under row 8, and `recordAnswer` returns `.ignoredNotAnswerable`.
-        // Can't must STILL end the card first before lifting `stopMark`.
+    /// B3.2: an ignored Can't still ended the live card first before lifting its stop where the
+    /// model lifts it (unanswerable Can't owning `stop_lc` at `.drain` in `Reducer.swift:1525-1533`
+    /// or on `.promote` in `Reducer.swift:1436-1457`); an unread Can't keeps its stop until its
+    /// countdown arrives (`Reducer.swift:1513-1514`), and a late Can't ends the card and keeps the
+    /// stop (`Reducer.swift:1525-1533`).
+    @Test func ignoredCantStillEndedCardBeforeLiftingStop() async throws {
+        // Subcase A1: an unmatched pushed card (`fold == nil`, kept under row 8). Can't ends the
+        // card first, drains as `unread == true` while `!fold.held` (keeping `stopMark`/`stopLc`
+        // per `Reducer.swift:1513-1514`), and once the countdown arrives unanswerable (`void`),
+        // `.promote` settles the action `.ignored` and lifts the stop (`Reducer.swift:1436-1457`).
         let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
         let pushed = env.activityKit.deliverPushToStart(
             accountTag: Self.account, key: "k1",
@@ -843,27 +847,79 @@ import Testing
         env.clearRulesHit()
 
         await env.runner.handleCant(key: "k1")
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.activityKit.liveSnapshot().isEmpty)
         #expect(env.rulesHit.contains(CountdownEffectsRule.cantEndsCardsFirst))
+        let unreadActions = env.facts.actions(for: "k1")
+        #expect(unreadActions.count == 1)
+        let unreadAction = try #require(unreadActions.first)
+        #expect(unreadAction.value == .out)
+        #expect(unreadAction.unread == true)
+        #expect(unreadAction.sentState == .queued)
+        #expect(env.facts.localState(for: "k1").stopMark == true)
+        #expect(env.facts.localState(for: "k1").stopLc == unreadAction.lc)
+
+        var voidFold = Self.sampleFold(key: "k1", answer: nil)
+        voidFold.void = true
+        env.facts.setFold(voidFold)
+        await env.runner.handleDrained()
+        await env.runner.waitUntilSettled()
+
+        let promotedActions = env.facts.actions(for: "k1")
+        #expect(promotedActions.count == 1)
+        let promotedAction = try #require(promotedActions.first)
+        #expect(promotedAction.unread == false)
+        #expect(promotedAction.sentState == .ignored)
+        #expect(env.facts.localState(for: "k1").stopLc == nil)
         #expect(env.facts.localState(for: "k1").stopMark == false)
 
-        // Subcase B: a late Can't (`.ignoredLate`, during the post-zero settle window) ends the
-        // live card first and keeps `stopMark` (model §13.7).
+        // Subcase A2: a held countdown with a live card whose read before `.drain` reveals it is
+        // unanswerable (cancelled). Can't ends the live card first, then `.drain` settles it
+        // `.ignored` and clears `stopLc`/`stopMark` (`Reducer.swift:1525-1533`).
+        let envHeld = Self.makeEnv()
+        await envHeld.runner.runPassAndWait()
+        #expect(envHeld.activityKit.liveSnapshot().count == 1)
+        let heldFacts = envHeld.facts
+        heldFacts.setBeforeTapCatchUpHook { _ in
+            heldFacts.mutate { s in s.foldsByKey["k1"]?.state = .cancelled }
+        }
+        envHeld.clearRulesHit()
+
+        await envHeld.runner.handleCant(key: "k1")
+        await envHeld.runner.waitUntilSettled()
+
+        #expect(envHeld.activityKit.liveSnapshot().isEmpty)
+        #expect(envHeld.rulesHit.contains(CountdownEffectsRule.cantEndsCardsFirst))
+        let heldActions = envHeld.facts.actions(for: "k1")
+        #expect(heldActions.count == 1)
+        let heldAction = try #require(heldActions.first)
+        #expect(heldAction.value == .out)
+        #expect(heldAction.unread == false)
+        #expect(heldAction.sentState == .ignored)
+        #expect(envHeld.facts.localState(for: "k1").stopLc == nil)
+        #expect(envHeld.facts.localState(for: "k1").stopMark == false)
+
+        // Subcase B: a late Can't (during the post-zero settle window, still answerable) ends the
+        // live card first, drains `.ignored`, and keeps `stopLc`/`stopMark` (model §13.7).
         let envLate = Self.makeEnv()
         await envLate.runner.runPassAndWait()
         #expect(envLate.activityKit.liveSnapshot().count == 1)
         envLate.clock.advanceServer(byMs: 605_000)
-        envLate.facts.setAnswerHandler { _, _, _, _ in .ignoredLate }
         envLate.clearRulesHit()
 
         await envLate.runner.handleCant(key: "k1")
-        await envLate.runner.waitUntilIdle()
+        await envLate.runner.waitUntilSettled()
 
         #expect(envLate.activityKit.liveSnapshot().isEmpty)
         #expect(envLate.notifications.pendingSnapshot().isEmpty)
         #expect(envLate.rulesHit.contains(CountdownEffectsRule.cantEndsCardsFirst))
+        let lateActions = envLate.facts.actions(for: "k1")
+        #expect(lateActions.count == 1)
+        let lateAction = try #require(lateActions.first)
+        #expect(lateAction.value == .out)
+        #expect(lateAction.sentState == .ignored)
+        #expect(envLate.facts.localState(for: "k1").stopLc == lateAction.lc)
         #expect(envLate.facts.localState(for: "k1").stopMark == true)
     }
 
@@ -928,6 +984,27 @@ import Testing
     /// final shared answer `.out` (no out-of-order overwrite on release) AND keeps the local stop
     /// set (earlier In resuming after a newer Can't never clears Can't's stop or arms effects).
     @Test func inThenCantWithStalledInAnswerEndsWithStopSet() async throws {
+        func phoneContext(_ snap: CountdownFactsSnapshot, _ env: FakeCountdownEnvironment) -> CountdownPhoneContext {
+            CountdownPhoneContext(
+                signedInAccountTag: snap.signedInAccountTag,
+                signOutOpenForAccountTag: snap.signOutOpenForAccountTag,
+                serverNowMs: env.clock.sampledServerNowMs(),
+                wallNowMs: env.clock.wallNowMs(),
+                bootSession: env.clock.bootSession,
+                isForeground: snap.isForeground,
+                unlocked: true,
+                notifAuth: true,
+                laAuth: true,
+                showPreviewsAlways: true,
+                startRefused: false,
+                readLc: snap.readLc,
+                fullReadLc: snap.fullReadLc,
+                nextLc: snap.nextLc,
+                openConversationID: snap.openConversationID,
+                sessionEpoch: snap.sessionEpoch
+            )
+        }
+
         // Subcase 1: earlier In stalls BEFORE writing to facts; newer Can't writes `.out` first,
         // and releasing the stale In must not overwrite `.out` or append `.going` after `.out`.
         let env = Self.makeEnv(fold: Self.sampleFold(answer: nil))
@@ -966,20 +1043,24 @@ import Testing
         }
         env.facts.setBeforeAnswerHook(nil)
 
-        // Newer Can't arrives while earlier In's answer is stalled before write.
+        // Newer Can't arrives while earlier In's drain is stalled in the serial pass loop:
+        // Can't immediately sets the durable stop, ends cards/reminders, and appends `.out` at a
+        // higher `lc` so selection is `.out` right away; after the stall releases, the journal
+        // drains strictly in `lc` order (`[.going, .out]`) and Can't wins with stopMark kept.
         let cantDone1 = try await awaitBounded("stalled-In subcase 1 handleCant") {
             await env.runner.handleCant(key: "k1")
         }
         guard cantDone1 != nil else { return }
-        let midAnswers1 = env.facts.recordedAnswers.map { $0.answer }
-        #expect(midAnswers1 == [.out])
-        #expect(env.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == .out)
-        #expect(env.facts.currentSnapshot().foldsByKey["k1"]?.selectionAnswer == .out)
+        let midSnap1 = await env.facts.snapshot()
+        let midFold1 = midSnap1.foldsByKey["k1"]
+        let midCtx1 = phoneContext(midSnap1, env)
+        let midSelection1 = midFold1.flatMap { CountdownEffects.resolvedSelectionAnswer($0, midCtx1) }
+        #expect(midSelection1 == .out)
         #expect(env.facts.localState(for: "k1").stopMark == true)
         #expect(env.activityKit.liveSnapshot().isEmpty)
         #expect(env.notifications.pendingSnapshot().isEmpty)
 
-        // Release earlier In: stale sequence is rejected (no overwrite of `.out`), stop stays set.
+        // Release earlier In: journal drains lc=1 (`.going`) then lc=2 (`.out`); stop stays set.
         inReleased = true
         releaseIn.yield()
         releaseIn.finish()
@@ -991,23 +1072,28 @@ import Testing
             }
         }
         guard inDone1 != nil else { return }
-        let idle1 = try await awaitBounded("stalled-In subcase 1 runner idle") {
-            await env.runner.waitUntilIdle()
+        let idle1 = try await awaitBounded("stalled-In subcase 1 runner settled") {
+            await env.runner.waitUntilSettled()
         }
         guard idle1 != nil else { return }
 
         let finalAnswers1 = env.facts.recordedAnswers.map { $0.answer }
-        #expect(finalAnswers1 == [.out])
-        #expect(env.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == .out)
-        #expect(env.facts.currentSnapshot().foldsByKey["k1"]?.selectionAnswer == .out)
+        let finalSnap1 = env.facts.currentSnapshot()
+        let finalFold1 = finalSnap1.foldsByKey["k1"]
+        let finalCtx1 = phoneContext(finalSnap1, env)
+        let finalEffective1 = finalFold1.flatMap { CountdownEffects.resolvedEffectiveAnswer($0) }
+        let finalSelection1 = finalFold1.flatMap { CountdownEffects.resolvedSelectionAnswer($0, finalCtx1) }
+        #expect(finalAnswers1 == [.going, .out])
+        #expect(finalEffective1 == .out)
+        #expect(finalSelection1 == .out)
         #expect(env.facts.localState(for: "k1").stopMark == true)
         #expect(env.activityKit.liveSnapshot().isEmpty)
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.recordStore.record(for: "k1") == nil)
 
-        // Subcase 2: earlier In writes `.going` first (accepted) and stalls BEFORE `takeAnswer`
-        // acquires the per-key state fence; newer Can't writes `.out` and sets `stopMark`; when
-        // earlier In resumes with `.accepted`, `takeAnswer`'s newer-tap guard must keep `stopMark`.
+        // Subcase 2: earlier In drains `.going` at lc=1 and stalls in `afterAnswerHook`; newer
+        // Can't appends `.out` at lc=2 and sets `stopMark`; when the stall releases, lc=2 drains
+        // and final effective/selection answer is `.out` with `stopMark == true`.
         let env2 = Self.makeEnv(fold: Self.sampleFold(answer: nil))
         let initPass2 = try await awaitBounded("stalled-In subcase 2 initial pass") {
             await env2.runner.runPassAndWait()
@@ -1051,11 +1137,9 @@ import Testing
             await env2.runner.handleCant(key: "k1")
         }
         guard cantDone2 != nil else { return }
-        let answersAfterCant = env2.facts.recordedAnswers.map { $0.answer }
-        #expect(answersAfterCant == [.going, .out])
         #expect(env2.facts.localState(for: "k1").stopMark == true)
 
-        // Release earlier In carrying `.accepted`: answers stay `[.going, .out]` and stop stays set.
+        // Release earlier In: Can't at lc=2 drains next -> answers `[.going, .out]` and stop stays set.
         in2Released = true
         releaseIn2.yield()
         releaseIn2.finish()
@@ -1067,15 +1151,20 @@ import Testing
             }
         }
         guard inDone2 != nil else { return }
-        let idle2 = try await awaitBounded("stalled-In subcase 2 runner idle") {
-            await env2.runner.waitUntilIdle()
+        let idle2 = try await awaitBounded("stalled-In subcase 2 runner settled") {
+            await env2.runner.waitUntilSettled()
         }
         guard idle2 != nil else { return }
 
         let finalAnswers2 = env2.facts.recordedAnswers.map { $0.answer }
+        let finalSnap2 = env2.facts.currentSnapshot()
+        let finalFold2 = finalSnap2.foldsByKey["k1"]
+        let finalCtx2 = phoneContext(finalSnap2, env2)
+        let finalEffective2 = finalFold2.flatMap { CountdownEffects.resolvedEffectiveAnswer($0) }
+        let finalSelection2 = finalFold2.flatMap { CountdownEffects.resolvedSelectionAnswer($0, finalCtx2) }
         #expect(finalAnswers2 == [.going, .out])
-        #expect(env2.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == .out)
-        #expect(env2.facts.currentSnapshot().foldsByKey["k1"]?.selectionAnswer == .out)
+        #expect(finalEffective2 == .out)
+        #expect(finalSelection2 == .out)
         #expect(env2.facts.localState(for: "k1").stopMark == true)
         #expect(env2.activityKit.liveSnapshot().isEmpty)
         #expect(env2.notifications.pendingSnapshot().isEmpty)
@@ -1125,7 +1214,7 @@ import Testing
         // Resume the paused removal: it must merge field-by-field and KEEP `stopMark == true`.
         releaseRemove.yield()
         releaseRemove.finish()
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.facts.localState(for: "k1").stopMark == true)
         #expect(env.notifications.pendingSnapshot().isEmpty)
@@ -1173,8 +1262,8 @@ import Testing
 
         // Pause Can't while `drainReadyWaitingTaps` processes it to verify it is NOT removed before processed.
         let (drainStream, drainCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
-        env.facts.setBeforeAnswerHook { answer, _, _ in
-            guard answer == .out else { return }
+        await env.runner.setBeforeCantJournalAppendHook { key, _ in
+            guard key == "k1" else { return }
             let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
             drainCont.yield(releaseCont)
             drainCont.finish()
@@ -1186,6 +1275,7 @@ import Testing
         var drainIter = drainStream.makeAsyncIterator()
         let nextDrain = await drainIter.next()
         let releaseDrain = try #require(nextDrain)
+        await env.runner.setBeforeCantJournalAppendHook(nil)
 
         // Both Can't (currently processing) and In remain in `waitingTaps` until Can't finishes!
         let countWhileProcessing = await env.runner.waitingTapCount(for: "k1")
@@ -1193,7 +1283,7 @@ import Testing
 
         releaseDrain.yield()
         releaseDrain.finish()
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         let countFinal = await env.runner.waitingTapCount(for: "k1")
         #expect(countFinal == 0)
@@ -1349,27 +1439,35 @@ import Testing
         #expect(env.facts.localState(for: "k1").rem == .none)
 
         await env.runner.handleCant(key: "k1", fromRow: false, notificationID: "incoming-msg-1")
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.facts.localState(for: "k1").stopMark == true)
         #expect(env.facts.localState(for: "k1").rem == .none)
-        #expect(env.facts.recordedAnswers.last?.fromRow == true)
+        let cantActions = env.facts.actions(for: "k1")
+        #expect(cantActions.count == 1)
+        #expect(cantActions.last?.value == .out)
+        #expect(cantActions.last?.fromRow == false)
+        #expect(cantActions.last?.sentState == .queued)
 
         // Later In lifts the stop and arms the reminder cleanly because it was never consumed.
         await env.runner.handleAnswer(.going, for: "k1", fromRow: false)
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.facts.localState(for: "k1").stopMark == false)
         #expect(env.facts.localState(for: "k1").rem == .armed)
         #expect(env.notifications.pendingSnapshot().count == 1)
 
-        // Rejected tap on the incoming message row removes that row by its real identifier.
+        // Rejected tap on the incoming message row removes that row by its real identifier
+        // without marking `rowAnsweredNothing` (the action's `fromRow` is false).
         env.facts.setAnswerHandler { _, _, _, _ in .ignoredLate }
         await env.runner.handleAnswer(.going, for: "k1", fromRow: false, notificationID: "incoming-msg-2")
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.notifications.removedDeliveredIdentifiers.contains("incoming-msg-2"))
         #expect(env.facts.localState(for: "k1").rowAnsweredNothing == false)
+        let finalActions = env.facts.actions(for: "k1")
+        #expect(finalActions.last?.fromRow == false)
+        #expect(finalActions.last?.sentState == .ignored)
     }
 
     /// L2 r1 #12: an echo `.contentUpdated` of Plain's own update causes NO new redraw; a pushed
@@ -1583,7 +1681,7 @@ import Testing
         releaseTap.yield()
         releaseTap.finish()
         await tapTask.value
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.recordStore.snapshot().records.isEmpty)
 
@@ -1616,7 +1714,7 @@ import Testing
         releaseHideTap.yield()
         releaseHideTap.finish()
         await tapHideTask.value
-        await envHide.runner.waitUntilIdle()
+        await envHide.runner.waitUntilSettled()
 
         #expect(envHide.recordStore.record(for: "k1")?.words == .redacted)
         #expect(envHide.recordStore.record(for: "k1")?.label == nil)
@@ -1665,7 +1763,7 @@ import Testing
         )
 
         await env.runner.handleCant(key: "k1")
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.activityKit.liveSnapshot().isEmpty)
@@ -1841,13 +1939,13 @@ import Testing
             }
         }
         guard cantDone != nil else { return }
-        let idle1 = try await awaitBounded("B1 subcase 1 runner idle") {
-            await env1.runner.waitUntilIdle()
+        let idle1 = try await awaitBounded("B1 subcase 1 runner settled") {
+            await env1.runner.waitUntilSettled()
         }
         guard idle1 != nil else { return }
 
         #expect(env1.facts.recordedAnswers.isEmpty)
-        let answerAfterSub1 = env1.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer
+        let answerAfterSub1 = env1.facts.currentSnapshot().foldsByKey["k1"].flatMap { CountdownEffects.resolvedEffectiveAnswer($0) }
         #expect(answerAfterSub1 == nil)
 
         // Subcase 2: In and Can't switch from acctA (epoch 1) to acctB (epoch 2) AFTER runner
@@ -1905,13 +2003,13 @@ import Testing
                 }
             }
             guard tapDone != nil else { return }
-            let idle2 = try await awaitBounded("B1 subcase 2 runner idle") {
-                await env2.runner.waitUntilIdle()
+            let idle2 = try await awaitBounded("B1 subcase 2 runner settled") {
+                await env2.runner.waitUntilSettled()
             }
             guard idle2 != nil else { return }
 
             #expect(env2.facts.recordedAnswers.isEmpty)
-            let answerAfterSub2 = env2.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer
+            let answerAfterSub2 = env2.facts.currentSnapshot().foldsByKey["k1"].flatMap { CountdownEffects.resolvedEffectiveAnswer($0) }
             #expect(answerAfterSub2 == nil)
         }
     }
@@ -2371,10 +2469,11 @@ import Testing
         releaseCard1.yield()
         releaseCard1.finish()
         await cantTask.value
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.activityKit.liveSnapshot().isEmpty)
-        #expect(env.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == .out)
+        let effectiveAfterCant = env.facts.currentSnapshot().foldsByKey["k1"].flatMap { CountdownEffects.resolvedEffectiveAnswer($0) }
+        #expect(effectiveAfterCant == .out)
         #expect(env.facts.localState(for: "k1").stopMark == true)
     }
 
@@ -2518,8 +2617,8 @@ import Testing
         }
         guard cant2Done != nil else { return }
         await env.runner.setPassesHeld(false)
-        let idle1Done = try await awaitBounded("env runner idle after cant2") {
-            await env.runner.waitUntilIdle()
+        let idle1Done = try await awaitBounded("env runner settled after cant2") {
+            await env.runner.waitUntilSettled()
         }
         guard idle1Done != nil else { return }
 
@@ -2677,8 +2776,8 @@ import Testing
         }
         guard cant2BDone != nil else { return }
         await env2.runner.setPassesHeld(false)
-        let idle2Done = try await awaitBounded("env2 runner idle after cant2B") {
-            await env2.runner.waitUntilIdle()
+        let idle2Done = try await awaitBounded("env2 runner settled after cant2B") {
+            await env2.runner.waitUntilSettled()
         }
         guard idle2Done != nil else { return }
 
@@ -2796,15 +2895,16 @@ import Testing
             }
         }
         guard cant1Done != nil else { return }
-        let idleDone = try await awaitBounded("runner idle after stall release") {
-            await env.runner.waitUntilIdle()
+        let idleDone = try await awaitBounded("runner settled after stall release") {
+            await env.runner.waitUntilSettled()
         }
         guard idleDone != nil else { return }
 
         #expect(env.activityKit.liveSnapshot().isEmpty)
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.facts.localState(for: "k1").stopMark == true)
-        #expect(env.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == .out)
+        let effectiveAfterStall = env.facts.currentSnapshot().foldsByKey["k1"].flatMap { CountdownEffects.resolvedEffectiveAnswer($0) }
+        #expect(effectiveAfterStall == .out)
     }
 
     /// L2 r2 G4: when the App Group record store always fails, card ends and reminder removals
@@ -3428,7 +3528,7 @@ import Testing
         releaseAnswerCont.yield()
         releaseAnswerCont.finish()
         let settled = try await awaitBounded("runner settles after releasing stalled Can't #1 answer") {
-            await runner.waitUntilIdle()
+            await runner.waitUntilSettled()
         }
         #expect(settled != nil)
         let finalCards = activityKit.liveSnapshot()
@@ -3485,7 +3585,7 @@ import Testing
 
         let stopped = try await awaitBounded("Can't ends card after non-converging redraw") { () async -> Void in
             await runner.handleCant(key: "k1")
-            await runner.waitUntilIdle()
+            await runner.waitUntilSettled()
         }
         guard stopped != nil else {
             await runner.stop()
@@ -3600,5 +3700,534 @@ import Testing
             return await submitTask.value
         }
         #expect(cancelSubmitDone == true)
+    }
+
+    // MARK: L3b Step 4 — Journal, Read Gate, Fall-Through, Stops, Sign-Out & R1b Pins
+
+    /// L3b Step 4 pin 3 (`Reducer.swift:159-165`, §2.4): a journal tap at `lc` is NEVER validated
+    /// until `read_lc > tap.lc` (strict `>` — even `read_lc == tap.lc` blocks), and a timed-out
+    /// post-tap read raises `read_lc` ONLY (letting the tap validate and drain) without raising
+    /// `full_read_lc` (so an unmatched pushed card waiting on Row 8 stays live until a full read
+    /// actually reaches head).
+    @Test func tapValidatedStrictlyAfterPostTapReadAndTimeoutDoesNotAdvanceFullReadLc() async throws {
+        let env = Self.makeEnv(fold: Self.sampleFold(key: "k1", answer: nil))
+        env.facts.setCatchUpHandler { _ in false }
+        env.facts.tapCatchUpMode = .noOp
+
+        // Seed an unmatched pushed card on "k-stray" so Row 8 records `seenLc == 1` (initial nextLc).
+        let stray = env.activityKit.deliverPushToStart(
+            accountTag: Self.account, key: "k-stray",
+            content: CountdownCardContent(endServerMs: Self.nowMs + 600_000, zero: false, stamp: 10),
+            staleWallMs: Self.nowMs + 600_000
+        )
+        await env.runner.handleActivityEvent(.started(stray))
+        await env.runner.waitUntilIdle()
+        #expect(env.facts.localState(for: "k-stray").seenLcByCardID[stray.id] == 1)
+
+        // Tap In on "k1": appends tap at lc = 1, triggers catch-up (no-op here) -> read_lc = 0 <= 1.
+        await env.runner.handleAnswer(.going, for: "k1")
+        await env.runner.waitUntilSettled()
+        let pendingAfterNoOp = try await env.facts.journal.entries(for: Self.account)
+        #expect(pendingAfterNoOp.count == 1)
+        let tapLc = try #require(pendingAfterNoOp.first?.lc)
+        #expect(env.facts.recordedAnswers.isEmpty)
+        #expect(env.facts.actions(for: "k1").isEmpty)
+        #expect(env.facts.tapCatchUpRequests >= 1)
+
+        // Advancing `read_lc` to EQUAL `tap.lc` still blocks strictly (`read_lc <= tap.lc`).
+        env.facts.mutate { s in s.readLc = tapLc }
+        await env.runner.runPassAndWait()
+        await env.runner.waitUntilSettled()
+        let stillBlocked = try await env.facts.journal.entries(for: Self.account)
+        #expect(stillBlocked.count == 1)
+        #expect(env.facts.recordedAnswers.isEmpty)
+
+        // Switch tap catch-up to `.timeout`: allocates `readLc > tap.lc`, raises `read_lc` ONLY,
+        // does NOT raise `full_read_lc`. Tap validates & drains; stray pushed card stays LIVE!
+        env.facts.tapCatchUpMode = .timeout
+        await env.runner.handleDrained()
+        await env.runner.waitUntilSettled()
+
+        let entriesAfterTimeout = try await env.facts.journal.entries(for: Self.account)
+        let snapAfterTimeout = env.facts.currentSnapshot()
+        let liveAfterTimeout = env.activityKit.liveSnapshot().map { $0.id }
+        #expect(entriesAfterTimeout.isEmpty)
+        #expect(snapAfterTimeout.readLc > tapLc)
+        #expect(snapAfterTimeout.fullReadLc == 0)
+        #expect(env.facts.recordedAnswers.count == 1)
+        #expect(env.facts.actions(for: "k1").first?.value == .going)
+        #expect(liveAfterTimeout.contains(stray.id))
+
+        // Only once a full read reaches head (`fullReadLc >= seenLc`) does Row 8 end the stray card.
+        env.facts.mutate { s in s.fullReadLc = snapAfterTimeout.readLc }
+        await env.runner.handleDrained()
+        await env.runner.waitUntilIdle()
+        let liveAfterFullRead = env.activityKit.liveSnapshot().map { $0.id }
+        #expect(!liveAfterFullRead.contains(stray.id))
+        #expect(env.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded))
+    }
+
+    /// L3b Step 4 pin 4 (`Reducer.swift:159-168`): while the head journal tap is blocked waiting
+    /// for `read_lc > head.lc` (bounded post-tap read in flight), the serial pass does NOT stall:
+    /// it falls through to `.promote` (promoting an unread tap whose countdown just landed) and
+    /// `.pass` (arming reminders and starting cards for other keys).
+    @Test func blockedJournalDrainFallsThroughToPromoteAndEffects() async throws {
+        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
+        env.facts.setFold(Self.sampleFold(key: "k-blocked", conversationID: "c-blocked", answer: nil))
+        env.facts.setFold(Self.sampleFold(key: "k-unread", conversationID: "c-unread", answer: nil))
+        env.facts.setFold(Self.sampleFold(key: "k-other", conversationID: "c-other", answer: .going))
+
+        // Seed an unread action on "k-unread" whose countdown is now held, awaiting `.promote`.
+        let unreadAction = CountdownActionRecord(
+            lc: 1, key: "k-unread", clientID: "cid-unread-1", value: .late,
+            momentServerMs: nil, sentState: .queued, postEnd: false, unread: true, fromRow: true
+        )
+        env.facts.mutate { s in
+            s.readLc = 1
+            s.fullReadLc = 1
+        }
+        // Advance journal nextLc past lc=1 so the upcoming blocked tap gets lc=2 (> readLc=1).
+        _ = try await env.facts.journal.allocateReadLc(accountTag: Self.account)
+        env.facts.seedAction(unreadAction)
+
+        // Hold `catchUpForTap` open so "k-blocked"'s tap at lc=2 stays blocked in `.drain`.
+        let catchUpGate = OneShotGate()
+        let (catchUpEntered, catchUpEnteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        env.facts.setBeforeTapCatchUpHook { _ in
+            guard catchUpGate.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            catchUpEnteredCont.yield(releaseCont)
+            catchUpEnteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+        defer { env.facts.setBeforeTapCatchUpHook(nil) }
+
+        await env.runner.handleAnswer(.going, for: "k-blocked")
+        let releaseContOpt = try await awaitBounded("blockedJournalDrain: catchUpForTap starts") {
+            var iter = catchUpEntered.makeAsyncIterator()
+            return await iter.next()
+        }
+        guard let releaseCont = releaseContOpt else { return }
+        let releaseCatchUp = try #require(releaseCont)
+        var released = false
+        defer {
+            if !released {
+                releaseCatchUp.yield()
+                releaseCatchUp.finish()
+            }
+        }
+
+        // Wait for the pass loop (`waitUntilIdle`, NOT `waitUntilSettled`) while catch-up is still held.
+        let passDone = try await awaitBounded("blockedJournalDrain: serial pass finishes while catchUp held") {
+            await env.runner.waitUntilIdle()
+        }
+        guard passDone != nil else { return }
+
+        // 1. "k-blocked" is STILL waiting in the journal (not drained yet).
+        let journalWhileBlocked = try await env.facts.journal.entries(for: Self.account)
+        #expect(journalWhileBlocked.count == 1)
+        #expect(env.facts.actions(for: "k-blocked").isEmpty)
+
+        // 2. `.promote` ALREADY ran for "k-unread"!
+        let unreadActionsAfterFallThrough = env.facts.actions(for: "k-unread")
+        #expect(unreadActionsAfterFallThrough.count == 1)
+        #expect(unreadActionsAfterFallThrough.first?.unread == false)
+        #expect(unreadActionsAfterFallThrough.first?.sentState == .queued)
+        #expect(env.facts.promotedKeys == [[1]])
+
+        // 3. `.pass` ALREADY armed the reminder and started the local card for "k-other"!
+        let pendingKeysWhileBlocked = env.notifications.pendingSnapshot().map { $0.key }
+        let liveCardKeysWhileBlocked = env.activityKit.liveSnapshot().map { $0.key }
+        #expect(pendingKeysWhileBlocked.contains("k-other"))
+        #expect(liveCardKeysWhileBlocked.contains("k-other"))
+
+        // Release catch-up: "k-blocked" now completes its read and drains cleanly.
+        released = true
+        releaseCatchUp.yield()
+        releaseCatchUp.finish()
+        let settled = try await awaitBounded("blockedJournalDrain: settles after catchUp release") {
+            await env.runner.waitUntilSettled()
+        }
+        guard settled != nil else { return }
+
+        let journalAfter = try await env.facts.journal.entries(for: Self.account)
+        #expect(journalAfter.isEmpty)
+        #expect(env.facts.actions(for: "k-blocked").first?.value == .going)
+    }
+
+    /// L3b Step 4 pin 5 (`Reducer.swift:1525-1533`): a late Can't (held, running, answerable, but
+    /// `moment >= end`) settles `.ignored` and KEEPS its stop (`stop_lc` and `stop_mark`); an
+    /// unanswerable Can't (e.g. cancelled/void where `answerable == false`) settles `.ignored` and
+    /// CLEARS its own stop (`stop_lc = nil, stop_mark = false`) — and never clears a newer stop.
+    @Test func lateCantKeepsStopWhileUnanswerableCantClearsStop() async throws {
+        // Subcase A: late Can't (`momentServerMs >= endServerMs`, still `answerable == true`).
+        let foldLate = Self.sampleFold(key: "k-late", endServerMs: Self.nowMs + 60_000, answer: .going)
+        let envLate = Self.makeEnv(fold: foldLate)
+        await envLate.runner.runPassAndWait()
+        #expect(envLate.activityKit.liveSnapshot().count == 1)
+
+        // Advance server clock past end (into settle window): still running & answerable, tap is late.
+        envLate.clock.advanceServer(byMs: 65_000)
+        await envLate.runner.handleCant(key: "k-late")
+        await envLate.runner.waitUntilSettled()
+
+        let lateAction = try #require(envLate.facts.actions(for: "k-late").first)
+        let lateLocal = envLate.facts.localState(for: "k-late")
+        #expect(lateAction.value == .out)
+        #expect(lateAction.sentState == .ignored)
+        #expect(lateLocal.stopMark == true)
+        #expect(lateLocal.stopLc == lateAction.lc)
+        #expect(envLate.activityKit.liveSnapshot().isEmpty)
+
+        // Subcase B: unanswerable Can't (`state == .cancelled` -> `answerable == false`) clears stop.
+        var cancelledFold = Self.sampleFold(key: "k-unans", endServerMs: Self.nowMs + 600_000, answer: .going)
+        cancelledFold.state = .cancelled
+        cancelledFold.orderState = .synthetic(held: true, state: .cancelled, endServerMs: cancelledFold.endServerMs, answer: .going)
+        let envUnans = Self.makeEnv(fold: cancelledFold)
+        await envUnans.runner.handleCant(key: "k-unans")
+        await envUnans.runner.waitUntilSettled()
+
+        let unansAction = try #require(envUnans.facts.actions(for: "k-unans").first)
+        let unansLocal = envUnans.facts.localState(for: "k-unans")
+        #expect(unansAction.value == .out)
+        #expect(unansAction.sentState == .ignored)
+        #expect(unansLocal.stopMark == false)
+        #expect(unansLocal.stopLc == nil)
+        #expect(unansLocal.stopRemoveOpen == false)
+        #expect(unansLocal.stopEndOpen.isEmpty)
+    }
+
+    /// L3b Step 4 pin 8 (Q1 / Ruling A): pending journal taps for an account signing out are marked
+    /// `lost = true` before erasure, never send even if drained, and the bucket is dropped once
+    /// sign-out completes (leaving no surviving bucket for the signed-out account).
+    @Test func signOutMarksPendingJournalTapsLost() async throws {
+        let env = Self.makeEnv(fold: Self.sampleFold(key: "k1", answer: nil))
+        // Hold passes so the pending tap stays undrained in the journal when sign-out hits.
+        await env.runner.setPassesHeld(true)
+        await env.runner.handleAnswer(.going, for: "k1")
+
+        let beforeSignOut = try await env.facts.journal.entries(for: Self.account)
+        #expect(beforeSignOut.count == 1)
+        #expect(beforeSignOut.first?.lost == false)
+
+        // Step 1 of Ruling A: mark all taps lost before erasure.
+        try env.facts.journal.markAllTapsLostSync(for: Self.account)
+        let afterMarkLost = try await env.facts.journal.entries(for: Self.account)
+        #expect(afterMarkLost.count == 1)
+        #expect(afterMarkLost.first?.lost == true)
+
+        // Even if a drain inspects that lost tap while signed in, `CountdownOrder.drainDecision`
+        // settles it `.ignored` and never enqueues an outbox send (`recordedAnswers` stays empty).
+        let lostEntry = try #require(afterMarkLost.first)
+        let fakeRead = try await env.facts.journal.allocateReadLc(accountTag: Self.account)
+        env.facts.mutate { s in s.readLc = max(s.readLc, fakeRead) }
+        let snap = env.facts.currentSnapshot()
+        let drainOutcome = await env.facts.drainJournalEntry(
+            lostEntry,
+            accountTag: Self.account,
+            expectedOwnership: CountdownOpOwnership(snap),
+            hasOwnDeliveredRow: false
+        )
+        if case .drained(_, let accepted, _, let enqueuedOutbox) = drainOutcome {
+            #expect(accepted == false)
+            #expect(enqueuedOutbox == false)
+        } else {
+            Issue.record("expected lost tap to drain as ignored without enqueuing")
+        }
+        #expect(env.facts.recordedAnswers.isEmpty)
+        #expect(env.facts.actions(for: "k1").first?.sentState == .ignored)
+
+        // Step 2 of Ruling A: sign-out drops the bucket after erasure.
+        await env.runner.setPassesHeld(false)
+        await env.runner.handleSignOut(accountTag: Self.account)
+        await env.runner.waitUntilIdle()
+        try await env.facts.journal.dropAccountBucket(for: Self.account)
+
+        let tagsAfterDrop = try await env.facts.journal.accountTags()
+        #expect(!tagsAfterDrop.contains(Self.account))
+        #expect(env.facts.recordedAnswers.isEmpty)
+    }
+
+    /// L3b Step 4 pin 9 (R1b / `Reducer.swift:1196-1200`): Can't removes the pending reminder
+    /// lock-free and persists `stop_lc` + `stop_mark` BEFORE appending `.tap(.out)` to the journal,
+    /// leaving `local.rem == .armed` until AFTER the append succeeds. A process crash right before
+    /// the journal append therefore causes relaunch reconciliation to see `rem == .armed` with no
+    /// pending request and mark `local.rem == .consumed` (R1b, `13.3#5`) while keeping `stopMark`.
+    @Test func cantCrashBeforeJournalAppendConsumesArmedReminderR1b() async throws {
+        let env = Self.makeEnv()
+        await env.runner.runPassAndWait()
+        #expect(env.notifications.pendingSnapshot().count == 1)
+        #expect(env.facts.localState(for: "k1").rem == .armed)
+
+        final class SnapshotAtCrashBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var pendingCountValue: Int?
+            private var localStateValue: CountdownLocalState?
+            private var journalCountValue: Int?
+
+            func store(pendingCount: Int, localState: CountdownLocalState, journalCount: Int) {
+                lock.lock()
+                defer { lock.unlock() }
+                pendingCountValue = pendingCount
+                localStateValue = localState
+                journalCountValue = journalCount
+            }
+
+            func read() -> (pendingCount: Int?, localState: CountdownLocalState?, journalCount: Int?) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (pendingCountValue, localStateValue, journalCountValue)
+            }
+        }
+        let captured = SnapshotAtCrashBox()
+        let envRef = env
+
+        // Pause Can't right before journal append and simulate an immediate process crash there.
+        await env.runner.setBeforeCantJournalAppendHook { key, _ in
+            guard key == "k1" else { return }
+            let entries = (try? await envRef.facts.journal.entries(for: Self.account)) ?? []
+            let local = envRef.facts.localState(for: "k1")
+            let pendingCount = envRef.notifications.pendingSnapshot().count
+            captured.store(pendingCount: pendingCount, localState: local, journalCount: entries.count)
+            await envRef.simulateProcessCrash()
+        }
+
+        await env.runner.handleCant(key: "k1")
+
+        // At the crash point: pending reminder was ALREADY removed, stop_lc/stop_mark ALREADY
+        // durable, journal STILL empty, and `local.rem` STILL `.armed` (not reset to `.none`!).
+        let crashSnap = captured.read()
+        #expect(crashSnap.pendingCount == 0)
+        #expect(crashSnap.journalCount == 0)
+        #expect(crashSnap.localState?.stopMark == true)
+        #expect(crashSnap.localState?.stopLc != nil)
+        #expect(crashSnap.localState?.rem == .armed)
+
+        // Relaunch on the fresh runner created by `simulateProcessCrash()`: reconcile observes
+        // `local.rem == .armed` with pending request absent -> marks `.consumed` (`13.3#5`, R1b)!
+        let entriesAfterCrash = try await env.facts.journal.entries(for: Self.account)
+        #expect(entriesAfterCrash.isEmpty)
+        await env.runner.handleLaunch()
+        await env.runner.waitUntilIdle()
+
+        let localAfterRelaunch = env.facts.localState(for: "k1")
+        #expect(localAfterRelaunch.rem == .consumed)
+        #expect(localAfterRelaunch.stopMark == true)
+        #expect(localAfterRelaunch.stopLc != nil)
+        #expect(env.rulesHit.contains(CountdownEffectsRule.consumedReadback))
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+    }
+
+    /// P2 (product hang — `tapCatchUpExhaustedLc` stop rule in `startTapCatchUpIfNeeded` and
+    /// `headStillBlocked` return in `finishTapCatchUp`): when a head journal tap's catch-up read
+    /// never starts (`.noOp`, leaving `read_lc <= tap.lc`), the runner must settle promptly without
+    /// spinning or re-requesting catch-up across subsequent passes and clock advances, leaving the
+    /// tap pending; a later external trigger with a read that ends (`.timeout`) must then clear the
+    /// stop guard, raise `read_lc > tap.lc`, and drain the tap.
+    @Test func headTapNoOpCatchUpDoesNotSpinAndDrainsOnLaterTimeoutTrigger() async throws {
+        let env = Self.makeEnv(fold: Self.sampleFold(key: "k1", answer: nil))
+        env.facts.tapCatchUpMode = .noOp
+
+        await env.runner.handleAnswer(.going, for: "k1")
+        let initialSettled = try await awaitBounded("P2 noOp head tap settles without spinning", seconds: 3) {
+            await env.runner.waitUntilSettled()
+        }
+        if initialSettled == nil {
+            await env.runner.stop()
+            try #require(initialSettled != nil)
+        }
+
+        let requestsAfterInitial = env.facts.tapCatchUpRequests
+        #expect(requestsAfterInitial >= 1)
+        #expect(requestsAfterInitial <= 2)
+        let pendingAfterInitial = try await env.facts.journal.entries(for: Self.account)
+        #expect(pendingAfterInitial.count == 1)
+        #expect(env.facts.recordedAnswers.isEmpty)
+
+        // Advance the fake clock and run several follow-up passes: catch-up must NOT spin or keep
+        // re-launching while no external trigger has arrived.
+        for _ in 0..<5 {
+            env.clock.advanceServer(byMs: 1_000)
+            let passSettled = try await awaitBounded("P2 follow-up pass settles without spinning", seconds: 3) {
+                await env.runner.runPassAndWait()
+                await env.runner.waitUntilSettled()
+            }
+            if passSettled == nil {
+                await env.runner.stop()
+                try #require(passSettled != nil)
+            }
+        }
+
+        let requestsAfterPasses = env.facts.tapCatchUpRequests
+        #expect(requestsAfterPasses <= 2)
+        let pendingStillBlocked = try await env.facts.journal.entries(for: Self.account)
+        #expect(pendingStillBlocked.count == 1)
+        #expect(env.facts.recordedAnswers.isEmpty)
+
+        // An external trigger with a read that ends (`.timeout`) clears the stop guard, advances
+        // `read_lc > tap.lc`, and drains the pending tap.
+        env.facts.tapCatchUpMode = .timeout
+        await env.runner.handleDrained()
+        let drainSettled = try await awaitBounded("P2 timeout trigger drains pending tap", seconds: 3) {
+            await env.runner.waitUntilSettled()
+        }
+        if drainSettled == nil {
+            await env.runner.stop()
+            try #require(drainSettled != nil)
+        }
+
+        let entriesAfterDrain = try await env.facts.journal.entries(for: Self.account)
+        #expect(entriesAfterDrain.isEmpty)
+        #expect(env.facts.recordedAnswers.count == 1)
+        let drainedAction = try #require(env.facts.actions(for: "k1").first)
+        #expect(drainedAction.value == .going)
+        #expect(drainedAction.sentState == .queued)
+
+        await env.runner.stop()
+    }
+
+    /// Product Row 8 stop-rule pin (`CountdownEffectsRunner.runOnePass` post-catch-up check):
+    /// bug — gating `shouldContinue = true` on `succeeded && postSnap.ctx.fullReadLc >= item.seenLc`
+    /// stranded an unmatched pushed card whenever `requestCatchUp()` returned `false` (e.g.
+    /// `MessagesEngine.runCountdownCatchUp()` saw `queueDrains > 0`) while an overlapping full drain
+    /// had already raised `fullReadLc >= seenLc` before `captureSnapshot()` ran.
+    @Test func unmatchedPushedCardEndsWhenConcurrentDrainAdvancesFullReadLcDuringCatchUp() async throws {
+        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
+        env.facts.setCatchUpHandler { snap in
+            // Simulate an overlapping `drainQueue()` reaching head (`fullReadLc >= seenLc`) while
+            // `runCountdownCatchUp()` itself returns `false` because `queueDrains > 0`.
+            let seenLc = snap.localByKey["stray-row8"]?.seenLcByCardID.values.max() ?? CountdownChoices.initialLc
+            let allocated = max(snap.nextLc, seenLc, CountdownChoices.initialLc)
+            snap.nextLc = allocated + 1
+            snap.readLc = max(snap.readLc, allocated)
+            snap.fullReadLc = max(snap.fullReadLc, allocated)
+            return false
+        }
+
+        let endMs = Self.nowMs + 600_000
+        let pushed = env.activityKit.deliverPushToStart(
+            accountTag: Self.account, key: "stray-row8",
+            content: CountdownCardContent(endServerMs: endMs, zero: false, stamp: 10),
+            staleWallMs: endMs
+        )
+        await env.runner.handleActivityEvent(.started(pushed))
+        let settled = try await awaitBounded("row 8 catch-up ends unmatched pushed card") {
+            await env.runner.waitUntilSettled()
+        }
+        if settled == nil {
+            await env.runner.stop()
+            try #require(settled != nil)
+        }
+
+        let remainingLive = env.activityKit.liveSnapshot()
+        #expect(remainingLive.isEmpty)
+        let hitUnmatchedEnd = env.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded)
+        #expect(hitUnmatchedEnd)
+        let catchUps = env.facts.catchUpRequests
+        #expect(catchUps == 1)
+
+        await env.runner.stop()
+    }
+
+    /// M7 pin (`CountdownEffectsRunner.handleAnswer` / `handleCant` / `takeAnswer` / `takeCant`
+    /// `matchesAccountTag` guards): runs cross-platform (macOS + iOS, not gated behind `#if os(iOS)`).
+    /// A notification or card tap tagged with foreign account B while account A is signed in must
+    /// be rejected at entry — without scheduling a pass (`passesRunCount` unchanged), without
+    /// touching A's journal or creating any bucket, without removing A's live effects, and without
+    /// recording or sending any answer.
+    @Test func foreignAccountTagTapIsIgnoredBeforeTouchingJournalOrSchedulingPass() async throws {
+        let env = Self.makeEnv(fold: Self.sampleFold(key: "k1", answer: nil))
+        let foreignTag = "acctB"
+
+        // 1. Foreign In/Late notification and card taps while A is signed in (0 passes run so far).
+        await env.runner.handleAnswer(
+            .going, for: "k1", fromRow: false, notificationID: "push-foreign-in",
+            expectedAccountTag: foreignTag
+        )
+        await env.runner.handleAnswer(
+            .late, for: "k1", fromRow: true, notificationID: "push-foreign-late",
+            expectedAccountTag: foreignTag
+        )
+        await env.runner.handleCardAnswer(.going, for: "k1", cardAccountTag: foreignTag)
+        let settledAfterAnswer = try await awaitBounded("M7 foreign answer settles") {
+            await env.runner.waitUntilSettled()
+        }
+        if settledAfterAnswer == nil {
+            await env.runner.stop()
+            try #require(settledAfterAnswer != nil)
+        }
+
+        let passesAfterForeignAnswer = await env.runner.passesRunCount
+        let ownEntriesAfterAnswer = try await env.facts.journal.entries(for: Self.account)
+        let foreignEntriesAfterAnswer = try await env.facts.journal.entries(for: foreignTag)
+        let hasOwnBucketAfterAnswer = try await env.facts.journal.hasAccountBucket(for: Self.account)
+        let hasForeignBucketAfterAnswer = try await env.facts.journal.hasAccountBucket(for: foreignTag)
+        let nextLcAfterAnswer = try await env.facts.journal.peekNextLc(for: Self.account)
+        let actionsAfterAnswer = env.facts.actions(for: "k1")
+        let recordedAfterAnswer = env.facts.recordedAnswers
+        #expect(passesAfterForeignAnswer == 0)
+        #expect(ownEntriesAfterAnswer.isEmpty)
+        #expect(foreignEntriesAfterAnswer.isEmpty)
+        #expect(hasOwnBucketAfterAnswer == false)
+        #expect(hasForeignBucketAfterAnswer == false)
+        #expect(nextLcAfterAnswer == CountdownChoices.initialLc)
+        #expect(actionsAfterAnswer.isEmpty)
+        #expect(recordedAfterAnswer.isEmpty)
+
+        // 2. Arm a live reminder and card for A on "k2", then send a foreign Can't tap tagged with
+        //    account B: must reject at `handleCant` entry without removing A's reminder/card,
+        //    without setting `stopMark`/`stopLc`, without touching A's journal, and without
+        //    scheduling a pass.
+        env.facts.setFold(Self.sampleFold(key: "k2", conversationID: "c2", answer: .going))
+        let armedSettled = try await awaitBounded("M7 arm k2 for account A") {
+            await env.runner.runPassAndWait()
+        }
+        if armedSettled == nil {
+            await env.runner.stop()
+            try #require(armedSettled != nil)
+        }
+        let passesBeforeForeignCant = await env.runner.passesRunCount
+        let pendingBeforeForeignCant = env.notifications.pendingSnapshot()
+        let liveBeforeForeignCant = env.activityKit.liveSnapshot()
+        #expect(pendingBeforeForeignCant.count == 1)
+        #expect(liveBeforeForeignCant.count == 1)
+
+        await env.runner.handleCant(
+            key: "k2", fromRow: false, notificationID: "push-foreign-cant",
+            expectedAccountTag: foreignTag
+        )
+        await env.runner.handleCardAnswer(.out, for: "k2", cardAccountTag: foreignTag)
+        let settledAfterCant = try await awaitBounded("M7 foreign Can't settles") {
+            await env.runner.waitUntilSettled()
+        }
+        if settledAfterCant == nil {
+            await env.runner.stop()
+            try #require(settledAfterCant != nil)
+        }
+
+        let passesAfterForeignCant = await env.runner.passesRunCount
+        let pendingAfterForeignCant = env.notifications.pendingSnapshot()
+        let liveAfterForeignCant = env.activityKit.liveSnapshot()
+        let k2Local = env.facts.localState(for: "k2")
+        let ownEntriesAfterCant = try await env.facts.journal.entries(for: Self.account)
+        let foreignEntriesAfterCant = try await env.facts.journal.entries(for: foreignTag)
+        let hasOwnBucketAfterCant = try await env.facts.journal.hasAccountBucket(for: Self.account)
+        let hasForeignBucketAfterCant = try await env.facts.journal.hasAccountBucket(for: foreignTag)
+        let nextLcAfterCant = try await env.facts.journal.peekNextLc(for: Self.account)
+        let recordedAfterCant = env.facts.recordedAnswers
+        #expect(passesAfterForeignCant == passesBeforeForeignCant)
+        #expect(pendingAfterForeignCant.count == 1)
+        #expect(liveAfterForeignCant.count == 1)
+        #expect(k2Local.stopMark == false)
+        #expect(k2Local.stopLc == nil)
+        #expect(ownEntriesAfterCant.isEmpty)
+        #expect(foreignEntriesAfterCant.isEmpty)
+        #expect(hasOwnBucketAfterCant == false)
+        #expect(hasForeignBucketAfterCant == false)
+        #expect(nextLcAfterCant == CountdownChoices.initialLc)
+        #expect(recordedAfterCant.isEmpty)
+
+        await env.runner.stop()
     }
 }

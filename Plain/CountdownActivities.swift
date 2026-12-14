@@ -95,6 +95,7 @@ enum CountdownActivities {
         guard CountdownActivityRecord.matchesAccountTag(signedInTag, cardAccountTag: accountTag) else { return }
         Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "activity")
         await runner.handleCardAnswer(answer, for: key, cardAccountTag: accountTag)
+        await runner.waitUntilSettled()
         let stillSignedInTag = await service.countdownAccountTag()
         guard CountdownActivityRecord.matchesAccountTag(stillSignedInTag, cardAccountTag: accountTag) else { return }
         _ = await service.sendDueNow(within: TimeInterval(NotificationChoices.replyWait))

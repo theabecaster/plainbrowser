@@ -13,20 +13,20 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     private final class HookBox: @unchecked Sendable {
         private let lock = NSLock()
         #if DEBUG
-        private var beforeEngineAnswerHook: (@Sendable () async -> Void)?
+        private var beforeJournalDrainHook: (@Sendable (CountdownJournalEntry) async -> Void)?
         private var beforeEffectsStoreWriteHook: (@Sendable () async -> Void)?
         #endif
         private var hiddenKeys: Set<String> = []
 
         #if DEBUG
-        func getBeforeEngineAnswerHook() -> (@Sendable () async -> Void)? {
+        func getBeforeJournalDrainHook() -> (@Sendable (CountdownJournalEntry) async -> Void)? {
             lock.lock(); defer { lock.unlock() }
-            return beforeEngineAnswerHook
+            return beforeJournalDrainHook
         }
 
-        func setBeforeEngineAnswerHook(_ hook: (@Sendable () async -> Void)?) {
+        func setBeforeJournalDrainHook(_ hook: (@Sendable (CountdownJournalEntry) async -> Void)?) {
             lock.lock(); defer { lock.unlock() }
-            beforeEngineAnswerHook = hook
+            beforeJournalDrainHook = hook
         }
 
         func getBeforeEffectsStoreWriteHook() -> (@Sendable () async -> Void)? {
@@ -59,16 +59,18 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     private let engine: MessagesEngine
     private let effectsStore: CountdownAccountEffectsStore
     private let intakeJournal: CountdownIntakeJournal?
+    private let fallbackJournal: CountdownIntakeJournal
     private let clock: any CountdownClockLike
     private let ensureTagSecret: Bool
+    private let tapReadTimeoutSeconds: TimeInterval
     private let foregroundProvider: (@Sendable () async -> Bool)?
     private let openConversationProvider: (@Sendable () async -> String?)?
     private let hooks = HookBox()
 
     #if DEBUG
-    /// Test-only hook invoked after DB lookup and immediately before `engine.answerCountdown(...)`.
-    func setBeforeEngineAnswerHook(_ hook: (@Sendable () async -> Void)?) {
-        hooks.setBeforeEngineAnswerHook(hook)
+    /// Test-only hook invoked immediately before `engine.drainCountdownJournalEntry(...)`.
+    func setBeforeJournalDrainHook(_ hook: (@Sendable (CountdownJournalEntry) async -> Void)?) {
+        hooks.setBeforeJournalDrainHook(hook)
     }
 
     /// Test-only hook invoked in `saveLocalState` after SQLite write and before `effectsStore` write.
@@ -83,14 +85,20 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         intakeJournal: CountdownIntakeJournal? = nil,
         clock: any CountdownClockLike = SystemCountdownClock(),
         ensureTagSecret: Bool = true,
+        tapReadTimeoutSeconds: TimeInterval = CountdownChoices.tapReadTimeoutSeconds,
         isForeground: (@Sendable () async -> Bool)? = nil,
         openConversationID: (@Sendable () async -> String?)? = nil
     ) {
         self.engine = engine
         self.effectsStore = effectsStore ?? engine.countdownEffectsStore
         self.intakeJournal = intakeJournal
+        let defaultDir = engine.config.countdownJournalDirectory
+            ?? engine.config.directory?.appending(path: "countdowns", directoryHint: .isDirectory)
+            ?? FileManager.default.temporaryDirectory.appending(path: "plain-cd-journal-\(UUID().uuidString)", directoryHint: .isDirectory)
+        self.fallbackJournal = CountdownIntakeJournal(directory: defaultDir)
         self.clock = clock
         self.ensureTagSecret = ensureTagSecret
+        self.tapReadTimeoutSeconds = tapReadTimeoutSeconds
         self.foregroundProvider = isForeground
         self.openConversationProvider = openConversationID
     }
@@ -104,6 +112,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         intakeJournal: CountdownIntakeJournal? = nil,
         clock: any CountdownClockLike = SystemCountdownClock(),
         ensureTagSecret: Bool = true,
+        tapReadTimeoutSeconds: TimeInterval = CountdownChoices.tapReadTimeoutSeconds,
         isForeground: (@Sendable () async -> Bool)? = nil,
         openConversationID: (@Sendable () async -> String?)? = nil
     ) {
@@ -114,6 +123,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             intakeJournal: intakeJournal,
             clock: clock,
             ensureTagSecret: ensureTagSecret,
+            tapReadTimeoutSeconds: tapReadTimeoutSeconds,
             isForeground: isForeground,
             openConversationID: openConversationID
         )
@@ -161,12 +171,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         let wallNowMs = clock.wallNowMs()
         let currentBoot = clock.bootSession
         let ownDevice = engineCtx.ownDevice
-        let journalSnapshot: CountdownJournalAccountSnapshot?
-        if let journal = await resolvedIntakeJournal() {
-            journalSnapshot = try? await journal.snapshot(for: accountTag)
-        } else {
-            journalSnapshot = nil
-        }
+        let journal = await resolvedIntakeJournal()
+        let journalSnapshot = try? await journal.snapshot(for: accountTag)
         let journalEntries = journalSnapshot?.entries ?? []
 
         let rawStoreResult = try? await store.read { db -> StoreReadResult in
@@ -209,6 +215,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             journalSnapshot?.nextLc ?? CountdownChoices.initialLc,
             CountdownChoices.initialLc
         )
+        journal.raiseLcFloor(to: resolvedNextLc, for: accountTag)
 
         return CountdownFactsSnapshot(
             signedInAccountTag: accountTag,
@@ -255,15 +262,23 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         }
     }
 
-    private func resolvedIntakeJournal() async -> CountdownIntakeJournal? {
-        if let intakeJournal { return intakeJournal }
-        return await engine.countdownIntakeJournal
+    private func resolvedIntakeJournal() async -> CountdownIntakeJournal {
+        if let intakeJournal {
+            if await engine.countdownIntakeJournal == nil {
+                await engine.attachCountdownIntakeJournal(intakeJournal)
+            }
+            return intakeJournal
+        }
+        if let engineJournal = await engine.countdownIntakeJournal {
+            return engineJournal
+        }
+        await engine.attachCountdownIntakeJournal(fallbackJournal)
+        return fallbackJournal
     }
 
     public func setSignOutOpen(for accountTag: String, keepingAccountTag: String? = nil) async throws {
-        if let journal = await resolvedIntakeJournal() {
-            try await journal.markAllTapsLost(for: accountTag, keepingAccountTag: keepingAccountTag)
-        }
+        let journal = await resolvedIntakeJournal()
+        try await journal.markAllTapsLost(for: accountTag, keepingAccountTag: keepingAccountTag)
         try await effectsStore.setSignOutOpen(for: accountTag, keepingAccountTag: keepingAccountTag)
     }
 
@@ -272,91 +287,96 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     }
 
     public func completeSignOut(for accountTag: String, keepingAccountTag: String?) async throws {
-        if let journal = await resolvedIntakeJournal() {
-            try await journal.dropAccountBucket(for: accountTag, keepingAccountTag: keepingAccountTag)
-        }
+        let journal = await resolvedIntakeJournal()
+        try await journal.dropAccountBucket(for: accountTag, keepingAccountTag: keepingAccountTag)
         try await effectsStore.completeSignOut(for: accountTag)
     }
 
-    public func recordAnswer(
-        _ answer: CountdownAnswer?,
-        for key: String,
+    public func sweepOrphanJournalBuckets(keepingAccountTag: String?) async {
+        let journal = await resolvedIntakeJournal()
+        try? await journal.dropOrphanBuckets(keepingAccountTag: keepingAccountTag)
+    }
+
+    public func allocateTapLc(for accountTag: String) async -> Int64? {
+        guard !accountTag.isEmpty else { return nil }
+        let journal = await resolvedIntakeJournal()
+        let floor = await engine.syncCountdownJournalFloor(for: accountTag)
+        journal.raiseLcFloor(to: floor, for: accountTag)
+        return try? await journal.allocateReadLc(accountTag: accountTag)
+    }
+
+    public func appendJournalTap(
+        accountTag: String,
+        key: String,
+        answer: CountdownJournalAnswer,
+        momentServerMs: UInt64?,
         fromRow: Bool,
+        postEnd: Bool,
+        unread: Bool,
+        unreadTarget: CountdownUnreadTarget?,
+        tappedWallMs: UInt64,
+        preallocatedLc: Int64?
+    ) async -> CountdownJournalEntry? {
+        guard !accountTag.isEmpty else { return nil }
+        let journal = await resolvedIntakeJournal()
+        let floor = await engine.syncCountdownJournalFloor(for: accountTag)
+        journal.raiseLcFloor(to: floor, for: accountTag)
+        return try? await journal.appendTap(
+            accountTag: accountTag,
+            key: key,
+            answer: answer,
+            momentServerMs: momentServerMs,
+            fromRow: fromRow,
+            postEnd: postEnd,
+            unread: unread,
+            unreadTarget: unreadTarget,
+            tappedWallMs: tappedWallMs,
+            preallocatedLc: preallocatedLc
+        )
+    }
+
+    public func headJournalEntry(for accountTag: String) async -> CountdownJournalEntry? {
+        guard !accountTag.isEmpty else { return nil }
+        let journal = await resolvedIntakeJournal()
+        return try? await journal.headEntry(for: accountTag)
+    }
+
+    public func removeJournalEntry(accountTag: String, lc: Int64) async {
+        guard !accountTag.isEmpty else { return }
+        let journal = await resolvedIntakeJournal()
+        _ = try? await journal.removeEntry(accountTag: accountTag, lc: lc)
+    }
+
+    public func drainJournalEntry(
+        _ entry: CountdownJournalEntry,
+        accountTag: String,
         expectedOwnership: CountdownOpOwnership?,
-        answerSeq: Int?
-    ) async -> CountdownAnswerOutcome {
-        let engineCtx = await engine.countdownEffectsContext(ensureTagSecret: ensureTagSecret)
-        guard let currentTag = engineCtx.signedInAccountTag,
-              !currentTag.isEmpty,
-              let store = engineCtx.store,
-              let ownAccount = engineCtx.ownAccount
-        else {
-            return .ignoredNotAnswerable
-        }
-        let ownership = expectedOwnership ?? CountdownOpOwnership(accountTag: currentTag, sessionEpoch: engineCtx.sessionEpoch)
-        guard ownership.hasAccount,
-              ownership.accountTag == currentTag,
-              ownership.sessionEpoch == engineCtx.sessionEpoch
-        else {
-            return .ignoredNotAnswerable
-        }
-
-        var target = await Self.lookupAnswerTarget(for: key, ownAccount: ownAccount, in: store)
-        if target == nil, fromRow {
-            await engine.countdownCatchUp()
-            let freshCtx = await engine.countdownEffectsContext(ensureTagSecret: ensureTagSecret)
-            guard freshCtx.signedInAccountTag == ownership.accountTag,
-                  freshCtx.sessionEpoch == ownership.sessionEpoch,
-                  let freshStore = freshCtx.store,
-                  let freshOwn = freshCtx.ownAccount
-            else {
-                return .ignoredNotAnswerable
-            }
-            target = await Self.lookupAnswerTarget(for: key, ownAccount: freshOwn, in: freshStore)
-        }
-        guard let target else { return .ignoredNotAnswerable }
-        guard !target.isMine,
-              !target.isVoidOrCapped,
-              !target.unsent,
-              !target.isDeleted,
-              target.isMember,
-              !target.senderBlocked,
-              let state = target.state,
-              state.terminal == nil
-        else {
-            return .ignoredNotAnswerable
-        }
-        if let sampledNow = clock.sampledServerNowMs(), sampledNow >= state.end {
-            return .ignoredLate
-        }
-
+        hasOwnDeliveredRow: Bool
+    ) async -> CountdownJournalDrainOutcome {
         #if DEBUG
-        if let hook = hooks.getBeforeEngineAnswerHook() {
-            await hook()
+        if let hook = hooks.getBeforeJournalDrainHook() {
+            await hook(entry)
         }
         #endif
+        return await engine.drainCountdownJournalEntry(
+            entry,
+            accountTag: accountTag,
+            expectedOwnership: expectedOwnership,
+            hasOwnDeliveredRow: hasOwnDeliveredRow
+        )
+    }
 
-        do {
-            try await engine.answerCountdown(
-                answer,
-                messageID: target.messageID,
-                conversationID: target.conversationID,
-                expectedOwnership: ownership,
-                answerSeq: answerSeq
-            )
-            return .accepted
-        } catch MessagesError.notSignedIn {
-            return .ignoredNotAnswerable
-        } catch {
-            if let sampledNow = clock.sampledServerNowMs(), sampledNow >= state.end {
-                return .ignoredLate
-            }
-            let engineServerNow = await engine.serverNowMs
-            if engineServerNow >= state.end {
-                return .ignoredLate
-            }
-            return .ignoredNotAnswerable
-        }
+    public func promotePendingUnread(for accountTag: String) async -> Bool {
+        await engine.promotePendingUnreadCountdowns(for: accountTag)
+    }
+
+    public func processPendingLeaveCuts(for accountTag: String) async -> Bool {
+        await engine.processPendingCountdownLeaveCuts(for: accountTag)
+    }
+
+    @discardableResult
+    public func catchUpForTap(throughLc: Int64) async -> Bool {
+        await engine.catchUpForCountdownTap(throughLc: throughLc, within: tapReadTimeoutSeconds)
     }
 
     public func requestCatchUp() async -> Bool {
@@ -412,18 +432,6 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         var hasExpiredKnown: Bool = false
     }
 
-    private struct AnswerTarget: Sendable {
-        var messageID: String
-        var conversationID: String
-        var isMine: Bool
-        var isVoidOrCapped: Bool
-        var isMember: Bool
-        var isDeleted: Bool
-        var senderBlocked: Bool
-        var state: CountdownTimeline.State?
-        var unsent: Bool
-    }
-
     private nonisolated static func readStoreSnapshot(
         ownAccount: ID16,
         ownDevice: ID16?,
@@ -442,11 +450,6 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         let localByKey = try CountdownLocalStore.readAll(accountTag: accountTag, in: db)
         let meta = try CountdownActionStore.readMeta(accountTag: accountTag, in: db)
         let dbNextLcFloor = try CountdownActionStore.durableNextLcFloor(accountTag: accountTag, in: db)
-        let legacySuppressedKeys = try String.fetchSet(
-            db,
-            sql: "SELECT DISTINCT key FROM countdown_local WHERE suppressed = 1 AND (account_tag = ? OR account_tag = '')",
-            arguments: [accountTag]
-        )
 
         // Only compute `countdown_known` retention against sampled server time (ms); when the
         // clock is unsampled (G2), never filter or prune `countdown_known` with the wall clock.
@@ -800,8 +803,6 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                     arguments: [messageID]
                 ) else { continue }
 
-                let suppressedHere = try db.int("SELECT 1 FROM countdown_suppressed WHERE message_id = ?", [messageID]) != nil
-                let isSuppressed = suppressedHere || legacySuppressedKeys.contains(read.key)
                 let senderName = ShownName.of(name: m["display_name"], handle: (m["handle"] as String?) ?? "")
                 let title = isGroup ? (groupTitle ?? senderName) : senderName
                 let label = MessagesEngine.countdownLabel(body: m["body"], cardTitle: m["card_title"], line: read.line)
@@ -823,8 +824,18 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 }
                 let durationMs = read.durationS * 1_000
                 let startServerMs = read.origin?.at ?? (state.end > durationMs ? state.end - durationMs : 0)
-                let effectiveAnswer = read.myAnswer
-                let selectionAnswer: CountdownAnswer? = (isSuppressed && foldState == .running) ? nil : effectiveAnswer
+                let orderFold = read.orderFold ?? CountdownOrderFold(held: true, timeline: state, actions: read.actions)
+                let orderState = CountdownOrderState(
+                    journal: read.journalEntries,
+                    actions: read.actions,
+                    cutLc: read.cutLc,
+                    fold: orderFold
+                )
+                let isSuppressed = !CountdownOrder.lifted(
+                    cutLc: read.cutLc,
+                    actions: read.actions,
+                    fold: orderFold
+                )
                 let senderLeft = isMine && (!isMember || isSuppressed)
 
                 foldsByKey[read.key] = CountdownFoldSnapshot(
@@ -849,13 +860,11 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                     provisional: provisional,
                     senderLeft: senderLeft,
                     goingNames: goingNames,
-                    effectiveAnswer: effectiveAnswer,
-                    selectionAnswer: selectionAnswer,
                     isHidden: isHidden,
                     isMuted: isMuted,
                     senderBlocked: senderBlocked,
-                    isSuppressed: isSuppressed,
-                    historyIncomplete: false
+                    historyIncomplete: false,
+                    orderState: orderState
                 )
             }
 
@@ -905,6 +914,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                     let isHidden = hiddenMarks.contains("\(convServerIDString)/\(client.uuidString)")
                         || (hidesMedia && (vr["kind"] as Int64) == StoredMessageKind.card.rawValue)
                     let isMine = sender == ownAccount
+                    let voidEndMs = startMs + durationS * 1_000
                     foldsByKey[key] = CountdownFoldSnapshot(
                         key: key,
                         conversationID: convServerIDString,
@@ -917,7 +927,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                         label: label,
                         seq: UInt64(max(0, (vr["seq"] as Int64?) ?? 0)),
                         startServerMs: startMs,
-                        endServerMs: startMs + durationS * 1_000,
+                        endServerMs: voidEndMs,
                         state: unsent ? .unsent : .running,
                         held: true,
                         void: true,
@@ -927,13 +937,13 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                         provisional: false,
                         senderLeft: isMine && !isMember,
                         goingNames: [],
-                        effectiveAnswer: nil,
-                        selectionAnswer: nil,
                         isHidden: isHidden,
                         isMuted: isMuted,
                         senderBlocked: (vr["blocked"] as Int64) == 1,
-                        isSuppressed: false,
-                        historyIncomplete: false
+                        historyIncomplete: false,
+                        orderState: CountdownOrderState(
+                            fold: CountdownOrderFold(held: true, state: unsent ? .unsent : .running, endServerMs: voidEndMs)
+                        )
                     )
                 }
             }
@@ -951,62 +961,6 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             hasUnstampedKnown: hasUnstampedKnown,
             hasExpiredKnown: hasExpiredKnown
         )
-    }
-
-    private nonisolated static func lookupAnswerTarget(
-        for key: String,
-        ownAccount: ID16,
-        in store: MessagesStore
-    ) async -> AnswerTarget? {
-        let me = ownAccount.uuidString
-        let raw = try? await store.read { db -> AnswerTarget? in
-            let rows = try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT d.message_id, d.conversation_id, d.sender_account, d.client_id, d.void,
-                      m.state AS message_state,
-                      c.server_id, c.kind, c.state AS conv_state,
-                      EXISTS (
-                        SELECT 1 FROM member mb JOIN contact s ON s.id = mb.contact_id
-                        WHERE mb.conversation_id = c.id AND s.account_id = ? AND mb.left_version IS NULL
-                      ) AS is_current_member,
-                      EXISTS (SELECT 1 FROM block b WHERE b.account_id = d.sender_account) AS sender_blocked
-                    FROM countdown d
-                    JOIN message m ON m.id = d.message_id
-                    JOIN conversation c ON c.id = d.conversation_id
-                    """,
-                arguments: [me]
-            )
-            for r in rows {
-                guard let convServerID = ID16(uuidString: r["server_id"] as String),
-                      let sender = ID16(uuidString: r["sender_account"] as String),
-                      let client = ID16(blob: r["client_id"] as Data)
-                else { continue }
-                guard CountdownBody.key(conversation: convServerID, sender: sender, clientID: client) == key else { continue }
-                let messageRowID: Int64 = r["message_id"]
-                let convRowID: Int64 = r["conversation_id"]
-                let isVoid = (r["void"] as Int64) == 1
-                let isGroup = (r["kind"] as Int64) == 1
-                let convState = StoredConversationState(rawValue: r["conv_state"]) ?? .active
-                let isMember = convState == .active && (!isGroup || (r["is_current_member"] as Int64) == 1)
-                let isDeleted = convState == .deleted
-                let unsent = (r["message_state"] as Int64) == StoredMessageState.unsent.rawValue
-                let read = isVoid ? nil : try MessagesEngine.readCountdowns([messageRowID], conversationRow: convRowID, me: me, in: db)[messageRowID]
-                return AnswerTarget(
-                    messageID: client.uuidString,
-                    conversationID: convServerID.uuidString,
-                    isMine: sender == ownAccount,
-                    isVoidOrCapped: isVoid || read == nil,
-                    isMember: isMember,
-                    isDeleted: isDeleted,
-                    senderBlocked: (r["sender_blocked"] as Int64) == 1,
-                    state: read?.state,
-                    unsent: unsent
-                )
-            }
-            return nil
-        }
-        return raw ?? nil
     }
 }
 

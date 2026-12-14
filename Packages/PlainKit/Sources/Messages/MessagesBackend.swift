@@ -232,6 +232,7 @@ protocol MessagesBackend: Sendable {
     func countdownCatchingUp() async -> Bool
     func countdownDrainsCompleted() async -> Int
     func countdownCatchUp() async
+    func countdownKey(messageID: String, conversationID: String) async -> String?
     func deleteLocally(messageID: String, conversationID: String) async
     /// Loads an attachment that waits for a tap (a large video, a file) or failed for the
     /// network; nothing for one already here or gone.
@@ -269,6 +270,7 @@ extension MessagesBackend {
     func countdownCatchingUp() async -> Bool { false }
     func countdownDrainsCompleted() async -> Int { 0 }
     func countdownCatchUp() async {}
+    func countdownKey(messageID: String, conversationID: String) async -> String? { nil }
 }
 
 // Comment mentions (docs/research/comment-mentions-design.md). Defaults for a backend without

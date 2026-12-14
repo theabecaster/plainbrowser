@@ -31,6 +31,7 @@ extension MessagesEngine {
         let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields, keys: keys) : nil
         let waits = waitsSQL()
         let received = ReceivedMentions(opened, own: own, ownName: ownShownName)
+        let countdownAccountTag = CountdownAccountTag.make(account: own.account, readingFrom: config.secrets)
 
         @Sendable func effect(_ db: Database) throws -> ApplyResult {
             var result = ApplyResult()
@@ -228,10 +229,16 @@ extension MessagesEngine {
                     result.loads += try Self.insertIncoming(body, messageID: existing["id"], nowMs: now, in: db)
                     // Its countdown or change too (§14 T15, Neon review B #6).
                     if kind == .text || kind == .card {
-                        try Self.recordCountdown(
+                        if let cdKey = try Self.recordCountdown(
                             opened.plaintext.body, messageID: existing["id"], conversationRow: conversationID, sender: fields.senderAccount,
                             client: fields.clientID, in: db
-                        )
+                        ), let tag = countdownAccountTag, !tag.isEmpty {
+                            if try Self.promoteUnreadCountdownInTransaction(
+                                key: cdKey, accountTag: tag, ownAccount: own.account, nowMs: now, in: db
+                            ) {
+                                result.wake = true
+                            }
+                        }
                         try Self.recordCountdownChange(
                             opened.plaintext.body, reply: header.reply, conversationRow: conversationID, sender: fields.senderAccount,
                             client: fields.clientID, seq: fields.seq, at: fields.at, in: db
@@ -344,10 +351,16 @@ extension MessagesEngine {
                 let messageID = db.lastInsertedRowID
                 // A countdown, or a change to one (chat-timer-plan §13.1): kept as the fold's inputs.
                 if kind == .text || kind == .card {
-                    try Self.recordCountdown(
+                    if let cdKey = try Self.recordCountdown(
                         opened.plaintext.body, messageID: messageID, conversationRow: conversationID, sender: fields.senderAccount, client: fields.clientID,
                         in: db
-                    )
+                    ), let tag = countdownAccountTag, !tag.isEmpty {
+                        if try Self.promoteUnreadCountdownInTransaction(
+                            key: cdKey, accountTag: tag, ownAccount: own.account, nowMs: now, in: db
+                        ) {
+                            result.wake = true
+                        }
+                    }
                     try Self.recordCountdownChange(
                         opened.plaintext.body, reply: header.reply, conversationRow: conversationID, sender: fields.senderAccount, client: fields.clientID,
                         seq: fields.seq, at: fields.at, in: db
@@ -409,12 +422,15 @@ extension MessagesEngine {
                 guard (message["state"] as Int64) != StoredMessageState.unsent.rawValue else { return result }
                 let id: Int64 = message["id"]
                 // On a countdown every reaction is an event of its fold (chat-timer-plan §13.2).
-                try Self.recordCountdownReaction(
+                let landedCountdownReaction = try Self.recordCountdownReaction(
                     opened.plaintext.body, emoji: emoji, remove: remove, messageID: id, conversationRow: conversationID, reactor: fields.senderAccount,
                     client: fields.clientID, seq: fields.seq, at: fields.at, authorDevice: fields.senderDevice, in: db
                 )
                 if fromThisDevice {
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
+                    if landedCountdownReaction {
+                        result.changed = true
+                    }
                     let shown = try Row.fetchOne(db, sql: "SELECT client_id FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [id, author])
                     let shownClient = shown?["client_id"] as Data?
                     // Shown when it was sent; the copy gives it its place.

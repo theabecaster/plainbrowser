@@ -62,13 +62,14 @@ import Testing
         #expect(await countdown(ana, id, in: group)?.isMine == true)
         #expect(await countdown(ben, id, in: group)?.isMine == false)
 
-        // Ben says In, Cy Late: Ana sees both, In first.
+        // Ben says In, Cy Late: Ana sees both, In first, and Ben sees his own self-copy.
         try await ben.engine.answerCountdown(.going, messageID: id, conversationID: group)
         try await cy.engine.answerCountdown(.late, messageID: id, conversationID: group)
-        try await eventually("Ana sees the answers") {
-            await countdown(ana, id, in: group)?.answers.map { "\($0.person.handle ?? "")=\($0.answer.rawValue)" } == ["ben=in", "cy=late"]
+        try await eventually("Ana sees the answers and Ben sees his self-copy") {
+            let anaAnswers = await countdown(ana, id, in: group)?.answers.map { "\($0.person.handle ?? "")=\($0.answer.rawValue)" }
+            let benMine = await countdown(ben, id, in: group)?.myAnswer
+            return anaAnswers == ["ben=in", "cy=late"] && benMine == .going
         }
-        // Ben's own answer counts on his phone at once.
         #expect(await countdown(ben, id, in: group)?.myAnswer == .going)
 
         // Only the sender changes it: +5 for everyone.
@@ -366,10 +367,17 @@ import Testing
         let benFacts = EngineCountdownFacts(engine: ben.engine, clock: benClock)
         let anaFacts = EngineCountdownFacts(engine: ana.engine, clock: anaClock)
 
+        // Under Q3, Ben's reaction event lands via his own self-copy from the server.
+        try await eventually("Ben's self-copy lands") {
+            let snap = await benFacts.snapshot()
+            guard let fold = snap.foldsByKey.values.first(where: { $0.messageID == id }) else { return false }
+            return CountdownEffects.resolvedEffectiveAnswer(fold) == .going
+        }
         let benSnap = await benFacts.snapshot()
         let mineRaw = benSnap.foldsByKey.values.first { $0.messageID == id }
         let mine = try #require(mineRaw)
-        #expect(mine.effectiveAnswer == .going && mine.state == .running && mine.member && !mine.isMine)
+        let effectiveAnswer = CountdownEffects.resolvedEffectiveAnswer(mine)
+        #expect(effectiveAnswer == .going && mine.state == .running && mine.member && !mine.isMine)
         let benCtx = benFacts.phoneContext(from: benSnap)
         let benInput = CountdownKeyInput(key: mine.key, fold: mine, local: benSnap.localByKey[mine.key] ?? CountdownLocalState())
         let desired = CountdownEffects.desired(benInput, benCtx, totalLiveCards: 0, .default)

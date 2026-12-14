@@ -171,6 +171,7 @@ extension MessagesEngine {
             let moved = chain
             let left = op == .leave
             let keys = accountDataKeys()
+            let leaveAccountTag = left ? CountdownAccountTag.make(account: account, ensuringIn: config.secrets) : nil
             // The server took the commit: sends see it at once, as before. A failed write drops
             // the cache back to the stored chain, and the commit's own queue row moves it.
             if decision == .reseal { chains[conversation] = moved }
@@ -179,6 +180,13 @@ extension MessagesEngine {
                 if decision == .reseal { try self.saveChain(moved, in: db, nowMs: now, own: account, keys: keys) }
                 guard let row = try db.conversationRowID(conversation) else { return nil }
                 guard left else { return try String.fetchOne(db, sql: "SELECT title FROM conversation WHERE id = ?", arguments: [row]) }
+                if decision != .reseal, let leaveAccountTag, !leaveAccountTag.isEmpty {
+                    try CountdownActionStore.recordChatLeaveSeen(
+                        accountTag: leaveAccountTag,
+                        conversationServerID: conversation.uuidString,
+                        in: db
+                    )
+                }
                 // Leaving (and declining a group's request) forgets the group's records in the
                 // account's history log as deleting does: its name and its photo's key.
                 let forget = try Self.forgetTargets(row, server: conversation, through: nil, in: db)
@@ -200,6 +208,7 @@ extension MessagesEngine {
             // The group's photo goes to them when this add comes back in the queue (`handleCommit`).
             // A chat left has no photo here any more: its file goes now.
             if left {
+                await recordImmediateLeaveCut(conversationServerID: conversation.uuidString)
                 notifyCountdownLeave()
                 await pruneGroupPhotoUploads()
                 await sweepAttachmentFiles()

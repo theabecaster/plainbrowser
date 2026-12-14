@@ -781,8 +781,10 @@ extension MessagesEngine {
             arguments: [row]
         )
         var present = Set<ID16>()
+        var wasMember = false
         for r in open {
             guard let account = ID16(uuidString: r["account_id"]) else { continue }
+            if account == own { wasMember = true }
             if current.contains(account) {
                 present.insert(account)
             } else {
@@ -807,6 +809,16 @@ extension MessagesEngine {
             }
         }
         if !current.contains(own) {
+            if wasMember,
+               let accountTag = CountdownAccountTag.make(account: own, ensuringIn: config.secrets),
+               !accountTag.isEmpty
+            {
+                try CountdownActionStore.recordChatLeaveSeen(
+                    accountTag: accountTag,
+                    conversationServerID: chain.conversationID.uuidString,
+                    in: db
+                )
+            }
             try db.execute(
                 sql: "UPDATE conversation SET state = ? WHERE id = ? AND state IN (0, 1)", arguments: [StoredConversationState.left.rawValue, row]
             )

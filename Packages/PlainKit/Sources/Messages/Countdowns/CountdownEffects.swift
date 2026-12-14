@@ -272,41 +272,33 @@ public enum CountdownEffects {
             && !(f.isMine && f.senderLeft)
     }
 
-    /// Effective answer derived via `CountdownOrder` when `fold.orderState` is present, falling
-    /// back to the legacy L2 snapshot field while the live engine still supplies L2 snapshots.
+    /// Effective answer derived exclusively via `CountdownOrder` (§13.2).
     static func resolvedEffectiveAnswer(_ fold: CountdownFoldSnapshot) -> CountdownAnswer? {
-        if let order = fold.orderState {
-            return CountdownOrder.effective(actions: order.actions, fold: order.fold).answer.countdownAnswer
-        }
-        return fold.effectiveAnswer
+        CountdownOrder.effective(actions: fold.orderState.actions, fold: fold.orderState.fold).answer.countdownAnswer
     }
 
-    /// Selection derived via `CountdownOrder` when `fold.orderState` is present, falling back to
-    /// the legacy L2 snapshot field while the live engine still supplies L2 snapshots.
+    /// Selection derived exclusively via `CountdownOrder` (§13.7).
     static func resolvedSelectionAnswer(
         _ fold: CountdownFoldSnapshot,
         _ ctx: CountdownPhoneContext
     ) -> CountdownAnswer? {
-        if let order = fold.orderState {
-            return CountdownOrder.selection(
-                key: fold.key,
-                journal: order.journal,
-                actions: order.actions,
-                cutLc: order.cutLc,
-                fold: order.fold,
-                serverNowMs: ctx.serverNowMs
-            ).answer.countdownAnswer
-        }
-        return fold.selectionAnswer
+        CountdownOrder.selection(
+            key: fold.key,
+            journal: fold.orderState.journal,
+            actions: fold.orderState.actions,
+            cutLc: fold.orderState.cutLc,
+            fold: fold.orderState.fold,
+            serverNowMs: ctx.serverNowMs
+        ).answer.countdownAnswer
     }
 
-    /// Lift predicate derived via `CountdownOrder.lifted` when `fold.orderState` is present,
-    /// falling back to `!fold.isSuppressed` while the live engine still supplies L2 snapshots.
+    /// Lift predicate derived exclusively via `CountdownOrder.lifted` (G11).
     static func resolvedLifted(_ fold: CountdownFoldSnapshot) -> Bool {
-        if let order = fold.orderState {
-            return CountdownOrder.lifted(cutLc: order.cutLc, actions: order.actions, fold: order.fold)
-        }
-        return !fold.isSuppressed
+        CountdownOrder.lifted(
+            cutLc: fold.orderState.cutLc,
+            actions: fold.orderState.actions,
+            fold: fold.orderState.fold
+        )
     }
 
     /// `Answerable` and not suppressed by a leave/block cut without a lift (ports

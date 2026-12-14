@@ -170,6 +170,11 @@ actor MessagesEngine: MessagesBackend {
     var countdownIntakeJournal: CountdownIntakeJournal?
     func attachCountdownIntakeJournal(_ journal: CountdownIntakeJournal?) {
         countdownIntakeJournal = journal
+        if let journal {
+            for (tag, nextLc) in countdownNextLcByAccount {
+                journal.raiseLcFloor(to: nextLc, for: tag)
+            }
+        }
     }
 
     var session: StoredSession?
@@ -270,10 +275,6 @@ actor MessagesEngine: MessagesBackend {
     var queueCaughtUpOnce = false
     /// Queue reads that reached the end, counted.
     var queueDrainsCompleted = 0
-    /// Monotonic generation taken whenever `drainQueue()` starts (§13.4 row 8).
-    var queueDrainStartGeneration = 0
-    /// Highest `queueDrainStartGeneration` whose `drainQueue()` completed by reaching the head.
-    var queueCompletedDrainStartGeneration = 0
     /// Process-wide countdown effects runner (weakly held on the engine actor — no main-thread lock
     /// and no retain cycle through `EngineCountdownFacts`).
     weak var countdownEffectsRunner: CountdownEffectsRunner?
@@ -320,9 +321,6 @@ actor MessagesEngine: MessagesBackend {
     /// Callers of `signOut()`, `deleteAccount()`, and `confirmAccountSwitch()` waiting for a
     /// queued countdown sign-out ONLY while a runner is attached or an attach is in progress (I1 #2).
     var countdownSignOutCallers: [CheckedContinuation<Void, Never>] = []
-    /// Highest tap sequence committed per countdown `(conversationID/messageID)` so delayed older
-    /// answer writes are dropped rather than overwriting a newer tap (L2 r2 G2).
-    var countdownAnswerSeqByKey: [String: Int] = [:]
     /// Per-account next local order number (`lc`) used when no `CountdownIntakeJournal` is
     /// attached; seeded monotonically above SQLite's durable `countdown_account_meta`,
     /// `countdown_action`, `countdown_cut`, `countdown_local`, and `countdown_card_local` values.
@@ -864,7 +862,10 @@ actor MessagesEngine: MessagesBackend {
         // steps below and later may destroy it is in the vault first. A failure is tried again
         // by each of those steps, which destroy nothing without it.
         do { try sweepTokens() } catch { Self.logFailure("messages.resetProof", error) }
-        guard session != nil else { return }
+        guard session != nil else {
+            await sweepOrphanCountdownJournalBuckets(keepingAccountTag: nil)
+            return
+        }
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
         // is pending was being signed out when the app stopped, so the erase finishes now.
         if signingOut {
@@ -875,6 +876,7 @@ actor MessagesEngine: MessagesBackend {
                 session?.invalid = true
                 saveSession()
             }
+            await sweepOrphanCountdownJournalBuckets(keepingAccountTag: nil)
             return
         }
         // An ended session's token is never used again (a reset proof may still sit there).
@@ -897,6 +899,8 @@ actor MessagesEngine: MessagesBackend {
             await openEnrolledStore()
             await dropIdleCommentMentions()
         }
+        let keepTag = currentSignedInCountdownAccountTag(ensureSecret: false)
+        await sweepOrphanCountdownJournalBuckets(keepingAccountTag: keepTag)
     }
 
     /// Opens the store of an enrolled device and checks that it belongs to the keys in the
@@ -924,6 +928,11 @@ actor MessagesEngine: MessagesBackend {
             self.store = store
             deviceKey = key
             own = OwnIdentity(account: account, device: device, handle: session.handle)
+            if let tag = CountdownAccountTag.make(account: account, readingFrom: config.secrets), !tag.isEmpty {
+                _ = try? await store.write { db in
+                    try CountdownActionStore.resetInFlightToQueued(accountTag: tag, in: db)
+                }
+            }
             writeSessionFile(signedIn: true)
         } catch {
             Self.logFailure("messages.storeOpen", error)

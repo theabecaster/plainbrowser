@@ -66,13 +66,17 @@ import Testing
             provisional: provisional,
             senderLeft: senderLeft,
             goingNames: goingNames,
-            effectiveAnswer: isMine ? nil : answer,
-            selectionAnswer: isMine ? nil : answer,
             isHidden: isHidden,
             isMuted: isMuted,
             senderBlocked: senderBlocked,
-            isSuppressed: isSuppressed,
-            historyIncomplete: historyIncomplete
+            historyIncomplete: historyIncomplete,
+            orderState: .synthetic(
+                held: held,
+                state: state,
+                endServerMs: endServerMs,
+                answer: isMine ? nil : answer,
+                suppressed: isSuppressed
+            )
         )
     }
 
@@ -87,29 +91,7 @@ import Testing
             accountTag: accountTag, serverNowMs: serverNowMs, sampled: sampled, config: config
         )
         for f in folds { env.facts.setFold(f) }
-        installStandardAnswerHandler(env)
         return env
-    }
-
-    static func installStandardAnswerHandler(_ env: FakeCountdownEnvironment) {
-        let clock = env.clock
-        env.facts.setAnswerHandler { answer, key, _, snapshot in
-            guard let tag = snapshot.signedInAccountTag, !tag.isEmpty,
-                  snapshot.signOutOpenForAccountTag != tag,
-                  var fold = snapshot.foldsByKey[key],
-                  fold.held, fold.state == .running,
-                  !fold.senderBlocked, fold.member, !fold.deleted, !fold.void,
-                  !fold.historyIncomplete, !fold.isMine
-            else { return .ignoredNotAnswerable }
-            if let n = clock.sampledServerNowMs(), n >= fold.endServerMs {
-                return .ignoredLate
-            }
-            fold.effectiveAnswer = answer
-            fold.selectionAnswer = answer
-            if answer?.asksForReminder == true { fold.isSuppressed = false }
-            snapshot.foldsByKey[key] = fold
-            return .accepted
-        }
     }
 
     // MARK: - Mandatory R5 Deterministic Tests (Plan §4.4, Cases 1–6)
@@ -137,7 +119,7 @@ import Testing
 
         env.activityKit.deferCalls = false
         #expect(env.activityKit.applyNextCall())
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(await env.runner.waitingTapCount(for: "k1") == 0)
         #expect(env.facts.localState(for: "k1").stopMark == true)
@@ -159,7 +141,7 @@ import Testing
 
         env2.activityKit.deferCalls = false
         #expect(env2.activityKit.applyNextCall())
-        await env2.runner.waitUntilIdle()
+        await env2.runner.waitUntilSettled()
 
         #expect(await env2.runner.waitingTapCount(for: "k1") == 0)
         let recordedAnswers2 = env2.facts.recordedAnswers.map { $0.answer }
@@ -202,7 +184,7 @@ import Testing
         let env = Self.makeEnv()
         await env.runner.runPassAndWait()
         await env.runner.handleCant(key: "k1")
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
         #expect(env.activityKit.liveSnapshot().isEmpty)
         #expect(env.facts.localState(for: "k1").stopMark == true)
         env.clearRulesHit()
@@ -313,14 +295,14 @@ import Testing
         let env = Self.makeEnv()
         await env.runner.runPassAndWait()
         await env.runner.handleCant(key: "k1")
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
         #expect(env.facts.localState(for: "k1").stopMark == true)
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.activityKit.liveSnapshot().isEmpty)
         #expect(env.facts.localState(for: "k1").rem == .none)
 
         await env.runner.handleAnswer(.going, for: "k1")
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
 
         #expect(env.facts.localState(for: "k1").stopMark == false)
         #expect(env.activityKit.liveSnapshot().count == 1)
@@ -337,12 +319,12 @@ import Testing
         #expect(env2.facts.localState(for: "k1").rem == .consumed)
 
         await env2.runner.handleCant(key: "k1")
-        await env2.runner.waitUntilIdle()
+        await env2.runner.waitUntilSettled()
         #expect(env2.facts.localState(for: "k1").stopMark == true)
         #expect(env2.activityKit.liveSnapshot().isEmpty)
 
         await env2.runner.handleAnswer(.going, for: "k1")
-        await env2.runner.waitUntilIdle()
+        await env2.runner.waitUntilSettled()
 
         #expect(env2.facts.localState(for: "k1").stopMark == false)
         #expect(env2.activityKit.liveSnapshot().count == 1)
@@ -502,6 +484,75 @@ import Testing
         #expect(envUnheld.rulesHit.contains(CountdownEffectsRule.cardConversationLeft))
         #expect(!envUnheld.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded))
         #expect(envUnheld.facts.catchUpRequests == catchUpsBeforeWake)
+    }
+
+    /// Deterministic pin for property walk `seed=0x50170004` walk 10 (`pushed-live`):
+    /// bug — `FakeFactsSource` `nextLc` vs `CountdownIntakeJournal.nextLc` desync after a `.cut`
+    /// append caused a subsequently sighted unmatched pushed card to record `seenLc` above the
+    /// next full drain's allocated `fullReadLc`, stranding the card past Row 8 (`full_read_lc >= seenLc`).
+    /// Replays the minimal trace: tap + drain advances `nextLc`, an unmatched pushed card is
+    /// sighted, a sender `.cut` advances `journal.nextLc`, a second unmatched pushed card is
+    /// sighted, and a post-sighting full queue drain must allocate `fullReadLc >= seenLc` and end
+    /// both unmatched pushed cards via Row 8 (`13.4#8end`).
+    @Test func walk10UnmatchedPushedCardAfterBlockCutEndsOnPostSightingFullDrain() async throws {
+        let env = Self.makeEnv(folds: [Self.makeFold(key: "k1", answer: nil)])
+        await env.runner.runPassAndWait()
+
+        // 1. Tap + catch-up advances both snapshot `nextLc` and journal `nextLc`.
+        await env.runner.handleAnswer(.going, for: "k1")
+        await env.runner.waitUntilSettled()
+
+        // 2. First unmatched pushed card sighted before the cut.
+        let endMs = Self.baseNowMs + 500_000
+        let push1 = env.activityKit.deliverPushToStart(
+            accountTag: Self.accountA, key: "stray-ev-1",
+            content: CountdownCardContent(endServerMs: endMs, zero: false, stamp: 101),
+            staleWallMs: endMs
+        )
+        await env.runner.handleActivityEvent(.started(push1))
+        await env.runner.waitUntilIdle()
+
+        // 3. Sender block appends a `.cut` entry to the journal (walk 10 step 57).
+        var blockedFold = try #require(env.facts.currentSnapshot().foldsByKey["k1"])
+        blockedFold.senderBlocked = true
+        env.facts.setFold(blockedFold)
+        let cutEntry = await env.facts.appendJournalCut(
+            accountTag: Self.accountA,
+            scope: .sender,
+            senderAccountID: blockedFold.senderAccountID,
+            provisionalWallMs: env.clock.wallNowMs()
+        )
+        let resolvedCut = try #require(cutEntry)
+        env.facts.setCut(key: "k1", cutLc: resolvedCut.lc)
+        await env.runner.handleBlock(keys: ["k1"])
+        await env.runner.waitUntilSettled()
+
+        // 4. Second unmatched pushed card sighted after the cut (walk 10 step 60, `push-12`).
+        let push2 = env.activityKit.deliverPushToStart(
+            accountTag: Self.accountA, key: "stray-ev-2",
+            content: CountdownCardContent(endServerMs: endMs, zero: false, stamp: 102),
+            staleWallMs: endMs
+        )
+        await env.runner.handleActivityEvent(.started(push2))
+        await env.runner.waitUntilIdle()
+
+        let seenLc1 = try #require(env.facts.localState(for: "stray-ev-1").seenLcByCardID[push1.id])
+        let seenLc2 = try #require(env.facts.localState(for: "stray-ev-2").seenLcByCardID[push2.id])
+        #expect(seenLc2 > seenLc1)
+
+        // 5. Post-sighting full queue drain must allocate `fullReadLc >= seenLc2` and end both cards.
+        let drainLc = await env.facts.completeFullQueueDrain()
+        #expect(drainLc >= seenLc2)
+        await env.runner.handleDrained()
+        await env.runner.waitUntilSettled()
+
+        let remainingLive = env.activityKit.liveSnapshot()
+        #expect(remainingLive.isEmpty)
+        let finalSnap = await env.facts.snapshot()
+        #expect(finalSnap.fullReadLc >= seenLc2)
+        let hitUnmatchedEnd = env.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded)
+        #expect(hitUnmatchedEnd)
+        await env.runner.stop()
     }
 
     // MARK: - Seeded Random Walks Over All 8 Plan §4.3 Seeds
@@ -866,14 +917,14 @@ private struct PropertyWalkDriver {
                     consumeCauseSeen[AccountKey(account: acct, key: key), default: []].insert("fired")
                 }
                 await env.runner.handleCant(key: key, fromRow: fromRow)
-                await env.runner.waitUntilIdle()
+                await env.runner.waitUntilSettled()
                 let afterLocal = env.facts.localState(for: key)
                 stopActive[AccountKey(account: acct, key: key)] = afterLocal.stopMark
                 syncOracleAfterPass()
                 return "tap(\(key), cant, row:\(fromRow))"
             } else {
                 await env.runner.handleAnswer(ans, for: key, fromRow: fromRow)
-                await env.runner.waitUntilIdle()
+                await env.runner.waitUntilSettled()
                 let afterLocal = env.facts.localState(for: key)
                 stopActive[AccountKey(account: acct, key: key)] = afterLocal.stopMark
                 if snap.signOutOpenForAccountTag == nil,
@@ -999,12 +1050,7 @@ private struct PropertyWalkDriver {
                 return "reorderDropEvents"
             } else {
                 // Complete a full queue drain (qualifies unmatched pushed cards under row 8).
-                env.facts.mutate { s in
-                    let allocated = s.nextLc
-                    s.nextLc = allocated + 1
-                    s.readLc = max(s.readLc, allocated)
-                    s.fullReadLc = max(s.fullReadLc, allocated)
-                }
+                await env.facts.completeFullQueueDrain()
                 await env.runner.handleDrained(); await env.runner.waitUntilIdle(); syncOracleAfterPass()
                 return "fullDrain"
             }
@@ -1079,15 +1125,29 @@ private struct PropertyWalkDriver {
                 return "mute(\(key),\(f.isMuted))"
             } else if sub == 2, var f = snap.foldsByKey[key] {
                 f.senderBlocked.toggle()
-                if f.senderBlocked { f.isSuppressed = true }
                 env.facts.setFold(f)
-                await env.runner.handleBlock(keys: [key]); await env.runner.waitUntilIdle(); syncOracleAfterPass()
+                if f.senderBlocked, let tag = snap.signedInAccountTag {
+                    if let entry = await env.facts.appendJournalCut(
+                        accountTag: tag, scope: .sender, senderAccountID: f.senderAccountID,
+                        provisionalWallMs: env.clock.wallNowMs()
+                    ) {
+                        env.facts.setCut(key: key, cutLc: entry.lc)
+                    }
+                }
+                await env.runner.handleBlock(keys: [key]); await env.runner.waitUntilSettled(); syncOracleAfterPass()
                 return f.senderBlocked ? "block(\(key))" : "unblock(\(key))"
             } else if sub == 3, var f = snap.foldsByKey[key] {
                 f.member.toggle()
-                if !f.member { f.isSuppressed = true }
                 env.facts.setFold(f)
-                await env.runner.handleLeave(keys: [key]); await env.runner.waitUntilIdle(); syncOracleAfterPass()
+                if !f.member, let tag = snap.signedInAccountTag {
+                    if let entry = await env.facts.appendJournalCut(
+                        accountTag: tag, scope: .chat, conversationServerID: f.conversationID,
+                        provisionalWallMs: env.clock.wallNowMs()
+                    ) {
+                        env.facts.setCut(key: key, cutLc: entry.lc)
+                    }
+                }
+                await env.runner.handleLeave(keys: [key]); await env.runner.waitUntilSettled(); syncOracleAfterPass()
                 return f.member ? "rejoin(\(key))" : "leave(\(key))"
             } else if sub == 4, var f = snap.foldsByKey[key], !f.deleted {
                 f.deleted = true
@@ -1114,6 +1174,7 @@ private struct PropertyWalkDriver {
                         if let gb = loc.goneBoot { persistedGoneBoot[tag, default: [:]][k] = gb }
                     }
                     env.facts.mutate { s in s.foldsByKey = [:]; s.localByKey = [:]; s.leftKeys = [] }
+                    env.facts.resetAccountOrderState(from: [:])
                     stopActive = stopActive.filter { $0.key.account != tag }
                     unmatchedSeenLc.removeAll()
                     pushedAfterStopUnchecked.removeAll()
@@ -1136,6 +1197,7 @@ private struct PropertyWalkDriver {
                         s.foldsByKey = restoredFolds
                         s.localByKey = restoredLocals
                     }
+                    env.facts.resetAccountOrderState(from: restoredFolds)
                     await env.runner.handleLaunch(); await env.runner.waitUntilIdle(); syncOracleAfterPass()
                     return "signIn(\(target))"
                 }
@@ -1198,14 +1260,15 @@ private struct PropertyWalkDriver {
         if let n = env.clock.sampledServerNowMs(),
            let f = snap.foldsByKey[key],
            f.held, f.state == .running, !f.isMine, !f.void, !f.senderBlocked, f.member,
-           !f.deleted, !f.historyIncomplete, !f.isSuppressed,
-           f.effectiveAnswer == nil,
+           !f.deleted, !f.historyIncomplete, CountdownEffects.resolvedLifted(f),
+           CountdownEffects.resolvedEffectiveAnswer(f) == nil,
            n < f.endServerMs, f.endServerMs - n >= max(env.config.minLeadReminderMs, env.config.minLeadCardMs),
            env.facts.localState(for: key).stopMark == false,
            env.facts.localState(for: key).nseMark == false {
             env.facts.mutate { s in
-                s.foldsByKey[key]?.effectiveAnswer = .going
-                s.foldsByKey[key]?.selectionAnswer = .going
+                s.foldsByKey[key]?.orderState.fold.ownAnswer = CountdownOrderFold.OwnAnswer(
+                    answer: .going, seq: 99, atServerMs: n, fromThisDevice: false, lc: nil
+                )
             }
         }
 
@@ -1285,7 +1348,14 @@ private struct PropertyWalkDriver {
                 recordPastFireOrGraceCauses()
                 env.facts.mutate {
                     $0.foldsByKey[targetKey]?.senderBlocked = true
-                    $0.foldsByKey[targetKey]?.isSuppressed = true
+                }
+                if let tag = snap.signedInAccountTag, let senderID = snap.foldsByKey[targetKey]?.senderAccountID {
+                    if let entry = await env.facts.appendJournalCut(
+                        accountTag: tag, scope: .sender, senderAccountID: senderID,
+                        provisionalWallMs: env.clock.wallNowMs()
+                    ) {
+                        env.facts.setCut(key: targetKey, cutLc: entry.lc)
+                    }
                 }
                 await env.runner.handleBlock(keys: [targetKey])
                 if env.notifications.queuedCallCount >= 2 {
@@ -1368,7 +1438,7 @@ private struct PropertyWalkDriver {
             }
             env.activityKit.deferCalls = false
             env.activityKit.calls.applyAll()
-            await env.runner.waitUntilIdle()
+            await env.runner.waitUntilSettled()
             stopActive[AccountKey(account: acct, key: startKey)] = env.facts.localState(for: startKey).stopMark
             syncOracleAfterPass()
             return desc
@@ -1903,18 +1973,14 @@ private struct PropertyWalkDriver {
         recordPastFireOrGraceCauses()
         // First pass reconciles any newly delivered/unlocked cards so `seenLc` is recorded.
         await env.runner.handleForeground()
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
         // Qualifying full queue drain after sighting ends every unmatched pushed card (§13.4 row 8).
-        env.facts.mutate { s in
-            let allocated = s.nextLc
-            s.nextLc = allocated + 1
-            s.readLc = max(s.readLc, allocated)
-            s.fullReadLc = max(s.fullReadLc, allocated)
-        }
+        await env.facts.completeFullQueueDrain()
         await env.runner.handleDrained()
-        await env.runner.waitUntilIdle()
+        await env.runner.waitUntilSettled()
         // Final pass confirms idempotence / convergence (no livelock).
         await env.runner.runPassAndWait()
+        await env.runner.waitUntilSettled()
         syncOracleAfterPass(cleanPass: true)
 
         let snap = env.facts.currentSnapshot()

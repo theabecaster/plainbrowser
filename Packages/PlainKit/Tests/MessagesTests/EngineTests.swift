@@ -26,9 +26,11 @@ import Testing
                      "message", "message_evidence", "message_edit", "reaction", "pending_effect", "draft", "attachment", "outbox", "replay",
                      "held_envelope", "receive_failure", "report_outbox", "block", "trust_state", "engine_value", "held_commit", "message_exclusion",
                      "hidden_mark", "comment_mention", "comment_retraction", "comment_mention_removed",
-                     "countdown", "countdown_event", "countdown_local", "countdown_card_local", "countdown_known", "countdown_suppressed"] {
+                     "countdown", "countdown_event", "countdown_local", "countdown_card_local", "countdown_known",
+                     "countdown_action", "countdown_account_meta", "countdown_cut", "countdown_chat_cut"] {
             #expect(tables.contains(name), "missing table \(name)")
         }
+        #expect(!tables.contains("countdown_suppressed"))
         // Running the migrator again changes nothing.
         try MessagesStore.migrator.migrate(store.writer)
         #expect(try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) } == applied)

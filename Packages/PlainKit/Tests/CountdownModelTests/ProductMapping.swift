@@ -154,9 +154,6 @@ enum ProductMapping {
             fold: orderFold
         )
 
-        // Legacy L2 stub fields (`effectiveAnswer`, `selectionAnswer`, `isSuppressed`) are left
-        // blank so `CountdownEffects` derives every answer, selection, and lift exclusively from
-        // `orderState` via `CountdownOrder` (build/l3b-design-plan.md §6.3).
         let foldSnap = CountdownFoldSnapshot(
             key: mainKey,
             conversationID: "conv",
@@ -179,12 +176,9 @@ enum ProductMapping {
             provisional: false,
             senderLeft: false,
             goingNames: [],
-            effectiveAnswer: nil,
-            selectionAnswer: nil,
             isHidden: ph.hidden,
             isMuted: ph.muted,
             senderBlocked: ph.blocked,
-            isSuppressed: false,
             historyIncomplete: ph.historyIncomplete,
             orderState: orderState
         )
@@ -359,13 +353,11 @@ enum ProductMapping {
             provisional: false,
             senderLeft: false,
             goingNames: [],
-            effectiveAnswer: .going,
-            selectionAnswer: .going,
             isHidden: false,
             isMuted: false,
             senderBlocked: false,
-            isSuppressed: false,
-            historyIncomplete: false
+            historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: otherEndMs, answer: .going)
         )
         b.main.local = CountdownLocalState(
             rem: .none,

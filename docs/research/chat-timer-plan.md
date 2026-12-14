@@ -892,7 +892,7 @@ selection shows it, and never reverts when the queue settles it); every effect n
 held (`Eligible`), so nothing else reads it before the message is read, and a stop's mark acts at
 once all the same (§13.7). When the message
 is read, **one transaction** promotes every entry for it in its original `lc` order: actions become
-ordinary actions if the message carries a valid countdown, else **refused**; a stop becomes an
+ordinary actions if the message carries a valid countdown, else **ignored** (the server never answered it); a stop becomes an
 ordinary stop, or is cleared with its mark when the message is not a valid countdown; a newer In or
 Late among them clears an older stop as §13.7 says; then normal retention applies (G12). Entries
 whose message is never read, and their marks, are deleted at the tap + 1 day + 4 h 30 min (the

@@ -26,6 +26,9 @@ public enum CountdownNotifications {
     public static let endKey = "plain.e"
     /// `userInfo` boolean flag marking a redacted reminder request or delivered row (§13.3, R17).
     public static let redactedKey = "plain.cd.redacted"
+    /// `userInfo` opaque per-install account tag of the account that decrypted a countdown push
+    /// (§5.1, §13.3), so a tap after an account switch is ignored before touching the journal.
+    public static let accountTagKey = "plain.cd.a"
 
     /// Account-scoped reminder identifier: `"countdown.<accountTag>.<key>"` (§13.3).
     public static func reminderID(accountTag: String, key: String) -> String {
@@ -72,13 +75,21 @@ public enum CountdownNotifications {
 
     // MARK: The extension
 
-    /// The row's category and subtitle for a countdown that still runs by the sender's clock (the
-    /// extension has no server time; the app decides for real when a button is pressed).
-    static func decorate(_ c: UNMutableNotificationContent, plan: NotificationPlan, nowMs: UInt64) {
-        guard case .countdown(let key, let duration, let senderTs, _, _) = plan.countdown else { return }
+    /// The row's category, metadata (`keyKey`, `senderKey`, `messageKey`, `accountTagKey`), and
+    /// subtitle for a countdown that still runs by the sender's clock (the extension has no server
+    /// time; the app decides for real when a button is pressed).
+    static func decorate(
+        _ c: UNMutableNotificationContent,
+        plan: NotificationPlan,
+        nowMs: UInt64,
+        accountTag: String? = nil
+    ) {
+        guard case .countdown(let key, let duration, let senderTs, let sender, _) = plan.countdown else { return }
         let end = senderTs + duration * 1000
         c.userInfo[keyKey] = key
+        c.userInfo[senderKey] = sender.uuidString
         if let message = plan.messageID { c.userInfo[messageKey] = message.uuidString }
+        if let accountTag, !accountTag.isEmpty { c.userInfo[accountTagKey] = accountTag }
         // A hidden message, or a link under a chat's hidden media, says nothing of its countdown.
         guard end > nowMs, !plan.madeHidden, !(plan.carriesMedia && plan.madeHidingMedia) else { return }
         c.categoryIdentifier = category

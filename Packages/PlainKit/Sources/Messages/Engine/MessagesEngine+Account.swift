@@ -253,7 +253,14 @@ extension MessagesEngine {
 
     private func applyAdoptedSession(_ adoption: LifecycleAdoption, accountID: String, tokenID: ID16) {
         pendingSwitch = nil
-        // Whatever ran under the session before (an enrollment, a late answer) stops here.
+        // Whatever ran under the session before (an enrollment, a late answer) stops here: mark
+        // any undrained journal taps from the replaced session lost so they never send under the
+        // new session epoch (matching `session_invalid` and Sign Out).
+        if let previousAccount = session.flatMap({ ID16(uuidString: $0.accountID) }) {
+            let previousTag = CountdownAccountTag.make(account: previousAccount, readingFrom: config.secrets)
+            let markTag = (previousTag?.isEmpty == false) ? previousTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
+            try? countdownIntakeJournal?.markAllTapsLostSync(for: markTag)
+        }
         sessionEpoch += 1
         forgetOwedBlocksSync()
         endSetupWatches()
@@ -1194,6 +1201,9 @@ extension MessagesEngine {
         for account in missing.compactMap(ID16.init(uuidString:)) { await typingEnded(byBlocked: account) }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
         if !missing.isEmpty {
+            for account in missing.sorted() {
+                await recordBlockCut(senderAccountID: account)
+            }
             notifyCountdownBlock()
         } else if !gone.isEmpty {
             notifyCountdownDrained()
@@ -2777,7 +2787,6 @@ extension MessagesEngine {
         stopLoops()
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         sessionEpoch += 1
-        countdownAnswerSeqByKey.removeAll()
         forgetOwedBlocksSync()
         endSetupWatches()
         groupChangesRefused = []

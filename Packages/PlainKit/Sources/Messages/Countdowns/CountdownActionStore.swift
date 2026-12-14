@@ -43,17 +43,21 @@ public struct CountdownStoredAction: Equatable, Hashable, Sendable {
     public var tappedAtMs: UInt64
     /// G12 retention deadline (ms).
     public var expiresAtMs: UInt64
+    /// Target envelope identifiers persisted for unread notification taps (`nil` when held).
+    public var unreadTarget: CountdownUnreadTarget?
 
     public init(
         action: CountdownActionRecord = CountdownActionRecord(),
         clientID: ID16 = ID16(hi: 0, lo: 0),
         tappedAtMs: UInt64 = 0,
-        expiresAtMs: UInt64 = 0
+        expiresAtMs: UInt64 = 0,
+        unreadTarget: CountdownUnreadTarget? = nil
     ) {
         self.action = action
         self.clientID = clientID
         self.tappedAtMs = tappedAtMs
         self.expiresAtMs = expiresAtMs
+        self.unreadTarget = unreadTarget
     }
 }
 
@@ -90,6 +94,8 @@ struct CountdownDrainInsertRequest: Sendable {
     var clearStop: Bool
     /// Marks `countdown_local.row_answered_nothing = 1` in the same transaction.
     var markRowAnsweredNothing: Bool
+    /// Target envelope identifiers persisted when `action.unread == true`.
+    var unreadTarget: CountdownUnreadTarget?
 
     init(
         accountTag: String,
@@ -99,7 +105,8 @@ struct CountdownDrainInsertRequest: Sendable {
         heldEndServerMs: UInt64? = nil,
         outbox: CountdownActionOutboxPayload? = nil,
         clearStop: Bool = false,
-        markRowAnsweredNothing: Bool = false
+        markRowAnsweredNothing: Bool = false,
+        unreadTarget: CountdownUnreadTarget? = nil
     ) {
         self.accountTag = accountTag
         self.action = action
@@ -109,6 +116,7 @@ struct CountdownDrainInsertRequest: Sendable {
         self.outbox = outbox
         self.clearStop = clearStop
         self.markRowAnsweredNothing = markRowAnsweredNothing
+        self.unreadTarget = unreadTarget
     }
 }
 
@@ -234,6 +242,20 @@ enum CountdownActionStore {
         let unread = (row["unread"] as Int64) != 0
         let fromRow = (row["from_row"] as Int64) != 0
         let expiresAtMs = UInt64(max(0, row["expires_at_ms"] as Int64))
+        let targetConv = row["target_conversation_id"] as String?
+        let targetSender = row["target_sender"] as String?
+        let targetClient = row["target_client_id"] as String?
+        let unreadTarget: CountdownUnreadTarget? = if let targetConv, let targetSender, let targetClient,
+            !targetConv.isEmpty, !targetSender.isEmpty, !targetClient.isEmpty
+        {
+            CountdownUnreadTarget(
+                conversationServerID: targetConv,
+                targetClientID: targetClient,
+                targetSenderAccountID: targetSender
+            )
+        } else {
+            nil
+        }
         let record = CountdownActionRecord(
             lc: lc,
             key: key,
@@ -249,7 +271,8 @@ enum CountdownActionStore {
             action: record,
             clientID: clientID,
             tappedAtMs: tappedAtMs,
-            expiresAtMs: expiresAtMs
+            expiresAtMs: expiresAtMs,
+            unreadTarget: unreadTarget
         )
     }
 
@@ -278,8 +301,9 @@ enum CountdownActionStore {
             sql: """
                 INSERT OR IGNORE INTO countdown_action (
                   account_tag, lc, key, client_id, value, moment_ms, tapped_at_ms,
-                  sent_state, sent_seq, post_end, unread, from_row, expires_at_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  sent_state, sent_seq, post_end, unread, from_row, expires_at_ms,
+                  target_conversation_id, target_sender, target_client_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [
                 request.accountTag,
@@ -295,6 +319,9 @@ enum CountdownActionStore {
                 request.action.unread ? 1 : 0,
                 request.action.fromRow ? 1 : 0,
                 Int64(clamping: expiresAtMs),
+                request.unreadTarget?.conversationServerID,
+                request.unreadTarget?.targetSenderAccountID,
+                request.unreadTarget?.targetClientID,
             ]
         )
         guard db.changesCount > 0 else {
@@ -359,7 +386,8 @@ enum CountdownActionStore {
             db,
             sql: """
                 SELECT lc, key, client_id, value, moment_ms, tapped_at_ms,
-                  sent_state, sent_seq, post_end, unread, from_row, expires_at_ms
+                  sent_state, sent_seq, post_end, unread, from_row, expires_at_ms,
+                  target_conversation_id, target_sender, target_client_id
                 FROM countdown_action
                 WHERE account_tag = ? AND key = ?
                 ORDER BY lc ASC
@@ -396,7 +424,8 @@ enum CountdownActionStore {
             db,
             sql: """
                 SELECT lc, key, client_id, value, moment_ms, tapped_at_ms,
-                  sent_state, sent_seq, post_end, unread, from_row, expires_at_ms
+                  sent_state, sent_seq, post_end, unread, from_row, expires_at_ms,
+                  target_conversation_id, target_sender, target_client_id
                 FROM countdown_action
                 WHERE account_tag = ?
                 ORDER BY key ASC, lc ASC
@@ -617,6 +646,131 @@ enum CountdownActionStore {
                 outboxForAction: outboxForAction
             )
         }
+    }
+
+    /// Returns every distinct countdown key that currently holds at least one `unread = 1` action
+    /// for `accountTag`, ordered deterministically.
+    nonisolated static func readPendingUnreadKeys(
+        accountTag: String,
+        in db: Database
+    ) throws -> [String] {
+        guard !accountTag.isEmpty else { return [] }
+        return try String.fetchAll(
+            db,
+            sql: """
+                SELECT DISTINCT key
+                FROM countdown_action
+                WHERE account_tag = ? AND unread = 1
+                ORDER BY key ASC
+                """,
+            arguments: [accountTag]
+        )
+    }
+
+    /// Finds every known countdown key matching `cut` (`key`, `conversationServerID`, or
+    /// `senderAccountID`) across `countdown`, `countdown_known`, `countdown_event`, and
+    /// `countdown_action`, and upserts `countdown_cut` at `cutLc` for each inside the caller's
+    /// transaction. Returns the sorted list of affected keys.
+    @discardableResult
+    nonisolated static func applyCutToKnownCountdowns(
+        accountTag: String,
+        cut: CountdownJournalCut,
+        cutLc: Int64,
+        provisionalAtMs: UInt64? = nil,
+        expiresAtMs: UInt64,
+        in db: Database
+    ) throws -> [String] {
+        guard !accountTag.isEmpty else { return [] }
+        var keys = Set<String>()
+        switch cut.scope {
+        case .key:
+            if let key = cut.key, !key.isEmpty {
+                keys.insert(key)
+            }
+        case .chat:
+            if let convServerIDStr = cut.conversationServerID, !convServerIDStr.isEmpty {
+                if let convServerID = ID16(uuidString: convServerIDStr),
+                   let convRow = try db.int("SELECT id FROM conversation WHERE server_id = ?", [convServerIDStr])
+                {
+                    let rows = try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT sender_account, client_id FROM countdown WHERE conversation_id = ?
+                            UNION
+                            SELECT sender_account, client_id FROM countdown_known WHERE conversation_id = ?
+                            UNION
+                            SELECT target_sender AS sender_account, target_client AS client_id FROM countdown_event WHERE conversation_id = ?
+                            """,
+                        arguments: [convRow, convRow, convRow]
+                    )
+                    for row in rows {
+                        guard let sender = ID16(uuidString: row["sender_account"] as String),
+                              let client = ID16(blob: row["client_id"] as Data)
+                        else { continue }
+                        keys.insert(CountdownBody.key(conversation: convServerID, sender: sender, clientID: client))
+                    }
+                }
+                let actionKeys = try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT DISTINCT key
+                        FROM countdown_action
+                        WHERE account_tag = ? AND target_conversation_id = ?
+                        """,
+                    arguments: [accountTag, convServerIDStr]
+                )
+                keys.formUnion(actionKeys)
+            }
+        case .sender:
+            if let senderIDStr = cut.senderAccountID, !senderIDStr.isEmpty {
+                let rows = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT c.server_id, d.sender_account, d.client_id
+                        FROM countdown d JOIN conversation c ON c.id = d.conversation_id
+                        WHERE d.sender_account = ?
+                        UNION
+                        SELECT c.server_id, k.sender_account, k.client_id
+                        FROM countdown_known k JOIN conversation c ON c.id = k.conversation_id
+                        WHERE k.sender_account = ?
+                        UNION
+                        SELECT c.server_id, e.target_sender AS sender_account, e.target_client AS client_id
+                        FROM countdown_event e JOIN conversation c ON c.id = e.conversation_id
+                        WHERE e.target_sender = ?
+                        """,
+                    arguments: [senderIDStr, senderIDStr, senderIDStr]
+                )
+                for row in rows {
+                    guard let convServerID = ID16(uuidString: row["server_id"] as String),
+                          let sender = ID16(uuidString: row["sender_account"] as String),
+                          let client = ID16(blob: row["client_id"] as Data)
+                    else { continue }
+                    keys.insert(CountdownBody.key(conversation: convServerID, sender: sender, clientID: client))
+                }
+                let actionKeys = try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT DISTINCT key
+                        FROM countdown_action
+                        WHERE account_tag = ? AND target_sender = ?
+                        """,
+                    arguments: [accountTag, senderIDStr]
+                )
+                keys.formUnion(actionKeys)
+            }
+        }
+        let sorted = keys.sorted()
+        for key in sorted {
+            _ = try upsertCut(
+                accountTag: accountTag,
+                key: key,
+                cutLc: cutLc,
+                provisionalAtMs: provisionalAtMs,
+                expiresAtMs: expiresAtMs,
+                in: db
+            )
+        }
+        return sorted
     }
 
     // MARK: Account Meta Watermarks (read_lc, full_read_lc)

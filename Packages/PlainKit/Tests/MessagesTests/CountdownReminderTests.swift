@@ -82,13 +82,11 @@ import Testing
             provisional: provisional,
             senderLeft: mine && !member,
             goingNames: goingNames,
-            effectiveAnswer: answer,
-            selectionAnswer: suppressed ? nil : answer,
             isHidden: hidden,
             isMuted: muted,
             senderBlocked: blocked,
-            isSuppressed: suppressed,
-            historyIncomplete: false
+            historyIncomplete: false,
+            orderState: .synthetic(held: true, state: state, endServerMs: endServerMs, answer: answer, suppressed: suppressed)
         )
     }
 

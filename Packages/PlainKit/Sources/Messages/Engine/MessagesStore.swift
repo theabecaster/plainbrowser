@@ -408,10 +408,7 @@ final class MessagesStore: Sendable {
 
     /// A write whose failure is reported (`WriteFailures`, under `site`) and then passed up.
     func write<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
-        do { return try await writer.write(body) } catch {
-            WriteFailures.note(site, error)
-            throw error
-        }
+        do { return try await writer.write(body) } catch { WriteFailures.note(site, error); throw error }
     }
 
     /// A best-effort write: nil when it failed, and the failure is reported under `site`. Only for
@@ -419,10 +416,12 @@ final class MessagesStore: Sendable {
     /// row that is written again on the next pass); every other write passes its error up.
     @discardableResult
     func attempt<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> T? {
-        do { return try await writer.write(body) } catch {
-            WriteFailures.note(site, error)
-            return nil
-        }
+        do { return try await writer.write(body) } catch { WriteFailures.note(site, error); return nil }
+    }
+
+    /// `attempt`, but a failure comes back as the error (reported under `site` as well).
+    func attemptReporting<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> Result<T, any Error> {
+        do { return .success(try await writer.write(body)) } catch { WriteFailures.note(site, error); return .failure(error) }
     }
 
     func close() { try? writer.close() }

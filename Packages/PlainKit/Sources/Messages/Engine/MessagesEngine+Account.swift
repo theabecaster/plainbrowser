@@ -2296,7 +2296,7 @@ extension MessagesEngine {
             Task {
                 let pending = await self.pendingSettings()
                 if !pending.isEmpty { await self.syncSettings() }
-                await self.flushHistory()
+                await self.flushHistory(evenIfStopped: true)
                 let profilePending = await self.session?.profilePending
                 if profilePending == .saved { await self.syncProfile(force: true) }
             }

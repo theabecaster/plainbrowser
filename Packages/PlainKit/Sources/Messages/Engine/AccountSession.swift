@@ -68,6 +68,15 @@ struct SessionStore: Sendable {
         }
     }
 
+    /// `attempt`, but a failure comes back as the error (reported under `site` as well).
+    func attemptReporting<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> Result<T, any Error> {
+        let lease = self.lease
+        return await base.attemptReporting(site) { db in
+            guard lease.isOpen else { throw StoreRetired() }
+            return try body(db)
+        }
+    }
+
     /// Waits for every write already queued on the underlying writer to finish or throw.
     func barrier() async {
         _ = try? await base.write { _ in }
@@ -443,6 +452,7 @@ final class AccountSession {
     var settingsWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
     var historyFlushing = false
     var historyFlushAgain = false
+    var historyFlushForceAgain = false
     /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
     var historyFlushPasses: UInt64 = 0
     var historyFlushWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
@@ -451,6 +461,8 @@ final class AccountSession {
     /// Read passes started, and the calls waiting for a pass to end (`readHistory`).
     var historyReadPasses: UInt64 = 0
     var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
+    /// Failed history writes in a row, and whether this session gave up on them (`HistoryRetry`).
+    var historyRetry = HistoryRetry()
     /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
     var historyFlushScheduled = false
     /// Senders whose device lists one history pass already fetched again (review N7).

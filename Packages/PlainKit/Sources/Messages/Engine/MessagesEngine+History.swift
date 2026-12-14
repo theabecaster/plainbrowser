@@ -115,11 +115,14 @@ extension MessagesEngine {
     /// asks for one more and waits for it, never for passes asked after it. Returning at once
     /// there let Sign Out read what is left while that pass was still sending it. A call from a
     /// pass's own work only asks: waiting would wait for itself.
-    func flushHistory() async {
+    /// With `evenIfStopped`, Sign Out's last flush runs even after history stopped.
+    func flushHistory(evenIfStopped: Bool = false) async {
         guard let s = scope else { return }
+        if s.historyRetry.stopped, !evenIfStopped { return }
         let key = s.key
         if s.historyFlushing {
             s.historyFlushAgain = true
+            if evenIfStopped { s.historyFlushForceAgain = true }
             if HistoryPass.flushing { return }
             let pass = s.historyFlushPasses &+ 1
             await withCheckedContinuation { s.historyFlushWaiters.append((pass: pass, done: $0)) }
@@ -130,14 +133,21 @@ extension MessagesEngine {
             repeat {
                 guard let s = scope else { return }
                 s.historyFlushAgain = false
+                s.historyFlushForceAgain = false
                 s.historyFlushPasses &+= 1
                 await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
                 guard let s = scope else { return }
                 let pass = s.historyFlushPasses
-                let ended = s.historyFlushWaiters.filter { $0.pass <= pass }
-                s.historyFlushWaiters.removeAll { $0.pass <= pass }
+                let stop = s.historyRetry.stopped && !s.historyFlushForceAgain
+                let ended = stop ? s.historyFlushWaiters : s.historyFlushWaiters.filter { $0.pass <= pass }
+                if stop {
+                    s.historyFlushWaiters.removeAll()
+                    s.historyFlushAgain = false
+                } else {
+                    s.historyFlushWaiters.removeAll { $0.pass <= pass }
+                }
                 for waiter in ended { waiter.done.resume() }
-            } while scope?.historyFlushAgain == true
+            } while scope?.historyFlushAgain == true && (scope?.historyRetry.stopped != true || scope?.historyFlushForceAgain == true)
             scope?.historyFlushing = false
         }
     }
@@ -149,7 +159,7 @@ extension MessagesEngine {
     private func flushHistoryOnce() async {
         guard let s = scope, let startStore = s.store, let keys = accountDataKeys() else { return }
         // Forgetting first, whatever happens to uploads: an unsend must not wait on a full log.
-        await flushForgets(startStore)
+        let forgetsOK = await flushForgets(startStore)
         guard s.live, let seedStore = s.store, startStore.sameLease(seedStore) else { return }
         await seedHistory(keys, store: seedStore)
         for _ in 0..<1000 {
@@ -185,21 +195,22 @@ extension MessagesEngine {
             if !broken.isEmpty { Self.log.error("history: \(broken.count) records could not be sealed") }
             if !uploadedIDs.isEmpty {
                 let sentIDs = uploadedIDs
-                guard await writeStore.attempt("messages.historySent", { db -> Void in
+                if case .failure(let error) = await writeStore.attemptReporting("messages.historySent", { db -> Void in
                     for id in sentIDs { try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id]) }
-                }) != nil else {
-                    retryHistoryAfterWriteFailure(flush: true)
+                }) {
+                    retryHistoryAfterWriteFailure(flush: true, error: error)
                     return
                 }
             }
             if !broken.isEmpty { break }
         }
+        if forgetsOK { scope?.historyRetry.succeeded(.flush) }
     }
 
-    private func flushForgets(_ startStore: SessionStore) async {
-        guard let s = scope else { return }
+    private func flushForgets(_ startStore: SessionStore) async -> Bool {
+        guard let s = scope else { return true }
         for _ in 0..<100 {
-            guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return }
+            guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return true }
             let ids = (try? await readStore.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }) ?? []
             guard s.live, !ids.isEmpty else { break }
             do {
@@ -213,18 +224,19 @@ extension MessagesEngine {
                 // (an unsend's included).
                 let status = error.status ?? 0
                 let refused = error.code == "history_full" || ((400..<500).contains(status) && ![401, 403, 408, 429].contains(status))
-                guard refused else { return }
+                guard refused else { return true }
                 Self.log.error("history: a forget batch was refused (\(Self.publicCode(error.code), privacy: .public)); dropped")
             }
-            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return true }
             // Lost, the same ids are forgotten again later; this flush stops.
-            guard await writeStore.attempt("messages.historyForgotten", { db -> Void in
+            if case .failure(let error) = await writeStore.attemptReporting("messages.historyForgotten", { db -> Void in
                 for id in ids { try db.execute(sql: "DELETE FROM history_forget WHERE record_id = ?", arguments: [id]) }
-            }) != nil else {
-                retryHistoryAfterWriteFailure(flush: true)
-                return
+            }) {
+                retryHistoryAfterWriteFailure(flush: true, error: error)
+                return false
             }
         }
+        return true
     }
 
     /// Takes the words of erased messages off the server's copy: their envelope and snapshot
@@ -339,12 +351,12 @@ extension MessagesEngine {
     /// A log restored to an earlier point lost the deletions written after it: this phone sends
     /// up again every deletion it holds (each one id, so a copy already there costs nothing).
     /// `then`: the mark that asked for it moves in the same transaction, so a failed write keeps
-    /// it and the next pass sends them again. False when that write failed.
+    /// it and the next pass sends them again. Nil when done, or the write error.
     @discardableResult
-    private func resendDeletions(_ keys: AccountData.Keys, then: @escaping @Sendable (Database) throws -> Void = { _ in }) async -> Bool {
+    private func resendDeletions(_ keys: AccountData.Keys, then: @escaping @Sendable (Database) throws -> Void = { _ in }) async -> (any Error)? {
         let now = Int64(nowMs)
-        guard let store else { return true }
-        guard await store.attempt("messages.resendDeletions", { db -> Void in
+        guard let store else { return nil }
+        if case .failure(let error) = await store.attemptReporting("messages.resendDeletions", { db -> Void in
             for r in try Row.fetchAll(db, sql: "SELECT target, seq, at FROM message_deleted") {
                 let target: Data = r["target"]
                 guard target.count == 48, let c = ID16(blob: target.prefix(16)), let a = ID16(blob: target.dropFirst(16).prefix(16)),
@@ -358,54 +370,57 @@ extension MessagesEngine {
                 )
             }
             try then(db)
-        }) != nil else { return false }
+        }) { return error }
         scheduleHistoryFlush()
-        return true
+        return nil
     }
 
     /// Once after an upgrade from a build that skipped deletion records (`m10.deleted-for-me`):
     /// the log is read again from the start for kind 4 only, whatever was seen. Resumes where it
     /// stopped; done when it reaches the head.
-    private func rescanDeletions(_ keys: AccountData.Keys, touched: inout Set<ID16>) async {
-        guard let s = scope, let startStore = s.store, ((try? await startStore.read { db in try db.engineValue("history.rescan-deletions") }) ?? nil) != nil else { return }
+    private func rescanDeletions(_ keys: AccountData.Keys, touched: inout Set<ID16>) async -> Bool {
+        guard let s = scope, let startStore = s.store, ((try? await startStore.read { db in try db.engineValue("history.rescan-deletions") }) ?? nil) != nil else { return true }
+        var writeOK = true
         for _ in 0..<10_000 {
-            guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return }
+            guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return true }
             let cursor = (try? await readStore.read { db in
                 (try db.engineValue("history.rescan-cursor")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
             }) ?? 0
             let page: HistoryWire.Page
             do { page = try await api.call("GET", "/v1/history/records?after=\(cursor)&limit=200", token: token) } catch {
                 handleSessionError(error, token: token)
-                return
+                return true
             }
-            guard s.live, s.token == token, startStore.sameLease(s.store) else { return }
+            guard s.live, s.token == token, startStore.sameLease(s.store) else { return true }
             for stored in page.records {
                 guard case .record(.deleted(let d)) = keys.openRecord(id: stored.id.data, blob: stored.blob.data) else { continue }
                 // Not stored: the rescan stops before this page and starts it again next time.
                 guard let applied = try? await applyDeleted(d, id: stored.id.data) else {
                     await publishHistory(touched)
-                    return
+                    return true
                 }
                 if applied { touched.insert(d.conversation) }
             }
-            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return true }
             let through = page.records.last?.pos ?? cursor
             let done = page.records.isEmpty || through >= page.head
             // Not stored: this pass stops rather than reading the same page again and again.
-            guard await writeStore.attempt("messages.rescanCursor", { db -> Void in
+            if case .failure(let error) = await writeStore.attemptReporting("messages.rescanCursor", { db -> Void in
                 if done {
                     try db.setEngineValue("history.rescan-deletions", nil)
                     try db.setEngineValue("history.rescan-cursor", nil)
                 } else {
                     try db.setEngineValue("history.rescan-cursor", Data(String(through).utf8))
                 }
-            }) != nil else {
-                retryHistoryAfterWriteFailure(flush: false)
+            }) {
+                retryHistoryAfterWriteFailure(flush: false, error: error)
+                writeOK = false
                 break
             }
             if done { break }
         }
         await publishHistory(touched)
+        return writeOK
     }
 
     /// A deletion from the log (another phone of the account, or this one before a reinstall):
@@ -529,6 +544,7 @@ extension MessagesEngine {
     @discardableResult
     func readHistory() async -> Bool {
         guard let s = scope else { return false }
+        if s.historyRetry.stopped { return false }
         let key = s.key
         if s.historyReading {
             s.historyReadAgain = true
@@ -546,10 +562,16 @@ extension MessagesEngine {
                 complete = await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
                 guard let s = scope else { return false }
                 let pass = s.historyReadPasses
-                let ended = s.historyReadWaiters.filter { $0.pass <= pass }
-                s.historyReadWaiters.removeAll { $0.pass <= pass }
-                for waiter in ended { waiter.done.resume(returning: complete) }
-            } while scope?.historyReadAgain == true
+                let stop = s.historyRetry.stopped
+                let ended = stop ? s.historyReadWaiters : s.historyReadWaiters.filter { $0.pass <= pass }
+                if stop {
+                    s.historyReadWaiters.removeAll()
+                    s.historyReadAgain = false
+                } else {
+                    s.historyReadWaiters.removeAll { $0.pass <= pass }
+                }
+                for waiter in ended { waiter.done.resume(returning: waiter.pass <= pass ? complete : false) }
+            } while scope?.historyReadAgain == true && scope?.historyRetry.stopped != true
             scope?.historyReading = false
             return complete
         }
@@ -564,8 +586,10 @@ extension MessagesEngine {
         // A pass stops at a record whose outcome is unknown (no answer); what it applied so far
         // is counted either way.
         let complete = await readHistoryPages(keys, store: store, touched: &touched)
-        if complete { await rescanDeletions(keys, touched: &touched) }
+        var rescanOK = true
+        if complete { rescanOK = await rescanDeletions(keys, touched: &touched) }
         await recountRestored(touched)
+        if complete && rescanOK { scope?.historyRetry.succeeded(.read) }
         return complete
     }
 
@@ -577,8 +601,8 @@ extension MessagesEngine {
         guard s.live, store.sameLease(s.store) else { return false }
         // After a re-enrollment (a restored server), this phone's deletions go up again.
         if ((try? await store.read { db in try db.engineValue("history.resend-deletions") }) ?? nil) != nil {
-            guard await resendDeletions(keys, then: { db in try db.setEngineValue("history.resend-deletions", nil) }) else {
-                retryHistoryAfterWriteFailure(flush: false)
+            if let error = await resendDeletions(keys, then: { db in try db.setEngineValue("history.resend-deletions", nil) }) {
+                retryHistoryAfterWriteFailure(flush: false, error: error)
                 return false
             }
         }
@@ -600,11 +624,11 @@ extension MessagesEngine {
                 // Back to the start, and the restored log's own trim point learned again from 0,
                 // with this phone's deletions: one transaction, so a stop between them never
                 // keeps the old floor. Lost, the next pass finds the log behind again.
-                guard await resendDeletions(keys, then: { db in
+                if let error = await resendDeletions(keys, then: { db in
                     try db.setEngineValue("history.cursor", Data("0".utf8))
                     try db.setEngineValue("history.floor", nil)
-                }) else {
-                    retryHistoryAfterWriteFailure(flush: false)
+                }) {
+                    retryHistoryAfterWriteFailure(flush: false, error: error)
                     return false
                 }
                 continue
@@ -618,8 +642,8 @@ extension MessagesEngine {
             if page.floor > floor {
                 // The new floor is kept only with the deletions that answer it.
                 let newFloor = Data(String(page.floor).utf8)
-                guard await resendDeletions(keys, then: { db in try db.setEngineValue("history.floor", newFloor) }) else {
-                    retryHistoryAfterWriteFailure(flush: false)
+                if let error = await resendDeletions(keys, then: { db in try db.setEngineValue("history.floor", newFloor) }) {
+                    retryHistoryAfterWriteFailure(flush: false, error: error)
                     return false
                 }
             }
@@ -640,7 +664,7 @@ extension MessagesEngine {
                             // stays before it.
                             let e = error as NSError
                             Self.log.error("history record waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
-                            if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false) }
+                            if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
                             await saveHistoryCursor(through)
                             await publishHistory(touched)
                             return false
@@ -652,11 +676,11 @@ extension MessagesEngine {
                 }
                 through = stored.pos
             }
-            let saved = await saveHistoryCursor(through)
+            let cursorError = await saveHistoryCursor(through)
             await publishHistory(touched)
             // Not stored: this pass stops rather than reading the same page again and again.
-            guard saved else {
-                retryHistoryAfterWriteFailure(flush: false)
+            if let cursorError {
+                retryHistoryAfterWriteFailure(flush: false, error: cursorError)
                 return false
             }
             if through >= page.head { return true }
@@ -665,21 +689,74 @@ extension MessagesEngine {
     }
 
     /// Lost, the log is read again from the older place: what was applied is seen and skipped.
+    /// Nil when saved, or the write error.
     @discardableResult
-    private func saveHistoryCursor(_ pos: UInt64) async -> Bool {
-        await store?.attempt("messages.historyCursor") { db -> Void in try db.setEngineValue("history.cursor", Data(String(pos).utf8)) } != nil
+    private func saveHistoryCursor(_ pos: UInt64) async -> (any Error)? {
+        guard let store else { return StoreRetired() }
+        if case .failure(let error) = await store.attemptReporting("messages.historyCursor", { db -> Void in
+            try db.setEngineValue("history.cursor", Data(String(pos).utf8))
+        }) { return error }
+        return nil
     }
 
-    /// A history write failed: the flush or read that stopped goes again after a rest
-    /// (`messagesWriteRetryDelay`), not at once, and not only at the next start.
-    private func retryHistoryAfterWriteFailure(flush: Bool) {
-        let key = Self.bound ?? current.key
-        _ = Task { [weak self, sleep = config.sleep] in
-            await sleep(FixedChoices.messagesWriteRetryDelay)
-            guard let self else { return }
-            await self.inSession(key) {
-                if flush { await self.flushHistory() } else { await self.readHistory() }
+    /// A history write failed: waits follow `messagesHistoryRetryBackoff` per pass kind (with at
+    /// most one timer waiting per pass); a terminal error or a gone file stops until the next
+    /// start; after the last wait it stops until the app comes back to the foreground.
+    private func retryHistoryAfterWriteFailure(flush: Bool, error: any Error) {
+        guard let s = scope else { return }
+        let key = s.key
+        let pass: HistoryRetry.Pass = flush ? .flush : .read
+        let closed = !(s.store?.lease.isOpen ?? false)
+        let fileGone: Bool
+        if let directory = s.store?.directory {
+            if case .absent = FileRead.stat(at: directory.appending(path: "messages.sqlite")) {
+                fileGone = true
+            } else {
+                fileGone = false
             }
+        } else {
+            fileGone = false
+        }
+        let effectiveError: any Error = closed && !HistoryRetry.isTerminal(error, fileGone: false) ? StoreRetired() : error
+        let wasStopped = s.historyRetry.stopped
+        let wasTerminal = s.historyRetry.terminal
+        switch s.historyRetry.failed(effectiveError, fileGone: fileGone, pass: pass) {
+        case .waiting:
+            break
+        case .stop:
+            if !wasStopped || (s.historyRetry.terminal && !wasTerminal) {
+                let e = effectiveError as NSError
+                let code = "\(e.domain) \(e.code)"
+                if s.historyRetry.terminal {
+                    Self.log.error("history: writes failed (\(code, privacy: .public)); retries stop until the next start")
+                } else {
+                    Self.log.error("history: writes failed (\(code, privacy: .public)); retries stop until the foreground")
+                }
+            }
+        case .retry(after: let delay):
+            #if DEBUG
+            historyRetryDelaysForTest.append(delay)
+            #endif
+            _ = Task { [weak self, sleep = config.sleep] in
+                await sleep(delay)
+                guard let self else { return }
+                await self.historyRetryTimerFired(pass, key: key)
+                await self.inSession(key) { await self.runHistoryRetry(pass) }
+            }
+        }
+    }
+
+    /// Clears a pending retry mark before `inSession` so a refused wake never sticks it.
+    func historyRetryTimerFired(_ pass: HistoryRetry.Pass, key: SessionKey) {
+        guard current.key == key else { return }
+        current.historyRetry.timerFired(pass)
+    }
+
+    /// Runs a scheduled retry pass on the bound session.
+    private func runHistoryRetry(_ pass: HistoryRetry.Pass) async {
+        switch pass {
+        case .flush: await flushHistory()
+        case .read: _ = await readHistory()
         }
     }
 

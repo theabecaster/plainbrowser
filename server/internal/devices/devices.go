@@ -7,14 +7,13 @@ package devices
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -68,6 +67,16 @@ type Service struct {
 	// ReportStored is called after a report commits (the alert job's
 	// wake). It must not block. Nil: nothing.
 	ReportStored func()
+	// CountdownPublishConcurrency caps how many countdown publish calls may
+	// hold a session advisory lock (and pooled DB connection) across an
+	// outside APNs call at once. Zero defaults to max(1, poolMax/4).
+	CountdownPublishConcurrency int
+	countdownPublishSemOnce     sync.Once
+	countdownPublishSem         chan struct{}
+	// countdownStartBeforeTargets, when set by internal tests, runs right
+	// before runCountdownStart's per-target publish loop (outside any publish
+	// lock).
+	countdownStartBeforeTargets func(ctx context.Context, key string)
 }
 
 var b64 = base64.RawURLEncoding.Strict()
@@ -143,16 +152,20 @@ type identity struct {
 // exclusive to publish), then the row. That serializes a first enrollment
 // with a commit that adds the account to a conversation.
 func lockIdentity(ctx context.Context, tx pgx.Tx, account ids.ID, forUpdate bool) (*identity, error) {
-	mode, gate := " FOR SHARE", `SELECT pg_advisory_xact_lock_shared($1)`
+	mode := " FOR SHARE"
+	var err error
 	if forUpdate {
-		mode, gate = " FOR UPDATE", `SELECT pg_advisory_xact_lock($1)`
+		mode = " FOR UPDATE"
+		err = db.XactLockKey(ctx, tx, identityGate(account))
+	} else {
+		err = db.XactLockKeyShared(ctx, tx, identityGate(account))
 	}
-	if _, err := tx.Exec(ctx, gate, identityGate(account)); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	var id identity
 	var version int64
-	err := tx.QueryRow(ctx, `SELECT account_key, list_version, list_hash, deleted_at IS NOT NULL
+	err = tx.QueryRow(ctx, `SELECT account_key, list_version, list_hash, deleted_at IS NOT NULL
 		FROM account_identity WHERE account_id = $1`+mode, account).Scan(&id.Key, &version, &id.Hash, &id.Deleted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -163,8 +176,7 @@ func lockIdentity(ctx context.Context, tx pgx.Tx, account ids.ID, forUpdate bool
 
 // identityGate is the advisory lock key of an account's lock 3.
 func identityGate(account ids.ID) int64 {
-	h := sha256.Sum256(append([]byte("plain.identity\x00"), account[:]...))
-	return int64(binary.BigEndian.Uint64(h[:8]))
+	return db.AdvisoryKey(db.AdvisoryPrefixIdentity, account[:])
 }
 
 func currentList(ctx context.Context, q db.Querier, account ids.ID, version uint64) (dl, sig []byte, err error) {

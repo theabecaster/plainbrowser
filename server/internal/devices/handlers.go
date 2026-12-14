@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -68,16 +67,15 @@ func (s *Service) idempotent(w http.ResponseWriter, r *http.Request, account ids
 	h.Write([]byte(r.Method + "\x00" + r.URL.Path + "\x00"))
 	h.Write(body)
 	hash := h.Sum(nil)
-	lockSum := sha256.Sum256(append(append([]byte("idem\x00"), account[:]...), key[:]...))
-	lock := int64(binary.BigEndian.Uint64(lockSum[:8]))
+	lock := db.AdvisoryKey(db.AdvisoryPrefixIdempotency, account[:], key[:])
 
 	var status int
 	var stored []byte
 	var refusal *httpx.Error
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		status, stored, refusal = 0, nil, nil
-		var got bool
-		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lock).Scan(&got); err != nil {
+		got, err := db.TryXactLockKey(ctx, tx, lock)
+		if err != nil {
 			return err
 		}
 		if !got {
@@ -85,7 +83,7 @@ func (s *Service) idempotent(w http.ResponseWriter, r *http.Request, account ids
 				Message: "a request with this key is running", RetryAfter: 1}
 		}
 		var prevHash []byte
-		err := tx.QueryRow(ctx, `SELECT request_hash, status, response FROM idempotency_keys
+		err = tx.QueryRow(ctx, `SELECT request_hash, status, response FROM idempotency_keys
 			WHERE account_id = $1 AND key = $2 AND created_at > $3`, account, key, s.now().Add(-idemLife)).Scan(&prevHash, &status, &stored)
 		if err == nil {
 			if string(prevHash) != string(hash) {
@@ -645,13 +643,13 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		// Two devices registering one token at once take turns, so the
 		// second one's cleanup sees the first one's row.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "push_token:"+token); err != nil {
+		if err := db.XactLockText(ctx, tx, db.AdvisoryPrefixPushToken+token); err != nil {
 			return err
 		}
 		// The same for an activity token, after the push token's lock (one
 		// order, so two registrations never wait on each other).
 		if setActivity {
-			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "activity_token:"+activity); err != nil {
+			if err := db.XactLockText(ctx, tx, db.AdvisoryPrefixActivityToken+activity); err != nil {
 				return err
 			}
 		}

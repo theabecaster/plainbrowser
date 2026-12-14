@@ -488,10 +488,15 @@ func (a *App) buildAuth() error {
 		}
 		deps.Push = client
 	}
+	publishCap := cfg.CountdownPublishConcurrency
+	if publishCap <= 0 {
+		publishCap = config.DefaultCountdownPublishConcurrency(a.Pool.Config().MaxConns)
+	}
 	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx,
 		Bucket: deps.Bucket, Push: deps.Push, PushTopic: cfg.APNs.Topic, JoinBase: "https://" + cfg.WebHost,
-		StorageBudget: cfg.StorageBudgetBytes,
-		History:       devices.HistoryCaps{ReadAccount: cfg.HistoryReadAccountBytes, ReadTotal: cfg.HistoryReadTotalBytes}}
+		StorageBudget:               cfg.StorageBudgetBytes,
+		History:                     devices.HistoryCaps{ReadAccount: cfg.HistoryReadAccountBytes, ReadTotal: cfg.HistoryReadTotalBytes},
+		CountdownPublishConcurrency: publishCap}
 	a.Auth.NotifyDeletes = a.Devs.NotifyDeletes
 	a.Auth.ProfileStep = a.Devs.ProfileChanged
 	// The hub's listening connection is its own, never one of the pool's.

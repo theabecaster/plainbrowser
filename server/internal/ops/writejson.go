@@ -73,9 +73,6 @@ var errOpUsed = coded("op_used", opUsedMsg)
 // opIndex is 0034's unique index on ops_log.op_id.
 const opIndex = "ops_log_op_id"
 
-// opLock is the advisory lock class of an op's token (withOp).
-const opLock = 31034
-
 // claims are the writes that change the bucket: their op is claimed first.
 var claims = map[string]bool{"ban": true, "unban": true, "appeals reverse": true}
 
@@ -512,14 +509,14 @@ func (e *Env) withOp(ctx context.Context, token string, fn func(used bool) error
 	if err != nil {
 		return err
 	}
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1, hashtext($2::text))`, opLock, token); err != nil {
+	if err := db.SessionLock(ctx, conn, db.AdvisoryClassOpsToken, token); err != nil {
 		conn.Release()
 		return err
 	}
 	defer func() {
 		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if _, err := conn.Exec(uctx, `SELECT pg_advisory_unlock($1, hashtext($2::text))`, opLock, token); err != nil {
+		if err := db.SessionUnlock(uctx, conn, db.AdvisoryClassOpsToken, token); err != nil {
 			// A connection that may still hold the lock never goes back to
 			// the pool: closing it ends the session, and the lock with it.
 			_ = conn.Conn().Close(uctx)

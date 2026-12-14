@@ -38,10 +38,6 @@ type BannedObject struct {
 	Tags      []B64 `json:"tags"`
 }
 
-// sanctionLock is the advisory lock class of a deleted account's
-// sanctions (lockForSanction); the floors' lock is 31032.
-const sanctionLock = 31033
-
 // lockForSanction takes 7.1's locks: the accounts rows of the account and
 // of its inviter in ascending id order (for a deleted account, its
 // advisory lock), then the account's pending case, then its
@@ -81,7 +77,7 @@ func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inv
 		// account's own advisory lock instead, so two of them run one at a
 		// time and the second reads what the first did (review 109). An id
 		// is never used again, so the row cannot come back meanwhile.
-		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2::text))`, sanctionLock, id.String()); err != nil {
+		if err = db.XactLock(ctx, tx, db.AdvisoryClassSanction, id.String()); err != nil {
 			return nil, nil, nil, nil, nil, false, err
 		}
 		// Its generation moves under the floors' lock as well: retention

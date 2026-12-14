@@ -1114,17 +1114,12 @@ func queue(ctx context.Context, tx pgx.Tx, e *Event, email bool, now time.Time) 
 // account goes, with its appeals, holds and pending notices (by the
 // tables' cascade). The ban record (tombstones, sanctions, the banned/
 // object) is not here and stays.
-// logLock is the advisory lock class of an account's log rows: a comment
-// or appeal row naming the account takes it shared, as the last lock of
-// its transaction; Delete Account's clearing takes it exclusive, as the
-// last lock of the deletion. Whichever commits first, the other sees it:
-// a row written first is cleared, a row written after names nobody.
-const logLock = 31031
-
-// LockLogShared is the shared side, before a log row naming account.
+// LockLogShared is the shared side of db.AdvisoryClassModLog, before a log row
+// naming account. Delete Account's clearing takes it exclusive, as the last
+// lock of the deletion. Whichever commits first, the other sees it: a row
+// written first is cleared, a row written after names nobody.
 func LockLogShared(ctx context.Context, q db.Querier, account ids.ID) error {
-	_, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1, hashtext($2::text))`, logLock, account)
-	return err
+	return db.XactLockShared(ctx, q, db.AdvisoryClassModLog, account.String())
 }
 
 // ClearAccountLog is Delete Account's last step: the operator's log of
@@ -1132,7 +1127,7 @@ func LockLogShared(ctx context.Context, q db.Querier, account ids.ID) error {
 // once it is gone (the privacy policy keeps only the log of bans with the
 // account).
 func ClearAccountLog(ctx context.Context, tx pgx.Tx, account ids.ID) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2::text))`, logLock, account); err != nil {
+	if err := db.XactLock(ctx, tx, db.AdvisoryClassModLog, account.String()); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE ops_log SET account_id = NULL WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %')`, account); err != nil {
@@ -1409,21 +1404,17 @@ func BanDecisionGaps(ctx context.Context, q db.Querier) (missing, stale int, err
 	return missing, stale, err
 }
 
-// floorLock is the floors' advisory lock (LockFloor): the revision floor
-// (mod_floor) and the stamp floor (stamp_floor), one lock for both.
-const floorLock = 31032
-
-// LockFloor takes the floors' lock for the transaction. Every
-// write that adds a floor row takes it first (compaction only deletes rows
-// under the highest, which never moves the floor, and takes none; review
-// 97-5) (after its accounts rows, before any
+// LockFloor takes the floors' lock (db.AdvisoryClassModFloor) for the
+// transaction: the revision floor (mod_floor) and the stamp floor
+// (stamp_floor), one lock for both. Every write that adds a floor row takes it
+// first (compaction only deletes rows under the highest, which never moves the
+// floor, and takes none; review 97-5) (after its accounts rows, before any
 // decision or count row: the package's order, after 2), so writes of the floor
 // run one at a time and each lands above every one before it: a generation
 // read while one was uncommitted never comes back (review 95-1). 0032's
 // trigger takes it too, for a path that did not.
 func LockFloor(ctx context.Context, q db.Querier) error {
-	_, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock($1, 0)`, floorLock)
-	return err
+	return db.XactLockID(ctx, q, db.AdvisoryClassModFloor, 0)
 }
 
 // floorTx runs fn in a transaction that holds the floor's lock: q's own

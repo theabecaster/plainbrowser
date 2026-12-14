@@ -1643,3 +1643,98 @@ func TestModNoticesMigrationLocksEachBanItReads(t *testing.T) {
 		t.Fatalf("the decision is rule %d at %v noting %d changes of %d: not ban B (rule 3 at %v)", rule, at, seen, changes, banB)
 	}
 }
+
+func TestWithSessionAdvisoryLockCleanupAndDestroyOnCancel(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, testpg.URL(t), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	const key = "session-lock-cleanup-key"
+	lockCount := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks
+			WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			  AND locktype = 'advisory' AND objsubid = 2
+			  AND classid::int4 = $1 AND objid::int4 = hashtext($2::text) AND granted`,
+			db.AdvisoryClassCountdownPublish, key).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Normal path unlocks and returns the connection to the pool.
+	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) error {
+		if n := lockCount(); n != 1 {
+			t.Fatalf("locks while held = %d, want 1", n)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after normal return = %d, want 0", n)
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("acquired conns after normal return = %d, want 0", st.AcquiredConns())
+	}
+
+	// Cancelled while held: unlock runs with WithoutCancel and the connection is
+	// destroyed rather than returned to the pool.
+	runCtx, cancelRun := context.WithCancel(ctx)
+	var firstPID uint32
+	if err := db.WithSessionAdvisoryLock(runCtx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) error {
+		firstPID = conn.Conn().PgConn().PID()
+		cancelRun()
+		return runCtx.Err()
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled run err = %v, want context.Canceled", err)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after cancel = %d, want 0", n)
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("acquired conns after cancel = %d, want 0", st.AcquiredConns())
+	}
+
+	// A second caller on the same key takes the lock immediately on a different
+	// backend connection (the cancelled one was destroyed).
+	nextCtx, nextCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer nextCancel()
+	var secondPID uint32
+	if err := db.WithSessionAdvisoryLock(nextCtx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) error {
+		secondPID = conn.Conn().PgConn().PID()
+		return nil
+	}); err != nil {
+		t.Fatalf("second lock after cancel: %v", err)
+	}
+	if secondPID == firstPID {
+		t.Fatalf("cancelled connection (pid %d) was returned to the pool instead of destroyed", firstPID)
+	}
+
+	// If unlock fails (simulated by closing the connection inside fn), the
+	// connection is discarded cleanly, the pool slot is not leaked, and the
+	// next caller acquires the lock immediately.
+	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) error {
+		return conn.Conn().Close(ctx)
+	}); err != nil {
+		t.Fatalf("closed-conn run: %v", err)
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("acquired conns after unlock failure = %d, want 0", st.AcquiredConns())
+	}
+	afterCloseCtx, afterCloseCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer afterCloseCancel()
+	if err := db.WithSessionAdvisoryLock(afterCloseCtx, pool, db.AdvisoryClassCountdownPublish, key, func(*pgxpool.Conn) error {
+		return nil
+	}); err != nil {
+		t.Fatalf("lock after unlock failure: %v", err)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after unlock failure = %d, want 0", n)
+	}
+}

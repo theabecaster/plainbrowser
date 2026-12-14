@@ -37,6 +37,12 @@ type Config struct {
 	DatabaseURL string
 	// DBMaxConns caps the pool.
 	DBMaxConns int32
+	// CountdownPublishConcurrency caps how many countdown publish calls may
+	// hold a dedicated pooled connection across an outside APNs call (up to
+	// 10 s each) at once. Default is max(1, DBMaxConns/4) (5 at the default
+	// DBMaxConns of 20), leaving at least 75% of the pool free for normal
+	// traffic.
+	CountdownPublishConcurrency int
 	// RateKey keys the HMAC of source addresses (auth §11). At least 32 bytes.
 	RateKey []byte
 	// TrustProxyHeader says whether X-Real-IP is set by a trusted edge
@@ -253,6 +259,17 @@ type APNs struct {
 	Key *ecdsa.PrivateKey
 }
 
+// DefaultCountdownPublishConcurrency returns the default cap on concurrent
+// countdown publish calls for a pool of maxConns: max(1, maxConns/4) (5 at the
+// default DBMaxConns of 20). Each in-flight publish call holds one dedicated
+// pooled connection for its session advisory lock across an outside APNs call
+// (up to 10 s), so capping publish concurrency at a quarter of the pool leaves
+// at least 75% of connections available for normal HTTP traffic, message
+// delivery and background jobs.
+func DefaultCountdownPublishConcurrency(maxConns int32) int {
+	return max(1, int(maxConns)/4)
+}
+
 // Getenv is os.Getenv's shape, injected for tests.
 type Getenv func(string) string
 
@@ -294,6 +311,15 @@ func Load(get Getenv) (Config, error) {
 			errs = append(errs, "PLAIN_DB_MAX_CONNS must be 4 to 500")
 		} else {
 			c.DBMaxConns = int32(n)
+		}
+	}
+	c.CountdownPublishConcurrency = DefaultCountdownPublishConcurrency(c.DBMaxConns)
+	if v := get("PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n >= int(c.DBMaxConns) {
+			errs = append(errs, fmt.Sprintf("PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY must be 1 to %d (below PLAIN_DB_MAX_CONNS)", c.DBMaxConns-1))
+		} else {
+			c.CountdownPublishConcurrency = n
 		}
 	}
 	if v := get("PLAIN_SHUTDOWN_GRACE_S"); v != "" {

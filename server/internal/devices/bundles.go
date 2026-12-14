@@ -260,7 +260,7 @@ func lockIdentities(ctx context.Context, tx pgx.Tx, accounts []ids.ID) error {
 	sortIDs(sorted)
 	for _, a := range sorted {
 		// The gate first: it exists for accounts with no identity row yet.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, identityGate(a)); err != nil {
+		if err := db.XactLockKeyShared(ctx, tx, identityGate(a)); err != nil {
 			return err
 		}
 	}

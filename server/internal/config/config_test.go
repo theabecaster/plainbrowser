@@ -225,7 +225,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Env != "dev" || c.Addr != "127.0.0.1:8080" || c.DBMaxConns != 20 || len(c.RateKey) != 32 || c.TrustProxyHeader {
+	if c.Env != "dev" || c.Addr != "127.0.0.1:8080" || c.DBMaxConns != 20 || c.CountdownPublishConcurrency != 5 || len(c.RateKey) != 32 || c.TrustProxyHeader {
 		t.Fatalf("defaults: %+v", c)
 	}
 }
@@ -546,6 +546,56 @@ func TestModNoticesVariableIsIgnored(t *testing.T) {
 			if _, err := Load(env(m)); err != nil {
 				t.Errorf("%s PLAIN_MOD_NOTICES=%q: %v", base["PLAIN_ENV"], v, err)
 			}
+		}
+	}
+}
+
+func TestCountdownPublishConcurrency(t *testing.T) {
+	base := func(extra map[string]string) map[string]string {
+		m := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	for _, tc := range []struct {
+		maxConns string
+		want     int
+	}{
+		{"", 5},
+		{"4", 1},
+		{"7", 1},
+		{"8", 2},
+		{"12", 3},
+		{"40", 10},
+	} {
+		extra := map[string]string{}
+		if tc.maxConns != "" {
+			extra["PLAIN_DB_MAX_CONNS"] = tc.maxConns
+		}
+		c, err := Load(env(base(extra)))
+		if err != nil || c.CountdownPublishConcurrency != tc.want {
+			t.Fatalf("maxConns=%q: got %d err=%v, want %d", tc.maxConns, c.CountdownPublishConcurrency, err, tc.want)
+		}
+	}
+	c, err := Load(env(base(map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "3"})))
+	if err != nil || c.CountdownPublishConcurrency != 3 {
+		t.Fatalf("override 3: got %d err=%v", c.CountdownPublishConcurrency, err)
+	}
+	c, err = Load(env(base(map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "19"})))
+	if err != nil || c.CountdownPublishConcurrency != 19 {
+		t.Fatalf("override 19: got %d err=%v", c.CountdownPublishConcurrency, err)
+	}
+	for _, tc := range []map[string]string{
+		{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "0"},
+		{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "-1"},
+		{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "20"},
+		{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "21"},
+		{"PLAIN_DB_MAX_CONNS": "4", "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "4"},
+		{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "many"},
+	} {
+		if _, err := Load(env(base(tc))); err == nil || !strings.Contains(err.Error(), "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY") {
+			t.Errorf("%v: got %v", tc, err)
 		}
 	}
 }

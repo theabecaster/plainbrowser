@@ -40,6 +40,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   once more after the same account signs in again. Option (not a plan step): consumed countdown
   state could follow the account in its synced data so a re-sign-in never rings a consumed reminder
   again.
+- **Messages: a link card can go without its picture when the upload is slow (PRE-EXISTING, found
+  in countdowns-journal, 2026-12-14):** a card with a picture is queued with its pictureless body
+  and a `messagesCardUploadWait` (60 s) hold (`MessagesEngine+Actions.swift` ~632-638). The upload
+  then replaces the body (~682-707). If a drain runs once the hold has passed but before the
+  upload finishes, `storeBundle` (`MessagesEngine+Outbox.swift` ~597) seals the pictureless body.
+  It never checks that the content is still the one it read, and the picture update only matches
+  state 1. The friend then keeps a card without its picture. In tests, the test clock's sleep
+  jumps through the 60 s hold, so a busy run hits it. Codex found this, and an experiment that
+  stopped the jump made the card tests pass. Fix: seal only when the outbox row's content is
+  unchanged since it was read, and let the picture update win over a pending seal. Test: a slow
+  upload that crosses the hold still delivers the picture.
 - **Countdowns: `CountdownTimeline.overCap` still voids the 5th countdown in an hour (open ruling,
   2026-12-13):** `CountdownTimeline.overCap` still voids the 5th countdown in an hour
   (`MessagesEngine+Countdown.swift` ~188–192), but plan §13.1 says no count of earlier countdowns

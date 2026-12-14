@@ -16834,6 +16834,22 @@ Replaces the "whole rows only" rule on the search sheet:
   top vs 5 pt from the bottom, and `.continuous` squircle corners can never be concentric with a
   circular Send button (inner radius = outer radius − inset on circular arcs).
 
+## Server time reads the `Date` header with Foundation's HTTP format style (2026-12-14, countdowns-journal)
+
+- **Chosen:** `ServerClock.parseDateHeader` parses each response's `Date` header with one shared
+  `Date.HTTPFormatStyle`. On macOS before 26, which is only ever a test host, it returns nil, and a
+  nil sample only skips countdown server time.
+- **Why:** the header is read on every HTTP response. Measured on a test Mac, 200,000 parses took
+  26.3 s with a new `DateFormatter` per call, 7.3 s with one shared `DateFormatter` (8.6 s from 16
+  threads, because it serializes on its lock), and 0.06 s with `Date.HTTPFormatStyle` (0.75 s from
+  16 threads). The per-call formatter was the first version. With about 1,000 engines in one test
+  run, it delayed ordinary sends and typing past the tests' waits. A 200,000-parse pin with a 1 s
+  budget keeps it fast.
+- **Considered:** a hand-written IMF-fixdate parser, which is just as fast but is code Plain would
+  own forever. A shared `DateFormatter`, which is the simplest change but misses the budget.
+- **Accepted:** `Date.HTTPFormatStyle` accepts a wrong weekday and rolls Feb 30 into March. A server
+  never sends either, and a test documents the roll-over, so a Foundation change shows up.
+
 ## Countdown notification buttons need the account's tag (2026-12-14, countdowns-journal)
 
 - **Chosen:** a countdown notification gets its In, Late and Can't buttons only when the

@@ -812,11 +812,12 @@ actor FakeServer: MessagesTransport {
 
     private func dateHeaderFields() -> [String: String]? {
         guard sendsDateHeader else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-        return ["Date": formatter.string(from: Date(timeIntervalSince1970: Double(nowMs()) / 1000.0))]
+        if #available(iOS 26, macOS 26, *) {
+            let date = Date(timeIntervalSince1970: Double(nowMs()) / 1_000)
+            return ["Date": Date.HTTPFormatStyle().format(date)]
+        } else {
+            return nil
+        }
     }
 
     private func respond(_ request: URLRequest, _ status: Int, _ body: Any?) -> (Data, HTTPURLResponse) {

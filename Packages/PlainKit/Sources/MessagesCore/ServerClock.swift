@@ -48,13 +48,19 @@ public struct ServerClock: Equatable, Sendable {
         return serverMs >= server ? wallMs + (serverMs - server) : wallMs - min(wallMs, server - serverMs)
     }
 
-    /// A `Date` header (RFC 9110 IMF-fixdate, "Wed, 09 Dec 2026 21:43:37 GMT"), ms.
+    @available(iOS 26, macOS 26, *)
+    private static let httpDateFormat = Date.HTTPFormatStyle()
+
+    /// A `Date` header (RFC 9110 §5.6.7 IMF-fixdate, "Wed, 09 Dec 2026 21:43:37 GMT"), ms.
     public static func parseDateHeader(_ value: String) -> UInt64? {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "GMT")
-        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-        guard let d = f.date(from: value), d.timeIntervalSince1970 > 0 else { return nil }
-        return UInt64(d.timeIntervalSince1970 * 1000)
+        if #available(iOS 26, macOS 26, *) {
+            guard let date = try? Self.httpDateFormat.parse(value) else { return nil }
+            let seconds = date.timeIntervalSince1970
+            guard seconds > 0 else { return nil }
+            return UInt64(seconds * 1_000)
+        } else {
+            // macOS before 26 only (never on iOS): a nil sample only skips countdown server time.
+            return nil
+        }
     }
 }

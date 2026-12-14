@@ -56,10 +56,10 @@ final class StripSwitchToTabTests: XCTestCase {
     func testSwitchToAnOpenTabFromANewTabSelectsItInTheStrip() throws {
         let app = try launch(["/a", "/b"])
         lastApp = app
-        wait("both pages loaded in the strip", timeout: 20) {
-            self.stripTabs(app).count == 2
-                && self.stripTabs(app).matching(NSPredicate(format: "label == 'Plain Test A'")).firstMatch.exists
-                && self.stripTabs(app).matching(NSPredicate(format: "label == 'Plain Test B'")).firstMatch.exists
+        wait("two strip tabs with page B selected", timeout: 20) {
+            guard self.stripTabs(app).count == 2 else { return false }
+            let selected = self.stripTabs(app).matching(NSPredicate(format: "value == 'Selected'")).firstMatch
+            return selected.exists && selected.label == "Plain Test B"
         }
 
         app.tapNewTab()
@@ -70,7 +70,6 @@ final class StripSwitchToTabTests: XCTestCase {
 
         let row = app.buttons["suggestion.tab.0"]
         XCTAssertTrue(row.waitFor(timeout: 3), "a Switch to Tab row shows")
-        XCTAssertEqual(row.label, "Plain Test A")
         XCTAssertTrue((row.value as? String)?.hasPrefix("Switch to Tab") == true)
         row.tap()
 

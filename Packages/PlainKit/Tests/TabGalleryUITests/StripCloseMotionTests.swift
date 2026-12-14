@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import DesignSystem
+import SwiftUI
 import UIKit
 import XCTest
 @testable import TabGalleryUI
@@ -156,6 +157,65 @@ final class StripCloseMotionTests: XCTestCase {
                 "every visible cell matches the layout's item width after animated hold release"
             )
         }
+    }
+
+    /// Closing a tab in the strip fades the leaving cell's content (its title, icon, × and plate)
+    /// ahead of `Motion.contentSpring` (`closingContentFade` < half the spring's duration) so the
+    /// closing tab is gone before its neighbour's frame reaches it, while surviving cells keep
+    /// full alpha and `prepareForReuse` restores a faded cell's content alpha to 1.
+    func testClosingTabContentFadesAheadOfCloseSpring() async throws {
+        XCTAssertTrue(UIView.areAnimationsEnabled, "the test exercises the animated diffable close path")
+        XCTAssertGreaterThan(TabStripViewController.closingContentFade, 0)
+        XCTAssertLessThan(
+            TabStripViewController.closingContentFade,
+            Motion.contentSpring.duration / 2,
+            "the closing tab's content must finish fading before the midpoint of the close spring"
+        )
+
+        let data = FakeSideTabs(count: 3, cached: true)
+        let closingID = data.regularTabs[2].id
+        data.focusedTabID = closingID
+        let strip = TabStripViewController(dataSource: data)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.addChild(strip)
+        host.view.addSubview(strip.view)
+        strip.didMove(toParent: host)
+        strip.view.frame = CGRect(x: 12, y: 80, width: 600, height: 34)
+        strip.view.layoutIfNeeded()
+        strip.collectionView.layoutIfNeeded()
+
+        XCTAssertEqual(strip.collectionView.visibleCells.count, 3)
+        let closingIndexPath = try XCTUnwrap(strip.diffable.indexPath(for: closingID))
+        let closingCell = try XCTUnwrap(strip.collectionView.cellForItem(at: closingIndexPath) as? TabStripCell)
+        XCTAssertEqual(closingCell.contentView.alpha, 1, accuracy: 0.001)
+
+        // Close the selected trailing tab through the strip's real close path and check the
+        // closing cell's model values right after apply, before the reload completes.
+        let closed = expectation(description: "animated diffable close reload completed")
+        strip.closeForTests(closingID) {
+            closed.fulfill()
+        }
+
+        let fadedCells = strip.lastFadedClosingCellsForTests
+        XCTAssertEqual(fadedCells.count, 1)
+        let faded = try XCTUnwrap(fadedCells.first as? TabStripCell)
+        XCTAssertTrue(faded === closingCell, "the closing tab's cell is faded ahead of the close spring")
+        XCTAssertEqual(faded.contentView.alpha, 0, accuracy: 0.001, "closing cell's contentView fades to alpha 0")
+        XCTAssertFalse(faded.showsLeadingDivider, "closing cell's divider outside contentView is hidden")
+        for subview in faded.subviews where subview !== faded.contentView {
+            XCTAssertEqual(subview.alpha, 0, accuracy: 0.001, "views outside contentView also fade to alpha 0")
+        }
+        for cell in strip.collectionView.visibleCells where cell !== faded {
+            XCTAssertEqual(cell.contentView.alpha, 1, accuracy: 0.001, "surviving cells keep full content alpha")
+        }
+
+        await fulfillment(of: [closed], timeout: 5)
+
+        // Reusing a previously faded cell restores its content alpha to 1 so it never shows blank.
+        faded.prepareForReuse()
+        XCTAssertEqual(faded.contentView.alpha, 1, accuracy: 0.001, "prepareForReuse restores contentView alpha")
     }
 }
 #endif

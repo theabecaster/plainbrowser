@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import os
 import PerfSignposts
+import SwiftUI
 import UIKit
 
 /// Tab Layout: Above. The row of tabs under the top bar's controls, on the bar's own glass band, as
@@ -61,6 +62,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         didSet { showReloadCounts() }
     }
     private static let fadeLength: CGFloat = 40
+    /// The closing tab is gone before its neighbour's frame reaches it, so two titles, outlines or
+    /// ×s never overlap; design lead 2026-12-14.
+    static let closingContentFade: TimeInterval = 0.35 * Motion.contentSpring.duration
     /// The clear room at a fading edge, under its "+N" chip: the chip's inset and a two-digit
     /// count's width.
     private static let countRoom: CGFloat = 32
@@ -97,6 +101,15 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     }
     /// Unit tests only: called after an applied reload finishes.
     var onReloadCompletedForTests: (() -> Void)?
+    private struct WeakCell {
+        weak var cell: UICollectionViewCell?
+    }
+    private var lastFadedClosingCells: [WeakCell] = []
+    /// Unit tests only: the visible cells whose content faded ahead of the close spring on the last
+    /// animated close reload.
+    var lastFadedClosingCellsForTests: [UICollectionViewCell] {
+        lastFadedClosingCells.compactMap(\.cell)
+    }
 
     /// Debug builds: the counts and the faded edges on the strip's view, for the UI tests
     /// (`StripCaptureTests`, `StripEdgeTests`). The view is a container, not an accessibility
@@ -805,16 +818,48 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         } else if animated, structural {
             // A tab opened grows in from nothing at its place and the others narrow; a tab closed
             // shrinks to `Motion.closeScale` and fades behind its neighbours while they slide over
-            // its place (`StripFlowLayout`). Run inside `Motion.animate(spring:)` (the classic Core
-            // Animation `UIView.animate(springDuration:...)` path, NOT UIKit's SwiftUI-animation
-            // bridge, which left the collection view stuck in its update so later width changes —
-            // the hold's release, a rotation — never laid out): the classic CA spring completes its
+            // its place (`StripFlowLayout`). Fade the closing cell's own content ahead of the
+            // spring (`closingContentFade`) so it is gone before its neighbour's frame reaches it.
+            // Run the diff inside `Motion.animate(spring:)` (the classic Core Animation
+            // `UIView.animate(springDuration:...)` path, NOT UIKit's SwiftUI-animation bridge,
+            // which left the collection view stuck in its update so later width changes — the
+            // hold's release, a rotation — never laid out): the classic CA spring completes its
             // transaction cleanly around a diffable apply, starts in the render server on the
             // commit frame, and puts the closing tab and its neighbours on one spring.
+            fadeOutLeaving(from: old, to: order)
             Motion.animate(spring: Motion.contentSpring, changes: apply)
         } else {
             apply()
         }
+    }
+
+    /// Fades each visible closing cell's content (and its leading divider outside `contentView`)
+    /// over `closingContentFade` so the tab is gone before its neighbour slides into its slot.
+    /// Leaves each cell's own `alpha` and `transform` to `StripFlowLayout.disappearingAttributes`.
+    private func fadeOutLeaving(from old: NSDiffableDataSourceSnapshot<Int, UUID>, to newOrder: [UUID]) {
+        let leaving = Set(old.itemIdentifiers).subtracting(newOrder)
+        guard !leaving.isEmpty else { return }
+        let replaced = flow.replaced?.before
+        var faded: [WeakCell] = []
+        for cell in collectionView.visibleCells {
+            guard let indexPath = collectionView.indexPath(for: cell),
+                  indexPath != replaced,
+                  let id = diffable.itemIdentifier(for: indexPath),
+                  leaving.contains(id) else { continue }
+            faded.append(WeakCell(cell: cell))
+            UIView.animate(
+                withDuration: Self.closingContentFade,
+                delay: 0,
+                options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                animations: {
+                    cell.contentView.alpha = 0
+                    if let dividing = cell as? StripDividing {
+                        dividing.showsLeadingDivider = false
+                    }
+                }
+            )
+        }
+        lastFadedClosingCells = faded
     }
 
     /// The hairline between two flat tabs, none beside a plate (the tab on screen, a split on
@@ -1208,6 +1253,9 @@ enum StripLook {
     static func restoreAfterLeaving(_ cell: UICollectionViewCell) {
         cell.contentView.layer.removeAllAnimations()
         cell.contentView.alpha = 1
+        for subview in cell.subviews where subview !== cell.contentView {
+            subview.layer.removeAllAnimations()
+        }
     }
 
     /// In the middle of the gap before the cell (its leading side: the right in right to left),
@@ -1308,10 +1356,10 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
     override func prepareForReuse() {
         super.prepareForReuse()
         shownID = nil
+        StripLook.restoreAfterLeaving(self)
         showsLeadingDivider = false
         isCombineArmed = false
         joinSlot.opacity = 0
-        StripLook.restoreAfterLeaving(self)
         setEdgeFade(1)
     }
 

@@ -8,7 +8,7 @@
     test_results.py xcresult-unpassed <bundle.xcresult> <id>...
                                                             the ids (as given) the run did not pass:
                                                             "<id> failed|skipped|not run", one per line
-    test_results.py xcresult-missing <bundle.xcresult> <list.json>
+    test_results.py xcresult-missing [--only <id>]... [--skip <id>]... <bundle.xcresult> <list.json>
                                                             -only-testing ids the -enumerate-tests list
                                                             holds that the run never reached
     test_results.py swift-failed <swift.log> <xunit.xml>... swift test --filter ids that failed (escaped)
@@ -17,9 +17,12 @@
                                                             the ids (escaped, one per line) the run
                                                             did not pass: failed, skipped or missing
     test_results.py swift-crashed <swift.log>               exit 0 when a test process crashed
-    test_results.py swift-complete <list> <pattern> <swift.log> <xunit.xml>...
+    test_results.py swift-complete [--skip <pattern>] <list> <pattern> <swift.log> <xunit.xml>...
                                                             exit 0 when the run reached every listed
-                                                            test the pattern selects
+                                                            test the pattern selects (less --skip)
+    test_results.py swift-listed [--skip <pattern>] <list> <pattern>
+                                                            count of listed tests the pattern selects
+                                                            (less --skip)
 
 `swift test` on SwiftPM 6.4 runs each test target's bundle in its own process and writes the
 xUnit file for Swift Testing only (swift-swift-testing.xml); its XCTest cases (about 36) are read
@@ -111,15 +114,47 @@ def listed_tests(path):
 ENDED = ("Passed", "Failed", "Skipped", "Expected Failure")
 
 
-def is_bundle(ident):
-    # The list names a whole test bundle when xcodebuild cannot list its tests one by one (Swift
-    # Testing bundles under test-without-building, Xcode 26.6): "MessagesTests", no class, no test.
-    return "/" not in ident
+def is_container(ident):
+    # A whole test bundle ("MessagesTests") or a whole suite/class ("ShellUITests/CostTests"),
+    # never a single test case: XCTest cases have 2 slashes (Target/Class/test), and Swift Testing
+    # functions (including top-level Target/fn()) end with ")". xcodebuild cannot list Swift
+    # Testing cases one by one under test-without-building (Xcode 26.6), so the list (or a
+    # narrowed retry) may name a bundle or suite rather than individual test cases.
+    return "/" not in ident or (ident.count("/") == 1 and not ident.endswith(")"))
+
+
+def id_covers(parent, child):
+    # True when `parent` equals `child` or contains it (bundle > suite > test).
+    p, c = test_key(parent), test_key(child)
+    return c == p or c.startswith(p + "/")
+
+
+def filter_listed(ids, only, skip):
+    # Applies -only-testing / -skip-testing to the -enumerate-tests list, so skipped tests never
+    # count as missing and a whole bundle listed by xcodebuild narrows to the --only ids inside it.
+    if only:
+        kept = []
+        for ident in ids:
+            if any(id_covers(o, ident) for o in only):
+                kept.append(ident)
+            elif is_container(ident):
+                kept.extend(o for o in only if id_covers(ident, o))
+        ids = kept
+    if skip:
+        ids = [ident for ident in ids if not any(id_covers(s, ident) for s in skip)]
+    seen = set()
+    out = []
+    for ident in ids:
+        k = test_key(ident)
+        if k not in seen:
+            seen.add(k)
+            out.append(ident)
+    return out
 
 
 def reports_for(ident, results):
-    # Every report the run has for `ident`: its own, or for a whole bundle, every test in it.
-    if is_bundle(ident):
+    # Every report the run has for `ident`: its own, or for a whole bundle or suite, every test in it.
+    if is_container(ident):
         prefix = ident + "/"
         return [r for key, rs in results.items() if key.startswith(prefix) for r in rs]
     return results.get(test_key(ident), [])
@@ -183,6 +218,15 @@ def swift_all(args):
     return out
 
 
+def swift_selected(listed, pattern, skip=None):
+    pat = re.compile(pattern)
+    skip_pat = re.compile(skip) if skip else None
+    with open(listed) as f:
+        return [line.strip() for line in f
+                if line.strip() and pat.search(line.strip())
+                and not (skip_pat and skip_pat.search(line.strip()))]
+
+
 def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "xcresult-failed":
@@ -210,10 +254,10 @@ def main():
             results.setdefault(test_key(ident), []).append(result)
         for ident in dict.fromkeys(args[1:]):
             reports = reports_for(ident, results)
-            # A whole bundle's own skipped tests are part of it passing; one asked test skipped is not.
-            fine = ("Passed", "Expected Failure") + (("Skipped",) if is_bundle(ident) else ())
+            # A whole bundle or suite's own skipped tests are part of it passing; one asked test skipped is not.
+            fine = ("Passed", "Expected Failure") + (("Skipped",) if is_container(ident) else ())
             bad = [r for r in reports if r not in fine]
-            if is_bundle(ident) and reports and all(r == "Skipped" for r in reports):
+            if is_container(ident) and reports and all(r == "Skipped" for r in reports):
                 bad = ["Skipped"]  # every test of it skipped itself: named as skipped, not passed
             if reports and not bad:
                 continue
@@ -222,17 +266,24 @@ def main():
         # The listed tests the run has no ended result for: what a crash or a stopped runner took
         # with it. Matched by the whole id, target included. The list names both kinds with
         # parentheses, the form that selects either.
-        # A bundle the list names whole cannot be checked test by test: it counts as reached only
-        # when every test of it the run reports ended without failing. One failure (a crash, a
-        # test past its time) may have cut off tests the result never names, so the whole bundle
-        # goes to the second try.
+        # A bundle or suite the list names whole cannot be checked test by test: it counts as
+        # reached only when every test of it the run reports ended without failing. One failure
+        # (a crash, a test past its time) may have cut off tests the result never names, so the
+        # whole bundle or suite goes to the second try.
+        only, skip = [], []
+        while len(args) >= 2 and args[0] in ("--only", "--skip"):
+            (only if args[0] == "--only" else skip).append(args[1])
+            args = args[2:]
         ended, every = {}, {}
         for ident, result, _ in xcresult_tests(args[0]):
             every.setdefault(test_key(ident), []).append(result)
             if result in ENDED:
                 ended.setdefault(test_key(ident), []).append(result)
-        for ident in listed_tests(args[1]):
-            if is_bundle(ident):
+        expected = filter_listed(listed_tests(args[1]), only, skip)
+        if not expected:
+            sys.exit("no listed test matches the run's filters")
+        for ident in expected:
+            if is_container(ident):
                 reports = reports_for(ident, every)
                 if not reports or any(r not in ("Passed", "Expected Failure", "Skipped") for r in reports):
                     print(ident)
@@ -267,12 +318,24 @@ def main():
                 sys.exit(0 if any(CRASH.search(line) for line in f) else 1)
         except OSError:
             sys.exit(1)
+    elif cmd == "swift-listed":
+        # Count of listed tests the pattern selects (less --skip), to distinguish an empty
+        # selection (iOS-only cost suites, or a target whose tests are all cost suites) from a
+        # missing run.
+        skip = None
+        if len(args) >= 2 and args[0] == "--skip":
+            skip = args[1]
+            args = args[2:]
+        print(len(swift_selected(args[0], args[1], skip)))
     elif cmd == "swift-complete":
         # By id, never by count: a parameterized test's cases or a test reported twice would
         # hide one never reached. A listed Swift Testing id may end with its source location.
-        listed, pattern, rest = args[0], re.compile(args[1]), args[2:]
-        with open(listed) as f:
-            ids = [line.strip() for line in f if line.strip() and pattern.search(line.strip())]
+        skip = None
+        if len(args) >= 2 and args[0] == "--skip":
+            skip = args[1]
+            args = args[2:]
+        listed, pattern, rest = args[0], args[1], args[2:]
+        ids = swift_selected(listed, pattern, skip)
         location = re.compile(r"/[^/]+\.swift:\d+:\d+$")
         want = {location.sub("", i) for i in ids}
         ran = {c[0] for c in swift_all(rest)}

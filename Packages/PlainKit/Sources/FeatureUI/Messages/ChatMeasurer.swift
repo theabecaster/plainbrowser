@@ -404,6 +404,40 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     }
 }
 
+/// The rows a conversation measured last, for its next measure (`ChatMeasurer.measure(_:cache:)`):
+/// a message coming in measures that message, not the history again (chat-send-scroll lane,
+/// 2026-12-10). A row's layout depends only on its key; the cache is for one column width, text
+/// size and kind of conversation, and starts over when one of them changes. It holds the last
+/// measure's rows only, so it never outgrows the history on screen. A value: the off-main measure
+/// takes a copy and hands the new one back with its rows.
+nonisolated struct ChatMeasureCache: @unchecked Sendable {
+    struct Key: Hashable {
+        let row: ChatTimeline.Row
+        let isFirst: Bool
+        /// A bubble right above: the space between them is a stack's, not a new speaker's.
+        let afterBubble: Bool
+        let expanded: Bool
+        let editsShown: Bool
+    }
+
+    fileprivate(set) var width: CGFloat = 0
+    fileprivate(set) var category: UIContentSizeCategory?
+    fileprivate(set) var isGroup = false
+    fileprivate(set) var layouts: [Key: ChatRowLayout] = [:]
+    /// The rows the last measure had to measure (tests: what a change costs).
+    fileprivate(set) var misses = 0
+
+    init() {}
+
+    fileprivate init(width: CGFloat, category: UIContentSizeCategory, isGroup: Bool) {
+        self.width = width
+        self.category = category
+        self.isGroup = isGroup
+    }
+
+    var count: Int { layouts.count }
+}
+
 /// Measures rows off the main thread (`messages.md` §8). TextKit's string measuring is safe on
 /// any thread; nothing here touches a view.
 nonisolated enum ChatMeasurer {
@@ -444,31 +478,117 @@ nonisolated enum ChatMeasurer {
     ) -> [ChatRowLayout] {
         var previousWasBubble = false
         return rows.enumerated().map { index, row in
-            var layout = ChatRowLayout(row: row)
-            switch row {
-            case .separator(_, let text), .notice(_, let text):
-                let isNotice = if case .notice = row { true } else { false }
-                let font = isNotice ? fonts.footer : fonts.separator
-                let textWidth = width - ChatMetrics.margin * 4
-                let height = Self.height(of: text, font: font, width: textWidth)
-                let top: CGFloat = index == 0 ? ChatMetrics.m : (isNotice ? ChatMetrics.s : ChatMetrics.l)
-                layout.line = CGRect(x: ChatMetrics.margin * 2, y: top, width: textWidth, height: height)
-                layout.height = top + height + (isNotice ? ChatMetrics.s : ChatMetrics.xs)
-                previousWasBubble = false
-            case .bubble(_, let bubble):
-                measure(
-                    bubble, into: &layout, width: width, isGroup: isGroup, fonts: fonts, afterBubble: previousWasBubble,
-                    expanded: expanded.contains(bubble.message.id), editsShown: editsShown.contains(bubble.message.id)
-                )
-                previousWasBubble = true
-            case .keyChange(_, let message):
-                let change = ChatKeyChangeLayout(message: message, width: width, isFirst: index == 0, fonts: fonts)
-                layout.keyChange = change
-                layout.height = change.height
-                previousWasBubble = false
-            }
-            return layout
+            defer { previousWasBubble = row.isBubble }
+            return measure(
+                row, isFirst: index == 0, afterBubble: previousWasBubble, width: width, isGroup: isGroup, fonts: fonts,
+                expanded: row.messageID.map(expanded.contains) ?? false, editsShown: row.messageID.map(editsShown.contains) ?? false
+            )
         }
+    }
+
+    /// The same, measuring only the rows `cache` does not hold from the last time (a message that
+    /// came in, one whose reactions or footer changed): what a conversation's change costs no
+    /// longer grows with its history. `cache` then holds these rows.
+    static func measure(
+        _ rows: [ChatTimeline.Row], width: CGFloat, isGroup: Bool, fonts: ChatFonts, expanded: Set<UUID> = [], editsShown: Set<UUID> = [],
+        cache: inout ChatMeasureCache
+    ) -> [ChatRowLayout] {
+        if cache.width != width || cache.category != fonts.category || cache.isGroup != isGroup {
+            cache = ChatMeasureCache(width: width, category: fonts.category, isGroup: isGroup)
+        }
+        let capacity = rows.count + FixedChoices.messagesSendTailLimit * 2
+        var kept = [ChatMeasureCache.Key: ChatRowLayout](minimumCapacity: capacity)
+        var misses = 0
+        var previousWasBubble = false
+        var layouts = [ChatRowLayout]()
+        layouts.reserveCapacity(capacity)
+        for (index, row) in rows.enumerated() {
+            let key = ChatMeasureCache.Key(
+                row: row, isFirst: index == 0, afterBubble: previousWasBubble,
+                expanded: row.messageID.map(expanded.contains) ?? false, editsShown: row.messageID.map(editsShown.contains) ?? false
+            )
+            let layout: ChatRowLayout
+            if let known = kept[key] ?? cache.layouts[key] {
+                layout = known
+            } else {
+                misses += 1
+                layout = measure(
+                    row, isFirst: key.isFirst, afterBubble: key.afterBubble, width: width, isGroup: isGroup, fonts: fonts,
+                    expanded: key.expanded, editsShown: key.editsShown
+                )
+            }
+            kept[key] = layout
+            layouts.append(layout)
+            previousWasBubble = row.isBubble
+        }
+        cache.layouts = kept
+        cache.misses = misses
+        return layouts
+    }
+
+    /// Measures a tail slice of rows starting after an already-measured prefix, reusing `cache`
+    /// without rebuilding it (a send's own tail on the main thread). When `updateCache` is true
+    /// (no off-main measure shares `cache`), newly measured rows are stored in place so the
+    /// whole-window measure that follows hits them.
+    static func measureTail(
+        _ rows: ArraySlice<ChatTimeline.Row>, startsAtFirstRow: Bool, afterBubble: Bool, width: CGFloat, isGroup: Bool, fonts: ChatFonts,
+        expanded: Set<UUID> = [], editsShown: Set<UUID> = [], cache: inout ChatMeasureCache, updateCache: Bool
+    ) -> [ChatRowLayout] {
+        let cacheMatches = cache.width == width && cache.category == fonts.category && cache.isGroup == isGroup
+        var previousWasBubble = afterBubble
+        var isFirst = startsAtFirstRow
+        var layouts = [ChatRowLayout]()
+        layouts.reserveCapacity(rows.count)
+        for row in rows {
+            let key = ChatMeasureCache.Key(
+                row: row, isFirst: isFirst, afterBubble: previousWasBubble,
+                expanded: row.messageID.map(expanded.contains) ?? false, editsShown: row.messageID.map(editsShown.contains) ?? false
+            )
+            let layout: ChatRowLayout
+            if cacheMatches, let known = cache.layouts[key] {
+                layout = known
+            } else {
+                layout = measure(
+                    row, isFirst: key.isFirst, afterBubble: key.afterBubble, width: width, isGroup: isGroup, fonts: fonts,
+                    expanded: key.expanded, editsShown: key.editsShown
+                )
+                if cacheMatches, updateCache {
+                    cache.layouts[key] = layout
+                }
+            }
+            layouts.append(layout)
+            isFirst = false
+            previousWasBubble = row.isBubble
+        }
+        return layouts
+    }
+
+    /// One row. Its layout depends on nothing else than these (`ChatMeasureCache.Key`).
+    private static func measure(
+        _ row: ChatTimeline.Row, isFirst: Bool, afterBubble: Bool, width: CGFloat, isGroup: Bool, fonts: ChatFonts,
+        expanded: Bool, editsShown: Bool
+    ) -> ChatRowLayout {
+        var layout = ChatRowLayout(row: row)
+        switch row {
+        case .separator(_, let text), .notice(_, let text):
+            let isNotice = if case .notice = row { true } else { false }
+            let font = isNotice ? fonts.footer : fonts.separator
+            let textWidth = width - ChatMetrics.margin * 4
+            let height = Self.height(of: text, font: font, width: textWidth)
+            let top: CGFloat = isFirst ? ChatMetrics.m : (isNotice ? ChatMetrics.s : ChatMetrics.l)
+            layout.line = CGRect(x: ChatMetrics.margin * 2, y: top, width: textWidth, height: height)
+            layout.height = top + height + (isNotice ? ChatMetrics.s : ChatMetrics.xs)
+        case .bubble(_, let bubble):
+            measure(
+                bubble, into: &layout, width: width, isGroup: isGroup, fonts: fonts, afterBubble: afterBubble,
+                expanded: expanded, editsShown: editsShown
+            )
+        case .keyChange(_, let message):
+            let change = ChatKeyChangeLayout(message: message, width: width, isFirst: isFirst, fonts: fonts)
+            layout.keyChange = change
+            layout.height = change.height
+        }
+        return layout
     }
 
     private static func measure(

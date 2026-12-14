@@ -117,6 +117,7 @@
         "HapticsTests",
         "WindowControlsTests",
         "TopBarOrderTests",
+        "DuoStatusCornerTests",
         "StickyHeaderTests",
         "LargeContentViewerTests",
         "BarScrollMotionTests"
@@ -169,6 +170,7 @@
         "NewTabTests",
         "EmptyTabCardTests",
         "TabSearchTests",
+        "StripSwitchToTabTests",
         "CardsArchiveTests"
       ]
     },

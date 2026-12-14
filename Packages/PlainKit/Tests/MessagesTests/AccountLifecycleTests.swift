@@ -4748,7 +4748,7 @@ import UserNotifications
         #expect(await phone.engine.hasPendingFolderErase() == true)
         #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
         #expect(FileManager.default.fileExists(atPath: pendingEraseFile.path))
-        #expect(await phone.probe.profile.photoJPEG == nil)
+        #expect(phone.engine.publishedProfile.photoJPEG == nil)
 
         await #expect(throws: MessagesError.server(code: "keychain")) {
             _ = try await phone.engine.openStore()
@@ -4757,7 +4757,7 @@ import UserNotifications
             try await phone.engine.signInForDevelopment(name: "ben")
         }
         #expect(await phone.engine.session == nil)
-        #expect(await phone.probe.profile.photoJPEG == nil)
+        #expect(phone.engine.publishedProfile.photoJPEG == nil)
         try await phone.engine.closeForTest()
         await phone.probe.stop()
 
@@ -4780,7 +4780,7 @@ import UserNotifications
             try await blocked.engine.signInForDevelopment(name: "ben")
         }
         #expect(await blocked.engine.session == nil)
-        #expect(await blocked.probe.profile.photoJPEG == nil)
+        #expect(blocked.engine.publishedProfile.photoJPEG == nil)
         try await blocked.engine.closeForTest()
         await blocked.probe.stop()
 
@@ -4800,12 +4800,64 @@ import UserNotifications
         #expect(!FileManager.default.fileExists(atPath: profilePhotoFile.path))
         #expect(!FileManager.default.fileExists(atPath: pendingEraseFile.path))
         #expect(await recovered.engine.ownPhoto() == nil)
-        #expect(await recovered.probe.profile.photoJPEG == nil)
+        #expect(recovered.engine.publishedProfile.photoJPEG == nil)
         let readyPhoto = await recovered.probe.profileWhenReady?.photoJPEG
         #expect(readyPhoto == nil)
 
         try await recovered.engine.closeForTest()
         await recovered.probe.stop()
+    }
+
+    /// After a failed account switch, the next person on the phone must not see the previous
+    /// account's profile photo on `MessagesService`, even before the cleared-profile stream event
+    /// lands. Holding `.profile` events keeps the check from depending on how fast the stream delivers.
+    @MainActor @Test(.timeLimit(.minutes(2)))
+    func aFailedAccountSwitchClearsTheOldPhotoBeforeTheStreamEventLands() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-a5-photo-before-event-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x01, 0x02, 0x03, 0x04])
+        try await within("set A profile photo") {
+            try await phone.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: photoA))
+        }
+        try await eventually("A profile photo emitted") {
+            await phone.probe.profile.photoJPEG == photoA
+        }
+
+        let service = MessagesService(backend: phone.engine)
+        try await eventually("service has A profile photo") {
+            await MainActor.run { service.profile.photoJPEG == photoA }
+        }
+        try await phone.engine.closeForTest()
+
+        await #expect(throws: MessagesError.differentAccount) {
+            try await phone.engine.signInForDevelopment(name: "ben")
+        }
+        await phone.engine.setProfilePhotoRemoveFails(true)
+        await phone.engine.setProfileEventsHeldForTest(true)
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await service.confirmAccountSwitch()
+        }
+        #expect(service.profile.photoJPEG == nil, "the old account's photo still showed after the failed switch")
+
+        await phone.engine.setProfileEventsHeldForTest(false)
+        try await eventually("profile photo cleared on service and probe after release") {
+            let servicePhoto = await MainActor.run { service.profile.photoJPEG }
+            let probePhoto = await phone.probe.profile.photoJPEG
+            return servicePhoto == nil && probePhoto == nil
+        }
+
+        await phone.engine.setProfilePhotoRemoveFails(false)
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
     }
 
     // MARK: Review round 3 lifecycle and revocation fixes (C1, C4/A4, A3, C6/A5)

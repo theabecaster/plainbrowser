@@ -73,6 +73,8 @@ struct SessionStore: Sendable {
         _ = try? await base.write { _ in }
     }
 
+    func takeLastWriteFailure() -> (any Error)? { base.takeLastWriteFailure() }
+
     func close() { base.close() }
 
     func sameBase(_ other: SessionStore?) -> Bool {
@@ -451,6 +453,8 @@ final class AccountSession {
     /// Read passes started, and the calls waiting for a pass to end (`readHistory`).
     var historyReadPasses: UInt64 = 0
     var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
+    /// Failed history writes in a row, and whether this session gave up on them (`HistoryRetry`).
+    var historyRetry = HistoryRetry()
     /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
     var historyFlushScheduled = false
     /// Senders whose device lists one history pass already fetched again (review N7).

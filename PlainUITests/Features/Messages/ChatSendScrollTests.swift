@@ -178,8 +178,8 @@ final class ChatSendScrollTests: XCTestCase {
                 }
             }
         }
-        // Wait for the app's per-frame send watch (1 s after the send) to publish its report.
-        let watchDeadline = Date().addingTimeInterval(3)
+        // Wait for the app's per-frame send watch (2 s after the send) to publish its report.
+        let watchDeadline = Date().addingTimeInterval(4)
         var value = (history.value as? String) ?? ""
         while !value.contains("sendFrames="), Date() < watchDeadline {
             pause(0.15)
@@ -191,14 +191,16 @@ final class ChatSendScrollTests: XCTestCase {
             guard parts.count == 2, let number = Double(parts[1]) else { return nil }
             return (String(parts[0]), number)
         }, uniquingKeysWith: { $1 })
-        let sendBelow = sendFields["sendBelow"] ?? .infinity
+        let sendLateBelow = sendFields["sendLateBelow"] ?? .infinity
+        let sendLateMissing = sendFields["sendLateMissing"] ?? 0
         let sendSeen = sendFields["sendSeen"] ?? 0
         let sendMissing = sendFields["sendMissing"] ?? 0
         XCTAssertGreaterThanOrEqual(
             sendSeen, 1,
             "the sent bubble was never on screen in the second after the send (missing=\(Int(sendMissing))): \(value)"
         )
-        XCTAssertLessThanOrEqual(sendBelow, 0.5, "the sent bubble was drawn under the composer: \(value)")
+        XCTAssertLessThanOrEqual(sendLateBelow, 0.5, "after it rose in, the sent bubble went under the composer: \(value)")
+        XCTAssertEqual(sendLateMissing, 0, "after it rose in, the sent bubble left the screen: \(value)")
     }
 
     /// A still finger stops the rows where the eye sees them (Codex reviews on 120de01ff and

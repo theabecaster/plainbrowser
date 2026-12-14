@@ -130,16 +130,18 @@ enum StatusCorner {
         )
     }
 
-    /// A region that can hold the status items: inside the top safe area, in the outer quarter
-    /// of the width at either side (true for the trailing side), nil for anything else: a
-    /// full-width band (the outer screen's Dynamic Island) or a region below the safe area's top.
+    /// A region that can hold a corner element: inside the top safe area and wholly on one side
+    /// of the screen's middle (true for the trailing side, false for the leading side). Nil for
+    /// anything below the safe area's top or crossing the middle (such as the outer screen's
+    /// Dynamic Island). A region of any width on one side is still a corner, so a status region
+    /// the system widens for a call or a Live Activity is still read.
     private static func cornerSide(_ region: Region, width: CGFloat, safeTop: CGFloat) -> Bool? {
         let frame = region.frame
         // A point or two past the safe area's top is rounding (`FixedChoices.statusZoneRounding`).
         let rounding = CGFloat(FixedChoices.statusZoneRounding)
         guard frame.height > 0, frame.minY < safeTop, frame.maxY <= safeTop + rounding else { return nil }
-        if frame.minX >= width * 0.75 { return true }
-        if frame.maxX <= width * 0.25 { return false }
+        if frame.minX >= width / 2 { return true }
+        if frame.maxX <= width / 2 { return false }
         return nil
     }
 

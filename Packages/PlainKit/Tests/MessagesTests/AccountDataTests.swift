@@ -2953,6 +2953,194 @@ import Testing
         await stop(ana1, relaunched, ben, cat1)
     }
 
+    /// When reading the previous account's key fails transiently during a confirmed switch,
+    /// `confirmAccountSwitch()` throws `MessagesError.server(code: "keychain")` and keeps the old
+    /// account and its unsent row; once the Keychain read recovers, confirming again completes the
+    /// switch and uploads the row to the old account's log with the old token.
+    @Test func aSwitchWaitsForAKeyThatCanStillArrive() async throws {
+        final class LogCapture: Sendable {
+            private let lines = Mutex<[String]>([])
+            func append(_ line: String) { lines.withLock { $0.append(line) } }
+            func snapshot() -> [String] { lines.withLock { $0 } }
+        }
+        let capturedLogs = LogCapture()
+        MessagesEngine.unsendableLeftoversLog = { line in capturedLogs.append(line) }
+        defer { MessagesEngine.unsendableLeftoversLog = nil }
+
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        defer { ana2.secrets.refusesRead = nil }
+        let keys = setup.keys
+        let anaAccountID = await ana1.accountID
+        let anaAccount = setup.account
+
+        let cat1 = try await signUp("cat")
+        let catAccountID = await cat1.accountID
+        let catAccount = try #require(ID16(uuidString: catAccountID))
+        let catAccountKey = try #require(try cat1.secrets.accountKey(catAccount))
+        await cat1.engine.setActive(false)
+        try ana2.secrets.store(catAccountKey, account: catAccount)
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        let store = try #require(await ana2.engine.store)
+        let queued = try await store.write { db -> Int64 in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            return try db.int(
+                "SELECT count(*) FROM history_seed WHERE message_id IN (SELECT id FROM message WHERE body = ?)",
+                ["unseeded"]
+            ) ?? 0
+        }
+        #expect(queued == 1)
+        #expect(await logHolds("unseeded", of: "ana", keys: keys) == false)
+
+        let oldToken = Base64URL.encode(try #require(try ana2.secrets.read(.session)))
+
+        ana2.secrets.refusesRead = { item in
+            switch item {
+            case .accountKey(anaAccount), .syncedAccountKey(anaAccount, _), .localAccountKey(anaAccount):
+                true
+            default:
+                false
+            }
+        }
+
+        await #expect(throws: MessagesError.differentAccount) {
+            try await ana2.engine.signInForDevelopment(name: "cat")
+        }
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await ana2.engine.confirmAccountSwitch()
+        }
+
+        #expect(await ana2.engine.session?.accountID == anaAccountID)
+        let openStore = try #require(await ana2.engine.store)
+        let kept = try await openStore.read { db in
+            try db.int(
+                "SELECT count(*) FROM history_seed WHERE message_id IN (SELECT id FROM message WHERE body = ?)",
+                ["unseeded"]
+            ) ?? 0
+        }
+        #expect(kept == 1)
+        #expect(try await ana2.engine.readPendingSignOutIDs().isEmpty)
+        #expect(capturedLogs.snapshot().isEmpty)
+
+        // Clear the Keychain read failure and confirm again: the switch completes and the row
+        // reaches ana's log with the old token.
+        ana2.secrets.refusesRead = nil
+        try await ana2.engine.confirmAccountSwitch()
+        try await eventually("ana2 is cat and ready", seconds: 30) {
+            let ready = await ana2.probe.account.isReady
+            let id = await ana2.accountID
+            return ready && id == catAccountID
+        }
+        let catToken = try #require(await ana2.engine.token)
+        #expect(catToken != oldToken)
+
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        await ana2.engine.retryPendingSignOut()
+        try await eventually("pending sign-out completed", seconds: 30) {
+            (try? await ana2.engine.readPendingSignOutIDs())?.isEmpty == true
+        }
+
+        try await eventually("unseeded reaches ana's log", seconds: 30) {
+            await logHolds("unseeded", of: "ana", keys: keys)
+        }
+        let unseededIDs = await logRecordIDs("unseeded", of: "ana", keys: keys)
+        #expect(!unseededIDs.isEmpty)
+        let uploaders = await server.historyUploader
+        for id in unseededIDs {
+            #expect(uploaders[id] == oldToken)
+            #expect(uploaders[id] != catToken)
+        }
+        #expect(capturedLogs.snapshot().isEmpty)
+        await stop(ana1, ana2, ben, cat1)
+    }
+
+    /// When the previous account's key is absent from the device during a confirmed switch, the
+    /// key cannot arrive: `confirmAccountSwitch()` goes ahead without those rows, logs one public
+    /// line with `reason=key_absent`, switches cleanly to the new account, and leaks nothing of
+    /// the old account into the new account's log.
+    @Test func aSwitchGoesOnWhenTheKeyIsGone() async throws {
+        final class LogCapture: Sendable {
+            private let lines = Mutex<[String]>([])
+            func append(_ line: String) { lines.withLock { $0.append(line) } }
+            func snapshot() -> [String] { lines.withLock { $0 } }
+        }
+        let capturedLogs = LogCapture()
+        MessagesEngine.unsendableLeftoversLog = { line in capturedLogs.append(line) }
+        defer { MessagesEngine.unsendableLeftoversLog = nil }
+
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys
+        let anaAccount = setup.account
+        let anaAccountID = await ana1.accountID
+
+        let cat1 = try await signUp("cat")
+        let catAccountID = await cat1.accountID
+        let catAccount = try #require(ID16(uuidString: catAccountID))
+        let catAccountKey = try #require(try cat1.secrets.accountKey(catAccount))
+        await cat1.engine.setActive(false)
+        try ana2.secrets.store(catAccountKey, account: catAccount)
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        let store = try #require(await ana2.engine.store)
+        let queued = try await store.write { db -> Int64 in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            return try db.int(
+                "SELECT count(*) FROM history_seed WHERE message_id IN (SELECT id FROM message WHERE body = ?)",
+                ["unseeded"]
+            ) ?? 0
+        }
+        #expect(queued == 1)
+        #expect(await logHolds("unseeded", of: "ana", keys: keys) == false)
+
+        // Remove ana's account key from ana2's secret store (leaving cat's key intact).
+        try ana2.secrets.delete(.accountKey(anaAccount))
+        for pub in try ana2.secrets.syncedAccountKeyIDs(anaAccount) {
+            try ana2.secrets.delete(.syncedAccountKey(anaAccount, pub))
+        }
+        try ana2.secrets.deleteLocalAccountKey(anaAccount)
+        for pub in try ana2.secrets.keptAccountKeyIDs(anaAccount) {
+            try ana2.secrets.delete(.keptAccountKey(anaAccount, pub))
+        }
+        try ana2.secrets.deletePendingAccountKey(anaAccount)
+        #expect(try ana2.secrets.accountKeys(anaAccount).isEmpty)
+        #expect(try ana2.secrets.localAccountKey(anaAccount) == nil)
+
+        await #expect(throws: MessagesError.differentAccount) {
+            try await ana2.engine.signInForDevelopment(name: "cat")
+        }
+        try await ana2.engine.confirmAccountSwitch()
+        try await eventually("ana2 is cat and ready", seconds: 30) {
+            let ready = await ana2.probe.account.isReady
+            let id = await ana2.accountID
+            return ready && id == catAccountID
+        }
+
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        await ana2.engine.retryPendingSignOut()
+        try await eventually("pending sign-out completed", seconds: 30) {
+            (try? await ana2.engine.readPendingSignOutIDs())?.isEmpty == true
+        }
+
+        let logs = capturedLogs.snapshot()
+        #expect(logs.count == 1)
+        let line = try #require(logs.first)
+        #expect(line.contains("reason=key_absent"))
+        #expect(line.contains("rows=1"))
+        #expect(!line.contains(anaAccountID))
+        #expect(!line.contains("unseeded"))
+
+        #expect(await logHolds("unseeded", of: "ana", keys: keys) == false)
+        let catRecords = await server.history["cat"] ?? []
+        #expect(catRecords.isEmpty)
+        let catKeys = try #require(await ana2.engine.accountDataKeys())
+        #expect(await logHolds("unseeded", of: "cat", keys: catKeys) == false)
+        await stop(ana1, ana2, ben, cat1)
+    }
+
     /// A phone that read the log with a build before deletion records skipped them as an unknown
     /// kind and marked them seen. After the upgrade (`m10.deleted-for-me` sets the rescan) it
     /// reads the log once more for them and deletes the message.

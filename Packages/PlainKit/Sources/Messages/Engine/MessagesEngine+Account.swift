@@ -1964,7 +1964,6 @@ extension MessagesEngine {
     enum SignOutLeftoversError: Error, Equatable, Sendable {
         case historyOutReadFailed
         case historyOutSealFailed(sealFailures: [String: Int])
-        case accountKeyUnavailable
         case accountMismatch
     }
 
@@ -2410,42 +2409,46 @@ extension MessagesEngine {
     /// well as `history_out`; those records are sealed under the account's key and only go with
     /// that account's own sign-out token, so no other account reads or sends them.
     /// Throws on any unreadable photo, Keychain key, or SQLite settings/history read (including
-    /// `history_seed`) so Sign Out defers or aborts before erasing local data instead of dropping
-    /// unsynced account data.
+    /// `history_seed`) so Sign Out, account switch, and ledger recovery defer or abort before
+    /// erasing local data instead of dropping unsynced account data.
+    ///
+    /// Missing-key rule: a throw from `readOwnAccountKey` is a key that can still arrive; `nil`
+    /// or a replaced key cannot. When the key cannot arrive, capture proceeds without those rows
+    /// (`nil`), and when `strict` is true logs one public line with the unsendable row count.
     func accountDataLeftovers(strict: Bool = false) async throws -> SignOutLeftovers? {
         if storeOpenUnreadable || deviceKeyUnreadable {
             throw MessagesError.server(code: "keychain")
         }
         guard let store, let own else {
-            if strict, self.store != nil {
-                throw SignOutLeftoversError.accountKeyUnavailable
-            }
             return nil
         }
+        // A throw from readOwnAccountKey is a key that can still arrive; nil or a replaced key cannot.
         let readKey = try readOwnAccountKey(own.account)
         let usableKey: AccountKey?
+        let unsendableReason: String
         if let readKey,
            let pinned = trust[own.account]?.head.list.accountKey,
            pinned != readKey.publicKey
         {
             usableKey = nil
-        } else {
+            unsendableReason = "key_replaced"
+        } else if let readKey {
             usableKey = readKey
+            unsendableReason = ""
+        } else {
+            usableKey = nil
+            unsendableReason = "key_absent"
         }
         guard let key = usableKey else {
             guard strict else { return nil }
-            let hasUnsent = try await store.read { db -> Bool in
-                do {
-                    if try db.int("SELECT 1 FROM history_out LIMIT 1") != nil { return true }
-                    if try db.int("SELECT 1 FROM history_seed LIMIT 1") != nil { return true }
-                    if try db.int("SELECT 1 FROM history_forget LIMIT 1") != nil { return true }
-                    return false
-                } catch {
-                    throw SignOutLeftoversError.historyOutReadFailed
-                }
-            }
-            if hasUnsent {
-                throw SignOutLeftoversError.accountKeyUnavailable
+            let rows = (try? await store.read { db -> Int64 in
+                let out = try db.int("SELECT count(*) FROM history_out") ?? 0
+                let seed = try db.int("SELECT count(*) FROM history_seed") ?? 0
+                let forget = try db.int("SELECT count(*) FROM history_forget") ?? 0
+                return out + seed + forget
+            }) ?? 0
+            if rows > 0 {
+                Self.logUnsendableLeftovers(rows: Int(rows), reason: unsendableReason)
             }
             return nil
         }

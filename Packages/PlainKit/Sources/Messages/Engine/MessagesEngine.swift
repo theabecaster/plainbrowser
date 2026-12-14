@@ -152,6 +152,20 @@ actor MessagesEngine: MessagesBackend {
         set { droppedHistoryRowLogBox.hook.withLock { $0 = newValue } }
     }
 
+    private final class UnsendableLeftoversLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let unsendableLeftoversLogBox = UnsendableLeftoversLogBox()
+
+    /// Test seam: receives the exact line logged when `accountDataLeftovers(strict: true)` skips
+    /// unsent history rows because the account key cannot arrive (`key_absent` or `key_replaced`).
+    /// Nil in production. // test seam
+    nonisolated static var unsendableLeftoversLog: (@Sendable (String) -> Void)? {
+        get { unsendableLeftoversLogBox.hook.withLock { $0 } }
+        set { unsendableLeftoversLogBox.hook.withLock { $0 = newValue } }
+    }
+
     #if DEBUG
     private final class HistoryRecordSealerOverrideBox: Sendable {
         let hook = Mutex<(@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))?>(nil)
@@ -175,6 +189,15 @@ actor MessagesEngine: MessagesBackend {
         let line = "messages.signOut dropped unsendable history_out row id=\(recordIDHex) reason=\(reason)"
         log.error("messages.signOut dropped unsendable history_out row id=\(recordIDHex, privacy: .public) reason=\(reason, privacy: .public)")
         droppedHistoryRowLog?(line)
+    }
+
+    /// Logs one public line when `accountDataLeftovers(strict: true)` proceeds without unsent
+    /// history rows because the account key cannot arrive (`key_absent` or `key_replaced`),
+    /// carrying only the row count and reason (no ids, no content).
+    nonisolated static func logUnsendableLeftovers(rows: Int, reason: String) {
+        let line = "messages.leftovers unsendable rows=\(rows) reason=\(reason)"
+        log.error("messages.leftovers unsendable rows=\(rows, privacy: .public) reason=\(reason, privacy: .public)")
+        unsendableLeftoversLog?(line)
     }
 
     /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and

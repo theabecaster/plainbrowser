@@ -2533,7 +2533,8 @@ actor MessagesEngine: MessagesBackend {
                 // An erase the vault cannot back yet (or whose folder-erase marker could not be
                 // written) erases nothing (review rx-code16, C4/A4): the session counts as ended,
                 // so its token is never used again, and the next start, sign-in or Sign Out finishes.
-                if !runLifecycleSync(.signOut) || current.stored != nil {
+                let erased = await runLocalLifecycleWithAsyncLockRetry(.signOut)
+                if !erased || current.stored != nil {
                     current.stored?.invalid = true
                     Self.$bound.withValue(current.key) { saveSession() }
                 } else {
@@ -2998,11 +2999,22 @@ actor MessagesEngine: MessagesBackend {
                 let deleting = s.deletingAccount
                 if let account = s.stored.flatMap({ ID16(uuidString: $0.accountID) }) {
                     let askedGeneration = Int(truncatingIfNeeded: s.key.generation)
-                    MessagesEngine.$bound.withValue(nil) {
-                        _ = runLifecycleSync(
-                            .deleteAccount(account: account, askedGeneration: askedGeneration),
-                            notice: deleting ? nil : .accountDeleted
-                        )
+                    let deleteNotice: MessagesSessionEnd? = deleting ? nil : .accountDeleted
+                    let deleteEvent: AccountLifecycle.Event = .deleteAccount(account: account, askedGeneration: askedGeneration)
+                    let outcome = MessagesEngine.$bound.withValue(nil) {
+                        runLifecycleSyncResult(deleteEvent, notice: deleteNotice)
+                    }
+                    if outcome.lockTimedOut {
+                        // `.recordPendingDelete` is already durable on disk; retry cooperatively
+                        // via the async lock path so account deletion is never dropped on transient
+                        // countdown lock contention (and next `.start` also finishes it if killed).
+                        MessagesEngine.$bound.withValue(nil) {
+                            LifecycleGateContext.$heldEngines.withValue([]) {
+                                _ = Task {
+                                    _ = await self.runLocalLifecycleWithAsyncLockRetry(deleteEvent, notice: deleteNotice)
+                                }
+                            }
+                        }
                     }
                 }
                 return
@@ -3017,8 +3029,7 @@ actor MessagesEngine: MessagesBackend {
             let computedTag = session.flatMap { ID16(uuidString: $0.accountID) }
                 .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
             let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
-            try? countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
-            try? countdownEffectsStore.openSignOutSync(for: signOutTag)
+            persistCountdownSignOutBestEffortSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
             countdownWorkLive = false
             session?.invalid = true
             session?.ended = reason
@@ -3071,8 +3082,7 @@ actor MessagesEngine: MessagesBackend {
             let computedTag = session.flatMap { ID16(uuidString: $0.accountID) }
                 .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
             let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
-            try? countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
-            try? countdownEffectsStore.openSignOutSync(for: signOutTag)
+            persistCountdownSignOutBestEffortSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
             countdownWorkLive = false
             countdownEpochBumps &+= 1
             session?.banned = true

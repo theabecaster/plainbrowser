@@ -30,6 +30,12 @@ public final class CountdownEffectLock: @unchecked Sendable {
         var timeoutTask: Task<Void, Never>?
     }
 
+    private static let lockQueue = DispatchQueue(
+        label: "plain.countdown.effect-lock",
+        qos: .utility,
+        attributes: .concurrent
+    )
+
     private let lockDirectory: URL?
     private let mutex = NSLock()
     private var held = Set<String>()
@@ -83,6 +89,9 @@ public final class CountdownEffectLock: @unchecked Sendable {
     // MARK: In-Process FIFO Async Lock
 
     private func acquireInProcess(key: String, deadline: ContinuousClock.Instant?) async throws {
+        #if DEBUG
+        CountdownLockMainThreadCheck.assertOffMainAndRecord(.effectLock)
+        #endif
         try Task.checkCancellation()
         if mutex.withLock({ held.insert(key).inserted }) { return }
         if let deadline, ContinuousClock.now >= deadline { throw Failure.timedOut }
@@ -163,33 +172,46 @@ public final class CountdownEffectLock: @unchecked Sendable {
         next?.resume()
     }
 
-    // MARK: Cross-Process Timed `flock` (Off Main Thread)
+    // MARK: Cross-Process Timed `flock` (Off Cooperative Pool & Main Thread)
 
     private func acquireFileLock(key: String, deadline: ContinuousClock.Instant?) async throws -> Int32? {
         guard let lockDirectory else { return nil }
+        try Task.checkCancellation()
         let fileURL = lockDirectory.appending(path: Base64URL.encode(Crypto.sha256(Data(key.utf8)).raw.prefix(16)) + ".lock")
-        let fd = await Task.detached(priority: .utility) { () -> Int32 in
-            try? FileManager.default.createDirectory(at: lockDirectory, withIntermediateDirectories: true)
-            let descriptor = open(fileURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-            #if os(iOS)
-            if descriptor >= 0 {
-                try? FileManager.default.setAttributes(
-                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: fileURL.path
-                )
+        let fd: Int32 = await withCheckedContinuation { continuation in
+            Self.lockQueue.async {
+                try? FileManager.default.createDirectory(at: lockDirectory, withIntermediateDirectories: true)
+                let descriptor = open(fileURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+                #if os(iOS)
+                if descriptor >= 0 {
+                    try? FileManager.default.setAttributes(
+                        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: fileURL.path
+                    )
+                }
+                #endif
+                continuation.resume(returning: descriptor)
             }
-            #endif
-            return descriptor
-        }.value
+        }
         guard fd >= 0 else { throw Failure.lockUnavailable }
 
+        let poll = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
         while true {
-            let attempt = await Task.detached(priority: .utility) { () -> (acquired: Bool, retryable: Bool) in
-                if flock(fd, LOCK_EX | LOCK_NB) == 0 { return (true, false) }
-                let code = errno
-                return (false, code == EWOULDBLOCK || code == EINTR)
-            }.value
-            if attempt.acquired { return fd }
-            guard attempt.retryable else {
+            if Task.isCancelled {
+                await Self.releaseFD(fd, unlock: false)
+                throw CancellationError()
+            }
+            let code: Int32 = await withCheckedContinuation { continuation in
+                Self.lockQueue.async {
+                    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                        continuation.resume(returning: 0)
+                    } else {
+                        continuation.resume(returning: errno)
+                    }
+                }
+            }
+            if code == 0 { return fd }
+            if code == EINTR { continue }
+            guard code == EWOULDBLOCK || code == EAGAIN else {
                 await Self.releaseFD(fd, unlock: false)
                 throw Failure.lockUnavailable
             }
@@ -198,7 +220,6 @@ public final class CountdownEffectLock: @unchecked Sendable {
                 await Self.releaseFD(fd, unlock: false)
                 throw Failure.timedOut
             }
-            let poll = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
             do {
                 try await Task.sleep(for: remaining.map { min($0, poll) } ?? poll)
             } catch {
@@ -209,9 +230,12 @@ public final class CountdownEffectLock: @unchecked Sendable {
     }
 
     private static func releaseFD(_ fd: Int32, unlock: Bool) async {
-        await Task.detached(priority: .utility) {
-            if unlock { _ = flock(fd, LOCK_UN) }
-            _ = close(fd)
-        }.value
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Self.lockQueue.async {
+                if unlock { _ = flock(fd, LOCK_UN) }
+                _ = close(fd)
+                continuation.resume()
+            }
+        }
     }
 }

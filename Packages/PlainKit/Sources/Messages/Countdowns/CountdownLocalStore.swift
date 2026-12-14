@@ -324,9 +324,11 @@ extension MessagesEngine {
     @discardableResult
     func saveCountdownLocalState(_ state: CountdownLocalState, for key: String, accountTag: String, nowMs: UInt64? = nil) async -> Bool {
         await boot()
-        guard let store, let account = own?.account, !accountTag.isEmpty, !key.isEmpty,
-              CountdownAccountTag.make(account: account, readingFrom: config.secrets) == accountTag,
-              !countdownEffectsStore.isSignOutOpenSync(for: accountTag)
+        guard !accountTag.isEmpty, !key.isEmpty else { return false }
+        let signOutOpen = await countdownEffectsStore.isSignOutOpen(for: accountTag)
+        guard !signOutOpen,
+              let store, let account = own?.account,
+              CountdownAccountTag.make(account: account, readingFrom: config.secrets) == accountTag
         else { return false }
         do {
             try await CountdownLocalStore.save(state, for: key, accountTag: accountTag, nowMs: nowMs, in: store.base)

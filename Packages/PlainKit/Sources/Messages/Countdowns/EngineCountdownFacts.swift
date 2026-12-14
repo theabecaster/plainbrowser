@@ -213,7 +213,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             try? await CountdownLocalStore.stampAndPruneKnown(nowMs: sampledServerNow, in: store)
         }
         let effectsNowMs = sampledServerNow ?? wallNowMs
-        let effectsGen = effectsStore.generation(for: accountTag)
+        let effectsGen = await effectsStore.currentGeneration(for: accountTag)
         let accountEffects = await effectsStore.entry(for: accountTag, nowMs: effectsNowMs)
         let signOutOpen = await effectsStore.openSignOutAccountTag(preferred: accountTag)
 
@@ -273,8 +273,14 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         expectedGeneration: UInt64?
     ) async {
         guard let tag = accountTag, !tag.isEmpty, !key.isEmpty else { return }
-        let writeGen = expectedGeneration ?? effectsStore.generation(for: tag)
-        guard effectsStore.generation(for: tag) == writeGen else { return }
+        let writeGen: UInt64
+        if let expectedGeneration {
+            writeGen = expectedGeneration
+        } else {
+            writeGen = await effectsStore.currentGeneration(for: tag)
+        }
+        let currentGen = await effectsStore.currentGeneration(for: tag)
+        guard currentGen == writeGen else { return }
         let sampledServerNow = clock.sampledServerNowMs()
         let effectsNowMs = sampledServerNow ?? clock.wallNowMs()
         let savedToEngine = await engine.saveCountdownLocalState(state, for: key, accountTag: tag, nowMs: sampledServerNow)
@@ -471,7 +477,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     }
 
     public func hasDurableCountdownWorkOnDisk() async -> Bool {
-        if effectsStore.openSignOutAccountTagSync() != nil {
+        let openSignOut = await effectsStore.openSignOutAccountTag()
+        if openSignOut != nil {
             return true
         }
         let journal = await resolvedIntakeJournal()

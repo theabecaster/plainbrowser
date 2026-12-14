@@ -370,7 +370,7 @@ extension MessagesEngine {
         if let previousAccount = current.stored.flatMap({ ID16(uuidString: $0.accountID) }) {
             let previousTag = CountdownAccountTag.make(account: previousAccount, readingFrom: config.secrets)
             let markTag = (previousTag?.isEmpty == false) ? previousTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
-            try? countdownIntakeJournal?.markAllTapsLostSync(for: markTag, retiringEpoch: currentBatchEpoch)
+            markCountdownTapsLostBestEffortSync(for: markTag, retiringEpoch: currentBatchEpoch)
             // Account switch replacing a session directly: remove the old account's delivered
             // countdown notifications off the main thread while leaving non-countdown rows and
             // other accounts' rows untouched (lead ruling: mismatched-tag rows at the source).
@@ -3050,9 +3050,14 @@ extension MessagesEngine {
     /// `notice` is the line the signed-out Passport shows (an account deleted elsewhere).
     @discardableResult
     func eraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) async -> Bool {
-        await withLifecycleGateSync {
-            self.eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice)
+        let event: AccountLifecycle.Event
+        if deleteAccountKey {
+            guard let account = current.stored.flatMap({ ID16(uuidString: $0.accountID) }) else { return false }
+            event = .deleteAccount(account: account, askedGeneration: lifecycleGeneration)
+        } else {
+            event = .endLocal
         }
+        return await runLocalLifecycleWithAsyncLockRetry(event, notice: notice)
     }
 
     /// The checkpoint a scan brought with `key`, if this session has one for it and `joinRevoked`
@@ -3400,13 +3405,14 @@ extension MessagesEngine {
     }
 
     /// Plans and executes a purely local lifecycle event synchronously with no suspension point
-    /// (used by `bootOnce`'s interrupted sign-out, `eraseLocalNow`, and `handleSessionError`).
-    @discardableResult
-    func runLifecycleSync(
+    /// (used by synchronous actor handlers such as `handleSessionError` and `eraseLocalNow`).
+    /// Returns both whether the event succeeded and whether `.erase` hit a transient countdown
+    /// lock timeout so the caller can schedule an async retry without dropping work.
+    func runLifecycleSyncResult(
         _ event: AccountLifecycle.Event,
         notice: MessagesSessionEnd? = nil,
         endedTokenRaw: Data? = nil
-    ) -> Bool {
+    ) -> (succeeded: Bool, lockTimedOut: Bool) {
         MessagesEngine.$bound.withValue(nil) {
             let endedToken: (id: ID16, raw: Data)? = endedTokenRaw.flatMap { raw in
                 AccountLifecycle.tokenID(of: raw).map { ($0, raw) }
@@ -3414,12 +3420,75 @@ extension MessagesEngine {
             let driver = LifecycleDriver(engine: self, eraseNotice: notice, endedToken: endedToken)
             do {
                 _ = try executeLifecycleLocalPrefixSync(event, driver: driver)
-                if driver.eraseError() != nil { return false }
-                return true
+                if let eraseErr = driver.eraseError() {
+                    return (false, Self.isCountdownLockTimeout(eraseErr))
+                }
+                return (true, false)
+            } catch where Self.isCountdownLockTimeout(error) {
+                return (false, true)
             } catch {
                 let site: StaticString = if case .deleteAccount = event { "messages.deleteAccount" } else { "messages.resetProof" }
                 Self.logFailure(site, error)
-                return false
+                return (false, false)
+            }
+        }
+    }
+
+    @discardableResult
+    func runLifecycleSync(
+        _ event: AccountLifecycle.Event,
+        notice: MessagesSessionEnd? = nil,
+        endedTokenRaw: Data? = nil
+    ) -> Bool {
+        runLifecycleSyncResult(event, notice: notice, endedTokenRaw: endedTokenRaw).succeeded
+    }
+
+    /// Runs a purely local lifecycle event under the FIFO lifecycle gate, retrying cooperatively
+    /// via `persistCountdownSignOutIntentAsync()` if `.erase` hits immediate sync lock contention.
+    @discardableResult
+    func runLocalLifecycleWithAsyncLockRetry(
+        _ event: AccountLifecycle.Event,
+        notice: MessagesSessionEnd? = nil
+    ) async -> Bool {
+        let acquired = await enterLifecycleGate()
+        var held = LifecycleGateContext.heldEngines
+        held.insert(lifecycleGateID)
+        return await MessagesEngine.$bound.withValue(nil) {
+            await LifecycleGateContext.$heldEngines.withValue(held) {
+                defer { if acquired { self.leaveLifecycleGate() } }
+                let driver = LifecycleDriver(engine: self, eraseNotice: notice)
+                var lockTimedOut = false
+                do {
+                    _ = try self.executeLifecycleLocalPrefixSync(event, driver: driver)
+                    if let eraseErr = driver.eraseError() {
+                        if Self.isCountdownLockTimeout(eraseErr) {
+                            lockTimedOut = true
+                        } else {
+                            return false
+                        }
+                    } else {
+                        return true
+                    }
+                } catch where Self.isCountdownLockTimeout(error) {
+                    lockTimedOut = true
+                } catch {
+                    let site: StaticString = if case .deleteAccount = event { "messages.deleteAccount" } else { "messages.resetProof" }
+                    Self.logFailure(site, error)
+                    return false
+                }
+                guard lockTimedOut else { return false }
+                let keyAtTry = self.current.key
+                do {
+                    let tag = try await self.persistCountdownSignOutIntentAsync()
+                    driver.clearEraseError()
+                    driver.setPrepersistedCountdownSignOut(tag: tag, key: keyAtTry)
+                    _ = try self.executeLifecycleLocalPrefixSync(event, driver: driver)
+                    return driver.eraseError() == nil
+                } catch {
+                    let site: StaticString = if case .deleteAccount = event { "messages.deleteAccount" } else { "messages.resetProof" }
+                    Self.logFailure(site, error)
+                    return false
+                }
             }
         }
     }
@@ -3444,7 +3513,11 @@ extension MessagesEngine {
             state: state,
             event: event,
             perform: { try performLifecycleStep($0, driver: driver) },
-            onContinueError: { Self.logFailure(Self.lifecycleLogSite(for: $0), $1) }
+            onContinueError: {
+                if !Self.isCountdownLockTimeout($1) {
+                    Self.logFailure(Self.lifecycleLogSite(for: $0), $1)
+                }
+            }
         )
     }
 
@@ -3455,13 +3528,37 @@ extension MessagesEngine {
         if !LifecycleGateContext.heldEngines.contains(lifecycleGateID) {
             await reconcileSessionItem()
         }
-        return try await withThrowingLifecycleGateSync {
-            if case .start = event {
-                driver.setAllowEraseNotice(false)
-            } else {
-                driver.setAllowEraseNotice(true)
+        let acquired = await enterLifecycleGate()
+        var held = LifecycleGateContext.heldEngines
+        held.insert(lifecycleGateID)
+        return try await MessagesEngine.$bound.withValue(nil) {
+            try await LifecycleGateContext.$heldEngines.withValue(held) {
+                defer { if acquired { self.leaveLifecycleGate() } }
+                if case .start = event {
+                    driver.setAllowEraseNotice(false)
+                } else {
+                    driver.setAllowEraseNotice(true)
+                }
+                var firstTail: [AccountLifecycle.PlannedStep]?
+                do {
+                    let tail = try self.executeLifecycleLocalPrefixSync(event, driver: driver)
+                    if let eraseErr = driver.eraseError(), Self.isCountdownLockTimeout(eraseErr) {
+                        firstTail = nil
+                    } else {
+                        firstTail = tail
+                    }
+                } catch where Self.isCountdownLockTimeout(error) {
+                    firstTail = nil
+                }
+                if let firstTail {
+                    return firstTail
+                }
+                let keyAtTry = self.current.key
+                let tag = try await self.persistCountdownSignOutIntentAsync()
+                driver.clearEraseError()
+                driver.setPrepersistedCountdownSignOut(tag: tag, key: keyAtTry)
+                return try self.executeLifecycleLocalPrefixSync(event, driver: driver)
             }
-            return try self.executeLifecycleLocalPrefixSync(event, driver: driver)
         }
     }
 
@@ -3469,12 +3566,40 @@ extension MessagesEngine {
         _ steps: [AccountLifecycle.PlannedStep],
         driver: LifecycleDriver
     ) async throws {
-        try await withThrowingLifecycleGateSync {
-            try AccountLifecycle.executeSync(
-                steps,
-                perform: { try self.performLifecycleStep($0, driver: driver) },
-                onContinueError: { Self.logFailure(Self.lifecycleLogSite(for: $0), $1) }
-            )
+        let acquired = await enterLifecycleGate()
+        var held = LifecycleGateContext.heldEngines
+        held.insert(lifecycleGateID)
+        try await MessagesEngine.$bound.withValue(nil) {
+            try await LifecycleGateContext.$heldEngines.withValue(held) {
+                defer { if acquired { self.leaveLifecycleGate() } }
+                var needsAsyncRetry = false
+                do {
+                    try AccountLifecycle.executeSync(
+                        steps,
+                        perform: { try self.performLifecycleStep($0, driver: driver) },
+                        onContinueError: {
+                            if !Self.isCountdownLockTimeout($1) {
+                                Self.logFailure(Self.lifecycleLogSite(for: $0), $1)
+                            }
+                        }
+                    )
+                    if let eraseErr = driver.eraseError(), Self.isCountdownLockTimeout(eraseErr) {
+                        needsAsyncRetry = true
+                    }
+                } catch where Self.isCountdownLockTimeout(error) {
+                    needsAsyncRetry = true
+                }
+                guard needsAsyncRetry else { return }
+                let keyAtTry = self.current.key
+                let tag = try await self.persistCountdownSignOutIntentAsync()
+                driver.clearEraseError()
+                driver.setPrepersistedCountdownSignOut(tag: tag, key: keyAtTry)
+                try AccountLifecycle.executeSync(
+                    steps,
+                    perform: { try self.performLifecycleStep($0, driver: driver) },
+                    onContinueError: { Self.logFailure(Self.lifecycleLogSite(for: $0), $1) }
+                )
+            }
         }
     }
 
@@ -3624,6 +3749,7 @@ extension MessagesEngine {
             try vault.keepCheck(raw)
 
         case .releaseCheck(let expectedTokenID, let expectedEpoch):
+            if let eraseErr = driver.eraseError(), Self.isCountdownLockTimeout(eraseErr) { return }
             guard lifecycleGeneration == expectedEpoch else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
@@ -3730,11 +3856,15 @@ extension MessagesEngine {
             // Durably mark journal taps lost and open the countdown sign-out intent BEFORE writing
             // `pending-folder-erase` or removing store files/secrets (L2 r1 #5, L2 r2 F4a, F7).
             let signOutTag: String
-            do {
-                signOutTag = try persistCountdownSignOutIntent()
-            } catch {
-                driver.recordEraseError(error)
-                throw error
+            if let prepersisted = driver.prepersistedCountdownSignOutTag(for: current.key) {
+                signOutTag = prepersisted
+            } else {
+                do {
+                    signOutTag = try persistCountdownSignOutIntent()
+                } catch {
+                    driver.recordEraseError(error)
+                    throw error
+                }
             }
             if current.stored != nil || preEraseFiles.anyPresent {
                 try savePendingFolderErase(true)
@@ -3771,6 +3901,7 @@ extension MessagesEngine {
             }
 
         case .deleteEverything(let account, let scope):
+            if let eraseErr = driver.eraseError(), Self.isCountdownLockTimeout(eraseErr) { return }
             let effectiveScope: AccountLifecycle.DeletionScope =
                 (scope == .wholeVault && (current.stored == nil || current.stored?.accountID == account.uuidString))
                 ? .wholeVault
@@ -3948,48 +4079,95 @@ extension MessagesEngine {
         }
     }
 
+    private func runFinishStatusCheckSync(
+        id: ID16,
+        reply: AccountLifecycle.StatusReply,
+        context: AccountLifecycle.StatusContext,
+        driver: LifecycleDriver,
+        suppressTimeoutLog: Bool
+    ) -> (listedLive: Bool, lockTimedOut: Bool) {
+        guard vaultGeneration == context.generation else { return (false, false) }
+        let snapshot = driver.statusSnapshot()
+        guard let raw = snapshot.tokens[id], !snapshot.checkUnreadable else { return (false, false) }
+        let currentCheck: Data?
+        do {
+            currentCheck = try vault.check()
+        } catch {
+            return (false, false)
+        }
+        let isActiveCheck = raw == snapshot.check
+            && current.key == snapshot.key
+            && lifecycleGeneration == context.epoch
+            && current.stored?.accountID == snapshot.account
+            && current.stored?.invalid == true
+            && currentCheck == snapshot.check
+        let word = AccountLifecycle.resolveStatusWord(from: reply, isActiveCheck: isActiveCheck)
+        if case .sessionInvalid(_, _, _, let reason) = reply {
+            driver.setLastStatusEndReason(Self.sessionEndReason(reason))
+        } else {
+            driver.setLastStatusEndReason(nil)
+        }
+        driver.setAllowEraseNotice(true)
+        let state = lifecycleState()
+        driver.setPlannedPendingFolderErase(
+            state.unreadable.contains(.pendingFolderErase) ? nil : state.pendingFolderErase
+        )
+        let listedLive = AccountLifecycle.runAnsweredSync(
+            id: id,
+            word: word,
+            state: state,
+            noteLiveToken: { self.liveTokens.insert($0) },
+            clearLiveToken: { self.liveTokens.remove($0) },
+            perform: { try self.performLifecycleStep($0, driver: driver) },
+            onContinueError: {
+                if !(suppressTimeoutLog && Self.isCountdownLockTimeout($1)) {
+                    Self.logFailure(Self.lifecycleLogSite(for: $0), $1)
+                }
+            }
+        )
+        let lockTimedOut = driver.eraseError().map(Self.isCountdownLockTimeout) ?? false
+        return (listedLive, lockTimedOut)
+    }
+
     func finishStatusCheck(
         id: ID16,
         reply: AccountLifecycle.StatusReply,
         context: AccountLifecycle.StatusContext,
         driver: LifecycleDriver
     ) async -> Bool {
-        await withLifecycleGateSync {
-            guard self.vaultGeneration == context.generation else { return false }
-            let snapshot = driver.statusSnapshot()
-            guard let raw = snapshot.tokens[id], !snapshot.checkUnreadable else { return false }
-            let currentCheck: Data?
-            do {
-                currentCheck = try self.vault.check()
-            } catch {
-                return false
+        let acquired = await enterLifecycleGate()
+        var held = LifecycleGateContext.heldEngines
+        held.insert(lifecycleGateID)
+        return await MessagesEngine.$bound.withValue(nil) {
+            await LifecycleGateContext.$heldEngines.withValue(held) {
+                defer { if acquired { self.leaveLifecycleGate() } }
+                let first = self.runFinishStatusCheckSync(
+                    id: id,
+                    reply: reply,
+                    context: context,
+                    driver: driver,
+                    suppressTimeoutLog: true
+                )
+                guard first.lockTimedOut else { return first.listedLive }
+                let keyAtTry = self.current.key
+                do {
+                    let tag = try await self.persistCountdownSignOutIntentAsync()
+                    driver.clearEraseError()
+                    driver.setPrepersistedCountdownSignOut(tag: tag, key: keyAtTry)
+                    return self.runFinishStatusCheckSync(
+                        id: id,
+                        reply: reply,
+                        context: context,
+                        driver: driver,
+                        suppressTimeoutLog: false
+                    ).listedLive
+                } catch {
+                    // Pending delete is already durably recorded on disk (`localErased = false`),
+                    // so the next `.start` pass completes `.erase` and `.deleteEverything`.
+                    Self.logFailure("messages.deleteAccount", error)
+                    return first.listedLive
+                }
             }
-            let isActiveCheck = raw == snapshot.check
-                && self.current.key == snapshot.key
-                && self.lifecycleGeneration == context.epoch
-                && self.current.stored?.accountID == snapshot.account
-                && self.current.stored?.invalid == true
-                && currentCheck == snapshot.check
-            let word = AccountLifecycle.resolveStatusWord(from: reply, isActiveCheck: isActiveCheck)
-            if case .sessionInvalid(_, _, _, let reason) = reply {
-                driver.setLastStatusEndReason(Self.sessionEndReason(reason))
-            } else {
-                driver.setLastStatusEndReason(nil)
-            }
-            driver.setAllowEraseNotice(true)
-            let state = self.lifecycleState()
-            driver.setPlannedPendingFolderErase(
-                state.unreadable.contains(.pendingFolderErase) ? nil : state.pendingFolderErase
-            )
-            return AccountLifecycle.runAnsweredSync(
-                id: id,
-                word: word,
-                state: state,
-                noteLiveToken: { self.liveTokens.insert($0) },
-                clearLiveToken: { self.liveTokens.remove($0) },
-                perform: { try self.performLifecycleStep($0, driver: driver) },
-                onContinueError: { Self.logFailure(Self.lifecycleLogSite(for: $0), $1) }
-            )
         }
     }
 
@@ -4038,30 +4216,73 @@ extension MessagesEngine {
         }
     }
 
+    private func runFinishSignOutOnServerSync(
+        ticket: AccountLifecycle.SignOutTicket,
+        confirmation: AccountLifecycle.SignOutConfirmation?,
+        driver: LifecycleDriver,
+        suppressTimeoutLog: Bool
+    ) -> Bool {
+        guard let confirmation else {
+            signingOutIDs.remove(ticket.id)
+            return false
+        }
+        let effectiveWord = vaultGeneration == ticket.generation ? confirmation.word : nil
+        let state = lifecycleState()
+        driver.setPlannedPendingFolderErase(
+            state.unreadable.contains(.pendingFolderErase) ? nil : state.pendingFolderErase
+        )
+        AccountLifecycle.runSignOutConfirmedSync(
+            id: ticket.id,
+            word: effectiveWord,
+            state: state,
+            clearLiveToken: { self.liveTokens.remove($0) },
+            cancelSignOutInFlight: { self.signingOutIDs.remove($0) },
+            perform: { try self.performLifecycleStep($0, driver: driver) },
+            onContinueError: {
+                if !(suppressTimeoutLog && Self.isCountdownLockTimeout($1)) {
+                    Self.logFailure(Self.lifecycleLogSite(for: $0), $1)
+                }
+            }
+        )
+        return driver.eraseError().map(Self.isCountdownLockTimeout) ?? false
+    }
+
     func finishSignOutOnServer(
         ticket: AccountLifecycle.SignOutTicket,
         confirmation: AccountLifecycle.SignOutConfirmation?,
         driver: LifecycleDriver
     ) async {
-        await withLifecycleGateSync {
-            guard let confirmation else {
-                self.signingOutIDs.remove(ticket.id)
-                return
+        let acquired = await enterLifecycleGate()
+        var held = LifecycleGateContext.heldEngines
+        held.insert(lifecycleGateID)
+        await MessagesEngine.$bound.withValue(nil) {
+            await LifecycleGateContext.$heldEngines.withValue(held) {
+                defer { if acquired { self.leaveLifecycleGate() } }
+                let timedOut = self.runFinishSignOutOnServerSync(
+                    ticket: ticket,
+                    confirmation: confirmation,
+                    driver: driver,
+                    suppressTimeoutLog: true
+                )
+                guard timedOut else { return }
+                let keyAtTry = self.current.key
+                do {
+                    let tag = try await self.persistCountdownSignOutIntentAsync()
+                    self.signingOutIDs.insert(ticket.id)
+                    driver.clearEraseError()
+                    driver.setPrepersistedCountdownSignOut(tag: tag, key: keyAtTry)
+                    _ = self.runFinishSignOutOnServerSync(
+                        ticket: ticket,
+                        confirmation: confirmation,
+                        driver: driver,
+                        suppressTimeoutLog: false
+                    )
+                } catch {
+                    // `runSignOutConfirmedSync` aborted before `.dropPending` and cleared
+                    // `signingOutIDs`, so the pending sign-out stays on disk for the next pass.
+                    Self.logFailure("messages.pendingSignOut", error)
+                }
             }
-            let effectiveWord = self.vaultGeneration == ticket.generation ? confirmation.word : nil
-            let state = self.lifecycleState()
-            driver.setPlannedPendingFolderErase(
-                state.unreadable.contains(.pendingFolderErase) ? nil : state.pendingFolderErase
-            )
-            AccountLifecycle.runSignOutConfirmedSync(
-                id: ticket.id,
-                word: effectiveWord,
-                state: state,
-                clearLiveToken: { self.liveTokens.remove($0) },
-                cancelSignOutInFlight: { self.signingOutIDs.remove($0) },
-                perform: { try self.performLifecycleStep($0, driver: driver) },
-                onContinueError: { Self.logFailure(Self.lifecycleLogSite(for: $0), $1) }
-            )
         }
     }
 
@@ -4450,16 +4671,28 @@ extension MessagesEngine {
     }
 
     /// `eraseLocal` without a suspension point, routed through the lifecycle planner.
+    /// Schedules an async retry if `.erase` hits transient countdown lock contention so work is
+    /// never dropped.
     @discardableResult
     func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) -> Bool {
+        let event: AccountLifecycle.Event
         if deleteAccountKey {
             guard let account = current.stored.flatMap({ ID16(uuidString: $0.accountID) }) else { return false }
-            return runLifecycleSync(
-                .deleteAccount(account: account, askedGeneration: lifecycleGeneration),
-                notice: notice
-            )
+            event = .deleteAccount(account: account, askedGeneration: lifecycleGeneration)
+        } else {
+            event = .endLocal
         }
-        return runLifecycleSync(.endLocal, notice: notice)
+        let outcome = runLifecycleSyncResult(event, notice: notice)
+        if outcome.lockTimedOut {
+            MessagesEngine.$bound.withValue(nil) {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    _ = Task {
+                        _ = await self.runLocalLifecycleWithAsyncLockRetry(event, notice: notice)
+                    }
+                }
+            }
+        }
+        return outcome.succeeded
     }
 
     /// Reconciles armed countdown records against what rang while Plain was away while the store
@@ -4473,21 +4706,106 @@ extension MessagesEngine {
         await runner.reconcileArmedBeforeSignOut(accountTag: signOutTag)
     }
 
-    /// Captures the signing-out account's countdown tag (failing closed to wildcard when unavailable),
-    /// marks every pending journal tap lost, and durably writes + verifies the open sign-out intent
-    /// before any destructive erasure step (L2 r1 #5, L2 r2 F4a, Ruling A, F7).
-    private func persistCountdownSignOutIntent() throws -> String {
+    private nonisolated static func isCountdownLockTimeout(_ error: any Error) -> Bool {
+        if let journalError = error as? CountdownIntakeJournal.Failure, journalError == .lockTimedOut {
+            return true
+        }
+        if let effectsError = error as? CountdownAccountEffectsStore.PersistenceError, effectsError == .lockTimedOut {
+            return true
+        }
+        return false
+    }
+
+    private func resolveCountdownSignOutTag() -> String {
         let account = current.stored.flatMap { ID16(uuidString: $0.accountID) }
         let computedTag = account.flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
-        let signOutTag: String
         if let computedTag, !computedTag.isEmpty {
-            signOutTag = computedTag
-        } else {
-            signOutTag = CountdownAccountEffectsStore.anyAccountSignOutTag
+            return computedTag
         }
+        return CountdownAccountEffectsStore.anyAccountSignOutTag
+    }
+
+    /// Captures the signing-out account's countdown tag (failing closed to wildcard when unavailable),
+    /// marks every pending journal tap lost, and durably writes + verifies the open sign-out intent
+    /// before any destructive erasure step (L2 r1 #5, L2 r2 F4a, Ruling A, F7). Nonblocking: throws
+    /// `.lockTimedOut` immediately if contended so async lifecycle callers retry cooperatively off
+    /// the cooperative thread pool.
+    private func persistCountdownSignOutIntent() throws -> String {
+        let signOutTag = resolveCountdownSignOutTag()
         try countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
         try countdownEffectsStore.openSignOutSync(for: signOutTag)
         return signOutTag
+    }
+
+    /// Cooperative async counterpart to `persistCountdownSignOutIntent()` that waits up to the
+    /// full lock deadline off the cooperative thread pool before failing closed.
+    private func persistCountdownSignOutIntentAsync() async throws -> String {
+        let signOutTag = resolveCountdownSignOutTag()
+        let retiringEpoch = currentBatchEpoch
+        if let journal = countdownIntakeJournal {
+            try await journal.markAllTapsLost(for: signOutTag, retiringEpoch: retiringEpoch)
+        }
+        try await countdownEffectsStore.setSignOutOpen(for: signOutTag)
+        return signOutTag
+    }
+
+    /// Nonblocking synchronous best-effort journal tap retirement for synchronous actor handlers,
+    /// falling back to a cooperative async task with bounded lock-timeout backoff on contention.
+    func markCountdownTapsLostBestEffortSync(for accountTag: String, retiringEpoch: Int) {
+        guard let journal = countdownIntakeJournal else { return }
+        do {
+            try journal.markAllTapsLostSync(for: accountTag, retiringEpoch: retiringEpoch)
+        } catch CountdownIntakeJournal.Failure.lockTimedOut {
+            MessagesEngine.$bound.withValue(nil) {
+                _ = Task {
+                    for delay in [0.0] + CountdownChoices.lockTimeoutRetryBackoff {
+                        if delay > 0 {
+                            try? await Task.sleep(for: .seconds(delay))
+                        }
+                        guard !Task.isCancelled else { return }
+                        do {
+                            try await journal.markAllTapsLost(for: accountTag, retiringEpoch: retiringEpoch)
+                            return
+                        } catch CountdownIntakeJournal.Failure.lockTimedOut {
+                            continue
+                        } catch {
+                            return
+                        }
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    /// Nonblocking synchronous best-effort countdown sign-out persistence for synchronous actor
+    /// handlers (`session_invalid`, `account_banned`), falling back to cooperative async tasks with
+    /// bounded lock-timeout backoff on contention so no cooperative thread blocks and work is not
+    /// dropped.
+    func persistCountdownSignOutBestEffortSync(for signOutTag: String, retiringEpoch: Int) {
+        markCountdownTapsLostBestEffortSync(for: signOutTag, retiringEpoch: retiringEpoch)
+        let effectsStore = countdownEffectsStore
+        do {
+            try effectsStore.openSignOutSync(for: signOutTag)
+        } catch CountdownAccountEffectsStore.PersistenceError.lockTimedOut {
+            MessagesEngine.$bound.withValue(nil) {
+                _ = Task {
+                    for delay in [0.0] + CountdownChoices.lockTimeoutRetryBackoff {
+                        if delay > 0 {
+                            try? await Task.sleep(for: .seconds(delay))
+                        }
+                        guard !Task.isCancelled else { return }
+                        do {
+                            try await effectsStore.setSignOutOpen(for: signOutTag)
+                            return
+                        } catch CountdownAccountEffectsStore.PersistenceError.lockTimedOut {
+                            continue
+                        } catch {
+                            return
+                        }
+                    }
+                }
+            }
+        } catch {}
     }
 
     /// Executes the `.erase(deleteAccountKey:expected:)` step: clears local Messages state, store,
@@ -4503,7 +4821,9 @@ extension MessagesEngine {
         if let persistedCountdownSignOutTag {
             signOutTag = persistedCountdownSignOutTag
         } else {
-            signOutTag = (try? persistCountdownSignOutIntent()) ?? CountdownAccountEffectsStore.anyAccountSignOutTag
+            let fallbackTag = resolveCountdownSignOutTag()
+            persistCountdownSignOutBestEffortSync(for: fallbackTag, retiringEpoch: currentBatchEpoch)
+            signOutTag = fallbackTag
         }
         let erasingKey = current.key
         let erasingTokenID: ID16? = current.token.flatMap(Base64URL.decode).flatMap(AccountLifecycle.tokenID(of:))
@@ -5018,13 +5338,12 @@ extension MessagesEngine {
         if s.stored?.banned != banned || s.stored?.bannedRule != (banned ? status.rule : nil) {
             let becameBanned = banned && s.stored?.banned != true
             let signOutTag: String?
+            let retiringEpoch = currentBatchEpoch
             if becameBanned {
                 let computed = s.stored.flatMap { ID16(uuidString: $0.accountID) }
                     .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
                 let resolved = (computed?.isEmpty == false) ? computed! : CountdownAccountEffectsStore.anyAccountSignOutTag
                 signOutTag = resolved
-                try? countdownIntakeJournal?.markAllTapsLostSync(for: resolved, retiringEpoch: currentBatchEpoch)
-                try? countdownEffectsStore.openSignOutSync(for: resolved)
                 countdownWorkLive = false
                 countdownEpochBumps &+= 1
             } else {
@@ -5038,7 +5357,13 @@ extension MessagesEngine {
             saveSession()
             if banned { stopLoops() }
             emitAccount()
-            if becameBanned { notifyCountdownSignOut(accountTag: signOutTag) }
+            if becameBanned, let resolved = signOutTag {
+                if let journal = countdownIntakeJournal {
+                    try? await journal.markAllTapsLost(for: resolved, retiringEpoch: retiringEpoch)
+                }
+                try? await countdownEffectsStore.setSignOutOpen(for: resolved)
+                notifyCountdownSignOut(accountTag: resolved)
+            }
             if !banned { await resume() }
         }
         return true
@@ -5123,6 +5448,7 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         var signOutUnsaved: MessagesEngine.SignOutLeftovers?
         var capturedDeviceRemoval: MessagesEngine.DeviceRemoval?
         var eraseError: (any Error)?
+        var prepersistedCountdownSignOut: (tag: String, key: SessionKey)?
         var replacedKey: SessionKey?
         var allowEraseNotice = true
         var lastStatusEndReason: MessagesSessionEnd?
@@ -5258,6 +5584,21 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
 
     func eraseError() -> (any Error)? {
         runState.withLock { $0.eraseError }
+    }
+
+    func clearEraseError() {
+        runState.withLock { $0.eraseError = nil }
+    }
+
+    func setPrepersistedCountdownSignOut(tag: String, key: SessionKey) {
+        runState.withLock { $0.prepersistedCountdownSignOut = (tag: tag, key: key) }
+    }
+
+    func prepersistedCountdownSignOutTag(for key: SessionKey) -> String? {
+        runState.withLock { state in
+            guard let prepersisted = state.prepersistedCountdownSignOut, prepersisted.key == key else { return nil }
+            return prepersisted.tag
+        }
     }
 
     func setReplacedKey(_ key: SessionKey) {

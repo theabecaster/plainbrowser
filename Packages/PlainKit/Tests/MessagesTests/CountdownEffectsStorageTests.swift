@@ -1595,7 +1595,7 @@ import Testing
 
         var nilMarkLostThrew = false
         do {
-            try nilJournal.markAllTapsLostSync(for: "acctA")
+            try await nilJournal.markAllTapsLost(for: "acctA")
         } catch let err as CountdownIntakeJournal.Failure {
             nilMarkLostThrew = (err == .missingContainerURL)
         }
@@ -1836,7 +1836,7 @@ import Testing
         )
 
         // Mark only acctA's pending taps lost; cuts and acctB must stay untouched across relaunch.
-        try journal1.markAllTapsLostSync(for: "acctA")
+        try await journal1.markAllTapsLost(for: "acctA")
 
         let journal2 = CountdownIntakeJournal(directory: dir)
         let entriesA = try await journal2.entries(for: "acctA")
@@ -1875,7 +1875,7 @@ import Testing
         _ = try await journal3.appendTap(
             accountTag: "acctKeep", key: "kKeep", answer: .late, momentServerMs: 3_100, tappedWallMs: 3_100
         )
-        try journal3.markAllTapsLostSync(
+        try await journal3.markAllTapsLost(
             for: CountdownAccountEffectsStore.anyAccountSignOutTag,
             keepingAccountTag: "acctKeep"
         )
@@ -2057,7 +2057,7 @@ import Testing
 
             var markLostCorrupt = false
             do {
-                try instance.markAllTapsLostSync(for: "acctA")
+                try await instance.markAllTapsLost(for: "acctA")
             } catch let err as CountdownIntakeJournal.Failure {
                 markLostCorrupt = (err == .corruptJournal)
             }
@@ -3296,6 +3296,22 @@ import Testing
         let syncFailure = try #require(syncResultInner)
         #expect(syncFailure == CountdownIntakeJournal.Failure.lockTimedOut)
 
+        let syncMarkLostOpt = try await awaitBounded("F9 journal sync markAllTapsLostSync times out immediately", seconds: 3) { () async -> CountdownIntakeJournal.Failure? in
+            await Task.detached(priority: .utility) {
+                do {
+                    try journal.markAllTapsLostSync(for: "acctA")
+                    return nil
+                } catch let failure as CountdownIntakeJournal.Failure {
+                    return failure
+                } catch {
+                    return nil
+                }
+            }.value
+        }
+        let syncMarkLostInner = try #require(syncMarkLostOpt)
+        let syncMarkLostFailure = try #require(syncMarkLostInner)
+        #expect(syncMarkLostFailure == CountdownIntakeJournal.Failure.lockTimedOut)
+
         // Release external holder and verify retry succeeds cleanly.
         _ = flock(holderFD, LOCK_UN)
         _ = close(holderFD)
@@ -3432,9 +3448,10 @@ import Testing
         let signOutError = try #require(signOutOutcomeInner)
         #expect(signOutError == CountdownAccountEffectsStore.PersistenceError.lockTimedOut)
 
-        let signOutCheck = await Task.detached(priority: .utility) {
-            store.isSignOutOpenSync(for: "acctA")
-        }.value
+        let signOutCheckOpt = try await awaitBounded("F9 effects store isSignOutOpen fails closed", seconds: 3) {
+            await store.isSignOutOpen(for: "acctA")
+        }
+        let signOutCheck = try #require(signOutCheckOpt)
         #expect(signOutCheck == true)
 
         releaseSem.signal()
@@ -3450,6 +3467,472 @@ import Testing
         try await store.setSignOutOpen(for: "acctA")
         let openTag = await store.openSignOutAccountTag(preferred: "acctA")
         #expect(openTag == "acctA")
+    }
+
+    /// Cooperative-pool non-starvation regression test: holds countdown locks off-pool (across
+    /// `CountdownAccountEffectsStore`, `CountdownIntakeJournal`, and `SystemCountdownRecordStore`),
+    /// starts strictly more concurrent waiters than the CPU count (at least 64) with a 5 s lock
+    /// deadline, asserts that an unrelated trivial async task on the cooperative pool completes
+    /// within 2 s while all waiters are blocked on the locks, and then releases each lock off-pool
+    /// and asserts that every waiter finishes boundedly.
+    @Test func f9_contendedCountdownLocksNeverStarveCooperativePool() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-pool-starvation-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let waiterCount = max(64, ProcessInfo.processInfo.activeProcessorCount * 4)
+        let longDeadlineMs: UInt64 = 5_000
+
+        // Part 1: CountdownAccountEffectsStore (many concurrent waiters across independent actors).
+        do {
+            var builtStores: [CountdownAccountEffectsStore] = []
+            builtStores.reserveCapacity(waiterCount)
+            for idx in 0..<waiterCount {
+                let store = CountdownAccountEffectsStore(url: dir.appending(path: "effects-\(idx).json"))
+                store.setLockTimeoutMs(longDeadlineMs)
+                builtStores.append(store)
+            }
+            let stores = builtStores
+
+            let (acquiredStream, acquiredCont) = AsyncStream<Void>.makeStream()
+            let (doneStream, doneCont) = AsyncStream<Void>.makeStream()
+            let releaseSem = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .utility).async {
+                for store in stores {
+                    store.acquireLockForTesting()
+                }
+                acquiredCont.yield()
+                acquiredCont.finish()
+                _ = releaseSem.wait(timeout: .now() + .seconds(15))
+                for store in stores {
+                    store.releaseLockForTesting()
+                }
+                doneCont.yield()
+                doneCont.finish()
+            }
+            var released = false
+            defer {
+                if !released {
+                    releaseSem.signal()
+                }
+            }
+
+            let holderReadyOpt = try await awaitBounded("effects locks acquired off-pool", seconds: 3) { () async -> Bool in
+                var iter = acquiredStream.makeAsyncIterator()
+                let next = await iter.next()
+                return next != nil
+            }
+            let holderReady = try #require(holderReadyOpt)
+            #expect(holderReady == true)
+
+            var builtTasks: [Task<Bool, Never>] = []
+            builtTasks.reserveCapacity(waiterCount)
+            for store in stores {
+                builtTasks.append(Task {
+                    _ = await store.entry(for: "acctA", nowMs: 10_000_000)
+                    return true
+                })
+            }
+            let waiterTasks = builtTasks
+            defer {
+                for task in waiterTasks { task.cancel() }
+            }
+
+            let probeStart = ContinuousClock.now
+            try await Task.sleep(for: .milliseconds(50))
+            let probeResultOpt = try await awaitBounded("unrelated cooperative task while effects locks held", seconds: 2) {
+                await Task.detached(priority: .userInitiated) { 40 + 2 }.value
+            }
+            let probeElapsed = ContinuousClock.now - probeStart
+            let probeResult = try #require(probeResultOpt)
+            #expect(probeResult == 42)
+            #expect(probeElapsed < .seconds(2))
+
+            releaseSem.signal()
+            released = true
+            let holderDoneOpt = try await awaitBounded("effects locks released off-pool", seconds: 3) { () async -> Bool in
+                var iter = doneStream.makeAsyncIterator()
+                let next = await iter.next()
+                return next != nil
+            }
+            let holderDone = try #require(holderDoneOpt)
+            #expect(holderDone == true)
+
+            let completedOpt = try await awaitBounded("all effects store waiters finish after release", seconds: 5) { () async -> Int in
+                var count = 0
+                for task in waiterTasks {
+                    let ok = await task.value
+                    if ok { count += 1 }
+                }
+                return count
+            }
+            let completed = try #require(completedOpt)
+            #expect(completed == waiterCount)
+        }
+
+        // Part 2: CountdownIntakeJournal (`journal.lock` held off-pool via POSIX `flock`).
+        do {
+            let journalDir = dir.appending(path: "journal", directoryHint: .isDirectory)
+            let journal = CountdownIntakeJournal(directory: journalDir)
+            journal.setLockTimeoutMs(longDeadlineMs)
+            _ = try await journal.appendTap(
+                accountTag: "acctA",
+                key: "k-pool",
+                answer: .going,
+                momentServerMs: 10_000_000,
+                tappedWallMs: 10_000_000
+            )
+            let lockURL = try #require(journal.lockURL)
+            let lockPath = lockURL.path
+
+            let (acquiredStream, acquiredCont) = AsyncStream<Bool>.makeStream()
+            let (doneStream, doneCont) = AsyncStream<Void>.makeStream()
+            let releaseSem = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .utility).async {
+                let fd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+                guard fd >= 0 else {
+                    acquiredCont.yield(false)
+                    acquiredCont.finish()
+                    doneCont.yield()
+                    doneCont.finish()
+                    return
+                }
+                let locked = flock(fd, LOCK_EX | LOCK_NB) == 0
+                acquiredCont.yield(locked)
+                acquiredCont.finish()
+                if locked {
+                    _ = releaseSem.wait(timeout: .now() + .seconds(15))
+                    _ = flock(fd, LOCK_UN)
+                }
+                _ = close(fd)
+                doneCont.yield()
+                doneCont.finish()
+            }
+            var released = false
+            defer {
+                if !released {
+                    releaseSem.signal()
+                }
+            }
+
+            let lockedOpt = try await awaitBounded("journal lock acquired off-pool", seconds: 3) { () async -> Bool in
+                var iter = acquiredStream.makeAsyncIterator()
+                let next = await iter.next()
+                return next == true
+            }
+            let locked = try #require(lockedOpt)
+            #expect(locked == true)
+
+            var builtJournals: [CountdownIntakeJournal] = []
+            builtJournals.reserveCapacity(waiterCount)
+            for _ in 0..<waiterCount {
+                let instance = CountdownIntakeJournal(directory: journalDir)
+                instance.setLockTimeoutMs(longDeadlineMs)
+                builtJournals.append(instance)
+            }
+            let journals = builtJournals
+
+            var builtTasks: [Task<Int, Never>] = []
+            builtTasks.reserveCapacity(waiterCount)
+            for instance in journals {
+                builtTasks.append(Task {
+                    let snapshot = try? await instance.snapshot(for: "acctA")
+                    return snapshot?.entries.count ?? -1
+                })
+            }
+            let waiterTasks = builtTasks
+            defer {
+                for task in waiterTasks { task.cancel() }
+            }
+
+            let probeStart = ContinuousClock.now
+            try await Task.sleep(for: .milliseconds(50))
+            let probeResultOpt = try await awaitBounded("unrelated cooperative task while journal lock held", seconds: 2) {
+                await Task.detached(priority: .userInitiated) { 40 + 2 }.value
+            }
+            let probeElapsed = ContinuousClock.now - probeStart
+            let probeResult = try #require(probeResultOpt)
+            #expect(probeResult == 42)
+            #expect(probeElapsed < .seconds(2))
+
+            releaseSem.signal()
+            released = true
+            let holderDoneOpt = try await awaitBounded("journal lock released off-pool", seconds: 3) { () async -> Bool in
+                var iter = doneStream.makeAsyncIterator()
+                let next = await iter.next()
+                return next != nil
+            }
+            let holderDone = try #require(holderDoneOpt)
+            #expect(holderDone == true)
+
+            let completedOpt = try await awaitBounded("all journal waiters finish after release", seconds: 5) { () async -> Int in
+                var count = 0
+                for task in waiterTasks {
+                    let entriesCount = await task.value
+                    if entriesCount == 1 { count += 1 }
+                }
+                return count
+            }
+            let completed = try #require(completedOpt)
+            #expect(completed == waiterCount)
+        }
+
+        // Part 3: SystemCountdownRecordStore (`record.lock` held off-pool via POSIX `flock`).
+        do {
+            let recordsURL = dir.appending(path: "countdowns.json")
+            let recordStore = SystemCountdownRecordStore(url: recordsURL)
+            await recordStore.setLockTimeoutMs(longDeadlineMs)
+            let sample = CountdownRecordContent(
+                rev: 1, accountTag: "acctA", key: "k-pool", conversationID: "c1", messageID: "m1",
+                words: .full, label: "Sprint", senderName: "Ana", startServerMs: 10_000_000,
+                selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: ["Ben"], isMine: false
+            )
+            try await recordStore.write(revCounter: 1, records: ["k-pool": sample])
+            let lockURL = try #require(recordStore.lockURL)
+            let lockPath = lockURL.path
+
+            let (acquiredStream, acquiredCont) = AsyncStream<Bool>.makeStream()
+            let (doneStream, doneCont) = AsyncStream<Void>.makeStream()
+            let releaseSem = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .utility).async {
+                let fd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+                guard fd >= 0 else {
+                    acquiredCont.yield(false)
+                    acquiredCont.finish()
+                    doneCont.yield()
+                    doneCont.finish()
+                    return
+                }
+                let locked = flock(fd, LOCK_EX | LOCK_NB) == 0
+                acquiredCont.yield(locked)
+                acquiredCont.finish()
+                if locked {
+                    _ = releaseSem.wait(timeout: .now() + .seconds(15))
+                    _ = flock(fd, LOCK_UN)
+                }
+                _ = close(fd)
+                doneCont.yield()
+                doneCont.finish()
+            }
+            var released = false
+            defer {
+                if !released {
+                    releaseSem.signal()
+                }
+            }
+
+            let lockedOpt = try await awaitBounded("record lock acquired off-pool", seconds: 3) { () async -> Bool in
+                var iter = acquiredStream.makeAsyncIterator()
+                let next = await iter.next()
+                return next == true
+            }
+            let locked = try #require(lockedOpt)
+            #expect(locked == true)
+
+            var builtRecordStores: [SystemCountdownRecordStore] = []
+            builtRecordStores.reserveCapacity(waiterCount)
+            for _ in 0..<waiterCount {
+                let instance = SystemCountdownRecordStore(url: recordsURL)
+                await instance.setLockTimeoutMs(longDeadlineMs)
+                builtRecordStores.append(instance)
+            }
+            let recordStores = builtRecordStores
+
+            var builtTasks: [Task<Bool, Never>] = []
+            builtTasks.reserveCapacity(waiterCount)
+            for instance in recordStores {
+                builtTasks.append(Task {
+                    let (_, records) = await instance.readAll()
+                    return records["k-pool"]?.label == "Sprint"
+                })
+            }
+            let waiterTasks = builtTasks
+            defer {
+                for task in waiterTasks { task.cancel() }
+            }
+
+            let probeStart = ContinuousClock.now
+            try await Task.sleep(for: .milliseconds(50))
+            let probeResultOpt = try await awaitBounded("unrelated cooperative task while record lock held", seconds: 2) {
+                await Task.detached(priority: .userInitiated) { 40 + 2 }.value
+            }
+            let probeElapsed = ContinuousClock.now - probeStart
+            let probeResult = try #require(probeResultOpt)
+            #expect(probeResult == 42)
+            #expect(probeElapsed < .seconds(2))
+
+            releaseSem.signal()
+            released = true
+            let holderDoneOpt = try await awaitBounded("record lock released off-pool", seconds: 3) { () async -> Bool in
+                var iter = doneStream.makeAsyncIterator()
+                let next = await iter.next()
+                return next != nil
+            }
+            let holderDone = try #require(holderDoneOpt)
+            #expect(holderDone == true)
+
+            let completedOpt = try await awaitBounded("all record store waiters finish after release", seconds: 5) { () async -> Int in
+                var count = 0
+                for task in waiterTasks {
+                    let ok = await task.value
+                    if ok { count += 1 }
+                }
+                return count
+            }
+            let completed = try #require(completedOpt)
+            #expect(completed == waiterCount)
+        }
+    }
+
+    /// Main-thread proof: drives every `@MainActor` entry point that reaches countdown storage
+    /// (`MessagesService.attachCountdownEffects`, UI `answerCountdown(_:to:)` for `.going` and `.out`,
+    /// notification-by-ID `answerCountdown(_:messageID:conversationID:)`, `MessagesNotifications.respond(to:)`
+    /// on iOS, and `MessagesService.signOut()`) against real `CountdownIntakeJournal`,
+    /// `CountdownAccountEffectsStore`, `CountdownEffectLock`, and `SystemCountdownRecordStore`,
+    /// proving via the DEBUG lock-acquire counter that zero lock acquires run on the main thread
+    /// while all four lock types record nonzero acquires.
+    @MainActor
+    @Test func mainActorEntryPointsNeverAcquireCountdownLocksOnMainThread() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-main-thread-proof-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let locksDir = tempDir.appending(path: "locks", directoryHint: .isDirectory)
+        let recordsURL = tempDir.appending(path: "countdowns.json")
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device
+        let ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let msgID = await sendCountdown(ana, "Main thread check", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let items = await ben.engine.messages(conversationID: group, limit: 200).items
+            return items.first { $0.id == msgID }?.countdown?.phase == .running
+        }
+
+        let benItems = await ben.engine.messages(conversationID: group, limit: 200).items
+        let msgItemOpt = benItems.first { $0.id == msgID }
+        let msgItem = try #require(msgItemOpt)
+        let cdKey = try #require(msgItem.countdown?.key)
+        let baseNowMs = await ben.engine.serverNowMs
+
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        await ben.engine.attachCountdownIntakeJournal(journal)
+        let effectsStore = ben.engine.countdownEffectsStore
+        let recordStore = SystemCountdownRecordStore(url: recordsURL)
+        let effectLock = CountdownEffectLock(lockDirectory: locksDir)
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let facts = EngineCountdownFacts(
+            engine: ben.engine,
+            effectsStore: effectsStore,
+            intakeJournal: journal,
+            clock: clock,
+            isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: effectLock,
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+
+        CountdownLockMainThreadCheck.reset()
+
+        let service = MessagesService(backend: ben.engine)
+        service.attachCountdownEffects(runner)
+        try await eventually("runner attaches to engine") {
+            let attached = await ben.engine.countdownEffects
+            return attached === runner
+        }
+
+        // 1. UI answer path (.going) through @MainActor MessagesService.
+        try await service.answerCountdown(.going, to: msgItem)
+        let settledIn = try await awaitBounded("runner settles after UI In") {
+            await runner.waitUntilSettled()
+        }
+        try #require(settledIn != nil)
+
+        // 2. Notification-by-ID answer path (.late) through @MainActor MessagesService.
+        try await service.answerCountdown(.late, messageID: msgID, conversationID: group)
+        let settledLate = try await awaitBounded("runner settles after ID Late") {
+            await runner.waitUntilSettled()
+        }
+        try #require(settledLate != nil)
+
+        // 3. iOS notification action delegate path through @MainActor MessagesNotifications.
+        #if os(iOS)
+        let anaAccountStr = await ana.accountID
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTagOpt = CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets)
+        let benTag = try #require(benTagOpt)
+        let delegate = MessagesNotifications(
+            service: service,
+            secrets: benPair.secrets,
+            environment: nil,
+            outbox: nil,
+            registerForRemote: {},
+            keepAlive: { {} },
+            open: { _ in },
+            effectsRunner: runner
+        )
+        let notifResponse = MessagesNotifications.ReceivedResponse(
+            category: CountdownNotifications.category,
+            conversation: group,
+            thread: "",
+            action: CountdownNotifications.answerIn,
+            message: msgID,
+            countdownKey: cdKey,
+            senderAccountID: anaAccountStr,
+            accountTag: benTag,
+            identifier: "push-main-thread-proof-1"
+        )
+        let respondedOpt = try await awaitBounded("MessagesNotifications.respond completes") {
+            await delegate.respond(to: notifResponse)
+            await runner.waitUntilSettled()
+        }
+        try #require(respondedOpt != nil)
+        #endif
+
+        // 4. UI Can't fast path (.out) through @MainActor MessagesService.
+        try await service.answerCountdown(.out, to: msgItem)
+        let settledOut = try await awaitBounded("runner settles after UI Can't") {
+            await runner.waitUntilSettled()
+        }
+        try #require(settledOut != nil)
+        _ = cdKey
+
+        // 5. @MainActor Sign Out path (drives synchronous markAllTapsLostSync + openSignOutSync on
+        //    MessagesEngine plus async sign-out cleanup across journal, effects store, and record store).
+        let signedOutOpt = try await awaitBounded("service.signOut completes") {
+            try await service.signOut()
+            await ben.engine.waitForCountdownSignOut()
+            await runner.waitUntilIdle()
+        }
+        try #require(signedOutOpt != nil)
+
+        let counts = CountdownLockMainThreadCheck.snapshot()
+        #expect(counts.mainThreadAcquires == 0)
+        #expect(counts.totalAcquires > 0)
+        #expect(counts.intakeJournalAcquires > 0)
+        #expect(counts.effectsStoreAcquires > 0)
+        #expect(counts.effectLockAcquires > 0)
+        #expect(counts.recordStoreAcquires > 0)
+
+        await runner.stop()
+        await ben.engine.setActive(false)
+        await ana.engine.setActive(false)
     }
 
     /// F15 pin: upgrading an `m19.countdown-effects` database containing both an unsealed pending

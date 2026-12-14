@@ -41,6 +41,11 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         var posixCode: Int32
     }
 
+    private struct ReadAllResult: Sendable {
+        var revCounter: Int
+        var records: [String: CountdownRecordContent]
+    }
+
     private static let lockQueue = DispatchQueue(
         label: "plain.countdown.record-lock",
         qos: .utility,
@@ -150,6 +155,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     // MARK: In-Actor FIFO Gate & Cross-Process `record.lock`
 
     private func acquireLockGate(deadline: ContinuousClock.Instant) async throws {
+        #if DEBUG
+        CountdownLockMainThreadCheck.assertOffMainAndRecord(.recordStore)
+        #endif
         try Task.checkCancellation()
         if !lockGateHeld {
             lockGateHeld = true
@@ -286,11 +294,6 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         }
     }
 
-    private nonisolated static func releaseRecordLockFD(_ fd: Int32) {
-        _ = flock(fd, LOCK_UN)
-        _ = close(fd)
-    }
-
     private nonisolated static func releaseRecordLockFDAsync(_ fd: Int32, unlock: Bool) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             Self.lockQueue.async {
@@ -301,44 +304,94 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         }
     }
 
-    private func withRecordLock<T>(
-        _ body: () throws -> T
+    private nonisolated static func runOnLockQueue<T: Sendable>(
+        _ body: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        #if DEBUG
+        let inheritedLevels = CountdownLockOrder.heldLevels
+        let inheritedRecorder = CountdownLockOrder.recorder
+        #endif
+        return try await withCheckedThrowingContinuation { continuation in
+            Self.lockQueue.async {
+                do {
+                    #if DEBUG
+                    let result = try CountdownLockOrder.$recorder.withValue(inheritedRecorder) {
+                        try CountdownLockOrder.$heldLevels.withValue(inheritedLevels) {
+                            try body()
+                        }
+                    }
+                    #else
+                    let result = try body()
+                    #endif
+                    continuation.resume(returning: result)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func withHeldRecordLock<T>(
+        _ body: () async throws -> T
     ) async throws -> T {
         let deadline = ContinuousClock.now + .milliseconds(Int64(clamping: currentLockTimeoutMs))
         try await acquireLockGate(deadline: deadline)
         defer { releaseLockGate() }
         guard let targetLockURL = lockURL else {
-            return try body()
+            return try await body()
         }
         let fd = try await acquireRecordLockFD(at: targetLockURL, deadline: deadline)
-        defer { Self.releaseRecordLockFD(fd) }
         #if DEBUG
         let nextLevels = CountdownLockOrder.recordAcquire(.record)
-        defer { CountdownLockOrder.recordRelease(.record) }
-        return try CountdownLockOrder.$heldLevels.withValue(nextLevels) {
-            try body()
-        }
-        #else
-        return try body()
         #endif
+        let result: Result<T, any Error>
+        do {
+            #if DEBUG
+            let value = try await CountdownLockOrder.$heldLevels.withValue(nextLevels) {
+                try await body()
+            }
+            result = .success(value)
+            #else
+            result = .success(try await body())
+            #endif
+        } catch {
+            result = .failure(error)
+        }
+        #if DEBUG
+        CountdownLockOrder.recordRelease(.record)
+        #endif
+        await Self.releaseRecordLockFDAsync(fd, unlock: true)
+        return try result.get()
+    }
+
+    private func withRecordLock<T: Sendable>(
+        _ body: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await withHeldRecordLock {
+            try await Self.runOnLockQueue(body)
+        }
     }
 
     public func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) {
         guard let url else { return (lastRevCounter, [:]) }
         #if !DEBUG
-        guard FileManager.default.fileExists(atPath: url.path) else { return (lastRevCounter, [:]) }
+        let fileExists = try? await Self.runOnLockQueue {
+            FileManager.default.fileExists(atPath: url.path)
+        }
+        guard fileExists == true else { return (lastRevCounter, [:]) }
         #endif
         let baseRev = lastRevCounter
-        let result: (revCounter: Int, records: [String: CountdownRecordContent])
+        let result: ReadAllResult
         do {
             result = try await withRecordLock {
-                self.readAllLocked(baseRev: baseRev)
+                let loaded = self.readAllLocked(baseRev: baseRev)
+                return ReadAllResult(revCounter: loaded.revCounter, records: loaded.records)
             }
         } catch {
             return (lastRevCounter, [:])
         }
         if result.revCounter > lastRevCounter { lastRevCounter = result.revCounter }
-        return result
+        return (result.revCounter, result.records)
     }
 
     public func write(revCounter: Int, records: [String: CountdownRecordContent]) async throws {
@@ -362,13 +415,20 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         let baseRev = lastRevCounter
         let outcome: (value: T, revCounter: Int)
         do {
-            outcome = try await withRecordLock {
-                let before = self.readAllLocked(baseRev: baseRev)
+            outcome = try await withHeldRecordLock {
+                let before = try await Self.runOnLockQueue {
+                    let loaded = self.readAllLocked(baseRev: baseRev)
+                    return ReadAllResult(revCounter: loaded.revCounter, records: loaded.records)
+                }
                 var rev = before.revCounter
                 var records = before.records
                 let value = transform(&rev, &records)
                 if rev != before.revCounter || records != before.records {
-                    try self.writeLocked(revCounter: rev, records: records)
+                    let nextRev = rev
+                    let nextRecords = records
+                    try await Self.runOnLockQueue {
+                        try self.writeLocked(revCounter: nextRev, records: nextRecords)
+                    }
                 }
                 return (value, max(before.revCounter, rev))
             }

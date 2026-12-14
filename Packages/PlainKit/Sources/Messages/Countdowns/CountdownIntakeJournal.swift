@@ -363,6 +363,95 @@ enum CountdownLockOrder {
         recorder?.record(Event(level: level, kind: .release))
     }
 }
+
+/// Debug-only main-thread guard and acquire counter for every countdown lock acquire (async and
+/// sync) across `CountdownIntakeJournal`, `CountdownAccountEffectsStore`, `CountdownEffectLock`,
+/// and `SystemCountdownRecordStore`. Compiles out completely in Release builds.
+public enum CountdownLockMainThreadCheck {
+    public enum Source: Sendable {
+        case intakeJournal
+        case effectsStore
+        case effectLock
+        case recordStore
+    }
+
+    public struct Snapshot: Equatable, Sendable {
+        public var totalAcquires: Int
+        public var mainThreadAcquires: Int
+        public var intakeJournalAcquires: Int
+        public var effectsStoreAcquires: Int
+        public var effectLockAcquires: Int
+        public var recordStoreAcquires: Int
+    }
+
+    private final class CounterBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var state = Snapshot(
+            totalAcquires: 0,
+            mainThreadAcquires: 0,
+            intakeJournalAcquires: 0,
+            effectsStoreAcquires: 0,
+            effectLockAcquires: 0,
+            recordStoreAcquires: 0
+        )
+
+        func record(_ source: Source, onMainThread: Bool) {
+            lock.lock()
+            state.totalAcquires += 1
+            if onMainThread {
+                state.mainThreadAcquires += 1
+            }
+            switch source {
+            case .intakeJournal:
+                state.intakeJournalAcquires += 1
+            case .effectsStore:
+                state.effectsStoreAcquires += 1
+            case .effectLock:
+                state.effectLockAcquires += 1
+            case .recordStore:
+                state.recordStoreAcquires += 1
+            }
+            lock.unlock()
+        }
+
+        func snapshot() -> Snapshot {
+            lock.lock()
+            defer { lock.unlock() }
+            return state
+        }
+
+        func reset() {
+            lock.lock()
+            state = Snapshot(
+                totalAcquires: 0,
+                mainThreadAcquires: 0,
+                intakeJournalAcquires: 0,
+                effectsStoreAcquires: 0,
+                effectLockAcquires: 0,
+                recordStoreAcquires: 0
+            )
+            lock.unlock()
+        }
+    }
+
+    private static let counters = CounterBox()
+
+    public static func assertOffMainAndRecord(_ source: Source) {
+        let onMain = Thread.isMainThread
+        counters.record(source, onMainThread: onMain)
+        if onMain {
+            assertionFailure("Countdown lock acquired on the main thread")
+        }
+    }
+
+    public static func snapshot() -> Snapshot {
+        counters.snapshot()
+    }
+
+    public static func reset() {
+        counters.reset()
+    }
+}
 #endif
 
 /// Durable App Group intake journal (`<appGroup>/countdowns/journal.json`) and per-account
@@ -426,12 +515,26 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             .appending(path: "countdowns", directoryHint: .isDirectory)
     }
 
-    private let processLock = NSLock()
+    private final class GateWaiter: @unchecked Sendable {
+        enum State {
+            case pending
+            case cancelledBeforeRegister
+            case resolved
+            case waiting(CheckedContinuation<Void, any Error>)
+        }
+
+        var state: State = .pending
+        var timeoutTask: Task<Void, Never>?
+    }
+
+    private let gateLock = NSLock()
+    private var gateHeld = false
+    private var gateWaiters: [GateWaiter] = []
     private let floorLock = NSLock()
     private var lcFloorByAccount: [String: Int64] = [:]
     /// Retired ownership epochs and highest observed session epoch, accessed exclusively while
-    /// `processLock` (`withJournalLock`) is held so publication, retirement, and orphan sweeps
-    /// serialize atomically under the journal's own lock (F6, F7).
+    /// the in-process gate (`withJournalLock` / `withJournalLockAsync`) is held so publication,
+    /// retirement, and orphan sweeps serialize atomically under the journal's own lock (F6, F7).
     private var retiredMaxEpochByTag: [String: Int] = [:]
     private var retiredAllMaxEpochByKeepTag: [String: Int] = [:]
     private var retiredAllNoKeepMaxEpoch: Int? = nil
@@ -648,13 +751,15 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Synchronous off-main-thread snapshot read (never call on the main thread).
+    #if DEBUG
+    /// Synchronous off-main-thread snapshot read for synchronous test hooks (never call on the main thread).
     public func snapshotSync(for accountTag: String) throws -> CountdownJournalAccountSnapshot {
         try validateAccountTag(accountTag)
         return try withJournalLock { _, dataURL in
             try self.snapshotLocked(for: accountTag, dataURL: dataURL)
         }
     }
+    #endif
 
     /// True when `journal.json` currently contains a bucket for `accountTag`.
     public func hasAccountBucket(for accountTag: String) async throws -> Bool {
@@ -775,27 +880,6 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Synchronous off-main variant of `dropAccountBucket(for:keepingAccountTag:retiringEpoch:)`.
-    public func dropAccountBucketSync(
-        for accountTag: String,
-        keepingAccountTag: String? = nil,
-        retiringEpoch: Int? = nil
-    ) throws {
-        guard !accountTag.isEmpty else { return }
-        let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag)
-        let keepTag = normalizedKeepingTag(keepingAccountTag)
-        try withJournalLock { dir, dataURL in
-            try self.dropAccountBucketLocked(
-                accountTag: accountTag,
-                isWildcard: isWildcard,
-                keepTag: keepTag,
-                retiringEpoch: retiringEpoch,
-                dir: dir,
-                dataURL: dataURL
-            )
-        }
-    }
-
     /// Sweeps orphan journal buckets: drops every bucket whose account tag is not
     /// `keepingAccountTag` (when signed out / `nil`, drops all buckets) and deletes `journal.json`
     /// once empty. When `expectedSessionEpoch` is provided, rejects the sweep inside `journal.lock`
@@ -806,11 +890,16 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         expectedSessionEpoch: Int? = nil
     ) async throws -> Bool {
         let keepTag = normalizedKeepingTag(keepingAccountTag)
-        guard let dataURL = fileURL else {
+        guard let dir = directory, let dataURL = fileURL, let lockFileURL = lockURL else {
             throw Failure.missingContainerURL
         }
+        try Task.checkCancellation()
+        let timeoutMs = currentLockTimeoutMs()
+        let deadline = ContinuousClock.now + .milliseconds(Int64(clamping: timeoutMs))
+        try await acquireInProcessAsync(deadline: deadline)
+        defer { releaseInProcess() }
         let fastPathResult: Bool? = try await runOnIOQueue {
-            try self.dropOrphanBucketsFastPath(
+            self.dropOrphanBucketsFastPathHoldingGate(
                 dataURL: dataURL,
                 keepTag: keepTag,
                 expectedSessionEpoch: expectedSessionEpoch
@@ -819,35 +908,12 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         if let fastPathResult {
             return fastPathResult
         }
-        return try await withJournalLockAsync { dir, dataURL in
-            try self.dropOrphanBucketsLocked(
-                keepTag: keepTag,
-                expectedSessionEpoch: expectedSessionEpoch,
-                dir: dir,
-                dataURL: dataURL
-            )
-        }
-    }
-
-    /// Synchronous off-main orphan-bucket sweep (never call on the main thread).
-    /// Returns `true` if authorized and executed, `false` if rejected by `expectedSessionEpoch`.
-    @discardableResult
-    public func dropOrphanBucketsSync(
-        keepingAccountTag: String?,
-        expectedSessionEpoch: Int? = nil
-    ) throws -> Bool {
-        let keepTag = normalizedKeepingTag(keepingAccountTag)
-        guard let dataURL = fileURL else {
-            throw Failure.missingContainerURL
-        }
-        if let fastPathResult = try dropOrphanBucketsFastPath(
+        return try await acquireFlockAndRunAsync(
+            dir: dir,
             dataURL: dataURL,
-            keepTag: keepTag,
-            expectedSessionEpoch: expectedSessionEpoch
-        ) {
-            return fastPathResult
-        }
-        return try withJournalLock { dir, dataURL in
+            lockFileURL: lockFileURL,
+            deadline: deadline
+        ) { dir, dataURL in
             try self.dropOrphanBucketsLocked(
                 keepTag: keepTag,
                 expectedSessionEpoch: expectedSessionEpoch,
@@ -946,21 +1012,16 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    private func dropOrphanBucketsFastPath(
+    /// Must be called only while the in-process gate is held.
+    private func dropOrphanBucketsFastPathHoldingGate(
         dataURL: URL,
         keepTag: String?,
         expectedSessionEpoch: Int?
-    ) throws -> Bool? {
+    ) -> Bool? {
         // When `journal.json` does not exist on disk there are no orphan buckets to drop.
-        // Verify and record `expectedSessionEpoch` in memory under `processLock` without creating
-        // or opening `journal.lock` / `journal.json` so idle accounts never touch the journal file.
-        if !processLock.try() {
-            let lockDate = Date(timeIntervalSinceNow: Double(currentLockTimeoutMs()) / 1_000.0)
-            guard processLock.lock(before: lockDate) else {
-                throw Failure.lockTimedOut
-            }
-        }
-        defer { processLock.unlock() }
+        // Verify and record `expectedSessionEpoch` in memory under the in-process gate without
+        // creating or opening `journal.lock` / `journal.json` so idle accounts never touch the
+        // journal file.
         guard !FileManager.default.fileExists(atPath: dataURL.path) else { return nil }
         if let expectedSessionEpoch {
             guard !isSweepStaleOrRetiredUnderLock(
@@ -1372,20 +1433,104 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         #endif
     }
 
-    private static func durationSeconds(_ duration: Duration) -> TimeInterval {
-        let (seconds, attoseconds) = duration.components
-        let total = Double(seconds) + Double(attoseconds) / 1e18
-        return max(0, total)
+    private func tryAcquireInProcessImmediate() -> Bool {
+        gateLock.lock()
+        defer { gateLock.unlock() }
+        if !gateHeld {
+            gateHeld = true
+            return true
+        }
+        return false
     }
 
-    private static func durationMilliseconds(_ duration: Duration) -> UInt64 {
-        let (seconds, attoseconds) = duration.components
-        guard seconds >= 0, attoseconds >= 0 else { return 0 }
-        let secMs = UInt64(clamping: seconds).multipliedReportingOverflow(by: 1_000)
-        let attoMs = UInt64(clamping: attoseconds) / 1_000_000_000_000_000
-        if secMs.overflow { return UInt64.max }
-        let total = secMs.partialValue.addingReportingOverflow(attoMs)
-        return total.overflow ? UInt64.max : total.partialValue
+    private func acquireInProcessAsync(deadline: ContinuousClock.Instant) async throws {
+        #if DEBUG
+        CountdownLockMainThreadCheck.assertOffMainAndRecord(.intakeJournal)
+        #endif
+        try Task.checkCancellation()
+        if tryAcquireInProcessImmediate() { return }
+        if ContinuousClock.now >= deadline { throw Failure.lockTimedOut }
+
+        let slot = GateWaiter()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let immediate: Result<Void, any Error>? = {
+                    gateLock.lock()
+                    defer { gateLock.unlock() }
+                    if case .cancelledBeforeRegister = slot.state {
+                        slot.state = .resolved
+                        return .failure(CancellationError())
+                    }
+                    if !gateHeld {
+                        gateHeld = true
+                        slot.state = .resolved
+                        return .success(())
+                    }
+                    let remaining = ContinuousClock.now.duration(to: deadline)
+                    if remaining <= .zero {
+                        slot.state = .resolved
+                        return .failure(Failure.lockTimedOut)
+                    }
+                    slot.state = .waiting(continuation)
+                    gateWaiters.append(slot)
+                    slot.timeoutTask = Task { [weak self] in
+                        try? await Task.sleep(for: remaining)
+                        guard !Task.isCancelled else { return }
+                        self?.failInProcessWaiter(slot, error: Failure.lockTimedOut)
+                    }
+                    return nil
+                }()
+                if let immediate {
+                    continuation.resume(with: immediate)
+                }
+            }
+        } onCancel: {
+            self.failInProcessWaiter(slot, error: CancellationError(), beforeRegister: true)
+        }
+    }
+
+    private func failInProcessWaiter(
+        _ slot: GateWaiter,
+        error: any Error,
+        beforeRegister: Bool = false
+    ) {
+        let continuation: CheckedContinuation<Void, any Error>? = {
+            gateLock.lock()
+            defer { gateLock.unlock() }
+            switch slot.state {
+            case .pending where beforeRegister:
+                slot.state = .cancelledBeforeRegister
+                return nil
+            case .waiting(let cont):
+                slot.state = .resolved
+                slot.timeoutTask?.cancel()
+                slot.timeoutTask = nil
+                gateWaiters.removeAll { $0 === slot }
+                return cont
+            default:
+                return nil
+            }
+        }()
+        continuation?.resume(throwing: error)
+    }
+
+    private func releaseInProcess() {
+        let next: CheckedContinuation<Void, any Error>? = {
+            gateLock.lock()
+            defer { gateLock.unlock() }
+            while !gateWaiters.isEmpty {
+                let slot = gateWaiters.removeFirst()
+                slot.timeoutTask?.cancel()
+                slot.timeoutTask = nil
+                if case .waiting(let cont) = slot.state {
+                    slot.state = .resolved
+                    return cont
+                }
+            }
+            gateHeld = false
+            return nil
+        }()
+        next?.resume()
     }
 
     private enum AsyncLockAttempt<T: Sendable>: Sendable {
@@ -1397,40 +1542,31 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         fd: Int32,
         dir: URL,
         dataURL: URL,
-        deadline: ContinuousClock.Instant,
         _ body: (_ dir: URL, _ dataURL: URL) throws -> T
     ) throws -> T {
         defer {
             _ = flock(fd, LOCK_UN)
             _ = close(fd)
         }
-        if !processLock.try() {
-            let remaining = ContinuousClock.now.duration(to: deadline)
-            guard remaining > .zero,
-                  processLock.lock(before: Date(timeIntervalSinceNow: Self.durationSeconds(remaining)))
-            else {
-                throw Failure.lockTimedOut
-            }
-        }
-        defer { processLock.unlock() }
         return try executeInsideJournalLock(dir: dir, dataURL: dataURL, body)
     }
 
-    private func withJournalLockAsync<T: Sendable>(
+    /// Acquires `journal.lock` via nonblocking `flock(LOCK_EX | LOCK_NB)` on `Self.ioQueue` with
+    /// cooperative `Task.sleep` polling until `deadline`, then executes `body` on `Self.ioQueue`.
+    /// Callers must already hold the in-process gate (`acquireInProcessAsync`).
+    private func acquireFlockAndRunAsync<T: Sendable>(
+        dir: URL,
+        dataURL: URL,
+        lockFileURL: URL,
+        deadline: ContinuousClock.Instant,
         _ body: @escaping @Sendable (_ dir: URL, _ dataURL: URL) throws -> T
     ) async throws -> T {
-        guard let dir = directory, let dataURL = fileURL, let lockFileURL = lockURL else {
-            throw Failure.missingContainerURL
-        }
-        try Task.checkCancellation()
-        let timeoutMs = currentLockTimeoutMs()
-        let deadline = ContinuousClock.now + .milliseconds(Int64(clamping: timeoutMs))
         let initial: AsyncLockAttempt<T> = try await runOnIOQueue {
             let fd = try self.openLockDescriptor(at: dir, lockFileURL: lockFileURL)
             while true {
                 if flock(fd, LOCK_EX | LOCK_NB) == 0 {
                     let result = try self.runLockedBodyHoldingFlock(
-                        fd: fd, dir: dir, dataURL: dataURL, deadline: deadline, body
+                        fd: fd, dir: dir, dataURL: dataURL, body
                     )
                     return .completed(result)
                 }
@@ -1475,7 +1611,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 while true {
                     if flock(fd, LOCK_EX | LOCK_NB) == 0 {
                         let result = try self.runLockedBodyHoldingFlock(
-                            fd: fd, dir: dir, dataURL: dataURL, deadline: deadline, body
+                            fd: fd, dir: dir, dataURL: dataURL, body
                         )
                         return .completed(result)
                     }
@@ -1494,12 +1630,40 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    private func withJournalLock<T>(_ body: (_ dir: URL, _ dataURL: URL) throws -> T) throws -> T {
+    private func withJournalLockAsync<T: Sendable>(
+        _ body: @escaping @Sendable (_ dir: URL, _ dataURL: URL) throws -> T
+    ) async throws -> T {
         guard let dir = directory, let dataURL = fileURL, let lockFileURL = lockURL else {
             throw Failure.missingContainerURL
         }
+        try Task.checkCancellation()
         let timeoutMs = currentLockTimeoutMs()
         let deadline = ContinuousClock.now + .milliseconds(Int64(clamping: timeoutMs))
+        try await acquireInProcessAsync(deadline: deadline)
+        defer { releaseInProcess() }
+        return try await acquireFlockAndRunAsync(
+            dir: dir,
+            dataURL: dataURL,
+            lockFileURL: lockFileURL,
+            deadline: deadline,
+            body
+        )
+    }
+
+    /// Nonblocking synchronous lock acquisition: tries the in-process gate and `flock(LOCK_EX | LOCK_NB)`
+    /// once without sleeping or blocking the caller's thread, failing closed with `.lockTimedOut`
+    /// if contended so cooperative-pool callers never stall.
+    private func withJournalLock<T>(_ body: (_ dir: URL, _ dataURL: URL) throws -> T) throws -> T {
+        #if DEBUG
+        CountdownLockMainThreadCheck.assertOffMainAndRecord(.intakeJournal)
+        #endif
+        guard let dir = directory, let dataURL = fileURL, let lockFileURL = lockURL else {
+            throw Failure.missingContainerURL
+        }
+        guard tryAcquireInProcessImmediate() else {
+            throw Failure.lockTimedOut
+        }
+        defer { releaseInProcess() }
         let fd = try openLockDescriptor(at: dir, lockFileURL: lockFileURL)
         while true {
             if flock(fd, LOCK_EX | LOCK_NB) == 0 {
@@ -1507,31 +1671,16 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             }
             let code = errno
             if code == EINTR { continue }
-            guard code == EWOULDBLOCK || code == EAGAIN else {
-                _ = close(fd)
-                throw Failure.lockUnavailable
-            }
-            let remaining = ContinuousClock.now.duration(to: deadline)
-            if remaining <= .zero {
-                _ = close(fd)
+            _ = close(fd)
+            if code == EWOULDBLOCK || code == EAGAIN {
                 throw Failure.lockTimedOut
             }
-            let sleepMs = min(Self.durationMilliseconds(remaining), CountdownChoices.fileLockPollIntervalMs)
-            usleep(useconds_t(max(1, sleepMs) * 1_000))
+            throw Failure.lockUnavailable
         }
         defer {
             _ = flock(fd, LOCK_UN)
             _ = close(fd)
         }
-        if !processLock.try() {
-            let remainingForProcess = ContinuousClock.now.duration(to: deadline)
-            guard remainingForProcess > .zero,
-                  processLock.lock(before: Date(timeIntervalSinceNow: Self.durationSeconds(remainingForProcess)))
-            else {
-                throw Failure.lockTimedOut
-            }
-        }
-        defer { processLock.unlock() }
         return try executeInsideJournalLock(dir: dir, dataURL: dataURL, body)
     }
 

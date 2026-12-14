@@ -572,16 +572,18 @@ extension MessagesEngine {
         expectedOwnership: CountdownOpOwnership?
     ) async throws {
         await boot()
-        if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
-            throw MessagesError.notSignedIn
+        if let expectedOwnership {
+            let owned = await matchesCountdownOwnership(expectedOwnership)
+            if !owned { throw MessagesError.notSignedIn }
         }
         countdownWorkLive = true
         if let conversation = ID16(uuidString: conversationID), let store,
            (try? await store.read({ db in try Self.messageRef(messageID, conversation: conversation, in: db) })) == nil, token != nil {
             _ = await drainQueue()
         }
-        if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
-            throw MessagesError.notSignedIn
+        if let expectedOwnership {
+            let owned = await matchesCountdownOwnership(expectedOwnership)
+            if !owned { throw MessagesError.notSignedIn }
         }
         guard let initialStore = store, let initialOwn = own, let conversation = ID16(uuidString: conversationID) else {
             throw MessagesError.notSignedIn
@@ -593,8 +595,9 @@ extension MessagesEngine {
         } else {
             actionLc = nil
         }
-        if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
-            throw MessagesError.notSignedIn
+        if let expectedOwnership {
+            let owned = await matchesCountdownOwnership(expectedOwnership)
+            if !owned { throw MessagesError.notSignedIn }
         }
         guard let store, let own, initialStore.sameLease(store), own.account == initialOwn.account else {
             throw MessagesError.notSignedIn
@@ -670,15 +673,16 @@ extension MessagesEngine {
             return nil
         }
         if let outcome { throw outcome }
-        if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
-            throw MessagesError.notSignedIn
+        if let expectedOwnership {
+            let owned = await matchesCountdownOwnership(expectedOwnership)
+            if !owned { throw MessagesError.notSignedIn }
         }
         emit(.messagesChanged(conversationID: conversationID))
         notifyCountdownSchedulePass()
         wakeOutbox()
     }
 
-    private func matchesCountdownOwnership(_ expected: CountdownOpOwnership) -> Bool {
+    private func matchesCountdownOwnership(_ expected: CountdownOpOwnership) async -> Bool {
         guard expected.hasAccount,
               let expectedTag = expected.accountTag,
               currentBatchEpoch == expected.sessionEpoch,
@@ -687,11 +691,22 @@ extension MessagesEngine {
               session?.enrolled == true,
               session?.invalid == false,
               session?.banned == false,
-              token != nil,
-              !countdownEffectsStore.isSignOutOpenSync(for: expectedTag)
+              token != nil
         else { return false }
         let currentTag = CountdownAccountTag.make(account: account, readingFrom: config.secrets)
-        return currentTag == expectedTag
+        guard currentTag == expectedTag else { return false }
+        let signOutOpen = await countdownEffectsStore.isSignOutOpen(for: expectedTag)
+        guard !signOutOpen,
+              currentBatchEpoch == expected.sessionEpoch,
+              let postAccount = own?.account,
+              store != nil,
+              session?.enrolled == true,
+              session?.invalid == false,
+              session?.banned == false,
+              token != nil
+        else { return false }
+        let postTag = CountdownAccountTag.make(account: postAccount, readingFrom: config.secrets)
+        return postTag == expectedTag
     }
 }
 
@@ -1126,10 +1141,11 @@ extension MessagesEngine {
     /// `CountdownOrder.leaveCutDecision` (`.leaveCut` crash recovery, `Reducer.swift:156, 1458-1464`).
     @discardableResult
     func processPendingCountdownLeaveCuts(for accountTag: String) async -> Bool {
-        guard let store,
-              !accountTag.isEmpty,
-              currentSignedInCountdownAccountTag(ensureSecret: false) == accountTag,
-              !countdownEffectsStore.isSignOutOpenSync(for: accountTag)
+        guard !accountTag.isEmpty else { return false }
+        let signOutOpen = await countdownEffectsStore.isSignOutOpen(for: accountTag)
+        guard !signOutOpen,
+              let store,
+              currentSignedInCountdownAccountTag(ensureSecret: false) == accountTag
         else { return false }
         let pending = (try? await store.read { db in
             try CountdownActionStore.readPendingChatLeaveCuts(accountTag: accountTag, in: db)
@@ -1204,14 +1220,21 @@ extension MessagesEngine {
         hasOwnDeliveredRow: Bool
     ) async -> CountdownJournalDrainOutcome {
         await boot()
-        if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
-            return .ownershipMismatch
+        if let expectedOwnership {
+            let owned = await matchesCountdownOwnership(expectedOwnership)
+            if !owned { return .ownershipMismatch }
+        }
+        let signOutOpen = await countdownEffectsStore.isSignOutOpen(for: accountTag)
+        if let expectedOwnership {
+            if signOutOpen || currentBatchEpoch != expectedOwnership.sessionEpoch {
+                return .ownershipMismatch
+            }
         }
         guard let store, let own else { return .ownershipMismatch }
         let currentTag = currentSignedInCountdownAccountTag(ensureSecret: false)
         guard currentTag == accountTag else { return .ownershipMismatch }
         countdownWorkLive = true
-        let isSignedIn = !countdownEffectsStore.isSignOutOpenSync(for: accountTag)
+        let isSignedIn = !signOutOpen
         let now = nowMs
         let sampledNow = sampledServerNowMs
         let ownAccount = own.account
@@ -1475,11 +1498,12 @@ extension MessagesEngine {
     /// SQLite, each key in one atomic SQLite transaction in ascending `lc` order (`.promote` pass step).
     @discardableResult
     func promotePendingUnreadCountdowns(for accountTag: String) async -> Bool {
-        guard let store,
+        guard !accountTag.isEmpty else { return false }
+        let signOutOpen = await countdownEffectsStore.isSignOutOpen(for: accountTag)
+        guard !signOutOpen,
+              let store,
               let own,
-              !accountTag.isEmpty,
-              currentSignedInCountdownAccountTag(ensureSecret: false) == accountTag,
-              !countdownEffectsStore.isSignOutOpenSync(for: accountTag)
+              currentSignedInCountdownAccountTag(ensureSecret: false) == accountTag
         else { return false }
         let unreadKeys = (try? await store.read { db in
             try CountdownActionStore.readPendingUnreadKeys(accountTag: accountTag, in: db)
@@ -1918,7 +1942,8 @@ extension MessagesEngine {
             return
         }
 
-        if countdownEffectsStore.openSignOutAccountTagSync() != nil {
+        let openSignOutTag = await countdownEffectsStore.openSignOutAccountTag()
+        if openSignOutTag != nil {
             countdownWorkLive = true
             return
         }
@@ -2036,7 +2061,7 @@ extension MessagesEngine {
     /// completes on an attached runner. Never clears `lastCountdownSignOutTask` while a sign-out is
     /// still pending in the buffer or in flight on a runner, and picks up any durable on-disk
     /// sign-out intent on first attach even when the in-memory buffer is empty after relaunch (I1 #2).
-    func attachCountdownEffects(_ runner: CountdownEffectsRunner?, fromServiceHop: Bool = false) {
+    func attachCountdownEffects(_ runner: CountdownEffectsRunner?, fromServiceHop: Bool = false) async {
         defer {
             if fromServiceHop {
                 countdownAttachesInProgress.decrement()
@@ -2044,17 +2069,22 @@ extension MessagesEngine {
             resumeCountdownSignOutCallersIfSettledOrDetached()
         }
         if let runner, countdownEffectsRunner === runner {
+            let generation = countdownAttachGeneration
             if hasPendingCountdownSignOut {
                 ensureCountdownSignOutTask()
             }
-            let hasDurableSignOut = countdownEffectsStore.openSignOutAccountTagSync() != nil
+            let openSignOutTag = await countdownEffectsStore.openSignOutAccountTag()
+            let hasDurableSignOut = openSignOutTag != nil
+            guard countdownAttachGeneration == generation, countdownEffectsRunner === runner else { return }
             if countdownDeliveryTask == nil, !pendingCountdownEffects.isEmpty || needsFullReconcile || hasDurableSignOut {
                 startCountdownDeliveryTask(
                     runner: runner,
-                    generation: countdownAttachGeneration,
+                    generation: generation,
                     trailingSchedulePass: true,
                     waitForTrailingIdle: hasDurableSignOut
                 )
+            } else if hasDurableSignOut {
+                await runner.schedulePass()
             }
             return
         }
@@ -2066,14 +2096,20 @@ extension MessagesEngine {
         if hasPendingCountdownSignOut {
             ensureCountdownSignOutTask()
         }
-        let hasDurableSignOut = countdownEffectsStore.openSignOutAccountTagSync() != nil
+        let openSignOutTag = await countdownEffectsStore.openSignOutAccountTag()
+        let hasDurableSignOut = openSignOutTag != nil
+        guard countdownAttachGeneration == generation, countdownEffectsRunner === runner else { return }
         guard !pendingCountdownEffects.isEmpty || needsFullReconcile || hasDurableSignOut else { return }
-        startCountdownDeliveryTask(
-            runner: runner,
-            generation: generation,
-            trailingSchedulePass: true,
-            waitForTrailingIdle: hasDurableSignOut
-        )
+        if countdownDeliveryTask == nil {
+            startCountdownDeliveryTask(
+                runner: runner,
+                generation: generation,
+                trailingSchedulePass: true,
+                waitForTrailingIdle: hasDurableSignOut
+            )
+        } else if hasDurableSignOut {
+            await runner.schedulePass()
+        }
     }
 
     #if DEBUG

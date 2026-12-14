@@ -393,6 +393,21 @@ actor MessagesEngine: MessagesBackend {
     /// adoption blocking are exercised (A5).
     var profilePhotoRemoveFails = false
     func setProfilePhotoRemoveFails(_ value: Bool) { profilePhotoRemoveFails = value }
+    /// Tests: holds `.profile` events in `emit(_:)` until released so tests do not depend on
+    /// event-stream delivery timing. // test seam
+    var profileEventsHeldForTest = false // test seam
+    var heldProfileEventsForTest: [MessagesBackendEvent] = [] // test seam
+    func setProfileEventsHeldForTest(_ held: Bool) { // test seam
+        profileEventsHeldForTest = held
+        if !held, !heldProfileEventsForTest.isEmpty {
+            let events = heldProfileEventsForTest
+            heldProfileEventsForTest = []
+            let targets = listeners.withLock { $0.events }
+            for event in events {
+                for c in targets.values { c.yield(event) }
+            }
+        }
+    } // test seam
     /// Tests: `signouts.json` writes fail while reads still succeed, so Keychain-only pending
     /// sign-outs are exercised even when `.listOrphan` cannot write the list.
     var pendingSignOutsWriteFails = false
@@ -1766,6 +1781,10 @@ actor MessagesEngine: MessagesBackend {
 
     func emit(_ event: MessagesBackendEvent) {
         guard scope != nil else { return }
+        if profileEventsHeldForTest, case .profile = event { // test seam
+            heldProfileEventsForTest.append(event) // test seam
+            return // test seam
+        } // test seam
         let targets = listeners.withLock { $0.events }
         for c in targets.values { c.yield(event) }
         if case .account(let state) = event { noteSettingUpForExtensions(state) }

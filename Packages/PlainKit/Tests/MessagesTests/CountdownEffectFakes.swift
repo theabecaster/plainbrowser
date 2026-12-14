@@ -369,15 +369,29 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     enum QueuedCallKind: Equatable, Sendable { case add(CountdownReminderPayload), removePending([String]), removeDelivered([String]) }
 
     typealias BeforeDeliveredHook = @Sendable () async -> Void
+    typealias BeforeRemoveTaggedDeliveredHook = @Sendable (String) async -> Void
+
+    struct DeliveredNotificationRecord: Equatable, Sendable {
+        var id: String
+        var userInfo: [String: String]
+
+        init(id: String, userInfo: [String: String] = [:]) {
+            self.id = id
+            self.userInfo = userInfo
+        }
+    }
 
     private struct State {
         var settings = CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: true)
         var pendingByID: [String: CountdownRequestSnapshot] = [:]
         var deliveredList: [CountdownDeliveredRowSnapshot] = [], hiddenRings: [CountdownDeliveredRowSnapshot] = []
+        var deliveredUserNotifications: [DeliveredNotificationRecord] = []
         var failNextAdd = false, failAllAdds = false, delayListShowingRing = false
         var rings = 0, firedIDs: [String] = [], droppedIDs: [String] = [], removalsSubmitted = 0, addAttempts = 0
         var removedDeliveredIdentifiers: [String] = []
+        var removeDeliveredTaggedCalls: [String] = []
         var beforeDeliveredHook: BeforeDeliveredHook? = nil
+        var beforeRemoveTaggedDeliveredHook: BeforeRemoveTaggedDeliveredHook? = nil
         mutating func replaceDelivered(_ row: CountdownDeliveredRowSnapshot) {
             deliveredList.removeAll { $0.id == row.id }; deliveredList.append(row)
         }
@@ -396,7 +410,11 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     var removalsSubmitted: Int { state.withLock { $0.removalsSubmitted } }
     var addAttempts: Int { state.withLock { $0.addAttempts } }
     var removedDeliveredIdentifiers: [String] { state.withLock { $0.removedDeliveredIdentifiers } }
+    var removeDeliveredTaggedCalls: [String] { state.withLock { $0.removeDeliveredTaggedCalls } }
     func setBeforeDeliveredHook(_ hook: BeforeDeliveredHook?) { state.withLock { $0.beforeDeliveredHook = hook } }
+    func setBeforeRemoveTaggedDeliveredHook(_ hook: BeforeRemoveTaggedDeliveredHook?) {
+        state.withLock { $0.beforeRemoveTaggedDeliveredHook = hook }
+    }
 
     func setSettings(_ newSettings: CountdownNotificationSettings) { state.withLock { $0.settings = newSettings } }
     func settings() async -> CountdownNotificationSettings { state.withLock { $0.settings } }
@@ -442,8 +460,44 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
         state.withLock { $0.removedDeliveredIdentifiers.append(contentsOf: identifiers) }
         calls.submitSync(.removeDelivered(identifiers)) { [self] in
             let idSet = Set(identifiers)
-            state.withLock { s in s.deliveredList.removeAll { idSet.contains($0.id) }; s.hiddenRings.removeAll { idSet.contains($0.id) } }
+            state.withLock { s in
+                s.deliveredList.removeAll { idSet.contains($0.id) }
+                s.hiddenRings.removeAll { idSet.contains($0.id) }
+                s.deliveredUserNotifications.removeAll { idSet.contains($0.id) }
+            }
         }
+    }
+
+    func removeDeliveredCountdownNotifications(forAccountTag accountTag: String) async {
+        guard !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else { return }
+        let hook = state.withLock { s -> BeforeRemoveTaggedDeliveredHook? in
+            s.removeDeliveredTaggedCalls.append(accountTag)
+            return s.beforeRemoveTaggedDeliveredHook
+        }
+        if let hook { await hook(accountTag) }
+        guard !Task.isCancelled else { return }
+        let matchingIDs: [String] = state.withLock { s in
+            s.deliveredUserNotifications.compactMap { row in
+                row.userInfo[CountdownNotifications.accountTagKey] == accountTag ? row.id : nil
+            }
+        }
+        guard !matchingIDs.isEmpty else { return }
+        removeDelivered(identifiers: matchingIDs)
+    }
+
+    func seedDeliveredNotification(id: String, userInfo: [String: String] = [:]) {
+        state.withLock { s in
+            s.deliveredUserNotifications.removeAll { $0.id == id }
+            s.deliveredUserNotifications.append(DeliveredNotificationRecord(id: id, userInfo: userInfo))
+        }
+    }
+
+    func seedDeliveredCountdownNotification(id: String, accountTag: String) {
+        seedDeliveredNotification(id: id, userInfo: [CountdownNotifications.accountTagKey: accountTag])
+    }
+
+    func deliveredUserNotificationsSnapshot() -> [DeliveredNotificationRecord] {
+        state.withLock { $0.deliveredUserNotifications }
     }
 
     func inFlightNotifications() async -> [String: CountdownInFlightNotifications] {
@@ -956,12 +1010,20 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     }
 
     func setSignOutOpen(for accountTag: String, keepingAccountTag: String? = nil) async throws {
-        let shouldFail = state.withLock { $0.failSignOutPersist }
+        let (shouldFail, retiringEpoch) = state.withLock { ($0.failSignOutPersist, $0.snapshot.sessionEpoch) }
         if shouldFail { throw CountdownAccountEffectsStore.PersistenceError.writeFailed }
-        try await journal.markAllTapsLost(for: accountTag, keepingAccountTag: keepingAccountTag)
+        try await journal.markAllTapsLost(
+            for: accountTag,
+            keepingAccountTag: keepingAccountTag,
+            retiringEpoch: retiringEpoch
+        )
         state.withLock { s in
             s.snapshot.signOutOpenForAccountTag = accountTag
-            if s.snapshot.signedInAccountTag == accountTag { s.snapshot.signedInAccountTag = nil }
+            if s.snapshot.signedInAccountTag == accountTag {
+                s.snapshot.signedInAccountTag = nil
+                s.snapshot.accountIdentity = .signedOut
+            }
+            s.snapshot.sessionEpoch += 1
         }
     }
 
@@ -979,16 +1041,43 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         }
     }
 
-    func sweepOrphanJournalBuckets(keepingAccountTag: String?) async {
-        state.withLock { $0.orphanSweeps.append(keepingAccountTag) }
-        try? await journal.dropOrphanBuckets(keepingAccountTag: keepingAccountTag)
+    @discardableResult
+    func sweepOrphanJournalBuckets(
+        expectedIdentity: CountdownAccountIdentityState,
+        expectedSessionEpoch: Int
+    ) async -> Bool {
+        guard expectedIdentity != .unavailable else { return false }
+        let keepingTag: String? = switch expectedIdentity {
+        case .signedIn(let tag): tag
+        case .signedOut: nil
+        case .unavailable: nil
+        }
+        let matches: Bool = state.withLock { s in
+            guard s.snapshot.sessionEpoch == expectedSessionEpoch,
+                  s.snapshot.accountIdentity == expectedIdentity
+            else { return false }
+            s.orphanSweeps.append(keepingTag)
+            return true
+        }
+        guard matches else { return false }
+        return (try? await journal.dropOrphanBuckets(
+            keepingAccountTag: keepingTag,
+            expectedSessionEpoch: expectedSessionEpoch
+        )) ?? false
     }
 
-    func allocateTapLc(for accountTag: String) async -> Int64? {
+    func allocateTapLc(
+        for accountTag: String,
+        expectedOwnership: CountdownOpOwnership?
+    ) async -> Int64? {
         guard !accountTag.isEmpty else { return nil }
         let floor = state.withLock { $0.snapshot.nextLc }
         journal.raiseLcFloor(to: floor, for: accountTag)
-        guard let lc = try? await journal.allocateReadLc(accountTag: accountTag) else { return nil }
+        let fence: CountdownIntakeJournal.OwnershipFence? = expectedOwnership.flatMap { own in
+            guard own.hasAccount, let tag = own.accountTag else { return nil }
+            return CountdownIntakeJournal.OwnershipFence(accountTag: tag, sessionEpoch: own.sessionEpoch)
+        }
+        guard let lc = try? await journal.allocateReadLc(accountTag: accountTag, ownership: fence) else { return nil }
         state.withLock { s in
             s.snapshot.nextLc = max(s.snapshot.nextLc, lc + 1)
         }
@@ -1005,11 +1094,17 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         unread: Bool,
         unreadTarget: CountdownUnreadTarget?,
         tappedWallMs: UInt64,
-        preallocatedLc: Int64?
+        preallocatedLc: Int64?,
+        plainReaction: CountdownPlainReactionPayload?,
+        expectedOwnership: CountdownOpOwnership?
     ) async -> CountdownJournalEntry? {
         guard !accountTag.isEmpty else { return nil }
         let floor = state.withLock { $0.snapshot.nextLc }
         journal.raiseLcFloor(to: floor, for: accountTag)
+        let fence: CountdownIntakeJournal.OwnershipFence? = expectedOwnership.flatMap { own in
+            guard own.hasAccount, let tag = own.accountTag else { return nil }
+            return CountdownIntakeJournal.OwnershipFence(accountTag: tag, sessionEpoch: own.sessionEpoch)
+        }
         let entry = try? await journal.appendTap(
             accountTag: accountTag,
             key: key,
@@ -1020,7 +1115,9 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
             unread: unread,
             unreadTarget: unreadTarget,
             tappedWallMs: tappedWallMs,
-            preallocatedLc: preallocatedLc
+            preallocatedLc: preallocatedLc,
+            plainReaction: plainReaction,
+            ownership: fence
         )
         if let entry {
             state.withLock { s in
@@ -1411,7 +1508,20 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         state.withLock { $0.snapshot.foldsByKey[key]?.isHidden == true }
     }
 
-    func mutate(_ body: (inout CountdownFactsSnapshot) -> Void) { state.withLock { body(&$0.snapshot) } }
+    func mutate(_ body: (inout CountdownFactsSnapshot) -> Void) {
+        state.withLock { s in
+            let beforeTag = s.snapshot.signedInAccountTag
+            let beforeIdentity = s.snapshot.accountIdentity
+            body(&s.snapshot)
+            if s.snapshot.accountIdentity == beforeIdentity && s.snapshot.signedInAccountTag != beforeTag {
+                if let tag = s.snapshot.signedInAccountTag, !tag.isEmpty {
+                    s.snapshot.accountIdentity = .signedIn(accountTag: tag)
+                } else {
+                    s.snapshot.accountIdentity = .signedOut
+                }
+            }
+        }
+    }
     func setAnswerHandler(_ handler: AnswerHandler?) { state.withLock { $0.customAnswerHandler = handler } }
     func setBeforeAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.beforeAnswerHook = hook } }
     func setAfterAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.afterAnswerHook = hook } }

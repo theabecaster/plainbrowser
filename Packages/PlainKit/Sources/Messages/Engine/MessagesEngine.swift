@@ -880,7 +880,10 @@ actor MessagesEngine: MessagesBackend {
         // by each of those steps, which destroy nothing without it.
         do { try sweepTokens() } catch { Self.logFailure("messages.resetProof", error) }
         guard session != nil else {
-            await sweepOrphanCountdownJournalBuckets(keepingAccountTag: nil)
+            _ = await sweepOrphanCountdownJournalBuckets(
+                expectedIdentity: .signedOut,
+                expectedSessionEpoch: currentBatchEpoch
+            )
             return
         }
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
@@ -893,7 +896,10 @@ actor MessagesEngine: MessagesBackend {
                 session?.invalid = true
                 saveSession()
             }
-            await sweepOrphanCountdownJournalBuckets(keepingAccountTag: nil)
+            _ = await sweepOrphanCountdownJournalBuckets(
+                expectedIdentity: .signedOut,
+                expectedSessionEpoch: currentBatchEpoch
+            )
             return
         }
         // An ended session's token is never used again (a reset proof may still sit there).
@@ -916,8 +922,12 @@ actor MessagesEngine: MessagesBackend {
             await openEnrolledStore()
             await dropIdleCommentMentions()
         }
-        let keepTag = currentSignedInCountdownAccountTag(ensureSecret: false)
-        await sweepOrphanCountdownJournalBuckets(keepingAccountTag: keepTag)
+        let bootIdentity = currentCountdownAccountIdentity(ensureSecret: false)
+        let bootEpoch = currentBatchEpoch
+        _ = await sweepOrphanCountdownJournalBuckets(
+            expectedIdentity: bootIdentity,
+            expectedSessionEpoch: bootEpoch
+        )
     }
 
     /// Opens the store of an enrolled device and checks that it belongs to the keys in the
@@ -945,7 +955,9 @@ actor MessagesEngine: MessagesBackend {
             self.store = store
             deviceKey = key
             own = OwnIdentity(account: account, device: device, handle: session.handle)
-            if let tag = CountdownAccountTag.make(account: account, readingFrom: config.secrets), !tag.isEmpty {
+            // Ensure `.countdownTagKey` exists for already-enrolled installs regardless of Live
+            // Activities settings so notification decoration always has a tag once unlocked (F5).
+            if let tag = CountdownAccountTag.make(account: account, ensuringIn: config.secrets), !tag.isEmpty {
                 _ = try? await store.write { db in
                     try CountdownActionStore.resetInFlightToQueued(accountTag: tag, in: db)
                 }
@@ -1135,7 +1147,7 @@ actor MessagesEngine: MessagesBackend {
             let computedTag = session.flatMap { ID16(uuidString: $0.accountID) }
                 .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
             let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
-            try? countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag)
+            try? countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
             try? countdownEffectsStore.openSignOutSync(for: signOutTag)
             session?.invalid = true
             session?.ended = reason
@@ -1174,8 +1186,9 @@ actor MessagesEngine: MessagesBackend {
             let computedTag = session.flatMap { ID16(uuidString: $0.accountID) }
                 .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
             let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
-            try? countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag)
+            try? countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
             try? countdownEffectsStore.openSignOutSync(for: signOutTag)
+            sessionEpoch += 1
             session?.banned = true
             saveSession()
             stopLoops()

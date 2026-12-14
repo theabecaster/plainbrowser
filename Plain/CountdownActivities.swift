@@ -87,14 +87,16 @@ enum CountdownActivities {
     /// `attributes.a` (§13.4) before routing through `CountdownEffectsRunner`.
     static func answer(key: String, raw: String, accountTag: String?) async {
         guard let service, let runner, let answer = CountdownAnswer(rawValue: raw),
-              let accountTag, !accountTag.isEmpty
+              let accountTag, !accountTag.isEmpty,
+              !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag)
         else { return }
         let bg = EffectsBackgroundTask(name: "countdown.effects")
         defer { bg.end() }
         let signedInTag = await service.countdownAccountTag()
         guard CountdownActivityRecord.matchesAccountTag(signedInTag, cardAccountTag: accountTag) else { return }
+        let accepted = await runner.handleCardAnswer(answer, for: key, cardAccountTag: accountTag)
+        guard accepted else { return }
         Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "activity")
-        await runner.handleCardAnswer(answer, for: key, cardAccountTag: accountTag)
         await runner.waitUntilSettled()
         let stillSignedInTag = await service.countdownAccountTag()
         guard CountdownActivityRecord.matchesAccountTag(stillSignedInTag, cardAccountTag: accountTag) else { return }

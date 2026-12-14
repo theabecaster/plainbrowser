@@ -103,6 +103,26 @@ public final class SystemNotificationCenter: NotificationCenterLike, @unchecked 
         center.removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
+    public func removeDeliveredCountdownNotifications(forAccountTag accountTag: String) async {
+        guard !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else { return }
+        let delivered = await center.deliveredNotifications()
+        guard !Task.isCancelled else { return }
+        let ids = Self.deliveredIdentifiersMatching(accountTag: accountTag, in: delivered)
+        guard !ids.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
+    /// Selects delivered notification identifiers whose `userInfo[CountdownNotifications.accountTagKey]`
+    /// equals `accountTag`, leaving non-countdown rows and other accounts' rows untouched.
+    static func deliveredIdentifiersMatching(accountTag: String, in delivered: [UNNotification]) -> [String] {
+        guard !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else { return [] }
+        return delivered.compactMap { notification in
+            let tag = notification.request.content.userInfo[CountdownNotifications.accountTagKey] as? String
+            guard tag == accountTag else { return nil }
+            return notification.request.identifier
+        }
+    }
+
     /// Builds a Time Sensitive countdown reminder request matching `CountdownReminders.request`,
     /// scoped by account tag via `CountdownEffects.reminderID(accountTag:key:)` and carrying
     /// `plain.cd.redacted`.

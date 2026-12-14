@@ -15,6 +15,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         #if DEBUG
         private var beforeJournalDrainHook: (@Sendable (CountdownJournalEntry) async -> Void)?
         private var beforeEffectsStoreWriteHook: (@Sendable () async -> Void)?
+        private var beforeJournalAppendHook: (@Sendable (String, CountdownOpOwnership?) async -> Void)?
         #endif
         private var hiddenKeys: Set<String> = []
 
@@ -37,6 +38,16 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         func setBeforeEffectsStoreWriteHook(_ hook: (@Sendable () async -> Void)?) {
             lock.lock(); defer { lock.unlock() }
             beforeEffectsStoreWriteHook = hook
+        }
+
+        func getBeforeJournalAppendHook() -> (@Sendable (String, CountdownOpOwnership?) async -> Void)? {
+            lock.lock(); defer { lock.unlock() }
+            return beforeJournalAppendHook
+        }
+
+        func setBeforeJournalAppendHook(_ hook: (@Sendable (String, CountdownOpOwnership?) async -> Void)?) {
+            lock.lock(); defer { lock.unlock() }
+            beforeJournalAppendHook = hook
         }
         #endif
 
@@ -76,6 +87,12 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     /// Test-only hook invoked in `saveLocalState` after SQLite write and before `effectsStore` write.
     func setBeforeEffectsStoreWriteHook(_ hook: (@Sendable () async -> Void)?) {
         hooks.setBeforeEffectsStoreWriteHook(hook)
+    }
+
+    /// Test-only hook invoked in `appendJournalTap` after runner ownership verification and
+    /// floor sync, right before acquiring `journal.lock` (F7 pin).
+    func setBeforeJournalAppendHook(_ hook: (@Sendable (String, CountdownOpOwnership?) async -> Void)?) {
+        hooks.setBeforeJournalAppendHook(hook)
     }
     #endif
 
@@ -144,7 +161,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             openConversationID = engineCtx.visibleConversationID
         }
 
-        // Fail closed to "no account" when signed out or when `.countdownTagKey` is unreadable.
+        // Fail closed to "no account" when signed out or when `.countdownTagKey` is unreadable,
+        // preserving `.signedOut` vs `.unavailable` in `accountIdentity` so Keychain read failures
+        // never trigger an orphan journal sweep (F6).
         guard let accountTag = engineCtx.signedInAccountTag,
               !accountTag.isEmpty,
               let store = engineCtx.store,
@@ -163,7 +182,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 foldsByKey: [:],
                 localByKey: [:],
                 leftKeys: [],
-                sessionEpoch: engineCtx.sessionEpoch
+                sessionEpoch: engineCtx.sessionEpoch,
+                accountIdentity: engineCtx.accountIdentity
             )
         }
 
@@ -232,7 +252,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             deletedConversationIDs: storeResult.deletedConversationIDs,
             blockedKeys: storeResult.blockedKeys,
             sessionEpoch: engineCtx.sessionEpoch,
-            effectsGeneration: effectsGen
+            effectsGeneration: effectsGen,
+            accountIdentity: .signedIn(accountTag: accountTag)
         )
     }
 
@@ -278,7 +299,12 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
 
     public func setSignOutOpen(for accountTag: String, keepingAccountTag: String? = nil) async throws {
         let journal = await resolvedIntakeJournal()
-        try await journal.markAllTapsLost(for: accountTag, keepingAccountTag: keepingAccountTag)
+        let retiringEpoch = await engine.countdownRetiringEpoch(for: accountTag)
+        try await journal.markAllTapsLost(
+            for: accountTag,
+            keepingAccountTag: keepingAccountTag,
+            retiringEpoch: retiringEpoch
+        )
         try await effectsStore.setSignOutOpen(for: accountTag, keepingAccountTag: keepingAccountTag)
     }
 
@@ -292,17 +318,31 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         try await effectsStore.completeSignOut(for: accountTag)
     }
 
-    public func sweepOrphanJournalBuckets(keepingAccountTag: String?) async {
-        let journal = await resolvedIntakeJournal()
-        try? await journal.dropOrphanBuckets(keepingAccountTag: keepingAccountTag)
+    public func sweepOrphanJournalBuckets(
+        expectedIdentity: CountdownAccountIdentityState,
+        expectedSessionEpoch: Int
+    ) async -> Bool {
+        guard expectedIdentity != .unavailable else { return false }
+        _ = await resolvedIntakeJournal()
+        return await engine.sweepOrphanCountdownJournalBuckets(
+            expectedIdentity: expectedIdentity,
+            expectedSessionEpoch: expectedSessionEpoch
+        )
     }
 
-    public func allocateTapLc(for accountTag: String) async -> Int64? {
+    public func allocateTapLc(
+        for accountTag: String,
+        expectedOwnership: CountdownOpOwnership?
+    ) async -> Int64? {
         guard !accountTag.isEmpty else { return nil }
         let journal = await resolvedIntakeJournal()
         let floor = await engine.syncCountdownJournalFloor(for: accountTag)
         journal.raiseLcFloor(to: floor, for: accountTag)
-        return try? await journal.allocateReadLc(accountTag: accountTag)
+        let fence: CountdownIntakeJournal.OwnershipFence? = expectedOwnership.flatMap { own in
+            guard own.hasAccount, let tag = own.accountTag else { return nil }
+            return CountdownIntakeJournal.OwnershipFence(accountTag: tag, sessionEpoch: own.sessionEpoch)
+        }
+        return try? await journal.allocateReadLc(accountTag: accountTag, ownership: fence)
     }
 
     public func appendJournalTap(
@@ -315,12 +355,23 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         unread: Bool,
         unreadTarget: CountdownUnreadTarget?,
         tappedWallMs: UInt64,
-        preallocatedLc: Int64?
+        preallocatedLc: Int64?,
+        plainReaction: CountdownPlainReactionPayload?,
+        expectedOwnership: CountdownOpOwnership?
     ) async -> CountdownJournalEntry? {
         guard !accountTag.isEmpty else { return nil }
         let journal = await resolvedIntakeJournal()
         let floor = await engine.syncCountdownJournalFloor(for: accountTag)
         journal.raiseLcFloor(to: floor, for: accountTag)
+        #if DEBUG
+        if let hook = hooks.getBeforeJournalAppendHook() {
+            await hook(key, expectedOwnership)
+        }
+        #endif
+        let fence: CountdownIntakeJournal.OwnershipFence? = expectedOwnership.flatMap { own in
+            guard own.hasAccount, let tag = own.accountTag else { return nil }
+            return CountdownIntakeJournal.OwnershipFence(accountTag: tag, sessionEpoch: own.sessionEpoch)
+        }
         return try? await journal.appendTap(
             accountTag: accountTag,
             key: key,
@@ -331,7 +382,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             unread: unread,
             unreadTarget: unreadTarget,
             tappedWallMs: tappedWallMs,
-            preallocatedLc: preallocatedLc
+            preallocatedLc: preallocatedLc,
+            plainReaction: plainReaction,
+            ownership: fence
         )
     }
 
@@ -973,27 +1026,18 @@ struct CountdownEngineContext: Sendable {
     var nextLc: Int64 = CountdownChoices.initialLc
     var visibleConversationID: String?
     var sessionEpoch: Int = 0
+    var accountIdentity: CountdownAccountIdentityState = .signedOut
 }
 
 extension MessagesEngine {
     /// Reads session/store state and computes the per-install `accountTag` (failing closed to
-    /// `nil` whenever signed out or when `.countdownTagKey` is unreadable).
+    /// `nil` whenever signed out or when `.countdownTagKey` is unreadable, while preserving
+    /// `.signedOut` vs `.unavailable` in `accountIdentity` for F6).
     func countdownEffectsContext(ensureTagSecret: Bool) async -> CountdownEngineContext {
         await boot()
-        let isSignedIn = own != nil
-            && store != nil
-            && session?.enrolled == true
-            && session?.invalid == false
-            && session?.banned == false
-            && token != nil
-        let tag: String?
-        if isSignedIn, let account = own?.account {
-            tag = ensureTagSecret
-                ? CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
-                : CountdownAccountTag.make(account: account, readingFrom: config.secrets)
-        } else {
-            tag = nil
-        }
+        let identity = currentCountdownAccountIdentity(ensureSecret: ensureTagSecret)
+        let tag: String? = if case .signedIn(let t) = identity { t } else { nil }
+        let isSignedIn = tag != nil && store != nil && own != nil
         let nextLc: Int64
         if let tag, !tag.isEmpty {
             nextLc = await peekCountdownNextLc(for: tag)
@@ -1008,7 +1052,8 @@ extension MessagesEngine {
             isActive: active,
             nextLc: nextLc,
             visibleConversationID: visibleConversation?.uuidString,
-            sessionEpoch: currentBatchEpoch
+            sessionEpoch: currentBatchEpoch,
+            accountIdentity: identity
         )
     }
 }

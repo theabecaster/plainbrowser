@@ -27,6 +27,10 @@ public protocol NotificationCenterLike: Sendable {
     func removePending(identifiers: [String])
     /// Non-blocking removal matching `UNUserNotificationCenter`'s secondary-thread contract.
     func removeDelivered(identifiers: [String])
+    /// Removes delivered notifications whose `userInfo[CountdownNotifications.accountTagKey]`
+    /// equals `accountTag`, leaving non-countdown rows and other accounts' rows untouched.
+    /// Runs off the main thread.
+    func removeDeliveredCountdownNotifications(forAccountTag accountTag: String) async
     /// Optional view of queued notification calls not yet applied (empty on the real center;
     /// populated by test fakes when calls are deferred so the core sees exact queue state).
     func inFlightNotifications() async -> [String: CountdownInFlightNotifications]
@@ -34,6 +38,7 @@ public protocol NotificationCenterLike: Sendable {
 
 public extension NotificationCenterLike {
     func inFlightNotifications() async -> [String: CountdownInFlightNotifications] { [:] }
+    func removeDeliveredCountdownNotifications(forAccountTag accountTag: String) async {}
 }
 
 /// Lifecycle and enablement events emitted by ActivityKit (push-to-start arrivals, state changes,

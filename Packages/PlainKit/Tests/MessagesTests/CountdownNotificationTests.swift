@@ -1,6 +1,6 @@
 import Foundation
 @testable import Messages
-import MessagesCore
+@testable import MessagesCore
 import Testing
 import UserNotifications
 
@@ -237,6 +237,7 @@ import UserNotifications
             action: CountdownNotifications.answerOut,
             message: "m1",
             countdownKey: "k1",
+            accountTag: Self.accountTag,
             identifier: incomingPushID
         ))
 
@@ -259,6 +260,7 @@ import UserNotifications
             action: CountdownNotifications.answerIn,
             message: "m1",
             countdownKey: "k1",
+            accountTag: Self.accountTag,
             identifier: staleIncomingID
         ))
         #expect(env.notifications.removedDeliveredIdentifiers.contains(staleIncomingID))
@@ -322,6 +324,114 @@ import UserNotifications
         #expect(env.facts.actions(for: "k1").isEmpty)
         #expect(env.facts.localState(for: "k1").stopMark == false)
         #expect(env.facts.localState(for: "k1").stopLc == nil)
+    }
+
+    /// F5 red pin 1: an untagged or legacy external notification action (no `accountTag`, empty
+    /// tag, wildcard tag, or legacy 2-part reminder ID `countdown.k1`) with A signed in does
+    /// NOTHING — no journal entry, no pass, no send, no unread barrier, no stopMark.
+    @MainActor
+    @Test func f5_untaggedExternalNotificationActionDoesNothing() async throws {
+        let nowMs: UInt64 = 10_000_000
+        let env = FakeCountdownEnvironment(accountTag: Self.accountTag, serverNowMs: nowMs)
+        env.facts.setFold(CountdownFoldSnapshot(
+            key: "k1", conversationID: "c1", messageID: "m1", thread: "t1", title: "Ana",
+            senderName: "Ana", senderAccountID: "s1", isGroup: false, label: "I'm on", seq: 1,
+            startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000, state: .running,
+            held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
+            senderLeft: false, goingNames: [],
+            isHidden: false, isMuted: false, senderBlocked: false, historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: nowMs + 600_000, answer: nil)
+        ))
+
+        var keepAliveCalls = 0
+        let delegate = MessagesNotifications(
+            service: .preview(), secrets: nil, environment: nil, outbox: nil,
+            registerForRemote: {}, keepAlive: { keepAliveCalls += 1; return {} }, open: { _ in },
+            effectsRunner: env.runner
+        )
+        // Untagged incoming In, untagged Can't (unread key), empty tag, wildcard tag, and legacy 2-part ID.
+        await delegate.respond(to: .init(
+            category: CountdownNotifications.category, conversation: "c1", thread: "t1",
+            action: CountdownNotifications.answerIn, message: "m1", countdownKey: "k1",
+            senderAccountID: "s1", accountTag: nil, identifier: "push-untagged-1"
+        ))
+        await delegate.respond(to: .init(
+            category: CountdownNotifications.category, conversation: "c1", thread: "t1",
+            action: CountdownNotifications.answerOut, message: "m2", countdownKey: "k-unread",
+            senderAccountID: "s1", accountTag: nil, identifier: "push-untagged-2"
+        ))
+        await delegate.respond(to: .init(
+            category: CountdownNotifications.category, conversation: "c1", thread: "t1",
+            action: CountdownNotifications.answerIn, message: "m1", countdownKey: "k1",
+            senderAccountID: "s1", accountTag: "", identifier: "push-empty-tag"
+        ))
+        await delegate.respond(to: .init(
+            category: CountdownNotifications.category, conversation: "c1", thread: "t1",
+            action: CountdownNotifications.answerIn, message: "m1", countdownKey: "k1",
+            senderAccountID: "s1", accountTag: "*", identifier: "push-wildcard-tag"
+        ))
+        await delegate.respond(to: .init(
+            category: CountdownNotifications.category, conversation: "c1", thread: "t1",
+            action: CountdownNotifications.answerLate, message: "m1", countdownKey: "k1",
+            senderAccountID: "s1", accountTag: nil, identifier: "countdown.k1"
+        ))
+
+        let passes = await env.runner.passesRunCount
+        let ownEntries = try await env.facts.journal.entries(for: Self.accountTag)
+        let nextLc = try await env.facts.journal.peekNextLc(for: Self.accountTag)
+        #expect(keepAliveCalls == 0)
+        #expect(passes == 0)
+        #expect(ownEntries.isEmpty)
+        #expect(nextLc == CountdownChoices.initialLc)
+        #expect(env.facts.recordedAnswers.isEmpty)
+        #expect(env.facts.actions(for: "k1").isEmpty)
+        #expect(env.facts.actions(for: "k-unread").isEmpty)
+        #expect(env.facts.localState(for: "k1").stopMark == false)
+        #expect(env.facts.localState(for: "k-unread").stopMark == false)
+    }
+
+    /// F5 red pin 2: an external notification action tagged for account B while account A is
+    /// signed in does NOTHING (no journal entry, no pass, no send, no unread barrier).
+    @MainActor
+    @Test func f5_foreignAccountTagNotificationActionDoesNothing() async throws {
+        let nowMs: UInt64 = 10_000_000
+        let env = FakeCountdownEnvironment(accountTag: Self.accountTag, serverNowMs: nowMs)
+        env.facts.setFold(CountdownFoldSnapshot(
+            key: "k1", conversationID: "c1", messageID: "m1", thread: "t1", title: "Ana",
+            senderName: "Ana", senderAccountID: "s1", isGroup: false, label: "I'm on", seq: 1,
+            startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000, state: .running,
+            held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
+            senderLeft: false, goingNames: [],
+            isHidden: false, isMuted: false, senderBlocked: false, historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: nowMs + 600_000, answer: nil)
+        ))
+
+        let delegate = MessagesNotifications(
+            service: .preview(), secrets: nil, environment: nil, outbox: nil,
+            registerForRemote: {}, keepAlive: { {} }, open: { _ in },
+            effectsRunner: env.runner
+        )
+        await delegate.respond(to: .init(
+            category: CountdownNotifications.category, conversation: "c1", thread: "t1",
+            action: CountdownNotifications.answerIn, message: "m2", countdownKey: "k-unread-b",
+            senderAccountID: "s1", accountTag: "acctTagB", identifier: "push-b-unread"
+        ))
+        await delegate.respond(to: .init(
+            category: CountdownNotifications.category, conversation: "c1", thread: "t1",
+            action: CountdownNotifications.answerOut, message: "m1", countdownKey: "k1",
+            senderAccountID: "s1", accountTag: "acctTagB", identifier: "push-b-cant"
+        ))
+
+        let passes = await env.runner.passesRunCount
+        let ownEntries = try await env.facts.journal.entries(for: Self.accountTag)
+        let foreignEntries = try await env.facts.journal.entries(for: "acctTagB")
+        #expect(passes == 0)
+        #expect(ownEntries.isEmpty)
+        #expect(foreignEntries.isEmpty)
+        #expect(env.facts.recordedAnswers.isEmpty)
+        #expect(env.facts.actions(for: "k1").isEmpty)
+        #expect(env.facts.actions(for: "k-unread-b").isEmpty)
+        #expect(env.facts.localState(for: "k1").stopMark == false)
     }
     #endif
 
@@ -403,6 +513,209 @@ import UserNotifications
         #expect(ended.userInfo[CountdownNotifications.accountTagKey] as? String == Self.accountTag)
     }
 
+    /// Tag pin (cross-platform): `CountdownNotifications.decorate` never sets the countdown
+    /// category without a non-empty, non-wildcard account tag (`nil`, `""`, `"*"`), regardless of
+    /// the content's starting category, and writes no `accountTagKey`.
+    @Test func f5_decorateWithoutAccountTagSetsNoCategory() {
+        let now = Self.now
+        let runningPlan = Self.plan(.countdown(key: "k", durationS: 600, senderTs: now, sender: Self.sender, seq: 3))
+
+        for badTag in [String?.none, .some(""), .some("*")] {
+            for initialCategory in ["", NotificationChoices.category, CountdownNotifications.category] {
+                let content = UNMutableNotificationContent()
+                content.categoryIdentifier = initialCategory
+                CountdownNotifications.decorate(content, plan: runningPlan, nowMs: now, accountTag: badTag)
+                #expect(content.subtitle == "10 min")
+                #expect(content.categoryIdentifier != CountdownNotifications.category)
+                #expect(content.userInfo[CountdownNotifications.accountTagKey] == nil)
+                #expect(content.userInfo[CountdownNotifications.keyKey] as? String == "k")
+            }
+        }
+
+        // With a valid non-empty account tag, decoration DOES install the countdown category.
+        let valid = UNMutableNotificationContent()
+        valid.categoryIdentifier = NotificationChoices.category
+        CountdownNotifications.decorate(valid, plan: runningPlan, nowMs: now, accountTag: Self.accountTag)
+        #expect(valid.categoryIdentifier == CountdownNotifications.category)
+        #expect(valid.userInfo[CountdownNotifications.accountTagKey] as? String == Self.accountTag)
+    }
+
+    #if os(iOS)
+    /// Tag pin (iOS): every decoration path in `NotificationPresenter.content` — `show`,
+    /// `show-rebuild` (picture rebuild and rebuilt `shownSeq`), and `unsend-rebuild` — never sets
+    /// `CountdownNotifications.category` when `accountTag` is `nil`, `""`, or `"*"`, and installs
+    /// `CountdownNotifications.category` with `accountTagKey` when given a valid non-empty tag.
+    @Test func tagPin_presenterContentNeverSetsCountdownCategoryWithoutValidAccountTag() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(
+            path: "plain-cd-tagpin-\(UUID().uuidString)",
+            directoryHint: .isDirectory
+        )
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let files = MessagesSharedFiles(container: tempDir)
+
+        let now = Self.now
+        let countdownPush = CountdownPush.countdown(key: "k-tagpin", durationS: 600, senderTs: now, sender: Self.sender, seq: 10)
+        var showPlan = Self.plan(countdownPush)
+        showPlan.messageID = ID16(hi: 4, lo: 4)
+
+        let photoBody = BodyEncoder.media([NotificationPictureTests.ref(size: 1000)], text: nil)
+        let picture = try #require(NotificationPicture(try Body.parse(photoBody)))
+        var showPicturePlan = showPlan
+        showPicturePlan.picture = picture
+
+        var showRebuiltPlan = showPlan
+        showRebuiltPlan.shownSeq = 7
+
+        var unsendRebuildPlan = showPlan
+        unsendRebuildPlan.shownSeq = 9
+        unsendRebuildPlan.sound = false
+        unsendRebuildPlan.passive = true
+
+        func makeOriginal(category: String = NotificationChoices.category) -> UNMutableNotificationContent {
+            let c = UNMutableNotificationContent()
+            c.categoryIdentifier = category
+            c.threadIdentifier = "thread-1"
+            c.userInfo = ["p": ["k": "m", "r": "thread-1", "s": 10, "rs": 8, "n": 1, "w": 0]]
+            return c
+        }
+
+        let badTags: [String?] = [nil, "", "*"]
+        for badTag in badTags {
+            // 1. `show` path (no picture).
+            let shown = await NotificationPresenter.content(
+                for: .show(showPlan),
+                original: makeOriginal(),
+                files: files,
+                accountTag: badTag,
+                testCenter: NotificationPresenter.TestCenter()
+            )
+            let shownTag = shown.userInfo[CountdownNotifications.accountTagKey] as? String
+            #expect(shown.categoryIdentifier != CountdownNotifications.category)
+            #expect(shownTag == nil)
+
+            // 2a. `show-rebuild` path with picture fetch & attachment rebuild.
+            let picURL = tempDir.appending(path: "pic-\(UUID().uuidString).jpg")
+            try NotificationPictureTests.jpeg(16, 16).write(to: picURL)
+            let shownWithPicture = await NotificationPresenter.content(
+                for: .show(showPicturePlan),
+                original: makeOriginal(),
+                files: files,
+                picture: { _ in picURL },
+                accountTag: badTag,
+                testCenter: NotificationPresenter.TestCenter(previewsShow: { true })
+            )
+            let shownPicTag = shownWithPicture.userInfo[CountdownNotifications.accountTagKey] as? String
+            #expect(shownWithPicture.categoryIdentifier != CountdownNotifications.category)
+            #expect(shownPicTag == nil)
+
+            // 2b. `show-rebuild` path with rebuilt `shownSeq`.
+            let shownRebuilt = await NotificationPresenter.content(
+                for: .show(showRebuiltPlan),
+                original: makeOriginal(),
+                files: files,
+                accountTag: badTag,
+                testCenter: NotificationPresenter.TestCenter()
+            )
+            let shownRebuiltTag = shownRebuilt.userInfo[CountdownNotifications.accountTagKey] as? String
+            #expect(shownRebuilt.categoryIdentifier != CountdownNotifications.category)
+            #expect(shownRebuiltTag == nil)
+
+            // 3. `unsend-rebuild` path.
+            let captured = CapturedDeliveredRequests()
+            let unsendCenter = NotificationPresenter.TestCenter(
+                deliveredRows: { [DeliveredRow(identifier: "row-1", thread: "thread-1", seq: 10)] },
+                addRequest: { req in captured.append(req) }
+            )
+            _ = await NotificationPresenter.content(
+                for: .unsend(thread: "thread-1", seq: 10, rebuild: unsendRebuildPlan),
+                original: makeOriginal(),
+                files: files,
+                accountTag: badTag,
+                testCenter: unsendCenter
+            )
+            let rebuiltRequests = captured.snapshot()
+            try #require(rebuiltRequests.count == 1)
+            let rebuilt = rebuiltRequests[0]
+            #expect(rebuilt.identifier == "row-1")
+            #expect(rebuilt.categoryIdentifier != CountdownNotifications.category)
+            #expect(rebuilt.accountTag == nil)
+        }
+
+        // Positive control: a valid non-empty tag installs the countdown category on all 3 paths.
+        let validShown = await NotificationPresenter.content(
+            for: .show(showPlan),
+            original: makeOriginal(),
+            files: files,
+            accountTag: Self.accountTag,
+            testCenter: NotificationPresenter.TestCenter()
+        )
+        let validShownTag = validShown.userInfo[CountdownNotifications.accountTagKey] as? String
+        #expect(validShown.categoryIdentifier == CountdownNotifications.category)
+        #expect(validShownTag == Self.accountTag)
+
+        let validPicURL = tempDir.appending(path: "pic-valid-\(UUID().uuidString).jpg")
+        try NotificationPictureTests.jpeg(16, 16).write(to: validPicURL)
+        let validShownPic = await NotificationPresenter.content(
+            for: .show(showPicturePlan),
+            original: makeOriginal(),
+            files: files,
+            picture: { _ in validPicURL },
+            accountTag: Self.accountTag,
+            testCenter: NotificationPresenter.TestCenter(previewsShow: { true })
+        )
+        let validShownPicTag = validShownPic.userInfo[CountdownNotifications.accountTagKey] as? String
+        #expect(validShownPic.categoryIdentifier == CountdownNotifications.category)
+        #expect(validShownPicTag == Self.accountTag)
+
+        let validCaptured = CapturedDeliveredRequests()
+        let validUnsendCenter = NotificationPresenter.TestCenter(
+            deliveredRows: { [DeliveredRow(identifier: "row-valid", thread: "thread-1", seq: 10)] },
+            addRequest: { req in validCaptured.append(req) }
+        )
+        _ = await NotificationPresenter.content(
+            for: .unsend(thread: "thread-1", seq: 10, rebuild: unsendRebuildPlan),
+            original: makeOriginal(),
+            files: files,
+            accountTag: Self.accountTag,
+            testCenter: validUnsendCenter
+        )
+        let validRebuilt = validCaptured.snapshot()
+        try #require(validRebuilt.count == 1)
+        #expect(validRebuilt[0].categoryIdentifier == CountdownNotifications.category)
+        #expect(validRebuilt[0].accountTag == Self.accountTag)
+    }
+
+    /// Verifies `SystemNotificationCenter.deliveredIdentifiersMatching(accountTag:in:)` selects
+    /// ONLY delivered notifications whose `userInfo[CountdownNotifications.accountTagKey]` equals
+    /// the target tag, leaving non-countdown rows and other accounts' rows untouched.
+    @Test func systemNotificationCenterMatchesOnlyTargetAccountTag() throws {
+        func makeNotification(id: String, userInfo: [AnyHashable: Any]) throws -> UNNotification {
+            let content = UNMutableNotificationContent()
+            content.userInfo = userInfo
+            let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+            let factory = NSSelectorFromString("notificationWithRequest:date:")
+            let made = (UNNotification.self as AnyObject).responds(to: factory)
+                ? (UNNotification.self as AnyObject).perform(factory, with: request, with: Date())?.takeUnretainedValue()
+                : nil
+            return try #require(made as? UNNotification)
+        }
+
+        let rows = try [
+            makeNotification(id: "cd-a-1", userInfo: [CountdownNotifications.accountTagKey: "acctA"]),
+            makeNotification(id: "cd-a-2", userInfo: [CountdownNotifications.accountTagKey: "acctA"]),
+            makeNotification(id: "non-cd-1", userInfo: [NotificationChoices.conversationKey: "c1"]),
+            makeNotification(id: "cd-b-1", userInfo: [CountdownNotifications.accountTagKey: "acctB"]),
+        ]
+        let matched = SystemNotificationCenter.deliveredIdentifiersMatching(accountTag: "acctA", in: rows)
+        #expect(matched == ["cd-a-1", "cd-a-2"])
+        let matchedEmpty = SystemNotificationCenter.deliveredIdentifiersMatching(accountTag: "", in: rows)
+        let matchedWildcard = SystemNotificationCenter.deliveredIdentifiersMatching(accountTag: "*", in: rows)
+        #expect(matchedEmpty.isEmpty)
+        #expect(matchedWildcard.isEmpty)
+    }
+    #endif
+
     /// S14: the generic row carries no countdown buttons.
     @Test func fallbackHasNoButtons() {
         #expect(NotificationPlan.generic.countdown == nil)
@@ -415,3 +728,20 @@ import UserNotifications
         #expect(CountdownWords.left(ms: 3_900_000) == "1 hr 5 min")
     }
 }
+
+#if os(iOS)
+private final class CapturedDeliveredRequests: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [NotificationPresenter.TestDeliveredRequest] = []
+
+    func append(_ request: NotificationPresenter.TestDeliveredRequest) {
+        lock.lock(); defer { lock.unlock() }
+        items.append(request)
+    }
+
+    func snapshot() -> [NotificationPresenter.TestDeliveredRequest] {
+        lock.lock(); defer { lock.unlock() }
+        return items
+    }
+}
+#endif

@@ -749,7 +749,8 @@ extension MessagesEngine {
         let floor = await syncCountdownJournalFloor(for: accountTag, in: targetStore)
         if let journal = countdownIntakeJournal {
             journal.raiseLcFloor(to: floor, for: accountTag)
-            if let lc = try? await journal.allocateReadLc(accountTag: accountTag) {
+            let fence = CountdownIntakeJournal.OwnershipFence(accountTag: accountTag, sessionEpoch: currentBatchEpoch)
+            if let lc = try? await journal.allocateReadLc(accountTag: accountTag, ownership: fence) {
                 countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, lc + 1)
                 return lc
             }
@@ -773,24 +774,76 @@ extension MessagesEngine {
     }
 
     /// Returns the signed-in account's opaque countdown tag without calling `boot()` (safe to call
-    /// inside `bootOnce()`), or `nil` when signed out, invalid, or banned.
+    /// inside `bootOnce()`), or `nil` when signed out, invalid, banned, or tag unreadable.
     func currentSignedInCountdownAccountTag(ensureSecret: Bool) -> String? {
-        guard let account = own?.account,
-              store != nil,
-              session?.enrolled == true,
-              session?.invalid == false,
-              session?.banned == false,
-              token != nil
-        else { return nil }
-        return ensureSecret
-            ? CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
-            : CountdownAccountTag.make(account: account, readingFrom: config.secrets)
+        guard case .signedIn(let tag) = currentCountdownAccountIdentity(ensureSecret: ensureSecret) else {
+            return nil
+        }
+        return tag
     }
 
-    /// Drops every orphan journal bucket whose account tag does not match `keepingAccountTag`.
-    func sweepOrphanCountdownJournalBuckets(keepingAccountTag: String?) async {
-        guard let journal = countdownIntakeJournal else { return }
-        try? await journal.dropOrphanBuckets(keepingAccountTag: keepingAccountTag)
+    /// Authoritative account identity state for destructive countdown operations (F6):
+    /// distinguishes confirmed signed-out (no active session, invalid, banned, or missing token)
+    /// from identity unavailable (active session whose tag secret cannot be read from Keychain or
+    /// whose enrolled store is not yet open).
+    func currentCountdownAccountIdentity(ensureSecret: Bool) -> CountdownAccountIdentityState {
+        guard let session,
+              session.invalid == false,
+              session.banned == false,
+              token != nil
+        else {
+            return .signedOut
+        }
+        guard session.enrolled == true,
+              store != nil,
+              let account = own?.account
+        else {
+            return .unavailable
+        }
+        let tag = ensureSecret
+            ? CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
+            : CountdownAccountTag.make(account: account, readingFrom: config.secrets)
+        guard let tag, !tag.isEmpty else { return .unavailable }
+        return .signedIn(accountTag: tag)
+    }
+
+    /// Returns the session epoch to retire in `CountdownIntakeJournal` when opening sign-out for
+    /// `accountTag`, or `nil` when a different session already replaced it (F7).
+    func countdownRetiringEpoch(for accountTag: String) -> Int? {
+        if CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) {
+            return currentBatchEpoch
+        }
+        if currentSignedInCountdownAccountTag(ensureSecret: false) == accountTag {
+            return currentBatchEpoch
+        }
+        return nil
+    }
+
+    /// Drops every orphan journal bucket outside `expectedIdentity`, fenced both on the
+    /// `MessagesEngine` actor (session epoch + authoritative identity) and inside `journal.lock`
+    /// (F6). Never sweeps when identity is `.unavailable` or stale.
+    @discardableResult
+    func sweepOrphanCountdownJournalBuckets(
+        expectedIdentity: CountdownAccountIdentityState,
+        expectedSessionEpoch: Int
+    ) async -> Bool {
+        guard expectedIdentity != .unavailable,
+              currentBatchEpoch == expectedSessionEpoch,
+              let journal = countdownIntakeJournal
+        else { return false }
+        let currentIdentity = currentCountdownAccountIdentity(ensureSecret: false)
+        guard currentIdentity != .unavailable,
+              currentIdentity == expectedIdentity
+        else { return false }
+        let keepTag: String? = switch currentIdentity {
+        case .signedIn(let tag): tag
+        case .signedOut: nil
+        case .unavailable: nil
+        }
+        return (try? await journal.dropOrphanBuckets(
+            keepingAccountTag: keepTag,
+            expectedSessionEpoch: expectedSessionEpoch
+        )) ?? false
     }
 
     /// Runs a bounded queue read for a pending journal tap at `throughLc`: allocates a fresh
@@ -891,7 +944,8 @@ extension MessagesEngine {
                accountTag: accountTag,
                scope: .chat,
                conversationServerID: conversationServerID,
-               provisionalWallMs: now
+               provisionalWallMs: now,
+               ownership: CountdownIntakeJournal.OwnershipFence(accountTag: accountTag, sessionEpoch: currentBatchEpoch)
            )
         {
             cutLc = entry.lc
@@ -946,7 +1000,8 @@ extension MessagesEngine {
                accountTag: accountTag,
                scope: .sender,
                senderAccountID: senderAccountID,
-               provisionalWallMs: now
+               provisionalWallMs: now,
+               ownership: CountdownIntakeJournal.OwnershipFence(accountTag: accountTag, sessionEpoch: currentBatchEpoch)
            )
         {
             cutLc = entry.lc
@@ -1006,7 +1061,8 @@ extension MessagesEngine {
                        accountTag: accountTag,
                        scope: .chat,
                        conversationServerID: record.conversationServerID,
-                       provisionalWallMs: now
+                       provisionalWallMs: now,
+                       ownership: CountdownIntakeJournal.OwnershipFence(accountTag: accountTag, sessionEpoch: currentBatchEpoch)
                    )
                 {
                     cutLc = entry.lc
@@ -1144,9 +1200,33 @@ extension MessagesEngine {
                     return TxOutcome(drainOutcome: .ownershipMismatch, conversationServerID: nil)
                 case .tap(let action, let clearStop, let markRowAnsweredNothing):
                     var outboxPayload: CountdownActionOutboxPayload? = nil
+                    var ordinaryReactionPayload: CountdownActionOutboxPayload? = nil
                     if !action.unread, action.sentState == .queued, let target = lookup {
                         outboxPayload = try Self.buildReactionOutboxPayload(
                             answer: action.value.countdownAnswer,
+                            plainReaction: tap.plainReaction,
+                            clientID: actionClientID,
+                            target: target,
+                            ownAccount: ownAccount,
+                            nowMs: now,
+                            in: db
+                        )
+                    } else if let plain = tap.plainReaction,
+                              !action.unread,
+                              action.sentState == .ignored,
+                              isSignedIn,
+                              !entry.lost,
+                              let target = lookup,
+                              target.orderFold.held,
+                              target.canSendOrdinaryReaction,
+                              target.orderFold.state == .cancelled || target.orderFold.state == .replaced
+                    {
+                        // A plain emoji reaction on a cancelled/replaced countdown is `.ignored` as
+                        // a countdown answer (`Reducer.swift:1508-1535`), while still dispatching
+                        // as an ordinary chat reaction unlinked from `countdown_action_lc`.
+                        ordinaryReactionPayload = try Self.buildReactionOutboxPayload(
+                            answer: nil,
+                            plainReaction: plain,
                             clientID: actionClientID,
                             target: target,
                             ownAccount: ownAccount,
@@ -1172,12 +1252,25 @@ extension MessagesEngine {
                         ),
                         in: db
                     )
+                    var enqueued = insertResult.enqueuedOutbox
+                    if let ordinaryReactionPayload, insertResult.inserted {
+                        try Self.enqueue(
+                            ordinaryReactionPayload.content,
+                            kind: .reaction,
+                            clientID: actionClientID,
+                            conversationRow: ordinaryReactionPayload.conversationRow,
+                            messageID: ordinaryReactionPayload.messageID,
+                            nowMs: ordinaryReactionPayload.nowMs,
+                            in: db
+                        )
+                        enqueued = true
+                    }
                     return TxOutcome(
                         drainOutcome: .drained(
                             affectedKey: tap.key,
                             answerAccepted: action.sentState != .ignored,
                             markRowAnsweredNothing: markRowAnsweredNothing,
-                            enqueuedOutbox: insertResult.enqueuedOutbox
+                            enqueuedOutbox: enqueued
                         ),
                         conversationServerID: lookup?.conversationServerID ?? tap.unreadTarget?.conversationServerID
                     )
@@ -1316,6 +1409,7 @@ extension MessagesEngine {
         var orderFold: CountdownOrderFold
         var heldEndServerMs: UInt64
         var answerable: Bool
+        var canSendOrdinaryReaction: Bool = false
     }
 
     private nonisolated static func lookupCountdownForOrder(
@@ -1413,7 +1507,8 @@ extension MessagesEngine {
                 targetClientID: client,
                 orderFold: orderFold,
                 heldEndServerMs: state.end,
-                answerable: answerable
+                answerable: answerable,
+                canSendOrdinaryReaction: !unsent && isMember && !isDeleted && !senderBlocked
             )
         }
         return nil
@@ -1421,6 +1516,7 @@ extension MessagesEngine {
 
     private nonisolated static func buildReactionOutboxPayload(
         answer: CountdownAnswer?,
+        plainReaction: CountdownPlainReactionPayload? = nil,
         clientID: ID16,
         target: CountdownOrderLookup,
         ownAccount: ID16,
@@ -1434,6 +1530,34 @@ extension MessagesEngine {
             arguments: [target.messageRowID, reactor]
         )
         let current: String? = existing?["emoji"]
+        if let plain = plainReaction {
+            let one: String? = plain.remove ? nil : plain.emoji
+            guard current != one else { return nil }
+            guard let wire = one ?? current else { return nil }
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                arguments: [
+                    target.messageRowID, reactor, one, clientID.bytes, (existing?["seq"] as Int64?) ?? 0, Int64(nowMs),
+                ]
+            )
+            let content = OutboxContent(
+                body: BodyEncoder.reaction(
+                    target: target.targetClientID,
+                    targetAuthor: target.targetSender,
+                    emoji: wire,
+                    remove: one == nil
+                ),
+                envelopeClass: EnvelopeClass.message.rawValue,
+                audience: .everyone,
+                quietAccount: target.targetSender == ownAccount || one == nil ? nil : target.targetSender.uuidString
+            )
+            return CountdownActionOutboxPayload(
+                content: content,
+                conversationRow: target.conversationRowID,
+                messageID: target.messageRowID,
+                nowMs: nowMs
+            )
+        }
         let emoji = answer?.emoji
         guard let wire = emoji ?? current else { return nil }
         try db.execute(
@@ -1687,7 +1811,7 @@ extension MessagesEngine {
 
     private nonisolated static func blocksPlainReactionMerge(_ event: PendingCountdownEffect, for key: String) -> Bool {
         switch event {
-        case .signOut:
+        case .signOut, .removeDeliveredCountdownNotifications:
             return true
         case .hide(let hiddenKey):
             return hiddenKey == key
@@ -1703,11 +1827,11 @@ extension MessagesEngine {
         in buffer: inout [PendingCountdownEffect],
         cap: Int
     ) {
-        var nonSignOutCount = buffer.reduce(0) { $0 + ($1.isSignOut ? 0 : 1) }
+        var nonSignOutCount = buffer.reduce(0) { $0 + ($1.isAccountLifecycleCleanup ? 0 : 1) }
         guard nonSignOutCount > cap else { return }
         var index = 0
         while nonSignOutCount > cap, index < buffer.count {
-            if !buffer[index].isSignOut {
+            if !buffer[index].isAccountLifecycleCleanup {
                 buffer.remove(at: index)
                 nonSignOutCount -= 1
             } else {
@@ -1731,6 +1855,19 @@ extension MessagesEngine {
             if let existingIndex = buffer.lastIndex(where: {
                 if case .signOut(let existing) = $0 {
                     return normalizedSignOutTag(existing) == normalized
+                }
+                return false
+            }) {
+                if existingIndex == buffer.count - 1 {
+                    return
+                }
+                buffer.remove(at: existingIndex)
+            }
+            buffer.append(event)
+        case .removeDeliveredCountdownNotifications(let accountTag):
+            if let existingIndex = buffer.lastIndex(where: {
+                if case .removeDeliveredCountdownNotifications(let existing) = $0 {
+                    return existing == accountTag
                 }
                 return false
             }) {
@@ -1840,6 +1977,9 @@ extension MessagesEngine {
         case .signOut(let accountTag):
             let normalized = normalizedSignOutTag(accountTag)
             if case .signOut(let existing) = buffer.last, normalizedSignOutTag(existing) == normalized { return }
+            buffer.append(event)
+        case .removeDeliveredCountdownNotifications(let accountTag):
+            if case .removeDeliveredCountdownNotifications(let existing) = buffer.last, existing == accountTag { return }
             buffer.append(event)
         case .leave(let keys):
             if case .leave(let existing) = buffer.last, sameOptionalKeySet(existing, keys) { return }
@@ -1997,6 +2137,8 @@ extension MessagesEngine {
                 : CountdownAccountEffectsStore.anyAccountSignOutTag
             await runner.handleSignOut(accountTag: targetTag)
             await runner.waitUntilIdle()
+        case .removeDeliveredCountdownNotifications(let accountTag):
+            await runner.handleRemoveDeliveredCountdownNotifications(forAccountTag: accountTag)
         case .block(let keys):
             await runner.handleBlock(keys: keys)
         case .leave(let keys):
@@ -2024,6 +2166,11 @@ extension MessagesEngine {
 
     func notifyCountdownSignOut(accountTag: String?) {
         enqueueCountdownEffect(.signOut(accountTag: accountTag))
+    }
+
+    func notifyCountdownRemoveDeliveredNotifications(accountTag: String) {
+        guard !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else { return }
+        enqueueCountdownEffect(.removeDeliveredCountdownNotifications(accountTag: accountTag))
     }
 
     func notifyCountdownBlock(keys: [String]? = nil) {
@@ -2118,6 +2265,7 @@ enum PendingCountdownEffect: Equatable, Sendable {
     case schedulePass
     case hide(key: String)
     case signOut(accountTag: String?)
+    case removeDeliveredCountdownNotifications(accountTag: String)
     case block(keys: [String]?)
     case leave(keys: [String]?)
     case deleteConversation(keys: [String]?)
@@ -2127,20 +2275,21 @@ enum PendingCountdownEffect: Equatable, Sendable {
     /// Stop-rule events that block pre-overflow `.chatOpen` / `.plainReaction` coalescing.
     var isStopEvent: Bool {
         switch self {
-        case .signOut, .leave, .block, .deleteConversation, .hide:
+        case .signOut, .removeDeliveredCountdownNotifications, .leave, .block, .deleteConversation, .hide:
             return true
         case .drained, .schedulePass, .chatOpen, .plainReaction:
             return false
         }
     }
 
-    /// Events kept in the buffer after lossless overflow (`.signOut`, deduplicated `.chatOpen` per
-    /// conversation, and deduplicated `.plainReaction` per key within each sign-out segment). All
-    /// other events are dropped on overflow because `CountdownEffectsRunner.handleFullReconcile()`
-    /// re-derives them from durable state (L2 r2 part G follow-up 2).
+    /// Events kept in the buffer after lossless overflow (`.signOut`,
+    /// `.removeDeliveredCountdownNotifications`, deduplicated `.chatOpen` per conversation, and
+    /// deduplicated `.plainReaction` per key within each sign-out segment). All other events are
+    /// dropped on overflow because `CountdownEffectsRunner.handleFullReconcile()` re-derives them
+    /// from durable state (L2 r2 part G follow-up 2).
     var isRetainedOnOverflow: Bool {
         switch self {
-        case .signOut, .chatOpen, .plainReaction:
+        case .signOut, .removeDeliveredCountdownNotifications, .chatOpen, .plainReaction:
             return true
         case .leave, .block, .deleteConversation, .hide, .drained, .schedulePass:
             return false
@@ -2150,6 +2299,15 @@ enum PendingCountdownEffect: Equatable, Sendable {
     var isSignOut: Bool {
         if case .signOut = self { return true }
         return false
+    }
+
+    var isAccountLifecycleCleanup: Bool {
+        switch self {
+        case .signOut, .removeDeliveredCountdownNotifications:
+            return true
+        default:
+            return false
+        }
     }
 }
 
@@ -2254,6 +2412,10 @@ public enum CountdownChoices {
     /// `full_read_lc` (matches `NotificationChoices.replyWait` so background notification taps
     /// stay inside iOS's 30 s budget and never stall the journal drain indefinitely; §13.7).
     public static let tapReadTimeoutSeconds: TimeInterval = 15
+    /// Maximum time sign-out or account-switch cleanup waits for Notification Center to list and
+    /// remove the old account's delivered countdown rows so a stalled system call never blocks
+    /// account transitions indefinitely.
+    public static let deliveredNotificationCleanupTimeoutSeconds: TimeInterval = 5
 }
 
 /// Result of draining one head entry from `CountdownIntakeJournal` into SQLite.

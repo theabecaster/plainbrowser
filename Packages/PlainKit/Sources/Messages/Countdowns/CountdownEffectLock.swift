@@ -15,6 +15,12 @@ public final class CountdownEffectLock: @unchecked Sendable {
 
     public static func lockKey(accountTag: String, key: String) -> String { "\(accountTag):\(key)" }
 
+    /// Lock key scoping account-wide delivered countdown notification cleanup on sign-out or
+    /// account switch so it participates in `CountdownEffectLock` and `CountdownLockOrder`.
+    public static func deliveredCleanupLockKey(accountTag: String) -> String {
+        lockKey(accountTag: accountTag, key: "delivered-notifications")
+    }
+
     private final class WaiterSlot: @unchecked Sendable {
         enum State {
             case pending, cancelledBeforeRegister, resolved

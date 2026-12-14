@@ -66,6 +66,20 @@ public enum CountdownCutScope: String, Codable, Hashable, Sendable {
     case key
 }
 
+/// Carries the emoji or removal intent of a plain reaction on a countdown message through the
+/// intake journal and post-tap read gate until SQLite drain builds the outbox envelope (F11).
+public struct CountdownPlainReactionPayload: Codable, Hashable, Sendable {
+    /// The single-grapheme emoji to add, or `nil` when removing the current reaction.
+    public var emoji: String?
+    /// True when removing the current reaction (`emoji == nil`).
+    public var remove: Bool
+
+    public init(emoji: String? = nil, remove: Bool = false) {
+        self.emoji = emoji
+        self.remove = remove
+    }
+}
+
 /// Payload of a `.tap` intake journal entry (model `Entry.Kind.tap`, `World.swift`; §2.1).
 public struct CountdownJournalTap: Codable, Hashable, Sendable {
     public var key: String
@@ -82,6 +96,9 @@ public struct CountdownJournalTap: Codable, Hashable, Sendable {
     public var unreadTarget: CountdownUnreadTarget?
     /// Wall clock ms at tap intake (used only for G12 retention, never as `momentServerMs`).
     public var tappedWallMs: UInt64
+    /// Optional plain-reaction wire payload when this `.none` tap originated from `react(emoji:...)`
+    /// rather than a countdown answer button (F11). `nil` for countdown answers and take-backs.
+    public var plainReaction: CountdownPlainReactionPayload?
 
     public init(
         key: String = "",
@@ -91,7 +108,8 @@ public struct CountdownJournalTap: Codable, Hashable, Sendable {
         postEnd: Bool = false,
         unread: Bool = false,
         unreadTarget: CountdownUnreadTarget? = nil,
-        tappedWallMs: UInt64 = 0
+        tappedWallMs: UInt64 = 0,
+        plainReaction: CountdownPlainReactionPayload? = nil
     ) {
         self.key = key
         self.answer = answer
@@ -101,6 +119,7 @@ public struct CountdownJournalTap: Codable, Hashable, Sendable {
         self.unread = unread
         self.unreadTarget = unreadTarget
         self.tappedWallMs = tappedWallMs
+        self.plainReaction = plainReaction
     }
 }
 
@@ -164,6 +183,7 @@ public struct CountdownJournalEntry: Codable, Hashable, Sendable {
         case unread
         case unreadTarget
         case tappedWallMs
+        case plainReaction
         case scope
         case conversationServerID
         case senderAccountID
@@ -185,7 +205,8 @@ public struct CountdownJournalEntry: Codable, Hashable, Sendable {
                 postEnd: try c.decodeIfPresent(Bool.self, forKey: .postEnd) ?? false,
                 unread: try c.decode(Bool.self, forKey: .unread),
                 unreadTarget: try c.decodeIfPresent(CountdownUnreadTarget.self, forKey: .unreadTarget),
-                tappedWallMs: try c.decode(UInt64.self, forKey: .tappedWallMs)
+                tappedWallMs: try c.decode(UInt64.self, forKey: .tappedWallMs),
+                plainReaction: try c.decodeIfPresent(CountdownPlainReactionPayload.self, forKey: .plainReaction)
             )
             kind = .tap(tap)
         case "cut":
@@ -223,6 +244,7 @@ public struct CountdownJournalEntry: Codable, Hashable, Sendable {
             try c.encode(tap.unread, forKey: .unread)
             try c.encodeIfPresent(tap.unreadTarget, forKey: .unreadTarget)
             try c.encode(tap.tappedWallMs, forKey: .tappedWallMs)
+            try c.encodeIfPresent(tap.plainReaction, forKey: .plainReaction)
         case .cut(let cut):
             try c.encode("cut", forKey: .kind)
             try c.encode(cut.scope, forKey: .scope)
@@ -333,12 +355,25 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     public enum Failure: Error, Equatable, Sendable {
         case missingContainerURL
         case invalidAccountTag
+        case retiredOwnership
         case lockUnavailable
         case readFailed
         case corruptJournal
         case encodeFailed
         case writeFailed
         case deleteFailed
+    }
+
+    /// Ownership generation (account tag + session epoch) passed into journal publication and
+    /// orphan sweeps so retired or superseded sessions are rejected inside `journal.lock` (F6, F7).
+    public struct OwnershipFence: Hashable, Sendable {
+        public var accountTag: String
+        public var sessionEpoch: Int
+
+        public init(accountTag: String, sessionEpoch: Int) {
+            self.accountTag = accountTag
+            self.sessionEpoch = sessionEpoch
+        }
     }
 
     private struct AccountBucket: Codable, Equatable, Sendable {
@@ -372,6 +407,13 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     private let processLock = NSLock()
     private let floorLock = NSLock()
     private var lcFloorByAccount: [String: Int64] = [:]
+    /// Retired ownership epochs and highest observed session epoch, accessed exclusively while
+    /// `processLock` (`withJournalLock`) is held so publication, retirement, and orphan sweeps
+    /// serialize atomically under the journal's own lock (F6, F7).
+    private var retiredMaxEpochByTag: [String: Int] = [:]
+    private var retiredAllMaxEpochByKeepTag: [String: Int] = [:]
+    private var retiredAllNoKeepMaxEpoch: Int? = nil
+    private var highestObservedEpoch: Int? = nil
     #if DEBUG
     private let hookLock = NSLock()
     private var beforePublishHook: (@Sendable () -> Void)?
@@ -446,7 +488,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         unread: Bool = false,
         unreadTarget: CountdownUnreadTarget? = nil,
         tappedWallMs: UInt64,
-        preallocatedLc: Int64? = nil
+        preallocatedLc: Int64? = nil,
+        plainReaction: CountdownPlainReactionPayload? = nil,
+        ownership: OwnershipFence? = nil
     ) async throws -> CountdownJournalEntry {
         try await runOnIOQueue {
             try self.appendTapSync(
@@ -459,7 +503,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 unread: unread,
                 unreadTarget: unreadTarget,
                 tappedWallMs: tappedWallMs,
-                preallocatedLc: preallocatedLc
+                preallocatedLc: preallocatedLc,
+                plainReaction: plainReaction,
+                ownership: ownership
             )
         }
     }
@@ -473,7 +519,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         conversationServerID: String? = nil,
         senderAccountID: String? = nil,
         provisionalWallMs: UInt64,
-        preallocatedLc: Int64? = nil
+        preallocatedLc: Int64? = nil,
+        ownership: OwnershipFence? = nil
     ) async throws -> CountdownJournalEntry {
         try await runOnIOQueue {
             try self.appendCutSync(
@@ -483,16 +530,20 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 conversationServerID: conversationServerID,
                 senderAccountID: senderAccountID,
                 provisionalWallMs: provisionalWallMs,
-                preallocatedLc: preallocatedLc
+                preallocatedLc: preallocatedLc,
+                ownership: ownership
             )
         }
     }
 
     /// Atomically allocates and persists the next `lc` for `accountTag` without appending an entry
     /// (matches `.readStart` in `Reducer.swift:485-495`).
-    public func allocateReadLc(accountTag: String) async throws -> Int64 {
+    public func allocateReadLc(
+        accountTag: String,
+        ownership: OwnershipFence? = nil
+    ) async throws -> Int64 {
         try await runOnIOQueue {
-            try self.allocateReadLcSync(accountTag: accountTag)
+            try self.allocateReadLcSync(accountTag: accountTag, ownership: ownership)
         }
     }
 
@@ -590,7 +641,11 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     /// than `keepingAccountTag` when `accountTag` is the wildcard `*`) as `lost = true` and
     /// publishes durably before destructive sign-out erasure. Leaves `.cut` entries and every
     /// other account's bucket untouched. Must only be called off the main thread.
-    public func markAllTapsLostSync(for accountTag: String, keepingAccountTag: String? = nil) throws {
+    public func markAllTapsLostSync(
+        for accountTag: String,
+        keepingAccountTag: String? = nil,
+        retiringEpoch: Int? = nil
+    ) throws {
         #if DEBUG
         if shouldFailMarkAllTapsLostSync() {
             throw Failure.writeFailed
@@ -600,6 +655,11 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag)
         let keepTag = normalizedKeepingTag(keepingAccountTag)
         try withJournalLock { _, dataURL in
+            self.recordRetirementUnderLock(
+                accountTag: accountTag,
+                keepingAccountTag: keepTag,
+                retiringEpoch: retiringEpoch
+            )
             var file = try self.loadStrict(from: dataURL)
             guard !file.accounts.isEmpty else { return }
             var changed = false
@@ -623,10 +683,18 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Async off-main wrapper around `markAllTapsLostSync(for:keepingAccountTag:)`.
-    public func markAllTapsLost(for accountTag: String, keepingAccountTag: String? = nil) async throws {
+    /// Async off-main wrapper around `markAllTapsLostSync(for:keepingAccountTag:retiringEpoch:)`.
+    public func markAllTapsLost(
+        for accountTag: String,
+        keepingAccountTag: String? = nil,
+        retiringEpoch: Int? = nil
+    ) async throws {
         try await runOnIOQueue {
-            try self.markAllTapsLostSync(for: accountTag, keepingAccountTag: keepingAccountTag)
+            try self.markAllTapsLostSync(
+                for: accountTag,
+                keepingAccountTag: keepingAccountTag,
+                retiringEpoch: retiringEpoch
+            )
         }
     }
 
@@ -634,18 +702,35 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     /// leaving every other account's bucket intact and removing `journal.json` from disk once no
     /// account buckets remain. When `accountTag` is wildcard `*`, drops every bucket except
     /// `keepingAccountTag`.
-    public func dropAccountBucket(for accountTag: String, keepingAccountTag: String? = nil) async throws {
+    public func dropAccountBucket(
+        for accountTag: String,
+        keepingAccountTag: String? = nil,
+        retiringEpoch: Int? = nil
+    ) async throws {
         try await runOnIOQueue {
-            try self.dropAccountBucketSync(for: accountTag, keepingAccountTag: keepingAccountTag)
+            try self.dropAccountBucketSync(
+                for: accountTag,
+                keepingAccountTag: keepingAccountTag,
+                retiringEpoch: retiringEpoch
+            )
         }
     }
 
-    /// Synchronous off-main variant of `dropAccountBucket(for:keepingAccountTag:)`.
-    public func dropAccountBucketSync(for accountTag: String, keepingAccountTag: String? = nil) throws {
+    /// Synchronous off-main variant of `dropAccountBucket(for:keepingAccountTag:retiringEpoch:)`.
+    public func dropAccountBucketSync(
+        for accountTag: String,
+        keepingAccountTag: String? = nil,
+        retiringEpoch: Int? = nil
+    ) throws {
         guard !accountTag.isEmpty else { return }
         let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag)
         let keepTag = normalizedKeepingTag(keepingAccountTag)
         try withJournalLock { dir, dataURL in
+            self.recordRetirementUnderLock(
+                accountTag: accountTag,
+                keepingAccountTag: keepTag,
+                retiringEpoch: retiringEpoch
+            )
             var file = try self.loadStrict(from: dataURL)
             guard !file.accounts.isEmpty else { return }
             var changed = false
@@ -675,25 +760,47 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
 
     /// Sweeps orphan journal buckets: drops every bucket whose account tag is not
     /// `keepingAccountTag` (when signed out / `nil`, drops all buckets) and deletes `journal.json`
-    /// once empty. Runs at launch and whenever the signed-in account changes.
-    public func dropOrphanBuckets(keepingAccountTag: String?) async throws {
+    /// once empty. When `expectedSessionEpoch` is provided, rejects the sweep inside `journal.lock`
+    /// if that ownership generation was retired or superseded by a newer epoch (F6).
+    @discardableResult
+    public func dropOrphanBuckets(
+        keepingAccountTag: String?,
+        expectedSessionEpoch: Int? = nil
+    ) async throws -> Bool {
         try await runOnIOQueue {
-            try self.dropOrphanBucketsSync(keepingAccountTag: keepingAccountTag)
+            try self.dropOrphanBucketsSync(
+                keepingAccountTag: keepingAccountTag,
+                expectedSessionEpoch: expectedSessionEpoch
+            )
         }
     }
 
     /// Synchronous off-main orphan-bucket sweep (never call on the main thread).
-    public func dropOrphanBucketsSync(keepingAccountTag: String?) throws {
+    /// Returns `true` if authorized and executed, `false` if rejected by `expectedSessionEpoch`.
+    @discardableResult
+    public func dropOrphanBucketsSync(
+        keepingAccountTag: String?,
+        expectedSessionEpoch: Int? = nil
+    ) throws -> Bool {
         let keepTag = normalizedKeepingTag(keepingAccountTag)
-        try withJournalLock { dir, dataURL in
+        return try withJournalLock { dir, dataURL in
+            if let expectedSessionEpoch {
+                guard !self.isSweepStaleOrRetiredUnderLock(
+                    keepingAccountTag: keepTag,
+                    sessionEpoch: expectedSessionEpoch
+                ) else {
+                    return false
+                }
+                self.noteObservedEpochUnderLock(expectedSessionEpoch)
+            }
             var file = try self.loadStrict(from: dataURL)
-            guard !file.accounts.isEmpty else { return }
+            guard !file.accounts.isEmpty else { return true }
             var changed = false
             for tag in Array(file.accounts.keys) where tag != keepTag {
                 file.accounts.removeValue(forKey: tag)
                 changed = true
             }
-            guard changed else { return }
+            guard changed else { return true }
             if file.accounts.isEmpty {
                 do {
                     try FileManager.default.removeItem(at: dataURL)
@@ -706,6 +813,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             } else {
                 try self.publish(file, to: dataURL)
             }
+            return true
         }
     }
 
@@ -721,10 +829,15 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         unread: Bool,
         unreadTarget: CountdownUnreadTarget?,
         tappedWallMs: UInt64,
-        preallocatedLc: Int64?
+        preallocatedLc: Int64?,
+        plainReaction: CountdownPlainReactionPayload?,
+        ownership: OwnershipFence?
     ) throws -> CountdownJournalEntry {
         try validateAccountTag(accountTag)
         return try withJournalLock { _, dataURL in
+            if let ownership {
+                try self.verifyOwnershipUnderLock(ownership, expectedAccountTag: accountTag)
+            }
             var file = try self.loadStrict(from: dataURL)
             var bucket = self.bucketWithFloor(for: accountTag, in: file)
             let lc: Int64
@@ -747,7 +860,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                     postEnd: postEnd,
                     unread: unread,
                     unreadTarget: unreadTarget,
-                    tappedWallMs: tappedWallMs
+                    tappedWallMs: tappedWallMs,
+                    plainReaction: plainReaction
                 )),
                 lost: false
             )
@@ -768,10 +882,14 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         conversationServerID: String?,
         senderAccountID: String?,
         provisionalWallMs: UInt64,
-        preallocatedLc: Int64?
+        preallocatedLc: Int64?,
+        ownership: OwnershipFence?
     ) throws -> CountdownJournalEntry {
         try validateAccountTag(accountTag)
         return try withJournalLock { _, dataURL in
+            if let ownership {
+                try self.verifyOwnershipUnderLock(ownership, expectedAccountTag: accountTag)
+            }
             var file = try self.loadStrict(from: dataURL)
             var bucket = self.bucketWithFloor(for: accountTag, in: file)
             let lc: Int64
@@ -805,9 +923,15 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    private func allocateReadLcSync(accountTag: String) throws -> Int64 {
+    private func allocateReadLcSync(
+        accountTag: String,
+        ownership: OwnershipFence?
+    ) throws -> Int64 {
         try validateAccountTag(accountTag)
         return try withJournalLock { _, dataURL in
+            if let ownership {
+                try self.verifyOwnershipUnderLock(ownership, expectedAccountTag: accountTag)
+            }
             var file = try self.loadStrict(from: dataURL)
             var bucket = self.bucketWithFloor(for: accountTag, in: file)
             let lc = bucket.nextLc
@@ -854,7 +978,79 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    // MARK: Lock, Strict I/O, and Floor Helpers
+    // MARK: Lock, Ownership Fence, Strict I/O, and Floor Helpers
+
+    /// Must be called only while `processLock` (`withJournalLock`) is held.
+    private func recordRetirementUnderLock(
+        accountTag: String,
+        keepingAccountTag keepTag: String?,
+        retiringEpoch: Int?
+    ) {
+        guard let retiringEpoch else { return }
+        if CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) {
+            if let keepTag {
+                retiredAllMaxEpochByKeepTag[keepTag] = max(retiredAllMaxEpochByKeepTag[keepTag] ?? Int.min, retiringEpoch)
+            } else {
+                retiredAllNoKeepMaxEpoch = max(retiredAllNoKeepMaxEpoch ?? Int.min, retiringEpoch)
+            }
+        } else if !accountTag.isEmpty {
+            retiredMaxEpochByTag[accountTag] = max(retiredMaxEpochByTag[accountTag] ?? Int.min, retiringEpoch)
+        }
+        noteObservedEpochUnderLock(retiringEpoch)
+    }
+
+    /// Must be called only while `processLock` (`withJournalLock`) is held.
+    private func noteObservedEpochUnderLock(_ epoch: Int) {
+        highestObservedEpoch = max(highestObservedEpoch ?? Int.min, epoch)
+    }
+
+    /// Must be called only while `processLock` (`withJournalLock`) is held.
+    private func isTagRetiredUnderLock(accountTag: String, sessionEpoch: Int) -> Bool {
+        if let maxRetired = retiredMaxEpochByTag[accountTag], sessionEpoch <= maxRetired {
+            return true
+        }
+        if let maxAll = retiredAllNoKeepMaxEpoch, sessionEpoch <= maxAll {
+            return true
+        }
+        for (kept, maxEpoch) in retiredAllMaxEpochByKeepTag where kept != accountTag {
+            if sessionEpoch <= maxEpoch {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Must be called only while `processLock` (`withJournalLock`) is held.
+    private func verifyOwnershipUnderLock(_ fence: OwnershipFence, expectedAccountTag: String) throws {
+        guard fence.accountTag == expectedAccountTag,
+              !fence.accountTag.isEmpty,
+              !CountdownAccountEffectsStore.isWildcardSignOutTag(fence.accountTag)
+        else {
+            throw Failure.retiredOwnership
+        }
+        if isTagRetiredUnderLock(accountTag: fence.accountTag, sessionEpoch: fence.sessionEpoch) {
+            throw Failure.retiredOwnership
+        }
+        if let highest = highestObservedEpoch, fence.sessionEpoch < highest {
+            throw Failure.retiredOwnership
+        }
+        noteObservedEpochUnderLock(fence.sessionEpoch)
+    }
+
+    /// Must be called only while `processLock` (`withJournalLock`) is held.
+    private func isSweepStaleOrRetiredUnderLock(keepingAccountTag keepTag: String?, sessionEpoch: Int) -> Bool {
+        if let keepTag {
+            if isTagRetiredUnderLock(accountTag: keepTag, sessionEpoch: sessionEpoch) {
+                return true
+            }
+        } else if let maxAll = retiredAllNoKeepMaxEpoch, sessionEpoch <= maxAll {
+            return true
+        }
+        if let highest = highestObservedEpoch, sessionEpoch < highest {
+            return true
+        }
+        return false
+    }
 
     private func validateAccountTag(_ accountTag: String) throws {
         guard !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else {

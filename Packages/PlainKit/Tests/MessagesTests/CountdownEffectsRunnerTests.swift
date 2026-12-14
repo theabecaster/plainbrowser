@@ -4230,4 +4230,734 @@ import Testing
 
         await env.runner.stop()
     }
+
+    /// F5 cross-platform red pin: external actions (`handleCardAnswer` and `requireAccountTag: true`
+    /// notification calls) MUST carry a non-empty, non-wildcard tag matching the signed-in account.
+    /// Untagged, empty, wildcard, or foreign-tagged calls with A signed in return `false` and do
+    /// nothing: no journal entry, no pass, no send, no unread barrier, no stopMark.
+    @Test func f5_untaggedAndForeignExternalActionsDoNothing() async throws {
+        let env = Self.makeEnv(fold: Self.sampleFold(key: "k1", answer: nil))
+        let unreadTarget = CountdownUnreadTarget(
+            conversationServerID: "c-unread", targetClientID: "m-unread", targetSenderAccountID: "s-unread"
+        )
+
+        let cardNil = await env.runner.handleCardAnswer(.going, for: "k1", cardAccountTag: nil)
+        let cardEmpty = await env.runner.handleCardAnswer(.going, for: "k1", cardAccountTag: "")
+        let cardWild = await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: "*")
+        let cardForeign = await env.runner.handleCardAnswer(.going, for: "k1", cardAccountTag: "acctB")
+        let notifNilIn = await env.runner.handleAnswer(
+            .going, for: "k-unread", fromRow: false, notificationID: "n1",
+            expectedAccountTag: nil, unreadTarget: unreadTarget, requireAccountTag: true
+        )
+        let notifEmptyCant = await env.runner.handleCant(
+            key: "k1", fromRow: false, notificationID: "n2",
+            expectedAccountTag: "", unreadTarget: nil, requireAccountTag: true
+        )
+        let notifForeignIn = await env.runner.handleAnswer(
+            .going, for: "k-unread", fromRow: false, notificationID: "n3",
+            expectedAccountTag: "acctB", unreadTarget: unreadTarget, requireAccountTag: true
+        )
+        let notifForeignCant = await env.runner.handleCant(
+            key: "k1", fromRow: false, notificationID: "n4",
+            expectedAccountTag: "acctB", unreadTarget: nil, requireAccountTag: true
+        )
+
+        #expect(cardNil == false)
+        #expect(cardEmpty == false)
+        #expect(cardWild == false)
+        #expect(cardForeign == false)
+        #expect(notifNilIn == false)
+        #expect(notifEmptyCant == false)
+        #expect(notifForeignIn == false)
+        #expect(notifForeignCant == false)
+
+        let settled = try await awaitBounded("F5 rejected external actions settle") {
+            await env.runner.waitUntilSettled()
+        }
+        if settled == nil {
+            await env.runner.stop()
+            try #require(settled != nil)
+        }
+
+        let passes = await env.runner.passesRunCount
+        let ownEntries = try await env.facts.journal.entries(for: Self.account)
+        let foreignEntries = try await env.facts.journal.entries(for: "acctB")
+        let hasOwnBucket = try await env.facts.journal.hasAccountBucket(for: Self.account)
+        let nextLc = try await env.facts.journal.peekNextLc(for: Self.account)
+        let k1Actions = env.facts.actions(for: "k1")
+        let unreadActions = env.facts.actions(for: "k-unread")
+        let k1Local = env.facts.localState(for: "k1")
+        let recorded = env.facts.recordedAnswers
+        #expect(passes == 0)
+        #expect(ownEntries.isEmpty)
+        #expect(foreignEntries.isEmpty)
+        #expect(hasOwnBucket == false)
+        #expect(nextLc == CountdownChoices.initialLc)
+        #expect(k1Actions.isEmpty)
+        #expect(unreadActions.isEmpty)
+        #expect(k1Local.stopMark == false)
+        #expect(k1Local.stopLc == nil)
+        #expect(recorded.isEmpty)
+
+        await env.runner.stop()
+    }
+
+    /// F4 red pin: taps are taken in strict FIFO arrival order (`Reducer.swift:1101-1115`,
+    /// `Properties.swift:115-118`).
+    /// 1. Can't suspends in its immediate lock-free first removal while In arrives and completes:
+    ///    final answer is In, `lc` order is Can't then In, and the stop is lifted because In is valid.
+    /// 2. Same race when In is ignored (late): `lc` order is still Can't then In, and the stop is
+    ///    NOT lifted (`Reducer.swift:1544`).
+    /// 3. Unpublished earlier reservation on `k1` prevents a later higher-`lc` reservation on `k2`
+    ///    from draining past it.
+    @Test func f4_cantSuspendedInFirstRemovalPreservesArrivalOrderOverIn() async throws {
+        // Part 1: Can't suspends in cantFirstRemoval while valid In arrives and completes.
+        let env1 = Self.makeEnv(fold: Self.sampleFold(key: "k1", answer: nil))
+        let (entered1, entered1Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        await env1.runner.setBeforeCantFirstRemovalHook { _ in
+            let (relStream, relCont) = AsyncStream<Void>.makeStream()
+            entered1Cont.yield(relCont)
+            entered1Cont.finish()
+            for await _ in relStream { break }
+        }
+
+        let cantTask1 = Task { await env1.runner.handleCant(key: "k1", fromRow: false) }
+        let release1Raw = try await awaitBounded("F4 part 1: Can't enters cantFirstRemoval") {
+            var iter = entered1.makeAsyncIterator()
+            return await iter.next()
+        }
+        await env1.runner.setBeforeCantFirstRemovalHook(nil)
+        guard let release1Opt = release1Raw else {
+            cantTask1.cancel()
+            await env1.runner.stop()
+            try #require(release1Raw != nil)
+            return
+        }
+        let release1 = try #require(release1Opt)
+
+        // While Can't is suspended in cantFirstRemoval, In arrives and COMPLETES without blocking.
+        let inAccepted1 = try await awaitBounded("F4 part 1: In arrives and completes while Can't suspended") {
+            await env1.runner.handleAnswer(.going, for: "k1", fromRow: false)
+        }
+        if inAccepted1 == nil {
+            release1.yield(); release1.finish()
+            cantTask1.cancel()
+            await env1.runner.stop()
+            try #require(inAccepted1 != nil)
+            return
+        }
+        #expect(inAccepted1 == true)
+
+        // Resume Can't and wait for everything to settle.
+        release1.yield()
+        release1.finish()
+        let cantRes1 = try await awaitBounded("F4 part 1: Can't finishes after release") {
+            await cantTask1.value
+        }
+        try #require(cantRes1 != nil)
+        let settled1 = try await awaitBounded("F4 part 1: runner settles") {
+            await env1.runner.waitUntilSettled()
+        }
+        try #require(settled1 != nil)
+
+        let actions1 = env1.facts.actions(for: "k1")
+        try #require(actions1.count == 2)
+        #expect(actions1[0].value == .out)
+        #expect(actions1[1].value == .going)
+        #expect(actions1[0].lc < actions1[1].lc)
+        let fold1 = try #require(env1.facts.currentSnapshot().foldsByKey["k1"])
+        let finalAnswer1 = CountdownEffects.resolvedEffectiveAnswer(fold1)
+        let local1 = env1.facts.localState(for: "k1")
+        #expect(finalAnswer1 == .going)
+        #expect(local1.stopMark == false)
+        #expect(local1.stopLc == nil)
+        await env1.runner.stop()
+
+        // Part 2: Same suspension race when In is late/ignored -> stop MUST remain active (`Reducer.swift:1544`).
+        let env2 = Self.makeEnv(fold: Self.sampleFold(key: "k1", answer: nil))
+        env2.facts.setAnswerHandler { ans, _, _, _ in
+            ans == .out ? .accepted : .ignoredLate
+        }
+        let (entered2, entered2Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        await env2.runner.setBeforeCantFirstRemovalHook { _ in
+            let (relStream, relCont) = AsyncStream<Void>.makeStream()
+            entered2Cont.yield(relCont)
+            entered2Cont.finish()
+            for await _ in relStream { break }
+        }
+
+        let cantTask2 = Task { await env2.runner.handleCant(key: "k1", fromRow: false) }
+        let release2Raw = try await awaitBounded("F4 part 2: Can't enters cantFirstRemoval") {
+            var iter = entered2.makeAsyncIterator()
+            return await iter.next()
+        }
+        await env2.runner.setBeforeCantFirstRemovalHook(nil)
+        guard let release2Opt = release2Raw else {
+            cantTask2.cancel()
+            await env2.runner.stop()
+            try #require(release2Raw != nil)
+            return
+        }
+        let release2 = try #require(release2Opt)
+
+        let inAccepted2 = try await awaitBounded("F4 part 2: late In arrives and completes") {
+            await env2.runner.handleAnswer(.going, for: "k1", fromRow: false)
+        }
+        if inAccepted2 == nil {
+            release2.yield(); release2.finish()
+            cantTask2.cancel()
+            await env2.runner.stop()
+            try #require(inAccepted2 != nil)
+            return
+        }
+        #expect(inAccepted2 == true)
+
+        release2.yield()
+        release2.finish()
+        let cantRes2 = try await awaitBounded("F4 part 2: Can't finishes after release") {
+            await cantTask2.value
+        }
+        try #require(cantRes2 != nil)
+        let settled2 = try await awaitBounded("F4 part 2: runner settles") {
+            await env2.runner.waitUntilSettled()
+        }
+        try #require(settled2 != nil)
+
+        let actions2 = env2.facts.actions(for: "k1")
+        try #require(actions2.count == 2)
+        #expect(actions2[0].value == .out)
+        #expect(actions2[1].value == .going)
+        #expect(actions2[0].lc < actions2[1].lc)
+        #expect(actions2[1].sentState == .ignored)
+        let local2 = env2.facts.localState(for: "k1")
+        #expect(local2.stopMark == true)
+        #expect(local2.stopLc == actions2[0].lc)
+        await env2.runner.stop()
+
+        // Part 3: An unpublished earlier reservation (`k1` Can't stalled before journal append)
+        // prevents a later reservation (`k2` In, higher `lc`) from draining past it.
+        let env3 = Self.makeEnv(fold: Self.sampleFold(key: "k1", conversationID: "c1", answer: nil))
+        env3.facts.setFold(Self.sampleFold(key: "k2", conversationID: "c2", answer: nil))
+        let (entered3, entered3Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        await env3.runner.setBeforeCantJournalAppendHook { _, _ in
+            let (relStream, relCont) = AsyncStream<Void>.makeStream()
+            entered3Cont.yield(relCont)
+            entered3Cont.finish()
+            for await _ in relStream { break }
+        }
+
+        let cantTask3 = Task { await env3.runner.handleCant(key: "k1", fromRow: false) }
+        let release3Raw = try await awaitBounded("F4 part 3: k1 Can't stalls before journal append") {
+            var iter = entered3.makeAsyncIterator()
+            return await iter.next()
+        }
+        await env3.runner.setBeforeCantJournalAppendHook(nil)
+        guard let release3Opt = release3Raw else {
+            cantTask3.cancel()
+            await env3.runner.stop()
+            try #require(release3Raw != nil)
+            return
+        }
+        let release3 = try #require(release3Opt)
+
+        // Advance read_lc high so k2's tap would otherwise drain immediately if not fenced.
+        env3.facts.mutate { s in
+            s.readLc = 100
+            s.fullReadLc = 100
+        }
+        let k2Accepted = try await awaitBounded("F4 part 3: k2 In arrives while k1 Can't unpublished") {
+            await env3.runner.handleAnswer(.going, for: "k2", fromRow: false)
+        }
+        if k2Accepted == nil {
+            release3.yield(); release3.finish()
+            cantTask3.cancel()
+            await env3.runner.stop()
+            try #require(k2Accepted != nil)
+            return
+        }
+        let midPass = try await awaitBounded("F4 part 3: pass runs while k1 unpublished") {
+            await env3.runner.runPassAndWait()
+        }
+        if midPass == nil {
+            release3.yield(); release3.finish()
+            cantTask3.cancel()
+            await env3.runner.stop()
+            try #require(midPass != nil)
+            return
+        }
+        // k2 MUST NOT have drained past unpublished earlier reservation k1.
+        let k2ActionsWhileBlocked = env3.facts.actions(for: "k2")
+        #expect(k2ActionsWhileBlocked.isEmpty)
+
+        release3.yield()
+        release3.finish()
+        let cantRes3 = try await awaitBounded("F4 part 3: k1 Can't finishes") {
+            await cantTask3.value
+        }
+        try #require(cantRes3 != nil)
+        let settled3 = try await awaitBounded("F4 part 3: runner settles after release") {
+            await env3.runner.waitUntilSettled()
+        }
+        try #require(settled3 != nil)
+
+        let k1Final = env3.facts.actions(for: "k1")
+        let k2Final = env3.facts.actions(for: "k2")
+        try #require(k1Final.count == 1)
+        try #require(k2Final.count == 1)
+        #expect(k1Final[0].lc < k2Final[0].lc)
+        await env3.runner.stop()
+    }
+
+    private nonisolated static func currentThreadIsMain() -> Bool {
+        Thread.isMainThread
+    }
+
+    /// Lead ruling pin (direct runner + bounded wait + off-main-thread): removing delivered
+    /// countdown notifications for an account tag runs off the main thread, removes only rows
+    /// carrying `CountdownNotifications.accountTagKey == oldTag`, leaves non-countdown rows and
+    /// other accounts' rows untouched, and returns within its timeout if Notification Center stalls.
+    @Test func deliveredCountdownCleanupRunsOffMainThreadSelectsTagOnlyAndIsBounded() async throws {
+        let env = Self.makeEnv()
+        env.notifications.seedDeliveredCountdownNotification(id: "cd-a-1", accountTag: Self.account)
+        env.notifications.seedDeliveredCountdownNotification(id: "cd-a-2", accountTag: Self.account)
+        env.notifications.seedDeliveredNotification(id: "other-row-1", userInfo: [NotificationChoices.conversationKey: "c1"])
+        env.notifications.seedDeliveredCountdownNotification(id: "cd-b-1", accountTag: "acctB")
+
+        let observedOnMain = MainThreadObservation()
+        env.notifications.setBeforeRemoveTaggedDeliveredHook { _ in
+            observedOnMain.record(Self.currentThreadIsMain())
+        }
+
+        let cleaned = try await awaitBounded("runner removes delivered countdown rows for acctA") {
+            await env.runner.handleRemoveDeliveredCountdownNotifications(forAccountTag: Self.account)
+        }
+        if cleaned == nil {
+            await env.runner.stop()
+            try #require(cleaned != nil)
+            return
+        }
+
+        let wasOnMain = observedOnMain.lastValue
+        let remainingIDs = env.notifications.deliveredUserNotificationsSnapshot().map { $0.id }
+        let removedIDs = env.notifications.removedDeliveredIdentifiers
+        let removedA1 = removedIDs.contains("cd-a-1")
+        let removedA2 = removedIDs.contains("cd-a-2")
+        let removedNonCd = removedIDs.contains("other-row-1")
+        let removedB1 = removedIDs.contains("cd-b-1")
+        #expect(wasOnMain == false)
+        #expect(remainingIDs == ["other-row-1", "cd-b-1"])
+        #expect(removedA1 == true)
+        #expect(removedA2 == true)
+        #expect(removedNonCd == false)
+        #expect(removedB1 == false)
+
+        // Bounded wait: a stalled Notification Center call never blocks cleanup past the timeout.
+        await env.runner.setDeliveredNotificationCleanupTimeoutSeconds(0.05)
+        let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+        env.notifications.setBeforeRemoveTaggedDeliveredHook { _ in
+            for await _ in releaseStream { break }
+        }
+        let timedOutCleanly = try await awaitBounded("stalled delivered notification cleanup returns boundedly", seconds: 3) {
+            await env.runner.handleRemoveDeliveredCountdownNotifications(forAccountTag: "acctB")
+        }
+        releaseCont.yield()
+        releaseCont.finish()
+        env.notifications.setBeforeRemoveTaggedDeliveredHook(nil)
+        try #require(timedOutCleanly != nil)
+
+        await env.runner.stop()
+    }
+
+    /// Pin for `overflowFullReconcileEqualsInOrderReplay` flake & sign-out/switch notification
+    /// cleanup ordering:
+    /// 1. Sign-out path: a plain reaction clearing `k6`'s answer captures `k6` (armed, unfired 680 s
+    ///    pending reminder) before `handleSignOut("acctA")` advances `sessionEpoch` and pauses
+    ///    mid-way inside `removeDeliveredCountdownNotifications(forAccountTag: "acctA")`. While
+    ///    delivered-row removal is held mid-way, `CountdownEffectLock` is held, resuming the plain
+    ///    reaction waits behind cleanup instead of reading notification state or half-removing `k6`
+    ///    with a stale epoch, and after release `k6.local.rem == CountdownRemState.none`.
+    /// 2. Account-switch path: holding `handleRemoveDeliveredCountdownNotifications(forAccountTag: "acctA")`
+    ///    mid-way holds the same effect lock and blocks a concurrent plain reaction on `k6` from
+    ///    reading notification state until delivered-row cleanup finishes, ending with `rem == .none`.
+    @Test func deliveredCleanupOnSignOutAndSwitchSerializesAndPreservesPlainReactionRemNone() async throws {
+        // --- Part 1: sign-out delivered-row removal held mid-way while plain reaction removes k6 ---
+        let env1 = FakeCountdownEnvironment(accountTag: "acctB", serverNowMs: Self.nowMs)
+        await env1.runner.setDeliveredNotificationCleanupTimeoutSeconds(30)
+        let k6End = Self.nowMs + 680_000
+        env1.facts.setFold(Self.sampleFold(key: "k6", conversationID: "c6", label: "Plain reaction game", endServerMs: k6End, answer: nil))
+        let k6ID = CountdownEffects.reminderID(accountTag: "acctB", key: "k6")
+        try await env1.notifications.add(CountdownReminderPayload(
+            id: k6ID, key: "k6", accountTag: "acctB", fireServerMs: k6End, intervalSeconds: 680,
+            redacted: false, endServerMs: k6End, title: "Ana", subtitle: CountdownWords.now,
+            body: "Plain reaction game", isMine: false, conversationID: "c6", thread: "t1",
+            senderAccountID: "s1", seq: 7
+        ))
+        env1.facts.setLocalState(
+            CountdownLocalState(
+                rem: .armed, remFireServerMs: k6End, remRedacted: false,
+                verificationEndServerMs: k6End, seenBoot: 1
+            ),
+            for: "k6"
+        )
+        let kAID = CountdownEffects.reminderID(accountTag: "acctA", key: "kA")
+        try await env1.notifications.add(CountdownReminderPayload(
+            id: kAID, key: "kA", accountTag: "acctA", fireServerMs: Self.nowMs + 500_000, intervalSeconds: 500,
+            redacted: false, endServerMs: Self.nowMs + 500_000, title: "Ana", subtitle: CountdownWords.now,
+            body: "Account A pending", isMine: false, conversationID: "cA", thread: "tA",
+            senderAccountID: "sA", seq: 1
+        ))
+        env1.notifications.seedDeliveredCountdownNotification(id: "cd-a-1", accountTag: "acctA")
+
+        // Gate A: hold plain reaction inside `captureSnapshot()` after `facts.snapshot()` read epoch 0.
+        let plainReadClaim = DeliveredCleanupOneShot()
+        let (plainEnteredStream, plainEnteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        env1.notifications.setBeforeDeliveredHook {
+            guard plainReadClaim.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            plainEnteredCont.yield(releaseCont)
+            plainEnteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        // Gate B: hold `handleSignOut("acctA")`'s delivered-row removal mid-way.
+        let cleanupClaim = DeliveredCleanupOneShot()
+        let (cleanupEnteredStream, cleanupEnteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        env1.notifications.setBeforeRemoveTaggedDeliveredHook { _ in
+            guard cleanupClaim.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            cleanupEnteredCont.yield(releaseCont)
+            cleanupEnteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let plainTask1 = Task { await env1.runner.handlePlainReaction(key: "k6") }
+        let releasePlainRaw = try await awaitBounded("Part 1: plain reaction pauses in captureSnapshot at epoch 0") {
+            var iter = plainEnteredStream.makeAsyncIterator()
+            return await iter.next()
+        }
+        env1.notifications.setBeforeDeliveredHook(nil)
+        guard let releasePlainOpt = releasePlainRaw else {
+            plainTask1.cancel()
+            await env1.runner.stop()
+            try #require(releasePlainRaw != nil)
+            return
+        }
+        let releasePlain1 = try #require(releasePlainOpt)
+        var plain1Released = false
+        defer {
+            if !plain1Released {
+                releasePlain1.yield()
+                releasePlain1.finish()
+            }
+        }
+
+        let signOutTask1 = Task { await env1.runner.handleSignOut(accountTag: "acctA") }
+        let releaseCleanupRaw = try await awaitBounded("Part 1: sign-out pauses mid-way in delivered-row removal") {
+            var iter = cleanupEnteredStream.makeAsyncIterator()
+            return await iter.next()
+        }
+        env1.notifications.setBeforeRemoveTaggedDeliveredHook(nil)
+        guard let releaseCleanupOpt = releaseCleanupRaw else {
+            signOutTask1.cancel()
+            plainTask1.cancel()
+            await env1.runner.stop()
+            try #require(releaseCleanupRaw != nil)
+            return
+        }
+        let releaseCleanup1 = try #require(releaseCleanupOpt)
+        var cleanup1Released = false
+        defer {
+            if !cleanup1Released {
+                releaseCleanup1.yield()
+                releaseCleanup1.finish()
+            }
+        }
+
+        let signOutLockKey = CountdownEffectLock.deliveredCleanupLockKey(accountTag: "acctA")
+        let signOutLockHeld = env1.lock.isLocked(key: signOutLockKey)
+        #expect(signOutLockHeld == true)
+
+        let (signalStream1, signalCont1) = AsyncStream<String>.makeStream()
+        await env1.runner.setOnDeliveredCleanupWaiterHook {
+            signalCont1.yield("waitedForCleanup")
+        }
+        env1.notifications.setBeforeDeliveredHook {
+            let rows = env1.notifications.deliveredUserNotificationsSnapshot()
+            let stillPresent = rows.contains { $0.id == "cd-a-1" }
+            if stillPresent {
+                signalCont1.yield("readWhileCleanupHeld")
+            }
+        }
+
+        plain1Released = true
+        releasePlain1.yield()
+        releasePlain1.finish()
+
+        let firstSignal1Raw = try await awaitBounded("Part 1: plain reaction waits behind held delivered cleanup") {
+            var iter = signalStream1.makeAsyncIterator()
+            return await iter.next()
+        }
+        await env1.runner.setOnDeliveredCleanupWaiterHook(nil)
+        env1.notifications.setBeforeDeliveredHook(nil)
+        signalCont1.finish()
+
+        cleanup1Released = true
+        releaseCleanup1.yield()
+        releaseCleanup1.finish()
+
+        let part1Settled = try await awaitBounded("Part 1: plain reaction, sign-out, and runner settle") { () async -> Void in
+            _ = await plainTask1.value
+            await signOutTask1.value
+            await env1.runner.waitUntilIdle()
+        }
+        if part1Settled == nil {
+            plainTask1.cancel()
+            signOutTask1.cancel()
+            await env1.runner.stop()
+            try #require(part1Settled != nil)
+            return
+        }
+
+        let firstSignal1Opt = try #require(firstSignal1Raw)
+        let firstSignal1 = try #require(firstSignal1Opt)
+        #expect(firstSignal1 == "waitedForCleanup")
+        let k6Local1 = env1.facts.localState(for: "k6")
+        let pendingAfter1 = env1.notifications.pendingSnapshot()
+        let remainingUserRows1 = env1.notifications.deliveredUserNotificationsSnapshot().map { $0.id }
+        let removedDelivered1 = env1.notifications.removedDeliveredIdentifiers
+        let removedCdA1 = removedDelivered1.contains("cd-a-1")
+        let signOutCompletions1 = env1.facts.signOutCompletions
+        #expect(k6Local1.rem == CountdownRemState.none)
+        #expect(pendingAfter1.isEmpty)
+        #expect(remainingUserRows1.isEmpty)
+        #expect(removedCdA1 == true)
+        #expect(signOutCompletions1 == ["acctA"])
+        await env1.runner.stop()
+
+        // --- Part 2: account-switch delivered-row removal held mid-way while plain reaction runs ---
+        let env2 = FakeCountdownEnvironment(accountTag: "acctB", serverNowMs: Self.nowMs)
+        await env2.runner.setDeliveredNotificationCleanupTimeoutSeconds(30)
+        env2.facts.setFold(Self.sampleFold(key: "k6", conversationID: "c6", label: "Plain reaction game", endServerMs: k6End, answer: nil))
+        try await env2.notifications.add(CountdownReminderPayload(
+            id: k6ID, key: "k6", accountTag: "acctB", fireServerMs: k6End, intervalSeconds: 680,
+            redacted: false, endServerMs: k6End, title: "Ana", subtitle: CountdownWords.now,
+            body: "Plain reaction game", isMine: false, conversationID: "c6", thread: "t1",
+            senderAccountID: "s1", seq: 7
+        ))
+        env2.facts.setLocalState(
+            CountdownLocalState(
+                rem: .armed, remFireServerMs: k6End, remRedacted: false,
+                verificationEndServerMs: k6End, seenBoot: 1
+            ),
+            for: "k6"
+        )
+        env2.notifications.seedDeliveredCountdownNotification(id: "cd-a-switch", accountTag: "acctA")
+
+        let switchClaim = DeliveredCleanupOneShot()
+        let (switchEnteredStream, switchEnteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        env2.notifications.setBeforeRemoveTaggedDeliveredHook { _ in
+            guard switchClaim.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            switchEnteredCont.yield(releaseCont)
+            switchEnteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let switchCleanupTask = Task {
+            await env2.runner.handleRemoveDeliveredCountdownNotifications(forAccountTag: "acctA")
+        }
+        let releaseSwitchRaw = try await awaitBounded("Part 2: account-switch delivered cleanup pauses mid-way") {
+            var iter = switchEnteredStream.makeAsyncIterator()
+            return await iter.next()
+        }
+        env2.notifications.setBeforeRemoveTaggedDeliveredHook(nil)
+        guard let releaseSwitchOpt = releaseSwitchRaw else {
+            switchCleanupTask.cancel()
+            await env2.runner.stop()
+            try #require(releaseSwitchRaw != nil)
+            return
+        }
+        let releaseSwitch = try #require(releaseSwitchOpt)
+        var switchReleased = false
+        defer {
+            if !switchReleased {
+                releaseSwitch.yield()
+                releaseSwitch.finish()
+            }
+        }
+
+        let switchLockHeld = env2.lock.isLocked(key: CountdownEffectLock.deliveredCleanupLockKey(accountTag: "acctA"))
+        #expect(switchLockHeld == true)
+
+        let (signalStream2, signalCont2) = AsyncStream<String>.makeStream()
+        await env2.runner.setOnDeliveredCleanupWaiterHook {
+            signalCont2.yield("waitedForCleanup")
+        }
+        env2.notifications.setBeforeDeliveredHook {
+            let rows = env2.notifications.deliveredUserNotificationsSnapshot()
+            let stillPresent = rows.contains { $0.id == "cd-a-switch" }
+            if stillPresent {
+                signalCont2.yield("readWhileCleanupHeld")
+            }
+        }
+
+        let plainTask2 = Task { await env2.runner.handlePlainReaction(key: "k6") }
+        let firstSignal2Raw = try await awaitBounded("Part 2: plain reaction waits behind account-switch delivered cleanup") {
+            var iter = signalStream2.makeAsyncIterator()
+            return await iter.next()
+        }
+        await env2.runner.setOnDeliveredCleanupWaiterHook(nil)
+        env2.notifications.setBeforeDeliveredHook(nil)
+        signalCont2.finish()
+
+        switchReleased = true
+        releaseSwitch.yield()
+        releaseSwitch.finish()
+
+        let part2Settled = try await awaitBounded("Part 2: account-switch cleanup, plain reaction, and runner settle") { () async -> Void in
+            await switchCleanupTask.value
+            _ = await plainTask2.value
+            await env2.runner.waitUntilIdle()
+        }
+        if part2Settled == nil {
+            switchCleanupTask.cancel()
+            plainTask2.cancel()
+            await env2.runner.stop()
+            try #require(part2Settled != nil)
+            return
+        }
+
+        let firstSignal2Opt = try #require(firstSignal2Raw)
+        let firstSignal2 = try #require(firstSignal2Opt)
+        #expect(firstSignal2 == "waitedForCleanup")
+        let k6Local2 = env2.facts.localState(for: "k6")
+        let pendingAfter2 = env2.notifications.pendingSnapshot()
+        let remainingUserRows2 = env2.notifications.deliveredUserNotificationsSnapshot().map { $0.id }
+        let removedDelivered2 = env2.notifications.removedDeliveredIdentifiers
+        let removedSwitchRow = removedDelivered2.contains("cd-a-switch")
+        #expect(k6Local2.rem == CountdownRemState.none)
+        #expect(pendingAfter2.isEmpty)
+        #expect(remainingUserRows2.isEmpty)
+        #expect(removedSwitchRow == true)
+        await env2.runner.stop()
+    }
+
+    /// Pin for `removeAtOnce`'s ownership-before-remove guard without any delivered-row cleanup:
+    /// `k6` has `wants == false` (`ownAnswer == nil` after a plain reaction) and an unfired pending
+    /// reminder with `rem == .armed`. Holding a pass right after `captureSnapshot()` and advancing
+    /// `sessionEpoch` on the same account tag (no sign-out, no delivered-row cleanup) hits the
+    /// stale-ownership branch of `removeAtOnce`. It must not remove the pending reminder without
+    /// recording `.removed`, or reconcile would mark `rem == .consumed`; instead it marks `dirty`
+    /// so a fresh pass removes the reminder and records `rem == .none`.
+    @Test func staleOwnershipRemovalNeverRemovesWithoutRecordingAndFreshPassRecordsNone() async throws {
+        let key = "k6"
+        let endServerMs = Self.nowMs + 680_000
+        let fold = Self.sampleFold(
+            key: key, conversationID: "c6", label: "Plain reaction game",
+            endServerMs: endServerMs, answer: nil
+        )
+        let env = Self.makeEnv(fold: fold)
+        let reminderID = CountdownEffects.reminderID(accountTag: Self.account, key: key)
+        try await env.notifications.add(CountdownReminderPayload(
+            id: reminderID, key: key, accountTag: Self.account,
+            fireServerMs: endServerMs, intervalSeconds: 680,
+            redacted: false, endServerMs: endServerMs,
+            title: "Ana", subtitle: CountdownWords.now, body: "Plain reaction game",
+            isMine: false, conversationID: "c6", thread: "t1",
+            senderAccountID: "s1", seq: 7
+        ))
+        env.facts.setLocalState(
+            CountdownLocalState(
+                rem: .armed, remFireServerMs: endServerMs, remRedacted: false,
+                verificationEndServerMs: endServerMs, seenBoot: 1
+            ),
+            for: key
+        )
+
+        let hookClaim = DeliveredCleanupOneShot()
+        let (enteredStream, enteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        await env.runner.setAfterPassCaptureSnapshotHook {
+            guard hookClaim.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            enteredCont.yield(releaseCont)
+            enteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        await env.runner.schedulePass()
+        let releaseRaw = try await awaitBounded("stale-ownership pin: pass pauses after captureSnapshot") {
+            var iter = enteredStream.makeAsyncIterator()
+            return await iter.next()
+        }
+        await env.runner.setAfterPassCaptureSnapshotHook(nil)
+        guard let releaseOpt = releaseRaw else {
+            await env.runner.stop()
+            try #require(releaseRaw != nil)
+            return
+        }
+        let releasePass = try #require(releaseOpt)
+        var passReleased = false
+        defer {
+            if !passReleased {
+                releasePass.yield()
+                releasePass.finish()
+            }
+        }
+
+        // Bump sessionEpoch while keeping the same account tag, with no sign-out and no delivered cleanup.
+        env.facts.mutate { snapshot in
+            snapshot.sessionEpoch += 1
+        }
+
+        passReleased = true
+        releasePass.yield()
+        releasePass.finish()
+
+        let settled = try await awaitBounded("stale-ownership pin: runner settles to idle after fresh pass") {
+            await env.runner.waitUntilIdle()
+        }
+        if settled == nil {
+            await env.runner.stop()
+            try #require(settled != nil)
+            return
+        }
+
+        let localAfter = env.facts.localState(for: key)
+        let pendingAfter = env.notifications.pendingSnapshot()
+        let deliveredCleanupCalls = env.notifications.removeDeliveredTaggedCalls
+        let passesRun = await env.runner.passesRunCount
+        #expect(localAfter.rem == CountdownRemState.none)
+        #expect(localAfter.rem != CountdownRemState.consumed)
+        #expect(pendingAfter.isEmpty)
+        #expect(deliveredCleanupCalls.isEmpty)
+        #expect(passesRun >= 2)
+        await env.runner.stop()
+    }
+}
+
+private final class DeliveredCleanupOneShot: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if claimed { return false }
+        claimed = true
+        return true
+    }
+}
+
+private final class MainThreadObservation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool?
+
+    var lastValue: Bool? {
+        lock.lock(); defer { lock.unlock() }
+        return value
+    }
+
+    func record(_ isMain: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        value = isMain
+    }
 }

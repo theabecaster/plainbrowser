@@ -718,6 +718,45 @@ extension MessagesEngine {
         let client = Identifiers.makeClientID(nowMs: now)
         let one = emoji.flatMap { $0.first.map(String.init) }
         if let one, one.utf8.count > 32 { throw MessagesError.notAllowed }
+        // F11: when the countdown effects runner is attached, route recipient plain reactions on
+        // non-void countdowns through the same ordered FIFO intake and post-tap read gate as
+        // countdown answers so a plain reaction never overtakes an earlier In waiting in the
+        // journal (`Reducer.swift:1101-1115,1196,1498-1514`).
+        if let runner = countdownEffectsRunner {
+            let targetInfo = try await store.read { db -> (error: MessagesError?, countdownKey: String?) in
+                guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else {
+                    return (.notFound, nil)
+                }
+                guard ref.state != .unsent, ref.kind != .undecryptable else {
+                    return (.notAllowed, nil)
+                }
+                guard ref.author != own.account else {
+                    return (nil, nil)
+                }
+                let key: String? = try Row.fetchOne(
+                    db,
+                    sql: "SELECT sender_account, client_id FROM countdown WHERE message_id = ? AND void = 0",
+                    arguments: [ref.rowID]
+                ).flatMap { r in
+                    guard let sender = ID16(uuidString: r["sender_account"] as String),
+                          let cid = ID16(blob: r["client_id"] as Data)
+                    else { return nil }
+                    return CountdownBody.key(conversation: conversation, sender: sender, clientID: cid)
+                }
+                return (nil, key)
+            }
+            if let error = targetInfo.error { throw error }
+            if let countdownKey = targetInfo.countdownKey {
+                let accepted = await runner.handlePlainReaction(
+                    key: countdownKey,
+                    payload: CountdownPlainReactionPayload(emoji: one, remove: one == nil)
+                )
+                if accepted {
+                    emit(.messagesChanged(conversationID: conversationID))
+                }
+                return
+            }
+        }
         let existingCountdownKey = await countdownKey(messageID: messageID, conversationID: conversationID)
         let accountTag: String? = existingCountdownKey != nil
             ? CountdownAccountTag.make(account: own.account, ensuringIn: config.secrets)

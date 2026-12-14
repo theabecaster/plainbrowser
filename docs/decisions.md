@@ -16494,3 +16494,22 @@ Replaces the "whole rows only" rule on the search sheet:
 - **Why:** a 39 pt one-line field clamped the 20 pt corner to 19.5 pt and left Send 4 pt from the
   top vs 5 pt from the bottom, and `.continuous` squircle corners can never be concentric with a
   circular Send button (inner radius = outer radius − inset on circular arcs).
+
+## Countdown notification buttons need the account's tag (2026-12-14, countdowns-journal)
+
+- **Chosen:** a countdown notification gets its In, Late and Can't buttons only when the
+  notification service could compute the signed-in account's tag. The tag rides in the row
+  (`plain.cd.a`). A button acts only when that tag matches the account signed in when it is
+  tapped. On an account switch or Sign Out, Plain removes the old account's delivered countdown
+  rows, so no row with buttons for another account stays on screen. The do-nothing check stays as
+  a backstop. The tag key is made when a session is adopted or enrolled, whatever the Live
+  Activities setting. Rows without a tag still show, without buttons, and their tap opens Plain.
+  This happens when signed out, before the first unlock after a restart, when a Keychain read
+  fails, and for a push that arrives after the update but before Plain's first launch.
+- **Why:** the buttons act in the background, without opening Plain, so they must never act for
+  the wrong account. An untagged button could only do nothing (a dead control) or act for
+  whoever is signed in (a cross-account answer). Removing a row at the source beats keeping a
+  button that does nothing.
+- **Considered:** redefining the old category as foreground-only so untagged buttons would open
+  Plain. Dropped: no countdown notification has shipped, so there are no old rows to rescue, and
+  a second category id would have to be kept forever.

@@ -448,4 +448,41 @@ private func isValidServerTag(_ tag: String) -> Bool {
         await device.engine.setActive(false)
         await device.probe.stop()
     }
+
+    /// F5 red pin 4: `.countdownTagKey` is ensured from sign-in / enrollment / adoption on,
+    /// regardless of Live Activities settings (never calling `registerActivityToken`).
+    @Test func f5_countdownTagKeyCreatedAtSignInWithoutLiveActivities() async throws {
+        let server = FakeServer()
+        let device = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
+        try await device.signUp(name: "ana", handle: "ana")
+
+        let keyAtSignUp = try #require(try device.secrets.read(.countdownTagKey))
+        #expect(keyAtSignUp.count == 32)
+        let tagAtSignUp = await device.engine.countdownAccountTag()
+        #expect(tagAtSignUp != nil)
+        let nonEmptyAtSignUp = tagAtSignUp?.isEmpty == false
+        #expect(nonEmptyAtSignUp == true)
+
+        // Sign out erases the key; signing back in (adopting/re-enrolling) without ever touching
+        // Live Activities immediately ensures a fresh 32-byte key and non-nil tag.
+        try await device.engine.signOut()
+        let leaving = await device.engine.leavingTask
+        await leaving?.value
+        #expect(try device.secrets.read(.countdownTagKey) == nil)
+
+        try await device.engine.signInForDevelopment(name: "ana")
+        try await eventually("re-enrolled without Live Activities") {
+            let state = await device.probe.account
+            return state.isReady
+        }
+        let keyAtReSignIn = try #require(try device.secrets.read(.countdownTagKey))
+        #expect(keyAtReSignIn.count == 32)
+        #expect(keyAtReSignIn != keyAtSignUp)
+        let tagAtReSignIn = await device.engine.countdownAccountTag()
+        #expect(tagAtReSignIn != nil)
+        #expect(tagAtReSignIn != tagAtSignUp)
+
+        await device.engine.setActive(false)
+        await device.probe.stop()
+    }
 }

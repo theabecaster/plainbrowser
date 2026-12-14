@@ -259,7 +259,13 @@ extension MessagesEngine {
         if let previousAccount = session.flatMap({ ID16(uuidString: $0.accountID) }) {
             let previousTag = CountdownAccountTag.make(account: previousAccount, readingFrom: config.secrets)
             let markTag = (previousTag?.isEmpty == false) ? previousTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
-            try? countdownIntakeJournal?.markAllTapsLostSync(for: markTag)
+            try? countdownIntakeJournal?.markAllTapsLostSync(for: markTag, retiringEpoch: currentBatchEpoch)
+            // Account switch replacing a session directly: remove the old account's delivered
+            // countdown notifications off the main thread while leaving non-countdown rows and
+            // other accounts' rows untouched (lead ruling: mismatched-tag rows at the source).
+            if previousAccount.uuidString != accountID, let previousTag, !previousTag.isEmpty {
+                notifyCountdownRemoveDeliveredNotifications(accountTag: previousTag)
+            }
         }
         sessionEpoch += 1
         forgetOwedBlocksSync()
@@ -293,6 +299,11 @@ extension MessagesEngine {
         }
         session = next
         saveSession()
+        // Ensure the per-install countdown tag secret exists from sign-in on regardless of Live
+        // Activities settings so notifications always carry a tag once unlocked (F5).
+        if let account = ID16(uuidString: accountID) {
+            _ = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
+        }
     }
 
     /// "Sign in again" reached another account: the person chose to use it. This device's
@@ -864,6 +875,9 @@ extension MessagesEngine {
         setSetupStep(.publishing)
         emitAccount()
         emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: head.list.accountKey)))
+        // Ensure the per-install countdown tag secret exists on enrollment as well (covers
+        // re-enrollment and recovery from a transient Keychain failure at adoption; F5).
+        _ = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
         writeSessionFile(signedIn: true)
         await afterEnrollment()
         await publishAll()
@@ -2779,8 +2793,8 @@ extension MessagesEngine {
         }
         // Mark every pending journal tap for the signing-out account lost BEFORE any destructive
         // erasure step, then durably write and read back the open sign-out intent (lead ruling Q1,
-        // L2 r1 #5, L2 r2 F4a, Ruling A).
-        try countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag)
+        // L2 r1 #5, L2 r2 F4a, Ruling A, F7).
+        try countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
         try countdownEffectsStore.openSignOutSync(for: signOutTag)
         // The next account registers its push token afresh (Neon review C #2).
         pushSentKey = nil
@@ -2952,10 +2966,14 @@ extension MessagesEngine {
                     .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
                 let resolved = (computed?.isEmpty == false) ? computed! : CountdownAccountEffectsStore.anyAccountSignOutTag
                 signOutTag = resolved
-                try? countdownIntakeJournal?.markAllTapsLostSync(for: resolved)
+                try? countdownIntakeJournal?.markAllTapsLostSync(for: resolved, retiringEpoch: currentBatchEpoch)
                 try? countdownEffectsStore.openSignOutSync(for: resolved)
+                sessionEpoch += 1
             } else {
                 signOutTag = nil
+                if !banned, session?.banned == true {
+                    sessionEpoch += 1
+                }
             }
             session?.banned = banned
             session?.bannedRule = banned ? status.rule : nil

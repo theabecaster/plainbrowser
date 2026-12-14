@@ -4,6 +4,7 @@ import Foundation
 import MessagesCore
 import Observation
 import PerfSignposts
+import PlainShared
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -727,8 +728,6 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// never consume an unrang reminder and a rejected tap removes the incoming row by its real
     /// identifier.
     private func answerCountdown(_ answer: CountdownAnswer, response: ReceivedResponse) async {
-        let end = keepAlive()
-        defer { end() }
         let parsedReminder = CountdownNotifications.parseReminderID(response.identifier)
         let isReminderRow = parsedReminder != nil && parsedReminder?.isLegacy == false
         let expectedAccountTag: String? = if let tag = response.accountTag, !tag.isEmpty {
@@ -736,6 +735,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         } else {
             parsedReminder?.accountTag
         }
+        // External countdown actions act only when they carry a non-empty account tag matching the
+        // signed-in account; untagged or legacy rows do nothing (no journal, no pass, no send; F5).
+        guard let expectedAccountTag,
+              !expectedAccountTag.isEmpty,
+              !CountdownAccountEffectsStore.isWildcardSignOutTag(expectedAccountTag)
+        else { return }
+        let end = keepAlive()
+        defer { end() }
         let unreadTarget: CountdownUnreadTarget? = if let conv = response.conversation, !conv.isEmpty,
             let msg = response.message, !msg.isEmpty,
             let sender = response.senderAccountID, !sender.isEmpty
@@ -752,34 +759,38 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             let key = response.countdownKey ?? parsedReminder?.key
             if let key, !key.isEmpty {
                 let incomingNotificationID: String? = isReminderRow ? nil : response.identifier
+                let accepted: Bool
                 if answer == .out {
-                    Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "notification")
-                    await runner.handleCant(
+                    accepted = await runner.handleCant(
                         key: key,
                         fromRow: isReminderRow,
                         notificationID: incomingNotificationID,
                         expectedAccountTag: expectedAccountTag,
-                        unreadTarget: unreadTarget
+                        unreadTarget: unreadTarget,
+                        requireAccountTag: true
                     )
+                    if accepted {
+                        Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "notification")
+                    }
                 } else {
-                    await runner.handleAnswer(
+                    accepted = await runner.handleAnswer(
                         answer,
                         for: key,
                         fromRow: isReminderRow,
                         notificationID: incomingNotificationID,
                         expectedAccountTag: expectedAccountTag,
-                        unreadTarget: unreadTarget
+                        unreadTarget: unreadTarget,
+                        requireAccountTag: true
                     )
                 }
+                guard accepted else { return }
                 _ = await service.sendDueNow(within: TimeInterval(NotificationChoices.replyWait))
                 await runner.waitUntilSettled()
                 return
             }
         }
-        if let expectedAccountTag, !expectedAccountTag.isEmpty {
-            let currentTag = await service.countdownAccountTag()
-            guard currentTag == expectedAccountTag else { return }
-        }
+        let currentTag = await service.countdownAccountTag()
+        guard CountdownActivityRecord.matchesAccountTag(currentTag, cardAccountTag: expectedAccountTag) else { return }
         guard let message = response.message, let conversation = response.conversation else { return }
         Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "notification")
         do {

@@ -89,11 +89,25 @@ public enum CountdownNotifications {
         c.userInfo[keyKey] = key
         c.userInfo[senderKey] = sender.uuidString
         if let message = plan.messageID { c.userInfo[messageKey] = message.uuidString }
-        if let accountTag, !accountTag.isEmpty { c.userInfo[accountTagKey] = accountTag }
+        let validTag: String? = if let accountTag,
+            !accountTag.isEmpty,
+            !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag)
+        {
+            accountTag
+        } else {
+            nil
+        }
+        if let validTag { c.userInfo[accountTagKey] = validTag }
         // A hidden message, or a link under a chat's hidden media, says nothing of its countdown.
         guard end > nowMs, !plan.madeHidden, !(plan.carriesMedia && plan.madeHidingMedia) else { return }
-        c.categoryIdentifier = category
         c.subtitle = CountdownWords.left(ms: end - nowMs)
+        // Install the actionable countdown category only when an account tag was computed so an
+        // untagged row never exposes buttons that could act under a different account (F5).
+        if validTag != nil {
+            c.categoryIdentifier = category
+        } else if c.categoryIdentifier == category {
+            c.categoryIdentifier = ""
+        }
     }
 
     /// Pending reminders the extension may remove for this push (§14.8 R1): a valid cancel of the

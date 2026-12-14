@@ -248,15 +248,44 @@ import Testing
         #expect(SiteCommentMentions.text(body, mentions: [robin, leo]) == "Robin García see https://nytimes.com/@leo and @leo")
     }
 
+    @Test func drawableWithPrecomputedLinkRangesMatchesDrawable() {
+        let body = "👋🏽 @robin see https://nytimes.com/@leo and @leo plus plain"
+        let ns = body as NSString
+        let robinRange = ns.range(of: "@robin")
+        let inLinkRange = ns.range(of: "@leo")
+        let leoRange = ns.range(of: "@leo", options: .backwards)
+        let plainRange = ns.range(of: "plain")
+        let robin = SiteCommentMention(accountID: Self.robinID, handle: "robin", start: robinRange.location, length: robinRange.length, name: "Robin García")
+        let overlappingRobin = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: robinRange.location + 2, length: 4, name: "Overlap")
+        let inLink = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: inLinkRange.location, length: inLinkRange.length, name: "Leo")
+        let leo = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: leoRange.location, length: leoRange.length, name: nil)
+        let notAt = SiteCommentMention(accountID: Self.leoID, handle: "plain", start: plainRange.location, length: plainRange.length, name: "NotAt")
+        let outside = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: ns.length + 5, length: 4, name: nil)
+        let splitSurrogate = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: 1, length: 3, name: nil)
+        let mentions = [leo, outside, notAt, overlappingRobin, inLink, splitSurrogate, robin]
+
+        let linkRanges = CommentLinks.links(in: body).map { NSRange($0.range, in: body) }
+        let expected = SiteCommentMentions.drawable(mentions, in: body)
+        let precomputed = SiteCommentMentions.drawable(mentions, in: body, linkRanges: linkRanges)
+        #expect(expected == [robin, leo])
+        #expect(precomputed == expected)
+    }
+
     #if os(iOS)
-    @Test func preParsedCommentTextMatchesConvenienceOverloads() {
+    @Test func preParsedCommentTextMatchesDrawableAndConvenienceOverloads() {
         let body = "@robin see https://nytimes.com/a/story-one and https://nytimes.com/b/story-two with https://nytimes.com/@leo and @leo"
+        let ns = body as NSString
+        let inLinkRange = ns.range(of: "@leo")
+        let leoRange = ns.range(of: "@leo", options: .backwards)
         let robin = SiteCommentMention(accountID: Self.robinID, handle: "robin", start: 0, length: 6, name: "Robin García")
-        let inLink = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: 104, length: 4, name: "Leo")
-        let leo = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: 113, length: 4, name: nil)
-        let mentions = [leo, inLink, robin]
+        let overlap = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: 2, length: 4, name: "Overlap")
+        let inLink = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: inLinkRange.location, length: inLinkRange.length, name: "Leo")
+        let leo = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: leoRange.location, length: leoRange.length, name: nil)
+        let outside = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: ns.length + 10, length: 4, name: nil)
+        let mentions = [leo, overlap, inLink, outside, robin]
         let parsed = SiteCommentText.parse(body, mentions: mentions)
 
+        #expect(parsed.mentions == SiteCommentMentions.drawable(mentions, in: body))
         #expect(parsed.mentions == [robin, leo])
         #expect(parsed.links.count == 3)
         #expect(

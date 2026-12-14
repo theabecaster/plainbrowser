@@ -49,18 +49,56 @@ public final class HistoryModel {
 
     public var isEmpty: Bool { days.isEmpty }
 
+    private nonisolated struct VisitKey: Equatable, Sendable {
+        let id: Int64?
+        let url: URL
+        let title: String?
+        let visitedAt: Date
+
+        init(_ visit: HistoryVisit) {
+            self.id = visit.id
+            self.url = visit.url
+            self.title = visit.title
+            self.visitedAt = visit.visitedAt
+        }
+    }
+
+    private nonisolated struct GroupingEnvironment: Equatable, Sendable {
+        let calendarIdentifier: Calendar.Identifier
+        let timeZoneIdentifier: String
+        let localeIdentifier: String
+        let calendarLocaleIdentifier: String?
+        let firstWeekday: Int
+        let minimumDaysInFirstWeek: Int
+        let referenceDay: Date
+
+        init(calendar: Calendar, locale: Locale, referenceDay: Date) {
+            self.calendarIdentifier = calendar.identifier
+            self.timeZoneIdentifier = calendar.timeZone.identifier
+            self.localeIdentifier = locale.identifier
+            self.calendarLocaleIdentifier = calendar.locale?.identifier
+            self.firstWeekday = calendar.firstWeekday
+            self.minimumDaysInFirstWeek = calendar.minimumDaysInFirstWeek
+            self.referenceDay = referenceDay
+        }
+    }
+
+    private nonisolated enum GroupResult: Sendable {
+        case unchanged
+        case append([HistoryDay], [VisitKey])
+        case replace([HistoryDay], [VisitKey])
+    }
+
     private let store: any HistoryStoring
     private let now: @Sendable () -> Date
-    private let calendar: Calendar
-    private let locale: Locale
+    private let calendarProvider: () -> Calendar
+    private let localeProvider: () -> Locale
     private var limit = FixedChoices.historyPageSize
     /// Whether the last load filled `limit`, so there may be more to load.
     private var mayHaveMore = false
-    /// Prefix state for incremental page appending (only the newly fetched tail is grouped).
-    private var loadedCount = 0
-    private var headVisit: (id: Int64?, url: URL, visitedAt: Date)?
-    private var tailVisit: (id: Int64?, url: URL, visitedAt: Date)?
-    private var loadedReferenceDay: Date?
+    /// Prefix state for incremental page appending (validated off-main before appending the tail).
+    private var loadedPrefix: [VisitKey] = []
+    private var loadedEnvironment: GroupingEnvironment?
     private var loadTask: Task<Void, Never>?
     /// Bumped by every load; an older load that finishes late is dropped.
     private var generation = 0
@@ -73,8 +111,20 @@ public final class HistoryModel {
     ) {
         self.store = store
         self.now = now
-        self.calendar = calendar
-        self.locale = locale
+        self.calendarProvider = { calendar }
+        self.localeProvider = { locale }
+    }
+
+    init(
+        store: any HistoryStoring,
+        now: @escaping @Sendable () -> Date = { Date() },
+        calendarProvider: @escaping () -> Calendar,
+        localeProvider: @escaping () -> Locale
+    ) {
+        self.store = store
+        self.now = now
+        self.calendarProvider = calendarProvider
+        self.localeProvider = localeProvider
     }
 
     /// Loads the first page. Call from the view's `.task`.
@@ -126,7 +176,7 @@ public final class HistoryModel {
         resetPagination()
         let cleared: Bool
         do {
-            try await store.clearHistory(since: range.start(now: now(), calendar: calendar))
+            try await store.clearHistory(since: range.start(now: now(), calendar: calendarProvider()))
             cleared = true
         } catch {
             errorMessage = Wording.historyEditFailed
@@ -140,10 +190,8 @@ public final class HistoryModel {
     // MARK: Loading
 
     private func resetPagination() {
-        loadedCount = 0
-        headVisit = nil
-        tailVisit = nil
-        loadedReferenceDay = nil
+        loadedPrefix = []
+        loadedEnvironment = nil
     }
 
     /// Returns once the search or page load last scheduled has ended (tests: a fixed wait for the
@@ -172,10 +220,9 @@ public final class HistoryModel {
         defer { Signposts.signposter.endInterval(Signposts.historyLoad, state) }
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let limit = limit
-        let existingCount = loadedCount
-        let existingHead = headVisit
-        let existingTail = tailVisit
-        let existingDay = loadedReferenceDay
+        let existingPrefix = loadedPrefix
+        let existingEnvironment = loadedEnvironment
+        let (snapshotCalendar, snapshotLocale) = Self.snapshot(calendar: calendarProvider(), locale: localeProvider())
         do {
             let visits = try await store.visits(matching: query, limit: limit)
             // A search that finds nothing says nothing about the rest of history: one more read of
@@ -186,28 +233,22 @@ public final class HistoryModel {
                 !visits.isEmpty
             }
             let nowDate = now()
-            let today = calendar.startOfDay(for: nowDate)
-            let canAppend: Bool = {
-                guard append, existingCount > 0, existingDay == today, visits.count >= existingCount,
-                      let head = existingHead, let tail = existingTail,
-                      let first = visits.first
-                else { return false }
-                let boundary = visits[existingCount - 1]
-                return first.id == head.id && first.url == head.url && first.visitedAt == head.visitedAt
-                    && boundary.id == tail.id && boundary.url == tail.url && boundary.visitedAt == tail.visitedAt
-            }()
-            if canAppend {
-                if visits.count == existingCount {
-                    guard current == generation else { return }
-                    mayHaveMore = false
-                    hasHistory = anyHistory
-                    loadFailed = false
-                    isLoaded = true
-                    return
-                }
-                let tailSlice = Array(visits[existingCount...])
-                let appended = await Self.group(tailSlice, now: nowDate, calendar: calendar, locale: locale, indexOffset: existingCount)
-                guard current == generation else { return }
+            let today = snapshotCalendar.startOfDay(for: nowDate)
+            let environment = GroupingEnvironment(calendar: snapshotCalendar, locale: snapshotLocale, referenceDay: today)
+            let result = await Self.resolveGrouping(
+                visits: visits,
+                append: append,
+                existingPrefix: existingPrefix,
+                environmentMatches: existingEnvironment == environment,
+                now: nowDate,
+                calendar: snapshotCalendar,
+                locale: snapshotLocale
+            )
+            guard current == generation else { return }
+            switch result {
+            case .unchanged:
+                break
+            case .append(let appended, let tailKeys):
                 if let first = appended.first, days.last?.id == first.id {
                     days[days.count - 1].rows.append(contentsOf: first.rows)
                     if appended.count > 1 {
@@ -216,15 +257,13 @@ public final class HistoryModel {
                 } else {
                     days.append(contentsOf: appended)
                 }
-            } else {
-                let grouped = await Self.group(visits, now: nowDate, calendar: calendar, locale: locale)
-                guard current == generation else { return }
+                loadedPrefix.append(contentsOf: tailKeys)
+                loadedEnvironment = environment
+            case .replace(let grouped, let keys):
                 days = grouped
+                loadedPrefix = keys
+                loadedEnvironment = environment
             }
-            loadedCount = visits.count
-            headVisit = visits.first.map { ($0.id, $0.url, $0.visitedAt) }
-            tailVisit = visits.last.map { ($0.id, $0.url, $0.visitedAt) }
-            loadedReferenceDay = today
             mayHaveMore = visits.count >= limit
             hasHistory = anyHistory
             loadFailed = false
@@ -238,6 +277,58 @@ public final class HistoryModel {
             loadFailed = true
             isLoaded = true
         }
+    }
+
+    private nonisolated static func snapshot(calendar: Calendar, locale: Locale) -> (calendar: Calendar, locale: Locale) {
+        let concreteLocale = Locale(identifier: locale.identifier)
+        var concreteCalendar = Calendar(identifier: calendar.identifier)
+        concreteCalendar.locale = calendar.locale.map { Locale(identifier: $0.identifier) }
+        let tz = calendar.timeZone
+        concreteCalendar.timeZone = TimeZone(identifier: tz.identifier)
+            ?? TimeZone(secondsFromGMT: tz.secondsFromGMT())
+            ?? tz
+        concreteCalendar.firstWeekday = calendar.firstWeekday
+        concreteCalendar.minimumDaysInFirstWeek = calendar.minimumDaysInFirstWeek
+        return (concreteCalendar, concreteLocale)
+    }
+
+    /// Validates the full loaded prefix off the main thread and either appends only the new tail
+    /// or regroups everything when any existing visit or the date environment changed.
+    @concurrent
+    private nonisolated static func resolveGrouping(
+        visits: [HistoryVisit],
+        append: Bool,
+        existingPrefix: [VisitKey],
+        environmentMatches: Bool,
+        now: Date,
+        calendar: Calendar,
+        locale: Locale
+    ) async -> GroupResult {
+        let existingCount = existingPrefix.count
+        if append, environmentMatches, existingCount > 0, visits.count >= existingCount {
+            var prefixUnchanged = true
+            for index in 0..<existingCount {
+                let previous = existingPrefix[index]
+                let current = visits[index]
+                if previous.id != current.id
+                    || previous.url != current.url
+                    || previous.title != current.title
+                    || previous.visitedAt != current.visitedAt {
+                    prefixUnchanged = false
+                    break
+                }
+            }
+            if prefixUnchanged {
+                if visits.count == existingCount {
+                    return .unchanged
+                }
+                let tailSlice = Array(visits[existingCount...])
+                let appended = await group(tailSlice, now: now, calendar: calendar, locale: locale, indexOffset: existingCount)
+                return .append(appended, tailSlice.map(VisitKey.init))
+            }
+        }
+        let grouped = await group(visits, now: now, calendar: calendar, locale: locale)
+        return .replace(grouped, visits.map(VisitKey.init))
     }
 
     /// Groups visits (newest first) by calendar day, off the main thread.

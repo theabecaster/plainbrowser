@@ -300,13 +300,20 @@ public final class LaunchSplash {
         let scale = scene.traitCollection.displayScale
         plan = SplashPlan(firstRun: firstRun, reduceMotion: Motion.prefersCrossfade)
         let art = art, kit = kit, foldArt = foldArt
+        let cacheEnabled = SplashDiskCache.isEnabled(arguments: arguments)
+        // First-run launches may synchronously wait up to `splashFirstRunWait` for these pictures,
+        // and their cache is cold anyway: skip disk reads so no filesystem latency enters the
+        // first-frame critical path, while still persisting in the background for warm launches.
+        let readBitmapCache = cacheEnabled && !firstRun
         DispatchQueue.global(qos: .userInitiated).async {
-            art.fulfill(SplashArt.draw(theme: theme, scale: scale, cacheDirectory: SplashDiskCache.directory()))
+            let dir = cacheEnabled ? SplashDiskCache.directory() : nil
+            art.fulfill(SplashArt.draw(theme: theme, scale: scale, cacheDirectory: dir, readCache: readBitmapCache))
         }
         // Beside the splash's own pictures, on another thread, so they never delay those.
         if plan.folds {
             DispatchQueue.global(qos: .userInitiated).async {
-                foldArt.fulfill(SplashFoldArt.draw(theme: theme, scale: scale, cacheDirectory: SplashDiskCache.directory()))
+                let dir = cacheEnabled ? SplashDiskCache.directory() : nil
+                foldArt.fulfill(SplashFoldArt.draw(theme: theme, scale: scale, cacheDirectory: dir, readCache: readBitmapCache))
             }
         }
         // Reduce Motion fades; it needs no renderer.
@@ -318,12 +325,16 @@ public final class LaunchSplash {
         let folds = plan.folds, foldWanted = foldInRenderer
         DispatchQueue.global(qos: .userInitiated).async {
             do {
+                let dir = cacheEnabled ? SplashDiskCache.directory() : nil
                 let built = try SplashKit(
                     art: { art.wait() }, fold: folds ? { foldArt.wait() } : nil, wantsFold: { foldWanted.isSet },
-                    cacheDirectory: SplashDiskCache.directory()
+                    cacheDirectory: dir
                 )
                 Self.log.debug("""
-                    splash kit: library+pipelines \(built.compileTime * 1000, format: .fixed(precision: 1)) ms, \
+                    splash kit: library \(built.libraryTime * 1000, format: .fixed(precision: 1)) ms, \
+                    pipelines \(built.pipelineTime * 1000, format: .fixed(precision: 1)) ms \
+                    (archive \(built.archiveHit ? "hit" : "miss", privacy: .public), \
+                    total \(built.compileTime * 1000, format: .fixed(precision: 1)) ms), \
                     whole kit \(built.buildTime * 1000, format: .fixed(precision: 1)) ms, \
                     ready \((CACurrentMediaTime() - kicked) * 1000, format: .fixed(precision: 1)) ms after the scene connected
                     """)

@@ -37,9 +37,13 @@ nonisolated final class SplashKit: @unchecked Sendable {
     let indexCount: Int
     /// The fold: its own shaders and pictures, built only for a splash that folds (not under Reduce Motion).
     let fold: SplashFoldKit?
-    /// Library compile plus both pipelines, and the whole build, in seconds.
+    /// Library compile, pipeline creation, combined shader compile, and the whole build, in seconds.
+    let libraryTime: CFTimeInterval
+    let pipelineTime: CFTimeInterval
     let compileTime: CFTimeInterval
     let buildTime: CFTimeInterval
+    /// True when every dive pipeline was satisfied directly from the binary archive without recompiling.
+    let archiveHit: Bool
 
     /// `art` is asked for after the shaders are compiled: the pictures are drawn meanwhile.
     /// `fold`: the fold's pictures, likewise; nil when the splash does not fold (Reduce Motion
@@ -61,9 +65,10 @@ nonisolated final class SplashKit: @unchecked Sendable {
             )
         }
         let loadedArchive = archiveURL.flatMap { SplashPipelineCache.loadArchive(device: device, url: $0) }
-        var usedArchive = loadedArchive != nil
+        let libraryStart = CACurrentMediaTime()
         let library = try device.makeLibrary(source: splashShaderSource, options: nil)
-        func pipeline(_ vertex: String, _ fragment: String) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor) {
+        let libraryEnd = CACurrentMediaTime()
+        func pipeline(_ vertex: String, _ fragment: String) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor, Bool) {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
             d.fragmentFunction = library.makeFunction(name: fragment)
@@ -76,24 +81,22 @@ nonisolated final class SplashKit: @unchecked Sendable {
             c.sourceAlphaBlendFactor = .one
             c.destinationRGBBlendFactor = .oneMinusSourceAlpha
             c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            if let archive = loadedArchive {
-                d.binaryArchives = [archive]
-                if let state = try? device.makeRenderPipelineState(descriptor: d) {
-                    return (state, d)
-                }
-                d.binaryArchives = nil
-                usedArchive = false
-            }
-            return (try device.makeRenderPipelineState(descriptor: d), d)
+            let (state, hit) = try SplashPipelineCache.makePipeline(device: device, descriptor: d, archive: loadedArchive)
+            return (state, d, hit)
         }
-        let (sheetPipeline, sheetDesc) = try pipeline("sheet_vertex", "sheet_fragment")
-        let (holePipeline, holeDesc) = try pipeline("hole_vertex", "hole_fragment")
+        let (sheetPipeline, sheetDesc, sheetHit) = try pipeline("sheet_vertex", "sheet_fragment")
+        let (holePipeline, holeDesc, holeHit) = try pipeline("hole_vertex", "hole_fragment")
+        let pipelineEnd = CACurrentMediaTime()
         sheet = sheetPipeline
         hole = holePipeline
-        if !usedArchive, let archiveURL {
+        let allArchiveHits = sheetHit && holeHit
+        archiveHit = allArchiveHits
+        if !allArchiveHits, let archiveURL {
             SplashPipelineCache.saveAsync(device: device, descriptors: [sheetDesc, holeDesc], url: archiveURL, kind: "dive")
         }
-        compileTime = CACurrentMediaTime() - start
+        libraryTime = libraryEnd - libraryStart
+        pipelineTime = pipelineEnd - libraryEnd
+        compileTime = pipelineEnd - start
 
         func depthState(_ compare: MTLCompareFunction, write: Bool) throws -> MTLDepthStencilState {
             let d = MTLDepthStencilDescriptor()
@@ -192,6 +195,7 @@ nonisolated final class SplashFoldKit: @unchecked Sendable {
     let back: MTLTexture
     let indices: MTLBuffer
     let indexCount: Int
+    let archiveHit: Bool
 
     init(device: MTLDevice, queue: MTLCommandQueue, art draw: () -> SplashFoldArt?, cacheDirectory: URL? = nil) throws {
         let archiveURL = cacheDirectory.map {
@@ -200,9 +204,8 @@ nonisolated final class SplashFoldKit: @unchecked Sendable {
             )
         }
         let loadedArchive = archiveURL.flatMap { SplashPipelineCache.loadArchive(device: device, url: $0) }
-        var usedArchive = loadedArchive != nil
         let library = try device.makeLibrary(source: splashFoldShaderSource, options: nil)
-        func pipeline(_ vertex: String, _ fragment: String) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor) {
+        func pipeline(_ vertex: String, _ fragment: String) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor, Bool) {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
             d.fragmentFunction = library.makeFunction(name: fragment)
@@ -215,23 +218,18 @@ nonisolated final class SplashFoldKit: @unchecked Sendable {
             c.sourceAlphaBlendFactor = .one
             c.destinationRGBBlendFactor = .oneMinusSourceAlpha
             c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            if let archive = loadedArchive {
-                d.binaryArchives = [archive]
-                if let state = try? device.makeRenderPipelineState(descriptor: d) {
-                    return (state, d)
-                }
-                d.binaryArchives = nil
-                usedArchive = false
-            }
-            return (try device.makeRenderPipelineState(descriptor: d), d)
+            let (state, hit) = try SplashPipelineCache.makePipeline(device: device, descriptor: d, archive: loadedArchive)
+            return (state, d, hit)
         }
-        let (cornerPipeline, cornerDesc) = try pipeline("corner_vertex", "corner_fragment")
-        let (shadowPipeline, shadowDesc) = try pipeline("corner_shadow_vertex", "corner_shadow_fragment")
-        let (quadPipeline, quadDesc) = try pipeline("quad_vertex", "quad_fragment")
+        let (cornerPipeline, cornerDesc, cornerHit) = try pipeline("corner_vertex", "corner_fragment")
+        let (shadowPipeline, shadowDesc, shadowHit) = try pipeline("corner_shadow_vertex", "corner_shadow_fragment")
+        let (quadPipeline, quadDesc, quadHit) = try pipeline("quad_vertex", "quad_fragment")
         corner = cornerPipeline
         shadow = shadowPipeline
         quad = quadPipeline
-        if !usedArchive, let archiveURL {
+        let allArchiveHits = cornerHit && shadowHit && quadHit
+        archiveHit = allArchiveHits
+        if !allArchiveHits, let archiveURL {
             SplashPipelineCache.saveAsync(device: device, descriptors: [cornerDesc, shadowDesc, quadDesc], url: archiveURL, kind: "fold")
         }
         func depthState(_ compare: MTLCompareFunction, write: Bool) throws -> MTLDepthStencilState {
@@ -645,8 +643,27 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
 /// Disk-cached `MTLBinaryArchive` for the splash's render pipelines, keyed by shader source hash,
 /// GPU device name, OS version, sample count and pixel formats. All file I/O and serialization
 /// run off the main thread and fail gracefully back to source compilation.
-private nonisolated enum SplashPipelineCache {
+nonisolated enum SplashPipelineCache {
     static let archiveVersion: UInt32 = 1
+
+    /// Attempts a strict archive lookup using `.failOnBinaryArchiveMiss` so incomplete or
+    /// mismatched archives are detected and rebuilt instead of silently compiling every launch.
+    static func makePipeline(
+        device: MTLDevice,
+        descriptor: MTLRenderPipelineDescriptor,
+        archive: (any MTLBinaryArchive)?
+    ) throws -> (state: MTLRenderPipelineState, archiveHit: Bool) {
+        if let archive {
+            descriptor.binaryArchives = [archive]
+            if let state = try? device.makeRenderPipelineState(
+                descriptor: descriptor, options: .failOnBinaryArchiveMiss, reflection: nil
+            ) {
+                return (state, true)
+            }
+            descriptor.binaryArchives = nil
+        }
+        return (try device.makeRenderPipelineState(descriptor: descriptor), false)
+    }
 
     static func archiveURL(kind: String, shaderSource: String, device: MTLDevice, sampleCount: Int, directory: URL) -> URL {
         var hash = SplashDiskCache.FNV64()

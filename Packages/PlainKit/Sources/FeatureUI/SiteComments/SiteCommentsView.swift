@@ -16,12 +16,11 @@ public struct SiteCommentsView: View {
     /// The field took the caret, or a person card opens over the thread: the shell moves a
     /// phone's sheet to its large detent.
     private let onFieldFocus: () -> Void
-    /// Non-observed reference box so scroll visibility updates never trigger SwiftUI `body`
-    /// re-evaluation while scrolling.
+    /// Non-observed reference box so scroll visibility updates stay O(1) and never trigger
+    /// SwiftUI `body` re-evaluation while scrolling.
     @MainActor
     private final class ScrollAnchorTracker {
         var visibleThreads: Set<UUID> = []
-        var scrollAnchor: (id: UUID, prefix: [UUID])?
     }
 
     @State private var sheetHeight: CGFloat = 600
@@ -180,7 +179,6 @@ public struct SiteCommentsView: View {
                             .onAppear { if thread.id == model.threads.last?.id { model.loadMore() } }
                             .onScrollVisibilityChange(threshold: 0.01) { visible in
                                 if visible { scrollTracker.visibleThreads.insert(thread.id) } else { scrollTracker.visibleThreads.remove(thread.id) }
-                                updateScrollAnchor()
                             }
                     }
                     if model.moreFailed { moreFailed.transition(.opacity) }
@@ -190,22 +188,17 @@ public struct SiteCommentsView: View {
             .scrollDismissesKeyboard(.interactively)
             .accessibilityIdentifier("siteComments.list")
             .onDisappear {
-                scrollTracker.visibleThreads = []
-                scrollTracker.scrollAnchor = nil
+                scrollTracker.visibleThreads.removeAll()
             }
             // Keep the first visible row anchored when a window re-read changes rows above it
-            // (window re-read, lead decision).
+            // (window re-read, lead decision). Computed lazily on window replacement only.
             .onChange(of: model.windowVersion) { _, _ in
-                guard let anchor = scrollTracker.scrollAnchor else { return }
-                if let index = model.threads.firstIndex(where: { $0.id == anchor.id }) {
-                    let prefix = model.threads.prefix(index).map(\.id)
-                    if prefix != anchor.prefix { proxy.scrollTo(anchor.id, anchor: .top) }
-                    scrollTracker.scrollAnchor = (anchor.id, Array(prefix))
-                } else if let fallback = model.threads.first(where: { scrollTracker.visibleThreads.contains($0.id) }) {
-                    proxy.scrollTo(fallback.id, anchor: .top)
-                    updateScrollAnchor()
-                } else {
-                    scrollTracker.scrollAnchor = nil
+                if let target = SiteCommentsModel.windowScrollAnchor(
+                    previous: model.previousWindowThreadIDs,
+                    current: model.threads,
+                    visible: scrollTracker.visibleThreads
+                ) {
+                    proxy.scrollTo(target, anchor: .top)
                 }
             }
             // Also as the list first shows: a thread opened at a shared comment has its target
@@ -224,14 +217,6 @@ public struct SiteCommentsView: View {
                 withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(reply, anchor: nil) }
             }
         }
-    }
-
-    private func updateScrollAnchor() {
-        guard let index = model.threads.firstIndex(where: { scrollTracker.visibleThreads.contains($0.id) }) else {
-            scrollTracker.scrollAnchor = nil
-            return
-        }
-        scrollTracker.scrollAnchor = (model.threads[index].id, Array(model.threads.prefix(index).map(\.id)))
     }
 
     /// The foot of the list when the next page failed: what happened, and Try Again.

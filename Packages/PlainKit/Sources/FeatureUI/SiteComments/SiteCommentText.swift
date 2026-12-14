@@ -25,7 +25,7 @@ nonisolated enum SiteCommentText {
     }
 
     /// The text's pieces in order: words, a link, a mention.
-    private enum Piece {
+    fileprivate enum Piece {
         case words(Substring)
         case link(CommentLinks.Link)
         case mention(SiteCommentMention)
@@ -44,19 +44,8 @@ nonisolated enum SiteCommentText {
         if mentions.isEmpty {
             drawable = []
         } else {
-            let ns = body as NSString
             let linkRanges = links.map { NSRange($0.range, in: body) }
-            var filtered: [SiteCommentMention] = []
-            filtered.reserveCapacity(mentions.count)
-            for m in mentions.sorted(by: { $0.start < $1.start })
-            where m.start >= 0 && m.length > 0 && m.start <= ns.length - m.length
-                && ns.substring(with: m.range).hasPrefix("@")
-                && Range(m.range, in: body) != nil
-                && !linkRanges.contains(where: { NSIntersectionRange($0, m.range).length > 0 })
-                && (filtered.last.map { $0.start + $0.length <= m.start } ?? true) {
-                filtered.append(m)
-            }
-            drawable = filtered
+            drawable = SiteCommentMentions.drawable(mentions, in: body, linkRanges: linkRanges)
         }
         var marks: [(range: Range<String.Index>, piece: Piece)] = links.map { ($0.range, .link($0)) }
         for mention in drawable {

@@ -410,30 +410,105 @@ nonisolated enum MessagesDates {
     /// Caching by local minute-of-day turns thousands of formatter calls during chat measurement
     /// into lock-guarded array lookups, while resetting whenever locale, 12h/24h, or time zone
     /// changes.
-    private nonisolated struct TimeCache: @unchecked Sendable {
+    nonisolated struct TimeCache: @unchecked Sendable {
         var formatter: DateFormatter
         var byMinute: [String?]
         var offsetStart: TimeInterval = .infinity
         var offsetEnd: TimeInterval = -.infinity
         var offsetSeconds = 0
+        var timeZoneID: String
+        var localeID: String
+        var hourCycle: Locale.HourCycle
+        let tracksSystemEnvironment: Bool
 
         init() {
-            formatter = Self.makeFormatter()
+            let tz = TimeZone.autoupdatingCurrent
+            let locale = Locale.autoupdatingCurrent
+            timeZoneID = tz.identifier
+            localeID = locale.identifier
+            hourCycle = locale.hourCycle
+            tracksSystemEnvironment = true
+            formatter = Self.makeSystemFormatter(timeZoneID: timeZoneID)
+            byMinute = Array(repeating: nil, count: 1440)
+        }
+
+        /// Explicit time zone and locale instance for deterministic DST and 12h/24h tests.
+        init(timeZone: TimeZone, locale: Locale) {
+            timeZoneID = timeZone.identifier
+            localeID = locale.identifier
+            hourCycle = locale.hourCycle
+            tracksSystemEnvironment = false
+            let formatter = DateFormatter()
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            formatter.timeZone = timeZone
+            formatter.locale = locale
+            self.formatter = formatter
             byMinute = Array(repeating: nil, count: 1440)
         }
 
         mutating func reset() {
-            formatter = Self.makeFormatter()
+            if tracksSystemEnvironment {
+                let tz = TimeZone.autoupdatingCurrent
+                let locale = Locale.autoupdatingCurrent
+                timeZoneID = tz.identifier
+                localeID = locale.identifier
+                hourCycle = locale.hourCycle
+                formatter = Self.makeSystemFormatter(timeZoneID: timeZoneID)
+            }
             byMinute = Array(repeating: nil, count: 1440)
             offsetStart = .infinity
             offsetEnd = -.infinity
             offsetSeconds = 0
         }
 
-        private static func makeFormatter() -> DateFormatter {
+        mutating func format(_ date: Date) -> String {
+            if tracksSystemEnvironment {
+                let currentTZ = TimeZone.autoupdatingCurrent.identifier
+                let currentLocale = Locale.autoupdatingCurrent
+                if currentTZ != timeZoneID
+                    || currentLocale.identifier != localeID
+                    || currentLocale.hourCycle != hourCycle {
+                    reset()
+                }
+            }
+            let t = date.timeIntervalSinceReferenceDate
+            guard t.isFinite, abs(t) < 1e15 else {
+                return formatter.string(from: date)
+            }
+            let offset: Int
+            if t >= offsetStart && t < offsetEnd {
+                offset = offsetSeconds
+            } else {
+                let tz = formatter.timeZone ?? .current
+                let off = tz.secondsFromGMT(for: date)
+                let next = tz.nextDaylightSavingTimeTransition(after: date)?.timeIntervalSinceReferenceDate ?? .infinity
+                if next == offsetEnd && off == offsetSeconds {
+                    offsetStart = min(offsetStart, t)
+                } else {
+                    offsetStart = t
+                    offsetEnd = next
+                    offsetSeconds = off
+                }
+                offset = off
+            }
+            let wholeSeconds = Int64(floor(t))
+            let localSeconds = wholeSeconds + Int64(offset)
+            let secInDay = ((localSeconds % 86400) + 86400) % 86400
+            let minute = Int(secInDay / 60)
+            if let cached = byMinute[minute] { return cached }
+            let formatted = formatter.string(from: date)
+            byMinute[minute] = formatted
+            return formatted
+        }
+
+        private static func makeSystemFormatter(timeZoneID: String) -> DateFormatter {
             let formatter = DateFormatter()
             formatter.dateStyle = .none
             formatter.timeStyle = .short
+            if let fixed = TimeZone(identifier: timeZoneID) {
+                formatter.timeZone = fixed
+            }
             return formatter
         }
     }
@@ -471,36 +546,7 @@ nonisolated enum MessagesDates {
     /// Thread-safe, minute-bucketed short time formatting (at most 1,440 formatted strings per
     /// locale/time zone).
     static func time(_ date: Date) -> String {
-        let t = date.timeIntervalSinceReferenceDate
-        guard t.isFinite, abs(t) < 1e15 else {
-            return timeCache.withLock { $0.formatter.string(from: date) }
-        }
-        return timeCache.withLock { state in
-            let offset: Int
-            if t >= state.offsetStart && t < state.offsetEnd {
-                offset = state.offsetSeconds
-            } else {
-                let tz = state.formatter.timeZone ?? .current
-                let off = tz.secondsFromGMT(for: date)
-                let next = tz.nextDaylightSavingTimeTransition(after: date)?.timeIntervalSinceReferenceDate ?? .infinity
-                if next == state.offsetEnd && off == state.offsetSeconds {
-                    state.offsetStart = min(state.offsetStart, t)
-                } else {
-                    state.offsetStart = t
-                    state.offsetEnd = next
-                    state.offsetSeconds = off
-                }
-                offset = off
-            }
-            let wholeSeconds = Int64(floor(t))
-            let localSeconds = wholeSeconds + Int64(offset)
-            let secInDay = ((localSeconds % 86400) + 86400) % 86400
-            let minute = Int(secInDay / 60)
-            if let cached = state.byMinute[minute] { return cached }
-            let formatted = state.formatter.string(from: date)
-            state.byMinute[minute] = formatted
-            return formatted
-        }
+        timeCache.withLock { $0.format(date) }
     }
 
     static func resetTimeCache() {

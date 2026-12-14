@@ -40,19 +40,15 @@ nonisolated struct NetscapeBookmarks {
                 switch Self.tag(bytes, open + 1, close) {
                 case .h3:
                     var toolbar = false
-                    var readingListNames: [String] = []
+                    var readingListNames: Set<String> = []
                     Self.forEachAttribute(in: bytes, open + 1, close) { name, value in
                         if name.equalsLowercaseASCII(bytes, "personal_toolbar_folder") {
                             toolbar = value.equalsDecodedLowercase(bytes, "true")
                         }
                         if value.equalsDecodedExact(bytes, "com.apple.ReadingList") {
-                            let lower = name.lowercasedString(bytes)
-                            if !readingListNames.contains(lower) {
-                                readingListNames.append(lower)
-                            }
+                            readingListNames.insert(name.lowercasedString(bytes))
                         } else if !readingListNames.isEmpty {
-                            let lower = name.lowercasedString(bytes)
-                            readingListNames.removeAll { $0 == lower }
+                            readingListNames.remove(name.lowercasedString(bytes))
                         }
                     }
                     pending = (toolbar, !readingListNames.isEmpty)

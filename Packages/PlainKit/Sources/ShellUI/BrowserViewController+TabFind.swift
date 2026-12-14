@@ -131,8 +131,14 @@ extension BrowserViewController {
         }
         guard candidate.isInOtherWindow else {
             signposter.emitEvent(Signposts.tabSearchSwitch, "here")
+            // As Safari, a switch that started from an untouched New Tab closes it; a tab with
+            // content stays as it was.
+            let left = currentTab.flatMap { session.tabs.isEmpty($0.id) ? $0 : nil }
             endAddressEditing()
             sideTabsSelect(id)
+            if session.tabs.store.selectedTabID(in: session.tabs.windowID) == id, let left, left.id != id {
+                dropEmptyTab(left)
+            }
             return
         }
         let store = session.tabs.store

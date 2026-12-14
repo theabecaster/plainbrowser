@@ -169,6 +169,7 @@
         "NewTabTests",
         "EmptyTabCardTests",
         "TabSearchTests",
+        "StripSwitchToTabTests",
         "CardsArchiveTests"
       ]
     },

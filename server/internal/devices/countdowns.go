@@ -76,13 +76,13 @@ const (
 // publish lock (5): channel creation/conversion (channelFor, storeChannel) runs
 // in short transactions before the start loop, each taking channel -> publish
 // (xact) -> row and committing before any APNs call, while publisher outside
-// call cycles (sendCountdownStartOne, sendCountdownChannelOne, and attached-key
-// runCountdownPurge) take only the session publish lock (5) and run separate
-// short fence and record transactions on that connection so no row lock is
-// held across APNs calls. Account deletion (row 9) and expiry/sweep (row 10)
-// take channel (4) -> publish (5, xact) -> rows (6), so they wait for at most
-// the one outside call in flight and never invert the order against any
-// publisher or channel path.
+// call cycles (sendCountdownStartOne, sendCountdownChannelOne,
+// sendCountdownPurgeBroadcast, and deleteChannel) take only the session publish
+// lock (5) and run separate short fence and record transactions on that
+// connection so no row lock is held across APNs calls. Account deletion (row 9)
+// and expiry/sweep (row 10) take channel (4) -> publish (5, xact) -> rows (6),
+// so they wait for at most the one outside call in flight and never invert the
+// order against any publisher or channel path.
 
 // countdownEnvs lists every push environment in ascending order, for paths
 // that take the per-environment channel lock across environments before
@@ -136,6 +136,13 @@ func (s *Service) countdownPublishSemaphore() chan struct{} {
 	return s.countdownPublishSem
 }
 
+func (s *Service) callTimeout() time.Duration {
+	if s.countdownCallTimeoutOverride > 0 {
+		return s.countdownCallTimeoutOverride
+	}
+	return countdownCallTimeout
+}
+
 // withCountdownPublishLock acquires a publish concurrency slot (leaving DB
 // pool headroom for normal traffic), then delegates to
 // db.WithSessionAdvisoryLock on db.AdvisoryClassCountdownPublish so fn can
@@ -145,8 +152,10 @@ func (s *Service) countdownPublishSemaphore() chan struct{} {
 // inside fn must use conn (never s.Pool) so one call cycle never consumes a
 // second pooled connection, and fn must never acquire
 // db.AdvisoryClassCountdownChannel (which precedes the publish lock in
-// §13.5's lock order).
-func (s *Service) withCountdownPublishLock(ctx context.Context, key string, fn func(conn *pgxpool.Conn) error) error {
+// §13.5's lock order). fn returns discard=true when a child call context timed
+// out or was cancelled, instructing WithSessionAdvisoryLock to destroy conn
+// after unlocking while preserving fn's returned error.
+func (s *Service) withCountdownPublishLock(ctx context.Context, key string, fn func(conn *pgxpool.Conn) (discard bool, err error)) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("countdown publish lock: %w", err)
 	}
@@ -669,7 +678,7 @@ func deleteAccountCountdowns(ctx context.Context, tx pgx.Tx, account ids.ID, now
 			}
 			tag, err := tx.Exec(ctx, `WITH ch AS (
 					UPDATE countdown_channels cc
-					SET key = NULL, final_w = `+finalWExpr("$3")+`
+					SET key = NULL, publish_key = coalesce(cc.publish_key, cc.key), final_w = `+finalWExpr("$3")+`
 					FROM countdowns c
 					WHERE cc.key = c.key AND c.key = ANY($1)
 					RETURNING cc.id, cc.channel_id, cc.expires_at)
@@ -919,7 +928,7 @@ type channelResult struct {
 // instead the intent row (channel_id IS NULL) serializes channel creation and
 // storeChannel reconciles any concurrent deletion or expiry under channel ->
 // publish -> row.
-func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdownJob, key, env string, now time.Time) (channelResult, error) {
+func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdownJob, key, env string) (channelResult, error) {
 	var res channelResult
 	var rowID int64
 	var needCreate bool
@@ -939,7 +948,8 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdo
 			res.gone = true
 			return nil
 		}
-		fenced, err := checkJobFenceTx(ctx, tx, j, now)
+		callNow := s.now()
+		fenced, err := checkJobFenceTx(ctx, tx, j, callNow)
 		if err != nil {
 			return err
 		}
@@ -947,7 +957,7 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdo
 			res.fenceLost = true
 			return nil
 		}
-		if cdRow.State != "running" || cdRow.EndsAt.Sub(now) < countdowns.MinLead {
+		if !callNow.Before(j.ExpiresAt) || !callNow.Before(cdRow.ExpiresAt) || cdRow.State != "running" || cdRow.EndsAt.Sub(callNow) < countdowns.MinLead {
 			res.over = true
 			return nil
 		}
@@ -961,7 +971,7 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdo
 			res.id = *have
 			return nil
 		case err == nil:
-			if now.Sub(since) < countdownLease {
+			if callNow.Sub(since) < countdownLease {
 				res.wait = true
 				return nil
 			}
@@ -982,8 +992,8 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdo
 			res.reason = "breaker"
 			return nil
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO countdown_channels (key, environment, channel_id, created_at, expires_at)
-			VALUES ($1, $2, NULL, $3, $4) RETURNING id`, key, env, now, cdRow.ExpiresAt).Scan(&rowID); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO countdown_channels (key, publish_key, environment, channel_id, created_at, expires_at)
+			VALUES ($1, $1, $2, NULL, $3, $4) RETURNING id`, key, env, callNow, cdRow.ExpiresAt).Scan(&rowID); err != nil {
 			return fmt.Errorf("countdown channel reserve: %w", err)
 		}
 		needCreate = true
@@ -992,7 +1002,7 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdo
 	if err != nil || !needCreate {
 		return res, err
 	}
-	callCtx, cancel := context.WithTimeout(ctx, countdownCallTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, s.callTimeout())
 	created, apnsRes, cerr := bc.CreateChannel(callCtx, apns.Environment(env), s.PushTopic, countdowns.StoragePolicy)
 	cancel()
 	if created == "" {
@@ -1028,11 +1038,11 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdo
 			reason: "create:" + apnsRes.Reason,
 		}, nil
 	}
-	attached, err := s.storeChannel(ctx, rowID, key, env, created, now)
+	attached, err := s.storeChannel(ctx, rowID, key, env, created)
 	if err != nil {
 		// The channel exists at APNs but not here: delete it there now (the
 		// reconcile job catches what this misses).
-		dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), countdownCallTimeout)
+		dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), s.callTimeout())
 		_, _ = bc.DeleteChannel(dctx, apns.Environment(env), s.PushTopic, created)
 		dcancel()
 		return channelResult{}, err
@@ -1056,7 +1066,7 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdo
 // lock first, then publish lock, then countdown row (re-read after all three).
 // If the countdown went meanwhile (account deletion or expiry detached the
 // row), the channel is queued for purge at once and attached is false.
-func (s *Service) storeChannel(ctx context.Context, row int64, key, env, id string, now time.Time) (bool, error) {
+func (s *Service) storeChannel(ctx context.Context, row int64, key, env, id string) (bool, error) {
 	attached := false
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		attached = false
@@ -1070,12 +1080,13 @@ func (s *Service) storeChannel(ctx context.Context, row int64, key, env, id stri
 		if err != nil {
 			return fmt.Errorf("store channel lock row: %w", err)
 		}
+		now := s.now()
 		var storedKey *string
-		err = tx.QueryRow(ctx, `UPDATE countdown_channels SET channel_id = $2 WHERE id = $1 RETURNING key`, row, id).Scan(&storedKey)
+		err = tx.QueryRow(ctx, `UPDATE countdown_channels SET channel_id = $2, publish_key = coalesce(publish_key, $3) WHERE id = $1 RETURNING key`, row, id, key).Scan(&storedKey)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The intent row went (the sweep): keep the channel only to purge it.
-			if err := tx.QueryRow(ctx, `INSERT INTO countdown_channels (key, environment, channel_id, created_at, expires_at, final_w)
-				VALUES (NULL, $1, $2, $3, $3, $4) RETURNING id`, env, id, now, now.Unix()).Scan(&row); err != nil {
+			if err := tx.QueryRow(ctx, `INSERT INTO countdown_channels (key, publish_key, environment, channel_id, created_at, expires_at, final_w)
+				VALUES (NULL, $1, $2, $3, $4, $4, $5) RETURNING id`, key, env, id, now, now.Unix()).Scan(&row); err != nil {
 				return fmt.Errorf("store channel insert detached: %w", err)
 			}
 			storedKey = nil
@@ -1087,7 +1098,7 @@ func (s *Service) storeChannel(ctx context.Context, row int64, key, env, id stri
 			return nil
 		}
 		if storedKey != nil && cdRow == nil {
-			if _, err := tx.Exec(ctx, `UPDATE countdown_channels SET key = NULL, final_w = coalesce(final_w, $2) WHERE id = $1`, row, now.Unix()); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE countdown_channels SET key = NULL, publish_key = coalesce(publish_key, key, $3), final_w = coalesce(final_w, $2) WHERE id = $1`, row, now.Unix(), key); err != nil {
 				return fmt.Errorf("store channel detach: %w", err)
 			}
 		}
@@ -1193,7 +1204,7 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 	var send []startTarget
 	for _, env := range envs {
 		list := byEnv[env]
-		cres, err := s.channelFor(ctx, bc, j, key, env, now)
+		cres, err := s.channelFor(ctx, bc, j, key, env)
 		if err != nil {
 			return errors.Join(errs, err)
 		}
@@ -1296,7 +1307,7 @@ type startCallStep struct {
 // the result in a second short transaction before unlocking.
 func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key string, t startTarget) (startCallStep, error) {
 	var step startCallStep
-	err := s.withCountdownPublishLock(ctx, key, func(conn *pgxpool.Conn) error {
+	err := s.withCountdownPublishLock(ctx, key, func(conn *pgxpool.Conn) (bool, error) {
 		var (
 			ready     bool
 			callNow   time.Time
@@ -1310,7 +1321,6 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 			channelID = ""
 			claimed = startTarget{}
 			stamp = countdownStamp{}
-			callNow = s.now()
 
 			row, err := lockCountdown(ctx, tx, key)
 			if err != nil {
@@ -1320,6 +1330,7 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 				step.stop = "gone"
 				return nil
 			}
+			callNow = s.now()
 			fenced, err := checkJobFenceTx(ctx, tx, j, callNow)
 			if err != nil {
 				return err
@@ -1329,6 +1340,10 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 				return nil
 			}
 			step.endsAt = row.EndsAt
+			if !callNow.Before(j.ExpiresAt) || !callNow.Before(row.ExpiresAt) {
+				step.stop = "expired"
+				return nil
+			}
 			if row.State != "running" || row.EndsAt.Sub(callNow) < countdowns.MinLead {
 				step.stop = "over"
 				return nil
@@ -1359,15 +1374,15 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 			ready = true
 			return nil
 		}); err != nil {
-			return err
+			return false, err
 		}
 		if !ready {
-			return nil
+			return false, nil
 		}
 
 		// Outside call under the session publish lock only: no DB transaction
 		// or row lock is held while waiting on APNs.
-		callCtx, cancel := context.WithTimeout(ctx, countdownCallTimeout)
+		callCtx, cancel := context.WithTimeout(ctx, s.callTimeout())
 		n := apns.Notification{
 			Token:      claimed.token,
 			Topic:      s.PushTopic + ".push-type.liveactivity",
@@ -1377,6 +1392,7 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 			Payload:    countdowns.StartPayload(key, claimed.tag, stamp.End, stamp.Zero, stamp.W, channelID),
 		}
 		res, sendErr := s.Push.Send(callCtx, apns.Environment(claimed.env), n)
+		discard := callCtx.Err() != nil
 		cancel()
 
 		var outcome string
@@ -1410,7 +1426,7 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 		// connection while still holding the session publish lock.
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer rcancel()
-		return db.Tx(rctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		recErr := db.Tx(rctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			row, err := lockCountdown(rctx, tx, key)
 			if err != nil {
 				return fmt.Errorf("countdown start record lock row: %w", err)
@@ -1422,7 +1438,8 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 				return nil
 			}
 			step.endsAt = row.EndsAt
-			fenced, err := checkJobFenceTx(rctx, tx, j, s.now())
+			recordNow := s.now()
+			fenced, err := checkJobFenceTx(rctx, tx, j, recordNow)
 			if err != nil {
 				return err
 			}
@@ -1438,6 +1455,7 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 			}
 			return nil
 		})
+		return discard, recErr
 	})
 	return step, err
 }
@@ -1493,9 +1511,10 @@ func claimCountdownTarget(ctx context.Context, q db.Querier, key string, expecte
 }
 
 type channelRow struct {
-	id      int64
-	env     string
-	channel string
+	id         int64
+	env        string
+	channel    string
+	publishKey *string
 }
 
 type channelCallStep struct {
@@ -1645,7 +1664,6 @@ func (s *Service) prepareCountdownChannelState(ctx context.Context, j countdownJ
 	var step channelCallStep
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		step = channelCallStep{}
-		callNow := s.now()
 		if err := lockCountdownPublish(ctx, tx, key); err != nil {
 			return err
 		}
@@ -1657,12 +1675,17 @@ func (s *Service) prepareCountdownChannelState(ctx context.Context, j countdownJ
 			step.stop = "gone"
 			return nil
 		}
+		callNow := s.now()
 		fenced, err := checkJobFenceTx(ctx, tx, j, callNow)
 		if err != nil {
 			return err
 		}
 		if !fenced {
 			step.fenceLost = true
+			return nil
+		}
+		if !callNow.Before(j.ExpiresAt) || !callNow.Before(row.ExpiresAt) {
+			step.stop = "expired"
 			return nil
 		}
 		_, stop, movedTo, err := buildChannelPayloadTx(ctx, tx, row, j.Kind, callNow)
@@ -1685,7 +1708,7 @@ func (s *Service) prepareCountdownChannelState(ctx context.Context, j countdownJ
 // record the result in a second short transaction before unlocking.
 func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcaster, j countdownJob, key string, chanID int64) (channelCallStep, error) {
 	var step channelCallStep
-	err := s.withCountdownPublishLock(ctx, key, func(conn *pgxpool.Conn) error {
+	err := s.withCountdownPublishLock(ctx, key, func(conn *pgxpool.Conn) (bool, error) {
 		var (
 			ready     bool
 			callNow   time.Time
@@ -1700,7 +1723,6 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 			env, channel = "", ""
 			expiresAt = time.Time{}
 			payload = nil
-			callNow = s.now()
 
 			row, err := lockCountdown(ctx, tx, key)
 			if err != nil {
@@ -1710,6 +1732,15 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 				step.stop = "gone"
 				return nil
 			}
+			var chanPtr *string
+			var endedAt *time.Time
+			err = tx.QueryRow(ctx, `SELECT environment, channel_id, ended_at FROM countdown_channels WHERE id = $1 AND key = $2 FOR UPDATE`,
+				chanID, key).Scan(&env, &chanPtr, &endedAt)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("countdown channel lock channel: %w", err)
+			}
+			missingChan := errors.Is(err, pgx.ErrNoRows) || chanPtr == nil
+			callNow = s.now()
 			fenced, err := checkJobFenceTx(ctx, tx, j, callNow)
 			if err != nil {
 				return err
@@ -1718,15 +1749,12 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 				step.fenceLost = true
 				return nil
 			}
-			var chanPtr *string
-			var endedAt *time.Time
-			err = tx.QueryRow(ctx, `SELECT environment, channel_id, ended_at FROM countdown_channels WHERE id = $1 AND key = $2 FOR UPDATE`,
-				chanID, key).Scan(&env, &chanPtr, &endedAt)
-			if errors.Is(err, pgx.ErrNoRows) || (err == nil && chanPtr == nil) {
+			if missingChan {
 				return nil // detached or removed meanwhile
 			}
-			if err != nil {
-				return fmt.Errorf("countdown channel lock channel: %w", err)
+			if !callNow.Before(j.ExpiresAt) || !callNow.Before(row.ExpiresAt) {
+				step.stop = "expired"
+				return nil
 			}
 			if j.Kind == "end" && endedAt != nil {
 				return nil
@@ -1747,21 +1775,22 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 			ready = true
 			return nil
 		}); err != nil {
-			return err
+			return false, err
 		}
 		if !ready {
-			return nil
+			return false, nil
 		}
 
 		// Outside call under the session publish lock only: no DB transaction
 		// or row lock is held while waiting on APNs.
-		callCtx, cancel := context.WithTimeout(ctx, countdownCallTimeout)
+		callCtx, cancel := context.WithTimeout(ctx, s.callTimeout())
 		res, sendErr := bc.Broadcast(callCtx, apns.Environment(env), s.PushTopic,
 			apns.Broadcast{Channel: channel, Priority: 10, Expiration: expiresAt, Payload: payload})
+		discard := callCtx.Err() != nil
 		cancel()
 
 		if errors.Is(sendErr, apns.ErrInvalid) {
-			return nil
+			return discard, nil
 		}
 		if sendErr == nil {
 			step.pushed = true
@@ -1781,7 +1810,7 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 		// connection while still holding the session publish lock.
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer rcancel()
-		return db.Tx(rctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		recErr := db.Tx(rctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			row, err := lockCountdown(rctx, tx, key)
 			if err != nil {
 				return fmt.Errorf("countdown channel record lock row: %w", err)
@@ -1792,7 +1821,8 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 				step.stop = "gone"
 				return nil
 			}
-			fenced, err := checkJobFenceTx(rctx, tx, j, s.now())
+			recordNow := s.now()
+			fenced, err := checkJobFenceTx(rctx, tx, j, recordNow)
 			if err != nil {
 				return err
 			}
@@ -1805,33 +1835,32 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 			}
 			return nil
 		})
+		return discard, recErr
 	})
 	return step, err
 }
 
+// countdownChannelLockKey returns the publish-lock key for a countdown_channels
+// row: its anonymous countdown key (kept in publish_key across teardown), or a
+// deterministic per-row fallback for legacy rows that lack one.
+func countdownChannelLockKey(chanID int64, key *string) (lockKey string, hasCountdownKey bool) {
+	if key != nil && *key != "" {
+		return *key, true
+	}
+	return fmt.Sprintf("channel:%d", chanID), false
+}
+
 // runCountdownPurge ends one channel whose countdown is gone and deletes it
-// at APNs, then forgets it (its job goes with the row).
+// at APNs, then forgets it (its job goes with the row). Both the final end
+// broadcast and the DeleteChannel call run one outside call at a time through
+// withCountdownPublishLock, re-checking the job fence and channel row inside
+// the fence transaction using the post-lock clock.
 func (s *Service) runCountdownPurge(ctx context.Context, j countdownJob) error {
-	now := s.now()
-	var fenced bool
-	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM countdown_jobs
-		WHERE id = $1 AND claim = $2 AND done_at IS NULL
-		  AND claimed_at IS NOT NULL AND claimed_at >= $3
-	)`, j.ID, j.Claim, now.Add(-countdownLease)).Scan(&fenced); err != nil {
-		return fmt.Errorf("countdown purge fence: %w", err)
-	}
-	if !fenced {
-		return nil
-	}
-	var c channelRow
 	var key *string
 	var channel *string
 	var ended *time.Time
-	var expires time.Time
-	var finalW *int64
-	err := s.Pool.QueryRow(ctx, `SELECT id, key, environment, channel_id, ended_at, expires_at, final_w FROM countdown_channels WHERE id = $1`, *j.Channel).
-		Scan(&c.id, &key, &c.env, &channel, &ended, &expires, &finalW)
+	err := s.Pool.QueryRow(ctx, `SELECT coalesce(key, publish_key), channel_id, ended_at FROM countdown_channels WHERE id = $1`, *j.Channel).
+		Scan(&key, &channel, &ended)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // the job went with the row
 	}
@@ -1839,206 +1868,297 @@ func (s *Service) runCountdownPurge(ctx context.Context, j countdownJob) error {
 		return fmt.Errorf("countdown purge read channel: %w", err)
 	}
 	if channel == nil {
-		return s.finishCountdownJob(ctx, j, "no_channel", false, now)
+		return s.finishCountdownJob(ctx, j, "no_channel", false, s.now())
 	}
-	c.channel = *channel
 	bc := s.broadcaster()
 	if bc == nil {
-		return s.finishCountdownJob(ctx, j, "no_broadcast", false, now)
+		return s.finishCountdownJob(ctx, j, "no_broadcast", false, s.now())
 	}
+	if s.countdownPurgeBeforeSend != nil {
+		s.countdownPurgeBeforeSend(ctx, *j.Channel)
+	}
+	lockKey, hasCountdownKey := countdownChannelLockKey(*j.Channel, key)
 	if ended == nil {
-		if !expires.After(now) {
-			expires = now.Add(time.Hour)
+		step, err := s.sendCountdownPurgeBroadcast(ctx, bc, j, lockKey, hasCountdownKey, *j.Channel)
+		if step.pushed {
+			if cerr := s.countPushes(ctx, nil, "channel_pushes", 1); cerr != nil {
+				return errors.Join(err, cerr)
+			}
 		}
-		if key != nil {
-			// Defensive: purge jobs are normally queued only on detached
-			// channels (key IS NULL). If one still references a countdown key,
-			// serialize its broadcast under the session publish lock without
-			// holding any row lock across APNs.
-			pushed, retry, fenceLost, gone, err := s.sendCountdownPurgeAttached(ctx, bc, j, *key, c.id, now)
-			if err != nil {
-				return err
-			}
-			if pushed {
-				if err := s.countPushes(ctx, nil, "channel_pushes", 1); err != nil {
-					return err
-				}
-			}
-			if fenceLost || gone {
-				return nil
-			}
-			if retry {
-				return s.finishCountdownJob(ctx, j, "end", true, now.Add(countdownBackoff(j.Attempts)))
-			}
-		} else {
-			var st countdownStamp
-			if finalW != nil {
-				st = countdownStamp{End: now, Zero: false, W: *finalW}
-			} else {
-				var err error
-				st, _, err = s.publishCountdownStamp(ctx, nil, now, false, now, false)
-				if err != nil {
-					return err
-				}
-				if _, err := s.Pool.Exec(ctx, `UPDATE countdown_channels SET final_w = $2 WHERE id = $1 AND final_w IS NULL`, c.id, st.W); err != nil {
-					return fmt.Errorf("countdown purge store final_w: %w", err)
-				}
-			}
-			callCtx, cancel := context.WithTimeout(ctx, countdownCallTimeout)
-			res, err := bc.Broadcast(callCtx, apns.Environment(c.env), s.PushTopic,
-				apns.Broadcast{Channel: c.channel, Priority: 10, Expiration: expires, Payload: countdowns.EndPayload(now, st.End, st.Zero, st.W)})
-			cancel()
-			if err == nil {
-				if err := s.countPushes(ctx, nil, "channel_pushes", 1); err != nil {
-					return err
-				}
-			}
-			if !errors.Is(err, apns.ErrInvalid) && (err != nil || res.Retryable() || res.AuthFailed()) {
-				return s.finishCountdownJob(ctx, j, "end", true, now.Add(countdownBackoff(j.Attempts)))
-			}
-			if _, err := s.Pool.Exec(ctx, `UPDATE countdown_channels SET ended_at = $2 WHERE id = $1`, c.id, now); err != nil {
-				return fmt.Errorf("countdown purge mark ended: %w", err)
-			}
+		if err != nil {
+			return err
+		}
+		if step.fenceLost || step.gone {
+			return nil
+		}
+		if step.stop != "" {
+			return s.finishCountdownJob(ctx, j, step.stop, false, s.now())
+		}
+		if step.retry {
+			return s.finishCountdownJob(ctx, j, "end", true, s.now().Add(countdownBackoff(j.Attempts)))
 		}
 	}
-	gone, err := s.deleteChannel(ctx, bc, c)
+	deleted, fenceLost, gone, expired, err := s.deleteChannel(ctx, bc, channelRow{id: *j.Channel, publishKey: key}, &j)
 	if err != nil {
 		return err
 	}
-	if !gone {
-		return s.finishCountdownJob(ctx, j, "delete", true, now.Add(countdownBackoff(j.Attempts)))
+	if fenceLost || gone || deleted {
+		return nil
 	}
-	return nil
+	if expired {
+		return s.finishCountdownJob(ctx, j, "expired", false, s.now())
+	}
+	return s.finishCountdownJob(ctx, j, "delete", true, s.now().Add(countdownBackoff(j.Attempts)))
 }
 
-// sendCountdownPurgeAttached sends the final end broadcast for a purge job
-// whose channel row still references a countdown key, holding only the session
-// publish lock across the APNs call (tx1 fence + stamp -> commit -> Broadcast
-// -> tx2 mark ended -> commit).
-func (s *Service) sendCountdownPurgeAttached(ctx context.Context, bc apns.Broadcaster, j countdownJob, key string, chanID int64, now time.Time) (pushed, retry, fenceLost, gone bool, err error) {
-	err = s.withCountdownPublishLock(ctx, key, func(conn *pgxpool.Conn) error {
+type purgeBroadcastStep struct {
+	pushed    bool
+	retry     bool
+	fenceLost bool
+	gone      bool
+	stop      string
+}
+
+// sendCountdownPurgeBroadcast sends the final end broadcast for a purge job
+// under the countdown's session publish lock without holding any DB transaction
+// or row lock across APNs (tx1 lock + post-lock fence + stamp -> commit ->
+// Broadcast -> tx2 mark ended -> commit).
+func (s *Service) sendCountdownPurgeBroadcast(ctx context.Context, bc apns.Broadcaster, j countdownJob, lockKey string, hasCountdownKey bool, chanID int64) (purgeBroadcastStep, error) {
+	var step purgeBroadcastStep
+	err := s.withCountdownPublishLock(ctx, lockKey, func(conn *pgxpool.Conn) (bool, error) {
 		var (
 			ready   bool
+			callNow time.Time
 			env     string
 			channel string
 			expires time.Time
-			st      countdownStamp
+			payload []byte
 		)
 		if err := db.Tx(ctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
-			pushed, retry, fenceLost, gone = false, false, false, false
+			step = purgeBroadcastStep{}
 			ready = false
 			env, channel = "", ""
 			expires = time.Time{}
-			st = countdownStamp{}
+			payload = nil
 
-			row, err := lockCountdown(ctx, tx, key)
-			if err != nil {
-				return fmt.Errorf("countdown purge lock row: %w", err)
-			}
-			fenced, err := checkJobFenceTx(ctx, tx, j, now)
-			if err != nil {
-				return err
-			}
-			if !fenced {
-				fenceLost = true
-				return nil
+			var row *countdownRow
+			var err error
+			if hasCountdownKey {
+				row, err = lockCountdown(ctx, tx, lockKey)
+				if err != nil {
+					return fmt.Errorf("countdown purge lock row: %w", err)
+				}
 			}
 			var chanPtr *string
 			var ended *time.Time
 			var finalW *int64
 			err = tx.QueryRow(ctx, `SELECT environment, channel_id, ended_at, expires_at, final_w FROM countdown_channels WHERE id = $1 FOR UPDATE`, chanID).
 				Scan(&env, &chanPtr, &ended, &expires, &finalW)
-			if errors.Is(err, pgx.ErrNoRows) {
-				gone = true
-				return nil
-			}
-			if err != nil {
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("countdown purge lock channel: %w", err)
 			}
-			if chanPtr == nil || ended != nil {
+			missing := errors.Is(err, pgx.ErrNoRows)
+			callNow = s.now()
+			fenced, err := checkJobFenceTx(ctx, tx, j, callNow)
+			if err != nil {
+				return err
+			}
+			if !fenced {
+				step.fenceLost = true
 				return nil
 			}
-			if !expires.After(now) {
-				expires = now.Add(time.Hour)
+			if missing {
+				step.gone = true
+				return nil
 			}
+			if !callNow.Before(j.ExpiresAt) {
+				step.stop = "expired"
+				return nil
+			}
+			if chanPtr == nil {
+				step.stop = "no_channel"
+				return nil
+			}
+			if ended != nil {
+				return nil
+			}
+			if !expires.After(callNow) {
+				expires = callNow.Add(time.Hour)
+			}
+			var st countdownStamp
 			switch {
 			case finalW != nil:
-				st = countdownStamp{End: now, Zero: false, W: *finalW}
+				st = countdownStamp{End: callNow, Zero: false, W: *finalW}
 			case row != nil:
-				st, err = publishStampInTx(ctx, tx, row, now, false, now, false)
+				st, err = publishStampInTx(ctx, tx, row, callNow, false, callNow, false)
 				if err != nil {
 					return fmt.Errorf("countdown purge stamp: %w", err)
 				}
 			default:
-				st = countdownStamp{End: now, Zero: false, W: now.Unix()}
+				st = countdownStamp{End: callNow, Zero: false, W: callNow.Unix()}
 				if _, err := tx.Exec(ctx, `UPDATE countdown_channels SET final_w = $2 WHERE id = $1 AND final_w IS NULL`, chanID, st.W); err != nil {
 					return fmt.Errorf("countdown purge store final_w: %w", err)
 				}
 			}
 			channel = *chanPtr
+			payload = countdowns.EndPayload(callNow, st.End, st.Zero, st.W)
 			ready = true
 			return nil
 		}); err != nil {
-			return err
+			return false, err
 		}
 		if !ready {
-			return nil
+			return false, nil
 		}
 
-		callCtx, cancel := context.WithTimeout(ctx, countdownCallTimeout)
+		callCtx, cancel := context.WithTimeout(ctx, s.callTimeout())
 		res, sendErr := bc.Broadcast(callCtx, apns.Environment(env), s.PushTopic,
-			apns.Broadcast{Channel: channel, Priority: 10, Expiration: expires, Payload: countdowns.EndPayload(now, st.End, st.Zero, st.W)})
+			apns.Broadcast{Channel: channel, Priority: 10, Expiration: expires, Payload: payload})
+		discard := callCtx.Err() != nil
 		cancel()
 		if sendErr == nil {
-			pushed = true
+			step.pushed = true
 		}
 		if !errors.Is(sendErr, apns.ErrInvalid) && (sendErr != nil || res.Retryable() || res.AuthFailed()) {
-			retry = true
-			return nil
+			if res.AuthFailed() {
+				s.pushAuthFailed.Store(true)
+			}
+			step.retry = true
+			return discard, nil
 		}
 
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer rcancel()
-		return db.Tx(rctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
-			if _, err := lockCountdown(rctx, tx, key); err != nil {
-				return fmt.Errorf("countdown purge record lock row: %w", err)
+		recErr := db.Tx(rctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			if hasCountdownKey {
+				if _, err := lockCountdown(rctx, tx, lockKey); err != nil {
+					return fmt.Errorf("countdown purge record lock row: %w", err)
+				}
 			}
-			fenced, err := checkJobFenceTx(rctx, tx, j, s.now())
+			if _, err := tx.Exec(rctx, `SELECT 1 FROM countdown_channels WHERE id = $1 FOR UPDATE`, chanID); err != nil {
+				return fmt.Errorf("countdown purge record lock channel: %w", err)
+			}
+			recordNow := s.now()
+			fenced, err := checkJobFenceTx(rctx, tx, j, recordNow)
 			if err != nil {
 				return err
 			}
-			fenceLost = !fenced
-			if _, err := tx.Exec(rctx, `UPDATE countdown_channels SET ended_at = $2 WHERE id = $1 AND ended_at IS NULL`, chanID, now); err != nil {
+			step.fenceLost = !fenced
+			if _, err := tx.Exec(rctx, `UPDATE countdown_channels SET ended_at = $2 WHERE id = $1 AND ended_at IS NULL`, chanID, callNow); err != nil {
 				return fmt.Errorf("countdown purge mark ended: %w", err)
 			}
 			return nil
 		})
+		return discard, recErr
 	})
-	return pushed, retry, fenceLost, gone, err
+	return step, err
 }
 
 // deleteChannel deletes a channel at APNs and its row once APNs no longer
-// has it. gone false: try again later.
-func (s *Service) deleteChannel(ctx context.Context, bc apns.Broadcaster, c channelRow) (bool, error) {
-	callCtx, cancel := context.WithTimeout(ctx, countdownCallTimeout)
-	res, err := bc.DeleteChannel(callCtx, apns.Environment(c.env), s.PushTopic, c.channel)
-	cancel()
-	if err == nil {
-		if err := s.countPushes(ctx, nil, "channel_calls", 1); err != nil {
+// has it, serialized under the countdown's session publish lock (and publish
+// concurrency cap) without holding any DB transaction or row lock across APNs.
+// When job is non-nil (runCountdownPurge), the fence transaction re-checks the
+// job lease and expiry using the post-lock clock before calling DeleteChannel.
+func (s *Service) deleteChannel(ctx context.Context, bc apns.Broadcaster, c channelRow, job *countdownJob) (deleted, fenceLost, gone, expired bool, err error) {
+	lockKey, hasCountdownKey := countdownChannelLockKey(c.id, c.publishKey)
+	called := false
+	err = s.withCountdownPublishLock(ctx, lockKey, func(conn *pgxpool.Conn) (bool, error) {
+		var (
+			ready   bool
+			env     string
+			channel string
+		)
+		if err := db.Tx(ctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			deleted, fenceLost, gone, expired = false, false, false, false
+			ready = false
+			env, channel = "", ""
+
+			if hasCountdownKey {
+				if _, err := lockCountdown(ctx, tx, lockKey); err != nil {
+					return fmt.Errorf("countdown delete lock row: %w", err)
+				}
+			}
+			var chanPtr *string
+			err := tx.QueryRow(ctx, `SELECT environment, channel_id FROM countdown_channels WHERE id = $1 FOR UPDATE`, c.id).
+				Scan(&env, &chanPtr)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("countdown delete lock channel: %w", err)
+			}
+			missing := errors.Is(err, pgx.ErrNoRows)
+			if job != nil {
+				callNow := s.now()
+				fenced, err := checkJobFenceTx(ctx, tx, *job, callNow)
+				if err != nil {
+					return err
+				}
+				if !fenced {
+					fenceLost = true
+					return nil
+				}
+				if !missing && !callNow.Before(job.ExpiresAt) {
+					expired = true
+					return nil
+				}
+			}
+			if missing || chanPtr == nil {
+				gone = true
+				return nil
+			}
+			channel = *chanPtr
+			ready = true
+			return nil
+		}); err != nil {
 			return false, err
 		}
+		if !ready {
+			return false, nil
+		}
+
+		callCtx, cancel := context.WithTimeout(ctx, s.callTimeout())
+		res, sendErr := bc.DeleteChannel(callCtx, apns.Environment(env), s.PushTopic, channel)
+		discard := callCtx.Err() != nil
+		cancel()
+		if sendErr == nil {
+			called = true
+		}
+		shouldDelete := false
+		switch {
+		case errors.Is(sendErr, apns.ErrInvalid):
+			shouldDelete = true
+		case sendErr != nil, res.Retryable(), res.AuthFailed():
+			if res.AuthFailed() {
+				s.pushAuthFailed.Store(true)
+			}
+		case res.Status == http.StatusNoContent || res.OK() || res.Reason == "ChannelNotRegistered" || res.Reason == "BadChannelId" ||
+			res.Status == http.StatusNotFound:
+			shouldDelete = true
+		}
+		if !shouldDelete {
+			return discard, nil
+		}
+
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer rcancel()
+		recErr := db.Tx(rctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			if hasCountdownKey {
+				if _, err := lockCountdown(rctx, tx, lockKey); err != nil {
+					return fmt.Errorf("countdown delete record lock row: %w", err)
+				}
+			}
+			if _, err := tx.Exec(rctx, `DELETE FROM countdown_channels WHERE id = $1`, c.id); err != nil {
+				return fmt.Errorf("countdown delete remove row: %w", err)
+			}
+			deleted = true
+			return nil
+		})
+		return discard, recErr
+	})
+	if called {
+		if cerr := s.countPushes(ctx, nil, "channel_calls", 1); cerr != nil {
+			return deleted, fenceLost, gone, expired, errors.Join(err, cerr)
+		}
 	}
-	switch {
-	case errors.Is(err, apns.ErrInvalid):
-	case err != nil, res.Retryable(), res.AuthFailed():
-		return false, nil
-	case res.Status == http.StatusNoContent || res.OK() || res.Reason == "ChannelNotRegistered" || res.Reason == "BadChannelId" ||
-		res.Status == http.StatusNotFound:
-	default:
-		return false, nil
-	}
-	_, err = s.Pool.Exec(ctx, `DELETE FROM countdown_channels WHERE id = $1`, c.id)
-	return true, err
+	return deleted, fenceLost, gone, expired, err
 }
 
 // SweepCountdowns is the countdown_sweep job (§5.3 retention, §13.5 row 10,
@@ -2074,7 +2194,7 @@ func (s *Service) SweepCountdowns(ctx context.Context) error {
 		if err := lockCountdownPublishKeys(ctx, tx, keys); err != nil {
 			return err
 		}
-		lockedRows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE key = ANY($1) AND expires_at <= $2 ORDER BY key FOR UPDATE`, keys, now)
+		lockedRows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE key = ANY($1) AND expires_at <= $2 ORDER BY key FOR UPDATE`, keys, s.now())
 		if err != nil {
 			return fmt.Errorf("sweep countdowns lock rows: %w", err)
 		}
@@ -2088,10 +2208,11 @@ func (s *Service) SweepCountdowns(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM countdown_channels WHERE key = ANY($1) ORDER BY id FOR UPDATE`, expired); err != nil {
 			return fmt.Errorf("sweep countdowns lock channels: %w", err)
 		}
+		lockNow := s.now()
 		if _, err := tx.Exec(ctx, `UPDATE countdown_channels cc
-			SET key = NULL, final_w = `+finalWExpr("$2")+`
+			SET key = NULL, publish_key = coalesce(cc.publish_key, cc.key), final_w = `+finalWExpr("$2")+`
 			FROM countdowns c
-			WHERE cc.key = c.key AND c.key = ANY($1)`, expired, now.Unix()); err != nil {
+			WHERE cc.key = c.key AND c.key = ANY($1)`, expired, lockNow.Unix()); err != nil {
 			return fmt.Errorf("sweep countdowns detach channels: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM countdowns WHERE key = ANY($1)`, expired); err != nil {
@@ -2179,14 +2300,14 @@ func (s *Service) SweepCountdowns(ctx context.Context) error {
 	if bc == nil {
 		return nil
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT id, environment, channel_id FROM countdown_channels
+	rows, err := s.Pool.Query(ctx, `SELECT id, environment, channel_id, coalesce(key, publish_key) FROM countdown_channels
 		WHERE expires_at <= $1 AND channel_id IS NOT NULL ORDER BY expires_at LIMIT $2`, now, countdownSweepBatch)
 	if err != nil {
 		return fmt.Errorf("sweep countdowns list expired channels: %w", err)
 	}
 	chans, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (channelRow, error) {
 		var c channelRow
-		return c, r.Scan(&c.id, &c.env, &c.channel)
+		return c, r.Scan(&c.id, &c.env, &c.channel, &c.publishKey)
 	})
 	if err != nil {
 		return fmt.Errorf("sweep countdowns collect expired channels: %w", err)
@@ -2206,7 +2327,7 @@ func (s *Service) SweepCountdowns(ctx context.Context) error {
 		go func(c channelRow) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if _, err := s.deleteChannel(budget, bc, c); err != nil {
+			if _, _, _, _, err := s.deleteChannel(budget, bc, c, nil); err != nil {
 				mu.Lock()
 				errs = errors.Join(errs, err)
 				mu.Unlock()

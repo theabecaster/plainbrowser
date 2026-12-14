@@ -174,10 +174,12 @@ const sessionUnlockTimeout = 5 * time.Second
 // Because a PostgreSQL session advisory lock survives returning a connection to
 // pgxpool, cleanup runs in a defer with context.WithoutCancel and a short
 // timeout. If taking the lock fails, unlocking fails (or reports the lock was
-// not held), fn panics, or ctx was cancelled or timed out while the lock was
-// held (leaving the connection's state uncertain), the connection is destroyed
-// (Hijack + Close) rather than returned to the pool.
-func WithSessionAdvisoryLock(ctx context.Context, pool *pgxpool.Pool, class int32, key string, fn func(conn *pgxpool.Conn) error) error {
+// not held), fn panics, fn reports discard (for example, a child call context
+// timed out or was cancelled while the lock was held), or ctx was cancelled or
+// timed out while the lock was held, the connection is destroyed (Hijack +
+// Close) rather than returned to the pool, while preserving fn's returned
+// error (if any).
+func WithSessionAdvisoryLock(ctx context.Context, pool *pgxpool.Pool, class int32, key string, fn func(conn *pgxpool.Conn) (discard bool, err error)) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("db: session advisory lock: %w", err)
 	}
@@ -190,17 +192,18 @@ func WithSessionAdvisoryLock(ctx context.Context, pool *pgxpool.Pool, class int3
 		return fmt.Errorf("db: session advisory lock: %w", err)
 	}
 	finished := false
+	discard := false
 	defer func() {
 		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionUnlockTimeout)
 		unlocked, unlockErr := sessionUnlockChecked(uctx, conn, class, key)
 		cancel()
-		if unlockErr != nil || !unlocked || ctx.Err() != nil || !finished {
+		if unlockErr != nil || !unlocked || ctx.Err() != nil || discard || !finished {
 			destroyConn(ctx, conn)
 			return
 		}
 		conn.Release()
 	}()
-	err = fn(conn)
+	discard, err = fn(conn)
 	finished = true
 	return err
 }

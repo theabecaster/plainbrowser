@@ -77,6 +77,13 @@ type Service struct {
 	// before runCountdownStart's per-target publish loop (outside any publish
 	// lock).
 	countdownStartBeforeTargets func(ctx context.Context, key string)
+	// countdownPurgeBeforeSend, when set by internal tests, runs after
+	// runCountdownPurge reads the channel row and before entering its
+	// publish-locked calls (outside any publish lock).
+	countdownPurgeBeforeSend func(ctx context.Context, chanID int64)
+	// countdownCallTimeoutOverride, when > 0 in internal tests, overrides
+	// countdownCallTimeout for outside APNs calls.
+	countdownCallTimeoutOverride time.Duration
 }
 
 var b64 = base64.RawURLEncoding.Strict()

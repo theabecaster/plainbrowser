@@ -1667,12 +1667,36 @@ func TestWithSessionAdvisoryLockCleanupAndDestroyOnCancel(t *testing.T) {
 		return n
 	}
 
+	waitBackendGone := func(pid uint32, label string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			var alive bool
+			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)`, int32(pid)).Scan(&alive); err != nil {
+				t.Fatal(err)
+			}
+			if !alive {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s backend pid %d still alive in pg_stat_activity instead of destroyed", label, pid)
+			}
+			timer := time.NewTimer(10 * time.Millisecond)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				t.Fatalf("context done waiting for %s backend pid %d to exit: %v", label, pid, ctx.Err())
+			}
+		}
+	}
+
 	// Normal path unlocks and returns the connection to the pool.
-	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) error {
+	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
 		if n := lockCount(); n != 1 {
 			t.Fatalf("locks while held = %d, want 1", n)
 		}
-		return nil
+		return false, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1687,10 +1711,10 @@ func TestWithSessionAdvisoryLockCleanupAndDestroyOnCancel(t *testing.T) {
 	// destroyed rather than returned to the pool.
 	runCtx, cancelRun := context.WithCancel(ctx)
 	var firstPID uint32
-	if err := db.WithSessionAdvisoryLock(runCtx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) error {
+	if err := db.WithSessionAdvisoryLock(runCtx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
 		firstPID = conn.Conn().PgConn().PID()
 		cancelRun()
-		return runCtx.Err()
+		return false, runCtx.Err()
 	}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled run err = %v, want context.Canceled", err)
 	}
@@ -1700,15 +1724,16 @@ func TestWithSessionAdvisoryLockCleanupAndDestroyOnCancel(t *testing.T) {
 	if st := pool.Stat(); st.AcquiredConns() != 0 {
 		t.Fatalf("acquired conns after cancel = %d, want 0", st.AcquiredConns())
 	}
+	waitBackendGone(firstPID, "cancelled")
 
 	// A second caller on the same key takes the lock immediately on a different
 	// backend connection (the cancelled one was destroyed).
 	nextCtx, nextCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer nextCancel()
 	var secondPID uint32
-	if err := db.WithSessionAdvisoryLock(nextCtx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) error {
+	if err := db.WithSessionAdvisoryLock(nextCtx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
 		secondPID = conn.Conn().PgConn().PID()
-		return nil
+		return false, nil
 	}); err != nil {
 		t.Fatalf("second lock after cancel: %v", err)
 	}
@@ -1716,11 +1741,30 @@ func TestWithSessionAdvisoryLockCleanupAndDestroyOnCancel(t *testing.T) {
 		t.Fatalf("cancelled connection (pid %d) was returned to the pool instead of destroyed", firstPID)
 	}
 
+	// Callback reports discard=true on a healthy parent ctx (e.g. a child call
+	// context timed out, then the record transaction succeeded): the returned
+	// nil error is preserved, the advisory lock is released, and the backend is
+	// destroyed rather than returned to the pool.
+	var discardPID uint32
+	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
+		discardPID = conn.Conn().PgConn().PID()
+		return true, nil
+	}); err != nil {
+		t.Fatalf("discard run: %v", err)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after discard = %d, want 0", n)
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("acquired conns after discard = %d, want 0", st.AcquiredConns())
+	}
+	waitBackendGone(discardPID, "discarded")
+
 	// If unlock fails (simulated by closing the connection inside fn), the
 	// connection is discarded cleanly, the pool slot is not leaked, and the
 	// next caller acquires the lock immediately.
-	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) error {
-		return conn.Conn().Close(ctx)
+	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
+		return false, conn.Conn().Close(ctx)
 	}); err != nil {
 		t.Fatalf("closed-conn run: %v", err)
 	}
@@ -1729,12 +1773,50 @@ func TestWithSessionAdvisoryLockCleanupAndDestroyOnCancel(t *testing.T) {
 	}
 	afterCloseCtx, afterCloseCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer afterCloseCancel()
-	if err := db.WithSessionAdvisoryLock(afterCloseCtx, pool, db.AdvisoryClassCountdownPublish, key, func(*pgxpool.Conn) error {
-		return nil
+	if err := db.WithSessionAdvisoryLock(afterCloseCtx, pool, db.AdvisoryClassCountdownPublish, key, func(*pgxpool.Conn) (bool, error) {
+		return false, nil
 	}); err != nil {
 		t.Fatalf("lock after unlock failure: %v", err)
 	}
 	if n := lockCount(); n != 0 {
 		t.Fatalf("locks after unlock failure = %d, want 0", n)
+	}
+
+	// If deferred unlock returns false on a live, healthy connection (simulated
+	// by releasing the lock inside fn while keeping the connection open),
+	// WithSessionAdvisoryLock must still destroy the backend rather than
+	// returning it to the pool. Removing !unlocked from the destroy check leaves
+	// this live connection in pgxpool and fails waitBackendGone.
+	var unlockFalsePID uint32
+	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
+		unlockFalsePID = conn.Conn().PgConn().PID()
+		if err := db.SessionUnlock(ctx, conn, db.AdvisoryClassCountdownPublish, key); err != nil {
+			return false, err
+		}
+		return false, nil
+	}); err != nil {
+		t.Fatalf("unlock-false live-conn run: %v", err)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after unlock-false = %d, want 0", n)
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("acquired conns after unlock-false = %d, want 0", st.AcquiredConns())
+	}
+	waitBackendGone(unlockFalsePID, "unlock-false live")
+	afterUnlockFalseCtx, afterUnlockFalseCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer afterUnlockFalseCancel()
+	var nextPID uint32
+	if err := db.WithSessionAdvisoryLock(afterUnlockFalseCtx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
+		nextPID = conn.Conn().PgConn().PID()
+		return false, nil
+	}); err != nil {
+		t.Fatalf("lock after unlock-false: %v", err)
+	}
+	if nextPID == unlockFalsePID {
+		t.Fatalf("unlock-false connection (pid %d) was returned to the pool instead of destroyed", unlockFalsePID)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after post-unlock-false run = %d, want 0", n)
 	}
 }

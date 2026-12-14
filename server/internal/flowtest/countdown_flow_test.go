@@ -772,6 +772,8 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 	want := []string{
 		"countdown_channels.id", "countdown_channels.key", "countdown_channels.environment", "countdown_channels.channel_id",
 		"countdown_channels.created_at", "countdown_channels.expires_at", "countdown_channels.ended_at", "countdown_channels.final_w",
+		// Anonymous countdown key kept through teardown so purges run under the publish lock (plan §13.5 row 9), never an account id.
+		"countdown_channels.publish_key",
 		"countdown_device_starts.device_id", "countdown_device_starts.at",
 		"countdown_jobs.id", "countdown_jobs.key", "countdown_jobs.channel", "countdown_jobs.kind", "countdown_jobs.due_at",
 		"countdown_jobs.expires_at", "countdown_jobs.attempts", "countdown_jobs.claimed_at", "countdown_jobs.claim",

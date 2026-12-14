@@ -78,6 +78,8 @@ if ! python3 scripts/lib/check_select.py --lint; then
 fi
 # Fixed sleeps in tests only go down: a sleep before a check fails on a loaded test Mac.
 python3 scripts/lib/test_sleeps.py || exit 2
+# Site-setting stores and LiveBrowsingDataClearer in tests must not share NotificationCenter.default.
+python3 scripts/lib/test_notices.py || exit 2
 # Deferred work in PlainKit and Plain must change the side pane only with `cause: .late(...)`.
 pane_lint_start=$(date +%s)
 python3 scripts/lib/pane_gate_lint.py || exit 2

@@ -168,6 +168,7 @@ and what replaced them (lane flaky-load):
 - **A sleep is fine only for "nothing happens".** A check that something did not happen may wait a
   short while first: a slow Mac makes it pass, never fail. Say so in a comment.
 - **Polls stay bounded and say what they waited for**, so a failure names the step.
+- **Give site-setting stores and `LiveBrowsingDataClearer` a private `NotificationCenter()`** (`scripts/lib/test_notices.py` enforces this): sharing `NotificationCenter.default` lets a clear in one test empty stores in a parallel test.
 
 `scripts/check.sh --lint` counts the sleeps in each test file against
 `scripts/lib/test-sleeps.txt` and fails when a file has more: wait for the event instead. A sleep

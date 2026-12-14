@@ -151,7 +151,7 @@ import WebEngine
     /// again (`ChoiceWrites`): never only in memory while the database can take it.
     @Test func aPopupChoiceThatFailsToWriteGoesAgain() async throws {
         let database = try AppDatabase.inMemory()
-        let store = StorageSitePopupStore(database: { database })
+        let store = StorageSitePopupStore(database: { database }, notices: NotificationCenter())
         await store.load()
         try await database.writer.write { db in
             try db.execute(sql: "CREATE TEMP TRIGGER fail_setting BEFORE INSERT ON main.setting BEGIN SELECT RAISE(ABORT, 'injected write failure'); END")

@@ -235,8 +235,9 @@ extension MessagesEngine {
     }
 
     /// Sends any leftovers file kept for the current live session's token id (for example,
-    /// unsent history captured before damaged-ledger recovery erased the store). Never sends
-    /// with another token; cheap when no file exists (one stat) and serialized one pass at a time.
+    /// unsent history captured before damaged-ledger recovery erased the store). Sends only
+    /// records and forgets (never stale settings or profile), leaving any settings/profile in the
+    /// file untouched for a later Sign Out to replace.
     private func flushCurrentSessionLeftovers() async {
         guard !flushingSessionLeftovers else { return }
         guard let s = scope,
@@ -254,22 +255,32 @@ extension MessagesEngine {
         flushingSessionLeftovers = true
         defer { flushingSessionLeftovers = false }
 
-        var left: SignOutLeftovers
+        let loaded: SignOutLeftovers
         do {
-            guard let loaded = try readLeftovers(tokenID) else { return }
-            left = loaded
+            guard let read = try readLeftovers(tokenID) else { return }
+            loaded = read
         } catch {
             Self.logFailure("messages.historyLeftovers", error)
             return
         }
-        guard left.account == stored.accountID else { return }
+        guard loaded.account == stored.accountID else { return }
 
-        let sent = await flushLeftovers(&left, token: currentToken)
+        var sending = loaded
+        sending.settings = []
+        sending.settingsKnown = nil
+        sending.profile = nil
+        guard !sending.isEmpty else { return }
+
+        let sent = await flushLeftovers(&sending, token: currentToken)
 
         // Only update or remove the file if this exact live session still owns it.
         guard s.live, current.key == s.key, s.token == currentToken, !signOutQuarantined else { return }
+        var remaining = loaded
+        remaining.records = sent ? [] : sending.records
+        remaining.forget = sent ? [] : sending.forget
+        if remaining == loaded { return }
         do {
-            try saveLeftovers(sent ? nil : left, id: tokenID)
+            try saveLeftovers(remaining.isEmpty ? nil : remaining, id: tokenID)
         } catch {
             Self.logFailure("messages.historyLeftovers", error)
         }

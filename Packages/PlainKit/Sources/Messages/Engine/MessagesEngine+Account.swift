@@ -341,12 +341,24 @@ extension MessagesEngine {
                         throw MessagesError.server(code: "keychain")
                     }
                     if let oldRaw {
-                        guard let oldTokenID = AccountLifecycle.tokenID(of: oldRaw) else {
+                        guard let oldTokenID = AccountLifecycle.tokenID(of: oldRaw),
+                              let expectedOldTokenID = oldStored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
+                              oldTokenID == expectedOldTokenID
+                        else {
                             throw MessagesError.server(code: "keychain")
+                        }
+                        if self.current.store == nil, self.storeFilesExist() {
+                            throw MessagesError.server(code: "keychain")
+                        }
+                        if self.current.store != nil,
+                           let oldAccount = ID16(uuidString: oldStored.accountID),
+                           self.current.trust[oldAccount] == nil
+                        {
+                            _ = await self.pin(of: oldAccount)
                         }
                         let captured: SignOutLeftovers?
                         do {
-                            captured = try await self.accountDataLeftovers()
+                            captured = try await self.accountDataLeftovers(strict: true)
                         } catch {
                             throw MessagesError.server(code: "keychain")
                         }
@@ -1952,6 +1964,8 @@ extension MessagesEngine {
     enum SignOutLeftoversError: Error, Equatable, Sendable {
         case historyOutReadFailed
         case historyOutSealFailed(sealFailures: [String: Int])
+        case accountKeyUnavailable
+        case accountMismatch
     }
 
     /// True when sealing a `history_out` row failed for a deterministic reason belonging to the
@@ -2398,13 +2412,43 @@ extension MessagesEngine {
     /// Throws on any unreadable photo, Keychain key, or SQLite settings/history read (including
     /// `history_seed`) so Sign Out defers or aborts before erasing local data instead of dropping
     /// unsynced account data.
-    func accountDataLeftovers() async throws -> SignOutLeftovers? {
+    func accountDataLeftovers(strict: Bool = false) async throws -> SignOutLeftovers? {
         if storeOpenUnreadable || deviceKeyUnreadable {
             throw MessagesError.server(code: "keychain")
         }
-        guard let store, let own else { return nil }
-        guard let key = try readOwnAccountKey(own.account) else { return nil }
-        if let pinned = trust[own.account]?.head.list.accountKey, pinned != key.publicKey { return nil }
+        guard let store, let own else {
+            if strict, self.store != nil {
+                throw SignOutLeftoversError.accountKeyUnavailable
+            }
+            return nil
+        }
+        let readKey = try readOwnAccountKey(own.account)
+        let usableKey: AccountKey?
+        if let readKey,
+           let pinned = trust[own.account]?.head.list.accountKey,
+           pinned != readKey.publicKey
+        {
+            usableKey = nil
+        } else {
+            usableKey = readKey
+        }
+        guard let key = usableKey else {
+            guard strict else { return nil }
+            let hasUnsent = try await store.read { db -> Bool in
+                do {
+                    if try db.int("SELECT 1 FROM history_out LIMIT 1") != nil { return true }
+                    if try db.int("SELECT 1 FROM history_seed LIMIT 1") != nil { return true }
+                    if try db.int("SELECT 1 FROM history_forget LIMIT 1") != nil { return true }
+                    return false
+                } catch {
+                    throw SignOutLeftoversError.historyOutReadFailed
+                }
+            }
+            if hasUnsent {
+                throw SignOutLeftoversError.accountKeyUnavailable
+            }
+            return nil
+        }
         let keys: AccountData.Keys
         if let cached = dataKeys, cached.account == own.account, cached.keyID == AccountData.keyID(accountKey: key.publicKey) {
             keys = cached
@@ -2584,6 +2628,9 @@ extension MessagesEngine {
             old.profile = nil
             merged = old
         case (let old?, let new?):
+            guard old.account == new.account else {
+                throw SignOutLeftoversError.accountMismatch
+            }
             var combined = new
             var seenRecords = Set<Data>()
             var records: [SignOutLeftovers.SealedRecord] = []
@@ -3705,9 +3752,13 @@ extension MessagesEngine {
 
         case .keepPending(let id):
             guard let raw = tokenBytes(for: id) else { throw SecretStoreError.notKept }
-            let allowCurrent = driver.isSignOut()
+            let isSwitchErase = driver.eraseLeftovers?.id == id
+            let allowCurrent = driver.isSignOut() || isSwitchErase
             if !allowCurrent, isCurrentSessionToken(raw: raw, id: id) { return }
             try driver.saveSignOutLeftoversIfNeeded(id: id, engine: self)
+            if let capture = driver.eraseLeftovers, capture.id == id {
+                try saveLeftovers(merging: capture.leftovers, id: id)
+            }
             do {
                 _ = try keepPendingSignOut(raw, id: id, allowCurrentSession: allowCurrent)
             } catch {
@@ -3718,6 +3769,9 @@ extension MessagesEngine {
         case .listOrphan(let id):
             if isCurrentSessionToken(id: id) {
                 guard try config.secrets.readThreeWay(.signOutToken(id)).valueOrAbsent() != nil else { return }
+            }
+            if let capture = driver.eraseLeftovers, capture.id == id {
+                try saveLeftovers(merging: capture.leftovers, id: id)
             }
             var ids = try readPendingSignOutIDs()
             if !ids.contains(id) {

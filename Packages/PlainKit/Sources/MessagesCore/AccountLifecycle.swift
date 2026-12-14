@@ -1210,6 +1210,24 @@ public enum AccountLifecycle {
             guard let record = state.pendingDeletes[deleted] else { return false }
             return !isLocallyErased(for: deleted, record: record, in: state)
         }
+        let listed: Set<ID16> = listUnreadable ? [] : Set(state.pendingList)
+        // A confirmed switch from a live old session keeps its token pending (and saves its
+        // leftovers) before `.erase`, so a crash leaves either the old state or an interrupted
+        // Sign Out with leftovers on disk.
+        var keptOldID: ID16?
+        if eraseOldAccount, pendingEraseAccounts.isEmpty, !state.pendingFolderErase,
+           let s = state.session, !s.invalid,
+           let old = state.sessionItemTokenID, old != tokenID
+        {
+            keptOldID = old
+            if state.pendingItems.contains(old) {
+                if !listUnreadable, !listed.contains(old) {
+                    steps.append(PlannedStep(.listOrphan(old), onFailure: .abort))
+                }
+            } else {
+                steps.append(PlannedStep(.keepPending(old), onFailure: .abort))
+            }
+        }
         var epoch = state.sessionEpoch
         // Finish any owed pending-delete folder erase (design §13 [r30, r31]), an account switch's
         // old-account erase, an incomplete non-delete folder erase (C6/A5), or a recognized
@@ -1231,23 +1249,6 @@ public enum AccountLifecycle {
                 onFailure: .abort
             ))
             epoch += 1
-        }
-        let listed: Set<ID16> = listUnreadable ? [] : Set(state.pendingList)
-        // A confirmed switch from a live old session keeps its token pending after the old store
-        // is erased (and its leftovers saved), before `.writeSession` / `.forget` drops it.
-        var keptOldID: ID16?
-        if eraseOldAccount, pendingEraseAccounts.isEmpty, !state.pendingFolderErase,
-           let s = state.session, !s.invalid,
-           let old = state.sessionItemTokenID, old != tokenID
-        {
-            keptOldID = old
-            if state.pendingItems.contains(old) {
-                if !listUnreadable, !listed.contains(old) {
-                    steps.append(PlannedStep(.listOrphan(old), onFailure: .continueAndOwe))
-                }
-            } else {
-                steps.append(PlannedStep(.keepPending(old), onFailure: .abort))
-            }
         }
         if state.pendingDeletes.values.contains(where: { $0.scope == .wholeVault }) {
             steps.append(PlannedStep(.scopePendingDeletes, onFailure: .abort))

@@ -2370,6 +2370,8 @@ import Testing
         defer { try? FileManager.default.removeItem(at: setup.directory) }
         let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
         let keys = setup.keys
+        let rawSession = try #require(try ana2.secrets.read(.session))
+        let sessionTokenID = try #require(AccountLifecycle.tokenID(of: rawSession))
 
         await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
         ana2.secrets.refusesWrite = { item in
@@ -2380,6 +2382,8 @@ import Testing
         ana2.secrets.refusesWrite = nil
         let leaving = await ana2.engine.leavingTask
         await leaving?.value
+        let savedLeftovers = try #require(try await ana2.engine.readLeftovers(sessionTokenID))
+        #expect(savedLeftovers.records.count >= 1, "leftovers file was not written before the pending sign-out token commit failed")
         if let openStore = await ana2.engine.store {
             try? await openStore.write { db in
                 try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
@@ -2475,6 +2479,14 @@ import Testing
         #expect(try await ana.engine.readPendingSettings().isEmpty)
 
         let settingsWritesBefore = await server.requests(forAccount: "ana").filter { $0 == "PUT /v1/account/settings" }.count
+
+        // Run the live-session leftovers sender on the stale file before Sign Out.
+        await ana.engine.flushHistory()
+        try await eventually("live history flush settled") {
+            let flushing = await ana.engine.historyFlushing
+            let flushingLeftovers = await ana.engine.flushingSessionLeftovers
+            return !flushing && !flushingLeftovers
+        }
 
         try await ana.engine.signOut()
         try await eventually("signed out", seconds: 30) { await ana.probe.account == .signedOut }
@@ -2843,11 +2855,11 @@ import Testing
         await stop(ana1, ana2, ben, cat1)
     }
 
-    /// If the app stops right after a confirmed account switch erases the old account's store
-    /// and before the old token is saved as a pending sign-out, the old token lives only in the
-    /// reset-proof vault. The next launch's orphan sweep must keep that token's leftovers file
-    /// until the lifecycle marks the token pending and uploads the old account's unsent history
-    /// with the old token.
+    /// If the app stops at the erase step of a confirmed account switch (after `.keepPending(old)`
+    /// saved the old account's leftovers and committed its pending sign-out, before the new
+    /// account is written), and after relaunch the user signs in to another account straight away
+    /// before any status check can run, the old token stays pending with its leftovers and still
+    /// uploads the old account's unsent history with the old token.
     @Test func aStopRightAfterTheSwitchEraseKeepsTheOldLeftovers() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
@@ -2881,19 +2893,16 @@ import Testing
             try await ana2.engine.signInForDevelopment(name: "cat")
         }
 
-        ana2.secrets.refusesWrite = { item in
-            if case .signOutToken = item { true } else { false }
-        }
-        try? await ana2.engine.confirmAccountSwitch()
-        ana2.secrets.refusesWrite = nil
+        // Fail `.erase` at the folder-erase marker write so the switch stops right after
+        // `.keepPending(old)` saved the leftovers and committed the old token as pending.
+        await ana2.engine.setPendingFolderEraseWriteFails(true)
+        var switchError: (any Error)?
+        do { try await ana2.engine.confirmAccountSwitch() } catch { switchError = error }
+        await ana2.engine.setPendingFolderEraseWriteFails(false)
+        #expect(switchError != nil)
 
-        // The old account's store was erased and its leftovers were saved, while `.keepPending`
-        // failed so the old token is held only in the reset-proof vault.
-        #expect(await ana2.engine.session == nil)
-        #expect(try ana2.secrets.read(.session) == nil)
-        #expect(try ana2.secrets.read(.signOutToken(oldTokenID)) == nil)
-        #expect(try await ana2.engine.readPendingSignOutIDs().isEmpty)
-        #expect(try ResetProofVault(ana2.secrets).entries()[oldTokenID] != nil)
+        #expect(try ana2.secrets.read(.signOutToken(oldTokenID)) == oldRaw)
+        #expect(try await ana2.engine.readPendingSignOutIDs().contains(oldTokenID))
         #expect(try await ana2.engine.readLeftovers(oldTokenID)?.records.isEmpty == false)
 
         // Simulate the app stopping and relaunching on the same directory and Keychain.
@@ -2901,9 +2910,23 @@ import Testing
         await ana2.probe.stop()
         await ana2.engine.closeStore()
 
+        // Fail status checks so signing in to another account cannot rely on `GET /v1/account/status`.
+        await server.fail("/v1/account/status", times: 1_000_000)
+
         let relaunched = await device(ana2.secrets, directory: setup.directory)
         await relaunched.engine.boot()
+        #expect(await relaunched.engine.session == nil)
         #expect(try await relaunched.engine.readLeftovers(oldTokenID)?.records.isEmpty == false)
+
+        // Sign in to another account straight away before any status check can run.
+        try await relaunched.engine.signInForDevelopment(name: "cat")
+        try await eventually("relaunched is cat and ready", seconds: 30) {
+            let ready = await relaunched.probe.account.isReady
+            let id = await relaunched.accountID
+            return ready && id == catAccountID
+        }
+        let catToken = try #require(await relaunched.engine.token)
+        #expect(catToken != oldToken)
 
         await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
         await relaunched.engine.setActive(true)
@@ -2917,12 +2940,16 @@ import Testing
         let uploaders = await server.historyUploader
         for id in unseededIDs {
             #expect(uploaders[id] == oldToken, "record was not uploaded with the old account's token")
+            #expect(uploaders[id] != catToken, "record was uploaded with the new account's token")
         }
+        let catKeys = try #require(await relaunched.engine.accountDataKeys())
+        #expect(await logHolds("unseeded", of: "cat", keys: catKeys) == false)
         try await eventually("pending sign-out completed", seconds: 30) {
             let pendingEmpty = (try? await relaunched.engine.readPendingSignOutIDs())?.isEmpty == true
             let signedOut = await server.signOutTokens.contains(oldToken)
             return pendingEmpty && signedOut
         }
+        await server.fail("/v1/account/status", times: 0)
         await stop(ana1, relaunched, ben, cat1)
     }
 

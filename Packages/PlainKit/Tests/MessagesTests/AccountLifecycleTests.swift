@@ -8015,7 +8015,7 @@ import UserNotifications
                 let loadedLegacyLeft = try await phone.engine.readLeftovers(id)
                 var legacyLeft = try #require(loadedLegacyLeft)
                 legacyLeft.accountKey = nil
-                await phone.engine.saveLeftovers(legacyLeft, id: id)
+                try await phone.engine.saveLeftovers(legacyLeft, id: id)
                 SecretRead.FaultSeam.fail(.localAccountKey(accountA))
                 await phone.engine.retryPendingSignOut()
                 let signOutsRow10 = await phaseServer.exact("POST /v1/auth/sign-out")

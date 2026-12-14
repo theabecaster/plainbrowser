@@ -53,28 +53,38 @@ final class StripSwitchToTabTests: XCTestCase {
 
     /// Two pages open, a fresh New Tab opened, typing page A's address and picking "Switch to Tab"
     /// shows page A, closes the empty New Tab and selects page A in the strip.
+    /// Page A is loaded before the switch on purpose so its web view is already alive and the strip
+    /// only follows if the selection change itself reaches it.
     func testSwitchToAnOpenTabFromANewTabSelectsItInTheStrip() throws {
-        let app = try launch(["/a", "/b"])
+        let app = try launch(["/a"])
         lastApp = app
-        wait("two strip tabs with page B selected", timeout: 20) {
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 20), "page A loads")
+
+        app.tapNewTab()
+        let field = app.textFields["searchField"]
+        wait("the new tab's field is focused") { field.exists && field.hasKeyboardFocus }
+        field.waitForStableFrame()
+        field.typeText(server.address("/b") + "\n")
+
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10), "page B loads")
+        wait("two strip tabs with page B selected", timeout: 10) {
             guard self.stripTabs(app).count == 2 else { return false }
             let selected = self.stripTabs(app).matching(NSPredicate(format: "value == 'Selected'")).firstMatch
             return selected.exists && selected.label == "Plain Test B"
         }
 
         app.tapNewTab()
-        let field = app.textFields["searchField"]
         wait("the new tab's field is focused") { field.exists && field.hasKeyboardFocus }
         field.waitForStableFrame()
         field.typeText(server.address("/a"))
 
         let row = app.buttons["suggestion.tab.0"]
-        XCTAssertTrue(row.waitFor(timeout: 3), "a Switch to Tab row shows")
-        XCTAssertTrue((row.value as? String)?.hasPrefix("Switch to Tab") == true)
+        wait("a Switch to Tab row shows", timeout: 3) {
+            row.exists && (row.value as? String)?.hasPrefix("Switch to Tab") == true
+        }
         row.tap()
 
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 5), "page A's tab shows")
-        wait("the empty New Tab closed, leaving two tabs") { self.stripTabs(app).count == 2 }
         wait("page A is selected in the strip") {
             let selected = self.stripTabs(app).matching(NSPredicate(format: "value == 'Selected'")).firstMatch
             return selected.exists && selected.label == "Plain Test A" && selected.isSelected
@@ -82,5 +92,6 @@ final class StripSwitchToTabTests: XCTestCase {
         let tabB = stripTabs(app).matching(NSPredicate(format: "label == 'Plain Test B'")).firstMatch
         XCTAssertTrue(tabB.exists)
         XCTAssertFalse(tabB.isSelected, "page B is no longer selected")
+        wait("the empty New Tab closed, leaving two tabs") { self.stripTabs(app).count == 2 }
     }
 }

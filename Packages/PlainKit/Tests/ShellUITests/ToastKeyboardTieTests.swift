@@ -534,9 +534,14 @@ struct ToastKeyboardTieTests {
     }
 
     private static func isInternalKeyboardGuideConstraint(_ constraint: NSLayoutConstraint, for guide: UILayoutGuide) -> Bool {
-        if let id = constraint.identifier, id.hasPrefix("UIKeyboardLayoutGuide") { return true }
+        // UIKit ties a view's keyboard guide to the window's; those are not the app's ties.
+        if let id = constraint.identifier,
+           id.hasPrefix("UIKeyboardLayoutGuide") || id.hasPrefix("UIViewKeyboardLayoutGuide") {
+            return true
+        }
         let other: AnyObject? = (constraint.firstItem === guide) ? constraint.secondItem : constraint.firstItem
         guard let other else { return true }
+        if other is UIKeyboardLayoutGuide { return true }
         if let owner = guide.owningView, other === owner { return true }
         if let otherGuide = other as? UILayoutGuide, otherGuide.owningView === guide.owningView {
             if let owner = guide.owningView, otherGuide === owner.safeAreaLayoutGuide { return true }

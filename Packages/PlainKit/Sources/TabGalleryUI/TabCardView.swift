@@ -660,6 +660,12 @@ final class TabCardView: UIView {
         drag.fly(to: -(bottomOnScreen + Spacing.xl) / scale, spring: Motion.cardThrowSpring, completion: completion)
     }
 
+    /// Finishes an active close flight at once when the card leaves the window and its update link
+    /// stops firing.
+    func finishFlight() {
+        drag.finishFlight()
+    }
+
     /// Progress of an active close flight in 0...1, or nil when not flying off (tests).
     var closeProgressForTesting: CGFloat? { drag.closeProgress }
 

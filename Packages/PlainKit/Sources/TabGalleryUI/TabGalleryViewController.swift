@@ -138,6 +138,9 @@ public final class TabGalleryViewController: UIViewController {
 
     isolated deinit {
         if let shortTitleObserver { NotificationCenter.default.removeObserver(shortTitleObserver) }
+        for entry in Array(departing.values) {
+            entry.card.finishFlight()
+        }
     }
 
     @available(*, unavailable)
@@ -235,6 +238,15 @@ public final class TabGalleryViewController: UIViewController {
     override public func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         didFocusSelection = false
+    }
+
+    override public func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // Leaving the window stops a departing card's update link; finish any running close
+        // flight now so the card retires to the pool and `gallery.cardClose` ends.
+        for entry in Array(departing.values) {
+            entry.card.finishFlight()
+        }
     }
 
     /// Gets a kept gallery ready to show again (or a new one ready ahead of time): the current

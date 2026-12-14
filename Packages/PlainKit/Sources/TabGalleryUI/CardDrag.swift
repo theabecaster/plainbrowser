@@ -38,6 +38,9 @@ final class CardDrag: NSObject, UIGestureRecognizerDelegate {
     /// Start and target offsets of an active close flight (`fly(to:spring:completion:)`), nil while
     /// at rest, under a finger, or springing back so those keep full size and opacity.
     private var closeFlight: (start: CGFloat, target: CGFloat)?
+    /// The active close flight's completion, held so `finishFlight()` can end it if the card
+    /// leaves the window before its update link settles.
+    private var closeCompletion: (() -> Void)?
     /// The close line (`CardSwipe.closeFraction` of the card, measured up): `.threshold` lifting
     /// past it, `.selection` dragging back under it (docs/ui-reference.md, "Haptics", rule 4).
     /// The close itself plays `.close` as the card starts flying (the gallery's `closeTab`).
@@ -79,6 +82,7 @@ final class CardDrag: NSObject, UIGestureRecognizerDelegate {
     /// Back at rest with nothing running (the card goes back to the pool).
     func reset() {
         closeFlight = nil
+        closeCompletion = nil
         driver.jump(to: 0)
         releaseVelocity = 0
         apply(0)
@@ -92,7 +96,30 @@ final class CardDrag: NSObject, UIGestureRecognizerDelegate {
         let velocity = releaseVelocity
         releaseVelocity = 0
         closeFlight = (start: driver.value, target: offset)
-        driver.animate(to: offset, velocity: velocity, spring: spring, in: body, onFrame: { [weak self] in self?.apply($0) }, completion: completion)
+        closeCompletion = completion
+        driver.animate(
+            to: offset, velocity: velocity, spring: spring, in: body,
+            onFrame: { [weak self] in self?.apply($0) },
+            completion: { [weak self] in
+                guard let self else { return }
+                let completion = closeCompletion
+                closeFlight = nil
+                closeCompletion = nil
+                completion?()
+            }
+        )
+    }
+
+    /// Ends an active close flight at once when the card leaves the window and its update link
+    /// stops firing, applying the target state and running the flight's completion once.
+    func finishFlight() {
+        guard let flight = closeFlight else { return }
+        driver.jump(to: flight.target)
+        apply(flight.target)
+        let completion = closeCompletion
+        closeFlight = nil
+        closeCompletion = nil
+        completion?()
     }
 
     /// Advances a running flight by `delta` seconds without a display (tests).
@@ -111,6 +138,7 @@ final class CardDrag: NSObject, UIGestureRecognizerDelegate {
         switch gesture.state {
         case .began:
             closeFlight = nil
+            closeCompletion = nil
             // Grabbed where it is on screen, even mid-spring.
             startOffset = CardSwipe.translation(forOffset: driver.stop(), cardHeight: closeHeight())
             takeUp = translation

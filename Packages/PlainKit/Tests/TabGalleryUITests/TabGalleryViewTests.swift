@@ -264,6 +264,30 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertEqual(gallery.pendingCardCloses, 0)
     }
 
+    /// Leaving the window mid-flight stops the departing card's update link; `viewDidDisappear`
+    /// finishes the flight at once so the card retires to the pool and `gallery.cardClose` ends.
+    func testAFlightCutShortByLeavingTheWindowEndsTheClose() throws {
+        let data = TabGalleryDemoData(count: 3, selectedIndex: 0)
+        let gallery = show(data)
+        let first = data.tabs[0].id
+        let card = try XCTUnwrap(gallery.cards[first])
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+
+        gallery.closeTab(first)
+        gallery.motion.settleForTesting()
+        XCTAssertTrue(card.isLeaving, "the departing card is still flying")
+        XCTAssertEqual(gallery.pendingCardCloses, 1)
+
+        gallery.view.removeFromSuperview()
+        gallery.viewDidDisappear(false)
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+        XCTAssertFalse(card.isLeaving)
+        XCTAssertFalse(card.isSwiping)
+        XCTAssertTrue(card.isHidden, "the departed card retired to the pool")
+        XCTAssertEqual(card.body.alpha, 1, accuracy: 0.0001)
+        XCTAssertEqual(card.body.transform, .identity)
+    }
+
     func testTransitionZoomsTheGalleryAroundTheCard() async {
         let data = TabGalleryDemoData(count: 10, selectedIndex: 6)
         let gallery = show(data)

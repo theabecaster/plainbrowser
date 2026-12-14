@@ -52,4 +52,8 @@ extension Signposts {
     public static let messagesGalleryLandingLease: StaticString = "messages.gallery.landing.lease"
     /// Interval: resuming apply waiters and opening deferred actions or gate-held taps after a landing.
     public static let messagesGalleryLandingDeferred: StaticString = "messages.gallery.landing.deferred"
+    /// A ready landing yielded on main for in-flight gate-held actions to finish first (event).
+    public static let messagesGalleryLandingWaitForHold: StaticString = "messages.gallery.landing.waitForHold"
+    /// A landing's one-frame display-link bound expired while waiting on in-flight gate-held actions (event).
+    public static let messagesGalleryLandingWaitBound: StaticString = "messages.gallery.landing.waitBound"
 }

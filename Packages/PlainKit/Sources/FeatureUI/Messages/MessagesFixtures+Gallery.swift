@@ -55,6 +55,14 @@ extension MessagesFixtureModel {
                 itemReadHeld?()
             }
         }
+        #if DEBUG
+        if holdsGalleryItemReadsForTest {
+            await withCheckedContinuation {
+                heldGalleryItemReadsForTest.append($0)
+                itemReadHeld?()
+            }
+        }
+        #endif
         return item
     }
 

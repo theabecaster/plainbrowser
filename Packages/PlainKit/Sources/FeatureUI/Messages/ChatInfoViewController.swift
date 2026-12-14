@@ -1266,6 +1266,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 releaseHeldOffMainPlansForTest()
                 #endif
                 refuseHeld()
+                cancelLandingHoldWaiters()
                 resumeListApplyWaiters()
                 pictures.cancelAll()
                 viewerPictures.cancelAll()
@@ -1361,6 +1362,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         goneAllUntilCursor = [:]
         needsOverflowReload = false
         refuseHeld()
+        cancelLandingHoldWaiters()
         if !handingOff { host?.galleryNote([]) }
         #if DEBUG
         changedForTest()
@@ -1581,6 +1583,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The actions held at the gate, by their turn, while their item is read.
     private var held: [Int: Held] = [:]
     private var heldTurn = 0
+    /// Ready off-main landings currently yielding to in-flight gate-held actions.
+    private var landingHoldWaiters: [LandingHoldWaiter] = []
 
     /// The one gate every action on an item goes through: a tap, each menu action (Pin, Unpin,
     /// Show in Chat, Save, Copy Link, Share, Undo Send), Save's permission and the viewer's Save
@@ -1675,8 +1679,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #if DEBUG
             holdsForTest.append(ContinuousClock.now - action.since)
             holdsCPUForTest.append(Self.threadCPU() - action.sinceCPU)
+            holdLandingEventsForTest.append("heldFinish")
             #endif
         }
+        resumeLandingHoldWaitersIfReady()
         #if DEBUG
         changedForTest()
         #endif
@@ -1690,6 +1696,65 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #if DEBUG
         if !actions.isEmpty { changedForTest() }
         #endif
+    }
+
+    /// Yields a ready off-main landing until every gate-held action currently in flight has run
+    /// `finish(_:_:)`, or until the next display frame ticks, whichever comes first, so a ready
+    /// landing's main-thread apply does not delay an in-flight tap.
+    private func waitForHeldActionsBeforeLanding() async {
+        let turns = Set(held.keys)
+        guard !turns.isEmpty else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesGalleryLandingWaitForHold)
+        #if DEBUG
+        landingsWaitedForHoldForTest += 1
+        changedForTest()
+        #endif
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let waiter = LandingHoldWaiter(turns: turns, continuation: continuation) { [weak self] waiter in
+                self?.landingHoldWaitBoundFired(waiter)
+            }
+            landingHoldWaiters.append(waiter)
+            #if DEBUG
+            onLandingWaitForHoldForTest?()
+            #endif
+        }
+    }
+
+    private func landingHoldWaitBoundFired(_ waiter: LandingHoldWaiter) {
+        guard waiter.resume() else { return }
+        landingHoldWaiters.removeAll { $0 === waiter }
+        Signposts.signposter.emitEvent(Signposts.messagesGalleryLandingWaitBound)
+        #if DEBUG
+        landingWaitBoundHitForTest += 1
+        changedForTest()
+        #endif
+    }
+
+    private func resumeLandingHoldWaitersIfReady() {
+        guard !landingHoldWaiters.isEmpty else { return }
+        var remaining: [LandingHoldWaiter] = []
+        var ready: [LandingHoldWaiter] = []
+        for waiter in landingHoldWaiters {
+            if waiter.turns.allSatisfy({ held[$0] == nil }) {
+                ready.append(waiter)
+            } else {
+                remaining.append(waiter)
+            }
+        }
+        guard !ready.isEmpty else { return }
+        landingHoldWaiters = remaining
+        for waiter in ready {
+            _ = waiter.resume()
+        }
+    }
+
+    private func cancelLandingHoldWaiters() {
+        guard !landingHoldWaiters.isEmpty else { return }
+        let waiters = landingHoldWaiters
+        landingHoldWaiters = []
+        for waiter in waiters {
+            _ = waiter.resume()
+        }
     }
 
     /// The item listed now, not removed since the applied list, and not covered by the visit now.
@@ -2463,6 +2528,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let (inputs, key) = measurePhase(.cover) { () -> (ListInputs, ListKey) in
             planTurn += 1
             planning = false
+            cancelLandingHoldWaiters()
             if !moveWaiting {
                 pinMoveTurn += 1
                 pinMoving = false
@@ -2806,43 +2872,53 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 pinMove?.cancel(nil, false)
                 return
             }
-            guard self.planTurn == turn else {
-                handoff.releaseLater()
-                pinMove?.cancel(self, false)
-                #if DEBUG
-                self.offMainPlansDroppedForTest += 1
-                if pinMove == nil { self.changedForTest() }
-                #endif
-                return
+            @MainActor func canProceed() -> Bool {
+                guard self.planTurn == turn else {
+                    handoff.releaseLater()
+                    pinMove?.cancel(self, false)
+                    #if DEBUG
+                    self.offMainPlansDroppedForTest += 1
+                    if pinMove == nil { self.changedForTest() }
+                    #endif
+                    return false
+                }
+                guard !self.closed else {
+                    handoff.releaseLater()
+                    self.planning = false
+                    pinMove?.cancel(self, true)
+                    #if DEBUG
+                    self.changedForTest()
+                    #endif
+                    return false
+                }
+                if let pinMove {
+                    guard self.selectedTab == pinMove.tab, self.pinMoveTurn == pinMove.moveTurn else {
+                        handoff.releaseLater()
+                        self.planning = false
+                        pinMove.cancel(self, true)
+                        return false
+                    }
+                    guard !self.isGone(pinMove.id), !self.isCoveredNow(pinMove.id) else {
+                        handoff.releaseLater()
+                        self.planning = false
+                        if self.pendingLocalPin?.activeMoveTurn == pinMove.moveTurn {
+                            self.clearPendingLocalPin()
+                        }
+                        pinMove.cancel(self, true)
+                        if !self.listKey().showsTheSame(as: self.appliedKey) {
+                            self.applyOffMain(animated: false)
+                        }
+                        return false
+                    }
+                }
+                return true
             }
-            guard !self.closed else {
-                handoff.releaseLater()
-                self.planning = false
-                pinMove?.cancel(self, true)
-                #if DEBUG
-                self.changedForTest()
-                #endif
-                return
+            guard canProceed() else { return }
+            if !self.held.isEmpty {
+                await self.waitForHeldActionsBeforeLanding()
+                guard canProceed() else { return }
             }
             if let pinMove {
-                guard self.selectedTab == pinMove.tab, self.pinMoveTurn == pinMove.moveTurn else {
-                    handoff.releaseLater()
-                    self.planning = false
-                    pinMove.cancel(self, true)
-                    return
-                }
-                guard !self.isGone(pinMove.id), !self.isCoveredNow(pinMove.id) else {
-                    handoff.releaseLater()
-                    self.planning = false
-                    if self.pendingLocalPin?.activeMoveTurn == pinMove.moveTurn {
-                        self.clearPendingLocalPin()
-                    }
-                    pinMove.cancel(self, true)
-                    if !self.listKey().showsTheSame(as: self.appliedKey) {
-                        self.applyOffMain(animated: false)
-                    }
-                    return
-                }
                 self.recordPinTapPhase(pinMove.isLocal ? "localPlanBack" : "planBack", tapTurn: pinMove.tapTurn)
             }
             #if DEBUG
@@ -3227,6 +3303,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         #if DEBUG
         listAppliesForTest.append((ContinuousClock.now - listStarted, steps != nil))
+        holdLandingEventsForTest.append("landingApply")
         recordLandingPhasesForTest()
         #endif
         measurePhase(.lease) {
@@ -5146,34 +5223,42 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 pinMove.cancel(nil, false)
                 return
             }
-            guard self.planTurn == turn else {
-                handoff.releaseLater()
-                pinMove.cancel(self, false)
-                return
-            }
-            guard !self.closed, self.selectedTab == pinMove.tab else {
-                handoff.releaseLater()
-                self.planning = false
-                pinMove.cancel(self, true)
-                return
-            }
-            guard self.pinMoveTurn == pinMove.moveTurn else {
-                handoff.releaseLater()
-                self.planning = false
-                pinMove.cancel(self, true)
-                return
-            }
-            guard !self.isGone(pinMove.id), !self.isCoveredNow(pinMove.id) else {
-                handoff.releaseLater()
-                self.planning = false
-                if self.pendingLocalPin?.activeMoveTurn == pinMove.moveTurn {
-                    self.clearPendingLocalPin()
+            @MainActor func canProceed() -> Bool {
+                guard self.planTurn == turn else {
+                    handoff.releaseLater()
+                    pinMove.cancel(self, false)
+                    return false
                 }
-                pinMove.cancel(self, true)
-                if !self.listKey().showsTheSame(as: self.appliedKey) {
-                    self.applyOffMain(animated: false)
+                guard !self.closed, self.selectedTab == pinMove.tab else {
+                    handoff.releaseLater()
+                    self.planning = false
+                    pinMove.cancel(self, true)
+                    return false
                 }
-                return
+                guard self.pinMoveTurn == pinMove.moveTurn else {
+                    handoff.releaseLater()
+                    self.planning = false
+                    pinMove.cancel(self, true)
+                    return false
+                }
+                guard !self.isGone(pinMove.id), !self.isCoveredNow(pinMove.id) else {
+                    handoff.releaseLater()
+                    self.planning = false
+                    if self.pendingLocalPin?.activeMoveTurn == pinMove.moveTurn {
+                        self.clearPendingLocalPin()
+                    }
+                    pinMove.cancel(self, true)
+                    if !self.listKey().showsTheSame(as: self.appliedKey) {
+                        self.applyOffMain(animated: false)
+                    }
+                    return false
+                }
+                return true
+            }
+            guard canProceed() else { return }
+            if !self.held.isEmpty {
+                await self.waitForHeldActionsBeforeLanding()
+                guard canProceed() else { return }
             }
             self.recordPinTapPhase(pinMove.isLocal ? "localPlanBack" : "planBack", tapTurn: pinMove.tapTurn)
             #if DEBUG
@@ -5872,6 +5957,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var landingDetailsForTest: [(kind: String, total: Duration)] = []
     /// What the gate did, in order: each action's item and whether it ran (false: refused).
     private(set) var gateTraceForTest: [(id: String, ran: Bool)] = []
+    /// Ready landings that yielded on main for in-flight gate-held actions before applying.
+    private(set) var landingsWaitedForHoldForTest = 0
+    /// Waiting landings whose one-frame display-link bound expired before all in-flight held
+    /// actions finished.
+    private(set) var landingWaitBoundHitForTest = 0
+    /// Order of gate-held action finishes (`"heldFinish"`) and list applies (`"landingApply"`).
+    private(set) var holdLandingEventsForTest: [String] = []
+    /// Optional hook invoked right after a landing registers its hold waiter (before suspending).
+    var onLandingWaitForHoldForTest: (@MainActor () -> Void)?
     /// A change the model published that Info has not taken in yet.
     var changeUnreadForTest: Bool { model.galleryRevision(of: conversation) != revision }
     /// The tab on show is being read again.
@@ -6061,6 +6155,40 @@ private final class PinFadeWatcher: NSObject {
         if onTick(link) {
             invalidate()
         }
+    }
+}
+
+/// Resumes a waiting landing at most once — either when every gate-held turn that was in flight
+/// has finished, or on the next display frame tick — and always cleans up its display link.
+@MainActor
+private final class LandingHoldWaiter {
+    let turns: Set<Int>
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var frameWatcher: PinFadeWatcher?
+
+    init(
+        turns: Set<Int>,
+        continuation: CheckedContinuation<Void, Never>,
+        onBound: @escaping @MainActor (LandingHoldWaiter) -> Void
+    ) {
+        self.turns = turns
+        self.continuation = continuation
+        self.frameWatcher = nil
+        self.frameWatcher = PinFadeWatcher { [weak self] _ in
+            guard let self else { return true }
+            onBound(self)
+            return true
+        }
+    }
+
+    @discardableResult
+    func resume() -> Bool {
+        guard let continuation else { return false }
+        self.continuation = nil
+        frameWatcher?.invalidate()
+        frameWatcher = nil
+        continuation.resume()
+        return true
     }
 }
 

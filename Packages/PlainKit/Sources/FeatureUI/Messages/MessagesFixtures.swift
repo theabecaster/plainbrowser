@@ -126,6 +126,26 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
     @ObservationIgnored var heldGalleryRereadsForTest: [CheckedContinuation<Void, Never>] = []
+    /// Tests: while true, single-item gate reads (`galleryItem`) wait before answering; false
+    /// (or `releaseHeldGalleryItemReadsForTest()`) releases all waiters.
+    @ObservationIgnored public var holdsGalleryItemReadsForTest = false {
+        didSet {
+            guard !holdsGalleryItemReadsForTest else { return }
+            resumeHeldGalleryItemReadsForTest()
+        }
+    }
+    @ObservationIgnored var heldGalleryItemReadsForTest: [CheckedContinuation<Void, Never>] = []
+    /// Tests: releases all single-item gate reads waiting on `holdsGalleryItemReadsForTest`.
+    public func releaseHeldGalleryItemReadsForTest() {
+        holdsGalleryItemReadsForTest = false
+        resumeHeldGalleryItemReadsForTest()
+    }
+    private func resumeHeldGalleryItemReadsForTest() {
+        let waiting = heldGalleryItemReadsForTest
+        guard !waiting.isEmpty else { return }
+        heldGalleryItemReadsForTest = []
+        for continuation in waiting { continuation.resume() }
+    }
     #endif
     /// Tests: told when a one-item read is held (`holdsGalleryReads`).
     @ObservationIgnored var itemReadHeld: (() -> Void)?

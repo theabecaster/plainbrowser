@@ -4527,6 +4527,187 @@ import UIKit
         }
     }
 
+    /// When a read-again landing becomes ready while a gate-held action's item read is still in
+    /// flight, the landing yields until the held action finishes (`finish` runs) before applying
+    /// on main.
+    @MainActor @Test func aHeldActionFinishesBeforeALandingThatIsReady() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        await model.picturesWritten()
+        let host = StubHost()
+        host.hidesMedia = false
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            defer {
+                controller.onLandingWaitForHoldForTest = nil
+                model.itemReadHeld = nil
+                model.holdsGalleryRereadsForTest = false
+                model.releaseHeldGalleryItemReadsForTest()
+                if controller.presentedViewController != nil {
+                    controller.dismiss(animated: false)
+                }
+            }
+            try await until(controller, "initial gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && !controller.refreshingForTest
+                    && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            await nextMainTurn()
+
+            let readyPhotos = controller.listedForTest.filter {
+                !$0.isPinned && $0.media?.state == .ready && $0.media?.file != nil
+            }
+            let pinTarget = try #require(readyPhotos.first)
+            let tapCandidate = readyPhotos.dropFirst().first { $0.message != pinTarget.message }
+            let tapTarget = try #require(tapCandidate)
+
+            model.holdsGalleryRereadsForTest = true
+            model.setGalleryPinned(true, item: pinTarget, in: chat)
+            try await until(controller, "read again starts and holds") {
+                controller.refreshingForTest && !controller.changeUnreadForTest
+            }
+
+            let waitsBefore = controller.landingsWaitedForHoldForTest
+            let boundsBefore = controller.landingWaitBoundHitForTest
+            let appliesBefore = controller.listAppliesCountForTest
+            let traceBefore = controller.gateTraceForTest.count
+            let eventsBefore = controller.holdLandingEventsForTest.count
+
+            model.holdsGalleryItemReadsForTest = true
+            try await bounded("held tap's item read pauses in galleryItem") { done in
+                model.itemReadHeld = done
+                controller.tapForTest(tapTarget.id)
+            }
+            model.itemReadHeld = nil
+            #expect(controller.heldForTest == 1, "tap is held at the gate while reread is in flight")
+
+            controller.onLandingWaitForHoldForTest = {
+                model.releaseHeldGalleryItemReadsForTest()
+            }
+            model.holdsGalleryRereadsForTest = false
+            try await until(controller, "landing waits or applies") {
+                controller.heldForTest == 0 || controller.listAppliesCountForTest > appliesBefore
+            }
+            model.releaseHeldGalleryItemReadsForTest()
+
+            try await until(controller, "held action and landing both settle", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.listAppliesCountForTest > appliesBefore
+                    && controller.heldForTest == 0
+                    && !controller.readingForTest
+                    && !controller.refreshingForTest
+                    && controller.listedForTest.contains { $0.id == pinTarget.id && $0.isPinned }
+            }
+
+            let events = Array(controller.holdLandingEventsForTest.dropFirst(eventsBefore))
+            let heldIndex = try #require(events.firstIndex(of: "heldFinish"), "recorded heldFinish event in \(events)")
+            let landingIndex = try #require(events.firstIndex(of: "landingApply"), "recorded landingApply event in \(events)")
+            #expect(heldIndex < landingIndex, "held action finished before landing applied (events: \(events))")
+            #expect(controller.landingsWaitedForHoldForTest == waitsBefore + 1, "landing waited for the held action")
+            #expect(controller.landingWaitBoundHitForTest == boundsBefore, "one-frame bound did not fire")
+            #expect(controller.gateTraceForTest.dropFirst(traceBefore).contains { $0.id == tapTarget.id && $0.ran }, "held tap ran")
+        }
+    }
+
+    /// When a gate-held action's item read stays stuck, a ready landing waits at most one display
+    /// frame before applying (`landingWaitBoundHitForTest` rises by 1), and the stuck held action
+    /// still finishes once its item read is later released.
+    @MainActor @Test func aStuckHeldReadLetsTheLandingLandAfterOneFrame() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        await model.picturesWritten()
+        let host = StubHost()
+        host.hidesMedia = false
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            defer {
+                controller.onLandingWaitForHoldForTest = nil
+                model.itemReadHeld = nil
+                model.holdsGalleryRereadsForTest = false
+                model.releaseHeldGalleryItemReadsForTest()
+                if controller.presentedViewController != nil {
+                    controller.dismiss(animated: false)
+                }
+            }
+            try await until(controller, "initial gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && !controller.refreshingForTest
+                    && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            await nextMainTurn()
+
+            let readyPhotos = controller.listedForTest.filter {
+                !$0.isPinned && $0.media?.state == .ready && $0.media?.file != nil
+            }
+            let pinTarget = try #require(readyPhotos.first)
+            let tapCandidate = readyPhotos.dropFirst().first { $0.message != pinTarget.message }
+            let tapTarget = try #require(tapCandidate)
+
+            model.holdsGalleryRereadsForTest = true
+            model.setGalleryPinned(true, item: pinTarget, in: chat)
+            try await until(controller, "read again starts and holds") {
+                controller.refreshingForTest && !controller.changeUnreadForTest
+            }
+
+            let waitsBefore = controller.landingsWaitedForHoldForTest
+            let boundsBefore = controller.landingWaitBoundHitForTest
+            let appliesBefore = controller.listAppliesCountForTest
+            let traceBefore = controller.gateTraceForTest.count
+
+            model.holdsGalleryItemReadsForTest = true
+            try await bounded("held tap's item read pauses in galleryItem") { done in
+                model.itemReadHeld = done
+                controller.tapForTest(tapTarget.id)
+            }
+            model.itemReadHeld = nil
+            #expect(controller.heldForTest == 1, "tap is held at the gate")
+
+            let sampler = PinMoveFrameSampler(controller: controller, targetID: tapTarget.id)
+            sampler.start()
+            defer { sampler.stop() }
+            var frameAtWaitStart: Int?
+            controller.onLandingWaitForHoldForTest = {
+                frameAtWaitStart = sampler.framesSampled
+            }
+
+            model.holdsGalleryRereadsForTest = false
+            try await until(controller, "landing applies after one-frame bound while item read stays stuck", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.listAppliesCountForTest > appliesBefore
+                    && !controller.refreshingForTest
+                    && controller.listedForTest.contains { $0.id == pinTarget.id && $0.isPinned }
+            }
+            let frameAtApply = sampler.framesSampled
+            sampler.stop()
+
+            #expect(controller.landingsWaitedForHoldForTest == waitsBefore + 1, "landing waited for the held action")
+            #expect(controller.landingWaitBoundHitForTest == boundsBefore + 1, "one-frame bound fired")
+            let startFrame = try #require(frameAtWaitStart, "landing entered hold wait before applying")
+            let framesElapsed = frameAtApply - startFrame
+            #expect(framesElapsed <= 2, "landing applied in \(framesElapsed) display frames (expected <= 2)")
+            #expect(controller.heldForTest == 1, "stuck item read is still held when landing applies")
+
+            model.releaseHeldGalleryItemReadsForTest()
+            try await until(controller, "stuck held action finishes after item read is released") {
+                controller.heldForTest == 0
+                    && controller.gateTraceForTest.count > traceBefore
+            }
+            #expect(controller.gateTraceForTest.dropFirst(traceBefore).contains { $0.id == tapTarget.id && $0.ran }, "held action finished")
+        }
+    }
+
     #endif
 }
 

@@ -147,6 +147,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// Each history message's place, by id, per chat (`historyMessage`).
     @ObservationIgnored var historyPlaces: [UUID: (count: Int, places: [UUID: Int])] = [:]
     @ObservationIgnored var galleryPhotoFiles: [URL] = []
+    @ObservationIgnored var galleryVideoFile: URL?
     @ObservationIgnored var galleryFilesTask: Task<Void, Never>?
     /// Uploads and downloads in progress, by message.
     var transfers: [UUID: Double] = [:]

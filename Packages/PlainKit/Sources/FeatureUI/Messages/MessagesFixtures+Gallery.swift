@@ -194,7 +194,9 @@ extension MessagesFixtureModel {
             switch items[at].content {
             case .media(var media):
                 media.state = .ready
-                media.file = self.galleryPhotoFiles.isEmpty ? nil : self.galleryPhotoFiles[at % self.galleryPhotoFiles.count]
+                media.file = media.kind == .video
+                    ? self.galleryVideoFile
+                    : (self.galleryPhotoFiles.isEmpty ? nil : self.galleryPhotoFiles[at % self.galleryPhotoFiles.count])
                 items[at].content = .media(media)
             case .file(var file):
                 file.state = .ready
@@ -372,20 +374,33 @@ extension MessagesFixtureModel {
         let linkIDs = only.filter { $0.link != nil }.map(\.id)
         galleryPins[crew] = [mediaIDs[40], linkIDs[3], mediaIDs[12], mediaIDs[2]]
         restoreKeptPins()
-        // The pictures: 24 photos and one video on disk, shared by the tiles (each tile still
-        // decodes its own copy: its key is its id).
+        // The pictures and documents: 24 photos, one video and one file per name on disk, shared
+        // by the tiles and rows (each tile still decodes its own copy: its key is its id).
         galleryFilesTask = Task { [weak self] in
-            let files = await Task.detached(priority: .userInitiated) { () -> [URL] in
-                (0..<24).compactMap { FixtureMedia.photo(seed: $0 % 6, aspect: [1.0, 0.75, 1.5, 0.5625][$0 % 4], name: "crew-\($0)") }
+            let (files, documents) = await Task.detached(priority: .userInitiated) { () -> ([URL], [String: URL]) in
+                let photos = (0..<24).compactMap { FixtureMedia.photo(seed: $0 % 6, aspect: [1.0, 0.75, 1.5, 0.5625][$0 % 4], name: "crew-\($0)") }
+                var docs = [String: URL]()
+                for name in fileNames {
+                    if let url = FixtureMedia.document(named: name) { docs[name] = url }
+                }
+                return (photos, docs)
             }.value
             let video = await Task.detached { await FixtureMedia.video() }.value
             guard let self, !files.isEmpty else { return }
             self.galleryPhotoFiles = files
+            self.galleryVideoFile = video
             var items = self.galleryOnly[crew] ?? []
             for index in items.indices {
-                guard case .media(var media) = items[index].content, media.state == .ready else { continue }
-                media.file = media.kind == .video ? video : files[index % files.count]
-                items[index].content = .media(media)
+                switch items[index].content {
+                case .media(var media) where media.state == .ready:
+                    media.file = media.kind == .video ? video : files[index % files.count]
+                    items[index].content = .media(media)
+                case .file(var file) where file.state == .ready:
+                    file.file = documents[file.name]
+                    items[index].content = .file(file)
+                default:
+                    break
+                }
             }
             self.galleryOnly[crew] = items
             self.galleryRevisions[crew, default: 0] += 1
@@ -408,10 +423,17 @@ extension MessagesFixtureModel {
                 }.value
                 self.galleryPhotoFiles = files
             }
+            let video: URL?
+            if let existing = self.galleryVideoFile {
+                video = existing
+            } else {
+                video = await Task.detached { await FixtureMedia.video() }.value
+                self.galleryVideoFile = video
+            }
             guard !files.isEmpty, var items = self.galleryOnly[conversation] else { return }
             for index in items.indices {
                 guard case .media(var media) = items[index].content, media.state == .ready else { continue }
-                media.file = files[index % files.count]
+                media.file = media.kind == .video ? video : files[index % files.count]
                 items[index].content = .media(media)
             }
             self.galleryOnly[conversation] = items

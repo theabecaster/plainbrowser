@@ -147,6 +147,26 @@ import UIKit
         #expect(await model.galleryPinned(.media, in: crew, includeHidden: false).count == 2)
     }
 
+    /// Every ready Trail Crew file item gets an existing document on disk when fixture files are written.
+    @MainActor @Test func readyCrewFilesExistOnDiskAfterPicturesWritten() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let crew = MessagesFixtureModel.GalleryConversation.crew
+        await model.picturesWritten()
+        var readyCount = 0
+        var cursor: ChatGalleryCursor?
+        repeat {
+            let page = await model.galleryPage(.files, in: crew, after: cursor, includeHidden: true)
+            for item in page.items {
+                guard let file = item.file, file.state == .ready else { continue }
+                readyCount += 1
+                let url = try #require(file.file, "ready crew file \(file.name) should have a file URL")
+                #expect(FileManager.default.fileExists(atPath: url.path), "file should exist on disk: \(url.path)")
+            }
+            cursor = page.next
+        } while cursor != nil
+        #expect(readyCount > 0)
+    }
+
     /// `ChatGalleryIDs` assigns contiguous, distinct ids from 1 upward across concurrent callers,
     /// preserves the same id when multiple threads race on a string, and round-trips every entry.
     @Test func chatGalleryIDsInternsConcurrentlyWithDistinctStableRoundTrips() async {
@@ -4294,6 +4314,29 @@ import UIKit
             #expect(allBySection, "applied via section steps")
             #expect(controller.wholeListPassesForTest == passesBefore, "zero whole-list passes")
             #expect(controller.listsReleasedOnMainForTest == 0, "first plan released off main via releaseLater")
+        }
+    }
+
+    /// Downloading a remote Trail Crew video assigns the fixture video URL, not a photo JPEG.
+    @MainActor @Test func downloadingRemoteCrewVideoUsesVideoFile() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let crew = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        try await withOpenInfo(model, crew, host: host) { controller, _ in
+            let videoURL = try #require(model.galleryVideoFile, "fixture video URL should be populated")
+            let remoteCandidate = controller.listedForTest.last {
+                $0.media?.kind == .video && $0.media?.state == .remote
+            }
+            let remoteVideo = try #require(remoteCandidate, "first page should contain a remote video below the fold")
+            model.loadGalleryItem(remoteVideo, in: crew)
+            try await until(controller, "remote crew video finishes downloading") {
+                controller.listedForTest.first(where: { $0.id == remoteVideo.id })?.media?.state == .ready
+            }
+            let downloaded = try #require(await model.galleryItem(remoteVideo.id, in: crew))
+            let file = try #require(downloaded.media?.file, "downloaded video should have a file URL")
+            #expect(file == videoURL)
+            #expect(!model.galleryPhotoFiles.contains(file))
         }
     }
 

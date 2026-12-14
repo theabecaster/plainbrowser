@@ -496,6 +496,96 @@ final class MessagesStore: Sendable {
                 END;
                 """)
         }
+        m.registerMigration("countdown-journal") { db in
+            // Countdowns L3b durable action log, suppression cuts, chat leave counters, and
+            // per-account read watermarks (build/l3b-design-plan.md §3.1; lead rulings Q3, Q6–Q8).
+            // Legacy `countdown_suppressed` table and its triggers remain in place until step 4
+            // wires leave/block cut writes and removes the old suppression reads.
+            try db.execute(sql: """
+                CREATE TABLE countdown_action (
+                  account_tag TEXT NOT NULL,
+                  lc INTEGER NOT NULL,
+                  key TEXT NOT NULL,
+                  client_id BLOB NOT NULL,
+                  value INTEGER NOT NULL,
+                  moment_ms INTEGER,
+                  tapped_at_ms INTEGER NOT NULL,
+                  sent_state INTEGER NOT NULL,
+                  sent_seq INTEGER,
+                  post_end INTEGER NOT NULL DEFAULT 0,
+                  unread INTEGER NOT NULL DEFAULT 0,
+                  from_row INTEGER NOT NULL DEFAULT 0,
+                  expires_at_ms INTEGER NOT NULL,
+                  PRIMARY KEY (account_tag, lc)
+                ) WITHOUT ROWID;
+                CREATE INDEX countdown_action_by_key ON countdown_action (account_tag, key, lc);
+                CREATE UNIQUE INDEX countdown_action_client ON countdown_action (account_tag, client_id);
+                CREATE INDEX countdown_action_unread ON countdown_action (account_tag, key) WHERE unread = 1;
+                CREATE INDEX countdown_action_expiry ON countdown_action (expires_at_ms);
+
+                CREATE TABLE countdown_account_meta (
+                  account_tag TEXT PRIMARY KEY,
+                  read_lc INTEGER NOT NULL DEFAULT -1,
+                  full_read_lc INTEGER NOT NULL DEFAULT -1
+                ) WITHOUT ROWID;
+
+                CREATE TABLE countdown_cut (
+                  account_tag TEXT NOT NULL,
+                  key TEXT NOT NULL,
+                  cut_lc INTEGER NOT NULL,
+                  provisional_at_ms INTEGER,
+                  expires_at_ms INTEGER NOT NULL,
+                  PRIMARY KEY (account_tag, key)
+                ) WITHOUT ROWID;
+
+                CREATE TABLE countdown_chat_cut (
+                  account_tag TEXT NOT NULL,
+                  conversation_server_id TEXT NOT NULL,
+                  leaves_seen INTEGER NOT NULL DEFAULT 0,
+                  leaves_cut INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (account_tag, conversation_server_id)
+                ) WITHOUT ROWID;
+
+                ALTER TABLE countdown_local ADD COLUMN stop_lc INTEGER;
+                ALTER TABLE countdown_card_local ADD COLUMN seen_lc INTEGER;
+                ALTER TABLE outbox ADD COLUMN countdown_action_lc INTEGER;
+                ALTER TABLE countdown_event ADD COLUMN author_device TEXT;
+
+                UPDATE countdown_local SET stop_lc = 0 WHERE stop_mark = 1 AND stop_lc IS NULL;
+                UPDATE countdown_card_local SET seen_lc = seen_drain WHERE seen_drain IS NOT NULL AND seen_lc IS NULL;
+                """)
+
+            // Backfill legacy `countdown_suppressed` (keyed by `message_id`) into `countdown_cut`
+            // using `CountdownBody.key` and G12 unread/cut retention from the message's server_at
+            // (falling back to sent_at).
+            let suppressedRows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.server_id, d.sender_account, d.client_id, coalesce(m.server_at, m.sent_at, 0) AS base_at
+                    FROM countdown_suppressed s
+                    JOIN countdown d ON d.message_id = s.message_id
+                    JOIN conversation c ON c.id = d.conversation_id
+                    JOIN message m ON m.id = d.message_id
+                    """
+            )
+            let cutRetention = Int64(clamping: CountdownChoices.unreadAndCutRetentionMs)
+            for row in suppressedRows {
+                guard let conversationID = ID16(uuidString: row["server_id"] as String),
+                      let sender = ID16(uuidString: row["sender_account"] as String),
+                      let client = ID16(blob: row["client_id"] as Data)
+                else { continue }
+                let key = CountdownBody.key(conversation: conversationID, sender: sender, clientID: client)
+                let baseAt = max(Int64(0), (row["base_at"] as Int64?) ?? 0)
+                let expiresAt = baseAt <= Int64.max - cutRetention ? baseAt + cutRetention : Int64.max
+                try db.execute(
+                    sql: """
+                        INSERT OR IGNORE INTO countdown_cut (account_tag, key, cut_lc, provisional_at_ms, expires_at_ms)
+                        VALUES ('', ?, 0, NULL, ?)
+                        """,
+                    arguments: [key, expiresAt]
+                )
+            }
+        }
         return m
     }
 

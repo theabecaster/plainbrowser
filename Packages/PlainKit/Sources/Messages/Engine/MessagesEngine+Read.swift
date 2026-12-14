@@ -354,6 +354,14 @@ extension MessagesEngine {
     func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
         guard let store, let own else { return ([], false, 0) }
         let me = own.account.uuidString
+        let ownDevice = own.device
+        let accountTag = CountdownAccountTag.make(account: own.account, readingFrom: config.secrets)
+        let journalEntries: [CountdownJournalEntry]
+        if let accountTag, !accountTag.isEmpty, let journal = countdownIntakeJournal {
+            journalEntries = (try? await journal.entries(for: accountTag)) ?? []
+        } else {
+            journalEntries = []
+        }
         let now = nowMs
         // Countdowns read against server time, shown on this phone's clock (chat-timer-plan §14 G2).
         let serverNow = serverNowMs
@@ -447,7 +455,16 @@ extension MessagesEngine {
             }
             let media = try Self.attachments(of: ids, directory: attachments, in: db)
             // Countdowns on this page (chat-timer-plan §13): the fold for each, and who the people are.
-            let countdowns = try Self.readCountdowns(ids, conversationRow: conversationRow, me: me, in: db)
+            let countdowns = try Self.readCountdowns(
+                ids,
+                conversationRow: conversationRow,
+                me: me,
+                ownDevice: ownDevice,
+                accountTag: accountTag,
+                journalEntries: journalEntries,
+                serverNowMs: serverNow,
+                in: db
+            )
             // Change messages (+5, cancel) on this page: drawn as a line only when their countdown's
             // fold accepted them (§13.1); any other stays the reply it is.
             var changes = [Int64: CountdownChange]()

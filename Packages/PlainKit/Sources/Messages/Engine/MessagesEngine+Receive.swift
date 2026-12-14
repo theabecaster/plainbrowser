@@ -254,6 +254,14 @@ extension MessagesEngine {
     func drainQueue() async -> Bool {
         guard let token, let startStore = store else { return false }
         let epoch = currentBatchEpoch
+        let drainAccountTag = own.flatMap { CountdownAccountTag.make(account: $0.account, readingFrom: config.secrets) }
+        let drainReadLc: Int64?
+        if let drainAccountTag, !drainAccountTag.isEmpty {
+            drainReadLc = await allocateCountdownLc(for: drainAccountTag, in: startStore)
+        } else {
+            drainReadLc = nil
+        }
+        guard currentBatchEpoch == epoch, self.token == token, self.store === startStore else { return false }
         queueDrainStartGeneration += 1
         let startGen = queueDrainStartGeneration
         queueDrains += 1
@@ -289,6 +297,14 @@ extension MessagesEngine {
             if page.rows.isEmpty || (page.rows.last?.q ?? 0) >= page.head { break }
         }
         guard !Task.isCancelled, currentBatchEpoch == epoch, self.token == token, self.store === startStore else { return false }
+        if let drainAccountTag, !drainAccountTag.isEmpty, let drainReadLc {
+            _ = try? await CountdownActionStore.recordQueueReadCompletion(
+                accountTag: drainAccountTag,
+                readLc: drainReadLc,
+                reachedHead: true,
+                in: startStore
+            )
+        }
         queueCaughtUpOnce = true
         queueDrainsCompleted += 1
         if startGen > queueCompletedDrainStartGeneration {

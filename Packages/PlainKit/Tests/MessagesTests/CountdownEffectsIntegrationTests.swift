@@ -551,15 +551,17 @@ import Testing
         rules1.clear()
 
         // Start a drain and stall it in flight (`GET /v1/queue` held).
+        let snapBeforeInFlight = await facts1.snapshot()
         await server.hold("GET /v1/queue", of: "ben")
         let inFlightDrain = Task { await ben.engine.runCountdownCatchUp() }
         try await eventually("in-flight drain reaches server") {
             let waiting = await server.waitingCount("GET /v1/queue")
             return waiting > 0
         }
-        let genWhileDraining = await ben.engine.queueDrainStartGeneration
-        let completedWhileDraining = await ben.engine.queueCompletedDrainStartGeneration
-        #expect(genWhileDraining > completedWhileDraining)
+        let snapWhileDraining = await facts1.snapshot()
+        let nextLcWhileDraining = snapWhileDraining.nextLc
+        #expect(nextLcWhileDraining > snapBeforeInFlight.nextLc)
+        #expect(snapWhileDraining.fullReadLc < nextLcWhileDraining)
 
         // Never-stored stray card appears WHILE that drain is already in progress.
         let pushed = activityKit.deliverPushToStart(
@@ -571,8 +573,9 @@ import Testing
         await runner1.waitUntilIdle()
 
         let snapAfterSighting = await facts1.snapshot()
-        #expect(snapAfterSighting.localByKey["unmatched-k1"]?.seenLcByCardID[pushed.id] == Int64(genWhileDraining))
-        #expect(snapAfterSighting.mappedFullReadLc < Int64(genWhileDraining))
+        let sightedLc = snapAfterSighting.localByKey["unmatched-k1"]?.seenLcByCardID[pushed.id]
+        #expect(sightedLc == nextLcWhileDraining)
+        #expect(snapAfterSighting.fullReadLc < nextLcWhileDraining)
         let liveIDsAfterSighting = activityKit.liveSnapshot().map { $0.id }
         #expect(liveIDsAfterSighting == [pushed.id])
         #expect(!rules1.snapshot().contains(CountdownEffectsRule.cardUnmatchedEnded))
@@ -586,12 +589,13 @@ import Testing
         #expect(inFlightResult == true)
 
         // Fail any new catch-up drain, then run a pass: the drain that started BEFORE sighting
-        // completed (`fullReadLc == Int64(genWhileDraining) - 1 < seenLc`), which MUST NOT qualify!
+        // completed (`fullReadLc < seenLc`), which MUST NOT qualify!
         await server.fail("/v1/queue", times: 10, of: "ben")
         await runner1.runPassAndWait()
 
-        let completedAfterInFlight = await ben.engine.queueCompletedDrainStartGeneration
-        #expect(completedAfterInFlight == genWhileDraining)
+        let snapAfterInFlight = await facts1.snapshot()
+        #expect(snapAfterInFlight.fullReadLc >= snapBeforeInFlight.nextLc)
+        #expect(snapAfterInFlight.fullReadLc < nextLcWhileDraining)
         let liveIDsAfterInFlight = activityKit.liveSnapshot().map { $0.id }
         #expect(liveIDsAfterInFlight == [pushed.id])
         #expect(!rules1.snapshot().contains(CountdownEffectsRule.cardUnmatchedEnded))
@@ -616,12 +620,13 @@ import Testing
         )
         await ben2.engine.attachCountdownEffects(runner2)
 
-        // Prior sighting was normalized to 0 at launch before any drain starts in this process.
+        // Durable `seen_lc` and `full_read_lc` survive relaunch untouched (no reset to 0);
+        // `fullReadLc < seenLc` still holds before a post-launch drain starts.
         let snapBeforeLaunch = await facts2.snapshot()
-        #expect(snapBeforeLaunch.drainStartGeneration == 0)
-        #expect(snapBeforeLaunch.completedDrainStartGeneration == 0)
-        #expect(snapBeforeLaunch.mappedFullReadLc == -1)
-        #expect(snapBeforeLaunch.localByKey["unmatched-k1"]?.seenLcByCardID[pushed.id] == 0)
+        #expect(snapBeforeLaunch.fullReadLc == snapAfterInFlight.fullReadLc)
+        #expect(snapBeforeLaunch.localByKey["unmatched-k1"]?.seenLcByCardID[pushed.id] == nextLcWhileDraining)
+        #expect(snapBeforeLaunch.fullReadLc < nextLcWhileDraining)
+        #expect(snapBeforeLaunch.nextLc > nextLcWhileDraining)
         #expect(snapBeforeLaunch.leftKeys.contains(seenKey))
         #expect(!snapBeforeLaunch.leftKeys.contains("unmatched-k1"))
 
@@ -630,9 +635,8 @@ import Testing
         await runner2.waitUntilIdle()
 
         let snapAfterLaunch = await facts2.snapshot()
-        #expect(snapAfterLaunch.completedDrainStartGeneration == 0)
-        #expect(snapAfterLaunch.mappedFullReadLc == -1)
-        #expect(snapAfterLaunch.localByKey["unmatched-k1"]?.seenLcByCardID[pushed.id] == 0)
+        #expect(snapAfterLaunch.fullReadLc == snapAfterInFlight.fullReadLc)
+        #expect(snapAfterLaunch.localByKey["unmatched-k1"]?.seenLcByCardID[pushed.id] == nextLcWhileDraining)
         let liveIDsAfterLaunch = activityKit.liveSnapshot().map { $0.id }
         #expect(liveIDsAfterLaunch == [pushed.id])
         #expect(!rules2.snapshot().contains(CountdownEffectsRule.cardUnmatchedEnded))
@@ -667,7 +671,7 @@ import Testing
         let notifications = FakeNotificationCenter(clock: clock)
         let recordStore = FakeRecordStore()
         let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
-        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1))
         facts.setFold(CountdownFoldSnapshot(
             key: "k1", conversationID: "c1", messageID: "m1", thread: "t1", title: "Ana",
             senderName: "Ana", senderAccountID: "s1", isGroup: false, label: "Ready", seq: 1,
@@ -1168,7 +1172,7 @@ import Testing
         let notifications = FakeNotificationCenter(clock: clock)
         let recordStore = FakeRecordStore()
         let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
-        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1))
         baseFacts.setFold(Self.makeFold(
             key: "k1", conversationID: "c1", label: "First",
             startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000
@@ -1511,7 +1515,7 @@ import Testing
         let notifications = FakeNotificationCenter(clock: fakeWallClock)
         let recordStore = FakeRecordStore()
         let activityKit = FakeActivityKit(clock: fakeWallClock, recordStore: recordStore)
-        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1))
         facts.setFold(Self.makeFold(
             key: "k1", conversationID: "c1", label: "Kickoff",
             startServerMs: sampledServerMs - 60_000, endServerMs: endServerMs
@@ -2411,7 +2415,7 @@ import Testing
         let notifications = FakeNotificationCenter(clock: clock)
         let recordStore = FakeRecordStore()
         let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
-        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1))
         baseFacts.setFold(Self.makeFold(
             key: "k1", conversationID: "c1", label: "First",
             startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000
@@ -2681,7 +2685,7 @@ import Testing
             let recordStore = FakeRecordStore()
             let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
             let facts = FakeFactsSource(initial: CountdownFactsSnapshot(
-                signedInAccountTag: signedInTag, isForeground: true, drainsCompleted: 1
+                signedInAccountTag: signedInTag, isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1
             ))
             facts.setCatchUpHandler { _ in false }
             let runner = CountdownEffectsRunner(
@@ -3057,7 +3061,7 @@ import Testing
         let notifications = FakeNotificationCenter(clock: clock)
         let recordStore = FakeRecordStore()
         let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
-        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1))
         baseFacts.setFold(Self.makeFold(
             key: "k1", conversationID: "c1", label: "First",
             startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000
@@ -3292,7 +3296,7 @@ import Testing
         let notifications = FakeNotificationCenter(clock: clock)
         let baseRecordStore = FakeRecordStore()
         let activityKit = FakeActivityKit(clock: clock, recordStore: baseRecordStore)
-        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1))
         var hiddenFold = Self.makeFold(
             key: "k", conversationID: "c1", label: "Secret",
             startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000
@@ -3449,7 +3453,7 @@ import Testing
         let notifications = FakeNotificationCenter(clock: clock)
         let recordStore = FakeRecordStore()
         let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
-        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1))
         var hiddenFold = Self.makeFold(
             key: "k1", conversationID: "c1", label: "Hidden",
             startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000
@@ -3595,7 +3599,7 @@ import Testing
             let recordStore = FakeRecordStore()
             let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
             let facts = FakeFactsSource(initial: CountdownFactsSnapshot(
-                signedInAccountTag: "acctB", isForeground: true, drainsCompleted: 1
+                signedInAccountTag: "acctB", isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1
             ))
             // Keep drain generation fixed so no drain can mask missing stop handling.
             facts.setCatchUpHandler { _ in false }

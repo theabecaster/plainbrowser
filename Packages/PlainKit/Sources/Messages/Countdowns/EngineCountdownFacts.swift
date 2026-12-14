@@ -146,24 +146,35 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 signedInAccountTag: nil,
                 signOutOpenForAccountTag: signOutOpen,
                 isForeground: isForeground,
-                drainsCompleted: engineCtx.drainsCompleted,
+                readLc: -1,
+                fullReadLc: -1,
+                nextLc: CountdownChoices.initialLc,
                 openConversationID: openConversationID,
                 foldsByKey: [:],
                 localByKey: [:],
                 leftKeys: [],
-                sessionEpoch: engineCtx.sessionEpoch,
-                drainStartGeneration: engineCtx.drainStartGeneration
+                sessionEpoch: engineCtx.sessionEpoch
             )
         }
 
         let sampledServerNow = clock.sampledServerNowMs()
         let wallNowMs = clock.wallNowMs()
         let currentBoot = clock.bootSession
+        let ownDevice = engineCtx.ownDevice
+        let journalSnapshot: CountdownJournalAccountSnapshot?
+        if let journal = await resolvedIntakeJournal() {
+            journalSnapshot = try? await journal.snapshot(for: accountTag)
+        } else {
+            journalSnapshot = nil
+        }
+        let journalEntries = journalSnapshot?.entries ?? []
 
         let rawStoreResult = try? await store.read { db -> StoreReadResult in
             try Self.readStoreSnapshot(
                 ownAccount: ownAccount,
+                ownDevice: ownDevice,
                 accountTag: accountTag,
+                journalEntries: journalEntries,
                 sampledServerNow: sampledServerNow,
                 wallNowMs: wallNowMs,
                 in: db
@@ -192,11 +203,20 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             mergedLocal[key] = local
         }
 
+        let resolvedNextLc = max(
+            storeResult.dbNextLcFloor,
+            engineCtx.nextLc,
+            journalSnapshot?.nextLc ?? CountdownChoices.initialLc,
+            CountdownChoices.initialLc
+        )
+
         return CountdownFactsSnapshot(
             signedInAccountTag: accountTag,
             signOutOpenForAccountTag: signOutOpen,
             isForeground: isForeground,
-            drainsCompleted: engineCtx.drainsCompleted,
+            readLc: storeResult.meta.readLc,
+            fullReadLc: storeResult.meta.fullReadLc,
+            nextLc: resolvedNextLc,
             openConversationID: openConversationID,
             foldsByKey: storeResult.foldsByKey,
             localByKey: mergedLocal,
@@ -205,7 +225,6 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             deletedConversationIDs: storeResult.deletedConversationIDs,
             blockedKeys: storeResult.blockedKeys,
             sessionEpoch: engineCtx.sessionEpoch,
-            drainStartGeneration: engineCtx.drainStartGeneration,
             effectsGeneration: effectsGen
         )
     }
@@ -370,9 +389,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             laAuth: laAuth,
             showPreviewsAlways: showPreviewsAlways,
             startRefused: startRefused,
-            readLc: snapshot.mappedReadLc,
-            fullReadLc: snapshot.mappedFullReadLc,
-            nextLc: snapshot.mappedNextLc,
+            readLc: snapshot.readLc,
+            fullReadLc: snapshot.fullReadLc,
+            nextLc: snapshot.nextLc,
             openConversationID: snapshot.openConversationID,
             sessionEpoch: snapshot.sessionEpoch
         )
@@ -387,6 +406,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         var deletedKeys: Set<String> = []
         var deletedConversationIDs: Set<String> = []
         var blockedKeys: Set<String> = []
+        var meta: CountdownAccountMeta = CountdownAccountMeta()
+        var dbNextLcFloor: Int64 = CountdownChoices.initialLc
         var hasUnstampedKnown: Bool = false
         var hasExpiredKnown: Bool = false
     }
@@ -405,7 +426,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
 
     private nonisolated static func readStoreSnapshot(
         ownAccount: ID16,
+        ownDevice: ID16?,
         accountTag: String,
+        journalEntries: [CountdownJournalEntry],
         sampledServerNow: UInt64?,
         wallNowMs: UInt64,
         in db: Database
@@ -417,6 +440,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 .map { "\($0["conversation"] as String)/\($0["message"] as String)" }
         )
         let localByKey = try CountdownLocalStore.readAll(accountTag: accountTag, in: db)
+        let meta = try CountdownActionStore.readMeta(accountTag: accountTag, in: db)
+        let dbNextLcFloor = try CountdownActionStore.durableNextLcFloor(accountTag: accountTag, in: db)
         let legacySuppressedKeys = try String.fetchSet(
             db,
             sql: "SELECT DISTINCT key FROM countdown_local WHERE suppressed = 1 AND (account_tag = ? OR account_tag = '')",
@@ -742,7 +767,16 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 )
             }
 
-            let reads = try MessagesEngine.readCountdowns(nonVoidIDs, conversationRow: convRow, me: me, in: db)
+            let reads = try MessagesEngine.readCountdowns(
+                nonVoidIDs,
+                conversationRow: convRow,
+                me: me,
+                ownDevice: ownDevice,
+                accountTag: accountTag,
+                journalEntries: journalEntries,
+                serverNowMs: sampledServerNow,
+                in: db
+            )
             for (messageID, read) in reads {
                 var provisional = false
                 var folded = read.state
@@ -912,6 +946,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             deletedKeys: deletedKeys,
             deletedConversationIDs: deletedConversationIDs,
             blockedKeys: blockedKeys,
+            meta: meta,
+            dbNextLcFloor: dbNextLcFloor,
             hasUnstampedKnown: hasUnstampedKnown,
             hasExpiredKnown: hasExpiredKnown
         )
@@ -977,10 +1013,10 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
 struct CountdownEngineContext: Sendable {
     var store: MessagesStore?
     var ownAccount: ID16?
+    var ownDevice: ID16? = nil
     var signedInAccountTag: String?
     var isActive: Bool
-    var drainsCompleted: Int
-    var drainStartGeneration: Int = 0
+    var nextLc: Int64 = CountdownChoices.initialLc
     var visibleConversationID: String?
     var sessionEpoch: Int = 0
 }
@@ -1004,13 +1040,19 @@ extension MessagesEngine {
         } else {
             tag = nil
         }
+        let nextLc: Int64
+        if let tag, !tag.isEmpty {
+            nextLc = await peekCountdownNextLc(for: tag)
+        } else {
+            nextLc = CountdownChoices.initialLc
+        }
         return CountdownEngineContext(
             store: isSignedIn ? store : nil,
             ownAccount: isSignedIn ? own?.account : nil,
+            ownDevice: isSignedIn ? own?.device : nil,
             signedInAccountTag: tag,
             isActive: active,
-            drainsCompleted: queueCompletedDrainStartGeneration,
-            drainStartGeneration: queueDrainStartGeneration,
+            nextLc: nextLc,
             visibleConversationID: visibleConversation?.uuidString,
             sessionEpoch: currentBatchEpoch
         )

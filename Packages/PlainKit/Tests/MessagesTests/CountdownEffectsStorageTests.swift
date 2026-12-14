@@ -59,7 +59,7 @@ import Testing
             )
         }
 
-        try MessagesStore.migrator.migrate(db)
+        try MessagesStore.migrator.migrate(db, upTo: "m19.countdown-effects")
 
         let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
         #expect(applied.last == "m19.countdown-effects")
@@ -98,15 +98,6 @@ import Testing
         }
         #expect(knownCreatedAt == 1_000)
 
-        // Reading backfilled rows through CountdownLocalStore adopts them cleanly.
-        let loaded = try db.bootstrapRead { db in
-            try CountdownLocalStore.readAll(accountTag: "acctA", in: db)
-        }
-        #expect(loaded["k_fired"]?.rem == .consumed)
-        #expect(loaded["k_sched"]?.rem == .armed)
-        #expect(loaded["k_sched"]?.remFireServerMs == 2_222_000)
-        #expect(loaded["k_idle"]?.rem == CountdownRemState.none)
-
         // Schema of migrated m18 -> m19 store matches a fresh m19 store byte-for-byte.
         struct SchemaEntry: Equatable, Sendable {
             let type: String
@@ -134,8 +125,20 @@ import Testing
         let fresh = try InMemoryDatabase(label: "Plain.Messages") { db in
             try db.execute(sql: "PRAGMA foreign_keys = ON")
         }
-        try MessagesStore.migrator.migrate(fresh)
-        #expect(try schema(of: db) == schema(of: fresh))
+        try MessagesStore.migrator.migrate(fresh, upTo: "m19.countdown-effects")
+        let migratedSchema = try schema(of: db)
+        let freshSchema = try schema(of: fresh)
+        #expect(migratedSchema == freshSchema)
+
+        // Continuing to the latest migration lets CountdownLocalStore adopt backfilled rows cleanly.
+        try MessagesStore.migrator.migrate(db)
+        let loaded = try db.bootstrapRead { db in
+            try CountdownLocalStore.readAll(accountTag: "acctA", in: db)
+        }
+        #expect(loaded["k_fired"]?.rem == .consumed)
+        #expect(loaded["k_sched"]?.rem == .armed)
+        #expect(loaded["k_sched"]?.remFireServerMs == 2_222_000)
+        #expect(loaded["k_idle"]?.rem == CountdownRemState.none)
     }
 
     // MARK: 2. Local State Round Trip & Account Scoping
@@ -148,6 +151,7 @@ import Testing
             remFireServerMs: 60_000,
             remRedacted: true,
             verificationEndServerMs: 65_000,
+            stopLc: 12,
             stopMark: true,
             stopRemoveOpen: true,
             stopEndOpen: ["card-1", "card-3"],
@@ -1000,22 +1004,26 @@ import Testing
         for d in [ana, ben] { await d.engine.setActive(false) }
     }
 
-    /// L2 r1 #8 & #13: `CountdownLocalStore.resetSeenDrainsForNewLaunch` normalizes prior-launch
-    /// persisted `seen_drain` sightings to 0, and `SystemCountdownRecordStore.update` /
+    /// L2 r1 #8 & #13 + L3b Step 3: persisted `seen_lc` card sightings stay durable across
+    /// relaunch (no launch reset needed), and `SystemCountdownRecordStore.update` /
     /// `removeRecords(forAccountTag:)` serialize atomically on the actor so a stale revision check
     /// cannot resurrect records deleted by sign-out or overwrite a newer redaction.
-    @Test func resetSeenDrainsAndSystemRecordStoreAtomicUpdateSerializeWithSignOut() async throws {
-        // 1. Persisted seen_drain normalization for launch restart safety (#8).
+    @Test func durableSeenLcAndSystemRecordStoreAtomicUpdateSerializeWithSignOut() async throws {
+        // 1. Persisted `seen_lc` stays durable in `countdown_card_local` (#8, L3b step 3).
         let store = try MessagesStore.inMemory()
         try await CountdownLocalStore.save(
             CountdownLocalState(seenCardIDs: ["push-1"], seenBoot: 1, seenLcByCardID: ["push-1": 9]),
             for: "k1", accountTag: "acctA", in: store
         )
-        let beforeReset = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)
-        #expect(beforeReset["k1"]?.seenLcByCardID["push-1"] == 9)
-        try await CountdownLocalStore.resetSeenDrainsForNewLaunch(in: store)
-        let afterReset = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)
-        #expect(afterReset["k1"]?.seenLcByCardID["push-1"] == 0)
+        let loaded = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)
+        #expect(loaded["k1"]?.seenLcByCardID["push-1"] == 9)
+        let rawSeenLc = try await store.read { db in
+            try Int64.fetchOne(
+                db,
+                sql: "SELECT seen_lc FROM countdown_card_local WHERE account_tag = 'acctA' AND key = 'k1' AND activity_id = 'push-1'"
+            )
+        }
+        #expect(rawSeenLc == 9)
 
         // 2. Atomic read-modify-write & sign-out deletion on SystemCountdownRecordStore (#13).
         let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-rec-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -1464,7 +1472,7 @@ import Testing
         let notifications = FakeNotificationCenter(clock: clock)
         let activityKit = FakeActivityKit(clock: clock, recordStore: FakeRecordStore())
         let facts = FakeFactsSource(initial: CountdownFactsSnapshot(
-            signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1
+            signedInAccountTag: "acctA", isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1
         ))
         facts.setFold(CountdownFoldSnapshot(
             key: "k1", conversationID: "c1", messageID: "m-k1", thread: "t1",
@@ -2236,5 +2244,918 @@ import Testing
         #expect(finalState.revCounter == 2)
         #expect(finalState.records["k1"]?.label == "First")
         #expect(finalState.records["k2"]?.label == "Second")
+    }
+
+    // MARK: L3b Step 3 — countdown-journal Migration, CountdownActionStore, G12 Retention & Selection
+
+    @Test func m19ToCountdownJournalMigrationBackfillsAndMatchesFreshStore() throws {
+        let db = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(db, upTo: "m19.countdown-effects")
+
+        let authorAccount = ID16.random()
+        let suppressedClient = Identifiers.makeClientID(nowMs: 100_000)
+        let unsuppressedClient = Identifiers.makeClientID(nowMs: 100_001)
+        let convServerID = ID16.random()
+        let suppressedServerAt: Int64 = 5_000_000
+        let expectedSuppressedKey = CountdownBody.key(
+            conversation: convServerID, sender: authorAccount, clientID: suppressedClient
+        )
+
+        try db.bootstrapWrite { db in
+            let author = try db.contactID(authorAccount, nowMs: 100_000)
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 1, 0, 100000, 100000)",
+                arguments: [convServerID.uuidString]
+            )
+            let convRow = db.lastInsertedRowID
+
+            // Countdown #1: suppressed in m18/m19 -> backfills into `countdown_cut`.
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                    VALUES (?, ?, ?, 1, 1, 1, 4900000, ?, 0, 3, 'Suppressed')
+                    """,
+                arguments: [convRow, author, suppressedClient.bytes, suppressedServerAt]
+            )
+            let msg1 = db.lastInsertedRowID
+            try db.execute(
+                sql: """
+                    INSERT INTO countdown (message_id, conversation_id, sender_account, client_id, duration_s, line, void)
+                    VALUES (?, ?, ?, ?, 600, NULL, 0)
+                    """,
+                arguments: [msg1, convRow, authorAccount.uuidString, suppressedClient.bytes]
+            )
+            try db.execute(sql: "INSERT INTO countdown_suppressed (message_id) VALUES (?)", arguments: [msg1])
+
+            // Countdown #2: not suppressed -> must NOT appear in `countdown_cut`.
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                    VALUES (?, ?, ?, 2, 2, 1, 4900000, 5000100, 0, 3, 'Active')
+                    """,
+                arguments: [convRow, author, unsuppressedClient.bytes]
+            )
+            let msg2 = db.lastInsertedRowID
+            try db.execute(
+                sql: """
+                    INSERT INTO countdown (message_id, conversation_id, sender_account, client_id, duration_s, line, void)
+                    VALUES (?, ?, ?, ?, 600, NULL, 0)
+                    """,
+                arguments: [msg2, convRow, authorAccount.uuidString, unsuppressedClient.bytes]
+            )
+
+            // `countdown_local`: stop_mark = 1 -> stop_lc = 0; stop_mark = 0 -> stop_lc = NULL.
+            try db.execute(
+                sql: "INSERT INTO countdown_local (account_tag, key, stop_mark) VALUES ('acctA', 'k_stopped', 1)"
+            )
+            try db.execute(
+                sql: "INSERT INTO countdown_local (account_tag, key, stop_mark) VALUES ('acctA', 'k_running', 0)"
+            )
+
+            // `countdown_card_local`: seen_drain = 7 -> seen_lc = 7; seen_drain = NULL -> seen_lc = NULL.
+            try db.execute(
+                sql: """
+                    INSERT INTO countdown_card_local (account_tag, key, activity_id, seen, seen_drain)
+                    VALUES ('acctA', 'k_card', 'card-1', 1, 7)
+                    """
+            )
+            try db.execute(
+                sql: """
+                    INSERT INTO countdown_card_local (account_tag, key, activity_id, seen, seen_drain)
+                    VALUES ('acctA', 'k_card', 'card-2', 1, NULL)
+                    """
+            )
+        }
+
+        try MessagesStore.migrator.migrate(db)
+
+        let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(applied.last == "countdown-journal")
+
+        // 1. Backfill `countdown_suppressed` -> `countdown_cut`.
+        let cutRows = try db.bootstrapRead { db in
+            try Row.fetchAll(
+                db,
+                sql: "SELECT account_tag, key, cut_lc, provisional_at_ms, expires_at_ms FROM countdown_cut"
+            ).map { row in
+                (
+                    accountTag: row["account_tag"] as String,
+                    key: row["key"] as String,
+                    cutLc: row["cut_lc"] as Int64,
+                    provisionalAtMs: row["provisional_at_ms"] as Int64?,
+                    expiresAtMs: row["expires_at_ms"] as Int64
+                )
+            }
+        }
+        #expect(cutRows.count == 1)
+        let cut = try #require(cutRows.first)
+        #expect(cut.accountTag == "")
+        #expect(cut.key == expectedSuppressedKey)
+        #expect(cut.cutLc == 0)
+        #expect(cut.provisionalAtMs == nil)
+        #expect(cut.expiresAtMs == suppressedServerAt + Int64(CountdownChoices.unreadAndCutRetentionMs))
+
+        // Adopted by `CountdownActionStore.readCut` for a signed-in account.
+        let adoptedCut = try db.bootstrapRead { db in
+            try CountdownActionStore.readCut(accountTag: "acctA", key: expectedSuppressedKey, in: db)
+        }
+        #expect(adoptedCut?.cutLc == 0)
+
+        // 2. Backfill `stop_mark = 1` -> `stop_lc = 0`.
+        let stoppedLc = try db.bootstrapRead { db in
+            try Int64.fetchOne(db, sql: "SELECT stop_lc FROM countdown_local WHERE account_tag = 'acctA' AND key = 'k_stopped'")
+        }
+        let runningLc = try db.bootstrapRead { db in
+            try Int64.fetchOne(db, sql: "SELECT stop_lc FROM countdown_local WHERE account_tag = 'acctA' AND key = 'k_running'")
+        }
+        #expect(stoppedLc == 0)
+        #expect(runningLc == nil)
+
+        // 3. Backfill `seen_drain` -> `seen_lc`.
+        let card1SeenLc = try db.bootstrapRead { db in
+            try Int64.fetchOne(db, sql: "SELECT seen_lc FROM countdown_card_local WHERE account_tag = 'acctA' AND activity_id = 'card-1'")
+        }
+        let card2SeenLc = try db.bootstrapRead { db in
+            try Int64.fetchOne(db, sql: "SELECT seen_lc FROM countdown_card_local WHERE account_tag = 'acctA' AND activity_id = 'card-2'")
+        }
+        #expect(card1SeenLc == 7)
+        #expect(card2SeenLc == nil)
+
+        // 4. Schema of migrated m19 -> countdown-journal matches a fresh store byte-for-byte.
+        struct SchemaEntry: Equatable, Sendable {
+            let type: String
+            let name: String
+            let table: String
+            let sql: String
+        }
+        func schema(of database: InMemoryDatabase) throws -> [SchemaEntry] {
+            try database.bootstrapRead { db in
+                try Row.fetchAll(
+                    db,
+                    sql: "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+                ).map { row in
+                    let raw: String? = row["sql"]
+                    let normalized = (raw ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    return SchemaEntry(
+                        type: row["type"] as String,
+                        name: row["name"] as String,
+                        table: row["tbl_name"] as String,
+                        sql: normalized
+                    )
+                }
+            }
+        }
+        let fresh = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(fresh)
+        let migratedSchema = try schema(of: db)
+        let freshSchema = try schema(of: fresh)
+        #expect(migratedSchema == freshSchema)
+    }
+
+    @Test func actionCutMetaAndChatCutRoundTripAndAreAccountScoped() async throws {
+        let store = try MessagesStore.inMemory()
+        let baseMs: UInt64 = 10_000_000
+        let endMs: UInt64 = baseMs + 600_000
+
+        let c1 = Identifiers.makeClientID(nowMs: baseMs)
+        let c2 = Identifiers.makeClientID(nowMs: baseMs + 1)
+        let c3 = Identifiers.makeClientID(nowMs: baseMs + 2)
+        let cB = Identifiers.makeClientID(nowMs: baseMs + 3)
+
+        // Account A actions: queued with sampled moment, unread with nil moment (Q7 tapped_at_ms
+        // stored separately and never returned as momentServerMs), and postEnd plain reaction.
+        let a1 = CountdownActionRecord(
+            lc: 1, key: "k1", clientID: c1.uuidString, value: .going,
+            momentServerMs: baseMs + 100, sentState: .queued, postEnd: false, unread: false, fromRow: false
+        )
+        let a2 = CountdownActionRecord(
+            lc: 2, key: "k1", clientID: c2.uuidString, value: .out,
+            momentServerMs: nil, sentState: .queued, postEnd: false, unread: true, fromRow: true
+        )
+        let a3 = CountdownActionRecord(
+            lc: 3, key: "k1", clientID: c3.uuidString, value: .none,
+            momentServerMs: endMs + 50, sentState: .sent(seq: 42), postEnd: true, unread: false, fromRow: false
+        )
+        let b1 = CountdownActionRecord(
+            lc: 1, key: "k1", clientID: cB.uuidString, value: .late,
+            momentServerMs: baseMs + 200, sentState: .refused, postEnd: false, unread: false, fromRow: false
+        )
+
+        let r1 = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(accountTag: "acctA", action: a1, clientID: c1, tappedAtMs: baseMs + 100, heldEndServerMs: endMs),
+            in: store
+        )
+        let r2 = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(accountTag: "acctA", action: a2, clientID: c2, tappedAtMs: baseMs + 999),
+            in: store
+        )
+        let r3 = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(accountTag: "acctA", action: a3, clientID: c3, tappedAtMs: endMs + 50, heldEndServerMs: endMs),
+            in: store
+        )
+        let rB = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(accountTag: "acctB", action: b1, clientID: cB, tappedAtMs: baseMs + 200, heldEndServerMs: endMs),
+            in: store
+        )
+        #expect(r1.inserted == true && r2.inserted == true && r3.inserted == true && rB.inserted == true)
+
+        let actionsA = try await CountdownActionStore.readActions(accountTag: "acctA", key: "k1", from: store)
+        let actionsB = try await CountdownActionStore.readActions(accountTag: "acctB", key: "k1", from: store)
+        let actionsC = try await CountdownActionStore.readActions(accountTag: "acctC", key: "k1", from: store)
+        #expect(actionsA == [a1, a2, a3])
+        #expect(actionsB == [b1])
+        #expect(actionsC.isEmpty)
+        // Q7: `tapped_at_ms` is persisted for retention while `momentServerMs` stays `nil`.
+        let storedA = try await store.read { db in
+            try CountdownActionStore.readStoredActions(accountTag: "acctA", key: "k1", in: db)
+        }
+        #expect(storedA[1].action.momentServerMs == nil)
+        #expect(storedA[1].tappedAtMs == baseMs + 999)
+
+        // Cuts: `cut_lc = max`, `raiseProvisionalCutTime` raises time without changing `cut_lc`, account-scoped.
+        let cutA1 = try await CountdownActionStore.upsertCut(
+            accountTag: "acctA", key: "k1", cutLc: 5, provisionalAtMs: baseMs,
+            expiresAtMs: CountdownActionStore.unreadAndCutExpiresAtMs(from: baseMs), in: store
+        )
+        #expect(cutA1.cutLc == 5 && cutA1.provisionalAtMs == baseMs)
+        let cutALower = try await CountdownActionStore.upsertCut(
+            accountTag: "acctA", key: "k1", cutLc: 2, provisionalAtMs: baseMs + 100,
+            expiresAtMs: CountdownActionStore.unreadAndCutExpiresAtMs(from: baseMs + 100), in: store
+        )
+        #expect(cutALower.cutLc == 5)
+        let cutARaised = try await CountdownActionStore.raiseProvisionalCutTime(
+            accountTag: "acctA", key: "k1", provisionalAtMs: baseMs + 500,
+            expiresAtMs: CountdownActionStore.unreadAndCutExpiresAtMs(from: baseMs + 500), in: store
+        )
+        #expect(cutARaised?.cutLc == 5)
+        #expect(cutARaised?.provisionalAtMs == baseMs + 500)
+        #expect(cutARaised?.expiresAtMs == CountdownActionStore.unreadAndCutExpiresAtMs(from: baseMs + 500))
+
+        _ = try await CountdownActionStore.upsertCut(
+            accountTag: "acctB", key: "k1", cutLc: 99, provisionalAtMs: nil,
+            expiresAtMs: CountdownActionStore.unreadAndCutExpiresAtMs(from: baseMs), in: store
+        )
+        let readCutA = try await CountdownActionStore.readCut(accountTag: "acctA", key: "k1", from: store)
+        let readCutB = try await CountdownActionStore.readCut(accountTag: "acctB", key: "k1", from: store)
+        let readCutC = try await CountdownActionStore.readCut(accountTag: "acctC", key: "k1", from: store)
+        #expect(readCutA?.cutLc == 5)
+        #expect(readCutB?.cutLc == 99)
+        #expect(readCutC == nil)
+
+        // Meta watermarks are account-scoped.
+        _ = try await CountdownActionStore.recordQueueReadCompletion(accountTag: "acctA", readLc: 10, reachedHead: true, in: store)
+        _ = try await CountdownActionStore.recordQueueReadCompletion(accountTag: "acctB", readLc: 3, reachedHead: false, in: store)
+        let metaA = try await CountdownActionStore.readMeta(accountTag: "acctA", from: store)
+        let metaB = try await CountdownActionStore.readMeta(accountTag: "acctB", from: store)
+        let metaC = try await CountdownActionStore.readMeta(accountTag: "acctC", from: store)
+        #expect(metaA == CountdownAccountMeta(readLc: 10, fullReadLc: 10))
+        #expect(metaB == CountdownAccountMeta(readLc: 3, fullReadLc: -1))
+        #expect(metaC == CountdownAccountMeta(readLc: -1, fullReadLc: -1))
+
+        // Chat leave counters (`countdown_chat_cut`) round-trip and stay account-scoped.
+        let chatA1 = try await CountdownActionStore.recordChatLeaveSeen(accountTag: "acctA", conversationServerID: "conv-1", in: store)
+        let chatA2 = try await CountdownActionStore.recordChatLeaveSeen(accountTag: "acctA", conversationServerID: "conv-1", in: store)
+        _ = try await CountdownActionStore.recordChatLeaveSeen(accountTag: "acctB", conversationServerID: "conv-1", in: store)
+        #expect(chatA1 == CountdownChatCutRecord(conversationServerID: "conv-1", leavesSeen: 1, leavesCut: 0))
+        #expect(chatA2 == CountdownChatCutRecord(conversationServerID: "conv-1", leavesSeen: 2, leavesCut: 0))
+        let advancedA = try await CountdownActionStore.advanceChatLeavesCut(accountTag: "acctA", conversationServerID: "conv-1", to: 1, in: store)
+        #expect(advancedA == CountdownChatCutRecord(conversationServerID: "conv-1", leavesSeen: 2, leavesCut: 1))
+        let pendingA = try await store.read { db in
+            try CountdownActionStore.readPendingChatLeaveCuts(accountTag: "acctA", in: db)
+        }
+        let pendingB = try await store.read { db in
+            try CountdownActionStore.readPendingChatLeaveCuts(accountTag: "acctB", in: db)
+        }
+        #expect(pendingA == [CountdownChatCutRecord(conversationServerID: "conv-1", leavesSeen: 2, leavesCut: 1)])
+        #expect(pendingB == [CountdownChatCutRecord(conversationServerID: "conv-1", leavesSeen: 1, leavesCut: 0)])
+        // Pruning acctA never touches acctB's rows.
+        _ = try await CountdownActionStore.pruneExpired(
+            accountTag: "acctA",
+            nowMs: CountdownActionStore.unreadAndCutExpiresAtMs(from: baseMs + 500) + 1_000,
+            in: store
+        )
+        let remainingBActions = try await CountdownActionStore.readActions(accountTag: "acctB", key: "k1", from: store)
+        let remainingBCut = try await CountdownActionStore.readCut(accountTag: "acctB", key: "k1", from: store)
+        #expect(remainingBActions == [b1])
+        #expect(remainingBCut?.cutLc == 99)
+    }
+
+    @Test func drainInsertIsIdempotentOnReplayByLcAndClientID() async throws {
+        let store = try MessagesStore.inMemory()
+        let nowMs: UInt64 = 10_000_000
+        let endMs: UInt64 = nowMs + 600_000
+        let convServerID = ID16.random()
+        let targetAuthor = ID16.random()
+        let targetClient = Identifiers.makeClientID(nowMs: nowMs - 10_000)
+
+        let convRow: Int64 = try await store.write { db in
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 1, 0, ?, ?)",
+                arguments: [convServerID.uuidString, Int64(nowMs), Int64(nowMs)]
+            )
+            return db.lastInsertedRowID
+        }
+
+        let client1 = Identifiers.makeClientID(nowMs: nowMs)
+        let client2 = Identifiers.makeClientID(nowMs: nowMs + 1)
+        let body = BodyEncoder.reaction(
+            target: targetClient, targetAuthor: targetAuthor,
+            emoji: CountdownAnswer.going.emoji, remove: false, answer: .going
+        )
+        let outboxPayload = CountdownActionOutboxPayload(
+            content: OutboxContent(body: body, envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone),
+            conversationRow: convRow,
+            messageID: nil,
+            nowMs: nowMs
+        )
+        let action1 = CountdownActionRecord(
+            lc: 7, key: "k-idem", clientID: client1.uuidString, value: .going,
+            momentServerMs: nowMs, sentState: .queued, postEnd: false, unread: false, fromRow: false
+        )
+
+        // 1. Initial drain insert writes the action row and enqueues one outbox row atomically.
+        let first = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(
+                accountTag: "acctA", action: action1, clientID: client1,
+                tappedAtMs: nowMs, heldEndServerMs: endMs, outbox: outboxPayload
+            ),
+            in: store
+        )
+        #expect(first == CountdownDrainInsertResult(inserted: true, enqueuedOutbox: true))
+
+        // 2. Exact replay (crash between SQLite commit and journal trim: same lc and same client_id)
+        //    must be a complete no-op and never insert a second outbox row.
+        let replayExact = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(
+                accountTag: "acctA", action: action1, clientID: client1,
+                tappedAtMs: nowMs, heldEndServerMs: endMs, outbox: outboxPayload
+            ),
+            in: store
+        )
+        #expect(replayExact == CountdownDrainInsertResult(inserted: false, enqueuedOutbox: false))
+
+        // 3. Replay with a different lc but the SAME client_id is rejected by `countdown_action_client`.
+        var sameClientDifferentLc = action1
+        sameClientDifferentLc.lc = 8
+        let replaySameClient = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(
+                accountTag: "acctA", action: sameClientDifferentLc, clientID: client1,
+                tappedAtMs: nowMs, heldEndServerMs: endMs, outbox: outboxPayload
+            ),
+            in: store
+        )
+        #expect(replaySameClient == CountdownDrainInsertResult(inserted: false, enqueuedOutbox: false))
+
+        // 4. Replay with the SAME lc but a different client_id is rejected by PK `(account_tag, lc)`
+        //    and MUST NOT enqueue a second outbox row with `client2`.
+        var sameLcDifferentClient = action1
+        sameLcDifferentClient.clientID = client2.uuidString
+        let replaySameLc = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(
+                accountTag: "acctA", action: sameLcDifferentClient, clientID: client2,
+                tappedAtMs: nowMs, heldEndServerMs: endMs, outbox: outboxPayload
+            ),
+            in: store
+        )
+        #expect(replaySameLc == CountdownDrainInsertResult(inserted: false, enqueuedOutbox: false))
+
+        let actionCount = try await store.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_action WHERE account_tag = 'acctA'")
+        }
+        let outboxRows = try await store.read { db in
+            try Row.fetchAll(db, sql: "SELECT client_id, countdown_action_lc FROM outbox").map { row in
+                (client: ID16(blob: row["client_id"] as Data), lc: row["countdown_action_lc"] as Int64?)
+            }
+        }
+        #expect(actionCount == 1)
+        #expect(outboxRows.count == 1)
+        #expect(outboxRows.first?.client == client1)
+        #expect(outboxRows.first?.lc == 7)
+    }
+
+    @Test func promoteUnreadActionsRunsInLcOrderInOneTransaction() async throws {
+        struct SimulatedOutboxFailure: Error {}
+
+        let store = try MessagesStore.inMemory()
+        let nowMs: UInt64 = 10_000_000
+        let endMs: UInt64 = nowMs + 600_000
+        let convServerID = ID16.random()
+        let targetAuthor = ID16.random()
+        let targetClient = Identifiers.makeClientID(nowMs: nowMs - 10_000)
+
+        let convRow: Int64 = try await store.write { db in
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 1, 0, ?, ?)",
+                arguments: [convServerID.uuidString, Int64(nowMs), Int64(nowMs)]
+            )
+            return db.lastInsertedRowID
+        }
+
+        // Insert unread taps OUT OF LC ORDER (10, 3, 7) to prove promotion sorts by lc ASC.
+        let c10 = Identifiers.makeClientID(nowMs: nowMs + 10)
+        let c3 = Identifiers.makeClientID(nowMs: nowMs + 3)
+        let c7 = Identifiers.makeClientID(nowMs: nowMs + 7)
+        for (lc, cid, ans) in [
+            (Int64(10), c10, CountdownJournalAnswer.going),
+            (Int64(3), c3, CountdownJournalAnswer.late),
+            (Int64(7), c7, CountdownJournalAnswer.out),
+        ] {
+            let rec = CountdownActionRecord(
+                lc: lc, key: "k-promo", clientID: cid.uuidString, value: ans,
+                momentServerMs: nowMs, sentState: .queued, postEnd: false, unread: true, fromRow: false
+            )
+            let inserted = try await CountdownActionStore.drainInsert(
+                CountdownDrainInsertRequest(accountTag: "acctA", action: rec, clientID: cid, tappedAtMs: nowMs),
+                in: store
+            )
+            #expect(inserted == CountdownDrainInsertResult(inserted: true, enqueuedOutbox: false))
+        }
+
+        // 1. Failure mid-promotion rolls back the ENTIRE transaction (all rows stay unread, 0 outbox).
+        var threwMidPromo = false
+        do {
+            _ = try await CountdownActionStore.promoteUnreadActions(
+                accountTag: "acctA", key: "k-promo", answerable: true, heldEndServerMs: endMs, in: store
+            ) { stored in
+                if stored.action.lc == 7 { throw SimulatedOutboxFailure() }
+                let body = BodyEncoder.reaction(
+                    target: targetClient, targetAuthor: targetAuthor,
+                    emoji: CountdownAnswer.going.emoji, remove: false, answer: .going
+                )
+                return CountdownActionOutboxPayload(
+                    content: OutboxContent(body: body, envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone),
+                    conversationRow: convRow, messageID: nil, nowMs: nowMs
+                )
+            }
+        } catch is SimulatedOutboxFailure {
+            threwMidPromo = true
+        }
+        #expect(threwMidPromo == true)
+        let unreadAfterRollback = try await store.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_action WHERE account_tag = 'acctA' AND key = 'k-promo' AND unread = 1")
+        }
+        let outboxAfterRollback = try await store.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox")
+        }
+        #expect(unreadAfterRollback == 3)
+        #expect(outboxAfterRollback == 0)
+
+        // 2. Successful promotion promotes & enqueues in strict ascending lc order [3, 7, 10] in one tx.
+        let promoResult = try await CountdownActionStore.promoteUnreadActions(
+            accountTag: "acctA", key: "k-promo", answerable: true, heldEndServerMs: endMs, in: store
+        ) { stored in
+            let ans = stored.action.value.countdownAnswer ?? .going
+            let body = BodyEncoder.reaction(
+                target: targetClient, targetAuthor: targetAuthor,
+                emoji: ans.emoji, remove: false, answer: ans
+            )
+            return CountdownActionOutboxPayload(
+                content: OutboxContent(body: body, envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone),
+                conversationRow: convRow, messageID: nil, nowMs: nowMs
+            )
+        }
+        #expect(promoResult == CountdownPromotionResult(
+            promotedLcs: [3, 7, 10], ignoredLcs: [], enqueuedLcs: [3, 7, 10], clearStop: false
+        ))
+
+        let outboxLcsInOrder = try await store.read { db in
+            try Int64.fetchAll(db, sql: "SELECT countdown_action_lc FROM outbox ORDER BY id ASC")
+        }
+        #expect(outboxLcsInOrder == [3, 7, 10])
+        let promotedStored = try await store.read { db in
+            try CountdownActionStore.readStoredActions(accountTag: "acctA", key: "k-promo", in: db)
+        }
+        let expectedHeldDeadline = CountdownActionStore.heldExpiresAtMs(endServerMs: endMs)
+        for item in promotedStored {
+            #expect(item.action.unread == false)
+            #expect(item.action.sentState == .queued)
+            #expect(item.expiresAtMs == expectedHeldDeadline)
+        }
+
+        // 3. Unanswerable promotion marks actions `.ignored` (never `.refused`, Q2), enqueues 0
+        //    outbox rows, and clears stop (`stop_lc`, `stop_mark`, `stop_remove_open`, `stop_end_open`)
+        //    in lockstep (Q8).
+        let cStop = Identifiers.makeClientID(nowMs: nowMs + 20)
+        try await CountdownLocalStore.save(
+            CountdownLocalState(
+                stopLc: 20, stopMark: true, stopRemoveOpen: true, stopEndOpen: ["card-stop"]
+            ),
+            for: "k-unanswerable", accountTag: "acctA", in: store
+        )
+        _ = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(
+                accountTag: "acctA",
+                action: CountdownActionRecord(
+                    lc: 20, key: "k-unanswerable", clientID: cStop.uuidString, value: .out,
+                    momentServerMs: nowMs, sentState: .queued, postEnd: false, unread: true, fromRow: false
+                ),
+                clientID: cStop,
+                tappedAtMs: nowMs
+            ),
+            in: store
+        )
+        let unansResult = try await CountdownActionStore.promoteUnreadActions(
+            accountTag: "acctA", key: "k-unanswerable", answerable: false, heldEndServerMs: endMs, in: store
+        )
+        #expect(unansResult == CountdownPromotionResult(
+            promotedLcs: [20], ignoredLcs: [20], enqueuedLcs: [], clearStop: true
+        ))
+        let unansActions = try await CountdownActionStore.readActions(accountTag: "acctA", key: "k-unanswerable", from: store)
+        #expect(unansActions.count == 1)
+        #expect(unansActions[0].unread == false)
+        #expect(unansActions[0].sentState == .ignored)
+        let localAfterClear = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)["k-unanswerable"]
+        #expect(localAfterClear?.stopLc == nil)
+        #expect(localAfterClear?.stopMark == false)
+        #expect(localAfterClear?.stopRemoveOpen == false)
+        #expect(localAfterClear?.stopEndOpen.isEmpty == true)
+    }
+
+    @Test func accountMetaWatermarksNeverFallAndTimeoutNeverRaisesFullReadLc() async throws {
+        let store = try MessagesStore.inMemory()
+
+        // Default before any read: (-1, -1).
+        let initial = try await CountdownActionStore.readMeta(accountTag: "acctA", from: store)
+        #expect(initial == CountdownAccountMeta(readLc: -1, fullReadLc: -1))
+
+        // First read times out (reachedHead: false) -> raises read_lc only, full_read_lc stays -1.
+        let afterFirstTimeout = try await CountdownActionStore.recordQueueReadCompletion(
+            accountTag: "acctA", readLc: 3, reachedHead: false, in: store
+        )
+        #expect(afterFirstTimeout == CountdownAccountMeta(readLc: 3, fullReadLc: -1))
+
+        // Full read to head at lc 5 -> raises both read_lc and full_read_lc to 5.
+        let afterFull5 = try await CountdownActionStore.recordQueueReadCompletion(
+            accountTag: "acctA", readLc: 5, reachedHead: true, in: store
+        )
+        #expect(afterFull5 == CountdownAccountMeta(readLc: 5, fullReadLc: 5))
+
+        // Stale full read at lc 2 -> neither watermark falls.
+        let afterStaleFull = try await CountdownActionStore.recordQueueReadCompletion(
+            accountTag: "acctA", readLc: 2, reachedHead: true, in: store
+        )
+        #expect(afterStaleFull == CountdownAccountMeta(readLc: 5, fullReadLc: 5))
+
+        // Timed-out read at lc 9 -> read_lc rises to 9, full_read_lc stays 5 (never raised by timeout).
+        let afterTimeout9 = try await CountdownActionStore.recordQueueReadCompletion(
+            accountTag: "acctA", readLc: 9, reachedHead: false, in: store
+        )
+        #expect(afterTimeout9 == CountdownAccountMeta(readLc: 9, fullReadLc: 5))
+
+        // Stale timed-out read at lc 4 -> read_lc stays 9, full_read_lc stays 5.
+        let afterStaleTimeout = try await CountdownActionStore.recordQueueReadCompletion(
+            accountTag: "acctA", readLc: 4, reachedHead: false, in: store
+        )
+        #expect(afterStaleTimeout == CountdownAccountMeta(readLc: 9, fullReadLc: 5))
+
+        // Full read at lc 12 -> both rise to 12.
+        let afterFull12 = try await CountdownActionStore.recordQueueReadCompletion(
+            accountTag: "acctA", readLc: 12, reachedHead: true, in: store
+        )
+        #expect(afterFull12 == CountdownAccountMeta(readLc: 12, fullReadLc: 12))
+    }
+
+    @Test func retentionG12PrunesAtExactDeadlineAndKeepsOneMsBefore() async throws {
+        // Verify G12 constants match spec (1 day; 1 day + 4 h 30 min).
+        #expect(CountdownChoices.heldRetentionMs == 86_400_000)
+        #expect(CountdownChoices.unreadAndCutRetentionMs == 102_600_000)
+
+        let store = try MessagesStore.inMemory()
+        let t0: UInt64 = 10_000_000
+        let endMs: UInt64 = t0 + 600_000
+        let heldDeadline = endMs + CountdownChoices.heldRetentionMs
+        let unreadAndCutDeadline = t0 + CountdownChoices.unreadAndCutRetentionMs
+
+        let cUnread = Identifiers.makeClientID(nowMs: t0)
+        let cHeldDone = Identifiers.makeClientID(nowMs: t0 + 1)
+        let cHeldBusy1 = Identifiers.makeClientID(nowMs: t0 + 2)
+        let cHeldBusy2 = Identifiers.makeClientID(nowMs: t0 + 3)
+
+        // 1. Unread tap with owning stop_lc -> expires at t0 + 1 d 4 h 30 m.
+        _ = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(
+                accountTag: "acctA",
+                action: CountdownActionRecord(
+                    lc: 1, key: "k-unread", clientID: cUnread.uuidString, value: .out,
+                    momentServerMs: nil, sentState: .queued, postEnd: false, unread: true, fromRow: false
+                ),
+                clientID: cUnread,
+                tappedAtMs: t0
+            ),
+            in: store
+        )
+        try await CountdownLocalStore.save(
+            CountdownLocalState(stopLc: 1, stopMark: true, stopRemoveOpen: true, stopEndOpen: ["card-u"]),
+            for: "k-unread", accountTag: "acctA", in: store
+        )
+
+        // 2. Suppression cut -> expires at t0 + 1 d 4 h 30 m.
+        _ = try await CountdownActionStore.upsertCut(
+            accountTag: "acctA", key: "k-cut", cutLc: 2, provisionalAtMs: t0,
+            expiresAtMs: unreadAndCutDeadline, in: store
+        )
+
+        // 3. Held finished action -> expires at endMs + 1 d.
+        _ = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(
+                accountTag: "acctA",
+                action: CountdownActionRecord(
+                    lc: 3, key: "k-held-done", clientID: cHeldDone.uuidString, value: .going,
+                    momentServerMs: t0, sentState: .sent(seq: 11), postEnd: false, unread: false, fromRow: false
+                ),
+                clientID: cHeldDone,
+                tappedAtMs: t0,
+                heldEndServerMs: endMs
+            ),
+            in: store
+        )
+
+        // 4. Held key with one finished action AND one queued action -> kept past deadline until
+        //    no action for that key is queued or inFlight.
+        _ = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(
+                accountTag: "acctA",
+                action: CountdownActionRecord(
+                    lc: 4, key: "k-held-busy", clientID: cHeldBusy1.uuidString, value: .going,
+                    momentServerMs: t0, sentState: .sent(seq: 12), postEnd: false, unread: false, fromRow: false
+                ),
+                clientID: cHeldBusy1,
+                tappedAtMs: t0,
+                heldEndServerMs: endMs
+            ),
+            in: store
+        )
+        _ = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(
+                accountTag: "acctA",
+                action: CountdownActionRecord(
+                    lc: 5, key: "k-held-busy", clientID: cHeldBusy2.uuidString, value: .late,
+                    momentServerMs: t0 + 10, sentState: .queued, postEnd: false, unread: false, fromRow: false
+                ),
+                clientID: cHeldBusy2,
+                tappedAtMs: t0 + 10,
+                heldEndServerMs: endMs
+            ),
+            in: store
+        )
+
+        // Unsampled clock (nil) prunes nothing (G2).
+        let unsampledSweep = try await CountdownActionStore.pruneExpired(accountTag: "acctA", nowMs: nil, in: store)
+        #expect(unsampledSweep == CountdownRetentionResult())
+
+        // 1 ms BEFORE held deadline: everything kept.
+        let beforeHeld = try await CountdownActionStore.pruneExpired(
+            accountTag: "acctA", nowMs: heldDeadline - 1, in: store
+        )
+        #expect(beforeHeld == CountdownRetentionResult())
+        let doneBeforeHeld = try await CountdownActionStore.readActions(accountTag: "acctA", key: "k-held-done", from: store)
+        #expect(doneBeforeHeld.count == 1)
+
+        // AT held deadline: k-held-done pruned; k-held-busy kept because lc 5 is queued.
+        let atHeld = try await CountdownActionStore.pruneExpired(
+            accountTag: "acctA", nowMs: heldDeadline, in: store
+        )
+        #expect(atHeld == CountdownRetentionResult(prunedUnreadActions: 0, prunedHeldActions: 1, prunedCuts: 0, clearedStops: 0))
+        let doneAfterHeld = try await CountdownActionStore.readActions(accountTag: "acctA", key: "k-held-done", from: store)
+        let busyWhileQueued = try await CountdownActionStore.readActions(accountTag: "acctA", key: "k-held-busy", from: store)
+        #expect(doneAfterHeld.isEmpty)
+        #expect(busyWhileQueued.count == 2)
+
+        // Transitioning lc 5 to inFlight still protects k-held-busy; once sent, both rows prune.
+        try await CountdownActionStore.updateSentState(accountTag: "acctA", lc: 5, sentState: .inFlight, in: store)
+        let whileInFlight = try await CountdownActionStore.pruneExpired(accountTag: "acctA", nowMs: heldDeadline, in: store)
+        #expect(whileInFlight.prunedHeldActions == 0)
+        try await CountdownActionStore.updateSentState(accountTag: "acctA", lc: 5, sentState: .sent(seq: 13), in: store)
+        let afterBusySent = try await CountdownActionStore.pruneExpired(accountTag: "acctA", nowMs: heldDeadline, in: store)
+        #expect(afterBusySent.prunedHeldActions == 2)
+        let busyAfterSent = try await CountdownActionStore.readActions(accountTag: "acctA", key: "k-held-busy", from: store)
+        #expect(busyAfterSent.isEmpty)
+
+        // 1 ms BEFORE unread/cut deadline: both unread tap and cut kept, and stop stays active.
+        let beforeUnread = try await CountdownActionStore.pruneExpired(
+            accountTag: "acctA", nowMs: unreadAndCutDeadline - 1, in: store
+        )
+        #expect(beforeUnread == CountdownRetentionResult())
+        let unreadBefore = try await CountdownActionStore.readActions(accountTag: "acctA", key: "k-unread", from: store)
+        let cutBefore = try await CountdownActionStore.readCut(accountTag: "acctA", key: "k-cut", from: store)
+        let stopBefore = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)["k-unread"]
+        #expect(unreadBefore.count == 1)
+        #expect(cutBefore != nil)
+        #expect(stopBefore?.stopLc == 1 && stopBefore?.stopMark == true)
+
+        // AT unread/cut deadline: both pruned and orphaned stop_lc/stop_mark cleared in lockstep.
+        let atUnread = try await CountdownActionStore.pruneExpired(
+            accountTag: "acctA", nowMs: unreadAndCutDeadline, in: store
+        )
+        #expect(atUnread == CountdownRetentionResult(prunedUnreadActions: 1, prunedHeldActions: 0, prunedCuts: 1, clearedStops: 1))
+        let unreadAfter = try await CountdownActionStore.readActions(accountTag: "acctA", key: "k-unread", from: store)
+        let cutAfter = try await CountdownActionStore.readCut(accountTag: "acctA", key: "k-cut", from: store)
+        let stopAfter = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)["k-unread"]
+        #expect(unreadAfter.isEmpty)
+        #expect(cutAfter == nil)
+        #expect(stopAfter?.stopLc == nil && stopAfter?.stopMark == false && stopAfter?.stopRemoveOpen == false)
+        #expect(stopAfter?.stopEndOpen.isEmpty == true)
+    }
+
+    @Test func authorDeviceRecordedOnReactionEventAndStopLcMarkStayInLockstep() async throws {
+        // 1. Real engine: Q6 `author_device` is stored on `countdown_event` for both incoming
+        //    reactions (`MessagesEngine+Apply.swift`) and settled own sends (`MessagesEngine+Outbox.swift`),
+        //    plus parked reactions (`recordReactionEvent`).
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let msgID = await sendCountdown(ana, "Dinner", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let items = await ben.engine.messages(conversationID: group, limit: 200).items
+            return items.first { $0.id == msgID }?.countdown?.phase == .running
+        }
+        try await ben.engine.answerCountdown(.going, messageID: msgID, conversationID: group)
+        try await eventually("Ana receives Ben's reaction") {
+            let items = await ana.engine.messages(conversationID: group, limit: 200).items
+            return items.first { $0.id == msgID }?.countdown?.answers.first?.answer == .going
+        }
+
+        let benDeviceID = await ben.engine.own?.device.uuidString
+        let expectedBenDevice = try #require(benDeviceID)
+        let anaStoreOpt = await ana.engine.store
+        let anaStore = try #require(anaStoreOpt)
+        let benStoreOpt = await ben.engine.store
+        let benStore = try #require(benStoreOpt)
+        let anaRecordedDevices = try await anaStore.read { db in
+            try String.fetchAll(
+                db,
+                sql: "SELECT author_device FROM countdown_event WHERE kind = 3 AND author_device IS NOT NULL"
+            )
+        }
+        let benRecordedDevices = try await benStore.read { db in
+            try String.fetchAll(
+                db,
+                sql: "SELECT author_device FROM countdown_event WHERE kind = 3 AND author_device IS NOT NULL"
+            )
+        }
+        #expect(anaRecordedDevices == [expectedBenDevice])
+        #expect(benRecordedDevices == [expectedBenDevice])
+
+        // Parked reaction before target arrives (`recordReactionEvent`) also records `author_device`.
+        let parkedDevice = ID16.random()
+        let parkedClient = Identifiers.makeClientID(nowMs: 1_000)
+        let parkedReactor = ID16.random()
+        let parkedTargetAuthor = ID16.random()
+        let parkedTargetClient = Identifiers.makeClientID(nowMs: 900)
+        let parkedBody = BodyEncoder.reaction(
+            target: parkedTargetClient, targetAuthor: parkedTargetAuthor,
+            emoji: CountdownAnswer.late.emoji, remove: false, answer: .late
+        )
+        try await benStore.write { db in
+            try MessagesEngine.recordReactionEvent(
+                parkedBody, emoji: CountdownAnswer.late.emoji, remove: false,
+                conversationRow: 1, targetSender: parkedTargetAuthor, targetClient: parkedTargetClient,
+                reactor: parkedReactor, client: parkedClient, seq: 99, at: 2_000,
+                authorDevice: parkedDevice, in: db
+            )
+        }
+        let parkedStoredDevice = try await benStore.read { db in
+            try String.fetchOne(
+                db,
+                sql: "SELECT author_device FROM countdown_event WHERE account = ? AND client_id = ?",
+                arguments: [parkedReactor.uuidString, parkedClient.bytes]
+            )
+        }
+        #expect(parkedStoredDevice == parkedDevice.uuidString)
+
+        // 2. Q8 `stop_lc` and `stop_mark` lockstep in raw SQLite rows and `CountdownLocalState`.
+        let memStore = try MessagesStore.inMemory()
+        try await CountdownLocalStore.save(
+            CountdownLocalState(stopLc: 42, stopMark: true, stopRemoveOpen: true, stopEndOpen: ["c1"]),
+            for: "k-stop", accountTag: "acctA", in: memStore
+        )
+        let rawSet = try await memStore.read { db in
+            try Row.fetchOne(
+                db,
+                sql: "SELECT stop_lc, stop_mark, stop_remove_open FROM countdown_local WHERE account_tag = 'acctA' AND key = 'k-stop'"
+            ).map { (lc: $0["stop_lc"] as Int64?, mark: $0["stop_mark"] as Int64, removeOpen: $0["stop_remove_open"] as Int64) }
+        }
+        #expect(rawSet?.lc == 42 && rawSet?.mark == 1 && rawSet?.removeOpen == 1)
+
+        try await memStore.write { db in
+            try CountdownActionStore.clearStopInLockstep(accountTag: "acctA", key: "k-stop", in: db)
+        }
+        let rawCleared = try await memStore.read { db in
+            try Row.fetchOne(
+                db,
+                sql: "SELECT stop_lc, stop_mark, stop_remove_open FROM countdown_local WHERE account_tag = 'acctA' AND key = 'k-stop'"
+            ).map { (lc: $0["stop_lc"] as Int64?, mark: $0["stop_mark"] as Int64, removeOpen: $0["stop_remove_open"] as Int64) }
+        }
+        let cardStopEndCleared = try await memStore.read { db in
+            try Int64.fetchOne(
+                db,
+                sql: "SELECT stop_end_open FROM countdown_card_local WHERE account_tag = 'acctA' AND key = 'k-stop' AND activity_id = 'c1'"
+            )
+        }
+        #expect(rawCleared?.lc == nil && rawCleared?.mark == 0 && rawCleared?.removeOpen == 0)
+        #expect(cardStopEndCleared == 0)
+        let loadedCleared = try await CountdownLocalStore.readAll(accountTag: "acctA", from: memStore)["k-stop"]
+        #expect(loadedCleared?.stopLc == nil && loadedCleared?.stopMark == false)
+
+        for d in [ana, ben] { await d.engine.setActive(false) }
+    }
+
+    @Test func countdownItemMyAnswerUsesCountdownOrderSelection() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-sel-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+        let journal = CountdownIntakeJournal(directory: dir)
+        await ben.engine.attachCountdownIntakeJournal(journal)
+
+        let msgID = await sendCountdown(ana, "Board games", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let items = await ben.engine.messages(conversationID: group, limit: 200).items
+            return items.first { $0.id == msgID }?.countdown?.phase == .running
+        }
+        let benItems0 = await ben.engine.messages(conversationID: group, limit: 200).items
+        let cd0Opt = benItems0.first { $0.id == msgID }?.countdown
+        let cd0 = try #require(cd0Opt)
+        let key = cd0.key
+        #expect(cd0.myAnswer == nil)
+
+        // 1. Tap shows immediately while outbox is paused (pending `countdown_action`, no outbox overlay).
+        await ben.engine.setActive(false)
+        try await ben.engine.answerCountdown(.going, messageID: msgID, conversationID: group)
+        let benStoreOpt = await ben.engine.store
+        let benStore = try #require(benStoreOpt)
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets))
+        let actionsAfterTap = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        #expect(actionsAfterTap.count == 1 && actionsAfterTap[0].value == .going)
+
+        let benItemsPending = await ben.engine.messages(conversationID: group, limit: 200).items
+        let pendingAnswer = benItemsPending.first { $0.id == msgID }?.countdown?.myAnswer
+        #expect(pendingAnswer == .going)
+
+        // 2. Stays `.going` after send completes and echoes back into `countdown_event`.
+        await ben.engine.setActive(true)
+        try await eventually("Ana sees Ben's In answer") {
+            let items = await ana.engine.messages(conversationID: group, limit: 200).items
+            return items.first { $0.id == msgID }?.countdown?.answers.first?.answer == .going
+        }
+        let benItemsSent = await ben.engine.messages(conversationID: group, limit: 200).items
+        let sentAnswer = benItemsSent.first { $0.id == msgID }?.countdown?.myAnswer
+        #expect(sentAnswer == .going)
+
+        // 3. Suppression cut (`cut_lc` above the landed action) hides `myAnswer` while running.
+        let nowMs = await ben.engine.serverNowMs
+        let cutLc = actionsAfterTap[0].lc + 5
+        _ = try await CountdownActionStore.upsertCut(
+            accountTag: benTag, key: key, cutLc: cutLc, provisionalAtMs: nil,
+            expiresAtMs: CountdownActionStore.unreadAndCutExpiresAtMs(from: nowMs), in: benStore
+        )
+        let benItemsCut = await ben.engine.messages(conversationID: group, limit: 200).items
+        let cutAnswer = benItemsCut.first { $0.id == msgID }?.countdown?.myAnswer
+        #expect(cutAnswer == nil)
+
+        // 4. An unsettled journal tap shows immediately on top of cut/actions via `CountdownOrder.selection`.
+        let tapEntry = try await journal.appendTap(
+            accountTag: benTag, key: key, answer: .late, momentServerMs: nowMs, tappedWallMs: nowMs
+        )
+        let benItemsJournal = await ben.engine.messages(conversationID: group, limit: 200).items
+        let journalAnswer = benItemsJournal.first { $0.id == msgID }?.countdown?.myAnswer
+        #expect(journalAnswer == .late)
+        _ = try await journal.removeEntry(accountTag: benTag, lc: tapEntry.lc)
+
+        // 5. Lifting the cut with a newer local In/Late action (`lc > cutLc`) restores `myAnswer`.
+        let liftClient = Identifiers.makeClientID(nowMs: nowMs + 10)
+        let liftLc = cutLc + 1
+        _ = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(
+                accountTag: benTag,
+                action: CountdownActionRecord(
+                    lc: liftLc, key: key, clientID: liftClient.uuidString, value: .late,
+                    momentServerMs: nowMs, sentState: .queued, postEnd: false, unread: false, fromRow: false
+                ),
+                clientID: liftClient,
+                tappedAtMs: nowMs,
+                heldEndServerMs: nowMs + 600_000
+            ),
+            in: benStore
+        )
+        let benItemsLifted = await ben.engine.messages(conversationID: group, limit: 200).items
+        let liftedAnswer = benItemsLifted.first { $0.id == msgID }?.countdown?.myAnswer
+        #expect(liftedAnswer == .late)
+
+        for d in [ana, ben] { await d.engine.setActive(false) }
     }
 }

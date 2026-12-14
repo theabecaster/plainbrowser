@@ -880,21 +880,13 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     func setOnSaveLocalHook(_ hook: OnSaveLocalHook?) { state.withLock { $0.onSaveLocalHook = hook } }
     func setCatchUpHandler(_ handler: CatchUpHandler?) { state.withLock { $0.customCatchUpHandler = handler } }
     func setBeforeCatchUpHook(_ hook: BeforeCatchUpHook?) { state.withLock { $0.beforeCatchUpHook = hook } }
-    /// Mirrors `MessagesEngine.openEnrolledStore()` on process relaunch: resets process-local
-    /// drain start/completion generations to 0 and normalizes prior-launch card sightings to 0
-    /// so every prior sighting requires a drain that starts AFTER launch (§13.4 row 8).
+    /// Mirrors process relaunch with durable L3b watermarks: `readLc`, `fullReadLc`, `nextLc`,
+    /// and persisted `seenLcByCardID` survive relaunch untouched (no launch reset needed because
+    /// `lc` values are durable).
     func simulateRelaunch() {
         state.withLock { s in
-            s.snapshot.drainStartGeneration = 0
-            s.snapshot.drainsCompleted = 0
-            for (k, var loc) in s.snapshot.localByKey {
-                if !loc.seenLcByCardID.isEmpty {
-                    for cardID in loc.seenLcByCardID.keys {
-                        loc.seenLcByCardID[cardID] = 0
-                    }
-                    s.snapshot.localByKey[k] = loc
-                }
-            }
+            let maxSeen = s.snapshot.localByKey.values.flatMap { $0.seenLcByCardID.values }.max() ?? 0
+            s.snapshot.nextLc = max(s.snapshot.nextLc, s.snapshot.readLc + 1, s.snapshot.fullReadLc + 1, maxSeen, CountdownChoices.initialLc)
         }
     }
     func currentSnapshot() -> CountdownFactsSnapshot { state.withLock { $0.snapshot } }
@@ -920,7 +912,9 @@ final class FakeCountdownEnvironment: @unchecked Sendable {
         let clock = FakeClock(serverNowMs: serverNowMs, sampled: sampled), recordStore = FakeRecordStore()
         let notifications = FakeNotificationCenter(clock: clock, dueWindowMs: config.dueWindowMs)
         let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
-        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: accountTag, isForeground: true, drainsCompleted: 1))
+        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(
+            signedInAccountTag: accountTag, isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1
+        ))
         let effectLock = CountdownEffectLock(lockDirectory: lockDirectory)
         let rules = Locked<[String]>([])
         let factory: @Sendable (CountdownEffectLock) -> CountdownEffectsRunner = { lock in

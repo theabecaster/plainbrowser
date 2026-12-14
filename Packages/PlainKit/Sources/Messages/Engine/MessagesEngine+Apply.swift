@@ -400,7 +400,8 @@ extension MessagesEngine {
                     // copy is applied later without it (chat-timer-plan §13.2).
                     try Self.recordReactionEvent(
                         opened.plaintext.body, emoji: emoji, remove: remove, conversationRow: conversationID, targetSender: targetAuthor,
-                        targetClient: targetClient, reactor: fields.senderAccount, client: fields.clientID, seq: fields.seq, at: fields.at, in: db
+                        targetClient: targetClient, reactor: fields.senderAccount, client: fields.clientID, seq: fields.seq, at: fields.at,
+                        authorDevice: fields.senderDevice, in: db
                     )
                     try park(targetClient, author: targetAuthor)
                     return result
@@ -410,7 +411,7 @@ extension MessagesEngine {
                 // On a countdown every reaction is an event of its fold (chat-timer-plan §13.2).
                 try Self.recordCountdownReaction(
                     opened.plaintext.body, emoji: emoji, remove: remove, messageID: id, conversationRow: conversationID, reactor: fields.senderAccount,
-                    client: fields.clientID, seq: fields.seq, at: fields.at, in: db
+                    client: fields.clientID, seq: fields.seq, at: fields.at, authorDevice: fields.senderDevice, in: db
                 )
                 if fromThisDevice {
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])

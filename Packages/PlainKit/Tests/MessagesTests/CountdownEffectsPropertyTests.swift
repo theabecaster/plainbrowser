@@ -999,7 +999,12 @@ private struct PropertyWalkDriver {
                 return "reorderDropEvents"
             } else {
                 // Complete a full queue drain (qualifies unmatched pushed cards under row 8).
-                env.facts.mutate { s in s.drainStartGeneration += 1; s.drainsCompleted = s.drainStartGeneration }
+                env.facts.mutate { s in
+                    let allocated = s.nextLc
+                    s.nextLc = allocated + 1
+                    s.readLc = max(s.readLc, allocated)
+                    s.fullReadLc = max(s.fullReadLc, allocated)
+                }
                 await env.runner.handleDrained(); await env.runner.waitUntilIdle(); syncOracleAfterPass()
                 return "fullDrain"
             }
@@ -1462,7 +1467,7 @@ private struct PropertyWalkDriver {
             let fold = snap.foldsByKey[info.key]
             let leftChat = snap.leftKeys.contains(info.key)
                 || (fold.map { !$0.member || ($0.isMine && $0.senderLeft) } ?? false)
-            if snap.mappedFullReadLc < info.seenLc,
+            if snap.fullReadLc < info.seenLc,
                snap.signOutOpenForAccountTag == nil,
                snap.signedInAccountTag != nil,
                fold?.held != true,
@@ -1470,7 +1475,7 @@ private struct PropertyWalkDriver {
                snap.localByKey[info.key]?.stopMark != true,
                !liveCards.contains(where: { $0.isPushed && $0.key == info.key && $0.accountTag == snap.signedInAccountTag }),
                unmatchedEndedEarly == nil {
-                unmatchedEndedEarly = "unmatched card \(cardID) (\(info.key)) ended at fullReadLc=\(snap.mappedFullReadLc) < seenLc=\(info.seenLc)"
+                unmatchedEndedEarly = "unmatched card \(cardID) (\(info.key)) ended at fullReadLc=\(snap.fullReadLc) < seenLc=\(info.seenLc)"
             }
         }
         unmatchedSeenLc = unmatchedSeenLc.filter { liveIDs.contains($0.key) && snap.foldsByKey[$0.value.key]?.held != true }
@@ -1900,7 +1905,12 @@ private struct PropertyWalkDriver {
         await env.runner.handleForeground()
         await env.runner.waitUntilIdle()
         // Qualifying full queue drain after sighting ends every unmatched pushed card (§13.4 row 8).
-        env.facts.mutate { s in s.drainStartGeneration += 1; s.drainsCompleted = s.drainStartGeneration }
+        env.facts.mutate { s in
+            let allocated = s.nextLc
+            s.nextLc = allocated + 1
+            s.readLc = max(s.readLc, allocated)
+            s.fullReadLc = max(s.fullReadLc, allocated)
+        }
         await env.runner.handleDrained()
         await env.runner.waitUntilIdle()
         // Final pass confirms idempotence / convergence (no livelock).
@@ -1999,9 +2009,9 @@ private struct PropertyWalkDriver {
             laAuth: laEnabled,
             showPreviewsAlways: settings.showPreviewsAlways,
             startRefused: refused,
-            readLc: snap.mappedReadLc,
-            fullReadLc: snap.mappedFullReadLc,
-            nextLc: snap.mappedNextLc,
+            readLc: snap.readLc,
+            fullReadLc: snap.fullReadLc,
+            nextLc: snap.nextLc,
             openConversationID: snap.openConversationID
         )
     }

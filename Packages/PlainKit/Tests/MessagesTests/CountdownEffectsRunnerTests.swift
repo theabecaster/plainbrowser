@@ -1245,8 +1245,10 @@ import Testing
         env.facts.setCatchUpHandler { snap in
             let n = attempts.next()
             if n < 3 { return false }
-            snap.drainStartGeneration += 1
-            snap.drainsCompleted = snap.drainStartGeneration
+            let allocated = snap.nextLc
+            snap.nextLc = allocated + 1
+            snap.readLc = max(snap.readLc, allocated)
+            snap.fullReadLc = max(snap.fullReadLc, allocated)
             return true
         }
 
@@ -1278,13 +1280,15 @@ import Testing
 
     /// L2 r1 #8 (runner): sighting is recorded BEFORE requesting catch-up; a drain already in
     /// progress when the card appeared does NOT qualify; a drain started after sighting DOES; and
-    /// a relaunch between sighting and drain still requires a new drain started after launch.
+    /// a relaunch between sighting and drain preserves durable `seenLc`/`fullReadLc` so a new
+    /// drain started after launch is still required.
     @Test func row8SightingRecordedBeforeCatchUpAndRequiresDrainStartedAfterSighting() async {
         let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
-        // Drain #2 is ALREADY in progress (`drainStartGeneration == 2`, `drainsCompleted == 1`).
+        // Drain at readLc == 2 is ALREADY in progress (`fullReadLc == 1`, `nextLc == 3`).
         env.facts.mutate { s in
-            s.drainStartGeneration = 2
-            s.drainsCompleted = 1
+            s.readLc = 1
+            s.fullReadLc = 1
+            s.nextLc = 3
         }
 
         final class SightingCapture: @unchecked Sendable {
@@ -1307,29 +1311,29 @@ import Testing
         await env.runner.handleActivityEvent(.started(pushed))
         await env.runner.waitUntilIdle()
 
-        // First sighting was persisted with drainStartGeneration == 2 BEFORE requestCatchUp() ran.
-        #expect(capture.get() == 2)
+        // First sighting was persisted with nextLc == 3 BEFORE requestCatchUp() ran.
+        #expect(capture.get() == 3)
         let liveIDsAtSighting = env.activityKit.liveSnapshot().map { $0.id }
         #expect(liveIDsAtSighting == [pushed.id])
 
-        // Completing drain #2 (which was already in progress) does NOT qualify (`2 > 2` is false).
+        // Completing drain at readLc == 2 (already in progress) does NOT qualify (`2 >= 3` is false).
         factsRef.setBeforeCatchUpHook(nil)
-        env.facts.mutate { s in s.drainsCompleted = 2 }
+        env.facts.mutate { s in s.readLc = 2; s.fullReadLc = 2 }
         await env.runner.handleDrained()
         await env.runner.waitUntilIdle()
         let liveIDsAfterInProgressDrain = env.activityKit.liveSnapshot().map { $0.id }
         #expect(liveIDsAfterInProgressDrain == [pushed.id])
 
-        // Relaunch between sighting and qualifying drain resets generations & normalizes sighting to 0.
+        // Relaunch between sighting and qualifying drain keeps durable seenLc == 3 and fullReadLc == 2.
         await env.simulateProcessRelaunch()
         await env.runner.handleLaunch()
         await env.runner.waitUntilIdle()
-        #expect(env.facts.localState(for: "k-row8").seenLcByCardID[pushed.id] == 0)
+        #expect(env.facts.localState(for: "k-row8").seenLcByCardID[pushed.id] == 3)
         let liveIDsAfterRelaunch = env.activityKit.liveSnapshot().map { $0.id }
         #expect(liveIDsAfterRelaunch == [pushed.id])
 
-        // A new drain started AFTER relaunch completes (`1 > 0`) -> ends via `13.4#8end`.
-        env.facts.mutate { s in s.drainStartGeneration = 1; s.drainsCompleted = 1 }
+        // A new drain started AFTER relaunch completes (`fullReadLc == 3 >= seenLc == 3`) -> ends via `13.4#8end`.
+        env.facts.mutate { s in s.readLc = 3; s.fullReadLc = 3; s.nextLc = 4 }
         await env.runner.handleDrained()
         await env.runner.waitUntilIdle()
         #expect(env.activityKit.liveSnapshot().isEmpty)
@@ -1705,8 +1709,9 @@ import Testing
         let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
         env.facts.mutate { s in
             s.leftKeys.insert("k-seen-left")
-            s.drainStartGeneration = 3
-            s.drainsCompleted = 2
+            s.readLc = 1
+            s.fullReadLc = 1
+            s.nextLc = 3
         }
         // Catch-up fails initially so no qualifying drain completes yet.
         env.facts.setCatchUpHandler { _ in false }
@@ -1726,19 +1731,20 @@ import Testing
         #expect(!env.rulesHit.contains(CountdownEffectsRule.cardConversationLeft))
         #expect(!env.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded))
 
-        // Completing the already-in-progress drain (gen 3 == seenDrain 3) still keeps it live.
-        env.facts.mutate { s in s.drainsCompleted = 3 }
+        // Completing the already-in-progress drain (`fullReadLc == 2 < seenLc == 3`) still keeps it live.
+        env.facts.mutate { s in s.readLc = 2; s.fullReadLc = 2 }
         await env.runner.handleDrained()
         await env.runner.waitUntilIdle()
         let liveIDsAfterGen3 = env.activityKit.liveSnapshot().map { $0.id }
         #expect(liveIDsAfterGen3 == [stray.id])
         #expect(!env.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded))
 
-        // Once a qualifying read started after sighting completes (gen 4 > seenDrain 3), it ends
-        // specifically under row 8 (`13.4#8end`), never `13.4#8left`.
+        // Once a qualifying read started after sighting completes (`fullReadLc == 3 >= seenLc == 3`),
+        // it ends specifically under row 8 (`13.4#8end`), never `13.4#8left`.
         env.facts.mutate { s in
-            s.drainStartGeneration = 4
-            s.drainsCompleted = 4
+            s.readLc = 3
+            s.fullReadLc = 3
+            s.nextLc = 4
         }
         await env.runner.handleDrained()
         await env.runner.waitUntilIdle()
@@ -3446,7 +3452,7 @@ import Testing
         // `runnerRecordStore` holds the record, mimicking a non-converging ActivityKit redraw.
         let activityKit = FakeActivityKit(clock: clock, recordStore: FakeRecordStore())
         let facts = FakeFactsSource(initial: CountdownFactsSnapshot(
-            signedInAccountTag: Self.account, isForeground: true, drainsCompleted: 1
+            signedInAccountTag: Self.account, isForeground: true, readLc: 0, fullReadLc: 0, nextLc: 1
         ))
         facts.setFold(Self.sampleFold())
         let runner = CountdownEffectsRunner(

@@ -712,9 +712,21 @@ extension MessagesEngine {
     func react(emoji: String?, messageID: String, conversationID: String) async throws {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
+        let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
+        let tappedAtMs = sampledNow ?? now
         let client = Identifiers.makeClientID(nowMs: now)
         let one = emoji.flatMap { $0.first.map(String.init) }
         if let one, one.utf8.count > 32 { throw MessagesError.notAllowed }
+        let existingCountdownKey = await countdownKey(messageID: messageID, conversationID: conversationID)
+        let accountTag: String? = existingCountdownKey != nil
+            ? CountdownAccountTag.make(account: own.account, ensuringIn: config.secrets)
+            : nil
+        let actionLc: Int64?
+        if let accountTag, !accountTag.isEmpty {
+            actionLc = await allocateCountdownLc(for: accountTag, in: store)
+        } else {
+            actionLc = nil
+        }
         let outcome = try await store.write { db -> (error: MessagesError?, countdownKey: String?) in
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil) }
             guard ref.state != .unsent, ref.kind != .undecryptable else { return (.notAllowed, nil) }
@@ -736,7 +748,6 @@ extension MessagesEngine {
                 // entitlement the extension could only show "New message" for it).
                 quietAccount: ref.author == own.account || one == nil ? nil : ref.author.uuidString
             )
-            try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
             let reactedCountdownKey: String? = try Row.fetchOne(
                 db,
                 sql: "SELECT sender_account, client_id FROM countdown WHERE message_id = ? AND void = 0",
@@ -746,6 +757,42 @@ extension MessagesEngine {
                       let cid = ID16(blob: r["client_id"] as Data)
                 else { return nil }
                 return CountdownBody.key(conversation: conversation, sender: sender, clientID: cid)
+            }
+            if let key = reactedCountdownKey, let accountTag, !accountTag.isEmpty, let actionLc {
+                let read = try Self.readCountdowns([ref.rowID], conversationRow: ref.conversationRow, me: own.account.uuidString, in: db)[ref.rowID]
+                let heldEnd = read?.state?.end
+                let postEnd = read?.state.map { state in
+                    state.terminal == nil && (sampledNow.map { $0 >= state.end } ?? false)
+                } ?? false
+                let action = CountdownActionRecord(
+                    lc: actionLc,
+                    key: key,
+                    clientID: client.uuidString,
+                    value: .none,
+                    momentServerMs: sampledNow,
+                    sentState: .queued,
+                    postEnd: postEnd,
+                    unread: false,
+                    fromRow: false
+                )
+                try CountdownActionStore.drainInsert(
+                    CountdownDrainInsertRequest(
+                        accountTag: accountTag,
+                        action: action,
+                        clientID: client,
+                        tappedAtMs: tappedAtMs,
+                        heldEndServerMs: heldEnd,
+                        outbox: CountdownActionOutboxPayload(
+                            content: content,
+                            conversationRow: ref.conversationRow,
+                            messageID: ref.rowID,
+                            nowMs: now
+                        )
+                    ),
+                    in: db
+                )
+            } else {
+                try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
             }
             return (nil, reactedCountdownKey)
         }

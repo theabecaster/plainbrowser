@@ -76,24 +76,25 @@ extension MessagesEngine {
     }
 
     /// A reaction on a message that carries a countdown: every reaction is an event (an answer,
-    /// or one that clears it), with its own `seq` and `at` (§13.2).
+    /// or one that clears it), with its own `seq`, `at`, and `author_device` (§13.2, lead ruling Q6).
     nonisolated static func recordCountdownReaction(
         _ body: Data, emoji: String, remove: Bool, messageID: Int64, conversationRow: Int64, reactor: ID16, client: ID16, seq: UInt64,
-        at: UInt64, in db: Database
+        at: UInt64, authorDevice: ID16? = nil, in db: Database
     ) throws {
         guard let row = try Row.fetchOne(db, sql: "SELECT sender_account, client_id FROM countdown WHERE message_id = ?", arguments: [messageID])
         else { return }
         let answer = CountdownBody.answer(inBody: body, emoji: emoji, remove: remove)
         try db.execute(
             sql: """
-                INSERT INTO countdown_event (account, client_id, conversation_id, target_sender, target_client, kind, answer, seq, at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO countdown_event (account, client_id, conversation_id, target_sender, target_client, kind, answer, seq, at, author_device)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (account, client_id) DO UPDATE SET seq = coalesce(countdown_event.seq, excluded.seq),
-                  at = coalesce(countdown_event.at, excluded.at)
+                  at = coalesce(countdown_event.at, excluded.at),
+                  author_device = coalesce(countdown_event.author_device, excluded.author_device)
                 """,
             arguments: [
                 reactor.uuidString, client.bytes, conversationRow, row["sender_account"] as String, row["client_id"] as Data,
-                StoredCountdownEvent.reaction.rawValue, answer?.rawValue, Int64(seq), Int64(at),
+                StoredCountdownEvent.reaction.rawValue, answer?.rawValue, Int64(seq), Int64(at), authorDevice?.uuidString,
             ]
         )
     }
@@ -102,17 +103,17 @@ extension MessagesEngine {
     /// fold reads it only for a countdown; the row it adds otherwise is never read.
     nonisolated static func recordReactionEvent(
         _ body: Data, emoji: String, remove: Bool, conversationRow: Int64, targetSender: ID16, targetClient: ID16, reactor: ID16, client: ID16,
-        seq: UInt64, at: UInt64, in db: Database
+        seq: UInt64, at: UInt64, authorDevice: ID16? = nil, in db: Database
     ) throws {
         let answer = CountdownBody.answer(inBody: body, emoji: emoji, remove: remove)
         try db.execute(
             sql: """
-                INSERT OR IGNORE INTO countdown_event (account, client_id, conversation_id, target_sender, target_client, kind, answer, seq, at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT OR IGNORE INTO countdown_event (account, client_id, conversation_id, target_sender, target_client, kind, answer, seq, at, author_device)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [
                 reactor.uuidString, client.bytes, conversationRow, targetSender.uuidString, targetClient.bytes, StoredCountdownEvent.reaction.rawValue,
-                answer?.rawValue, Int64(seq), Int64(at),
+                answer?.rawValue, Int64(seq), Int64(at), authorDevice?.uuidString,
             ]
         )
     }
@@ -155,12 +156,29 @@ extension MessagesEngine {
         var sentAtMs: UInt64
         var unsent: Bool
         var state: CountdownTimeline.State?
-        /// This account's shown reaction's answer (its own tap included while on its way).
+        /// This account's shown answer derived via `CountdownOrder.selection`.
         var myAnswer: CountdownAnswer?
+        /// Fold facts consumed by `CountdownOrder` derivations at read time.
+        var orderFold: CountdownOrderFold? = nil
+        /// Durable local actions for this countdown key (`countdown_action`).
+        var actions: [CountdownActionRecord] = []
+        /// Durable suppression cut `lc` for this countdown key (`countdown_cut`), if any.
+        var cutLc: Int64? = nil
+        /// Unsettled intake-journal entries matching this countdown key.
+        var journalEntries: [CountdownJournalEntry] = []
     }
 
     /// Reads and folds the countdowns of `messageIDs` (rows of `conversationRow`), keyed by row.
-    nonisolated static func readCountdowns(_ messageIDs: [Int64], conversationRow: Int64, me: String, in db: Database) throws -> [Int64: CountdownRead] {
+    nonisolated static func readCountdowns(
+        _ messageIDs: [Int64],
+        conversationRow: Int64,
+        me: String,
+        ownDevice: ID16? = nil,
+        accountTag: String? = nil,
+        journalEntries: [CountdownJournalEntry] = [],
+        serverNowMs: UInt64? = nil,
+        in db: Database
+    ) throws -> [Int64: CountdownRead] {
         guard !messageIDs.isEmpty else { return [:] }
         let marks = messageIDs.map { _ in "?" }.joined(separator: ",")
         let rows = try Row.fetchAll(
@@ -190,6 +208,8 @@ extension MessagesEngine {
             let over = CountdownTimeline.overCap(list.map { ($0.seq, $0.at) })
             for c in list where over.contains(c.seq) { capped.insert(c.message) }
         }
+        let meID = ID16(uuidString: me)
+        let ownDeviceString = ownDevice?.uuidString
         var out = [Int64: CountdownRead]()
         for r in rows {
             let messageID: Int64 = r["message_id"]
@@ -198,49 +218,109 @@ extension MessagesEngine {
             else { continue }
             let duration = UInt64(r["duration_s"] as Int64)
             let unsent = (r["state"] as Int64) == StoredMessageState.unsent.rawValue
+            let key = CountdownBody.key(conversation: conversationServer, sender: sender, clientID: client)
+            let actions: [CountdownActionRecord]
+            let cutLc: Int64?
+            if let accountTag, !accountTag.isEmpty {
+                actions = try CountdownActionStore.readActions(accountTag: accountTag, key: key, in: db)
+                cutLc = try CountdownActionStore.readCut(accountTag: accountTag, key: key, in: db)?.cutLc
+            } else {
+                actions = []
+                cutLc = nil
+            }
+            let keyJournalEntries = journalEntries.filter { entry in
+                if case .tap(let tap) = entry.kind { return tap.key == key }
+                return false
+            }
+            let actionClientIDs = Set(actions.map(\.clientID))
             var read = CountdownRead(
-                key: CountdownBody.key(conversation: conversationServer, sender: sender, clientID: client), messageID: messageID,
+                key: key, messageID: messageID,
                 conversationRow: conversationRow, conversationServerID: r["server_id"], sender: sender, client: client, durationS: duration,
-                line: (r["line"] as Int64?).map(Int.init), origin: nil, sentAtMs: UInt64(r["sent_at"] as Int64), unsent: unsent, state: nil, myAnswer: nil
+                line: (r["line"] as Int64?).map(Int.init), origin: nil, sentAtMs: UInt64(r["sent_at"] as Int64), unsent: unsent, state: nil,
+                myAnswer: nil, orderFold: nil, actions: actions, cutLc: cutLc, journalEntries: keyJournalEntries
             )
             if let seq = r["seq"] as Int64?, let at = r["server_at"] as Int64? {
                 let origin = CountdownTimeline.Origin(seq: UInt64(seq), at: UInt64(at), durationS: duration, sender: sender)
                 read.origin = origin
                 var events = [CountdownTimeline.Event]()
+                var storedOwnEventClientIDs = Set<String>()
+                var storedEventSeqs = Set<UInt64>()
                 for e in try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT account, kind, answer, seq, at FROM countdown_event
+                        SELECT account, client_id, kind, answer, seq, at, author_device FROM countdown_event
                         WHERE conversation_id = ? AND target_sender = ? AND target_client = ? AND seq IS NOT NULL AND at IS NOT NULL
                         """,
                     arguments: [conversationRow, sender.uuidString, client.bytes]
                 ) {
                     guard let account = ID16(uuidString: e["account"]), let kind = StoredCountdownEvent(rawValue: e["kind"]) else { continue }
+                    let eventSeq = UInt64(e["seq"] as Int64)
+                    let eventClientID = ID16(blob: e["client_id"] as Data)
+                    let eventAuthorDevice = e["author_device"] as String?
+                    let isOwnAccount = (meID == account)
+                    let matchedAction = eventClientID.map { actionClientIDs.contains($0.uuidString) } ?? false
+                    let matchedDevice = (ownDeviceString != nil && eventAuthorDevice == ownDeviceString)
+                    let fromThisDevice = isOwnAccount && (matchedAction || matchedDevice)
                     let k: CountdownTimeline.Kind = switch kind {
                     case .extend: .extend
                     case .cancel: .cancel
                     case .reaction: .reaction((e["answer"] as String?).flatMap(CountdownAnswer.init(rawValue:)))
                     }
-                    events.append(.init(seq: UInt64(e["seq"] as Int64), at: UInt64(e["at"] as Int64), account: account, kind: k))
+                    if kind == .reaction {
+                        storedEventSeqs.insert(eventSeq)
+                        if fromThisDevice, let eventClientID {
+                            storedOwnEventClientIDs.insert(eventClientID.uuidString)
+                        }
+                    }
+                    events.append(.init(
+                        seq: eventSeq,
+                        at: UInt64(e["at"] as Int64),
+                        account: account,
+                        kind: k,
+                        clientID: eventClientID,
+                        fromThisDevice: fromThisDevice
+                    ))
                 }
                 // A newer non-void countdown of the same sender replaces it (§13.1).
                 for other in bySender[sender.uuidString] ?? [] where other.seq > UInt64(seq) && !capped.contains(other.message) {
                     events.append(.init(seq: other.seq, at: other.at, account: sender, kind: .replacedBy))
                 }
                 if unsent { events.append(.init(seq: UInt64.max, at: UInt64.max, account: sender, kind: .unsend)) }
-                read.state = CountdownTimeline.fold(origin, events: events)
-            }
-            // This account's answer: the fold's, unless this device's own answer is still on its
-            // way (an outbox row not failed or expired): that one counts here at once (§14.8 R11).
-            if let meID = ID16(uuidString: me) { read.myAnswer = read.state?.answers[meID] }
-            // Read from the outbox itself, so another device's newer reaction replacing the
-            // shared row never hides it (code review B2 #4).
-            if let data = try Data.fetchOne(
-                db, sql: "SELECT content FROM outbox WHERE message_id = ? AND kind = 3 AND state IN (0, 1, 2) ORDER BY id DESC LIMIT 1",
-                arguments: [messageID]
-            ), let content = try? JSONDecoder().decode(OutboxContent.self, from: data),
-               case .reaction(_, _, let emoji, let remove)? = try? Body.parse(content.body) {
-                read.myAnswer = CountdownBody.answer(inBody: content.body, emoji: emoji, remove: remove)
+                let state = CountdownTimeline.fold(origin, events: events, ownAccount: meID)
+                read.state = state
+                var countedEventSeqs = Set<UInt64>()
+                for e in events {
+                    if let cid = e.clientID, state.countedClientIDs.contains(cid) {
+                        countedEventSeqs.insert(e.seq)
+                    }
+                }
+                let orderFold = CountdownOrderFold(
+                    held: true,
+                    timeline: state,
+                    actions: actions,
+                    storedOwnEventClientIDs: storedOwnEventClientIDs,
+                    storedEventSeqs: storedEventSeqs,
+                    countedEventSeqs: countedEventSeqs
+                )
+                read.orderFold = orderFold
+                read.myAnswer = CountdownOrder.selection(
+                    key: key,
+                    journal: keyJournalEntries,
+                    actions: actions,
+                    cutLc: cutLc,
+                    fold: orderFold,
+                    serverNowMs: serverNowMs
+                ).answer.countdownAnswer
+            } else if meID != nil {
+                let unheldFold = CountdownOrderFold(held: false)
+                read.myAnswer = CountdownOrder.selection(
+                    key: key,
+                    journal: keyJournalEntries,
+                    actions: actions,
+                    cutLc: cutLc,
+                    fold: unheldFold,
+                    serverNowMs: serverNowMs
+                ).answer.countdownAnswer
             }
             out[messageID] = read
         }
@@ -248,7 +328,8 @@ extension MessagesEngine {
     }
 
     /// Drops `item` when it is a countdown answer whose countdown stopped before it could leave:
-    /// the outbox row and its local reaction go (code review B2 #3). True when dropped.
+    /// the outbox row and its local reaction go (code review B2 #3), and any matching
+    /// `countdown_action` row is marked `.dropped`. True when dropped.
     func dropExpiredAnswer(_ item: OutboxItem) async -> Bool {
         guard item.kind == .reaction, let store, let me = own?.account.uuidString,
               case .reaction(_, _, let emoji, let remove)? = try? Body.parse(item.content.body),
@@ -262,6 +343,7 @@ extension MessagesEngine {
             else { return false }
             try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
             try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
+            try CountdownActionStore.updateSentStateByClientID(clientID: item.clientID, sentState: .dropped, in: db)
             return true
         }
         guard dropped == true else { return false }
@@ -312,11 +394,23 @@ extension MessagesEngine {
             }
             nudge.sort()
         }
-        // This account's answer: its own shown reaction while it runs (a tap on its way counts at
-        // once, §14 T24), the frozen record once it stopped.
-        let mine: CountdownAnswer? = if let meID = ID16(uuidString: me) {
-            phase == .running ? read.myAnswer : state.answers[meID]
-        } else { nil }
+        // This account's answer: derived through `CountdownOrder.selection` over the stored
+        // actions, cuts, fold, and unsettled journal entries (§13.2, §13.7, l3b-design-plan §3.2).
+        let mine: CountdownAnswer?
+        if let orderFold = read.orderFold {
+            mine = CountdownOrder.selection(
+                key: read.key,
+                journal: read.journalEntries,
+                actions: read.actions,
+                cutLc: read.cutLc,
+                fold: orderFold,
+                serverNowMs: now
+            ).answer.countdownAnswer
+        } else if let meID = ID16(uuidString: me) {
+            mine = phase == .running ? read.myAnswer : state.answers[meID]
+        } else {
+            mine = nil
+        }
         return MessageCountdown(
             key: read.key, phase: phase, end: Date(timeIntervalSince1970: TimeInterval(wall(state.end)) / 1000), durationS: Int(read.durationS),
             extensions: state.extensions, answers: answers, myAnswer: isMine ? nil : mine, isMine: isMine, nudgeHandles: nudge
@@ -404,14 +498,33 @@ extension MessagesEngine {
            (try? await store.read({ db in try Self.messageRef(messageID, conversation: conversation, in: db) })) == nil, token != nil {
             _ = await drainQueue()
         }
-        // Re-verify ownership and per-key sequence in the exact same actor turn that calls
-        // `store.write` so `store` and `own` belong to `expectedOwnership` and older delayed
-        // writes never overwrite newer taps (L2 r2 F1 / B1, G2).
         if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
             throw MessagesError.notSignedIn
         }
-        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        guard let initialStore = store, let initialOwn = own, let conversation = ID16(uuidString: conversationID) else {
+            throw MessagesError.notSignedIn
+        }
         let seqKey = "\(conversationID)/\(messageID)"
+        if let answerSeq, let highest = countdownAnswerSeqByKey[seqKey], answerSeq <= highest {
+            throw MessagesError.notAllowed
+        }
+        let initialAccountTag = CountdownAccountTag.make(account: initialOwn.account, ensuringIn: config.secrets)
+        let actionLc: Int64?
+        if let initialAccountTag, !initialAccountTag.isEmpty {
+            actionLc = await allocateCountdownLc(for: initialAccountTag, in: initialStore)
+        } else {
+            actionLc = nil
+        }
+        // Re-verify ownership and per-key sequence in the exact same actor turn that calls
+        // `store.write` (zero `await` between checks and `store.write`) so `store` and `own`
+        // belong to `expectedOwnership` and older delayed writes never overwrite newer taps
+        // (L2 r2 F1 / B1, G2).
+        if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
+            throw MessagesError.notSignedIn
+        }
+        guard let store, let own, store === initialStore, own.account == initialOwn.account else {
+            throw MessagesError.notSignedIn
+        }
         if let answerSeq {
             if let highest = countdownAnswerSeqByKey[seqKey], answerSeq <= highest {
                 throw MessagesError.notAllowed
@@ -420,8 +533,11 @@ extension MessagesEngine {
         }
         let now = nowMs
         let serverNow = serverNowMs
+        let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
+        let tappedAtMs = sampledNow ?? now
         let client = Identifiers.makeClientID(nowMs: now)
         let me = own.account
+        let accountTag = initialAccountTag
         let outcome = try await store.write { db -> MessagesError? in
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db), ref.author != me, ref.state != .unsent
             else { return .notAllowed }
@@ -442,7 +558,37 @@ extension MessagesEngine {
                 envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
                 quietAccount: emoji == nil ? nil : ref.author.uuidString
             )
-            try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
+            if let accountTag, !accountTag.isEmpty, let actionLc {
+                let action = CountdownActionRecord(
+                    lc: actionLc,
+                    key: read.key,
+                    clientID: client.uuidString,
+                    value: CountdownJournalAnswer(answer),
+                    momentServerMs: sampledNow,
+                    sentState: .queued,
+                    postEnd: false,
+                    unread: false,
+                    fromRow: false
+                )
+                try CountdownActionStore.drainInsert(
+                    CountdownDrainInsertRequest(
+                        accountTag: accountTag,
+                        action: action,
+                        clientID: client,
+                        tappedAtMs: tappedAtMs,
+                        heldEndServerMs: state.end,
+                        outbox: CountdownActionOutboxPayload(
+                            content: content,
+                            conversationRow: ref.conversationRow,
+                            messageID: ref.rowID,
+                            nowMs: now
+                        )
+                    ),
+                    in: db
+                )
+            } else {
+                try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
+            }
             // A tap here is fresh consent: it ends a leave's or a block's suppression (§14.8 R28).
             try db.execute(sql: "UPDATE countdown_local SET suppressed = 0 WHERE key = ?", arguments: [read.key])
             try db.execute(sql: "DELETE FROM countdown_suppressed WHERE message_id = ?", arguments: [ref.rowID])
@@ -506,6 +652,43 @@ extension MessagesEngine {
             return true
         }
         return false
+    }
+
+    /// Allocates the next strictly increasing local order number (`lc`) for `accountTag`, using
+    /// the attached `CountdownIntakeJournal` when present or seeding monotonically above SQLite's
+    /// durable floor when running without an intake journal.
+    func allocateCountdownLc(for accountTag: String, in targetStore: MessagesStore? = nil) async -> Int64 {
+        if let journal = countdownIntakeJournal,
+           let lc = try? await journal.allocateReadLc(accountTag: accountTag)
+        {
+            countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, lc + 1)
+            return lc
+        }
+        let activeStore = targetStore ?? store
+        let dbFloor: Int64
+        if let activeStore {
+            dbFloor = (try? await activeStore.read { db in
+                try CountdownActionStore.durableNextLcFloor(accountTag: accountTag, in: db)
+            }) ?? CountdownChoices.initialLc
+        } else {
+            dbFloor = CountdownChoices.initialLc
+        }
+        let lc = max(dbFloor, countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, CountdownChoices.initialLc)
+        countdownNextLcByAccount[accountTag] = lc + 1
+        return lc
+    }
+
+    /// Reads the next local order number (`lc`) without advancing it, combining SQLite's durable
+    /// floor, in-process allocations, and any attached `CountdownIntakeJournal`.
+    func peekCountdownNextLc(for accountTag: String, dbFloor: Int64 = CountdownChoices.initialLc) async -> Int64 {
+        let journalNext: Int64
+        if let journal = countdownIntakeJournal {
+            journalNext = (try? await journal.peekNextLc(for: accountTag)) ?? CountdownChoices.initialLc
+        } else {
+            journalNext = CountdownChoices.initialLc
+        }
+        let localNext = countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc
+        return max(dbFloor, localNext, journalNext, CountdownChoices.initialLc)
     }
 
     /// Returns the signed-in account's opaque countdown tag, or nil when signed out or when the
@@ -1287,4 +1470,12 @@ public enum CountdownChoices {
     /// Schema version written into `<appGroup>/countdowns/journal.json` (l3b-design-plan §2.1)
     /// so unrecognized or incompatible layouts fail closed instead of resetting `nextLc`.
     public static let intakeJournalSchemaVersion = 1
+    /// G12 retention for held countdown actions (`unread = 0`): 1 day after the countdown's end,
+    /// kept longer only while any held action for that key is still `queued` or `inFlight`
+    /// (l3b-design-plan §5.4).
+    public static let heldRetentionMs: UInt64 = MessagesRules.dayMs
+    /// G12 retention for unread countdown taps (`unread = 1`, from `tapped_at_ms`) and suppression
+    /// cuts (`countdown_cut`, from creation/provisional time): 1 day plus the maximum 4 h 30 min
+    /// countdown lifetime (4 h + three 5-min extensions + 15-min settle; l3b-design-plan §5.4).
+    public static let unreadAndCutRetentionMs: UInt64 = MessagesRules.dayMs + 4 * MessagesRules.hourMs + 30 * 60 * 1_000
 }

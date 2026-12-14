@@ -323,6 +323,10 @@ actor MessagesEngine: MessagesBackend {
     /// Highest tap sequence committed per countdown `(conversationID/messageID)` so delayed older
     /// answer writes are dropped rather than overwriting a newer tap (L2 r2 G2).
     var countdownAnswerSeqByKey: [String: Int] = [:]
+    /// Per-account next local order number (`lc`) used when no `CountdownIntakeJournal` is
+    /// attached; seeded monotonically above SQLite's durable `countdown_account_meta`,
+    /// `countdown_action`, `countdown_cut`, `countdown_local`, and `countdown_card_local` values.
+    var countdownNextLcByAccount: [String: Int64] = [:]
     var pushRegistering = false
     var pushRegisterAgain = false
     /// What the last snapshot written for the extensions was made from (its trust generation,
@@ -917,8 +921,6 @@ actor MessagesEngine: MessagesBackend {
                 saveSession()
                 return
             }
-            // Prior-launch card sightings must wait for a drain that starts after this launch (§13.4 row 8).
-            try? await CountdownLocalStore.resetSeenDrainsForNewLaunch(in: store)
             self.store = store
             deviceKey = key
             own = OwnIdentity(account: account, device: device, handle: session.handle)

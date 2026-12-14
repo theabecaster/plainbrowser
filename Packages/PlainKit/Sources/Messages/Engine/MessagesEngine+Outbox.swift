@@ -351,6 +351,7 @@ extension MessagesEngine {
         var changed = true
         let needsProof = acceptNeedsProof()
         let ownAccount = own?.account
+        let ownDevice = own?.device
         switch outcome {
         case .sent(let seq, let serverAt, let excluded):
             // 0: an `id_reused` answer, which does not say when the server took it.
@@ -425,11 +426,16 @@ extension MessagesEngine {
                 // account below it no longer replaces it (sync minors).
                 if item.kind == .reaction, seq > 0 {
                     try db.execute(sql: "UPDATE reaction SET seq = max(seq, ?) WHERE client_id = ?", arguments: [Int64(seq), item.clientID.bytes])
+                    try CountdownActionStore.updateSentStateByClientID(
+                        clientID: item.clientID,
+                        sentState: .sent(seq: seq),
+                        in: db
+                    )
                     // On a countdown: the reaction is an event of its fold from here (chat-timer-plan §13.2).
                     if known, let message, let own = ownAccount, case .reaction(_, _, let emoji, let remove)? = try? Body.parse(item.content.body) {
                         try Self.recordCountdownReaction(
                             item.content.body, emoji: emoji, remove: remove, messageID: message, conversationRow: item.conversationRow, reactor: own,
-                            client: item.clientID, seq: seq, at: serverAt, in: db
+                            client: item.clientID, seq: seq, at: serverAt, authorDevice: ownDevice, in: db
                         )
                     }
                 }
@@ -560,6 +566,13 @@ extension MessagesEngine {
                 sql: "UPDATE outbox SET state = 3, last_error = ?, bundle = CASE WHEN ? THEN bundle ELSE NULL END WHERE \(OutboxItem.row)",
                 arguments: item.rowArguments(after: error, error == "no_answer")
             )
+            if item.kind == .reaction, error != "no_answer" {
+                try CountdownActionStore.updateSentStateByClientID(
+                    clientID: item.clientID,
+                    sentState: .refused,
+                    in: db
+                )
+            }
             if let message = try item.message(in: db), item.kind == .message {
                 try db.execute(sql: "UPDATE message SET state = 2 WHERE id = ? AND state = 0", arguments: [message])
                 // Unsent while it was on its way, and refused: nothing is left to keep. With no
@@ -689,14 +702,17 @@ extension MessagesEngine {
     /// Adds an item in the caller's transaction.
     nonisolated static func enqueue(
         _ content: OutboxContent, kind: StoredOutboxKind, clientID: ID16, conversationRow: Int64, messageID: Int64?, nowMs: UInt64,
-        in db: Database
+        countdownActionLc: Int64? = nil, in db: Database
     ) throws {
         try db.execute(
             sql: """
-                INSERT OR IGNORE INTO outbox (client_id, conversation_id, message_id, kind, content, state, next_attempt_at, created_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                INSERT OR IGNORE INTO outbox (client_id, conversation_id, message_id, kind, content, state, next_attempt_at, created_at, countdown_action_lc)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
                 """,
-            arguments: [clientID.bytes, conversationRow, messageID, kind.rawValue, try JSONEncoder().encode(content), Int64(nowMs), Int64(nowMs)]
+            arguments: [
+                clientID.bytes, conversationRow, messageID, kind.rawValue, try JSONEncoder().encode(content),
+                Int64(nowMs), Int64(nowMs), countdownActionLc,
+            ]
         )
     }
 

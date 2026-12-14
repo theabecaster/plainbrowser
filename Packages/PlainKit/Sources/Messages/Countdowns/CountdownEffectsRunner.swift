@@ -16,7 +16,7 @@ public enum CountdownAnswerOutcome: Hashable, Sendable {
 /// Snapshot of store-backed countdown facts read at the start of each pass or fast path.
 public struct CountdownFactsSnapshot: Hashable, Sendable {
     public var signedInAccountTag: String?, signOutOpenForAccountTag: String?
-    public var isForeground: Bool, drainsCompleted: Int, drainStartGeneration: Int, openConversationID: String?
+    public var isForeground: Bool, readLc: Int64, fullReadLc: Int64, nextLc: Int64, openConversationID: String?
     public var foldsByKey: [String: CountdownFoldSnapshot], localByKey: [String: CountdownLocalState]
     /// Countdown keys whose conversation the signed-in account has left, even when no fold is held
     /// on this phone (§13.4 row 8left, lead ruling 2026-12-13).
@@ -37,32 +37,18 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
     /// built so saves started before Sign Out cannot recreate erased history afterwards (L2 r2 F3).
     public var effectsGeneration: UInt64
 
-    /// Alias for `drainsCompleted` emphasizing completed drain start generations (§13.4 row 8).
-    public var completedDrainStartGeneration: Int {
-        get { drainsCompleted }
-        set { drainsCompleted = newValue }
-    }
-
-    /// Step-2 bridge mapping the engine's drain counters into L3b `lc` watermarks until Step 3/4
-    /// persist `read_lc` / `full_read_lc` / `next_lc` durably: `fullReadLc = completed - 1` and
-    /// `nextLc = max(startGen, completed)` preserve exact row 8 semantics (`fullReadLc >= seenLc`
-    /// iff `completed > seenDrain`).
-    var mappedReadLc: Int64 { Int64(drainsCompleted) - 1 }
-    var mappedFullReadLc: Int64 { Int64(drainsCompleted) - 1 }
-    var mappedNextLc: Int64 { Int64(max(drainStartGeneration, drainsCompleted)) }
-
     public init(
         signedInAccountTag: String? = nil, signOutOpenForAccountTag: String? = nil,
-        isForeground: Bool = true, drainsCompleted: Int = 0, openConversationID: String? = nil,
+        isForeground: Bool = true, readLc: Int64 = -1, fullReadLc: Int64 = -1,
+        nextLc: Int64 = CountdownChoices.initialLc, openConversationID: String? = nil,
         foldsByKey: [String: CountdownFoldSnapshot] = [:], localByKey: [String: CountdownLocalState] = [:],
         leftKeys: Set<String> = [], deletedKeys: Set<String> = [],
         deletedConversationIDs: Set<String> = [], blockedKeys: Set<String> = [],
-        sessionEpoch: Int = 0, drainStartGeneration: Int? = nil,
+        sessionEpoch: Int = 0,
         effectsGeneration: UInt64 = 0
     ) {
         self.signedInAccountTag = signedInAccountTag; self.signOutOpenForAccountTag = signOutOpenForAccountTag
-        self.isForeground = isForeground; self.drainsCompleted = drainsCompleted
-        self.drainStartGeneration = drainStartGeneration ?? drainsCompleted
+        self.isForeground = isForeground; self.readLc = readLc; self.fullReadLc = fullReadLc; self.nextLc = nextLc
         self.openConversationID = openConversationID
         self.foldsByKey = foldsByKey; self.localByKey = localByKey; self.leftKeys = leftKeys
         self.deletedKeys = deletedKeys; self.deletedConversationIDs = deletedConversationIDs
@@ -1125,7 +1111,7 @@ public actor CountdownEffectsRunner {
             serverNowMs: clock.sampledServerNowMs(), wallNowMs: clock.wallNowMs(), bootSession: clock.bootSession,
             isForeground: factsSnap.isForeground, unlocked: unlocked, notifAuth: notifSettings.authorizationAllowed,
             laAuth: laEnabled, showPreviewsAlways: notifSettings.showPreviewsAlways, startRefused: startRefused,
-            readLc: factsSnap.mappedReadLc, fullReadLc: factsSnap.mappedFullReadLc, nextLc: factsSnap.mappedNextLc,
+            readLc: factsSnap.readLc, fullReadLc: factsSnap.fullReadLc, nextLc: factsSnap.nextLc,
             openConversationID: factsSnap.openConversationID, sessionEpoch: factsSnap.sessionEpoch
         )
 
@@ -1226,9 +1212,9 @@ public actor CountdownEffectsRunner {
                     var currentInput = input
                     currentInput.local = latestFacts.localByKey[key] ?? CountdownLocalState()
                     var currentCtx = snap.ctx
-                    currentCtx.readLc = latestFacts.mappedReadLc
-                    currentCtx.fullReadLc = latestFacts.mappedFullReadLc
-                    currentCtx.nextLc = latestFacts.mappedNextLc
+                    currentCtx.readLc = latestFacts.readLc
+                    currentCtx.fullReadLc = latestFacts.fullReadLc
+                    currentCtx.nextLc = latestFacts.nextLc
                     currentCtx.signOutOpenForAccountTag = latestFacts.signOutOpenForAccountTag
                     let rec = CountdownEffects.reconciled(currentInput, currentCtx)
                     if rec.changed {

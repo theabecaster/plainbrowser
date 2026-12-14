@@ -22,7 +22,7 @@ enum CountdownLocalStore {
             db,
             sql: """
                 SELECT account_tag, key, rem_state, rem_fire_ms, rem_arming_fire_ms, rem_redacted,
-                  rem_decided_consumed, verification_end_ms, stop_mark, stop_remove_open,
+                  rem_decided_consumed, verification_end_ms, stop_lc, stop_mark, stop_remove_open,
                   seen_boot, gone_boot, delivered_end_ms, chat_opened, row_answered_nothing, start_intent
                 FROM countdown_local
                 WHERE account_tag = ? OR account_tag = ''
@@ -44,12 +44,16 @@ enum CountdownLocalStore {
             case 4: .consumed
             default: .none
             }
+            let rawStopLc = row["stop_lc"] as Int64?
+            let rawStopMark = ((row["stop_mark"] as Int64?) ?? 0) != 0
+            let resolvedStopLc: Int64? = rawStopLc ?? (rawStopMark ? 0 : nil)
             states[key] = CountdownLocalState(
                 rem: rem,
                 remFireServerMs: remFireMs,
                 remRedacted: ((row["rem_redacted"] as Int64?) ?? 0) != 0,
                 verificationEndServerMs: (row["verification_end_ms"] as Int64?).map { UInt64(max(0, $0)) },
-                stopMark: ((row["stop_mark"] as Int64?) ?? 0) != 0,
+                stopLc: resolvedStopLc,
+                stopMark: resolvedStopLc != nil,
                 stopRemoveOpen: ((row["stop_remove_open"] as Int64?) ?? 0) != 0,
                 stopEndOpen: [],
                 nseMark: false,
@@ -70,7 +74,7 @@ enum CountdownLocalStore {
         let cardRows = try Row.fetchAll(
             db,
             sql: """
-                SELECT account_tag, key, activity_id, seen, verified, ending, stop_end_open, seen_drain
+                SELECT account_tag, key, activity_id, seen, verified, ending, stop_end_open, seen_lc, seen_drain
                 FROM countdown_card_local
                 WHERE account_tag = ? OR account_tag = ''
                 ORDER BY key, activity_id
@@ -91,7 +95,9 @@ enum CountdownLocalStore {
             if ((row["verified"] as Int64?) ?? 0) != 0 { state.verifiedCardIDs.append(activityID) }
             if ((row["ending"] as Int64?) ?? 0) != 0 { state.endingCardIDs.append(activityID) }
             if ((row["stop_end_open"] as Int64?) ?? 0) != 0 { state.stopEndOpen.append(activityID) }
-            if let seenDrain = row["seen_drain"] as Int64? { state.seenLcByCardID[activityID] = seenDrain }
+            if let seenLc = (row["seen_lc"] as Int64?) ?? (row["seen_drain"] as Int64?) {
+                state.seenLcByCardID[activityID] = seenLc
+            }
             states[key] = state
         }
         return states
@@ -143,13 +149,18 @@ enum CountdownLocalStore {
         try db.execute(sql: "DELETE FROM countdown_local WHERE account_tag = '' AND key = ?", arguments: [key])
         try db.execute(sql: "DELETE FROM countdown_card_local WHERE account_tag = '' AND key = ?", arguments: [key])
 
+        // Q8: `stop_lc` and `stop_mark` are always written in lockstep in the same row update
+        // (`stopMark == (stopLc != nil)`).
+        let resolvedStopLc: Int64? = state.stopLc ?? (state.stopMark ? 0 : nil)
+        let resolvedStopMark: Int64 = resolvedStopLc != nil ? 1 : 0
+
         try db.execute(
             sql: """
                 INSERT INTO countdown_local (
                   account_tag, key, suppressed, rem_state, rem_fire_ms, rem_arming_fire_ms, rem_redacted,
-                  rem_decided_consumed, verification_end_ms, stop_mark, stop_remove_open,
+                  rem_decided_consumed, verification_end_ms, stop_lc, stop_mark, stop_remove_open,
                   seen_boot, gone_boot, delivered_end_ms, chat_opened, row_answered_nothing, start_intent
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (account_tag, key) DO UPDATE SET
                   suppressed = max(countdown_local.suppressed, excluded.suppressed),
                   rem_state = excluded.rem_state,
@@ -158,6 +169,7 @@ enum CountdownLocalStore {
                   rem_redacted = excluded.rem_redacted,
                   rem_decided_consumed = excluded.rem_decided_consumed,
                   verification_end_ms = excluded.verification_end_ms,
+                  stop_lc = excluded.stop_lc,
                   stop_mark = excluded.stop_mark,
                   stop_remove_open = excluded.stop_remove_open,
                   seen_boot = excluded.seen_boot,
@@ -177,7 +189,8 @@ enum CountdownLocalStore {
                 state.remRedacted ? 1 : 0,
                 remDecidedConsumed,
                 state.verificationEndServerMs.map { Int64(clamping: $0) },
-                state.stopMark ? 1 : 0,
+                resolvedStopLc,
+                resolvedStopMark,
                 state.stopRemoveOpen ? 1 : 0,
                 state.seenBoot,
                 state.goneBoot,
@@ -203,7 +216,7 @@ enum CountdownLocalStore {
             try db.execute(
                 sql: """
                     INSERT INTO countdown_card_local (
-                      account_tag, key, activity_id, is_local, seen, verified, ending, stop_end_open, seen_drain
+                      account_tag, key, activity_id, is_local, seen, verified, ending, stop_end_open, seen_lc
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
@@ -286,17 +299,6 @@ enum CountdownLocalStore {
     ) async throws {
         try await store.write { db in
             try Self.save(state, for: key, accountTag: accountTag, nowMs: nowMs, in: db)
-        }
-    }
-
-    /// Normalizes persisted `seen_drain` card sightings at process launch before any queue drain
-    /// starts in this process (§13.4 row 8). Because `drainStartGeneration` and
-    /// `completedDrainStartGeneration` both start at 0 on launch, resetting prior-launch sightings
-    /// to 0 ensures they never compare against a stale process-local generation from a previous
-    /// run and still require a drain that starts AFTER launch (`completedDrainStartGeneration > 0`).
-    static func resetSeenDrainsForNewLaunch(in store: MessagesStore) async throws {
-        try await store.write { db in
-            try db.execute(sql: "UPDATE countdown_card_local SET seen_drain = 0 WHERE seen_drain IS NOT NULL")
         }
     }
 }

@@ -393,6 +393,27 @@ actor MessagesEngine: MessagesBackend {
     /// adoption blocking are exercised (A5).
     var profilePhotoRemoveFails = false
     func setProfilePhotoRemoveFails(_ value: Bool) { profilePhotoRemoveFails = value }
+    #if DEBUG
+    /// Tests: fails the next `n` reads of the `history.rescan-deletions` flag (0 = normal reads)
+    /// so a failed rescan flag read is exercised. // test seam
+    var historyRescanFlagReadFailuresRemaining = 0 // test seam
+    func setHistoryRescanFlagReadFailuresRemaining(_ count: Int) { historyRescanFlagReadFailuresRemaining = count } // test seam
+    /// Tests: holds `.profile` events in `emit(_:)` until released so tests do not depend on
+    /// event-stream delivery timing. // test seam
+    var profileEventsHeldForTest = false // test seam
+    var heldProfileEventsForTest: [MessagesBackendEvent] = [] // test seam
+    func setProfileEventsHeldForTest(_ held: Bool) { // test seam
+        profileEventsHeldForTest = held
+        if !held, !heldProfileEventsForTest.isEmpty {
+            let events = heldProfileEventsForTest
+            heldProfileEventsForTest = []
+            let targets = listeners.withLock { $0.events }
+            for event in events {
+                for c in targets.values { c.yield(event) }
+            }
+        }
+    } // test seam
+    #endif
     /// Tests: `signouts.json` writes fail while reads still succeed, so Keychain-only pending
     /// sign-outs are exercised even when `.listOrphan` cannot write the list.
     var pendingSignOutsWriteFails = false
@@ -1627,6 +1648,11 @@ actor MessagesEngine: MessagesBackend {
     }
 
     nonisolated let listeners = Mutex(Listeners())
+    private nonisolated let latestProfile = Mutex(MessagesProfile())
+
+    nonisolated var publishedProfile: MessagesProfile {
+        latestProfile.withLock { $0 }
+    }
 
     deinit {
         // A listener never holds the engine; the engine ends its listeners.
@@ -1736,7 +1762,9 @@ actor MessagesEngine: MessagesBackend {
             continuation.yield(.sessionAccountID(session?.accountID))
             continuation.yield(.connection(connection))
             continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
-            continuation.yield(.profile(currentProfile))
+            let profile = currentProfile
+            latestProfile.withLock { $0 = profile }
+            continuation.yield(.profile(profile))
             continuation.yield(.bannedRule(session?.bannedRule))
             continuation.yield(.setupStep(setupStep))
             continuation.yield(.sessionEnd(endNotice))
@@ -1749,6 +1777,7 @@ actor MessagesEngine: MessagesBackend {
             continuation.yield(.sessionAccountID(nil))
             continuation.yield(.connection(.offline))
             continuation.yield(.signInMethod(nil))
+            latestProfile.withLock { $0 = MessagesProfile() }
             continuation.yield(.profile(MessagesProfile()))
             continuation.yield(.bannedRule(nil))
             continuation.yield(.setupStep(.publishing))
@@ -1766,6 +1795,15 @@ actor MessagesEngine: MessagesBackend {
 
     func emit(_ event: MessagesBackendEvent) {
         guard scope != nil else { return }
+        if case .profile(let value) = event {
+            latestProfile.withLock { $0 = value }
+        }
+        #if DEBUG
+        if profileEventsHeldForTest, case .profile = event { // test seam
+            heldProfileEventsForTest.append(event) // test seam
+            return // test seam
+        } // test seam
+        #endif
         let targets = listeners.withLock { $0.events }
         for c in targets.values { c.yield(event) }
         if case .account(let state) = event { noteSettingUpForExtensions(state) }

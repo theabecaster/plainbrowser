@@ -207,11 +207,19 @@ extension MessagesEngine {
         if forgetsOK { scope?.historyRetry.succeeded(.flush) }
     }
 
+    /// True when every forget waiting went up (or none waited); false when a read or write failed
+    /// (a retry is scheduled) or the server did not take a batch (it waits for the next flush).
     private func flushForgets(_ startStore: SessionStore) async -> Bool {
         guard let s = scope else { return true }
         for _ in 0..<100 {
             guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return true }
-            let ids = (try? await readStore.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }) ?? []
+            let ids: [Data]
+            do {
+                ids = try await readStore.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }
+            } catch {
+                retryHistoryAfterWriteFailure(flush: true, error: error)
+                return false
+            }
             guard s.live, !ids.isEmpty else { break }
             do {
                 try await api.run("POST", "/v1/history/forget", token: token, body: HistoryWire.Forget(ids: ids.map { Wire.B64($0) }))
@@ -224,7 +232,7 @@ extension MessagesEngine {
                 // (an unsend's included).
                 let status = error.status ?? 0
                 let refused = error.code == "history_full" || ((400..<500).contains(status) && ![401, 403, 408, 429].contains(status))
-                guard refused else { return true }
+                guard refused else { return false }
                 Self.log.error("history: a forget batch was refused (\(Self.publicCode(error.code), privacy: .public)); dropped")
             }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return true }

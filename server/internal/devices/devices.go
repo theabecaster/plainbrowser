@@ -800,8 +800,73 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, devices []ids.ID, row 
 	}); err != nil {
 		return nil, err
 	}
-	for d := range numbers {
-		if _, err := tx.Exec(ctx, `SELECT pg_notify('queue', $1)`, d.String()); err != nil {
+	if len(numbers) > 0 {
+		notify := make([]string, 0, len(numbers))
+		for d := range numbers {
+			notify = append(notify, d.String())
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_notify('queue', d) FROM unnest($1::text[]) AS d`, notify); err != nil {
+			return nil, err
+		}
+	}
+	return numbers, nil
+}
+
+// enqueueItem is one per-device body for enqueueMany.
+type enqueueItem struct {
+	Device ids.ID
+	Body   map[string]any
+}
+
+// enqueueMany appends one row with a per-device body to each distinct
+// device's queue, sharing Kind, At, Conversation, Seq and Sender. Lock 5
+// is taken in ascending device id order.
+func (s *Service) enqueueMany(ctx context.Context, tx pgx.Tx, meta Row, items []enqueueItem) (map[ids.ID]int64, error) {
+	numbers := map[ids.ID]int64{}
+	if len(items) == 0 {
+		return numbers, nil
+	}
+	sorted := append([]enqueueItem(nil), items...)
+	sort.Slice(sorted, func(i, j int) bool { return string(sorted[i].Device[:]) < string(sorted[j].Device[:]) })
+	devs := make([]ids.ID, len(sorted))
+	bodies := make([]string, len(sorted))
+	for i, it := range sorted {
+		raw, err := json.Marshal(it.Body)
+		if err != nil {
+			return nil, err
+		}
+		devs[i] = it.Device
+		bodies[i] = string(raw)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, devs); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `WITH pairs AS (
+			SELECT device_id, body FROM unnest($1::uuid[], $2::text[]) AS t(device_id, body)),
+		n AS (
+			UPDATE device_queues dq SET last_q = dq.last_q + 1 FROM pairs p
+			WHERE dq.device_id = p.device_id RETURNING dq.device_id, dq.last_q, p.body)
+		INSERT INTO queue_rows (device_id, q, kind, at, conversation_id, seq, sender_account, body)
+		SELECT device_id, last_q, $3, $4, $5, $6, $7, body::jsonb FROM n
+		RETURNING device_id, q`,
+		devs, bodies, meta.Kind, meta.At, meta.Conversation, meta.Seq, meta.Sender)
+	if err != nil {
+		return nil, err
+	}
+	var d ids.ID
+	var q int64
+	if _, err := pgx.ForEachRow(rows, []any{&d, &q}, func() error {
+		numbers[d] = q
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if len(numbers) > 0 {
+		notify := make([]string, 0, len(numbers))
+		for d := range numbers {
+			notify = append(notify, d.String())
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_notify('queue', d) FROM unnest($1::text[]) AS d`, notify); err != nil {
 			return nil, err
 		}
 	}

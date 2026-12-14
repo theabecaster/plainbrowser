@@ -1,4 +1,6 @@
+import BrowserCore
 import CoreGraphics
+import CryptoKit
 import DesignSystem
 import Foundation
 
@@ -28,6 +30,34 @@ nonisolated final class SplashBitmap: @unchecked Sendable {
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: 1, y: -1)
         draw(context)
+        guard let image = context.makeImage() else { return nil }
+        self.width = width
+        self.height = height
+        self.context = context
+        self.image = image
+    }
+
+    /// Creates a bitmap from tightly packed premultiplied BGRA pixels (`width * height * 4` bytes,
+    /// top row first) in `SplashColor.space`, matching the layout produced by `init?(width:height:draw:)`.
+    init?(width: Int, height: Int, pixels: UnsafeRawBufferPointer) {
+        let (pixelCount, overflow1) = width.multipliedReportingOverflow(by: height)
+        let (expectedBytes, overflow2) = pixelCount.multipliedReportingOverflow(by: 4)
+        guard width > 0, height > 0, !overflow1, !overflow2, pixels.count == expectedBytes,
+              let src = pixels.baseAddress,
+              let context = CGContext(
+                  data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                  space: SplashColor.space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+              ),
+              let dst = context.data else { return nil }
+        let rowBytes = width * 4
+        if context.bytesPerRow == rowBytes {
+            memcpy(dst, src, expectedBytes)
+        } else {
+            for y in 0..<height {
+                memcpy(dst.advanced(by: y * context.bytesPerRow), src.advanced(by: y * rowBytes), rowBytes)
+            }
+        }
         guard let image = context.makeImage() else { return nil }
         self.width = width
         self.height = height
@@ -65,31 +95,60 @@ nonisolated struct SplashArt: Sendable {
     /// The field's size in pixels. Its gradients turn slowly: stretched to the largest screen,
     /// neighbouring pixels still differ by less than one 8-bit step.
     static let fieldSize = 256
+    /// Bumped whenever the bitmap recipe changes so cached bitmaps regenerate cleanly.
+    static let cacheRecipeVersion: UInt32 = 1
 
-    static func draw(theme: SplashTheme, scale: CGFloat) -> SplashArt? {
+    static func draw(
+        theme: SplashTheme,
+        scale: CGFloat,
+        cacheDirectory: URL? = nil,
+        readCache: Bool = true,
+        writeSynchronously: Bool = false
+    ) -> SplashArt? {
         let s = max(scale, 1)
         let tile = SplashLayout.tileFrame(scale: s), window = SplashLayout.viewFrame(scale: s)
+        let markWidth = Int((tile.width * s).rounded()), markHeight = Int((tile.height * s).rounded())
+        let viewWidth = Int((window.width * s).rounded()), viewHeight = Int((window.height * s).rounded())
+        let expected = [(fieldSize, fieldSize), (markWidth, markHeight), (viewWidth, viewHeight)]
+        let cacheURL = cacheDirectory.map { dir in
+            let key = SplashDiskCache.artKey(
+                prefix: "art", theme: theme, scale: s, recipeVersion: cacheRecipeVersion,
+                metrics: [CGFloat(fieldSize), tile.minX, tile.minY, tile.width, tile.height,
+                          window.minX, window.minY, window.width, window.height, CGFloat(FixedChoices.splashMarkWidth)]
+            )
+            return dir.appending(path: key + ".bin")
+        }
+        if readCache, let cacheURL, let data = try? Data(contentsOf: cacheURL, options: .mappedIfSafe),
+           let bitmaps = SplashDiskCache.decodeBitmaps(data, expectedSizes: expected) {
+            return SplashArt(theme: theme, scale: s, field: bitmaps[0], mark: bitmaps[1], view: bitmaps[2])
+        }
         let k = s * SplashLayout.unit
         let box = StemGeometry.box
         guard let field = SplashBitmap(width: fieldSize, height: fieldSize, draw: { ctx in
                   ctx.scaleBy(x: CGFloat(fieldSize), y: CGFloat(fieldSize))
                   drawField(ctx, theme: theme)
               }),
-              let mark = SplashBitmap(width: Int((tile.width * s).rounded()), height: Int((tile.height * s).rounded()), draw: { ctx in
+              let mark = SplashBitmap(width: markWidth, height: markHeight, draw: { ctx in
                   ctx.scaleBy(x: s, y: s)
                   ctx.translateBy(x: -tile.minX, y: -tile.minY)
                   ctx.scaleBy(x: SplashLayout.unit, y: SplashLayout.unit)
                   ctx.translateBy(x: -box.minX, y: -box.minY)
                   drawMark(ctx, theme: theme, pixelsPerUnit: k)
               }),
-              let view = SplashBitmap(width: Int((window.width * s).rounded()), height: Int((window.height * s).rounded()), draw: { ctx in
+              let view = SplashBitmap(width: viewWidth, height: viewHeight, draw: { ctx in
                   ctx.scaleBy(x: s, y: s)
                   ctx.translateBy(x: -window.minX, y: -window.minY)
                   ctx.scaleBy(x: SplashLayout.unit, y: SplashLayout.unit)
                   ctx.translateBy(x: -box.minX, y: -box.minY)
                   drawView(ctx, theme: theme)
               }) else { return nil }
-        return SplashArt(theme: theme, scale: s, field: field, mark: mark, view: view)
+        let art = SplashArt(theme: theme, scale: s, field: field, mark: mark, view: view)
+        if let cacheURL {
+            SplashDiskCache.saveBitmaps(
+                [field, mark, view], to: cacheURL, prefix: "art", recipeVersion: cacheRecipeVersion, synchronously: writeSynchronously
+            )
+        }
+        return art
     }
 
     // MARK: Field
@@ -400,9 +459,33 @@ nonisolated struct SplashFoldArt: Sendable {
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
-    static func draw(theme: SplashTheme, scale: CGFloat) -> SplashFoldArt? {
+    /// Bumped whenever the fold bitmap recipe changes so cached bitmaps regenerate cleanly.
+    static let cacheRecipeVersion: UInt32 = 1
+
+    static func draw(
+        theme: SplashTheme,
+        scale: CGFloat,
+        cacheDirectory: URL? = nil,
+        readCache: Bool = true,
+        writeSynchronously: Bool = false
+    ) -> SplashFoldArt? {
         let s = max(scale, 1)
         let tile = SplashLayout.tileFrame(scale: s), cap = capFrame(scale: s)
+        let tileWidth = Int((tile.width * s).rounded()), tileHeight = Int((tile.height * s).rounded())
+        let capWidth = Int((cap.width * s).rounded()), capHeight = Int((cap.height * s).rounded())
+        let expected = [(tileWidth, tileHeight), (tileWidth, tileHeight), (capWidth, capHeight), (capWidth, capHeight)]
+        let cacheURL = cacheDirectory.map { dir in
+            let key = SplashDiskCache.artKey(
+                prefix: "fold", theme: theme, scale: s, recipeVersion: cacheRecipeVersion,
+                metrics: [tile.minX, tile.minY, tile.width, tile.height,
+                          cap.minX, cap.minY, cap.width, cap.height, CGFloat(FixedChoices.splashMarkWidth)]
+            )
+            return dir.appending(path: key + ".bin")
+        }
+        if readCache, let cacheURL, let data = try? Data(contentsOf: cacheURL, options: .mappedIfSafe),
+           let bitmaps = SplashDiskCache.decodeBitmaps(data, expectedSizes: expected) {
+            return SplashFoldArt(base: bitmaps[0], shadow: bitmaps[1], front: bitmaps[2], back: bitmaps[3])
+        }
         let k = s * SplashLayout.unit
         let g = StemGeometry()
         func picture(_ frame: CGRect, _ draw: (CGContext) -> Void) -> SplashBitmap? {
@@ -434,6 +517,261 @@ nonisolated struct SplashFoldArt: Sendable {
                   SplashArt.linear(ctx, theme.curl, SplashTheme.curlStops, from: g.creasePoint,
                                    to: CGPoint(x: g.creasePoint.x + g.normal.x * reach, y: g.creasePoint.y + g.normal.y * reach))
               }) else { return nil }
-        return SplashFoldArt(base: base, shadow: shadow, front: front, back: back)
+        let foldArt = SplashFoldArt(base: base, shadow: shadow, front: front, back: back)
+        if let cacheURL {
+            SplashDiskCache.saveBitmaps(
+                [base, shadow, front, back], to: cacheURL, prefix: "fold", recipeVersion: cacheRecipeVersion,
+                synchronously: writeSynchronously
+            )
+        }
+        return foldArt
+    }
+}
+
+/// Isolation-safe disk cache for the splash's rendered bitmaps and compiled Metal pipeline archives.
+/// Lives in `TestIsolation.folder("SplashCache")` during isolated runs and in `Caches/SplashCache`
+/// otherwise; never touched on the main thread.
+nonisolated enum SplashDiskCache {
+    private static let bitmapMagic: UInt32 = 0x4253_4C50 // "PLSB"
+    /// Format v2 adds a 64-bit FNV-1a payload checksum at bytes 16..<24.
+    private static let bitmapFormatVersion: UInt32 = 2
+    static let bitmapHeaderBytes = 24
+    /// Maximum cached bitmap files kept per kind (`art` / `fold`): covers all 4 icon choices across 2 scales.
+    static let maxBitmapEntriesPerKind = 8
+
+    /// Skip persistent splash caching during `-PlainResetStore` launches so splash workers never
+    /// race async test-store deletion and cold-launch perf runs stay deterministic.
+    static func isEnabled(arguments: [String]) -> Bool {
+        !arguments.contains(TestIsolation.resetArgument)
+    }
+
+    static func directory() -> URL? {
+        if let isolated = TestIsolation.folder("SplashCache") { return isolated }
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appending(path: "SplashCache", directoryHint: .isDirectory)
+    }
+
+    /// Deterministic FNV-1a 64-bit hash (stable across launches, unlike `Hasher`).
+    struct FNV64 {
+        private(set) var state: UInt64 = 0xCBF2_9CE4_8422_2325
+
+        mutating func mix(bytes: UnsafeRawBufferPointer) {
+            for byte in bytes {
+                state ^= UInt64(byte)
+                state &*= 0x0000_0100_0000_01B3
+            }
+        }
+
+        mutating func mix(_ value: UInt64) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { mix(bytes: $0) }
+        }
+
+        mutating func mix(_ value: UInt32) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { mix(bytes: $0) }
+        }
+
+        mutating func mix(_ value: Double) {
+            mix(value.bitPattern)
+        }
+
+        mutating func mix(_ string: String) {
+            mix(UInt64(string.utf8.count))
+            for byte in string.utf8 {
+                state ^= UInt64(byte)
+                state &*= 0x0000_0100_0000_01B3
+            }
+        }
+
+        mutating func mix(_ color: SplashColor) {
+            mix(color.r)
+            mix(color.g)
+            mix(color.b)
+            mix(color.a)
+        }
+
+        mutating func mix(_ colors: [SplashColor]) {
+            mix(UInt64(colors.count))
+            for color in colors { mix(color) }
+        }
+
+        var hex: String { String(format: "%016llx", state) }
+    }
+
+    static func artKey(prefix: String, theme: SplashTheme, scale: CGFloat, recipeVersion: UInt32, metrics: [CGFloat]) -> String {
+        let scaleKey = Int((scale * 100).rounded())
+        var hash = FNV64()
+        hash.mix(recipeVersion)
+        hash.mix(UInt64(scaleKey))
+        hash.mix(theme.field)
+        hash.mix(theme.bloomNear)
+        hash.mix(theme.bloomFar)
+        hash.mix(theme.paper)
+        hash.mix(theme.paperWarm)
+        hash.mix(theme.flapShade)
+        hash.mix(theme.highlight)
+        hash.mix(theme.curl)
+        hash.mix(theme.sky)
+        hash.mix(theme.planet)
+        hash.mix(theme.rim)
+        hash.mix(theme.sun)
+        hash.mix(theme.glow)
+        for m in metrics { hash.mix(Double(m)) }
+        return "\(prefix)-v\(recipeVersion)-s\(scaleKey)-\(hash.hex)"
+    }
+
+    /// Hardware-accelerated SHA-256 (truncated to 64 bits) over raw bitmap payload bytes so
+    /// same-size pixel corruption is reliably detected on load with no linear XOR collisions.
+    static func payloadChecksum(_ buffer: UnsafeRawBufferPointer) -> UInt64 {
+        let digest = SHA256.hash(data: buffer)
+        return digest.withUnsafeBytes { raw in
+            UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: 0, as: UInt64.self))
+        }
+    }
+
+    static func encodeBitmaps(_ bitmaps: [SplashBitmap]) -> Data? {
+        var total = bitmapHeaderBytes
+        for bitmap in bitmaps {
+            let (pixels, o1) = bitmap.width.multipliedReportingOverflow(by: bitmap.height)
+            let (bytes, o2) = pixels.multipliedReportingOverflow(by: 4)
+            let (withHeader, o3) = bytes.addingReportingOverflow(8)
+            let (nextTotal, o4) = total.addingReportingOverflow(withHeader)
+            guard !o1, !o2, !o3, !o4, bitmap.bytes != nil else { return nil }
+            total = nextTotal
+        }
+        guard total <= Int(UInt32.max) else { return nil }
+        var data = Data()
+        data.reserveCapacity(total)
+        func append(_ value: UInt32) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        func append(_ value: UInt64) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        append(bitmapMagic)
+        append(bitmapFormatVersion)
+        append(UInt32(bitmaps.count))
+        append(UInt32(total))
+        append(UInt64(0)) // payload checksum patched below
+        for bitmap in bitmaps {
+            guard let bytes = bitmap.bytes else { return nil }
+            append(UInt32(bitmap.width))
+            append(UInt32(bitmap.height))
+            let rowBytes = bitmap.width * 4
+            if bitmap.bytesPerRow == rowBytes {
+                data.append(bytes.assumingMemoryBound(to: UInt8.self), count: rowBytes * bitmap.height)
+            } else {
+                for y in 0..<bitmap.height {
+                    data.append(bytes.advanced(by: y * bitmap.bytesPerRow).assumingMemoryBound(to: UInt8.self), count: rowBytes)
+                }
+            }
+        }
+        guard data.count == total else { return nil }
+        let checksum = data.withUnsafeBytes { raw in
+            payloadChecksum(UnsafeRawBufferPointer(rebasing: raw[bitmapHeaderBytes..<raw.count]))
+        }
+        var leChecksum = checksum.littleEndian
+        withUnsafeBytes(of: &leChecksum) { bytes in
+            data.replaceSubrange(16..<24, with: bytes)
+        }
+        return data
+    }
+
+    static func decodeBitmaps(_ data: Data, expectedSizes: [(width: Int, height: Int)]) -> [SplashBitmap]? {
+        data.withUnsafeBytes { raw -> [SplashBitmap]? in
+            guard raw.count >= bitmapHeaderBytes else { return nil }
+            let magic = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 0, as: UInt32.self))
+            let version = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self))
+            let count = Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self)))
+            let totalBytes = Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 12, as: UInt32.self)))
+            let storedChecksum = UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: 16, as: UInt64.self))
+            guard magic == bitmapMagic, version == bitmapFormatVersion, count == expectedSizes.count, totalBytes == raw.count else {
+                return nil
+            }
+            let payload = UnsafeRawBufferPointer(rebasing: raw[bitmapHeaderBytes..<raw.count])
+            guard payloadChecksum(payload) == storedChecksum else { return nil }
+            var offset = bitmapHeaderBytes
+            var out: [SplashBitmap] = []
+            out.reserveCapacity(count)
+            for expected in expectedSizes {
+                guard offset + 8 <= raw.count else { return nil }
+                let w = Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+                let h = Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset + 4, as: UInt32.self)))
+                offset += 8
+                guard w == expected.width, h == expected.height, w > 0, h > 0 else { return nil }
+                let (pixels, o1) = w.multipliedReportingOverflow(by: h)
+                let (byteCount, o2) = pixels.multipliedReportingOverflow(by: 4)
+                guard !o1, !o2, byteCount >= 0, offset + byteCount <= raw.count else { return nil }
+                let slice = UnsafeRawBufferPointer(rebasing: raw[offset..<(offset + byteCount)])
+                guard let bitmap = SplashBitmap(width: w, height: h, pixels: slice) else { return nil }
+                out.append(bitmap)
+                offset += byteCount
+            }
+            guard offset == raw.count else { return nil }
+            return out
+        }
+    }
+
+    static func saveBitmaps(
+        _ bitmaps: [SplashBitmap],
+        to url: URL,
+        prefix: String,
+        recipeVersion: UInt32,
+        synchronously: Bool
+    ) {
+        let write: @Sendable () -> Void = {
+            guard let data = encodeBitmaps(bitmaps) else { return }
+            let dir = url.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+            pruneBitmapCache(in: dir, keeping: url.lastPathComponent, prefix: prefix, recipeVersion: recipeVersion)
+        }
+        if synchronously {
+            write()
+        } else {
+            DispatchQueue.global(qos: .utility).async(execute: write)
+        }
+    }
+
+    /// Removes superseded recipe-version bitmap files for `prefix` and caps current-version entries
+    /// to `maxEntries` most recently modified files so cache growth stays bounded.
+    static func pruneBitmapCache(
+        in directory: URL,
+        keeping keepName: String,
+        prefix: String,
+        recipeVersion: UInt32,
+        maxEntries: Int = maxBitmapEntriesPerKind
+    ) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let kindPrefix = "\(prefix)-"
+        let versionPrefix = "\(prefix)-v\(recipeVersion)-"
+        var currentVersion: [(url: URL, modified: Date)] = []
+        for file in files {
+            let name = file.lastPathComponent
+            guard name.hasPrefix(kindPrefix), name.hasSuffix(".bin"), name != keepName else { continue }
+            if !name.hasPrefix(versionPrefix) {
+                try? fm.removeItem(at: file)
+                continue
+            }
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            currentVersion.append((file, modified))
+        }
+        let allowedOthers = max(0, maxEntries - 1)
+        guard currentVersion.count > allowedOthers else { return }
+        currentVersion.sort { lhs, rhs in
+            if lhs.modified != rhs.modified { return lhs.modified > rhs.modified }
+            return lhs.url.lastPathComponent > rhs.url.lastPathComponent
+        }
+        for stale in currentVersion.dropFirst(allowedOthers) {
+            try? fm.removeItem(at: stale.url)
+        }
     }
 }

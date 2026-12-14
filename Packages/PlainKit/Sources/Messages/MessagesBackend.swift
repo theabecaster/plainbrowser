@@ -87,6 +87,8 @@ protocol MessagesBackend: Sendable {
     /// Emits whether a remembered Sign Out intent currently quarantines the session (the UI keeps
     /// `.loading`, while extensions, subscribers, notifications and badge treat it as signed out).
     func signOutQuarantinedStream() -> AsyncStream<Bool>
+    /// The profile as last published, read at once; the event stream may deliver it later.
+    nonisolated var publishedProfile: MessagesProfile { get }
 
     /// The app became active or inactive: the event stream is held only while active.
     func setActive(_ active: Bool) async

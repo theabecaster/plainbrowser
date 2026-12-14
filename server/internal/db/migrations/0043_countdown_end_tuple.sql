@@ -3,7 +3,7 @@
 -- stored and detached purge retries reuse the exact tuple unchanged
 -- (docs/research/chat-timer-plan.md §13.5 rows 9-10, "The publisher").
 --
--- NUMBER 0042, the next free number after 0041_countdown_purge_key.
+-- NUMBER 0043, the next free number after 0042_countdown_purge_key.
 --
 -- Additive only: the old build never reads or writes these columns.
 

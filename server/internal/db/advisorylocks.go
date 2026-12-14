@@ -233,6 +233,16 @@ func XactLockKeyShared(ctx context.Context, q Querier, key int64) error {
 	return err
 }
 
+// XactLockKeysShared acquires transaction-scoped shared single-key advisory
+// locks for every key in keys, in slice order, in one round trip.
+func XactLockKeysShared(ctx context.Context, q Querier, keys []int64) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	_, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(k) FROM unnest($1::bigint[]) AS k`, keys)
+	return err
+}
+
 // TryXactLockKey attempts to acquire a transaction-scoped exclusive single-key
 // advisory lock without waiting.
 func TryXactLockKey(ctx context.Context, q Querier, key int64) (bool, error) {

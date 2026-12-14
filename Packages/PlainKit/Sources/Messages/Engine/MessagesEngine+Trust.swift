@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
@@ -28,6 +29,11 @@ extension MessagesEngine {
         // accepted yet) are tried again once its pin moves (review N7).
         let moved = s.trust[t.accountID] != t
         s.trust[t.accountID] = t
+        if t.accountID == s.own?.account,
+           let cached = s.cachedAccountKey, cached.key.publicKey != t.head.list.accountKey {
+            s.cachedAccountKey = nil
+            s.dataKeys = nil
+        }
         guard let store = s.store else { return }
         let now = nowMs
         let account = t.accountID
@@ -287,6 +293,12 @@ extension MessagesEngine {
         let answer: Wire.DevicesResponse = try await authed { token throws(APIError) in
             try await self.api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
         }
+        await applyDevicesResponse(answer, of: account, source: source)
+        return answer
+    }
+
+    /// Applies one fetched `/v1/accounts/{id}/devices` response sequentially to trust and prekey caches.
+    func applyDevicesResponse(_ answer: Wire.DevicesResponse, of account: ID16, source: ListSource? = nil) async {
         await noteHandle(answer.handle, of: account)
         if answer.deleted {
             var pinned = await pin(of: account)
@@ -299,12 +311,92 @@ extension MessagesEngine {
                 t.markDeleted()
                 await saveTrust(t)
             }
-            return answer
+            return
         }
-        guard let list = try? answer.list?.parsed(), list.list.accountID == account else { return answer }
+        guard let list = try? answer.list?.parsed(), list.list.accountID == account else { return }
         await offerList(list, of: account, source: source ?? .outOfBand(nowMs: nowMs))
         noteOffered(account, answer.devices ?? [])
-        return answer
+    }
+
+    /// Fetches `/v1/accounts/{id}/devices` for each unique account in `accounts` concurrently
+    /// (bounded to `FixedChoices.messagesDeviceFetchConcurrency`), returning answers in deterministic caller order
+    /// so the caller applies `offerList` sequentially without non-deterministic trust interleaving.
+    func fetchDevicesBatch(_ accounts: [ID16]) async -> [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)] {
+        var seen = Set<ID16>()
+        let ordered = accounts.filter { seen.insert($0).inserted }
+        guard !ordered.isEmpty else { return [] }
+        guard let s = scope, let token = s.token else {
+            return ordered.map { ($0, .failure(.noLocalToken)) }
+        }
+        if ordered.count == 1 {
+            let account = ordered[0]
+            do {
+                let answer: Wire.DevicesResponse = try await authed { tok throws(APIError) in
+                    try await self.api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: tok)
+                }
+                return [(account, .success(answer))]
+            } catch {
+                return [(account, .failure(error))]
+            }
+        }
+        let api = self.api
+        let limit = FixedChoices.messagesDeviceFetchConcurrency
+        let fetched = await withTaskGroup(of: (Int, Result<Wire.DevicesResponse, APIError>).self) { group in
+            var next = 0
+            var results = Array<Result<Wire.DevicesResponse, APIError>?>(repeating: nil, count: ordered.count)
+            let initial = min(limit, ordered.count)
+            while next < initial {
+                let idx = next
+                let account = ordered[idx]
+                next += 1
+                group.addTask {
+                    do {
+                        let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+                        return (idx, .success(answer))
+                    } catch let error as APIError {
+                        return (idx, .failure(error))
+                    } catch {
+                        return (idx, .failure(.transport))
+                    }
+                }
+            }
+            while let (idx, res) = await group.next() {
+                results[idx] = res
+                if next < ordered.count {
+                    let launchIdx = next
+                    let account = ordered[launchIdx]
+                    next += 1
+                    group.addTask {
+                        do {
+                            let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+                            return (launchIdx, .success(answer))
+                        } catch let error as APIError {
+                            return (launchIdx, .failure(error))
+                        } catch {
+                            return (launchIdx, .failure(.transport))
+                        }
+                    }
+                }
+            }
+            return results
+        }
+        let stillSameSession = s.live && s.token == token
+        var out: [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)] = []
+        out.reserveCapacity(ordered.count)
+        for (idx, account) in ordered.enumerated() {
+            let raw = fetched[idx] ?? .failure(.transport)
+            if case .failure(let error) = raw {
+                if stillSameSession {
+                    handleSessionError(error, token: token)
+                    out.append((account, .failure(error)))
+                } else {
+                    out.append((account, .failure(.transport)))
+                }
+            } else {
+                out.append((account, raw))
+            }
+        }
+        return out
     }
 
     func noteOffered(_ account: ID16, _ devices: [Wire.DeviceEntry]) {
@@ -650,20 +742,39 @@ extension MessagesEngine {
     func prepareOutOfBandActors(_ commits: [SignedCommit]) async -> Bool {
         await loadPins(commits.map(\.commit.actorAccount))
         var looked = Set<ID16>()
+        var toRefresh: [ID16] = []
         for c in commits {
             let account = c.commit.actorAccount, device = c.commit.actorDevice
             guard let t = trust[account], t.state != .changed, t.currentDeviceKey(device) == nil, !t.knowsDevice(device),
                   looked.insert(account).inserted
             else { continue }
-            _ = try? await refreshDevices(account)
+            toRefresh.append(account)
+        }
+        if !toRefresh.isEmpty {
+            let fetched = await fetchDevicesBatch(toRefresh)
+            guard scope != nil else { return false }
+            for (account, result) in fetched {
+                if case .success(let answer) = result {
+                    await applyDevicesResponse(answer, of: account, source: nil)
+                }
+            }
         }
         return !commits.contains { trust[$0.commit.actorAccount]?.state == .changed }
     }
 
     /// Makes sure a pin exists for each account, fetching the list of the ones never seen.
     func loadPins(_ accounts: some Sequence<ID16>) async {
-        for account in Set(accounts) where await pin(of: account) == nil {
-            _ = try? await refreshDevices(account)
+        var missing: [ID16] = []
+        for account in Set(accounts).sorted() where await pin(of: account) == nil {
+            missing.append(account)
+        }
+        guard !missing.isEmpty else { return }
+        let fetched = await fetchDevicesBatch(missing)
+        guard scope != nil else { return }
+        for (account, result) in fetched {
+            if case .success(let answer) = result {
+                await applyDevicesResponse(answer, of: account, source: nil)
+            }
         }
     }
 
@@ -671,8 +782,18 @@ extension MessagesEngine {
     /// bootstrap): a fetch that failed for want of the network throws, so the row waits and is
     /// tried again (review M6). An account the server refuses stays without a pin.
     func requirePins(_ accounts: some Sequence<ID16>) async throws(APIError) {
-        for account in Set(accounts) where await pin(of: account) == nil {
-            do { try await refreshDevices(account) } catch {
+        var missing: [ID16] = []
+        for account in Set(accounts).sorted() where await pin(of: account) == nil {
+            missing.append(account)
+        }
+        guard !missing.isEmpty else { return }
+        let fetched = await fetchDevicesBatch(missing)
+        guard scope != nil else { return }
+        for (account, result) in fetched {
+            switch result {
+            case .success(let answer):
+                await applyDevicesResponse(answer, of: account, source: nil)
+            case .failure(let error):
                 // No answer, a server error, a rate limit or a session to renew: wait. A refusal
                 // about the account itself is final.
                 if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }

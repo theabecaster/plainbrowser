@@ -1108,12 +1108,24 @@ extension MessagesEngine {
         }
         let others = copyTo.map { to in state.members.map(\.account).filter { $0 != to && $0 != own.account } } ?? []
         // Lists and prekeys: fetched when unknown or older than an hour (a prekey window is a week).
+        // Uncached/stale member fetches run concurrently (bounded) and apply sequentially in member order.
         let now = nowMs
+        var toRefresh: [ID16] = []
         for account in members {
             let fresh = offered[account].map { now - min(now, $0.at) < MessagesRules.hourMs } ?? false
             if trust[account] == nil { _ = await pin(of: account) }
             if trust[account] == nil || !fresh {
-                do { try await refreshDevices(account) } catch {
+                toRefresh.append(account)
+            }
+        }
+        if !toRefresh.isEmpty {
+            let fetched = await fetchDevicesBatch(toRefresh)
+            guard scope != nil else { throw SealRefusal.stopped }
+            for (account, result) in fetched {
+                switch result {
+                case .success(let answer):
+                    await applyDevicesResponse(answer, of: account, source: nil)
+                case .failure(let error):
                     if case .noLocalToken = error { throw SealRefusal.stopped }
                     if error.isUnknownOutcome { throw SealRefusal.offline }
                     if account == own.account { throw SealRefusal.cannotSend(error.code ?? "own_list") }

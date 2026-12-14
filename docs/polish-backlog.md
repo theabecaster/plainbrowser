@@ -56,6 +56,47 @@ New items go under "Open" or "New".
   bottom against `chat.composer.field`'s top; a bubble under the composer's bar but above the
   field passes. Give the composer an identifier XCUITest sees and compare with its top.
 
+### Tab close motion (2026-12-14, tab-close-motion)
+
+- **A split's half closing on screen has no close motion.** Closing the focused half of a split on
+  screen collapses the split through `beginPaneCollapse` (BrowserViewController+SplitEntry.swift),
+  which animates the panes' frames rather than transforms, and takes no leaving-page cover
+  (`PageCloseCovers` skips it when the split layout changes). Under Reduce Motion the collapse
+  drops its picture at once. Every other close now shrinks to `Motion.closeScale` and fades
+  (docs/ui-motion.md §3). Fix: give the collapse the cover's rise, shrink and fade over the
+  remaining page, transform and opacity only, with a crossfade under Reduce Motion. Found by Codex
+  review round 1.
+- **The "Tab closed / Reopen" toast wraps "Tab closed" onto two lines on the iPhone SE at Large
+  text.** Seen in the tab-close frame strips on `se` after a close; it predates this lane, which
+  does not touch `ShellToast` or its strings. Fix: fit the label on one line, by a tighter layout
+  or a shorter string, without truncating Reopen.
+- **Frame-strip captures under Reduce Motion never go idle at `-PlainAnimationSpeed 0.05`.** On
+  the `17-motion` matrix row, every XCUITest idle wait in `TabCloseCaptureTests` ran its full
+  ~120 s (the long press at 14 s, the Close Tab tap at 136 s, the next tap at 267 s), and the test
+  passed its 300 s allowance with no motion in the strip. Rows with normal motion go idle at once.
+  Which animation never settles under Reduce Motion is not yet known. Fix: find it (an Instruments
+  Core Animation trace on that row) and make it settle, or have captures under Reduce Motion run at
+  normal speed. Until then the Reduce Motion close (a 0.2 s `Motion.crossfade`) is covered by
+  `PageCloseCoversTests` and the strip and sidebar layout tests, not by a strip.
+- **The strip close shows a stray outlined box for about one frame.** In the iPad frame strip,
+  closing the selected tab C beside B: around the midpoint (frame 7 of 11), a second outlined box
+  with a × sits inside B's widening frame. It is not C's: everything C draws (outline, plate,
+  title, ×) lives in its `contentView`, which has already faded by then. It is most likely B's own
+  outline caught mid-relayout while B's width animates. Fix: trace what draws it (an Instruments
+  Core Animation capture of the strip close, or slowed frames with view debugging), then keep B's
+  outline in step with its frame.
+
+### Matrix tooling on test Mac 2 (2026-12-14, tab-close-motion)
+
+- **The Duo's inner rows can't be captured on test Mac 2.** `scripts/duo-fold.sh` fails to drive
+  Device Hub there with AppleScript error -1719, "Can't get menu bar 1 of process DeviceHub" (in
+  duo-fold.log). Then `scripts/matrix.sh --resizable`, the documented stand-in, shows an all-black
+  window: the capture tests find no controls ("menu.closeTab did not appear", "no hittable
+  closeTab button in gallery"), and every attachment is black. Fix: give Device Hub what it needs
+  there (an unlocked GUI session and Accessibility access for the runner, then a check), and make
+  the resizable stand-in draw the app. Until then, run duo-inner rows on this Mac's simulator slot
+  (`matrix.sh --host local --rows duo-inner`).
+
 ### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
 
 - **Passport's found card is full screen on a phone on its side** (2026-12-11, fix-page-sheet-landscape): a SwiftUI sheet sized to its content (`.presentationDetents([.height])`), and SwiftUI has no edge-attached setting for a sheet in compact height, so it fills the screen there; its Done button closes it. Kept as is (lead). UIKit sheets sized to their content go through `fitContent` (docs/decisions.md, "Content-sized sheets stay on the bottom edge").

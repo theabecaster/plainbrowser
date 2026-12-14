@@ -170,6 +170,13 @@ public final class SpringDriver {
         }
     }
 
+    /// Advances a running spring by `delta` seconds without a display link, so tests can sample
+    /// and settle frame-driven motion deterministically.
+    @_spi(Testing) public func stepForTesting(by delta: TimeInterval) {
+        guard isRunning else { return }
+        step(to: lastTime + delta)
+    }
+
     private func velocity(at time: TimeInterval) -> CGFloat {
         guard isRunning else { return 0 }
         return spring.velocity(target: target - origin, initialVelocity: initialVelocity, time: time - startTime)

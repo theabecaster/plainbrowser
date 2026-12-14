@@ -3446,5 +3446,61 @@ import Testing
             #expect(model.threads[0].root.replyCount == 26, "confirmed own reply does not add to the server count")
         }
     }
+
+    @Test func windowScrollAnchorPreservesVisibleRowAcrossWindowReplacement() async {
+        func thread(_ comment: SiteComment) -> SiteCommentThread { SiteCommentThread(root: comment) }
+        let a = SiteComment(authorID: "a", handle: "ana", body: "a", created: Date())
+        let b = SiteComment(authorID: "b", handle: "bob", body: "b", created: Date())
+        let c = SiteComment(authorID: "c", handle: "cat", body: "c", created: Date())
+        let d = SiteComment(authorID: "d", handle: "dan", body: "d", created: Date())
+        let x = SiteComment(authorID: "x", handle: "xen", body: "x", created: Date())
+
+        let previous = [a.id, b.id, c.id, d.id]
+        let visible: Set<UUID> = [c.id, d.id]
+
+        // Unchanged prefix above the leading visible thread: no scroll jump.
+        #expect(SiteCommentsModel.windowScrollAnchor(
+            previous: previous, current: [thread(a), thread(b), thread(c), thread(d), thread(x)], visible: visible
+        ) == nil)
+
+        // Insertion above the leading visible thread: anchor on `c`.
+        #expect(SiteCommentsModel.windowScrollAnchor(
+            previous: previous, current: [thread(x), thread(a), thread(b), thread(c), thread(d)], visible: visible
+        ) == c.id)
+
+        // Same-length replacement above the leading visible thread: still anchor on `c`.
+        #expect(SiteCommentsModel.windowScrollAnchor(
+            previous: previous, current: [thread(a), thread(x), thread(c), thread(d)], visible: visible
+        ) == c.id)
+
+        // Leading visible thread removed: fall back to the next surviving visible thread `d`.
+        #expect(SiteCommentsModel.windowScrollAnchor(
+            previous: previous, current: [thread(a), thread(b), thread(d)], visible: visible
+        ) == d.id)
+
+        // No surviving visible threads or empty visible set: no anchor.
+        #expect(SiteCommentsModel.windowScrollAnchor(
+            previous: previous, current: [thread(a), thread(b)], visible: visible
+        ) == nil)
+        #expect(SiteCommentsModel.windowScrollAnchor(
+            previous: previous, current: [thread(x), thread(a), thread(b), thread(c), thread(d)], visible: []
+        ) == nil)
+
+        // Integration: a live window re-read records `previousWindowThreadIDs` right before bumping `windowVersion`.
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [a, b, c, d])]
+        let model = model(client)
+        defer { model.close() }
+        await model.load()
+        let beforeVersion = model.windowVersion
+
+        client.pages = [nil: SiteCommentsPage(comments: [x, a, b, c, d])]
+        model.friendsChanged(blocksChanged: ["other"])
+        await until { model.windowVersion > beforeVersion && model.isIdleForTesting }
+        #expect(model.previousWindowThreadIDs == [a.id, b.id, c.id, d.id])
+        #expect(SiteCommentsModel.windowScrollAnchor(
+            previous: model.previousWindowThreadIDs, current: model.threads, visible: visible
+        ) == c.id)
+    }
 }
 #endif

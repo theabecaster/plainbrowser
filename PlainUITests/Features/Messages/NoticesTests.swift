@@ -86,6 +86,72 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(secondToast.waitFor(timeout: 15), "the second removal's toast shows in the new open")
     }
 
+    /// Under a top bar, a cold launch into search (address field focused, keyboard up) shows the
+    /// Notices toast above the keyboard and hittable, not hidden under it (I1).
+    func testRemovalToastShowsAboveTheKeyboardUnderATopBar() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainNotices", "removed-held"]
+        app.launch()
+
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 10), "launch opens straight into search")
+        // Decide from the launched UI, never from the device model; skip only when chrome is at the bottom.
+        try XCTSkipUnless(app.chromeOnTop, "top-bar toast placement applies only when chrome is on top")
+        XCTAssertLessThan(field.frame.midY, app.windowFrame.midY, "top-bar address field sits in the top half of the window")
+
+        if !waitUntil(timeout: 5, { field.hasKeyboardFocus }) {
+            field.tap()
+            XCTAssertTrue(waitUntil(timeout: 5) { field.hasKeyboardFocus }, "the address field has keyboard focus")
+        }
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { keyboard.exists && keyboard.frame.height > 120 },
+            "the keyboard is up: exists=\(keyboard.exists) frame=\(keyboard.frame)"
+        )
+        keyboard.waitForStableFrame(timeout: 3)
+
+        func releaseReads() {
+            CFNotificationCenterPostNotification(
+                CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("dev.plain.noticesRelease" as CFString), nil, nil, true
+            )
+        }
+        let toastText = app.staticTexts["Plain removed your comment on example.com"]
+        let toastContainer = app.otherElements["toast"].firstMatch
+        let toastButton = app.buttons["toastButton"]
+        releaseReads()
+        XCTAssertTrue(
+            waitUntil(timeout: 15) {
+                if toastText.exists { return true }
+                releaseReads()
+                return false
+            },
+            "the removal's toast shows while the search keyboard is up"
+        )
+
+        XCTAssertTrue(toastContainer.waitFor(timeout: 3), "the toast container exists")
+
+        // Wait for the toast's entrance slide to settle before comparing frames.
+        let settledAbove = waitUntil(timeout: 3) {
+            guard toastContainer.exists, keyboard.exists else { return false }
+            let tf = toastContainer.frame, kf = keyboard.frame
+            return !tf.isEmpty && kf.height > 120 && tf.maxY <= kf.minY
+        }
+        XCTAssertTrue(field.hasKeyboardFocus, "the address field still has keyboard focus while the toast shows")
+        let keyboardFrame = keyboard.frame
+        XCTAssertTrue(
+            keyboard.exists && keyboardFrame.height > 120,
+            "the keyboard is still up while the toast shows: exists=\(keyboard.exists) frame=\(keyboardFrame)"
+        )
+        let toastFrame = toastContainer.frame
+        XCTAssertFalse(toastFrame.isEmpty, "the toast container has a non-empty frame")
+        XCTAssertTrue(
+            settledAbove && toastFrame.maxY <= keyboardFrame.minY,
+            "toast container must sit above the keyboard: toast=\(toastFrame) keyboard=\(keyboardFrame)"
+        )
+        XCTAssertTrue(toastContainer.isHittable, "the toast container is hittable above the keyboard")
+        XCTAssertTrue(toastButton.exists && toastButton.isHittable, "the toast's Show button is hittable above the keyboard")
+    }
+
     /// A hold is listed, quietly: no toast, the row on the Passport, Appeal at once.
     func testHoldIsListedWithoutToast() throws {
         let app = launchShell("hidden")

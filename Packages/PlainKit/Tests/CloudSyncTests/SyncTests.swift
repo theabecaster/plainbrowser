@@ -91,6 +91,32 @@ import Testing
         #expect(try await b.database.favorites().map(\.title) == ["three", "one", "two"])
     }
 
+    @Test func aBatchOfFavoritesOrderAndDeletionsSyncsCleanly() async throws {
+        let (a, b) = try await pair()
+        for index in 0..<15 {
+            try await a.database.addFavorite(url: url("item-\(index)"), title: "Item \(index)")
+        }
+        let last = try #require(try await a.database.favorite(for: url("item-14")))
+        try await a.database.moveFavorite(id: last.id!, to: 0)
+        await a.sync(server)
+        await b.sync(server)
+        let expected = try await a.database.favorites().map(\.url)
+        #expect(try await b.database.favorites().map(\.url) == expected)
+        #expect(try await b.database.favorites().map(\.position) == Array(0..<15))
+        #expect(try await a.database.syncOutbox().isEmpty)
+        #expect(try await b.database.syncOutbox().isEmpty)
+
+        for index in 0..<5 {
+            try await a.database.removeFavorite(url: url("item-\(index)"))
+        }
+        await a.sync(server)
+        await b.sync(server)
+        let remaining = try await b.database.favorites()
+        #expect(remaining.map(\.url) == (try await a.database.favorites().map(\.url)))
+        #expect(remaining.map(\.position) == Array(0..<10))
+        #expect(try await b.database.syncOutbox().isEmpty)
+    }
+
     @Test func anotherAccountNeverReceivesWhatWasHereBefore() async throws {
         let a = try FakeDevice("A", server: server)
         try await a.database.addFavorite(url: url("old"), title: "Old")
@@ -358,6 +384,54 @@ import Testing
         #expect(a.transport.zoneDeletes.isEmpty) // sent
         await b.fetch(from: server)
         #expect(b.host.deleted == [work])
+    }
+
+    @Test func newProfileAndItsDataInTheSameFetchBatchAreApplied() async throws {
+        let (a, b) = try await pair()
+        let c = try FakeDevice("C", server: server)
+        await c.start()
+
+        let work = UUID()
+        try await a.database.insertTestProfile(id: work, name: "Work", position: 1)
+        a.host.addProfile(work)
+        let aWork = try #require(await a.host.database(for: work))
+        try await aWork.addFavorite(url: url("work-fav"), title: "Work Fav")
+        await a.send(to: server)
+
+        // Deliver the profile's data BEFORE its profile record in the same fetch batch.
+        let unseenB = server.takeUnseen("B")
+        let dataFirst = unseenB.modified.filter { $0.recordType != SyncRecordType.profile }
+            + unseenB.modified.filter { $0.recordType == SyncRecordType.profile }
+        await b.coordinator.fetched(modifications: dataFirst, deletions: [])
+        #expect(b.host.applied.map(\.id).contains(work))
+        #expect(!(await b.coordinator.mustRefetch))
+        let bWork = try #require(await b.host.database(for: work))
+        #expect(try await bWork.favorites().map(\.url) == [url("work-fav")])
+
+        // When the new profile's database fails to open, installing the profile first ensures
+        // `unavailable()` recognizes it and sets `mustRefetch` instead of silently skipping.
+        c.host.setUnavailable(work, true)
+        let unseenC = server.takeUnseen("C")
+        await c.coordinator.fetched(modifications: unseenC.modified, deletions: [])
+        #expect(c.host.applied.map(\.id).contains(work))
+        #expect(await c.coordinator.mustRefetch)
+    }
+
+    @Test func anUndecodableOutboxItemDoesNotStallOtherItems() async throws {
+        let (a, b) = try await pair()
+        try await a.database.saveForLater(SavedPage(url: url("corrupt"), title: "Corrupt"))
+        try await a.database.addFavorite(url: url("good"), title: "Good")
+        try await a.database.writer.write { db in
+            try db.execute(
+                sql: "UPDATE readingListItem SET addedAt = 'not-a-date' WHERE url = ?",
+                arguments: [url("corrupt").absoluteString])
+        }
+        await a.sync(server)
+        await b.sync(server)
+        #expect(try await b.database.favorites().map(\.url) == [url("good")])
+        // The undecodable reading-list item stays queued rather than being dropped or stalling favorites.
+        let remainingKinds = try await a.database.syncOutbox().map(\.entity.kind)
+        #expect(remainingKinds.contains(.readingItem))
     }
 
     // MARK: Accounts and errors

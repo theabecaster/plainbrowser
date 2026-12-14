@@ -248,19 +248,41 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 			return err
 		}
 		before := bytes
+		// Deduplicate within the batch keeping the first occurrence in request
+		// order, matching sequential INSERT ... ON CONFLICT DO NOTHING.
+		seen := make(map[string]struct{}, len(req.Records))
+		recIDs := make([][]byte, 0, len(req.Records))
+		blobs := make([][]byte, 0, len(req.Records))
 		for _, rec := range req.Records {
-			tag, err := tx.Exec(ctx, `INSERT INTO history_records (account_id, pos, record_id, blob)
-				SELECT $1, $2, $3, $4 WHERE NOT EXISTS (SELECT 1 FROM history_forgotten WHERE account_id = $1 AND record_id = $3)
-				ON CONFLICT (account_id, record_id) DO NOTHING`, sess.Account, head+1, []byte(rec.ID), []byte(rec.Blob))
-			if err != nil {
-				return err
+			k := string(rec.ID)
+			if _, dup := seen[k]; dup {
+				continue
 			}
-			if tag.RowsAffected() == 1 {
-				head++
-				bytes += int64(len(rec.Blob)) + historyRowOverhead
-				stored++
-			}
+			seen[k] = struct{}{}
+			recIDs = append(recIDs, []byte(rec.ID))
+			blobs = append(blobs, []byte(rec.Blob))
 		}
+		var addedCount, addedBytes int64
+		if err := tx.QueryRow(ctx, `WITH input AS (
+				SELECT record_id, blob, ord
+				FROM unnest($2::bytea[], $3::bytea[]) WITH ORDINALITY AS t(record_id, blob, ord)),
+			fresh AS (
+				SELECT record_id, blob, row_number() OVER (ORDER BY ord) AS rn
+				FROM input i
+				WHERE NOT EXISTS (SELECT 1 FROM history_forgotten f WHERE f.account_id = $1 AND f.record_id = i.record_id)
+				  AND NOT EXISTS (SELECT 1 FROM history_records r WHERE r.account_id = $1 AND r.record_id = i.record_id)),
+			ins AS (
+				INSERT INTO history_records (account_id, pos, record_id, blob)
+				SELECT $1, $4 + rn, record_id, blob FROM fresh
+				ON CONFLICT (account_id, record_id) DO NOTHING
+				RETURNING octet_length(blob) + $5 AS n)
+			SELECT count(*), coalesce(sum(n), 0)::bigint FROM ins`,
+			sess.Account, recIDs, blobs, head, historyRowOverhead).Scan(&addedCount, &addedBytes); err != nil {
+			return err
+		}
+		head += addedCount
+		bytes += addedBytes
+		stored = int(addedCount)
 		// Over the account's cap: the oldest records go first, just enough of them; floor says
 		// where the log now starts.
 		if bytes > accountCap {

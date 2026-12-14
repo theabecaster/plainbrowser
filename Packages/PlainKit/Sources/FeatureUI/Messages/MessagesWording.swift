@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Every string of the Messages interface (`messages-placement.md` §9, "String inventory").
 nonisolated enum MessagesWording {
@@ -405,11 +406,123 @@ nonisolated enum MessagesWording {
 /// Dates as the list and the conversation say them. The formatters are made once: creating one
 /// costs about a millisecond.
 nonisolated enum MessagesDates {
-    nonisolated(unsafe) private static let time: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        return formatter
+    /// Time formatting has minute granularity (at most 1,440 strings for one locale and time zone).
+    /// Caching by local minute-of-day turns thousands of formatter calls during chat measurement
+    /// into lock-guarded array lookups, while resetting whenever locale, 12h/24h, or time zone
+    /// changes.
+    nonisolated struct TimeCache: @unchecked Sendable {
+        var formatter: DateFormatter
+        var byMinute: [String?]
+        var offsetStart: TimeInterval = .infinity
+        var offsetEnd: TimeInterval = -.infinity
+        var offsetSeconds = 0
+        var timeZoneID: String
+        var localeID: String
+        var hourCycle: Locale.HourCycle
+        let tracksSystemEnvironment: Bool
+
+        init() {
+            let tz = TimeZone.autoupdatingCurrent
+            let locale = Locale.autoupdatingCurrent
+            timeZoneID = tz.identifier
+            localeID = locale.identifier
+            hourCycle = locale.hourCycle
+            tracksSystemEnvironment = true
+            formatter = Self.makeSystemFormatter(timeZoneID: timeZoneID)
+            byMinute = Array(repeating: nil, count: 1440)
+        }
+
+        /// Explicit time zone and locale instance for deterministic DST and 12h/24h tests.
+        init(timeZone: TimeZone, locale: Locale) {
+            timeZoneID = timeZone.identifier
+            localeID = locale.identifier
+            hourCycle = locale.hourCycle
+            tracksSystemEnvironment = false
+            let formatter = DateFormatter()
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            formatter.timeZone = timeZone
+            formatter.locale = locale
+            self.formatter = formatter
+            byMinute = Array(repeating: nil, count: 1440)
+        }
+
+        mutating func reset() {
+            if tracksSystemEnvironment {
+                let tz = TimeZone.autoupdatingCurrent
+                let locale = Locale.autoupdatingCurrent
+                timeZoneID = tz.identifier
+                localeID = locale.identifier
+                hourCycle = locale.hourCycle
+                formatter = Self.makeSystemFormatter(timeZoneID: timeZoneID)
+            }
+            byMinute = Array(repeating: nil, count: 1440)
+            offsetStart = .infinity
+            offsetEnd = -.infinity
+            offsetSeconds = 0
+        }
+
+        mutating func format(_ date: Date) -> String {
+            if tracksSystemEnvironment {
+                let currentTZ = TimeZone.autoupdatingCurrent.identifier
+                let currentLocale = Locale.autoupdatingCurrent
+                if currentTZ != timeZoneID
+                    || currentLocale.identifier != localeID
+                    || currentLocale.hourCycle != hourCycle {
+                    reset()
+                }
+            }
+            let t = date.timeIntervalSinceReferenceDate
+            guard t.isFinite, abs(t) < 1e15 else {
+                return formatter.string(from: date)
+            }
+            let offset: Int
+            if t >= offsetStart && t < offsetEnd {
+                offset = offsetSeconds
+            } else {
+                let tz = formatter.timeZone ?? .current
+                let off = tz.secondsFromGMT(for: date)
+                let next = tz.nextDaylightSavingTimeTransition(after: date)?.timeIntervalSinceReferenceDate ?? .infinity
+                if next == offsetEnd && off == offsetSeconds {
+                    offsetStart = min(offsetStart, t)
+                } else {
+                    offsetStart = t
+                    offsetEnd = next
+                    offsetSeconds = off
+                }
+                offset = off
+            }
+            let wholeSeconds = Int64(floor(t))
+            let localSeconds = wholeSeconds + Int64(offset)
+            let secInDay = ((localSeconds % 86400) + 86400) % 86400
+            let minute = Int(secInDay / 60)
+            if let cached = byMinute[minute] { return cached }
+            let formatted = formatter.string(from: date)
+            byMinute[minute] = formatted
+            return formatted
+        }
+
+        private static func makeSystemFormatter(timeZoneID: String) -> DateFormatter {
+            let formatter = DateFormatter()
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            if let fixed = TimeZone(identifier: timeZoneID) {
+                formatter.timeZone = fixed
+            }
+            return formatter
+        }
+    }
+
+    private static let timeCache: OSAllocatedUnfairLock<TimeCache> = {
+        let lock = OSAllocatedUnfairLock(initialState: TimeCache())
+        let center = NotificationCenter.default
+        _ = center.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: nil) { _ in
+            lock.withLock { $0.reset() }
+        }
+        _ = center.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil) { _ in
+            lock.withLock { $0.reset() }
+        }
+        return lock
     }()
 
     nonisolated(unsafe) private static let weekday: DateFormatter = {
@@ -430,8 +543,15 @@ nonisolated enum MessagesDates {
         return formatter
     }()
 
-    /// DateFormatter is safe to read from several threads; these are never changed after setup.
-    static func time(_ date: Date) -> String { time.string(from: date) }
+    /// Thread-safe, minute-bucketed short time formatting (at most 1,440 formatted strings per
+    /// locale/time zone).
+    static func time(_ date: Date) -> String {
+        timeCache.withLock { $0.format(date) }
+    }
+
+    static func resetTimeCache() {
+        timeCache.withLock { $0.reset() }
+    }
 
     /// The day as a separator says it: Today, Yesterday, the weekday within a week, then the date.
     static func day(_ date: Date, now: Date, calendar: Calendar = .current) -> String {

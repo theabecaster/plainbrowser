@@ -117,9 +117,11 @@
         "HapticsTests",
         "WindowControlsTests",
         "TopBarOrderTests",
+        "DuoStatusCornerTests",
         "StickyHeaderTests",
         "LargeContentViewerTests",
-        "BarScrollMotionTests"
+        "BarScrollMotionTests",
+        "NoticesTests/testRemovalToastShowsAboveTheKeyboardUnderATopBar"
       ]
     },
     "tabs": {
@@ -165,10 +167,12 @@
         "TabsTests",
         "ShortTitleCaptureTests",
         "GalleryFeelCaptureTests",
+        "TabCloseCaptureTests",
         "TabCloseTests",
         "NewTabTests",
         "EmptyTabCardTests",
         "TabSearchTests",
+        "StripSwitchToTabTests",
         "CardsArchiveTests"
       ]
     },

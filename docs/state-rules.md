@@ -56,7 +56,11 @@ the state of the app."
    `others`, it is a card in the switcher (a calm "New Tab" card: its start screen in miniature, in
    its mode's look, with the same page-to-card motion as a page), a row in the strip and the
    sidebar, and a neighbour for the bar swipe. New Tab always adds a tab, from an empty tab too.
-   Leaving an empty tab keeps it; it is restored at launch like any regular tab. Two things set it
+   Leaving an empty tab keeps it; it is restored at launch like any regular tab. One exception:
+   picking Switch to Tab from an empty tab's field closes that empty tab with no trace (no
+   Reopen), as Safari does, because the tab was only the way to the open one (owner report,
+   2026-12-14; docs/decisions.md, "Switch to Tab closes the empty tab it started from"); a split's
+   empty half stays with its split. Two things set it
    apart, both because it has nothing in it: its close offers no Reopen (nothing to bring back),
    and a New Tab whose field closes with nothing typed simply stays, on its start screen (owner,
    2026-11-30: "It stays"). From 2026-11-28 to 2026-11-30 that close cancelled the New Tab: the
@@ -690,6 +694,7 @@ one toast for the batch, nothing in private.
 | Next | Only when the closed tab was on screen: its opener (a child still on its first page), else the right neighbour, else the left one. A tab closed off screen (a card, a row, the unfocused half's own ×) changes nothing on screen besides its own pane. |
 | Undo | A close that made a batch (a regular tab with a page) registers ⌘Z and shake for exactly that batch, from every surface, Back and `window.close()` included; Reopen Closed Tab reaches it too. |
 | Toast | The Reopen toast for a close by hand (the switcher shows its own); none for Back, `window.close()` or a tab an app took the link of ("Links that belong to an app"). A toast is bound to its batch: Reopen brings back that close, never a later one. |
+| Motion | The tab on screen leaves with the close motion (rises `Motion.rowRise`, shrinks to `Motion.closeScale`, fades on `Motion.surfaceLeave`) over the next tab, already live; Reduce Motion: a 0.2 s fade; signpost `tab.closeMotion` `"page"`. |
 | Private | Tab undo is off while the window is private: no Reopen Closed Tab in the menus or on the start screen, no ⌘Z or shake, and a Reopen toast left from a regular close does nothing. It would leave private to bring back a regular tab. |
 
 ### Sheets (Sheet mode)

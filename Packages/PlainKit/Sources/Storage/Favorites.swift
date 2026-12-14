@@ -133,55 +133,71 @@ extension AppDatabase {
         guard !words.isEmpty else { return [] }
         let addressOnly = text.count < FixedChoices.minTitleSearchLength
         // An import can bring thousands of favorites (`FixedChoices.importMaxFavorites`), so SQLite
-        // narrows them first: a typed ASCII word must appear in the address or title, ignoring
-        // ASCII case (`LIKE`). Rows it can't judge pass through to the exact check below: any
-        // with a character past ASCII (folding could make it match) or a percent escape in the
-        // address (decoded before matching). Words past ASCII skip the narrowing.
-        var filters: [String] = []
-        var arguments: [String] = []
+        // narrows them first on `favorite` BEFORE joining `historyPlace`: a typed ASCII word must
+        // appear in the address or title, ignoring ASCII case (`LIKE`). Rows it can't judge pass
+        // through to the exact check below: any with a character past ASCII (folding could make it
+        // match) or a percent escape in the address (decoded before matching). Words past ASCII
+        // skip the narrowing.
         func escaped(_ word: String) -> String {
             word.replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
         }
         // An address that starts with `text`: right after the scheme or a user name, or after
         // `www.` there (`HistoryPlace.searchableAddress` and `addressKey` drop both).
-        let leadCondition = "(" + Array(repeating: "url LIKE ? ESCAPE '\\'", count: 4).joined(separator: " OR ") + ")"
+        let leadCondition = "(" + Array(repeating: "f.url LIKE ? ESCAPE '\\'", count: 4).joined(separator: " OR ") + ")"
         func leadPatterns(_ text: String) -> [String] {
             ["%://", "%://www.", "%@", "%@www."].map { $0 + escaped(text) + "%" }
         }
+        let narrowing: String
+        var arguments: [String] = []
+        let cacheable: Bool
         if addressOnly {
             // The first word starts the address: right after the scheme, or after its `www.`.
+            // Only `f.url` is tested, so SQLite filters `favorite` before joining `historyPlace`.
             if let word = words.first, word.allSatisfy(\.isASCII) {
-                filters.append(leadCondition)
-                arguments += leadPatterns(word)
+                narrowing = """
+                    (\(leadCondition))
+                       OR f.url GLOB '*[^ -~]*' OR instr(f.url, '%') > 0
+                    """
+                arguments = leadPatterns(word)
+            } else {
+                narrowing = ""
             }
+            cacheable = true
         } else {
-            for word in words where word.allSatisfy(\.isASCII) {
-                filters.append("haystack LIKE ? ESCAPE '\\'")
-                arguments.append("%" + escaped(word) + "%")
+            let asciiWords = words.filter { $0.allSatisfy(\.isASCII) }
+            if !asciiWords.isEmpty {
+                // Split on `f.title IS NULL` so SQLite evaluates the `f`-only conjunct before
+                // probing `historyPlace` (almost all favorites have a title); rows without a
+                // favorite title fall through to check `p.title` after the LEFT JOIN.
+                let favFilters = asciiWords.map { _ in "(f.url || ' ' || f.title) LIKE ? ESCAPE '\\'" }.joined(separator: " AND ")
+                let joinFilters = asciiWords.map { _ in "(f.url || ' ' || COALESCE(p.title, '')) LIKE ? ESCAPE '\\'" }.joined(separator: " AND ")
+                narrowing = """
+                    (f.title IS NULL OR (\(favFilters)) OR (f.url || ' ' || f.title) GLOB '*[^ -~]*' OR instr(f.url, '%') > 0)
+                      AND (f.title IS NOT NULL OR (\(joinFilters)) OR (f.url || ' ' || COALESCE(p.title, '')) GLOB '*[^ -~]*' OR instr(f.url, '%') > 0)
+                    """
+                let patterns = asciiWords.map { "%" + escaped($0) + "%" }
+                arguments = patterns + patterns
+            } else {
+                narrowing = ""
             }
+            cacheable = asciiWords.count <= FixedChoices.favoriteSearchCachedWordLimit
         }
-        let narrowing = filters.isEmpty ? "" : """
-            (\(filters.joined(separator: " AND ")))
-               OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0
-            """
         /// The favorites, in the order the address bar ranks them (frecency, then their order),
-        /// narrowed by `condition` (SQL over `url` and `haystack`).
-        func cursor(_ condition: String, _ values: [String]) throws -> RowCursor {
-            try Row.fetchCursor(
-                db,
-                sql: """
-                SELECT url, title, frecency, position FROM (
-                    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,
-                           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack
-                    FROM \(Schema.favorite) f
-                    LEFT JOIN \(Schema.historyPlace) p ON p.url = f.url
-                )
-                \(condition.isEmpty ? "" : "WHERE " + condition)
-                ORDER BY frecency IS NULL, frecency DESC, position
-                """,
-                arguments: StatementArguments(values)
-            )
+        /// narrowed by `condition`.
+        func cursor(_ condition: String, _ values: [String], cache: Bool) throws -> RowCursor {
+            let whereClause = condition.isEmpty ? "" : "\nWHERE \(condition)"
+            let sql = """
+                SELECT f.url, COALESCE(f.title, p.title), p.frecency, f.position
+                FROM \(Schema.favorite) f
+                LEFT JOIN \(Schema.historyPlace) p ON p.url = f.url\(whereClause)
+                ORDER BY p.frecency IS NULL, p.frecency DESC, f.position
+                """
+            if cache {
+                let statement = try db.cachedStatement(sql: sql)
+                return try Row.fetchCursor(statement, arguments: StatementArguments(values))
+            }
+            return try Row.fetchCursor(db, sql: sql, arguments: StatementArguments(values))
         }
         /// The row as a candidate when it matches the typed words exactly; nil otherwise.
         func match(_ row: Row) -> (candidate: PageCandidate, position: Int, key: String)? {
@@ -219,16 +235,18 @@ extension AppDatabase {
         // address starts with the text, and, while the text is still a host, that host's own page.
         let prefix = AddressBarSuggestions.normalizedPrefix(text.trimmingCharacters(in: .whitespacesAndNewlines))
         var lead: String?
-        let rows = try cursor(narrowing, arguments)
         var cut = false
-        while let row = try rows.next() {
-            guard let found = match(row) else { continue }
-            guard matches.count < limit || pages[found.key] != nil else {
-                cut = true
-                break
+        do {
+            let rows = try cursor(narrowing, arguments, cache: cacheable)
+            while let row = try rows.next() {
+                guard let found = match(row) else { continue }
+                guard matches.count < limit || pages[found.key] != nil else {
+                    cut = true
+                    break
+                }
+                if lead == nil, let prefix, found.key.hasPrefix(prefix) { lead = found.key }
+                keep(found)
             }
-            if lead == nil, let prefix, found.key.hasPrefix(prefix) { lead = found.key }
-            keep(found)
         }
         // Past the cut, that top hit is kept whatever ranks above it: read only when the pages
         // kept have none (the first one in this order is the address bar's).
@@ -240,7 +258,7 @@ extension AppDatabase {
                     condition = condition.isEmpty ? leadCondition : "(\(condition)) AND \(leadCondition)"
                     values += leadPatterns(prefix)
                 }
-                let leads = try cursor(condition, values)
+                let leads = try cursor(condition, values, cache: cacheable)
                 while let row = try leads.next() {
                     guard let found = match(row), found.key.hasPrefix(prefix) else { continue }
                     keep(found)
@@ -254,7 +272,7 @@ extension AppDatabase {
             if let lead, !prefix.contains("/"), !prefix.contains("?") {
                 let host = AddressBarSuggestions.siteKey(lead)
                 if host.hasPrefix(prefix), lead != host, pages[host] == nil {
-                    let site = try cursor("url LIKE ? ESCAPE '\\'", ["%" + escaped(host) + "%"])
+                    let site = try cursor("f.url LIKE ? ESCAPE '\\'", ["%" + escaped(host) + "%"], cache: true)
                     while let row = try site.next() {
                         if let root = match(row), root.key == host { keep(root); break }
                     }

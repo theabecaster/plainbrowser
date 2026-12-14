@@ -418,13 +418,18 @@ final class EngineTabs {
         pool.close(tab, keepingSavedState: false)
     }
 
+    /// Moves the window's selection to `tab`. The lists (strip, sidebar, switcher) draw the
+    /// selection from the store, so a change of it is a change they must hear of; `scheduleChange`
+    /// coalesces per run-loop turn.
     func select(_ tab: Tab, pickingProfile: Bool = false) {
-        guard store.selectedTabID(in: window) != tab.id else { return }
+        let before = store.selectedTabID(in: window)
+        guard before != tab.id else { return }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSelect, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.tabSelect, interval) }
         store.select(tab.id, pickingProfile: pickingProfile)
         checkProfile()
+        if store.selectedTabID(in: window) != before { scheduleChange() }
     }
 
     // MARK: Panes

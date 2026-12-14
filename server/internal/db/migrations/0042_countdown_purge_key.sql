@@ -2,7 +2,7 @@
 -- (account deletion, expiry sweep) so purge broadcasts and channel deletions
 -- serialize under the countdown's publish advisory lock (§13.5 row 9).
 --
--- NUMBER 0041, the next free number after 0040_countdown_activity_tag.
+-- NUMBER 0042, the next free number after 0041_countdown_activity_tag.
 --
 -- Additive only: the old build never reads or writes this column.
 

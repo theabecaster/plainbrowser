@@ -421,4 +421,15 @@ CREATE TRIGGER trust_conversation_ad AFTER DELETE ON conversation BEGIN
   UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
 END;
 """
+
+    /// High-impact lookup indexes for unresolved replies, conversation/seq queries, client_id
+    /// lookups, reactions, and card URL lookups (migration `perf_message_indexes`).
+    static let perfMessageIndexes = """
+CREATE INDEX IF NOT EXISTS message_on_unresolved_reply ON message(conversation_id, reply_to_author_id, reply_to_client_id) WHERE reply_to_id IS NULL AND reply_to_client_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS message_on_conversation_author_seq ON message(conversation_id, author_id, seq);
+CREATE INDEX IF NOT EXISTS message_on_conversation_seq ON message(conversation_id, seq);
+CREATE INDEX IF NOT EXISTS message_on_conversation_client ON message(conversation_id, client_id);
+CREATE INDEX IF NOT EXISTS reaction_on_client_id ON reaction(client_id);
+CREATE INDEX IF NOT EXISTS message_on_card_url ON message(card_url) WHERE kind = 2 AND card_url IS NOT NULL;
+"""
 }

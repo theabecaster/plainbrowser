@@ -25,15 +25,30 @@ nonisolated enum SiteCommentText {
     }
 
     /// The text's pieces in order: words, a link, a mention.
-    private enum Piece {
+    fileprivate enum Piece {
         case words(Substring)
         case link(CommentLinks.Link)
         case mention(SiteCommentMention)
     }
 
-    private static func pieces(_ body: String, mentions: [SiteCommentMention]) -> [Piece] {
-        var marks: [(range: Range<String.Index>, piece: Piece)] = CommentLinks.links(in: body).map { ($0.range, .link($0)) }
-        for mention in SiteCommentMentions.drawable(mentions, in: body) {
+    /// The links, drawable mentions, and ordered text pieces parsed once per row.
+    struct Parsed {
+        let links: [CommentLinks.Link]
+        let mentions: [SiteCommentMention]
+        fileprivate let pieces: [Piece]
+    }
+
+    static func parse(_ body: String, mentions: [SiteCommentMention] = []) -> Parsed {
+        let links = CommentLinks.links(in: body)
+        let drawable: [SiteCommentMention]
+        if mentions.isEmpty {
+            drawable = []
+        } else {
+            let linkRanges = links.map { NSRange($0.range, in: body) }
+            drawable = SiteCommentMentions.drawable(mentions, in: body, linkRanges: linkRanges)
+        }
+        var marks: [(range: Range<String.Index>, piece: Piece)] = links.map { ($0.range, .link($0)) }
+        for mention in drawable {
             if let range = Range(mention.range, in: body) { marks.append((range, .mention(mention))) }
         }
         marks.sort { $0.range.lowerBound < $1.range.lowerBound }
@@ -45,7 +60,7 @@ nonisolated enum SiteCommentText {
             index = mark.range.upperBound
         }
         if index < body.endIndex { out.append(.words(body[index...])) }
-        return out
+        return Parsed(links: links, mentions: drawable, pieces: out)
     }
 
     /// The row's text. `prefix` is the replied-to handle ("@ana"), drawn quieter before the words.
@@ -55,13 +70,19 @@ nonisolated enum SiteCommentText {
         _ body: String, prefix: String? = nil, accent: Color, quiet: Color, mentions: [SiteCommentMention] = [],
         tappable: Bool = false
     ) -> AttributedString {
+        attributed(body, parsed: parse(body, mentions: mentions), prefix: prefix, accent: accent, quiet: quiet, tappable: tappable)
+    }
+
+    static func attributed(
+        _ body: String, parsed: Parsed, prefix: String? = nil, accent: Color, quiet: Color, tappable: Bool = false
+    ) -> AttributedString {
         var result = AttributedString()
         if let prefix {
             var mention = AttributedString("@\(prefix) ")
             mention.foregroundColor = quiet
             result += mention
         }
-        for piece in pieces(body, mentions: mentions) {
+        for piece in parsed.pieces {
             switch piece {
             case .words(let words):
                 result += AttributedString(String(words))
@@ -83,10 +104,16 @@ nonisolated enum SiteCommentText {
 
     /// What VoiceOver reads: each link as "Link, nytimes.com", each mention as its name.
     static func spoken(_ body: String, prefix: String? = nil, mentions: [SiteCommentMention] = []) -> String {
+        spoken(body, parsed: parse(body, mentions: mentions), prefix: prefix)
+    }
+
+    static func spoken(_ body: String, parsed: Parsed, prefix: String? = nil) -> String {
         var result = prefix.map { "@\($0) " } ?? ""
-        let links = CommentLinks.links(in: body)
-        let names = Dictionary(zip(links.map(\.range.lowerBound), spokenNames(links)), uniquingKeysWith: { first, _ in first })
-        for piece in pieces(body, mentions: mentions) {
+        let links = parsed.links
+        let names: [String.Index: String] = links.isEmpty
+            ? [:]
+            : Dictionary(zip(links.map(\.range.lowerBound), spokenNames(links)), uniquingKeysWith: { first, _ in first })
+        for piece in parsed.pieces {
             switch piece {
             case .words(let words): result += words
             case .link(let link): result += String(localized: "Link, \(names[link.range.lowerBound] ?? link.host)")

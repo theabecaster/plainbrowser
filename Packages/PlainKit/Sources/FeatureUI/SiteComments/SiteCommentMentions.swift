@@ -277,14 +277,23 @@ nonisolated enum SiteCommentMentions {
     /// The mentions a reader can draw in `body`: inside it, starting with `@` (the words the
     /// server checked), none overlapping each other or a link (a link stays whole).
     static func drawable(_ mentions: [SiteCommentMention], in body: String) -> [SiteCommentMention] {
+        guard !mentions.isEmpty else { return [] }
+        let linkRanges = CommentLinks.links(in: body).map { NSRange($0.range, in: body) }
+        return drawable(mentions, in: body, linkRanges: linkRanges)
+    }
+
+    /// Same as `drawable(_:in:)`, reusing precomputed link ranges so callers that already ran
+    /// `CommentLinks.links(in:)` do not scan the body twice while keeping one validation rule.
+    static func drawable(_ mentions: [SiteCommentMention], in body: String, linkRanges: [NSRange]) -> [SiteCommentMention] {
+        guard !mentions.isEmpty else { return [] }
         let ns = body as NSString
-        let links = CommentLinks.links(in: body).map { NSRange($0.range, in: body) }
         var out: [SiteCommentMention] = []
+        out.reserveCapacity(mentions.count)
         for m in mentions.sorted(by: { $0.start < $1.start })
         where m.start >= 0 && m.length > 0 && m.start <= ns.length - m.length
             && ns.substring(with: m.range).hasPrefix("@")
             && Range(m.range, in: body) != nil
-            && !links.contains(where: { NSIntersectionRange($0, m.range).length > 0 })
+            && !linkRanges.contains(where: { NSIntersectionRange($0, m.range).length > 0 })
             && (out.last.map { $0.start + $0.length <= m.start } ?? true) {
             out.append(m)
         }

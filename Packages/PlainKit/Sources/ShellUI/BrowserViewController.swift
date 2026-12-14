@@ -248,6 +248,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
+        tabsUI.toast.placementChanged = { [weak self] in self?.placeLowToast() }
         verticalBarGround.isHidden = true
         view.insertSubview(verticalBarGround, belowSubview: panes.view)
         barRow.frame = chromeGlass.contentView.bounds
@@ -886,6 +887,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         hideDarkPagesSuggestion()
         removeDarkPagesFades()
         dropModeCrossfades()
+        tabsUI.closeCovers.removeAll()
         // The bar is laid out again for the new size: no push for a change the resize makes.
         duo.top.pushReading = nil
         // A new size is laid out with the status items showing: they come back first.
@@ -896,7 +898,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         windowWillResize(to: size, with: coordinator)
     }
 
-    /// UIKit re-runs this when the fold's reserved regions change (book pose on and off).
+    /// UIKit re-runs this when any reserved region changes (the fold's, and the status items'
+    /// occlusion region, which grows for a call or a Live Activity and shrinks back), and the
+    /// layout pass it asks for re-reads the status corner (`readStatusCorner`).
     override public func updateViewConstraints() {
         super.updateViewConstraints()
         view.setNeedsLayout()

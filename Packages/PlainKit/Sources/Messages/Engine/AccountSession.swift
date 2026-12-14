@@ -450,6 +450,12 @@ final class AccountSession {
     // Account data (docs/messages-account-data.md): the keys, the settings record as last
     // applied, and the loops that keep the settings and the history log in step.
     var dataKeys: AccountData.Keys?
+    /// Cached account key for this session's account (invalidated on key change, join, replace,
+    /// sign-out, account switch, or reset) so applying messages avoids per-message Keychain XPC.
+    var cachedAccountKey: (account: ID16, key: AccountKey)?
+    /// Cached active private prekeys for this device (invalidated on prekey deletion, rotation,
+    /// sign-out, account switch, or reset) so opening envelopes avoids per-envelope Keychain XPC.
+    var prekeyCache: [ID16: PrekeyPrivate] = [:]
     var lastSettings: [String: Any]?
     /// Settings trust entries already compared with this device's pin (`reconcileTrust`), by
     /// account, key and pinned key.
@@ -463,6 +469,7 @@ final class AccountSession {
     var historyFlushing = false
     var historyFlushAgain = false
     var historyFlushForceAgain = false
+    var historyFlushSessionLeftoversAgain = false
     /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
     var historyFlushPasses: UInt64 = 0
     var historyFlushWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
@@ -685,6 +692,8 @@ final class AccountSession {
         sharedGeneration = nil
         deviceKey = nil
         dataKeys = nil
+        cachedAccountKey = nil
+        prekeyCache = [:]
         store = nil
     }
 }

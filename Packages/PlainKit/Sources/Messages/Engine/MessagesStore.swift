@@ -356,6 +356,9 @@ final class MessagesStore: Sendable {
                 CREATE INDEX comment_mention_on_recipient ON comment_mention(recipient_account, created_at);
                 """)
         }
+        m.registerMigration("perf_message_indexes") { db in
+            try db.execute(sql: MessagesSchema.perfMessageIndexes)
+        }
         m.registerMigration("m18.countdowns") { db in
             // Countdowns on messages (docs/research/chat-timer-plan.md §13). `countdown`: the
             // member a text or card message carried (`void` 1: stored while the chat was a

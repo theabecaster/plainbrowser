@@ -109,6 +109,67 @@ struct FaviconServiceTests {
         #expect(icon.style == .darkGlyph, "a black mark on a clear ground asks for a light plate at night")
     }
 
+    /// A valid PNG whose size is padded past `minBytes` via an RFC 2083 `tEXt` chunk before `IEND`.
+    nonisolated static func paddedPNG(_ art: Art, minBytes: Int) -> Data {
+        let base = Self.png(art)
+        guard base.count < minBytes, base.count >= 12 else { return base }
+        let payloadLength = (minBytes - base.count) + 16
+        var chunkBody = Data("tEXtpad\0".utf8)
+        chunkBody.append(Data(repeating: UInt8(ascii: "a"), count: payloadLength))
+        let dataLength = UInt32(chunkBody.count - 4).bigEndian
+        let table: [UInt32] = (0..<256).map { i -> UInt32 in
+            var c = UInt32(i)
+            for _ in 0..<8 { c = (c & 1) != 0 ? (c >> 1) ^ 0xEDB8_8320 : (c >> 1) }
+            return c
+        }
+        var crc: UInt32 = 0xFFFF_FFFF
+        for b in chunkBody { crc = table[Int((crc ^ UInt32(b)) & 0xFF)] ^ (crc >> 8) }
+        let crcBE = (crc ^ 0xFFFF_FFFF).bigEndian
+        var out = Data()
+        out.reserveCapacity(base.count + chunkBody.count + 8)
+        out.append(base.prefix(base.count - 12))
+        withUnsafeBytes(of: dataLength) { out.append(contentsOf: $0) }
+        out.append(chunkBody)
+        withUnsafeBytes(of: crcBE) { out.append(contentsOf: $0) }
+        out.append(base.suffix(12))
+        return out
+    }
+
+    @Test func anOversizedIconIsSkippedForTheNextCandidate() async throws {
+        // A valid, decodable PNG padded past `faviconMaxBytes` and served without Content-Length
+        // (-1) so only the incremental chunk byte cap rejects `/huge.png` in favor of `/favicon.ico`.
+        let oversized = Self.paddedPNG(.opaque, minBytes: FixedChoices.faviconMaxBytes + 1)
+        #expect(oversized.count > FixedChoices.faviconMaxBytes)
+        #expect(FaviconService.normalized(oversized) != nil, "padded PNG must decode so only the byte cap rejects it")
+        let fallback = Self.png(.color)
+        let harness = try await Harness(route: { request in
+            switch request.path {
+            case "/huge-page":
+                return .html("""
+                    <!doctype html><html><head><title>Huge</title>
+                    <link rel="icon" sizes="128x128" href="/huge.png">
+                    </head><body>huge</body></html>
+                    """)
+            case "/huge.png":
+                return .data(oversized, type: "image/png", headers: ["X-Omit-Length": "1"])
+            case "/favicon.ico":
+                return .data(fallback, type: "image/png")
+            default:
+                return .notFound
+            }
+        })
+        defer { harness.cleanUp() }
+        let favicons = harness.pool.favicons
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/huge-page", in: tab)
+        try await waitUntil("fallback icon stored") { favicons.revision(site: Self.site, scope: Self.personal) > 0 }
+        #expect(requests(harness, for: "/huge.png") == 1)
+        #expect(requests(harness, for: "/favicon.ico") == 1)
+        let icon = try #require(await favicons.icon(site: Self.site, scope: Self.personal, pixelSize: 48))
+        #expect(icon.style == .glyph)
+    }
+
     @Test func aSiteWithNoIconIsAskedOnceAndShowsNone() async throws {
         let harness = try await Harness(route: { request in
             if request.path == "/favicon.ico" { return TestServer.Response.notFound }

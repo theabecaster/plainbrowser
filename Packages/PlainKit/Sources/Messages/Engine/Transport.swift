@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import MessagesCore
 
 /// The network seam (plan §8: "Seams for HTTP, the event stream…, each with a scripted double").
 protocol MessagesTransport: Sendable {
@@ -52,9 +53,12 @@ extension MessagesTransport {
 /// the header Messages sets (docs/messages-auth.md §7.1).
 final class URLSessionTransport: MessagesTransport {
     private let session: URLSession
+    private let sessionRouter: SessionRouter
     private let streamSession: URLSession
+    private let streamRouter: SessionRouter
     /// Attachments: one request may run for many minutes on a slow link (a 100 MB video).
     private let transferSession: URLSession
+    private let transferRouter: SessionRouter
 
     /// `protocolClasses`: tests only, a stub in place of the network.
     init(protocolClasses: [AnyClass]? = nil) {
@@ -71,12 +75,18 @@ final class URLSessionTransport: MessagesTransport {
             c.waitsForConnectivity = false
             return c
         }
-        session = URLSession(configuration: configuration(resourceTimeout: FixedChoices.messagesRequestTimeout * 3))
+        let sessionRouter = SessionRouter()
+        self.sessionRouter = sessionRouter
+        session = URLSession(configuration: configuration(resourceTimeout: FixedChoices.messagesRequestTimeout * 3), delegate: sessionRouter, delegateQueue: nil)
         let streaming = configuration(resourceTimeout: FixedChoices.messagesStreamMaxAge)
         // The stream's own silence limit: no byte for this long ends it.
         streaming.timeoutIntervalForRequest = FixedChoices.messagesStreamSilence
-        streamSession = URLSession(configuration: streaming)
-        transferSession = URLSession(configuration: configuration(resourceTimeout: FixedChoices.messagesTransferTimeout))
+        let streamRouter = SessionRouter()
+        self.streamRouter = streamRouter
+        streamSession = URLSession(configuration: streaming, delegate: streamRouter, delegateQueue: nil)
+        let transferRouter = SessionRouter()
+        self.transferRouter = transferRouter
+        transferSession = URLSession(configuration: configuration(resourceTimeout: FixedChoices.messagesTransferTimeout), delegate: transferRouter, delegateQueue: nil)
     }
 
     deinit {
@@ -94,23 +104,14 @@ final class URLSessionTransport: MessagesTransport {
     }
 
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        ServerTime.shared.observe(http)
-        guard http.expectedContentLength <= Int64(limit) else {
-            bytes.task.cancel()
-            throw URLError(.dataLengthExceedsMaximum)
-        }
-        var data = Data()
-        data.reserveCapacity(http.expectedContentLength > 0 ? Int(http.expectedContentLength) : min(limit, 1 << 16))
-        for try await byte in bytes {
-            guard data.count < limit else {
-                bytes.task.cancel()
-                throw URLError(.dataLengthExceedsMaximum)
+        let handler = BoundedDataHandler(limit: limit)
+        let session = self.session
+        let router = self.sessionRouter
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                handler.start(task: session.dataTask(with: request), router: router, continuation: continuation)
             }
-            data.append(byte)
-        }
-        return (data, http)
+        } onCancel: { handler.cancel() }
     }
 
     func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
@@ -132,46 +133,397 @@ final class URLSessionTransport: MessagesTransport {
     func download(
         _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse {
-        // Streamed through a bounded writer: a byte past `limit` is never written (an answer whose
-        // length header says more is refused before its body), review round, media-send.
+        // Streamed through a bounded writer on the shared transfer session: a byte past `limit`
+        // is never written (an answer whose length header says more is refused before its body).
         let writer = try BoundedWriter(destination: destination, limit: limit, progress: progress)
-        let session = URLSession(configuration: transferSession.configuration, delegate: writer, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+        let session = self.transferSession
+        let router = self.transferRouter
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HTTPURLResponse, any Error>) in
-                writer.start(session.dataTask(with: request), continuation)
+                writer.start(session.dataTask(with: request), router: router, continuation)
             }
         } onCancel: { writer.cancel() }
     }
 
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
-        let (bytes, response) = try await streamSession.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        let handler = SSEStreamHandler()
+        let session = self.streamSession
+        let router = self.streamRouter
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                handler.start(task: session.dataTask(with: request), router: router, continuation: continuation)
+            }
+        } onCancel: { handler.cancel() }
+    }
+}
+
+/// Task-keyed `URLSessionDataDelegate` router shared across a session's concurrent tasks.
+private protocol TaskHandler: AnyObject, Sendable {
+    func didReceive(response: URLResponse) -> URLSession.ResponseDisposition
+    func didReceive(data: Data, task: URLSessionDataTask)
+    func didComplete(task: URLSessionTask, error: (any Error)?)
+}
+
+private final class SessionRouter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var handlers: [Int: any TaskHandler] = [:]
+
+    func register(_ handler: any TaskHandler, for task: URLSessionTask) {
+        lock.withLock { handlers[task.taskIdentifier] = handler }
+    }
+
+    private func handler(for task: URLSessionTask) -> (any TaskHandler)? {
+        lock.withLock { handlers[task.taskIdentifier] }
+    }
+
+    private func remove(for task: URLSessionTask) -> (any TaskHandler)? {
+        lock.withLock { handlers.removeValue(forKey: task.taskIdentifier) }
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        completionHandler(handler(for: dataTask)?.didReceive(response: response) ?? .allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        handler(for: dataTask)?.didReceive(data: data, task: dataTask)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        remove(for: task)?.didComplete(task: task, error: error)
+    }
+}
+
+/// Chunked in-memory reader with an exact byte cap and cancellation.
+private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var data = Data()
+    private var http: HTTPURLResponse?
+    private var failure: (any Error)?
+    private var task: URLSessionDataTask?
+    private var cancelled = false
+    private var resumed = false
+    private var continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>?
+
+    init(limit: Int) { self.limit = limit }
+
+    func start(
+        task: URLSessionDataTask, router: SessionRouter,
+        continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>
+    ) {
+        let shouldStart = lock.withLock { () -> Bool in
+            if cancelled { return false }
+            self.task = task
+            self.continuation = continuation
+            return true
+        }
+        guard shouldStart else {
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        router.register(self, for: task)
+        task.resume()
+        let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
+            resumed = true
+            return cancelled ? self.task : nil
+        }
+        taskToCancel?.cancel()
+    }
+
+    func cancel() {
+        let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
+            cancelled = true
+            return resumed ? self.task : nil
+        }
+        taskToCancel?.cancel()
+    }
+
+    func didReceive(response: URLResponse) -> URLSession.ResponseDisposition {
+        guard let http = response as? HTTPURLResponse else {
+            lock.withLock { failure = URLError(.badServerResponse) }
+            return .cancel
+        }
+        // Countdowns count in server time (chat-timer-plan §14 G2).
         ServerTime.shared.observe(http)
-        let chunks = AsyncThrowingStream<Data, any Error> { continuation in
-            let task = Task {
-                do {
-                    // Lines are the stream's own unit; a chunk per line keeps events prompt.
-                    var buffer = Data()
-                    for try await byte in bytes {
-                        buffer.append(byte)
-                        if byte == 0x0A {
-                            continuation.yield(buffer)
+        guard http.expectedContentLength <= Int64(limit) else {
+            lock.withLock { failure = URLError(.dataLengthExceedsMaximum) }
+            return .cancel
+        }
+        lock.withLock {
+            self.http = http
+            let hint = http.expectedContentLength > 0 ? Int(http.expectedContentLength) : min(limit, 1 << 16)
+            data.reserveCapacity(min(limit, hint))
+        }
+        return .allow
+    }
+
+    func didReceive(data chunk: Data, task: URLSessionDataTask) {
+        let over = lock.withLock { () -> Bool in
+            guard failure == nil else { return true }
+            if data.count + chunk.count > limit {
+                failure = URLError(.dataLengthExceedsMaximum)
+                return true
+            }
+            data.append(chunk)
+            return false
+        }
+        if over { task.cancel() }
+    }
+
+    func didComplete(task: URLSessionTask, error: (any Error)?) {
+        let (continuation, failure, data, http) = lock.withLock { () -> (CheckedContinuation<(Data, HTTPURLResponse), any Error>?, (any Error)?, Data, HTTPURLResponse?) in
+            defer {
+                self.continuation = nil
+                self.task = nil
+            }
+            return (self.continuation, self.failure, self.data, self.http)
+        }
+        guard let continuation else { return }
+        if let err = failure ?? error {
+            continuation.resume(throwing: err)
+            return
+        }
+        guard let http = http ?? (task.response as? HTTPURLResponse) else {
+            continuation.resume(throwing: URLError(.badServerResponse))
+            return
+        }
+        continuation.resume(returning: (data, http))
+    }
+}
+
+/// Chunked SSE line framer over `URLSessionDataDelegate`: splits incoming HTTP 200 `Data` chunks
+/// on LF, CRLF, or bare CR (matching `Wire.EventStreamParser`) with a hard per-line cap of
+/// `Wire.EventStreamParser.maxBufferedBytes`, while passing non-200 error bodies through bounded
+/// and verbatim.
+private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
+    private static let maxLineBytes = Wire.EventStreamParser.maxBufferedBytes
+
+    private let lock = NSLock()
+    private var task: URLSessionDataTask?
+    private var cancelled = false
+    private var resumed = false
+    private var isEventStream = false
+    private var skipLF = false
+    private var failed = false
+    private var nonStreamBytes = 0
+    private var responseContinuation: CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>?
+    private var stream: AsyncThrowingStream<Data, any Error>?
+    private var streamContinuation: AsyncThrowingStream<Data, any Error>.Continuation?
+    private var buffer = Data()
+
+    func start(
+        task: URLSessionDataTask, router: SessionRouter,
+        continuation: CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>
+    ) {
+        var streamCont: AsyncThrowingStream<Data, any Error>.Continuation?
+        let stream = AsyncThrowingStream<Data, any Error>(
+            bufferingPolicy: .bufferingOldest(FixedChoices.messagesStreamMaxBufferedLines)
+        ) { c in
+            streamCont = c
+            c.onTermination = { [weak self] _ in self?.cancel() }
+        }
+        let shouldStart = lock.withLock { () -> Bool in
+            if cancelled { return false }
+            self.task = task
+            self.responseContinuation = continuation
+            self.stream = stream
+            self.streamContinuation = streamCont
+            return true
+        }
+        guard shouldStart else {
+            streamCont?.finish()
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        router.register(self, for: task)
+        task.resume()
+        let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
+            resumed = true
+            return cancelled ? self.task : nil
+        }
+        taskToCancel?.cancel()
+    }
+
+    func cancel() {
+        let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
+            cancelled = true
+            return resumed ? self.task : nil
+        }
+        taskToCancel?.cancel()
+    }
+
+    func didReceive(response: URLResponse) -> URLSession.ResponseDisposition {
+        let (isCancelled, cont, stream) = lock.withLock {
+            () -> (
+                Bool,
+                CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>?,
+                AsyncThrowingStream<Data, any Error>?
+            ) in
+            if cancelled { return (true, nil, nil) }
+            isEventStream = (response as? HTTPURLResponse)?.statusCode == 200
+            defer {
+                self.responseContinuation = nil
+                self.stream = nil
+            }
+            return (false, self.responseContinuation, self.stream)
+        }
+        guard !isCancelled else { return .cancel }
+        guard let http = response as? HTTPURLResponse, let stream else {
+            cont?.resume(throwing: URLError(.badServerResponse))
+            lock.withLock {
+                let sc = streamContinuation
+                streamContinuation = nil
+                return sc
+            }?.finish()
+            return .cancel
+        }
+        // Countdowns count in server time (chat-timer-plan §14 G2).
+        ServerTime.shared.observe(http)
+        cont?.resume(returning: (http, stream))
+        return .allow
+    }
+
+    func didReceive(data chunk: Data, task: URLSessionDataTask) {
+        guard !chunk.isEmpty else { return }
+        enum Outcome {
+            case ignore
+            case yield([Data], AsyncThrowingStream<Data, any Error>.Continuation)
+            case overflow([Data], AsyncThrowingStream<Data, any Error>.Continuation)
+        }
+        let outcome = lock.withLock { () -> Outcome in
+            guard let sc = streamContinuation, !failed else { return .ignore }
+            if !isEventStream {
+                if nonStreamBytes + chunk.count > Self.maxLineBytes {
+                    failed = true
+                    streamContinuation = nil
+                    buffer = Data()
+                    return .overflow([], sc)
+                }
+                nonStreamBytes += chunk.count
+                return .yield([chunk], sc)
+            }
+            var out = [Data]()
+            var offset = 0
+            let count = chunk.count
+            let exceeded = chunk.withUnsafeBytes { raw -> Bool in
+                guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return false }
+                if skipLF {
+                    skipLF = false
+                    if offset < count, base[offset] == 0x0A { offset += 1 }
+                }
+                while offset < count {
+                    var idx = offset
+                    while idx < count {
+                        let b = base[idx]
+                        if b == 0x0A || b == 0x0D { break }
+                        idx += 1
+                    }
+                    let segLen = idx - offset
+                    if buffer.count + segLen > Self.maxLineBytes {
+                        return true
+                    }
+                    if idx < count {
+                        var line = Data()
+                        line.reserveCapacity(buffer.count + segLen + 1)
+                        if !buffer.isEmpty {
+                            line.append(buffer)
                             buffer = Data()
                         }
+                        if segLen > 0 {
+                            line.append(base + offset, count: segLen)
+                        }
+                        line.append(0x0A)
+                        out.append(line)
+                        if base[idx] == 0x0D {
+                            if idx + 1 < count {
+                                offset = base[idx + 1] == 0x0A ? idx + 2 : idx + 1
+                            } else {
+                                skipLF = true
+                                offset = count
+                            }
+                        } else {
+                            offset = idx + 1
+                        }
+                    } else {
+                        if segLen > 0 {
+                            buffer.append(base + offset, count: segLen)
+                        }
+                        offset = count
                     }
-                    if !buffer.isEmpty { continuation.yield(buffer) }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
+                }
+                return false
+            }
+            if exceeded {
+                failed = true
+                streamContinuation = nil
+                buffer = Data()
+                return .overflow(out, sc)
+            }
+            return out.isEmpty ? .ignore : .yield(out, sc)
+        }
+        switch outcome {
+        case .ignore:
+            break
+        case .yield(let lines, let sc):
+            for line in lines {
+                if case .dropped = sc.yield(line) {
+                    let shouldCancel = lock.withLock { () -> Bool in
+                        guard !failed else { return false }
+                        failed = true
+                        streamContinuation = nil
+                        buffer = Data()
+                        return true
+                    }
+                    if shouldCancel {
+                        sc.finish(throwing: URLError(.dataLengthExceedsMaximum))
+                        task.cancel()
+                    }
+                    break
                 }
             }
-            continuation.onTermination = { _ in
-                task.cancel()
-                bytes.task.cancel()
-            }
+        case .overflow(let lines, let sc):
+            for line in lines { _ = sc.yield(line) }
+            sc.finish(throwing: URLError(.dataLengthExceedsMaximum))
+            task.cancel()
         }
-        return (http, chunks)
+    }
+
+    func didComplete(task: URLSessionTask, error: (any Error)?) {
+        // Return `stream` out of the lock so releasing the last strong reference (which can
+        // synchronously invoke `onTermination` -> `cancel()`) never re-enters `lock`.
+        let (respCont, heldStream, streamCont, trailing, hadFailed) = lock.withLock {
+            () -> (
+                CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>?,
+                AsyncThrowingStream<Data, any Error>?,
+                AsyncThrowingStream<Data, any Error>.Continuation?,
+                Data,
+                Bool
+            ) in
+            defer {
+                responseContinuation = nil
+                stream = nil
+                streamContinuation = nil
+                self.task = nil
+                buffer = Data()
+            }
+            return (responseContinuation, stream, streamContinuation, buffer, failed)
+        }
+        _ = heldStream
+        if let respCont {
+            respCont.resume(throwing: error ?? URLError(.badServerResponse))
+            streamCont?.finish()
+            return
+        }
+        guard !hadFailed else { return }
+        if let error {
+            streamCont?.finish(throwing: error)
+        } else {
+            if !trailing.isEmpty { streamCont?.yield(trailing) }
+            streamCont?.finish()
+        }
     }
 }
 
@@ -223,100 +575,188 @@ private final class TaskBox: @unchecked Sendable {
     deinit { timer?.cancel() }
 }
 
-/// A download's delegate: writes each chunk to the file only while the total stays within the
-/// limit, and stops the task at the first chunk (or length header) that would pass it.
-private final class BoundedWriter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+/// A download's handler: writes each chunk to the file only while the total stays within the
+/// limit, throttles progress updates via `FixedChoices` (always reporting initial and completion),
+/// cancels non-200 bodies immediately while preserving their status, and runs `synchronize()` /
+/// `close()` off the shared transfer delegate queue so concurrent transfers never stall.
+private final class BoundedWriter: TaskHandler, @unchecked Sendable {
     private let lock = NSLock()
     private let handle: FileHandle
     private let destination: URL
     private let limit: Int
     private let progress: @Sendable (Double) -> Void
+    private var expectedBytes: Int
     private var written = 0
     private var failure: (any Error)?
+    private var non200Response: HTTPURLResponse?
     private var task: URLSessionTask?
     private var cancelled = false
+    private var resumed = false
     private var continuation: CheckedContinuation<HTTPURLResponse, any Error>?
+    private var lastProgressAt: ContinuousClock.Instant?
+    private var lastProgressValue: Double = -1
 
     init(destination: URL, limit: Int, progress: @escaping @Sendable (Double) -> Void) throws {
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         handle = try FileHandle(forWritingTo: destination)
         self.destination = destination
         self.limit = limit
+        self.expectedBytes = max(1, limit)
         self.progress = progress
     }
 
-    func start(_ task: URLSessionDataTask, _ continuation: CheckedContinuation<HTTPURLResponse, any Error>) {
-        let go = lock.withLock { () -> Bool in
+    func start(_ task: URLSessionDataTask, router: SessionRouter, _ continuation: CheckedContinuation<HTTPURLResponse, any Error>) {
+        let shouldStart = lock.withLock { () -> Bool in
+            if cancelled { return false }
             self.task = task
             self.continuation = continuation
-            return !cancelled
+            return true
         }
-        if go { task.resume() } else { task.cancel() }
+        guard shouldStart else {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: destination)
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        router.register(self, for: task)
+        task.resume()
+        let taskToCancel = lock.withLock { () -> URLSessionTask? in
+            resumed = true
+            return cancelled ? self.task : nil
+        }
+        taskToCancel?.cancel()
     }
 
     func cancel() {
-        let task = lock.withLock { () -> URLSessionTask? in
+        let taskToCancel = lock.withLock { () -> URLSessionTask? in
             cancelled = true
-            return self.task
+            return resumed ? self.task : nil
         }
-        task?.cancel()
+        taskToCancel?.cancel()
     }
 
-    func urlSession(
-        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse
-    ) async -> URLSession.ResponseDisposition {
-        let http = response as? HTTPURLResponse
-        // Only a 200's body is the object; any other answer's body is not kept.
-        guard http?.statusCode == 200 else { return .allow }
-        if response.expectedContentLength > Int64(limit) {
-            lock.withLock { failure = URLError(.dataLengthExceedsMaximum) }
-            return .cancel
+    func didReceive(response: URLResponse) -> URLSession.ResponseDisposition {
+        enum Disposition { case allow, cancel }
+        let disposition = lock.withLock { () -> Disposition in
+            if cancelled { return .cancel }
+            guard let http = response as? HTTPURLResponse else {
+                failure = URLError(.badServerResponse)
+                return .cancel
+            }
+            // Only a 200's body is the object; stop reading non-200 bodies promptly while
+            // keeping the HTTP status code for the caller.
+            guard http.statusCode == 200 else {
+                non200Response = http
+                return .cancel
+            }
+            if http.expectedContentLength > Int64(limit) {
+                failure = URLError(.dataLengthExceedsMaximum)
+                return .cancel
+            }
+            if http.expectedContentLength > 0 {
+                expectedBytes = min(limit, Int(http.expectedContentLength))
+            }
+            return .allow
         }
-        return .allow
+        return disposition == .allow ? .allow : .cancel
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard (dataTask.response as? HTTPURLResponse)?.statusCode == 200 else { return }
-        let over = lock.withLock { () -> Bool in
-            guard failure == nil else { return true }
+    func didReceive(data: Data, task: URLSessionDataTask) {
+        let now = ContinuousClock.now
+        let (over, emitFraction) = lock.withLock { () -> (Bool, Double?) in
+            guard failure == nil, non200Response == nil, !cancelled else { return (true, nil) }
             if written + data.count > limit {
                 failure = URLError(.dataLengthExceedsMaximum)
-                return true
+                return (true, nil)
             }
             do {
                 try handle.write(contentsOf: data)
                 written += data.count
             } catch {
                 failure = error
-                return true
+                return (true, nil)
             }
-            return false
+            let fraction = min(1, Double(written) / Double(max(1, expectedBytes)))
+            let shouldEmit: Bool
+            if let last = lastProgressAt {
+                let elapsed = now - last
+                shouldEmit = (fraction >= 1 && lastProgressValue < 1)
+                    || (elapsed >= FixedChoices.messagesDownloadProgressMinInterval
+                        && fraction - lastProgressValue >= FixedChoices.messagesDownloadProgressMinDelta)
+                    || elapsed >= FixedChoices.messagesDownloadProgressMaxSilence
+            } else {
+                shouldEmit = true
+            }
+            if shouldEmit {
+                lastProgressAt = now
+                lastProgressValue = fraction
+                return (false, fraction)
+            }
+            return (false, nil)
         }
         if over {
-            dataTask.cancel()
+            task.cancel()
             return
         }
-        progress(min(1, Double(lock.withLock { written }) / Double(max(1, limit))))
+        if let emitFraction { progress(emitFraction) }
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        let (continuation, failure) = lock.withLock { () -> (CheckedContinuation<HTTPURLResponse, any Error>?, (any Error)?) in
-            defer { self.continuation = nil }
-            return (self.continuation, self.failure)
+    func didComplete(task: URLSessionTask, error: (any Error)?) {
+        let http = task.response as? HTTPURLResponse
+        let (continuation, failure, non200, finalEmit) = lock.withLock {
+            () -> (CheckedContinuation<HTTPURLResponse, any Error>?, (any Error)?, HTTPURLResponse?, Double?) in
+            defer {
+                self.continuation = nil
+                self.task = nil
+            }
+            let emit: Double?
+            if self.non200Response == nil, self.failure == nil, error == nil, http?.statusCode == 200 {
+                emit = lastProgressValue < 1 ? 1 : nil
+                if emit != nil { lastProgressValue = 1 }
+            } else {
+                emit = nil
+            }
+            return (self.continuation, self.failure, self.non200Response, emit)
         }
-        try? handle.synchronize()
-        try? handle.close()
-        if let problem = failure ?? error {
+        guard let continuation else { return }
+        DispatchQueue.global(qos: .utility).async {
+            self.finish(continuation: continuation, non200: non200, problem: failure ?? error, http: http, finalEmit: finalEmit)
+        }
+    }
+
+    private func finish(
+        continuation: CheckedContinuation<HTTPURLResponse, any Error>,
+        non200: HTTPURLResponse?,
+        problem: (any Error)?,
+        http: HTTPURLResponse?,
+        finalEmit: Double?
+    ) {
+        if let non200 {
+            try? handle.close()
             try? FileManager.default.removeItem(at: destination)
-            continuation?.resume(throwing: problem)
+            continuation.resume(returning: non200)
             return
         }
-        guard let http = task.response as? HTTPURLResponse else {
+        if let problem {
+            try? handle.close()
             try? FileManager.default.removeItem(at: destination)
-            continuation?.resume(throwing: URLError(.badServerResponse))
+            continuation.resume(throwing: problem)
             return
         }
-        if http.statusCode != 200 { try? FileManager.default.removeItem(at: destination) }
-        continuation?.resume(returning: http)
+        guard let http else {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: destination)
+            continuation.resume(throwing: URLError(.badServerResponse))
+            return
+        }
+        if http.statusCode != 200 {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: destination)
+        } else {
+            try? handle.synchronize()
+            try? handle.close()
+            if let finalEmit { progress(finalEmit) }
+        }
+        continuation.resume(returning: http)
     }
 }

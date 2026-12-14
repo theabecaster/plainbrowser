@@ -2,6 +2,9 @@ import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
+#if DEBUG
+import SQLite3
+#endif
 
 // The history log (docs/messages-account-data.md §4, protocol §9C, api §4C): every envelope the
 // account's devices accept, sealed under the account's history key and kept once by the server.
@@ -74,8 +77,9 @@ extension MessagesEngine {
     }
 
     /// The record of an envelope this device accepted, and its id.
-    func historyRecord(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, keys: AccountData.Keys?) -> (id: Data, plain: Data)? {
-        guard Self.isRecorded(opened.body, met: BodyEncoder.metNonce(opened.plaintext.body) != nil), let keys else { return nil }
+    nonisolated static func historyRecord(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, keys: AccountData.Keys?) -> (id: Data, plain: Data)? {
+        let isMet: Bool = if case .unknown(kind: "met") = opened.body { BodyEncoder.metNonce(opened.plaintext.body) != nil } else { false }
+        guard Self.isRecorded(opened.body, met: isMet), let keys else { return nil }
         let record = HistoryRecord.envelope(.init(
             conversation: fields.conversationID, seq: fields.seq, at: fields.at, header: opened.plaintext.header,
             headerBytes: opened.plaintext.headerBytes, body: opened.plaintext.body, sig: opened.plaintext.sig
@@ -116,13 +120,16 @@ extension MessagesEngine {
     /// there let Sign Out read what is left while that pass was still sending it. A call from a
     /// pass's own work only asks: waiting would wait for itself.
     /// With `evenIfStopped`, Sign Out's last flush runs even after history stopped.
-    func flushHistory(evenIfStopped: Bool = false) async {
+    /// `flushSessionLeftovers` is false during Sign Out and ledger recovery, which take over
+    /// any existing leftovers file by merging instead of uploading it early.
+    func flushHistory(evenIfStopped: Bool = false, flushSessionLeftovers: Bool = true) async {
         guard let s = scope else { return }
         if s.historyRetry.stopped, !evenIfStopped { return }
         let key = s.key
         if s.historyFlushing {
             s.historyFlushAgain = true
             if evenIfStopped { s.historyFlushForceAgain = true }
+            if flushSessionLeftovers { s.historyFlushSessionLeftoversAgain = true }
             if HistoryPass.flushing { return }
             let pass = s.historyFlushPasses &+ 1
             await withCheckedContinuation { s.historyFlushWaiters.append((pass: pass, done: $0)) }
@@ -130,19 +137,26 @@ extension MessagesEngine {
         }
         s.historyFlushing = true
         await Self.$bound.withValue(key) {
+            var runSessionLeftovers = flushSessionLeftovers
             repeat {
                 guard let s = scope else { return }
                 s.historyFlushAgain = false
                 s.historyFlushForceAgain = false
+                s.historyFlushSessionLeftoversAgain = false
                 s.historyFlushPasses &+= 1
-                await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
+                let flushLeftoversThisPass = runSessionLeftovers
+                await HistoryPass.$flushing.withValue(true) {
+                    await flushHistoryOnce(flushSessionLeftovers: flushLeftoversThisPass)
+                }
                 guard let s = scope else { return }
+                runSessionLeftovers = s.historyFlushSessionLeftoversAgain
                 let pass = s.historyFlushPasses
                 let stop = s.historyRetry.stopped && !s.historyFlushForceAgain
                 let ended = stop ? s.historyFlushWaiters : s.historyFlushWaiters.filter { $0.pass <= pass }
                 if stop {
                     s.historyFlushWaiters.removeAll()
                     s.historyFlushAgain = false
+                    s.historyFlushSessionLeftoversAgain = false
                 } else {
                     s.historyFlushWaiters.removeAll { $0.pass <= pass }
                 }
@@ -152,12 +166,22 @@ extension MessagesEngine {
         }
     }
 
+    /// Estimated wire size of one sealed record in a history upload's JSON body: the base64
+    /// lengths of its id and blob plus 32 bytes for the JSON around them.
+    nonisolated static func historyRecordEncodedBytes(id: Data, blob: Data) -> Int {
+        4 * ((id.count + 2) / 3) + 4 * ((blob.count + 2) / 3) + 32
+    }
+
     /// One pass, bound to the session it began under: its store, its keys, and the token of that
     /// session only. A pass that outlives a Sign Out (Sign Out waits for it at most
     /// `messagesSignOutFlushWait`) stops at its next step, so it never seals with one account's
     /// keys into another's store or log.
-    private func flushHistoryOnce() async {
+    private func flushHistoryOnce(flushSessionLeftovers: Bool) async {
         guard let s = scope, let startStore = s.store, let keys = accountDataKeys() else { return }
+        if flushSessionLeftovers {
+            await flushCurrentSessionLeftovers()
+            guard s.live, startStore.sameLease(s.store) else { return }
+        }
         // Forgetting first, whatever happens to uploads: an unsend must not wait on a full log.
         let forgetsOK = await flushForgets(startStore)
         guard s.live, let seedStore = s.store, startStore.sameLease(seedStore) else { return }
@@ -172,11 +196,15 @@ extension MessagesEngine {
             var upload = [HistoryWire.Record]()
             var uploadedIDs = [Data]()
             var broken = [Data]()
+            var uploadBytes = 0
             for row in rows {
                 guard let record = HistoryRecord.parse(row.plain), let sealed = try? keys.sealRecord(record), sealed.id == row.id else {
                     broken.append(row.id)
                     continue
                 }
+                let cost = Self.historyRecordEncodedBytes(id: sealed.id, blob: sealed.blob)
+                if !upload.isEmpty, uploadBytes + cost > FixedChoices.messagesHistoryUploadBodyBytes { break }
+                uploadBytes += cost
                 upload.append(HistoryWire.Record(id: Wire.B64(sealed.id), blob: Wire.B64(sealed.blob)))
                 uploadedIDs.append(row.id)
             }
@@ -207,11 +235,101 @@ extension MessagesEngine {
         if forgetsOK { scope?.historyRetry.succeeded(.flush) }
     }
 
+    /// Sends any leftovers file kept for the current live session's token id (for example,
+    /// unsent history, settings, or profile captured before damaged-ledger recovery erased the
+    /// store). Sends settings and profile only when `liveOwned == true`; otherwise sends records
+    /// and forgets only, leaving any settings/profile in the file untouched for a later Sign Out
+    /// to replace.
+    private func flushCurrentSessionLeftovers() async {
+        guard !flushingSessionLeftovers else { return }
+        guard let s = scope,
+              s.live,
+              !signOutQuarantined,
+              let stored = s.stored,
+              !stored.invalid,
+              !stored.banned,
+              let currentToken = s.token,
+              let rawToken = Base64URL.decode(currentToken),
+              let tokenID = AccountLifecycle.tokenID(of: rawToken)
+        else { return }
+        guard hasLeftovers(tokenID) else { return }
+
+        flushingSessionLeftovers = true
+        defer { flushingSessionLeftovers = false }
+
+        let loaded: SignOutLeftovers
+        do {
+            guard let read = try readLeftovers(tokenID) else { return }
+            loaded = read
+        } catch {
+            Self.logFailure("messages.historyLeftovers", error)
+            return
+        }
+        guard loaded.account == stored.accountID else { return }
+
+        let sendSettingsAndProfile = loaded.liveOwned == true
+        var sending = loaded
+        if !sendSettingsAndProfile {
+            sending.settings = []
+            sending.settingsKnown = nil
+            sending.profile = nil
+        }
+        guard !sending.isEmpty else { return }
+
+        let sent = await flushLeftovers(&sending, token: currentToken)
+
+        // Only update or remove the file if this exact live session still owns it.
+        guard s.live, current.key == s.key, s.token == currentToken, !signOutQuarantined else { return }
+        var remaining = loaded
+        remaining.records = sent ? [] : sending.records
+        remaining.forget = sent ? [] : sending.forget
+        if sendSettingsAndProfile {
+            remaining.settings = sent ? [] : sending.settings
+            remaining.settingsKnown = sent ? nil : sending.settingsKnown
+            remaining.profile = sent ? nil : sending.profile
+            if remaining.settings.isEmpty && remaining.profile == nil {
+                remaining.liveOwned = nil
+            }
+        }
+        if remaining == loaded { return }
+        do {
+            try saveLeftovers(remaining.isEmpty ? nil : remaining, id: tokenID)
+        } catch {
+            Self.logFailure("messages.historyLeftovers", error)
+        }
+        if sendSettingsAndProfile {
+            let key = s.key
+            let sentSettings = !loaded.settings.isEmpty && remaining.settings.isEmpty
+            let sentProfile = loaded.profile != nil && remaining.profile == nil
+            if sentSettings || sentProfile {
+                MessagesEngine.$bound.withValue(nil) {
+                    LifecycleGateContext.$heldEngines.withValue([]) {
+                        _ = Task { [weak self] in
+                            guard let self else { return }
+                            await self.inSession(key) {
+                                if sentSettings { await self.syncSettings() }
+                                if sentProfile { await self.syncProfile(force: true) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// True when every forget waiting went up (or none waited); false when a read or write failed
+    /// (a retry is scheduled) or the server did not take a batch (it waits for the next flush).
     private func flushForgets(_ startStore: SessionStore) async -> Bool {
         guard let s = scope else { return true }
         for _ in 0..<100 {
             guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return true }
-            let ids = (try? await readStore.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }) ?? []
+            let ids: [Data]
+            do {
+                ids = try await readStore.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }
+            } catch {
+                retryHistoryAfterWriteFailure(flush: true, error: error)
+                return false
+            }
             guard s.live, !ids.isEmpty else { break }
             do {
                 try await api.run("POST", "/v1/history/forget", token: token, body: HistoryWire.Forget(ids: ids.map { Wire.B64($0) }))
@@ -224,7 +342,7 @@ extension MessagesEngine {
                 // (an unsend's included).
                 let status = error.status ?? 0
                 let refused = error.code == "history_full" || ((400..<500).contains(status) && ![401, 403, 408, 429].contains(status))
-                guard refused else { return true }
+                guard refused else { return false }
                 Self.log.error("history: a forget batch was refused (\(Self.publicCode(error.code), privacy: .public)); dropped")
             }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return true }
@@ -377,9 +495,23 @@ extension MessagesEngine {
 
     /// Once after an upgrade from a build that skipped deletion records (`m10.deleted-for-me`):
     /// the log is read again from the start for kind 4 only, whatever was seen. Resumes where it
-    /// stopped; done when it reaches the head.
+    /// stopped; done when it reaches the head. False when a store read or write failed and a retry
+    /// is scheduled.
     private func rescanDeletions(_ keys: AccountData.Keys, touched: inout Set<ID16>) async -> Bool {
-        guard let s = scope, let startStore = s.store, ((try? await startStore.read { db in try db.engineValue("history.rescan-deletions") }) ?? nil) != nil else { return true }
+        guard let s = scope, let startStore = s.store else { return true }
+        do {
+            #if DEBUG
+            if historyRescanFlagReadFailuresRemaining > 0 {
+                historyRescanFlagReadFailuresRemaining -= 1
+                throw DatabaseError(resultCode: SQLITE_BUSY)
+            }
+            #endif
+            let flag = try await startStore.read { db in try db.engineValue("history.rescan-deletions") }
+            guard flag != nil else { return true }
+        } catch {
+            retryHistoryAfterWriteFailure(flush: false, error: error)
+            return false
+        }
         var writeOK = true
         for _ in 0..<10_000 {
             guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return true }
@@ -395,11 +527,13 @@ extension MessagesEngine {
             for stored in page.records {
                 guard case .record(.deleted(let d)) = keys.openRecord(id: stored.id.data, blob: stored.blob.data) else { continue }
                 // Not stored: the rescan stops before this page and starts it again next time.
-                guard let applied = try? await applyDeleted(d, id: stored.id.data) else {
+                do {
+                    if try await applyDeleted(d, id: stored.id.data) { touched.insert(d.conversation) }
+                } catch {
+                    retryHistoryAfterWriteFailure(flush: false, error: error)
                     await publishHistory(touched)
-                    return true
+                    return false
                 }
-                if applied { touched.insert(d.conversation) }
             }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return true }
             let through = page.records.last?.pos ?? cursor
@@ -577,7 +711,7 @@ extension MessagesEngine {
         }
     }
 
-    /// True when the pass read the log to its head.
+    /// True when the pass read the log to its head and applied what it read.
     private func readHistoryOnce() async -> Bool {
         guard let store, let keys = accountDataKeys() else { return false }
         historyRefreshed = []
@@ -590,7 +724,7 @@ extension MessagesEngine {
         if complete { rescanOK = await rescanDeletions(keys, touched: &touched) }
         await recountRestored(touched)
         if complete && rescanOK { scope?.historyRetry.succeeded(.read) }
-        return complete
+        return complete && rescanOK
     }
 
     /// The parked records first, then the log from the cursor to its head. False when it stopped
@@ -649,41 +783,310 @@ extension MessagesEngine {
             }
             guard !page.records.isEmpty else { return true }
             let ids = page.records.map(\.id.data)
-            let seen = (try? await store.read { db in
-                Set(try ids.filter { try db.int("SELECT 1 FROM history_seen WHERE record_id = ?", [$0]) != nil })
-            }) ?? []
-            var through = cursor
+            let seen: Set<Data>
+            do {
+                seen = try await store.read { db in
+                    let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+                    return try Data.fetchSet(
+                        db, sql: "SELECT record_id FROM history_seen WHERE record_id IN (\(placeholders))",
+                        arguments: StatementArguments(ids)
+                    )
+                }
+            } catch {
+                let e = error as NSError
+                Self.log.error("history preload waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
+                await publishHistory(touched)
+                return false
+            }
+            guard s.live, s.token == token, store.sameLease(s.store) else { return false }
+
+            enum Preopened {
+                case seen
+                case opened(HistoryOpened)
+            }
+            var preopened: [Preopened] = []
+            preopened.reserveCapacity(page.records.count)
+            var pageConversationIDs = Set<String>()
             for stored in page.records {
-                if !seen.contains(stored.id.data) {
-                    switch keys.openRecord(id: stored.id.data, blob: stored.blob.data) {
+                if seen.contains(stored.id.data) {
+                    preopened.append(.seen)
+                } else {
+                    let opened = keys.openRecord(id: stored.id.data, blob: stored.blob.data)
+                    preopened.append(.opened(opened))
+                    if case .record(let record) = opened {
+                        switch record {
+                        case .envelope(let e): pageConversationIDs.insert(e.conversation.uuidString)
+                        case .snapshot(let snap): pageConversationIDs.insert(snap.conversation.uuidString)
+                        case .deleted, .unsent: break
+                        }
+                    }
+                }
+            }
+
+            let knownConversations: Set<String>
+            if pageConversationIDs.isEmpty {
+                knownConversations = []
+            } else {
+                let convList = Array(pageConversationIDs)
+                do {
+                    knownConversations = try await store.read { db in
+                        let placeholders = Array(repeating: "?", count: convList.count).joined(separator: ",")
+                        return try String.fetchSet(
+                            db, sql: "SELECT server_id FROM conversation WHERE server_id IN (\(placeholders))",
+                            arguments: StatementArguments(convList)
+                        )
+                    }
+                } catch {
+                    let e = error as NSError
+                    Self.log.error("history preload waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                    if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
+                    await publishHistory(touched)
+                    return false
+                }
+            }
+            guard s.live, s.token == token, store.sameLease(s.store) else { return false }
+
+            enum BatchOp: Sendable {
+                case markSeen(Data)
+                case inbox(id: Data, conversation: String, seq: Int64, plain: Data, now: Int64)
+                case envelope(PreparedApply, conversation: ID16)
+                case snapshot(id: Data, snap: HistoryRecord.Snapshot, value: HistorySnapshot, ownAccount: ID16, now: UInt64, keys: AccountData.Keys)
+            }
+            enum BatchOutcome: Sendable {
+                case none
+                case envelope(PreparedApply, ApplyResult, ID16)
+                case snapshot(HistoryRecord.Snapshot, changed: Bool, forgetCopy: Bool)
+            }
+
+            var batch: [BatchOp] = []
+            var stagedThrough = cursor
+            var committedThrough = cursor
+            var savedCursor = cursor
+            let canBatch = applyAfterCommit == nil && applyAfterWrite == nil
+            let batchCountdownAccountTag = s.own.flatMap { CountdownAccountTag.make(account: $0.account, readingFrom: config.secrets) }
+
+            func flushBatch(_ ops: [BatchOp], upTo targetCursor: UInt64) async throws -> Set<ID16> {
+                guard !ops.isEmpty else { return [] }
+                guard s.live, s.token == token, store.sameLease(s.store) else { throw StoreRetired() }
+                let parkedOwn = s.own
+                let parkedShownName = ownShownName
+                let parkedNow = nowMs
+                let parkedActive = active
+                let parkedVisibleConv = visibleConversation
+                let parkedWaits = waitsSQL()
+                #if DEBUG
+                let beforeCommitHook = historyBatchBeforeCommitForTest
+                #endif
+                let outcomes = try await store.write("messages.historyBatch") { db -> [BatchOutcome] in
+                    var out: [BatchOutcome] = []
+                    out.reserveCapacity(ops.count)
+                    for op in ops {
+                        switch op {
+                        case .markSeen(let id):
+                            try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
+                            out.append(.none)
+                        case .inbox(let id, let conv, let seq, let plain, let now):
+                            try db.execute(
+                                sql: "INSERT OR IGNORE INTO history_inbox (record_id, conversation_server_id, seq, record, received_at) VALUES (?, ?, ?, ?, ?)",
+                                arguments: [id, conv, seq, plain, now]
+                            )
+                            try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
+                            out.append(.none)
+                        case .envelope(let prepared, let conv):
+                            var result = try prepared.write(db)
+                            let parked = result.parked
+                            result.parked = []
+                            out.append(.envelope(prepared, result, conv))
+                            if !parked.isEmpty, let own = parkedOwn {
+                                let ctx = ApplyContext(
+                                    own: own, ownShownName: parkedShownName, now: parkedNow,
+                                    visible: parkedActive && parkedVisibleConv == conv, waits: parkedWaits, keys: keys,
+                                    countdownAccountTag: batchCountdownAccountTag
+                                )
+                                for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: conv, context: ctx, in: db) {
+                                    out.append(.envelope(parkedPrepared, parkedResult, conv))
+                                }
+                            }
+                        case .snapshot(let id, let snap, let value, let ownAccount, let now, let snapKeys):
+                            let (parked, forgetCopy) = try Self.writeHistorySnapshot(
+                                snap, value: value, id: id, ownAccount: ownAccount, now: now, keys: snapKeys, in: db
+                            )
+                            out.append(.snapshot(snap, changed: parked != nil, forgetCopy: forgetCopy))
+                            if let parked, !parked.isEmpty, let own = parkedOwn {
+                                let ctx = ApplyContext(
+                                    own: own, ownShownName: parkedShownName, now: now,
+                                    visible: parkedActive && parkedVisibleConv == snap.conversation, waits: parkedWaits, keys: snapKeys,
+                                    countdownAccountTag: batchCountdownAccountTag
+                                )
+                                for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: snap.conversation, context: ctx, in: db) {
+                                    out.append(.envelope(parkedPrepared, parkedResult, snap.conversation))
+                                }
+                            }
+                        }
+                    }
+                    #if DEBUG
+                    if let beforeCommitHook { try beforeCommitHook() }
+                    #endif
+                    try db.setEngineValue("history.cursor", Data(String(targetCursor).utf8))
+                    return out
+                }
+                var batchTouched = Set<ID16>()
+                var committed = Set<String>()
+                for outcome in outcomes {
+                    switch outcome {
+                    case .none: break
+                    case .envelope(let prepared, let result, let conv):
+                        if result.changed {
+                            batchTouched.insert(conv)
+                            committed.insert(conv.uuidString)
+                            if case .sync(.deleteConversation(let target, _)) = prepared.body {
+                                committed.insert(target.uuidString)
+                            }
+                        }
+                    case .snapshot(let snap, let changed, _):
+                        if changed { batchTouched.insert(snap.conversation) }
+                    }
+                }
+                if !committed.isEmpty { emit(.messagesCommitted(conversationIDs: Array(committed))) }
+                for outcome in outcomes {
+                    switch outcome {
+                    case .none: break
+                    case .envelope(let prepared, let result, _):
+                        await finishApplyBody(prepared, result: result, emitCommitted: false)
+                    case .snapshot(_, _, let forgetCopy):
+                        if forgetCopy { Task { await self.flushHistory() } }
+                    }
+                }
+                return batchTouched
+            }
+
+            for (stored, item) in zip(page.records, preopened) {
+                switch item {
+                case .seen:
+                    break
+                case .opened(let openedRecord):
+                    switch openedRecord {
                     case .record(let record):
-                        do {
-                            if try await applyHistory(record, id: stored.id.data) { touched.insert(record.conversation) }
-                        } catch {
-                            // No answer about the sender's keys, or its write failed: the cursor
-                            // stays before it.
-                            let e = error as NSError
-                            Self.log.error("history record waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
-                            if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
-                            await saveHistoryCursor(through)
-                            await publishHistory(touched)
-                            return false
+                        var handledInBatch = false
+                        if canBatch {
+                            switch record {
+                            case .deleted, .unsent:
+                                break
+                            case .envelope(let e):
+                                if !knownConversations.contains(e.conversation.uuidString) {
+                                    if let plain = try? record.plaintext() {
+                                        batch.append(.inbox(id: stored.id.data, conversation: e.conversation.uuidString, seq: Int64(record.seq), plain: plain, now: Int64(nowMs)))
+                                        handledInBatch = true
+                                    }
+                                } else if let bodyJSON = try? StrictJSON.parse(e.body), let body = try? Body.parse(bodyJSON) {
+                                    let isErasure: Bool = switch body {
+                                    case .unsend, .sync(.deleteConversation): true
+                                    default: false
+                                    }
+                                    if !isErasure, let key = await pin(of: e.header.senderAccount)?.historicalDeviceKey(e.header.senderDevice) {
+                                        guard s.live, s.token == token, store.sameLease(s.store) else { return false }
+                                        let plaintext = EnvelopePlaintext(
+                                            header: e.header, headerBytes: e.headerBytes, body: e.body, sig: e.sig, bucket: MessagesRules.paddingBuckets[0]
+                                        )
+                                        if plaintext.isSigned(by: key) {
+                                            let opened = OpenedEnvelope(
+                                                plaintext: plaintext, body: body,
+                                                notify: e.header.notify == .ping ? .normal : e.header.notify,
+                                                mentionRanges: MessageMentions.ranges(inBody: bodyJSON)
+                                            )
+                                            let fields = Wire.EnvelopeFields(q: 0, seq: e.seq, at: e.at, conversationID: e.conversation, header: e.header)
+                                            if let prepared = prepareApplyBody(
+                                                opened, fields: fields, heldID: nil, history: HistoryApply(recordID: stored.id.data),
+                                                keys: keys, countdownAccountTag: batchCountdownAccountTag
+                                            ) {
+                                                batch.append(.envelope(prepared, conversation: e.conversation))
+                                                handledInBatch = true
+                                            }
+                                        } else {
+                                            Self.log.error("history record skipped: signature")
+                                            batch.append(.markSeen(stored.id.data))
+                                            handledInBatch = true
+                                        }
+                                    }
+                                } else {
+                                    batch.append(.markSeen(stored.id.data))
+                                    handledInBatch = true
+                                }
+                            case .snapshot(let snap):
+                                if !knownConversations.contains(snap.conversation.uuidString) {
+                                    if let plain = try? record.plaintext() {
+                                        batch.append(.inbox(id: stored.id.data, conversation: snap.conversation.uuidString, seq: Int64(record.seq), plain: plain, now: Int64(nowMs)))
+                                        handledInBatch = true
+                                    }
+                                } else if let own, let value = try? JSONDecoder().decode(HistorySnapshot.self, from: snap.json) {
+                                    batch.append(.snapshot(id: stored.id.data, snap: snap, value: value, ownAccount: own.account, now: nowMs, keys: keys))
+                                    handledInBatch = true
+                                } else {
+                                    batch.append(.markSeen(stored.id.data))
+                                    handledInBatch = true
+                                }
+                            }
+                        }
+                        if !handledInBatch {
+                            do {
+                                if !batch.isEmpty {
+                                    let ops = batch
+                                    batch = []
+                                    touched.formUnion(try await flushBatch(ops, upTo: stagedThrough))
+                                    committedThrough = stagedThrough
+                                    savedCursor = stagedThrough
+                                }
+                                if try await applyHistory(record, id: stored.id.data, keys: keys) { touched.insert(record.conversation) }
+                            } catch {
+                                // No answer about the sender's keys, or its write failed: the cursor
+                                // stays at what actually committed — never past a rolled-back batch.
+                                let e = error as NSError
+                                Self.log.error("history record waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                                if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
+                                if committedThrough > savedCursor { await saveHistoryCursor(committedThrough) }
+                                await publishHistory(touched)
+                                return false
+                            }
                         }
                     case .otherKey, .newerVersion, .unreadable:
                         Self.log.error("history record skipped: cannot open")
-                        await markSeen(stored.id.data)
+                        if canBatch {
+                            batch.append(.markSeen(stored.id.data))
+                        } else {
+                            await markSeen(stored.id.data)
+                        }
                     }
                 }
-                through = stored.pos
+                stagedThrough = stored.pos
+                if batch.isEmpty { committedThrough = stored.pos }
             }
-            let cursorError = await saveHistoryCursor(through)
+            var cursorError: (any Error)?
+            if !batch.isEmpty {
+                do {
+                    let ops = batch
+                    batch = []
+                    touched.formUnion(try await flushBatch(ops, upTo: stagedThrough))
+                    committedThrough = stagedThrough
+                    savedCursor = stagedThrough
+                } catch {
+                    let e = error as NSError
+                    Self.log.error("history record waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                    if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
+                    if committedThrough > savedCursor { await saveHistoryCursor(committedThrough) }
+                    await publishHistory(touched)
+                    return false
+                }
+            } else if committedThrough > savedCursor {
+                cursorError = await saveHistoryCursor(committedThrough)
+            }
             await publishHistory(touched)
             // Not stored: this pass stops rather than reading the same page again and again.
             if let cursorError {
                 retryHistoryAfterWriteFailure(flush: false, error: cursorError)
                 return false
             }
-            if through >= page.head { return true }
+            if committedThrough >= page.head { return true }
         }
         return true
     }
@@ -818,7 +1221,7 @@ extension MessagesEngine {
             guard let record = HistoryRecord.parse(row.plain) else { continue }
             // It leaves the inbox only once applied, parked or refused for good; no answer keeps it.
             do {
-                if try await applyHistory(record, id: row.id) { touched.insert(record.conversation) }
+                if try await applyHistory(record, id: row.id, keys: keys) { touched.insert(record.conversation) }
             } catch { return false }
             // Lost, it is applied again later: seen and replay records make that a no-op.
             await store.attempt("messages.historyInboxDone") { db -> Void in try db.execute(sql: "DELETE FROM history_inbox WHERE record_id = ?", arguments: [row.id]) }
@@ -840,7 +1243,7 @@ extension MessagesEngine {
                 continue
             }
             do {
-                if try await applyHistory(record, id: row.id) { touched.insert(record.conversation) }
+                if try await applyHistory(record, id: row.id, keys: keys) { touched.insert(record.conversation) }
             } catch { return false }
             // Parked again (still not known) leaves it waiting, not ready.
             await store.attempt("messages.historyWaitDone") { db -> Void in try db.execute(sql: "DELETE FROM history_wait WHERE record_id = ? AND ready = 1", arguments: [row.id]) }
@@ -852,7 +1255,7 @@ extension MessagesEngine {
     /// Applies one opened record. False when it changed nothing here (seen, waiting for its
     /// conversation or its sender, a duplicate). Throws only when the outcome is unknown (no
     /// answer from the server): the record waits where it is.
-    private func applyHistory(_ record: HistoryRecord, id: Data) async throws -> Bool {
+    private func applyHistory(_ record: HistoryRecord, id: Data, keys: AccountData.Keys) async throws -> Bool {
         guard let store else { return false }
         if case .deleted(let d) = record { return try await applyDeleted(d, id: id) }
         let conversation = record.conversation
@@ -880,7 +1283,7 @@ extension MessagesEngine {
                     [h.senderAccount.uuidString, h.senderDevice.uuidString, h.clientID.bytes]
                 )
             } ?? nil) != nil
-            guard !replayed, let body = try? Body.parse(e.body) else {
+            guard !replayed, let bodyJSON = try? StrictJSON.parse(e.body), let body = try? Body.parse(bodyJSON) else {
                 await markSeen(id)
                 return false
             }
@@ -911,14 +1314,17 @@ extension MessagesEngine {
             // A record keeps the sender's `notify`, not what the server's ping cap lowered it to:
             // read from the log, nothing counts as a mention or a reply to this account (lower,
             // never raise; design §4.6).
-            let opened = OpenedEnvelope(plaintext: plaintext, body: body, notify: h.notify == .ping ? .normal : h.notify)
+            let opened = OpenedEnvelope(
+                plaintext: plaintext, body: body, notify: h.notify == .ping ? .normal : h.notify,
+                mentionRanges: MessageMentions.ranges(inBody: bodyJSON)
+            )
             let fields = Wire.EnvelopeFields(q: 0, seq: e.seq, at: e.at, conversationID: conversation, header: h)
-            try await applyBody(opened, fields: fields, heldID: nil, history: HistoryApply(recordID: id))
+            try await applyBody(opened, fields: fields, heldID: nil, history: HistoryApply(recordID: id), keys: keys)
             return true
         case .snapshot(let s):
-            return try await applySnapshot(s, id: id)
+            return try await applySnapshot(s, id: id, keys: keys)
         case .unsent(let u):
-            return try await applyUnsentPlace(u, id: id)
+            return try await applyUnsentPlace(u, id: id, keys: keys)
         case .deleted(let d):
             return try await applyDeleted(d, id: id)
         }
@@ -926,10 +1332,9 @@ extension MessagesEngine {
 
     /// An unsent message's place from the log: "Message unsent" where it stood. A copy of the
     /// message this device holds loses its words, as the unsend did on the device that wrote this.
-    private func applyUnsentPlace(_ u: HistoryRecord.Unsent, id: Data) async throws -> Bool {
+    private func applyUnsentPlace(_ u: HistoryRecord.Unsent, id: Data, keys: AccountData.Keys) async throws -> Bool {
         guard let store else { return false }
         let now = nowMs
-        let keys = accountDataKeys()
         let outcome = try await store.write("messages.historyUnsent") { db -> (changed: Bool, forget: [ForgetTarget], parked: [ParkedEffect]) in
             try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
             guard let conversation = try Row.fetchOne(db, sql: "SELECT id, cleared_seq FROM conversation WHERE server_id = ?", arguments: [u.conversation.uuidString]),
@@ -1052,120 +1457,127 @@ extension MessagesEngine {
     }
 
     /// A snapshot fills a message this device does not have; it never changes one it has.
-    private func applySnapshot(_ s: HistoryRecord.Snapshot, id: Data) async throws -> Bool {
+    private func applySnapshot(_ s: HistoryRecord.Snapshot, id: Data, keys: AccountData.Keys) async throws -> Bool {
         guard let store, let own, let value = try? JSONDecoder().decode(HistorySnapshot.self, from: s.json) else {
             await markSeen(id)
             return false
         }
         let now = nowMs
-        let keys = accountDataKeys()
-        let copy = ForgetTarget(conversation: s.conversation, seq: nil, author: s.author, device: nil, client: s.client)
+        let ownAccount = own.account
         let (parked, forgetCopy) = try await store.write("messages.historySnapshot") { db -> ([ParkedEffect]?, Bool) in
-            try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
-            guard let conversation = try Row.fetchOne(db, sql: "SELECT id, cleared_seq FROM conversation WHERE server_id = ?", arguments: [s.conversation.uuidString]),
-                  s.seq > UInt64(conversation["cleared_seq"] as Int64)
-            else { return (nil, false) }
-            // Deleted for me on a phone of this account (MS-212): it never comes back, and the
-            // log's copy (a late upload, a restored server) is forgotten again.
-            if try Self.isDeletedForMe(s.conversation, s.author, s.client, in: db) {
-                try Self.noteForget([copy], keys: keys, in: db)
-                return (nil, true)
-            }
-            let conversationID: Int64 = conversation["id"]
-            let author = try db.contactID(s.author, nowMs: now)
-            if let existing = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, author, s.client.bytes]) {
-                // An unsent message's words back in the log: forgotten again, nothing applied.
-                if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ?", [existing, StoredMessageState.unsent.rawValue]) != nil {
-                    try Self.noteForget([copy], keys: keys, in: db)
-                    return (nil, true)
-                }
-                // The message is here: the snapshot only adds what is newer. Receipts only go up
-                // (one this device could not check, its sender's keys gone, still shows); an edit
-                // past the last one applied here sets the words (a restore lost its record); a
-                // reaction newer than the person's last replaces it.
-                var changed = false
-                try db.execute(
-                    sql: "UPDATE message SET delivered = max(delivered, ?), read = max(read, ?) WHERE id = ? AND state != ? AND (delivered < ? OR read < ?)",
-                    arguments: [value.delivered, value.read, existing, StoredMessageState.unsent.rawValue, value.delivered, value.read]
-                )
-                changed = db.changesCount > 0
-                // A text edit: never over one of this device's own edits still on its way (its
-                // echo has not moved `last_effect_seq` yet).
-                try db.execute(
-                    sql: """
-                        UPDATE message SET body = ?, edit_count = max(edit_count, ?), edited_at = ?, last_effect_seq = ?,
-                          snapshot_seq = max(snapshot_seq, ?), mentions = ?
-                        WHERE id = ? AND kind = ? AND state != ? AND last_effect_seq < ?
-                          AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = message.id AND o.kind = ?)
-                        """,
-                    arguments: [
-                        value.body, value.editCount, value.editedAt, value.lastEffectSeq, value.lastEffectSeq, value.mentionRanges, existing,
-                        StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue, value.lastEffectSeq, StoredOutboxKind.edit.rawValue,
-                    ]
-                )
-                changed = db.changesCount > 0 || changed
-                // A card's details, filled once (the card edit rule): only into a card that has none.
-                if value.cardTitle != nil || value.cardCaption != nil || value.cardAuthor != nil || value.cardData != nil {
-                    try db.execute(
-                        sql: """
-                            UPDATE message SET card_title = ?, card_caption = ?, card_author = ?, card_data = coalesce(?, card_data)
-                            WHERE id = ? AND kind = ? AND state != ? AND card_url IS ? AND card_title IS NULL AND card_caption IS NULL
-                              AND card_author IS NULL
-                            """,
-                        arguments: [
-                            value.cardTitle, value.cardCaption, value.cardAuthor, value.cardData, existing, StoredMessageKind.card.rawValue,
-                            StoredMessageState.unsent.rawValue, value.cardURL,
-                        ]
-                    )
-                    changed = db.changesCount > 0 || changed
-                }
-                if try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [existing, StoredMessageState.unsent.rawValue]) != nil {
-                    changed = try Self.mergeReactions(value.reactions, into: existing, nowMs: now, in: db) || changed
-                }
-                return (changed ? [] : nil, false)
-            }
-            let fromMe = s.author == own.account
-            var replyID: Int64?
-            var replyAuthor: Int64?
-            if let a = value.replyAuthor.flatMap(ID16.init(uuidString:)), let c = value.replyClient.flatMap(ID16.init(uuidString:)) {
-                replyAuthor = try db.contactID(a, nowMs: now)
-                replyID = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, replyAuthor, c.bytes])
-            }
-            try db.execute(
-                sql: """
-                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state,
-                      body, card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id,
-                      edit_count, edited_at, last_effect_seq, snapshot_seq, delivered, read, counted, mentions)
-                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    conversationID, author, s.client.bytes, Int64(s.seq), Int64(s.seq), value.sentAt, Int64(s.at), value.kind,
-                    (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
-                    value.body, value.cardURL, value.cardTitle, value.cardCaption, value.cardAuthor, value.cardData, replyID, replyAuthor,
-                    value.replyClient.flatMap(ID16.init(uuidString:))?.bytes, value.editCount, value.editedAt, value.lastEffectSeq,
-                    // Others' messages count like any from the log: past the account's read
-                    // position, which the pass reads before it recounts.
-                    value.lastEffectSeq, value.delivered, value.read, !fromMe, value.mentionRanges,
-                ]
-            )
-            let messageID = db.lastInsertedRowID
-            _ = try Self.mergeReactions(value.reactions, into: messageID, nowMs: now, in: db)
-            if fromMe { try Self.markCoveredRead(messageID, conversation: conversationID, author: author, seq: s.seq, in: db) }
-            try Self.bumpConversation(conversationID, seq: s.seq, unread: false, in: db)
-            try db.execute(
-                sql: "UPDATE message SET reply_to_id = ? WHERE conversation_id = ? AND reply_to_author_id = ? AND reply_to_client_id = ? AND reply_to_id IS NULL",
-                arguments: [messageID, conversationID, author, s.client.bytes]
-            )
-            return (try Row.fetchAll(
-                db, sql: "SELECT id, effect, seq FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
-                arguments: [conversationID, author, s.client.bytes]
-            ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }, false)
+            try Self.writeHistorySnapshot(s, value: value, id: id, ownAccount: ownAccount, now: now, keys: keys, in: db)
         }
         // Deleted for me, or unsent here: the log's copy is forgotten again.
         if forgetCopy { Task { await self.flushHistory() } }
         guard let parked else { return false }
         await applyParked(parked, conversation: s.conversation)
         return true
+    }
+
+    nonisolated static func writeHistorySnapshot(
+        _ s: HistoryRecord.Snapshot, value: HistorySnapshot, id: Data, ownAccount: ID16, now: UInt64, keys: AccountData.Keys?,
+        in db: Database
+    ) throws -> (parked: [ParkedEffect]?, forgetCopy: Bool) {
+        let copy = ForgetTarget(conversation: s.conversation, seq: nil, author: s.author, device: nil, client: s.client)
+        try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
+        guard let conversation = try Row.fetchOne(db, sql: "SELECT id, cleared_seq FROM conversation WHERE server_id = ?", arguments: [s.conversation.uuidString]),
+              s.seq > UInt64(conversation["cleared_seq"] as Int64)
+        else { return (nil, false) }
+        // Deleted for me on a phone of this account (MS-212): it never comes back, and the
+        // log's copy (a late upload, a restored server) is forgotten again.
+        if try Self.isDeletedForMe(s.conversation, s.author, s.client, in: db) {
+            try Self.noteForget([copy], keys: keys, in: db)
+            return (nil, true)
+        }
+        let conversationID: Int64 = conversation["id"]
+        let author = try db.contactID(s.author, nowMs: now)
+        if let existing = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, author, s.client.bytes]) {
+            // An unsent message's words back in the log: forgotten again, nothing applied.
+            if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ?", [existing, StoredMessageState.unsent.rawValue]) != nil {
+                try Self.noteForget([copy], keys: keys, in: db)
+                return (nil, true)
+            }
+            // The message is here: the snapshot only adds what is newer. Receipts only go up
+            // (one this device could not check, its sender's keys gone, still shows); an edit
+            // past the last one applied here sets the words (a restore lost its record); a
+            // reaction newer than the person's last replaces it.
+            var changed = false
+            try db.execute(
+                sql: "UPDATE message SET delivered = max(delivered, ?), read = max(read, ?) WHERE id = ? AND state != ? AND (delivered < ? OR read < ?)",
+                arguments: [value.delivered, value.read, existing, StoredMessageState.unsent.rawValue, value.delivered, value.read]
+            )
+            changed = db.changesCount > 0
+            // A text edit: never over one of this device's own edits still on its way (its
+            // echo has not moved `last_effect_seq` yet).
+            try db.execute(
+                sql: """
+                    UPDATE message SET body = ?, edit_count = max(edit_count, ?), edited_at = ?, last_effect_seq = ?,
+                      snapshot_seq = max(snapshot_seq, ?), mentions = ?
+                    WHERE id = ? AND kind = ? AND state != ? AND last_effect_seq < ?
+                      AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = message.id AND o.kind = ?)
+                    """,
+                arguments: [
+                    value.body, value.editCount, value.editedAt, value.lastEffectSeq, value.lastEffectSeq, value.mentionRanges, existing,
+                    StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue, value.lastEffectSeq, StoredOutboxKind.edit.rawValue,
+                ]
+            )
+            changed = db.changesCount > 0 || changed
+            // A card's details, filled once (the card edit rule): only into a card that has none.
+            if value.cardTitle != nil || value.cardCaption != nil || value.cardAuthor != nil || value.cardData != nil {
+                try db.execute(
+                    sql: """
+                        UPDATE message SET card_title = ?, card_caption = ?, card_author = ?, card_data = coalesce(?, card_data)
+                        WHERE id = ? AND kind = ? AND state != ? AND card_url IS ? AND card_title IS NULL AND card_caption IS NULL
+                          AND card_author IS NULL
+                        """,
+                    arguments: [
+                        value.cardTitle, value.cardCaption, value.cardAuthor, value.cardData, existing, StoredMessageKind.card.rawValue,
+                        StoredMessageState.unsent.rawValue, value.cardURL,
+                    ]
+                )
+                changed = db.changesCount > 0 || changed
+            }
+            if try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [existing, StoredMessageState.unsent.rawValue]) != nil {
+                changed = try Self.mergeReactions(value.reactions, into: existing, nowMs: now, in: db) || changed
+            }
+            return (changed ? [] : nil, false)
+        }
+        let fromMe = s.author == ownAccount
+        var replyID: Int64?
+        var replyAuthor: Int64?
+        if let a = value.replyAuthor.flatMap(ID16.init(uuidString:)), let c = value.replyClient.flatMap(ID16.init(uuidString:)) {
+            replyAuthor = try db.contactID(a, nowMs: now)
+            replyID = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, replyAuthor, c.bytes])
+        }
+        try db.execute(
+            sql: """
+                INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state,
+                  body, card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id,
+                  edit_count, edited_at, last_effect_seq, snapshot_seq, delivered, read, counted, mentions)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                conversationID, author, s.client.bytes, Int64(s.seq), Int64(s.seq), value.sentAt, Int64(s.at), value.kind,
+                (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
+                value.body, value.cardURL, value.cardTitle, value.cardCaption, value.cardAuthor, value.cardData, replyID, replyAuthor,
+                value.replyClient.flatMap(ID16.init(uuidString:))?.bytes, value.editCount, value.editedAt, value.lastEffectSeq,
+                // Others' messages count like any from the log: past the account's read
+                // position, which the pass reads before it recounts.
+                value.lastEffectSeq, value.delivered, value.read, !fromMe, value.mentionRanges,
+            ]
+        )
+        let messageID = db.lastInsertedRowID
+        _ = try Self.mergeReactions(value.reactions, into: messageID, nowMs: now, in: db)
+        if fromMe { try Self.markCoveredRead(messageID, conversation: conversationID, author: author, seq: s.seq, in: db) }
+        try Self.bumpConversation(conversationID, seq: s.seq, unread: false, in: db)
+        try db.execute(
+            sql: "UPDATE message SET reply_to_id = ? WHERE conversation_id = ? AND reply_to_author_id = ? AND reply_to_client_id = ? AND reply_to_id IS NULL",
+            arguments: [messageID, conversationID, author, s.client.bytes]
+        )
+        return (try Row.fetchAll(
+            db, sql: "SELECT id, effect, seq FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
+            arguments: [conversationID, author, s.client.bytes]
+        ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }, false)
     }
 }
 

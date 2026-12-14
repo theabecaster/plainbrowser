@@ -1,6 +1,6 @@
 -- Countdowns, push-to-start account tag and publisher stamps (docs/research/chat-timer-plan.md §5.3, §13.3, §13.4, §13.5).
 --
--- NUMBER 0040, the next free number after 0039_countdowns.
+-- NUMBER 0041, the next free number after 0040_countdowns.
 --
 -- Additive only: the old build never reads or writes these columns.
 

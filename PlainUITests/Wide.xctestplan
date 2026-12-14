@@ -21,6 +21,7 @@
   "testTargets": [
     {
       "selectedTests": [
+        "DuoStatusCornerTests",
         "DuoTests/testSplitOpensFromThePageMenuFocusesByTouchAndCloses()",
         "DuoTests/testSplitPanesShareInsetsAndHideEdgeEffects()",
         "DuoTests/testOpenInOtherPaneFromTheLinkMenu()",
@@ -42,6 +43,7 @@
         "StripCollapseTests",
         "StripEdgeTests",
         "StripSplitDragTests",
+        "StripSwitchToTabTests",
         "TabReorderTests",
         "TopBarOrderTests",
         "CommentMentionTapTests/test40_aWideWindowOpensThePageAsATabOfItsOwn()",
@@ -52,6 +54,7 @@
         "GestureTests/testPinchInASplitSummarizesTheFocusedPane()",
         "GestureTests/testPinchAcrossASplitsPanesDoesNothing()",
         "KeyCommandTests/testOptionCommandWClosesOtherTabsAndCommandZBringsThemBack()",
+        "NoticesTests/testRemovalToastShowsAboveTheKeyboardUnderATopBar()",
         "PrivateLockTests/testRelaunchKeepsAPrivateSplit()",
         "TabCloseTests/testCloseOtherTabsFromAStripTab()",
         "TabCloseTests/testCloseOtherTabsFromASidebarRow()",

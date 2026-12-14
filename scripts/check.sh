@@ -1,6 +1,6 @@
 #!/bin/zsh
 # The one command for testing a change (docs/testing.md). It picks the tests your change needs
-# and runs them on a test Mac through the shared job queue, in one job.
+# and runs them on a test Mac (or this Mac, with --host local) through the shared job queue, in one job.
 #
 #   scripts/check.sh              tier 1, every fix round: the package test targets and UI tests
 #                                 the change touches (git diff dev...HEAD plus uncommitted files)
@@ -13,8 +13,8 @@
 #
 #   --wide          tier 1 also runs the Wide tests the change touches (iPad simulator)
 #   --dry-run       print what would run, and why; run nothing
-#   --host <name>   the test Mac: an alias from PLAIN_BUILD_HOSTS in scripts/local.env (mac1, mac2)
-#                   or its ssh name; default PLAIN_TEST_HOST, else the first test Mac
+#   --host <name>   a test Mac alias from PLAIN_BUILD_HOSTS (mac1, mac2), its ssh name, or local
+#                   (this Mac, through the queue); default PLAIN_TEST_HOST, else the first test Mac
 #   --base <ref>    compare with this instead of dev
 #   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt and
 #                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), and run the job
@@ -80,6 +80,8 @@ if ! python3 scripts/lib/check_select.py --lint; then
 fi
 # Fixed sleeps in tests only go down: a sleep before a check fails on a loaded test Mac.
 python3 scripts/lib/test_sleeps.py || exit 2
+# Site-setting stores and LiveBrowsingDataClearer in tests must not share NotificationCenter.default.
+python3 scripts/lib/test_notices.py || exit 2
 # Deferred work in PlainKit and Plain must change the side pane only with `cause: .late(...)`.
 pane_lint_start=$(date +%s)
 python3 scripts/lib/pane_gate_lint.py || exit 2
@@ -111,10 +113,14 @@ if (( lint )); then
   print "check lint: ok"; exit 0
 fi
 
-# host: the test Mac's alias, for what this prints and the queue; ssh_host: what rsync gets.
+# host: a test Mac's alias or local (this Mac, through the queue); ssh_host: what rsync gets.
 if [[ -z $host ]]; then hosts=$(build_hosts) || exit 2; host=${${(f)hosts}[1]%% *}; fi
-resolved=$(build_host $host) || { print -u2 "check.sh: --host is a test Mac (never this Mac)"; exit 2; }
-host=${resolved%% *} ssh_host=${resolved#* }
+if [[ $host == local ]]; then
+  ssh_host=""
+else
+  resolved=$(build_host $host) || { print -u2 "check.sh: --host is a test Mac or local"; exit 2; }
+  host=${resolved%% *} ssh_host=${resolved#* }
+fi
 lane=${PLAIN_LANE:-${ROOT:t}}
 [[ $lane =~ '^[A-Za-z0-9._-]+$' ]] || { print -u2 "check.sh: PLAIN_LANE must be letters, digits, . _ -"; exit 2; }
 
@@ -157,14 +163,21 @@ if [[ -n ${PLAIN_XCODEBUILD_IDLE:-} ]]; then
   fi
   xcb_idle_env="PLAIN_XCODEBUILD_IDLE=$PLAIN_XCODEBUILD_IDLE "
 fi
-cmd="print -r -- \"plain-check tree \$(git rev-parse 'HEAD^{tree}' 2>/dev/null)\"; rm -rf build/test && mkdir -p build/test && rc=0"
+if [[ $host == local ]]; then
+  # Local jobs run in this checkout with no snapshot commit: record the commit tree only when the
+  # worktree is clean, so dirty local runs are never recorded for --status.
+  tree_cmd='s=$(git status --porcelain 2>/dev/null) && [[ -z $s ]] && git rev-parse '\''HEAD^{tree}'\'' 2>/dev/null || print dirty'
+else
+  tree_cmd="git rev-parse 'HEAD^{tree}' 2>/dev/null"
+fi
+cmd="print -r -- \"plain-check tree \$($tree_cmd)\"; rm -rf build/test && mkdir -p build/test && rc=0"
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   args=(${(qq)${(f)"$(jq -r '.[]' <<<$r)"}})
   cmd+="; ${sim_reset_env}${xcb_idle_env}scripts/test.sh ${(j: :)args} || rc=1"
 done
 cmd+='; exit $rc'
 # The job's kind for the queue: build when no run starts a simulator (macOS package tests only),
-# so it may take a test Mac's build-only slot (PLAIN_SIM_SLOTS; docs/testing.md).
+# so it may take a host's build-only slot (PLAIN_SIM_SLOTS, e.g. mac2=1, local=1; docs/testing.md).
 jobkind=build
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   jq -e 'index("--no-ui") != null and index("--package-ios") == null' <<<$r >/dev/null || jobkind=sim
@@ -220,8 +233,13 @@ out=build/check/$(date +%Y%m%d-%H%M%S)
 mkdir -p $out
 excl=(--exclude '*.xcresult')
 (( rc )) && excl=()
-rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
-  || print -u2 "check.sh: could not copy the results from $host:plain-lanes/$lane/build/test"
+if [[ $host == local ]]; then
+  rsync -a $excl build/test/ "$out/" 2>/dev/null \
+    || print -u2 "check.sh: could not copy the results from build/test"
+else
+  rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
+    || print -u2 "check.sh: could not copy the results from $host:plain-lanes/$lane/build/test"
+fi
 ln -sfn ${out:t} build/check/latest
 if (( tier == 3 )); then
   cp $cdlog $out/countdown-full.log
@@ -263,6 +281,12 @@ print
 [[ -f $out/summary.txt ]] && grep -E '^(FAIL|FLAKY|SKIPPED)|^  ' $out/summary.txt || true
 print "check: ${(U)result} (tier $tier) in $(( took / 60 ))m $(( took % 60 ))s on $host"
 print "  results: $out (summary.txt, logs$( (( rc )) && print ", result bundles"))"
-(( rc )) || print "  result bundles: on $host, ~/plain-lanes/$lane/build/test/"
+if (( ! rc )); then
+  if [[ $host == local ]]; then
+    print "  result bundles: build/test/"
+  else
+    print "  result bundles: on $host, ~/plain-lanes/$lane/build/test/"
+  fi
+fi
 [[ $result == flaky ]] && print "  flaky tests are logged in build/flaky.log; one that flakes twice in a week goes in PlainUITests/quarantine.txt"
 exit $rc

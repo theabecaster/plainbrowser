@@ -158,6 +158,60 @@ actor MessagesEngine: MessagesBackend {
         set { droppedHistoryRowLogBox.hook.withLock { $0 = newValue } }
     }
 
+    private final class UnsendableLeftoversLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let unsendableLeftoversLogBox = UnsendableLeftoversLogBox()
+
+    /// Test seam: receives the exact line logged when `accountDataLeftovers(strict: true)` skips
+    /// unsent history rows because the account key cannot arrive (`key_absent` or `key_replaced`).
+    /// Nil in production. // test seam
+    nonisolated static var unsendableLeftoversLog: (@Sendable (String) -> Void)? {
+        get { unsendableLeftoversLogBox.hook.withLock { $0 } }
+        set { unsendableLeftoversLogBox.hook.withLock { $0 = newValue } }
+    }
+
+    private final class DroppedForeignLeftoversLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let droppedForeignLeftoversLogBox = DroppedForeignLeftoversLogBox()
+
+    /// Test seam: receives the exact line logged when a leftovers file belonging to another account
+    /// is dropped. Nil in production. // test seam
+    nonisolated static var droppedForeignLeftoversLog: (@Sendable (String) -> Void)? {
+        get { droppedForeignLeftoversLogBox.hook.withLock { $0 } }
+        set { droppedForeignLeftoversLogBox.hook.withLock { $0 = newValue } }
+    }
+
+    private final class UnprovenOwnerLeftoversLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let unprovenOwnerLeftoversLogBox = UnprovenOwnerLeftoversLogBox()
+
+    /// Test seam: receives the exact line logged when `performSignOutOnServer` refuses to send a
+    /// leftovers file because the pending token's account cannot be proven. Nil in production. // test seam
+    nonisolated static var unprovenOwnerLeftoversLog: (@Sendable (String) -> Void)? {
+        get { unprovenOwnerLeftoversLogBox.hook.withLock { $0 } }
+        set { unprovenOwnerLeftoversLogBox.hook.withLock { $0 = newValue } }
+    }
+
+    private final class SwitchSkippedLeftoversLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let switchSkippedLeftoversLogBox = SwitchSkippedLeftoversLogBox()
+
+    /// Test seam: receives the exact line logged when a confirmed account switch skips capturing
+    /// leftovers because the Keychain `.session` token cannot be proven to match `session.json`.
+    /// Nil in production. // test seam
+    nonisolated static var switchSkippedLeftoversLog: (@Sendable (String) -> Void)? {
+        get { switchSkippedLeftoversLogBox.hook.withLock { $0 } }
+        set { switchSkippedLeftoversLogBox.hook.withLock { $0 = newValue } }
+    }
+
     #if DEBUG
     private final class HistoryRecordSealerOverrideBox: Sendable {
         let hook = Mutex<(@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))?>(nil)
@@ -181,6 +235,41 @@ actor MessagesEngine: MessagesBackend {
         let line = "messages.signOut dropped unsendable history_out row id=\(recordIDHex) reason=\(reason)"
         log.error("messages.signOut dropped unsendable history_out row id=\(recordIDHex, privacy: .public) reason=\(reason, privacy: .public)")
         droppedHistoryRowLog?(line)
+    }
+
+    /// Logs one public line when `accountDataLeftovers(strict: true)` proceeds without unsent
+    /// history rows because the account key cannot arrive (`key_absent` or `key_replaced`),
+    /// carrying only the row count (or `unknown` when counting failed) and reason (no ids, no
+    /// content).
+    nonisolated static func logUnsendableLeftovers(rows: Int?, reason: String) {
+        let countText = rows.map(String.init) ?? "unknown"
+        let line = "messages.leftovers unsendable rows=\(countText) reason=\(reason)"
+        log.error("messages.leftovers unsendable rows=\(countText, privacy: .public) reason=\(reason, privacy: .public)")
+        unsendableLeftoversLog?(line)
+    }
+
+    /// Logs one public line when a leftovers file belonging to another account is dropped
+    /// (no account ids, no content).
+    nonisolated static func logDroppedForeignLeftovers() {
+        let line = "messages.leftovers dropped foreign file"
+        log.error("messages.leftovers dropped foreign file")
+        droppedForeignLeftoversLog?(line)
+    }
+
+    /// Logs one public line when a leftovers file is kept unsent because the pending token's
+    /// account cannot be proven (no account ids, no content).
+    nonisolated static func logUnprovenOwnerLeftovers() {
+        let line = "messages.leftovers unproven owner"
+        log.error("messages.leftovers unproven owner")
+        unprovenOwnerLeftoversLog?(line)
+    }
+
+    /// Logs one public line when a confirmed account switch skips capturing leftovers because the
+    /// Keychain `.session` token cannot be proven to match `session.json` (no ids, no content).
+    nonisolated static func logSwitchSkippedLeftoversCapture(reason: String) {
+        let line = "messages.leftovers switch skipped capture reason=\(reason)"
+        log.error("messages.leftovers switch skipped capture reason=\(reason, privacy: .public)")
+        switchSkippedLeftoversLog?(line)
     }
 
     /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and
@@ -420,6 +509,27 @@ actor MessagesEngine: MessagesBackend {
     /// adoption blocking are exercised (A5).
     var profilePhotoRemoveFails = false
     func setProfilePhotoRemoveFails(_ value: Bool) { profilePhotoRemoveFails = value }
+    #if DEBUG
+    /// Tests: fails the next `n` reads of the `history.rescan-deletions` flag (0 = normal reads)
+    /// so a failed rescan flag read is exercised. // test seam
+    var historyRescanFlagReadFailuresRemaining = 0 // test seam
+    func setHistoryRescanFlagReadFailuresRemaining(_ count: Int) { historyRescanFlagReadFailuresRemaining = count } // test seam
+    /// Tests: holds `.profile` events in `emit(_:)` until released so tests do not depend on
+    /// event-stream delivery timing. // test seam
+    var profileEventsHeldForTest = false // test seam
+    var heldProfileEventsForTest: [MessagesBackendEvent] = [] // test seam
+    func setProfileEventsHeldForTest(_ held: Bool) { // test seam
+        profileEventsHeldForTest = held
+        if !held, !heldProfileEventsForTest.isEmpty {
+            let events = heldProfileEventsForTest
+            heldProfileEventsForTest = []
+            let targets = listeners.withLock { $0.events }
+            for event in events {
+                for c in targets.values { c.yield(event) }
+            }
+        }
+    } // test seam
+    #endif
     /// Tests: `signouts.json` writes fail while reads still succeed, so Keychain-only pending
     /// sign-outs are exercised even when `.listOrphan` cannot write the list.
     var pendingSignOutsWriteFails = false
@@ -447,6 +557,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: fails the next `n` reads of `signout-<id>.json` (0 = normal reads).
     var leftoversReadFailuresRemaining = 0 // test seam
     func setLeftoversReadFailuresRemaining(_ count: Int) { leftoversReadFailuresRemaining = count } // test seam
+    /// Tests: fails the next `n` writes of `signout-<id>.json` (0 = normal writes).
+    var leftoversWriteFailuresRemaining = 0 // test seam
+    func setLeftoversWriteFailuresRemaining(_ count: Int) { leftoversWriteFailuresRemaining = count } // test seam
     /// Tests: fails the next `n` modification-date attribute reads in `sweepAttachmentFiles` (0 = normal reads).
     var fileModDateReadFailuresRemaining = 0 // test seam
     func setFileModDateReadFailuresRemaining(_ count: Int) { fileModDateReadFailuresRemaining = count } // test seam
@@ -981,6 +1094,27 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in `removeStoreFiles` right before removing store files on disk (L2 r1 #5).
     var beforeRemoveStoreFiles: (@Sendable () -> Void)?
     func setBeforeRemoveStoreFiles(_ hook: (@Sendable () -> Void)?) { beforeRemoveStoreFiles = hook }
+    /// Tests only: called inside a batched `store.write` transaction in `MessagesEngine+History`
+    /// right before writing `history.cursor` (throwing rolls back the batch transaction).
+    /// Unlike `applyAfterCommit` and `applyAfterWrite`, this does not disable batching.
+    var historyBatchBeforeCommitForTest: (@Sendable () throws -> Void)?
+    func setHistoryBatchBeforeCommitForTest(_ hook: (@Sendable () throws -> Void)?) {
+        historyBatchBeforeCommitForTest = hook
+    }
+    /// Tests only: called inside a batched `store.write` transaction in `MessagesEngine+Receive`
+    /// right before returning (throwing rolls back the batch transaction).
+    /// Unlike `queueRowBeforeHandle`, `applyAfterCommit` and `applyAfterWrite`, this does not
+    /// disable batching.
+    var queueBatchBeforeCommitForTest: (@Sendable () throws -> Void)?
+    func setQueueBatchBeforeCommitForTest(_ hook: (@Sendable () throws -> Void)?) {
+        queueBatchBeforeCommitForTest = hook
+    }
+    /// Tests only: called in `MessagesEngine+Receive` after staging a row into a batch, so tests
+    /// can exercise early-exit / abandonment paths without disabling batching.
+    var queueBatchAfterStageForTest: (@Sendable (Int) async -> Void)?
+    func setQueueBatchAfterStageForTest(_ hook: (@Sendable (Int) async -> Void)?) {
+        queueBatchAfterStageForTest = hook
+    }
     #endif
     /// Tests only: called in `enroll` right after its first store write commits, before the live check.
     var enrollAfterStoreWrite: (@Sendable () async -> Void)?
@@ -1355,6 +1489,8 @@ actor MessagesEngine: MessagesBackend {
     var ledgerDamageCountUnreadableThisBoot = false
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
+    /// Live-session leftovers flush in progress, so at most one pass runs at a time.
+    var flushingSessionLeftovers = false
     var blockChanges: Int {
         get { scope?.blockChanges ?? 0 }
         set { scope?.blockChanges = newValue }
@@ -1755,6 +1891,11 @@ actor MessagesEngine: MessagesBackend {
     }
 
     nonisolated let listeners = Mutex(Listeners())
+    private nonisolated let latestProfile = Mutex(MessagesProfile())
+
+    nonisolated var publishedProfile: MessagesProfile {
+        latestProfile.withLock { $0 }
+    }
 
     deinit {
         if let observerID = serverTimeObserverID {
@@ -1872,7 +2013,9 @@ actor MessagesEngine: MessagesBackend {
             continuation.yield(.sessionAccountID(session?.accountID))
             continuation.yield(.connection(connection))
             continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
-            continuation.yield(.profile(currentProfile))
+            let profile = currentProfile
+            latestProfile.withLock { $0 = profile }
+            continuation.yield(.profile(profile))
             continuation.yield(.bannedRule(session?.bannedRule))
             continuation.yield(.setupStep(setupStep))
             continuation.yield(.sessionEnd(endNotice))
@@ -1885,6 +2028,7 @@ actor MessagesEngine: MessagesBackend {
             continuation.yield(.sessionAccountID(nil))
             continuation.yield(.connection(.offline))
             continuation.yield(.signInMethod(nil))
+            latestProfile.withLock { $0 = MessagesProfile() }
             continuation.yield(.profile(MessagesProfile()))
             continuation.yield(.bannedRule(nil))
             continuation.yield(.setupStep(.publishing))
@@ -1902,6 +2046,15 @@ actor MessagesEngine: MessagesBackend {
 
     func emit(_ event: MessagesBackendEvent) {
         guard scope != nil else { return }
+        if case .profile(let value) = event {
+            latestProfile.withLock { $0 = value }
+        }
+        #if DEBUG
+        if profileEventsHeldForTest, case .profile = event { // test seam
+            heldProfileEventsForTest.append(event) // test seam
+            return // test seam
+        } // test seam
+        #endif
         let targets = listeners.withLock { $0.events }
         for c in targets.values { c.yield(event) }
         if case .account(let state) = event { noteSettingUpForExtensions(state) }
@@ -2461,6 +2614,9 @@ actor MessagesEngine: MessagesBackend {
             deviceKeyUnreadable = false
             storeOpenUnreadable = false
             pendingSignOutsUnreadable = false
+            if duringBoot {
+                sweepOrphanLeftoversAtBoot(sessionItemRead: read)
+            }
             if cachedPendingSignOutIntent != nil || pendingSignOutIntentClearOwed {
                 _ = clearPendingSignOutIntent()
             }
@@ -2492,6 +2648,13 @@ actor MessagesEngine: MessagesBackend {
             if let id = raw.flatMap(PendingSignOuts.id(of:)) {
                 let listedResult = Result { try readPendingSignOutIDs() }
                 let itemsRead = config.secrets.readSignOutTokenIDsThreeWay()
+                if duringBoot, case .success(let listed) = listedResult {
+                    sweepOrphanLeftoversAtBoot(
+                        sessionItemRead: read,
+                        listed: listed,
+                        pendingItemsRead: itemsRead
+                    )
+                }
                 let listedMatch = (try? listedResult.get())?.contains(id) == true
                 let itemsMatch: Bool
                 if case .present(let ids) = itemsRead {
@@ -2533,6 +2696,9 @@ actor MessagesEngine: MessagesBackend {
             } else {
                 pendingSignOutsUnreadable = false
                 signingOut = false
+                if duringBoot {
+                    sweepOrphanLeftoversAtBoot(sessionItemRead: read)
+                }
             }
             // A Sign Out keeps its token as pending before it erases anything: a session whose token
             // is pending was being signed out when the app stopped, so the erase finishes now.

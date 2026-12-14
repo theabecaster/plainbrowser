@@ -1,7 +1,7 @@
 -- Countdowns, tier B (docs/research/chat-timer-plan.md §5.3, §14.7, §14.8 R13, R15): the
 -- Live Activity a countdown message starts on its recipients' Lock Screens, by push.
 --
--- NUMBER 0039, the next free number after messages' 0038_comment_mentions.
+-- NUMBER 0040, the next free number after 0039_perf_indexes.
 --
 -- Additive only: the old build never reads these columns or tables. During the deploy overlap
 -- the old build's bundles carry no countdown and its Delete Account leaves no row here that

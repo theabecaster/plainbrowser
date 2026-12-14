@@ -174,8 +174,8 @@ public final class MessagesService {
             if sessionAccountID != id { sessionAccountID = id }
         case .signInMethod(let method):
             if signInMethod != method { signInMethod = method }
-        case .profile(let value):
-            if profile != value { profile = value }
+        case .profile:
+            refreshProfile()
         case .photos(let files):
             ProfilePhotos.shared.set(files)
         case .photo(let id, let file):
@@ -221,6 +221,11 @@ public final class MessagesService {
         case .joinedKey(let value):
             if holdsJoinedKey != value { holdsJoinedKey = value }
         }
+    }
+
+    private func refreshProfile() {
+        let value = backend.publishedProfile
+        if profile != value { profile = value }
     }
 
     /// How many times this conversation's messages have changed so far (an unsend, a delete, an
@@ -320,7 +325,10 @@ public final class MessagesService {
 
     /// Signs out and removes Messages' data and keys from this device. Offline, the data goes at
     /// once and the server is told when Plain next can reach it (review M15).
-    public func signOut() async throws { try await backend.signOut() }
+    public func signOut() async throws {
+        defer { refreshProfile() }
+        try await backend.signOut()
+    }
 
     /// Sets Messages up again on this iPhone with a new account key, after the person chose to
     /// (`setupStep == .keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh:
@@ -353,7 +361,10 @@ public final class MessagesService {
 
     /// After `.differentAccount`: erase this device's Messages data and use the account just
     /// signed in to, or keep everything as it was.
-    public func confirmAccountSwitch() async throws { try await backend.confirmAccountSwitch() }
+    public func confirmAccountSwitch() async throws {
+        defer { refreshProfile() }
+        try await backend.confirmAccountSwitch()
+    }
     public func cancelAccountSwitch() async { await backend.cancelAccountSwitch() }
 
     /// iOS woke Plain in the background (`BGAppRefreshTask`): keeps prekeys fresh so friends can

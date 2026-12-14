@@ -98,7 +98,7 @@ func (s *Service) expireIdentities(ctx context.Context) error {
 		rows, err := s.Pool.Query(ctx, `SELECT i.account_id FROM account_identity i
 			WHERE i.account_id > $3 AND i.deleted_at IS NOT NULL AND i.deleted_at < $1
 			  AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = i.account_id)
-			  AND NOT EXISTS (SELECT 1 FROM reports r WHERE i.account_id = ANY (r.reported))
+			  AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.reported @> ARRAY[i.account_id]::uuid[])
 			ORDER BY i.account_id LIMIT $2`, s.now().Add(-historyLife), historyBatch, after)
 		if err != nil {
 			return err
@@ -139,7 +139,7 @@ func (s *Service) expirePage(ctx context.Context, candidates []ids.ID) error {
 			}
 			var deleted, reported bool
 			err := tx.QueryRow(ctx, `SELECT deleted_at IS NOT NULL,
-					EXISTS (SELECT 1 FROM reports r WHERE $1 = ANY (r.reported))
+					EXISTS (SELECT 1 FROM reports r WHERE r.reported @> ARRAY[$1]::uuid[])
 				FROM account_identity WHERE account_id = $1 FOR UPDATE`, account).Scan(&deleted, &reported)
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!deleted || reported)) {
 				return nil

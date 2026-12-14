@@ -199,6 +199,10 @@ actor FakeServer: MessagesTransport {
     /// Each account's settings record (api §4B) and history log (api §4C), by account name.
     private(set) var settings: [String: (revision: UInt64, blob: Data)] = [:]
     private(set) var history: [String: [(pos: UInt64, id: Data, blob: Data)]] = [:]
+    /// Bearer token that first stored each history record id on `POST /v1/history/records`.
+    private(set) var historyUploader: [Data: String] = [:]
+    /// Record ids from every attempted `POST /v1/history/records`, including refused ones.
+    private(set) var historyUploadAttempts: [Data] = []
     private var historyHeads: [String: UInt64] = [:]
     private var forgotten: [String: Set<Data>] = [:]
     private var historyFloors: [String: UInt64] = [:]
@@ -734,6 +738,16 @@ actor FakeServer: MessagesTransport {
         {
             signOutTokens.append(String(header.dropFirst(7)))
         }
+        if method == "POST", path == "/v1/history/records",
+           let body = request.httpBody.flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
+           let list = body["records"] as? [[String: Any]]
+        {
+            for r in list {
+                if let id = (r["id"] as? String).flatMap(Base64URL.decode) {
+                    historyUploadAttempts.append(id)
+                }
+            }
+        }
         if let raw = rawAnswers[path] {
             return (raw, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
         }
@@ -1147,7 +1161,9 @@ actor FakeServer: MessagesTransport {
             publish("settings", ["revision": current + 1], to: otherDevices(of: session.name, except: session.device))
             return (200, ["revision": current + 1])
         case ("POST", "history") where path == "/v1/history/records":
-            guard session.device != nil, let list = body["records"] as? [[String: Any]], !list.isEmpty, list.count <= 100 else {
+            guard session.device != nil else { return error(400, "malformed") }
+            if (request.httpBody?.count ?? 0) > 4 << 20 { return error(413, "too_large") }
+            guard let list = body["records"] as? [[String: Any]], !list.isEmpty, list.count <= 100 else {
                 return error(400, "malformed")
             }
             var head = historyHeads[session.name] ?? 0
@@ -1159,6 +1175,7 @@ actor FakeServer: MessagesTransport {
                 guard forgotten[session.name]?.contains(id) != true, history[session.name]?.contains(where: { $0.id == id }) != true else { continue }
                 head += 1
                 history[session.name, default: []].append((head, id, blob))
+                if historyUploader[id] == nil { historyUploader[id] = auth }
                 stored += 1
             }
             historyHeads[session.name] = head

@@ -239,6 +239,106 @@ import Testing
         #expect(MessagesDates.day(now.addingTimeInterval(-30 * 86400), now: now, calendar: calendar).rangeOfCharacter(from: .decimalDigits) != nil)
     }
 
+    @Test func minuteCachedTimesMatchDateFormatterAcrossDaysAndConcurrency() async {
+        MessagesDates.resetTimeCache()
+        let reference = DateFormatter()
+        reference.dateStyle = .none
+        reference.timeStyle = .short
+
+        // Check every minute of a winter day, a summer day (across DST), sub-second truncation,
+        // and pre-2001 negative timestamps.
+        let bases = [
+            Date(timeIntervalSince1970: 1_768_435_200), // 2026-01-15 00:00:00 UTC (winter)
+            Date(timeIntervalSince1970: 1_784_073_600), // 2026-07-15 00:00:00 UTC (summer)
+            Date(timeIntervalSinceReferenceDate: -86_400.1), // pre-2001 negative timestamp
+        ]
+        var samples: [(Date, String)] = []
+        for minute in stride(from: 0, to: 1440, by: 7) {
+            for base in bases {
+                let date = base.addingTimeInterval(Double(minute) * 60 + 42.9)
+                samples.append((date, reference.string(from: date)))
+            }
+        }
+        for (date, expected) in samples {
+            #expect(MessagesDates.time(date) == expected)
+        }
+        // Second pass hits the warm cache concurrently from multiple tasks.
+        let immutableSamples = samples
+        let allMatched = await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    immutableSamples.allSatisfy { MessagesDates.time($0.0) == $0.1 }
+                }
+            }
+            var ok = true
+            for await matched in group { ok = ok && matched }
+            return ok
+        }
+        #expect(allMatched)
+    }
+
+    @Test func minuteCacheHandlesExplicitDSTTransitionsAndConcurrentResets() async throws {
+        // Explicit America/New_York spring-forward (2026-03-08 07:00 UTC: 01:59 EST -> 03:00 EDT)
+        // and fall-back (2026-11-01 06:00 UTC: 01:59 EDT -> 01:00 EST) in both 12h and 24h locales.
+        let ny = try #require(TimeZone(identifier: "America/New_York"))
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let springStart = try #require(utc.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 6, minute: 30)))
+        let fallStart = try #require(utc.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 4, minute: 30)))
+
+        var instants: [Date] = []
+        for minute in 0..<180 {
+            instants.append(springStart.addingTimeInterval(Double(minute) * 60 + 0.5))
+            instants.append(fallStart.addingTimeInterval(Double(minute) * 60 + 59.9))
+        }
+        // Traverse forward, backward, and interleaved across both transitions to exercise interval expansion.
+        let ordered = instants + instants.reversed()
+        for localeID in ["en_US", "de_DE"] {
+            let locale = Locale(identifier: localeID)
+            let reference = DateFormatter()
+            reference.dateStyle = .none
+            reference.timeStyle = .short
+            reference.timeZone = ny
+            reference.locale = locale
+            var cache = MessagesDates.TimeCache(timeZone: ny, locale: locale)
+            for instant in ordered {
+                #expect(cache.format(instant) == reference.string(from: instant))
+            }
+        }
+
+        // Concurrent cold-cache reads racing with explicit resets and locale/time-zone notifications.
+        let reference = DateFormatter()
+        reference.dateStyle = .none
+        reference.timeStyle = .short
+        let expected: [(Date, String)] = stride(from: 0, to: 1440, by: 19).map { minute in
+            let date = springStart.addingTimeInterval(Double(minute) * 60)
+            return (date, reference.string(from: date))
+        }
+        MessagesDates.resetTimeCache()
+        let ok = await withTaskGroup(of: Bool.self) { group in
+            for worker in 0..<6 {
+                group.addTask {
+                    var matched = true
+                    for round in 0..<4 {
+                        if worker == 0 && round % 2 == 0 {
+                            MessagesDates.resetTimeCache()
+                            NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+                            NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+                        }
+                        for (date, want) in expected {
+                            if MessagesDates.time(date) != want { matched = false }
+                        }
+                    }
+                    return matched
+                }
+            }
+            var all = true
+            for await matched in group { all = all && matched }
+            return all
+        }
+        #expect(ok)
+    }
+
     @Test func theFixtureWorldHasEveryState() {
         let model = MessagesFixtureModel(.standard)
         let conversations = model.conversations

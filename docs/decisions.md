@@ -2693,6 +2693,24 @@ other indicators."
   geometry.
 - **Not verified:** the region's margins and the portrait region (Device Hub could not be driven
   from the test Macs: no UI scripting there). The logs above settle both.
+- **The width-share rule is gone (2026-12-14, fix-duo-field).** A region was a corner only in the
+  outer quarter of the width; in portrait (669 pt) a status region widened for an incoming call
+  starts near 470, under the 502 bound, so it was dropped and the bar fell back to the assumed
+  144 pt region and the camera's 57 pt reach, and the Messages button beside the open field sat
+  under the clock (owner report, TestFlight, Duo inner portrait). The width-share rule is now gone
+  for the status items' region, which may be any width wholly on one side of the screen's middle
+  (the island and other bands across the middle are still never one). A camera clear of the side
+  edge still needs to sit in the outer quarter, because a camera does not widen. The fixed
+  fallbacks (assumed region, camera reach) apply only when the system has reported no status
+  region yet. The corner is re-read on every layout pass, and UIKit asks for one
+  (`updateViewConstraints`) when the regions change, so the bar follows the region as it grows and
+  shrinks back.
+- **The address field logs its text layout (2026-12-14, fix-duo-field).** The TestFlight build on
+  the Duo's inner screen draws the address field's text against its top edge while simulators and
+  Plain Dev never do, so the shipped build logs (category `duo`, notice) the field's rects, font,
+  content size category, alignment, transforms and window geometry on focus and on each change while
+  editing, off the main thread, numbers and view type names only, never text or addresses; to be
+  removed once the cause is fixed.
 
 ## The archive clears itself after 30 days (2026-11-27)
 
@@ -7073,9 +7091,14 @@ Eight backlog items from the strip-on-band, stripsplit, tab-menus and split-entr
   apart (between two flat tabs, around a parked split's joined icons in the strip, around a
   parked split's row in the sidebar) are the plate edge's color at 0.2 and 0.24 instead of 0.12
   and 0.14 (`tabListHairlineInk`). A plate's own edge is unchanged.
-- **A tab closed leaves its content first.** Its title, tile and plate fade in
-  `Motion.tabContentLeave` (0.1 s, linear) while its width narrows in the list's own update, so
-  no cramped outlined remnant shows. An entry another takes the place of still cross-fades.
+- **A tab closed shrinks and fades behind its neighbours (2026-12-14; owner: "the tab close motion
+  is just a fade it doesn't feel right").** Replaced the earlier 0.1 s content pre-fade
+  (`Motion.tabContentLeave`) while narrowing the width to zero. Now the closing tab keeps its frame
+  size and position, scales to `Motion.closeScale` (0.9) and fades to zero at `zIndex = -1` while
+  its neighbours slide over its place on one `Motion.contentSpring` Core Animation spring (no
+  pre-fade). Under Reduce Motion the closing tab keeps identity transform (alpha 0 only) and the
+  strip update runs as a 0.2 s cross-dissolve (`Motion.crossfade`). An entry another takes the
+  place of still cross-fades.
 - **The cut edge.** Each icon fades on its own as it nears a faded edge, gone before it reaches
   the clear room under the "+N" chip and whole a fade's length (40 pt) past it. Rejected: a wider
   clear room for the chip, which cut more of the row for every tab, not just the icon.
@@ -7421,9 +7444,11 @@ docs/research/import.md.
   data arriving through the system opens the same screen with its summary; nothing is written
   before Import. Plain registers import only, never export.
 - **Files by content, not name.** Safari's file names are localized. A zip is read by hand with
-  Apple's Compression (raw deflate), with ZIP64 sizes, a CRC check and size caps (256 MB a file,
-  512 MB a pick, 64 files): no new dependency. Encrypted or damaged files say "Plain can't read
-  this file." The picker hands Plain copies (`asCopy`), deleted once read.
+  Apple's Compression (raw deflate), with ZIP64 sizes, a CRC-32 check via the system's `zlib`
+  (the OS-provided C library, avoiding a byte-at-a-time Swift loop on multi-MB exports), and size
+  caps (256 MB a file, 512 MB a pick, 64 files): no third-party dependency. Encrypted or damaged
+  files say "Plain can't read this file." The picker hands Plain copies (`asCopy`), deleted once
+  read.
 - **Mapping** (`FixedChoices`, import section): bookmarks become favorites, flattened, the
   toolbar's first (no folders, decision 1 of docs/research/bookmarks.md); Safari's Reading List
   folder goes to the reading list as links; history keeps its dates, and a Safari page stands for
@@ -15481,7 +15506,7 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
 - **Countdown push stamps (2026-12-13).**
   - **Chosen:** one monotonic stamp `w` per published `(e, z)` content, `w = max(now in whole
     seconds, last + 1)` whenever `(e, z)` changes, kept on the `countdowns` row (`published_e`,
-    `published_z`, `published_w`, added in unreleased migration `0040_countdown_activity_tag.sql`,
+    `published_z`, `published_w`, added in unreleased migration `0041_countdown_activity_tag.sql`,
     all `NULL` until first publish). Every publish (start, update, zero, end, and purge) allocates
     or reuses `w` through one helper inside a transaction locking the `countdowns` row
     (`SELECT ... FOR UPDATE`); starts carry the current published `(e, z, w)` (allocating it on
@@ -15681,6 +15706,17 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   Duo open put the address keyboard over the toast's place (the safe area's bottom), so a
   claimed notice toast was never seen. `toastLow` now pins to the keyboard layout guide, whose
   top is the safe area's bottom when no keyboard is up: every toast there, not only Notices'.
+- **Only while a toast shows (2026-12-14):** the low toast rides the keyboard only while it shows;
+  at rest it sits at the safe area's bottom (`toastLowRest`) and the root view's keyboard guide is
+  not made (`toastLow` is lazy and deactivated on hide), because an always-active tie to it moved
+  the address field's text on the Duo inner screen in TestFlight builds (build 2612121405 on).
+- **AutoFill and Hide Items bars follow the same rule (2026-12-14):** their ties to the root
+  view's keyboard guide (`AutoFillUIState.keyboardTies`, `HiddenItemsUIState.keyboardTie`) activate
+  only while each bar shows and deactivate once its hide animation completes, falling back to a
+  low-priority safe-area rest constraint while hidden.
+- **Address field framed with its glass in one pass (2026-12-14):** `AddressPill.placeGlass()` sets
+  `textField`'s frame with `glass`, because constraints to a hand-framed glass lagged a pass behind
+  and a keyboard layout forced in between once left its text off-centre for good.
 - **Review rounds 6 and 7 (Codex):** the low toast rides the keyboard except while the AutoFill bar
   is up: the bar holds that place and is in front, so the toast keeps its old place then rather than
   lie under the bar and take its taps (`placeLowToast`). A held toast for an entry past the pages
@@ -16881,6 +16917,20 @@ remembers nothing, the same as an unreadable owner. Pinned by
 `signOutWithRefusedPendingListWriteSignsOutOnBackgroundRefreshWithoutDuplicate` and
 `signOutFailsVisiblyWhenSignOutTokenWriteFails`.
 
+## Sign Out carries unseeded history in its leftovers (owner, 2026-12-14, signout-seed-guard)
+
+When the history seed cannot be written at Sign Out, Sign Out still finishes (owner's ruling B over
+stopping Sign Out with a retry). The rows still waiting in `history_seed` become sealed records in
+the sign-out's leftovers (`accountDataLeftovers`), beside its token, and the pending sign-out sends
+them with that account's own token before it ends the session. This reuses the account-scoped
+store that already carried unsent `history_out` rows, so there is no new table, migration or text
+on screen; another account on the phone cannot read, send or delete them, and deleting the account
+drops them. They reach the account's log when the sign-out's pass reaches the server, usually at
+once, so they do not wait for the next sign-in to that account. Pinned by
+`aFailedSeedWriteAtSignOutNeverLosesUnseededMessages`, `keptSeedRowsNeverReachAnotherAccountOnThePhone`,
+`keptSeedRowsGoUpOnceWhenTheAccountSignsBackIn`, `deletingTheAccountRemovesKeptSeedRows` and
+`aFailedSeedReadAtSignOutDefersAndKeepsTheRows`.
+
 ## Damaged account ledgers: strict readers and 3-boot recovery (2026-12-13, account-ledger-parse)
 
 Owner chose recovery with a kept copy, 2026-12-13 (keeps the signed-in session; data reloads):
@@ -16938,4 +16988,43 @@ Owner chose recovery with a kept copy, 2026-12-13 (keeps the signed-in session; 
   `keepLocalKeyUntilSignedOut`, `keepUntilSignedInAgain`) with one content-free log line, keeping
   the file byte-identical while letting pending server sign-outs (`.retryPending` /
   `performSignOutOnServer` / `finishSignOut`) proceed.
+
+## Damaged-ledger recovery erases a store it cannot attribute (2026-12-14, signout-leftovers-lifecycle)
+
+Before damaged-ledger recovery erases `messages.sqlite`, it captures any unsent history and account
+data into sealed leftovers (`signout-<token-id>.json`) durably on disk, to be sent with the token
+that owns them (the remembered pending sign-out's token, or the live session's own token on its
+next history flush). A store whose `account` row does not match this phone's signed-in session and
+device key is erased without capture, because no token this phone holds may send those rows. A
+confirmed account switch whose session file cannot be tied to the Keychain token erases without
+capture for the same reason, so the switch is never blocked forever. Pinned by
+`aStoreOfAnotherAccountIsErasedWithoutLeftovers` and
+`aSwitchWithAnUnprovenSessionFileGoesOnWithoutCapture`.
+
+## An erase never runs before unsent history is saved; a missing key never blocks forever (owner, 2026-12-14, signout-leftovers-lifecycle)
+
+Sign Out, damaged-ledger recovery and a confirmed account switch write the sealed leftovers file
+durably (`DurableFile.publish`) before the token that carries it is committed or the store is
+erased; a failed write stops the step. A file already there for the same token is merged: records
+and forgets joined, settings and profile from the newest capture, another account's content never
+kept. A switch keeps the old token pending only when there is something to carry. A missing account
+key is split by whether it can still arrive: a throw from `readOwnAccountKey` (locked, transient)
+fails the switch with the retryable error or defers recovery; nil, or a key the account's list
+replaced, lets them go on with one public log line, because those rows were never sendable from
+this phone (owner: a switch must never be blocked forever).
+
+## Switch to Tab closes the empty tab it started from (2026-12-14)
+
+- **Chosen:** picking a "Switch to Tab" row in this window from an untouched empty tab closes that
+  empty tab with no trace (no Reopen) once the target tab is selected (`switchToOpenTab` →
+  `dropEmptyTab`). A tab with content stays as it was, and an empty half of a split stays with its
+  split (`TabStore.show` either replaces an untouched empty half with the chosen tab or keeps the
+  split as a pair off screen). `EngineTabs.select` also schedules a tab-list notification when the
+  store's selection moves, so the strip, sidebar and switcher update their selection even when no
+  tab was added or closed.
+- **Why:** owner report (2026-12-14). Someone who opens a New Tab, types an address, and taps
+  Switch to Tab only used that empty tab to reach the open one; leaving it behind cluttered the
+  strip with an unused New Tab and (before `EngineTabs.select` notified the lists) left that empty
+  tab looking selected. Matches Safari and records the explicit exception to "Leaving an empty tab
+  keeps it" in `docs/state-rules.md` principle 7.
 

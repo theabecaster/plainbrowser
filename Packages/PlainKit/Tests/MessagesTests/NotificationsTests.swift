@@ -787,6 +787,50 @@ extension NotificationsTests {
         #expect(ShareTargets.outcome(none) == "Couldn't send to Ana and Trip. Free up space, then try again.")
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.directory.path)
     }
+
+    @Test func snapshotCacheReusesUnchangedFileAndFailsClosedOnChange() throws {
+        let w = try World()
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+
+        final class CountingSecrets: SecretStore, @unchecked Sendable {
+            private let inner: any SecretStore
+            private let lock = NSLock()
+            var snapshotKeyReads = 0
+            init(_ inner: any SecretStore) { self.inner = inner }
+            func read(_ item: SecretItem) throws -> Data? {
+                if case .snapshotKey = item { lock.withLock { snapshotKeyReads += 1 } }
+                return try inner.read(item)
+            }
+            func write(_ item: SecretItem, _ value: Data) throws { try inner.write(item, value) }
+            func delete(_ item: SecretItem) throws { try inner.delete(item) }
+            func prekeyIDs() throws -> [ID16] { try inner.prekeyIDs() }
+            func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try inner.syncedAccountKeyIDs(account) }
+            func localAccountKeyAccounts() throws -> [ID16] { try inner.localAccountKeyAccounts() }
+            func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try inner.keptAccountKeyIDs(account) }
+            func resetProofNames() throws -> [ResetProofName] { try inner.resetProofNames() }
+            func signOutTokenIDs() throws -> [ID16] { try inner.signOutTokenIDs() }
+            func deleteDeviceItems() throws { try inner.deleteDeviceItems() }
+        }
+
+        let counted = CountingSecrets(w.secrets)
+        let perPush = SnapshotCache(reuseKeyWithinInstance: true)
+        let first = try #require(w.files.snapshot(secrets: counted, session: session, cache: perPush))
+        let second = try #require(w.files.snapshot(secrets: counted, session: session, cache: perPush))
+        #expect(first.generation == second.generation)
+        // Per-push cache skips repeat `.snapshotKey` reads when stat and session are unchanged.
+        #expect(counted.snapshotKeyReads == 1)
+
+        // Replacing trust.snapshot (new inode/mtime via DurableFile.publish) immediately misses and reloads.
+        try w.change(w.dm) { $0.hidesMedia = true }
+        let updated = try #require(w.files.snapshot(secrets: counted, session: session, cache: perPush))
+        #expect(updated.conversation(w.dm)?.hidesMedia == true)
+        #expect(updated.generation == first.generation + 1)
+        #expect(counted.snapshotKeyReads == 2)
+
+        // Removing trust.snapshot fails closed immediately even on the warm per-push cache.
+        try FileManager.default.removeItem(at: w.files.trustSnapshot)
+        #expect(w.files.snapshot(secrets: counted, session: session, cache: perPush) == nil)
+    }
 }
 
 extension NotificationsTests {

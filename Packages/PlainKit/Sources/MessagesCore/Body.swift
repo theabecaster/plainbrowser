@@ -314,7 +314,15 @@ public enum Body: Equatable, Sendable {
 
     public static func parse(_ bytes: Data) throws(BodyError) -> Body {
         do {
-            let json = try StrictJSON.parse(bytes)
+            return try parse(try StrictJSON.parse(bytes))
+        } catch {
+            throw .malformed
+        }
+    }
+
+    /// Parses a body from an already-parsed `StrictJSON` value without re-parsing the raw bytes.
+    public static func parse(_ json: JSONValue) throws(BodyError) -> Body {
+        do {
             // "A fraction or exponent is `malformed`": in any member, known or ignored.
             guard !json.hasOtherNumber else { throw BodyError.malformed }
             return try parse(try JSONObjectReader(json))

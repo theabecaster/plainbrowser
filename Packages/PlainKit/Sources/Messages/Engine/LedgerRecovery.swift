@@ -462,12 +462,16 @@ extension MessagesEngine {
         let savedDeviceKey = current.deviceKey
         let savedOwn = current.own
         let savedDataKeys = current.dataKeys
+        let savedAccountKey = current.cachedAccountKey
+        let savedPrekeyCache = current.prekeyCache
         let sessionStore = SessionStore(base: rawStore)
         current.store = sessionStore
         current.token = Base64URL.encode(rawToken)
         current.deviceKey = deviceKey
         current.own = OwnIdentity(account: account, device: device, handle: stored.handle)
         current.dataKeys = nil
+        current.cachedAccountKey = nil
+        current.prekeyCache = [:]
 
         let retryFlushID = UUID()
         activeSignOutRetryFlushes.insert(retryFlushID)
@@ -481,6 +485,8 @@ extension MessagesEngine {
                 current.deviceKey = savedDeviceKey
                 current.own = savedOwn
                 current.dataKeys = savedDataKeys
+                current.cachedAccountKey = savedAccountKey
+                current.prekeyCache = savedPrekeyCache
             }
         }
 
@@ -576,6 +582,8 @@ extension MessagesEngine {
         current.chains = [:]
         current.offered = [:]
         current.dataKeys = nil
+        current.cachedAccountKey = nil
+        current.prekeyCache = [:]
         current.lastSettings = nil
         current.trustReconciled = []
         current.profilePhoto = nil

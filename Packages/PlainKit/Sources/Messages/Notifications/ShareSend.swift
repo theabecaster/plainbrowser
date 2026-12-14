@@ -256,11 +256,75 @@ struct ShareSender: Sendable {
         var trust = [ID16: ContactTrust]()
         var offered = [ID16: [ID16: AudiencePlanner.Offered]]()
         let bearer = Base64URL.encode(token)
-        for member in conversation.members.map(\.account) {
-            let own = member == snapshot.accountID
-            guard var pin = pins[member] else { throw Refusal.failed(.needsPlain) }
+        let memberAccounts = conversation.members.map(\.account)
+        // Fetch the first member after checking `stillCurrent`, then fan out remaining members
+        // concurrently (bounded to 6) so a session end mark published during the first request
+        // stops before any subsequent member is fetched, while large groups avoid N sequential RTTs.
+        var answers = Array<Wire.DevicesResponse?>(repeating: nil, count: memberAccounts.count)
+        if let first = memberAccounts.first {
             try await stillCurrent(session, token: token)
-            let answer: Wire.DevicesResponse = try await get("/v1/accounts/\(member.uuidString)/devices", bearer)
+            answers[0] = try await get("/v1/accounts/\(first.uuidString)/devices", bearer)
+        }
+        if memberAccounts.count > 1 {
+            try await stillCurrent(session, token: token)
+            let remaining = Array(memberAccounts.dropFirst())
+            let fetched: [Result<Wire.DevicesResponse, any Error>?] = await withTaskGroup(
+                of: (Int, Result<Wire.DevicesResponse, any Error>).self
+            ) { group in
+                let maxConcurrent = 6
+                var next = 0
+                var results = Array<Result<Wire.DevicesResponse, any Error>?>(repeating: nil, count: remaining.count)
+                var stopped = false
+                let initial = min(maxConcurrent, remaining.count)
+                while next < initial {
+                    let idx = next
+                    let member = remaining[idx]
+                    next += 1
+                    group.addTask {
+                        do {
+                            let answer: Wire.DevicesResponse = try await self.get("/v1/accounts/\(member.uuidString)/devices", bearer)
+                            return (idx, .success(answer))
+                        } catch {
+                            return (idx, .failure(error))
+                        }
+                    }
+                }
+                while let (idx, res) = await group.next() {
+                    results[idx] = res
+                    if !stopped, next < remaining.count {
+                        do {
+                            try await self.stillCurrent(session, token: token)
+                            let launchIdx = next
+                            let member = remaining[launchIdx]
+                            next += 1
+                            group.addTask {
+                                do {
+                                    let answer: Wire.DevicesResponse = try await self.get("/v1/accounts/\(member.uuidString)/devices", bearer)
+                                    return (launchIdx, .success(answer))
+                                } catch {
+                                    return (launchIdx, .failure(error))
+                                }
+                            }
+                        } catch {
+                            stopped = true
+                            results[next] = .failure(error)
+                        }
+                    }
+                }
+                return results
+            }
+            for (offset, res) in fetched.enumerated() {
+                guard let res else {
+                    try await stillCurrent(session, token: token)
+                    throw Refusal.failed(.needsPlain)
+                }
+                answers[offset + 1] = try res.get()
+            }
+        }
+        // Apply lists and trust rules sequentially in deterministic member order.
+        for (idx, member) in memberAccounts.enumerated() {
+            let own = member == snapshot.accountID
+            guard var pin = pins[member], let answer = answers[idx] else { throw Refusal.failed(.needsPlain) }
             if answer.deleted, !own {
                 // A deleted account is never sealed to (protocol §10 "Deleted accounts").
                 pin.markDeleted()

@@ -7,27 +7,50 @@ import PlainSQLite
 // rules of ConversationLedger): the message or the effect, its replay record and the queue
 // cursor, in one transaction.
 extension MessagesEngine {
+    struct PreparedApply: Sendable {
+        let fields: Wire.EnvelopeFields
+        let body: Body
+        let heldID: Int64?
+        let metN: String?
+        let write: @Sendable (Database) throws -> ApplyResult
+    }
+
     func apply(_ opened: OpenedEnvelope, row: Wire.EnvelopeRow) async throws {
         try await applyBody(opened, fields: Wire.EnvelopeFields(row), heldID: nil)
     }
 
     /// `heldID`: nil for a queue row, a held envelope's id, or -1 for a parked effect applied
     /// again. `history`: a record from the account's history log (no queue, no receipts).
-    func applyBody(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil) async throws {
-        guard let s = scope, let store = s.store, let own = s.own else { return }
+    func applyBody(
+        _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
+        keys preloadedKeys: AccountData.Keys? = nil
+    ) async throws {
+        guard let store, let prepared = prepareApplyBody(opened, fields: fields, heldID: heldID, history: history, keys: preloadedKeys) else { return }
+        let result = try await store.write { db in try prepared.write(db) }
+        await finishApplyBody(prepared, result: result, emitCommitted: true)
+    }
+
+    /// Builds the database write closure and metadata for `applyBody` so callers (such as
+    /// batched queue or history ingestion) can combine contiguous local-only rows into one
+    /// `store.write` transaction and run `finishApplyBody` after commit.
+    func prepareApplyBody(
+        _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
+        keys preloadedKeys: AccountData.Keys? = nil
+    ) -> PreparedApply? {
+        guard let s = scope, s.store != nil, let own = s.own else { return nil }
         let now = nowMs
         let header = opened.header
         // On screen only while Plain is active: a message a background send's queue read takes
         // is not read by anyone yet.
         let visible = active && visibleConversation == fields.conversationID
-        let metN = BodyEncoder.metNonce(opened.plaintext.body)
+        let metN: String? = if case .unknown(kind: "met") = opened.body { BodyEncoder.metNonce(opened.plaintext.body) } else { nil }
         let evidence = SignedBlob.encode(opened.plaintext.headerBytes, SignedBlob.encode(opened.plaintext.body, opened.plaintext.sig))
         let notify = opened.notify
         let body = opened.body
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
         // One read of the account's keys, for the record and for what the effect erases.
-        let keys = accountDataKeys()
+        let keys = preloadedKeys ?? accountDataKeys()
         let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields, keys: keys) : nil
         let waits = waitsSQL()
         let received = ReceivedMentions(opened, own: own, ownName: ownShownName)
@@ -737,20 +760,30 @@ extension MessagesEngine {
             }
             return result
         }
-        // What the effect erased leaves the log in the same transaction.
-        let result = try await store.write { db -> ApplyResult in
+        return PreparedApply(fields: fields, body: body, heldID: heldID, metN: metN) { db in
             let result = try effect(db)
             try Self.noteForget(result.forget, keys: keys, in: db)
             return result
         }
-        // Publish the invalidation immediately after this transaction commits, before attachment
-        // cleanup, trust snapshots, or later queue rows run (Codex round 47, item 1).
-        var committed = [fields.conversationID.uuidString]
-        if case .sync(.deleteConversation(let target, _)) = body, target != fields.conversationID {
-            committed.append(target.uuidString)
+    }
+
+    /// Post-commit work for one `PreparedApply` after its database transaction commits.
+    func finishApplyBody(_ prepared: PreparedApply, result: ApplyResult, emitCommitted: Bool) async {
+        guard let s = scope else { return }
+        let fields = prepared.fields
+        let body = prepared.body
+        let heldID = prepared.heldID
+        let metN = prepared.metN
+        if emitCommitted {
+            // Publish the invalidation immediately after this transaction commits, before attachment
+            // cleanup, trust snapshots, or later queue rows run (Codex round 47, item 1).
+            var committed = [fields.conversationID.uuidString]
+            if case .sync(.deleteConversation(let target, _)) = body, target != fields.conversationID {
+                committed.append(target.uuidString)
+            }
+            emit(.messagesCommitted(conversationIDs: committed))
+            if let hook = applyAfterCommit { await hook() }
         }
-        emit(.messagesCommitted(conversationIDs: committed))
-        if let hook = applyAfterCommit { await hook() }
 
         if let hook = applyAfterWrite { await hook() }
         guard s.live else { return }
@@ -800,9 +833,10 @@ extension MessagesEngine {
             guard s.live else { return }
             let id = parked.id
             if let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
-               let h = try? EnvelopeHeader(parsing: headerBytes), let parsed = try? Body.parse(bodyBytes) {
+               let h = try? EnvelopeHeader(parsing: headerBytes), let bodyJSON = try? StrictJSON.parse(bodyBytes),
+               let parsed = try? Body.parse(bodyJSON) {
                 let p = EnvelopePlaintext(header: h, headerBytes: headerBytes, body: bodyBytes, sig: sig, bucket: MessagesRules.paddingBuckets[0])
-                let again = OpenedEnvelope(plaintext: p, body: parsed, notify: h.notify)
+                let again = OpenedEnvelope(plaintext: p, body: parsed, notify: h.notify, mentionRanges: MessageMentions.ranges(inBody: bodyJSON))
                 // Its queue row is long committed: only the effect runs (the heldID path skips the cursor).
                 do {
                     try await applyBody(
@@ -849,73 +883,63 @@ extension MessagesEngine {
         return names
     }
 
-    /// Removes one file of `Attachments/` if nothing names it, deciding and removing inside one
-    /// store write. A picture's file is shared by its hash (a friend's photo and a group's can
-    /// be the same file), and a photo's fetch stores the row that names its file in a store
-    /// write too: the store has one writer, so the fetch's row is either there when this
-    /// looks, and the file stays, or comes after the file went, and the fetch, which checks
-    /// its file once its row is stored, writes it again. A read before the removal could not
-    /// promise that (the row could be stored between the read and the unlink). The unlink is a
-    /// file operation inside a transaction, off the main thread. Returns whether the file is
-    /// gone (removed, or not there); nil when the write failed.
-    private func removeIfUnnamed(_ name: String, in directory: URL) async -> Bool? {
-        guard let store else { return nil }
-        let url = directory.appending(path: name)
-        return await store.attempt("messages.sweepFile") { db -> Bool in
-            guard try !Self.namedAttachmentFiles(in: db).contains(name) else { return false }
-            do {
-                try FileManager.default.removeItem(at: url)
-                return true
-            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
-                // Gone means removed now or not there (ENOENT); any other failure keeps it.
-                return true
-            } catch {
-                return false
-            }
-        }
-    }
-
-    /// Unsend removes the picture's file with its row: files nothing names are deleted. A
-    /// read of what names a file picks the candidates; each is then checked again and removed
-    /// inside one store write (`removeIfUnnamed`).
+    /// Unsend removes the picture's file with its row: files nothing names are deleted. A single
+    /// read picks the candidates; one `store.write` transaction then computes `namedAttachmentFiles`
+    /// once, unlinks every still-unnamed candidate, and clears its `file_removal` record atomically.
     func sweepAttachmentFiles() async {
         guard let s = scope, let startStore = s.store, let directory = attachmentsFolder() else { return }
-        // The files of rows that went (S12.5), at once: unsent words and pictures never wait.
-        if let marked = try? await startStore.read({ db in try String.fetchAll(db, sql: "SELECT name FROM file_removal") }), !marked.isEmpty,
-           s.live, let readStore = s.store, startStore.sameLease(readStore),
-           let named = try? await readStore.read({ db in try Self.namedAttachmentFiles(in: db) }) {
+        guard let initial = try? await startStore.read({ db -> (marked: [String], named: Set<String>) in
+            let marked = try String.fetchAll(db, sql: "SELECT name FROM file_removal")
+            let named = try Self.namedAttachmentFiles(in: db)
+            return (marked, named)
+        }) else { return }
+        guard s.live, startStore.sameLease(s.store) else { return }
+        if !initial.marked.isEmpty {
             if let hook = sweepHook { await hook() }
             guard s.live, startStore.sameLease(s.store) else { return }
-            // A record goes only once its file is gone; an unlink that failed is tried again.
-            var done: [String] = []
-            // Named again (or still): the file stays, and its mark waits.
-            for name in marked where !name.contains("..") && !named.contains(name) {
-                guard s.live else { return }
-                if await removeIfUnnamed(name, in: directory) == true { done.append(name) }
-            }
-            if !done.isEmpty, s.live, let writeStore = s.store, startStore.sameLease(writeStore) {
-                let removed = done
-                // Lost, the next sweep finds the files gone and removes the records then.
-                await writeStore.attempt("messages.fileRemovalDone") { db -> Void in
-                    for name in removed { try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name]) }
-                }
-            }
         }
-        guard s.live, let readStore = s.store, startStore.sameLease(readStore),
-              let names = try? await readStore.read({ db in try Self.namedAttachmentFiles(in: db) }) else { return }
-        guard s.live else { return }
+        let markedCandidates = initial.marked.filter { !$0.contains("..") && !initial.named.contains($0) }
+        let markedSet = Set(markedCandidates)
+
         let fm = FileManager.default
         // Names are relative to `Attachments/` ("Outgoing/<name>" for a file on its way up).
         let files = ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0 != "Outgoing" }
             + ((try? fm.contentsOfDirectory(atPath: directory.appending(path: "Outgoing").path)) ?? []).map { "Outgoing/" + $0 }
-        for file in files where !names.contains(file) && !(file as NSString).lastPathComponent.hasPrefix(".") {
+        var orphanCandidates: [String] = []
+        for file in files where !initial.named.contains(file) && !markedSet.contains(file) && !(file as NSString).lastPathComponent.hasPrefix(".") {
             guard s.live else { return }
             let url = directory.appending(path: file)
             var isDirectory: ObjCBool = false
             guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
             // A file just written may not have its row yet (an upload or download in progress).
             guard let written = fileModificationDate(at: url), Date().timeIntervalSince(written) > 60 else { continue }
-            _ = await removeIfUnnamed(file, in: directory)
+            orphanCandidates.append(file)
+        }
+        guard !markedCandidates.isEmpty || !orphanCandidates.isEmpty else { return }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+        let markedToSweep = markedCandidates
+        let orphansToSweep = orphanCandidates
+        await writeStore.attempt("messages.sweepFile") { db -> Void in
+            let liveNamed = try Self.namedAttachmentFiles(in: db)
+            let fileManager = FileManager.default
+            for name in markedToSweep where !liveNamed.contains(name) {
+                let url = directory.appending(path: name)
+                let gone: Bool
+                do {
+                    try fileManager.removeItem(at: url)
+                    gone = true
+                } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
+                    gone = true
+                } catch {
+                    gone = false
+                }
+                if gone {
+                    try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name])
+                }
+            }
+            for file in orphansToSweep where !liveNamed.contains(file) {
+                try? fileManager.removeItem(at: directory.appending(path: file))
+            }
         }
     }
 

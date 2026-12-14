@@ -206,7 +206,7 @@ public enum NotificationComposer {
             if case .text(_, let mentions) = opened.body { listed = mentions }
             ranges = MessageMentions.ofMembers(
                 MessageMentions.readerRanges(
-                    supplied: MessageMentions.ranges(inBody: opened.plaintext.body), text: words, listed: listed,
+                    supplied: opened.mentionRanges, text: words, listed: listed,
                     handles: { account in account == snapshot.accountID ? snapshot.selfHandle : snapshot.contact(account)?.handle }
                 ),
                 members: Set(conversation.members.map(\.account)), sender: opened.header.senderAccount

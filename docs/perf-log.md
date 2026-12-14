@@ -198,3 +198,24 @@ before the rest of the device pass). No regression; every difference is within n
 | 2026-12-10 19:29 | a7ec4310 | sim-ab | 504 | 248.2 | n/a | 300.2 | 292.5 | 352 | 452.2 | 4.1 | 50 | 305.9 | 455.8 | 67.8 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 7 rounds on one test Mac, load 2.74-8.64) |
 | 2026-12-13 15:40 | f4aecbf4 | sim-ab | 561.7 | 281.6 | n/a | 299.8 | 301.1 | 391.8 | 452 | 4.8 | 49 | 290.4 | 475.6 | 68.7 | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for 109f7a04 (scripts/perf-ab.sh, 7 rounds on one test Mac, load 2.11-7.97) |
 | 2026-12-13 15:40 | 109f7a04 | sim-ab | 569.3 | 282 | n/a | 299.8 | 292.6 | 393.6 | 452 | 4.6 | 49 | 289.3 | 474.7 | 68.3 | n/a | n/a | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 7 rounds on one test Mac, load 2.11-7.97) |
+
+## Gallery pin tap A/B, 2026-12-14
+
+Lane `chat-gallery`, a Chat Info gallery with 2,400 items. Base `08629d70a` (the pin move starts when the
+model read returns) against head `b6be5cf30` (the tap moves the tile at once; the read-again reconciles).
+5 rounds, alternating base then head, both on test Mac 2, each run started below 1-minute load 15. Each
+run makes 5 taps, so each side has 25 taps. Both sides ran the same measuring file,
+`ChatGalleryTapMotionMeasureTests`.
+
+Stop rule, the same on both sides: the first display-link frame after the tap where the tapped tile visibly
+changes. A change is a difference in the presentation layer's opacity or position, or in a sublayer's
+opacity or hidden flag, against a snapshot taken at the tap.
+
+| Tap to first visible change (ms) | base 08629d70a | head b6be5cf30 |
+|---|---|---|
+| Median of 25 taps | 54.2 | 16.0 |
+| Per-round medians | 54.1, 54.2, 51.4, 51.5, 68.9 | 15.7, 17.1, 17.4, 15.0, 17.0 |
+| Slowest tap | 109.1 | 23.1 |
+
+Pass: the head is below the base and below the 100 ms cap. The head's `messagesGalleryPinTapToMotion`
+interval (tap to the first frame of the move) measured 21, 33 and 49 ms in the green run.

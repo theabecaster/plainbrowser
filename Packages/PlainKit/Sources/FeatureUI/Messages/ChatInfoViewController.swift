@@ -113,13 +113,25 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// instead of handing it to `releaseLater(_:)` records a main-thread release immediately.
     nonisolated final class ReleaseProbeForTest: @unchecked Sendable {
         private let onReleaseOnMain: @Sendable () -> Void
+        private let lock = NSLock()
+        private var onDeinit: (@Sendable (_ onMain: Bool) -> Void)?
         init(onReleaseOnMain: @escaping @Sendable () -> Void) {
             self.onReleaseOnMain = onReleaseOnMain
         }
+        func observeDeinit(_ handler: @escaping @Sendable (_ onMain: Bool) -> Void) {
+            lock.lock()
+            onDeinit = handler
+            lock.unlock()
+        }
         deinit {
-            if Thread.isMainThread {
+            let onMain = Thread.isMainThread
+            if onMain {
                 onReleaseOnMain()
             }
+            lock.lock()
+            let handler = onDeinit
+            lock.unlock()
+            handler?(onMain)
         }
     }
     #endif
@@ -4445,6 +4457,22 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 self?.listsReleasedOnMainForTest += 1
             }
         }
+    }
+    /// Observes deinitialization of the selected tab's current `ReleaseProbeForTest` without
+    /// retaining it, invoking `onDeinit(Thread.isMainThread)` when that `TabData` is freed and
+    /// waking `until` waiters. Returns `false` if the selected tab has no probe.
+    func observeSelectedTabReleaseForTest(_ onDeinit: @escaping @Sendable (_ onMain: Bool) -> Void) -> Bool {
+        guard let probe = tabs[selectedTab]?.releaseProbeForTest else { return false }
+        let notify: @MainActor @Sendable () -> Void = { [weak self] in
+            self?.changedForTest()
+        }
+        probe.observeDeinit { onMain in
+            onDeinit(onMain)
+            Task { @MainActor in
+                notify()
+            }
+        }
+        return true
     }
     /// The gate's item reads that came to their end (answered, refused, or stopped).
     private(set) var gateReadsEndedForTest = 0

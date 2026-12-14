@@ -2261,6 +2261,23 @@ import UIKit
         }
     }
 
+    private nonisolated final class ReleaseRecordForTest: @unchecked Sendable {
+        private let lock = NSLock()
+        private var releasedOnMain: Bool?
+
+        func record(onMain: Bool) {
+            lock.lock()
+            releasedOnMain = onMain
+            lock.unlock()
+        }
+
+        var deinitializedOnMain: Bool? {
+            lock.lock()
+            defer { lock.unlock() }
+            return releasedOnMain
+        }
+    }
+
     /// A read-again at 2,400 items joins its pages off the main thread and releases the replaced
     /// `TabData` off the main thread via `releaseLater(_:)`.
     @MainActor @Test func aReadAgainJoinsPagesAndFreesTheOldListOffMain() async throws {
@@ -2305,6 +2322,13 @@ import UIKit
             let target = try #require(targetCandidate)
             let appliesBefore = controller.readAgainAppliesForTest.count
             let joinsBefore = controller.readAgainPagesJoinedOffMainForTest
+            let replacedRelease = ReleaseRecordForTest()
+            try #require(
+                controller.observeSelectedTabReleaseForTest { onMain in
+                    replacedRelease.record(onMain: onMain)
+                },
+                "selected tab holds a ReleaseProbeForTest before read-again"
+            )
 
             model.setGalleryPinned(true, item: target, in: chat)
             try await until(controller, "read-again lands at 2,400 items", each: {
@@ -2316,9 +2340,15 @@ import UIKit
                     && controller.listedForTest.contains { $0.id == target.id && $0.isPinned }
             }
 
+            try await until(controller, "replaced TabData probe deinitializes", seconds: 5) {
+                replacedRelease.deinitializedOnMain != nil
+            }
+            let releasedOnMain = try #require(replacedRelease.deinitializedOnMain, "replaced TabData probe deinitialized")
+
             #expect(controller.listedForTest.count >= 2_400, "all 2,400 items remain listed after read-again")
             #expect(controller.readAgainPagesJoinedOffMainForTest > joinsBefore, "read-again joined its pages off the main thread")
             #expect(controller.pagesJoinedOnMainForTest == 0, "no page join ran on the main thread")
+            #expect(!releasedOnMain, "replaced TabData was released off the main thread")
             #expect(controller.listsReleasedOnMainForTest == 0, "no TabData was released on the main thread")
         }
     }

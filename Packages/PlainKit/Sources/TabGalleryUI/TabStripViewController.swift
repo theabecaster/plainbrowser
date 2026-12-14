@@ -95,6 +95,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private(set) var reloadApplies = 0 {
         didSet { showReloadCounts() }
     }
+    /// Unit tests only: called after an applied reload finishes.
+    var onReloadCompletedForTests: (() -> Void)?
 
     /// Debug builds: the counts and the faded edges on the strip's view, for the UI tests
     /// (`StripCaptureTests`, `StripEdgeTests`). The view is a container, not an accessibility
@@ -753,9 +755,17 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
                 onDone = { [weak self] in self?.endCloseMotion(motion.id) }
             }
         }
-        let reduceMotion = Motion.prefersCrossfade
-        let animateDiff = animated && !reduceMotion
-        let callCompletionInApply = !(animated && reduceMotion)
+        if let testCompletion = onReloadCompletedForTests {
+            let base = onDone
+            onDone = {
+                base?()
+                testCompletion()
+            }
+        }
+        let structural = Set(old.itemIdentifiers) != Set(order)
+        let crossfadeStructural = animated && structural && Motion.prefersCrossfade
+        let animateDiff = animated && !crossfadeStructural
+        let callCompletionInApply = !crossfadeStructural
         let apply: () -> Void = { [weak self] in
             guard let self else {
                 if callCompletionInApply { onDone?() }
@@ -775,18 +785,18 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
                 updateDividers()
                 updateEdgeIcons()
                 guard focusMoved || countChanged || modeChanged else { return }
-                scrollFocusedIntoViewIfNeeded(animated: animateDiff)
+                scrollFocusedIntoViewIfNeeded(animated: animated && !Motion.prefersCrossfade)
             }
             updateDividers()
         }
         if modeChanged, view.window != nil {
             // The tabs of the mode left go in one quick fade, the new ones come in with it.
             Motion.crossfadeMode(fade, changes: apply)
-        } else if animated, reduceMotion {
+        } else if crossfadeStructural {
             // Reduce Motion: a 0.2 s cross-dissolve with no movement; the diff applies at once
             // inside the transition.
             Motion.crossfade(fade, changes: apply, completion: onDone)
-        } else if animated {
+        } else if animated, structural {
             // A tab opened grows in from nothing at its place and the others narrow; a tab closed
             // shrinks to `Motion.closeScale` and fades behind its neighbours while they slide over
             // its place (`StripFlowLayout`). Run inside `Motion.animate(spring:)` (the classic Core
@@ -878,22 +888,31 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// Reloads after a close, ending `token`'s interval when the animated apply finishes (or at
     /// once if the reload is skipped or does not animate). If the store already reloaded the strip
     /// synchronously during the close, that apply owns `token`'s completion.
-    private func finishCloseReload(_ token: UInt64) {
+    private func finishCloseReload(_ token: UInt64, completion: (() -> Void)? = nil) {
         if closeMotion?.id == token, closeMotion?.attachedToApply == true {
-            reloadTabs()
+            reloadTabs(completion: completion)
         } else {
-            reloadTabs { [weak self] in self?.endCloseMotion(token) }
+            reloadTabs { [weak self] in
+                self?.endCloseMotion(token)
+                completion?()
+            }
         }
     }
 
     /// Closes the tab `id`. Unless `holding` (a close by ×, `closeHolding`), the tabs share the
     /// row again at once, in the close's own spring.
-    private func close(_ id: UUID, holding: Bool = false) {
+    private func close(_ id: UUID, holding: Bool = false, completion: (() -> Void)? = nil) {
         if !holding { releaseHold(animated: false) }
         let token = beginCloseMotion()
         Haptic.close.play()
         dataSource.closeTab(id)
-        finishCloseReload(token)
+        finishCloseReload(token, completion: completion)
+    }
+
+    /// Unit tests only: closes `id` through the strip's close path and calls `completion` when its
+    /// reload finishes.
+    func closeForTests(_ id: UUID, completion: (() -> Void)? = nil) {
+        close(id, completion: completion)
     }
 
     // MARK: UICollectionViewDelegate

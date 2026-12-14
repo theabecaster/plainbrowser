@@ -668,7 +668,7 @@ extension SideTabsViewTests {
 
 /// Tabs for the sidebar and the strip, with an icon each.
 @MainActor
-private final class FakeSideTabs: SideTabsDataSource {
+final class FakeSideTabs: SideTabsDataSource {
     var regularTabs: [TabGalleryItem]
     var privateTabs: [TabGalleryItem] = []
     var showsPrivate = false

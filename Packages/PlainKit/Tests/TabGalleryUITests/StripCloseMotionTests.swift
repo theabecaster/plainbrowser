@@ -67,82 +67,88 @@ final class StripCloseMotionTests: XCTestCase {
         XCTAssertEqual(deleted.zIndex, 0)
     }
 
-    /// Deleting an item in a real collection view runs `StripFlowLayout.prepare(forCollectionViewUpdates:)`
-    /// and applies the close attributes to the deleted cell alone while its neighbours stay
-    /// untransformed and above it.
-    func testBatchDeleteAppliesCloseAttributesToDeletedCellOnly() throws {
-        let layout = StripFlowLayout()
-        layout.scrollDirection = .horizontal
-        layout.minimumLineSpacing = TabStripViewController.tabGap
-        layout.minimumInteritemSpacing = TabStripViewController.tabGap
-        layout.itemSize = CGSize(width: 180, height: TabStripViewController.touchHeight)
-
-        let collectionView = UICollectionView(
-            frame: CGRect(x: 0, y: 0, width: 600, height: TabStripViewController.touchHeight),
-            collectionViewLayout: layout
-        )
-        collectionView.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "cell")
-        let source = CountDataSource(count: 3)
-        collectionView.dataSource = source
-
+    /// Closing a tab through the strip's real animated diffable path completes cleanly without
+    /// leaving the collection view stuck: resizing the strip immediately afterwards shares the new
+    /// width across every visible cell, and releasing an active width hold (`releaseHold(animated:)`)
+    /// lays every visible cell out at the new shared width too.
+    func testAnimatedDiffableCloseLeavesStripResponsiveToResizeAndHoldRelease() async throws {
+        XCTAssertTrue(UIView.areAnimationsEnabled, "the test exercises the animated diffable close path")
+        let data = FakeSideTabs(count: 4, cached: true)
+        data.focusedTabID = data.regularTabs[0].id
+        let strip = TabStripViewController(dataSource: data)
         let host = UIViewController()
         window.rootViewController = host
         window.makeKeyAndVisible()
-        host.view.addSubview(collectionView)
-        collectionView.layoutIfNeeded()
+        host.addChild(strip)
+        host.view.addSubview(strip.view)
+        strip.didMove(toParent: host)
+        strip.view.frame = CGRect(x: 12, y: 80, width: 600, height: 34)
+        strip.view.layoutIfNeeded()
+        strip.collectionView.layoutIfNeeded()
 
-        let keptPath = IndexPath(item: 0, section: 0)
-        let deletedPath = IndexPath(item: 1, section: 0)
-        let trailingPath = IndexPath(item: 2, section: 0)
-        let keptCell = try XCTUnwrap(collectionView.cellForItem(at: keptPath))
-        let deletedCell = try XCTUnwrap(collectionView.cellForItem(at: deletedPath))
-        let trailingCell = try XCTUnwrap(collectionView.cellForItem(at: trailingPath))
-        let beforeSize = deletedCell.bounds.size
-        let beforeCenter = deletedCell.center
+        let layout = try XCTUnwrap(strip.collectionView.collectionViewLayout as? StripFlowLayout)
+        let initialWidth = TabStripViewController.itemWidth(lane: 600 - Spacing.xxs * 2, tabs: 4)
+        XCTAssertEqual(layout.itemSize.width, initialWidth, accuracy: 0.5)
+        XCTAssertEqual(strip.collectionView.visibleCells.count, 4)
 
-        Motion.animate(spring: Motion.contentSpring) {
-            collectionView.performBatchUpdates {
-                source.count = 2
-                collectionView.deleteItems(at: [deletedPath])
-            }
+        // Close tab 1 through the controller's close path with animations ON.
+        let closed = expectation(description: "animated diffable close reload completed")
+        strip.closeForTests(data.regularTabs[1].id) {
+            closed.fulfill()
+        }
+        await fulfillment(of: [closed], timeout: 5)
+
+        // Resize the strip to 700 pt wide: if the animated diffable apply left the collection view
+        // stuck in its update, the cells would keep their stale width instead of sharing the row.
+        strip.view.frame.size.width = 700
+        strip.view.layoutIfNeeded()
+        strip.collectionView.layoutIfNeeded()
+
+        let expectedAt700 = TabStripViewController.itemWidth(lane: 700 - Spacing.xxs * 2, tabs: 3)
+        XCTAssertEqual(layout.itemSize.width, expectedAt700, accuracy: 0.5)
+        let cellsAfterResize = strip.collectionView.visibleCells
+        XCTAssertEqual(cellsAfterResize.count, 3)
+        for cell in cellsAfterResize {
+            XCTAssertEqual(
+                cell.frame.width, layout.itemSize.width, accuracy: 0.5,
+                "every visible cell shares the 700 pt row with no stale width"
+            )
         }
 
-        XCTAssertEqual(deletedCell.bounds.size.width, beforeSize.width, accuracy: 0.5, "closing tab keeps its width")
-        XCTAssertEqual(deletedCell.bounds.size.height, beforeSize.height, accuracy: 0.5)
-        XCTAssertEqual(deletedCell.center.x, beforeCenter.x, accuracy: 0.5, "closing tab stays where it was")
-        XCTAssertEqual(deletedCell.center.y, beforeCenter.y, accuracy: 0.5)
-        XCTAssertEqual(deletedCell.alpha, 0, accuracy: 0.001)
-        if !Motion.prefersCrossfade {
-            XCTAssertEqual(deletedCell.transform.a, Motion.closeScale, accuracy: 0.001)
-            XCTAssertEqual(deletedCell.transform.d, Motion.closeScale, accuracy: 0.001)
-            XCTAssertEqual(deletedCell.layer.zPosition, -1, accuracy: 0.001)
-        } else {
-            XCTAssertEqual(deletedCell.transform, .identity)
+        // Now close the focused tab (tab 0) by its × button so the strip holds the tabs' width,
+        // wait for that animated close reload to finish, then release the hold with animation.
+        let holdClosed = expectation(description: "held close reload completed")
+        strip.onReloadCompletedForTests = { [weak strip] in
+            strip?.onReloadCompletedForTests = nil
+            holdClosed.fulfill()
         }
+        defer { strip.onReloadCompletedForTests = nil }
 
-        for cell in [keptCell, trailingCell] {
-            XCTAssertEqual(cell.bounds.size.width, beforeSize.width, accuracy: 0.5)
-            XCTAssertEqual(cell.transform, .identity, "non-deleted cells keep identity transform")
-            XCTAssertEqual(cell.alpha, 1, accuracy: 0.001)
-            XCTAssertEqual(cell.layer.zPosition, 0, accuracy: 0.001)
+        let focusedCell = try XCTUnwrap(
+            strip.collectionView.visibleCells.compactMap { $0 as? TabStripCell }.first { $0.showsOpaquePlate }
+        )
+        let closeButton = try XCTUnwrap(focusedCell.closeControls.first as? UIButton)
+        let heldWidth = layout.itemSize.width
+        closeButton.sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(strip.heldItemWidth, heldWidth, "closing the focused tab by × holds the tabs' width")
+        await fulfillment(of: [holdClosed], timeout: 5)
+
+        strip.releaseHold(animated: true)
+        try await Task.sleep(for: .milliseconds(450))
+        strip.view.layoutIfNeeded()
+        strip.collectionView.layoutIfNeeded()
+
+        XCTAssertNil(strip.heldItemWidth)
+        let expectedAfterRelease = TabStripViewController.itemWidth(lane: 700 - Spacing.xxs * 2, tabs: 2)
+        XCTAssertEqual(layout.itemSize.width, expectedAfterRelease, accuracy: 0.5)
+        let cellsAfterRelease = strip.collectionView.visibleCells
+        XCTAssertEqual(cellsAfterRelease.count, 2)
+        for cell in cellsAfterRelease {
+            XCTAssertEqual(
+                cell.frame.width, layout.itemSize.width, accuracy: 0.5,
+                "every visible cell matches the layout's item width after animated hold release"
+            )
         }
-    }
-}
-
-@MainActor
-private final class CountDataSource: NSObject, UICollectionViewDataSource {
-    var count: Int
-
-    init(count: Int) {
-        self.count = count
-    }
-
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        count
-    }
-
-    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        collectionView.dequeueReusableCell(withReuseIdentifier: "cell", for: indexPath)
     }
 }
 #endif

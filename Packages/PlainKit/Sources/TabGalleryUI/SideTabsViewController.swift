@@ -426,9 +426,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         )
         privateButton.setOn(showsPrivate, symbolName: "hand.raised", onSymbolName: "hand.raised.fill")
 
+        let order = shown.map(\.id)
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([Self.regularSection])
-        snapshot.appendItems(shown.map(\.id), toSection: Self.regularSection)
+        snapshot.appendItems(order, toSection: Self.regularSection)
         let old = diffable.snapshot()
         let marked = Set([focusedID, otherID, focused, other].compactMap { $0 })
         let changed = next.keys.filter { id in
@@ -442,6 +443,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         otherID = other
         // A caller that moves the rows itself (the pinch's separation) takes the new rows at once.
         let animated = old.numberOfItems > 0 && view.window != nil && !rowsMoveThemselves
+        let structural = Set(old.itemIdentifiers) != Set(order)
         if focusMoved { needsFocusScroll = true }
         var onDone = completion
         if let motion = closeMotion, !motion.attachedToApply {
@@ -455,13 +457,13 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             Motion.crossfadeMode(collectionView) {
                 self.diffable.apply(snapshot, animatingDifferences: false, completion: onDone)
             }
-        } else if animated, Motion.prefersCrossfade {
+        } else if animated, structural, Motion.prefersCrossfade {
             // Reduce Motion: a 0.2 s crossfade with no movement; the diff applies at once inside
             // the transition.
             Motion.crossfade(collectionView, changes: {
                 self.diffable.apply(snapshot, animatingDifferences: false)
             }, completion: onDone)
-        } else if animated {
+        } else if animated, structural {
             // A closed row shrinks to `Motion.closeScale` and fades behind its neighbours while
             // the rows below rise into its place (`SideTabsFlowLayout`), all on one Core Animation
             // spring (`Motion.animate(spring:)`, never UIKit's SwiftUI-animation bridge around a
@@ -469,11 +471,13 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             Motion.animate(spring: Motion.contentSpring, changes: {
                 self.diffable.apply(snapshot, animatingDifferences: true, completion: onDone)
             })
+        } else if animated {
+            diffable.apply(snapshot, animatingDifferences: animated, completion: onDone)
         } else {
             diffable.apply(snapshot, animatingDifferences: false)
             onDone?()
         }
-        scrollFocusedIntoViewIfNeeded(animated: animated && !modeChanged)
+        scrollFocusedIntoViewIfNeeded(animated: animated && !modeChanged && !Motion.prefersCrossfade)
     }
 
     /// The tab on screen has not been brought into view since the focus moved (or the list was

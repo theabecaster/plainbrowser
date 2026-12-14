@@ -392,3 +392,66 @@ func TestHistoryReadBudget(t *testing.T) {
 		t.Fatalf("alerts stayed at the defaults: %v", c)
 	}
 }
+
+// Regression: a single POST /v1/history/records batch mixing already-stored,
+// forgotten, in-batch duplicate, and fresh record IDs keeps first-occurrence
+// order, assigns contiguous positions without gaps, and matches byte accounting.
+func TestHistoryBatchDuplicateAndForgotten(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, tok := e.signUp("ana")
+	a1 := ana.first(tok)
+
+	existing := histRec{recordID(), historyBlob(80, 0x10)}
+	forgotten := histRec{recordID(), historyBlob(90, 0x20)}
+	dupID := recordID()
+	dupFirst := histRec{dupID, historyBlob(100, 0x31)}
+	dupSecond := histRec{dupID, historyBlob(220, 0x32)}
+	fresh := histRec{recordID(), historyBlob(150, 0x40)}
+
+	// Seed one existing record and forget another beforehand.
+	r := e.want(e.call("POST", "/v1/history/records", a1.token, histBody(existing)), 200, "")
+	if r.Body["head"] != float64(1) || r.Body["stored"] != float64(1) {
+		t.Fatalf("seed write: %v", r.Body)
+	}
+	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(forgotten.id)}}), 204, "")
+
+	// Single mixed batch: existing + forgotten + duplicate (two different blobs) + fresh.
+	r = e.want(e.call("POST", "/v1/history/records", a1.token, histBody(existing, forgotten, dupFirst, dupSecond, fresh)), 200, "")
+	if r.Body["head"] != float64(3) || r.Body["stored"] != float64(2) {
+		t.Fatalf("mixed batch: %v", r.Body)
+	}
+
+	// Exact positions (1, 2, 3) with no gaps and no forgotten row.
+	if pos := e.count(`SELECT pos FROM history_records WHERE account_id = $1 AND record_id = $2`, ana.account, existing.id); pos != 1 {
+		t.Fatalf("existing pos = %d, want 1", pos)
+	}
+	if pos := e.count(`SELECT pos FROM history_records WHERE account_id = $1 AND record_id = $2`, ana.account, dupID); pos != 2 {
+		t.Fatalf("dup pos = %d, want 2", pos)
+	}
+	if pos := e.count(`SELECT pos FROM history_records WHERE account_id = $1 AND record_id = $2`, ana.account, fresh.id); pos != 3 {
+		t.Fatalf("fresh pos = %d, want 3", pos)
+	}
+	if n := e.count(`SELECT count(*) FROM history_records WHERE account_id = $1 AND record_id = $2`, ana.account, forgotten.id); n != 0 {
+		t.Fatalf("forgotten record stored: %d", n)
+	}
+	// First occurrence of the duplicate ID won; the second blob did not overwrite it.
+	if n := e.count(`SELECT count(*) FROM history_records WHERE account_id = $1 AND record_id = $2 AND blob = $3`, ana.account, dupID, dupFirst.blob); n != 1 {
+		t.Fatalf("first occurrence of duplicate ID was not kept")
+	}
+	// Exact byte accounting (80 + 100 + 150 + 3*256 row overhead).
+	e.spaceAgrees(ana.account, 80+100+150+3*256)
+
+	// Log read returns records in exact order with head=3, floor=0.
+	got, head, floor := e.histPage(a1.token, 0, 0)
+	if head != 3 || floor != 0 || len(got) != 3 || got[0] != b(existing.id) || got[1] != b(dupID) || got[2] != b(fresh.id) {
+		t.Fatalf("page: %v head=%v floor=%v", got, head, floor)
+	}
+
+	// Re-submitting only existing + forgotten + duplicate IDs stores nothing and keeps head/bytes.
+	r = e.want(e.call("POST", "/v1/history/records", a1.token, histBody(existing, forgotten, dupSecond, dupFirst)), 200, "")
+	if r.Body["head"] != float64(3) || r.Body["stored"] != float64(0) {
+		t.Fatalf("noop batch: %v", r.Body)
+	}
+	e.spaceAgrees(ana.account, 80+100+150+3*256)
+}

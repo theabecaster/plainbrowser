@@ -200,8 +200,7 @@ func (d *delivery) apply(ctx context.Context, tx pgx.Tx, c *conversation, b *bun
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO unread_items (account_id, conversation_id, seq, ping, sender, at)
 			SELECT u.account_id, $3, $4, u.ping, $5, $6
-			FROM unnest($1::uuid[], $2::boolean[]) AS u(account_id, ping)
-			ON CONFLICT DO NOTHING`, accts, pings, c.ID, seq, sender, now); err != nil {
+			FROM unnest($1::uuid[], $2::boolean[]) AS u(account_id, ping)`, accts, pings, c.ID, seq, sender, now); err != nil {
 			return err
 		}
 	}

@@ -1,12 +1,14 @@
 package devices
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
@@ -392,7 +394,20 @@ type unreadRowCount struct {
 	others int64
 }
 
-// pushBatchData holds read-only state prefetched once for a claimed batch.
+type pushRowKey struct {
+	device ids.ID
+	conv   ids.ID
+	row    string
+}
+
+type pushRowState struct {
+	seq   int64
+	at    time.Time
+	dirty bool
+}
+
+// pushBatchData holds state loaded for a claimed batch after sound-gate locks
+// are held.
 type pushBatchData struct {
 	devices     map[ids.ID]pushDeviceInfo
 	badges      map[ids.ID]int64
@@ -400,9 +415,92 @@ type pushBatchData struct {
 	blocked     map[accountSenderKey]bool
 	queueBodies map[queueBodyKey][]byte
 	unreadRows  map[unreadRowKey]unreadRowCount
+	pushRows    map[pushRowKey]pushRowState
 }
 
-func loadPushBatch(ctx context.Context, tx pgx.Tx, jobs []pushJob) (*pushBatchData, error) {
+func comparePushRowKey(a, b pushRowKey) int {
+	if c := bytes.Compare(a.device[:], b.device[:]); c != 0 {
+		return c
+	}
+	if c := bytes.Compare(a.conv[:], b.conv[:]); c != 0 {
+		return c
+	}
+	if a.row < b.row {
+		return -1
+	}
+	if a.row > b.row {
+		return 1
+	}
+	return 0
+}
+
+// lockPushRows ensures and locks every sound-gate row that first-attempt
+// non-quiet message/ping jobs in the batch may touch, in canonical key order.
+// Running this before loadPushBatch guarantees that any wait on another
+// worker's push_rows lock finishes before mutable eligibility (tokens, bans,
+// mutes, blocks, reads) and envelope rows are read in READ COMMITTED.
+func lockPushRows(ctx context.Context, tx pgx.Tx, jobs []pushJob) (map[pushRowKey]pushRowState, error) {
+	seen := make(map[pushRowKey]bool)
+	var keys []pushRowKey
+	for _, j := range jobs {
+		if (j.Kind != "m" && j.Kind != "p") || j.Attempts != 0 || j.Quiet || j.Conv == nil {
+			continue
+		}
+		rk := pushRowKey{device: j.Device, conv: *j.Conv, row: j.Kind}
+		if !seen[rk] {
+			seen[rk] = true
+			keys = append(keys, rk)
+		}
+	}
+	out := make(map[pushRowKey]pushRowState, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	sort.Slice(keys, func(i, j int) bool { return comparePushRowKey(keys[i], keys[j]) < 0 })
+	devs := make([]ids.ID, len(keys))
+	convs := make([]ids.ID, len(keys))
+	rowKinds := make([]string, len(keys))
+	for i, k := range keys {
+		devs[i] = k.device
+		convs[i] = k.conv
+		rowKinds[i] = k.row
+	}
+	// Create missing rows only for live devices and conversations so a
+	// signed-out device or deleted conversation never gets an orphan row.
+	if _, err := tx.Exec(ctx, `INSERT INTO push_rows (device_id, conversation_id, row, seq, at)
+		SELECT u.device_id, u.conversation_id, u.row, 0, 'epoch'
+		FROM unnest($1::uuid[], $2::uuid[], $3::text[]) AS u(device_id, conversation_id, row)
+		WHERE EXISTS (SELECT 1 FROM devices d WHERE d.device_id = u.device_id AND d.in_list AND d.signed_out_at IS NULL)
+		  AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = u.conversation_id)
+		ON CONFLICT (device_id, conversation_id, row) DO NOTHING`, devs, convs, rowKinds); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT p.device_id, p.conversation_id, p.row, p.seq, p.at
+		FROM push_rows p
+		JOIN unnest($1::uuid[], $2::uuid[], $3::text[]) AS u(device_id, conversation_id, row)
+		  ON p.device_id = u.device_id AND p.conversation_id = u.conversation_id AND p.row = u.row
+		ORDER BY p.device_id, p.conversation_id, p.row
+		FOR UPDATE OF p`, devs, convs, rowKinds)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var k pushRowKey
+		var st pushRowState
+		if err := rows.Scan(&k.device, &k.conv, &k.row, &st.seq, &st.at); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out[k] = st
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func loadPushBatch(ctx context.Context, tx pgx.Tx, jobs []pushJob, pushRows map[pushRowKey]pushRowState) (*pushBatchData, error) {
 	b := &pushBatchData{
 		devices:     make(map[ids.ID]pushDeviceInfo, len(jobs)),
 		badges:      make(map[ids.ID]int64),
@@ -410,6 +508,7 @@ func loadPushBatch(ctx context.Context, tx pgx.Tx, jobs []pushJob) (*pushBatchDa
 		blocked:     make(map[accountSenderKey]bool),
 		queueBodies: make(map[queueBodyKey][]byte),
 		unreadRows:  make(map[unreadRowKey]unreadRowCount),
+		pushRows:    pushRows,
 	}
 	// 1. Device tokens, secrets, filtering, and account ban state.
 	seenDev := make(map[ids.ID]bool, len(jobs))
@@ -612,7 +711,12 @@ func (s *Service) claimPush(ctx context.Context) ([]outgoing, error) {
 		if err != nil || len(jobs) == 0 {
 			return err
 		}
-		batch, err := loadPushBatch(ctx, tx, jobs)
+		pushRows, err := lockPushRows(ctx, tx, jobs)
+		if err != nil {
+			return err
+		}
+		now = s.now()
+		batch, err := loadPushBatch(ctx, tx, jobs, pushRows)
 		if err != nil {
 			return err
 		}
@@ -631,6 +735,35 @@ func (s *Service) claimPush(ctx context.Context) ([]outgoing, error) {
 			}
 			claimedIDs = append(claimedIDs, j.ID)
 			out = append(out, *o)
+		}
+		var dirtyKeys []pushRowKey
+		for k, st := range batch.pushRows {
+			if st.dirty {
+				dirtyKeys = append(dirtyKeys, k)
+			}
+		}
+		if len(dirtyKeys) > 0 {
+			sort.Slice(dirtyKeys, func(i, j int) bool { return comparePushRowKey(dirtyKeys[i], dirtyKeys[j]) < 0 })
+			updDevs := make([]ids.ID, len(dirtyKeys))
+			updConvs := make([]ids.ID, len(dirtyKeys))
+			updRows := make([]string, len(dirtyKeys))
+			updSeqs := make([]int64, len(dirtyKeys))
+			updAts := make([]time.Time, len(dirtyKeys))
+			for i, k := range dirtyKeys {
+				st := batch.pushRows[k]
+				updDevs[i] = k.device
+				updConvs[i] = k.conv
+				updRows[i] = k.row
+				updSeqs[i] = st.seq
+				updAts[i] = st.at
+			}
+			if _, err := tx.Exec(ctx, `UPDATE push_rows p SET seq = u.seq, at = u.at
+				FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::bigint[], $5::timestamptz[])
+					AS u(device_id, conversation_id, row, seq, at)
+				WHERE p.device_id = u.device_id AND p.conversation_id = u.conversation_id AND p.row = u.row`,
+				updDevs, updConvs, updRows, updSeqs, updAts); err != nil {
+				return err
+			}
 		}
 		if len(droppedIDs) > 0 {
 			if _, err := tx.Exec(ctx, `UPDATE push_jobs p SET done_at = $1, outcome = u.outcome
@@ -698,6 +831,25 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *
 	case isMuted && (cm.kind == "dm" || j.Kind == "m"):
 		return nil, "muted", nil
 	}
+	// Check envelope existence before reserving a sound so an acknowledged or
+	// missing row never consumes the sound gate.
+	var env struct {
+		PrekeyID B64 `json:"prekey_id"`
+		Enc      B64 `json:"enc"`
+		CT       B64 `json:"ct"`
+	}
+	if j.Kind != "c" {
+		if j.Q == nil {
+			return nil, "no_row", nil
+		}
+		body, ok := batch.queueBodies[queueBodyKey{device: j.Device, q: *j.Q}]
+		if !ok {
+			return nil, "acknowledged", nil // the device has the row already, or it was withdrawn
+		}
+		if err := json.Unmarshal(body, &env); err != nil {
+			return nil, "", err
+		}
+	}
 	ref := PushRef(dev.secret, conv)
 	p := &pushP{K: j.Kind, R: ref, RS: cm.read, S: j.Seq}
 	payload.P = p
@@ -738,36 +890,37 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *
 		count, others := rc.count, rc.others
 		p.N, p.W = &count, &others
 		// The sound: only on a first attempt, only when the row's gate
-		// allows it; the reservation is written here, before sending.
+		// allows it; the reservation is recorded in batch.pushRows and
+		// flushed before sending.
 		if j.Attempts == 0 && !j.Quiet {
-			// The row is created first and then locked, so two workers
-			// with two jobs of one row decide one after the other.
-			if _, err := tx.Exec(ctx, `INSERT INTO push_rows (device_id, conversation_id, row, seq, at) VALUES ($1, $2, $3, 0, 'epoch')
-				ON CONFLICT (device_id, conversation_id, row) DO NOTHING`, j.Device, conv, row); err != nil {
-				return nil, "", err
-			}
-			var lastSeq int64
-			var lastAt time.Time
-			err := tx.QueryRow(ctx, `SELECT seq, at FROM push_rows WHERE device_id = $1 AND conversation_id = $2 AND row = $3 FOR UPDATE`,
-				j.Device, conv, row).Scan(&lastSeq, &lastAt)
-			switch {
-			case err != nil:
-				return nil, "", err
-			case lastSeq == 0:
-				sound = true // no reservation yet
-			case lastAt.After(now):
-				// The clock went back: never a second sound.
-			case now.Sub(lastAt) >= gate:
-				sound = true
-			case row == "m" && cm.read >= lastSeq:
-				sound = true // the account read past the last reserved seq
-			}
-			if sound {
-				if _, err := tx.Exec(ctx, `UPDATE push_rows SET seq = $4, at = $5 WHERE device_id = $1 AND conversation_id = $2 AND row = $3`,
-					j.Device, conv, row, j.Seq, now); err != nil {
+			rk := pushRowKey{device: j.Device, conv: conv, row: row}
+			pr, locked := batch.pushRows[rk]
+			if !locked {
+				if _, err := tx.Exec(ctx, `INSERT INTO push_rows (device_id, conversation_id, row, seq, at) VALUES ($1, $2, $3, 0, 'epoch')
+					ON CONFLICT (device_id, conversation_id, row) DO NOTHING`, j.Device, conv, row); err != nil {
+					return nil, "", err
+				}
+				if err := tx.QueryRow(ctx, `SELECT seq, at FROM push_rows WHERE device_id = $1 AND conversation_id = $2 AND row = $3 FOR UPDATE`,
+					j.Device, conv, row).Scan(&pr.seq, &pr.at); err != nil {
 					return nil, "", err
 				}
 			}
+			switch {
+			case pr.seq == 0:
+				sound = true // no reservation yet
+			case pr.at.After(now):
+				// The clock went back: never a second sound.
+			case now.Sub(pr.at) >= gate:
+				sound = true
+			case row == "m" && cm.read >= pr.seq:
+				sound = true // the account read past the last reserved seq
+			}
+			if sound {
+				pr.seq = j.Seq
+				pr.at = now
+				pr.dirty = true
+			}
+			batch.pushRows[rk] = pr
 		}
 		if !sound && j.Kind == "m" {
 			n.Priority = 5 // a passive update
@@ -782,21 +935,6 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *
 	}
 	// The envelope: in the push when it is small, else its queue number.
 	if j.Kind != "c" {
-		if j.Q == nil {
-			return nil, "no_row", nil
-		}
-		body, ok := batch.queueBodies[queueBodyKey{device: j.Device, q: *j.Q}]
-		if !ok {
-			return nil, "acknowledged", nil // the device has the row already, or it was withdrawn
-		}
-		var env struct {
-			PrekeyID B64 `json:"prekey_id"`
-			Enc      B64 `json:"enc"`
-			CT       B64 `json:"ct"`
-		}
-		if err := json.Unmarshal(body, &env); err != nil {
-			return nil, "", err
-		}
 		p.F = j.Q
 		if len(env.CT) <= pushInlineCT {
 			inline := *p

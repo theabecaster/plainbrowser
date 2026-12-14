@@ -408,6 +408,11 @@ import Testing
             (freshArt.view.width, freshArt.view.height),
         ]
         #expect(SplashDiskCache.decodeBitmaps(flippedData, expectedSizes: expectedSizes) == nil)
+        // High-bit pair flip at offsets 39 and 47 (which collided under linear FNV lanes) must also fail.
+        var pairFlipped = originalData
+        pairFlipped[39] ^= 0x80
+        pairFlipped[47] ^= 0x80
+        #expect(SplashDiskCache.decodeBitmaps(pairFlipped, expectedSizes: expectedSizes) == nil)
         try flippedData.write(to: cachedURL, options: .atomic)
         let recoveredFromBitFlip = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, writeSynchronously: true))
         #expect(Self.bitmapsMatch(freshArt.field, recoveredFromBitFlip.field))
@@ -424,9 +429,13 @@ import Testing
         #expect(Self.bitmapsMatch(freshArt.mark, recovered.mark))
         #expect(Self.bitmapsMatch(freshArt.view, recovered.view))
 
-        // First-run path (`readCache: false`) skips reading disk while still persisting for warm launches.
-        try Data("unreadable-on-first-run".utf8).write(to: cachedURL, options: .atomic)
+        // First-run path (`readCache: false`) skips reading even a valid cache file while still persisting.
+        let nightArt = try #require(SplashArt.draw(theme: .night, scale: 2))
+        let validNightPayload = try #require(SplashDiskCache.encodeBitmaps([nightArt.field, nightArt.mark, nightArt.view]))
+        try validNightPayload.write(to: cachedURL, options: .atomic)
+        #expect(!Self.bitmapsMatch(freshArt.field, nightArt.field))
         let firstRunArt = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, readCache: false, writeSynchronously: true))
+        #expect(Self.bitmapsMatch(freshArt.field, firstRunArt.field))
         #expect(Self.bitmapsMatch(freshArt.mark, firstRunArt.mark))
         #expect(SplashDiskCache.decodeBitmaps(try Data(contentsOf: cachedURL), expectedSizes: expectedSizes) != nil)
     }

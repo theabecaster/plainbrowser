@@ -1,5 +1,6 @@
 import BrowserCore
 import CoreGraphics
+import CryptoKit
 import DesignSystem
 import Foundation
 
@@ -620,40 +621,13 @@ nonisolated enum SplashDiskCache {
         return "\(prefix)-v\(recipeVersion)-s\(scaleKey)-\(hash.hex)"
     }
 
-    /// Fast 4-lane FNV-1a 64-bit checksum over raw bitmap payload bytes so same-size pixel
-    /// corruption is detected in microseconds on load.
+    /// Hardware-accelerated SHA-256 (truncated to 64 bits) over raw bitmap payload bytes so
+    /// same-size pixel corruption is reliably detected on load with no linear XOR collisions.
     static func payloadChecksum(_ buffer: UnsafeRawBufferPointer) -> UInt64 {
-        let offsetBasis: UInt64 = 0xCBF2_9CE4_8422_2325
-        let prime: UInt64 = 0x0000_0100_0000_01B3
-        var h0 = offsetBasis
-        var h1 = offsetBasis ^ 0x9E37_79B9_7F4A_7C15
-        var h2 = offsetBasis ^ 0xBF58_476D_1CE4_E5B9
-        var h3 = offsetBasis ^ 0x94D0_49BB_1331_11EB
-        var i = 0
-        let count = buffer.count
-        let end32 = count & ~31
-        while i < end32 {
-            h0 = (h0 ^ UInt64(littleEndian: buffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))) &* prime
-            h1 = (h1 ^ UInt64(littleEndian: buffer.loadUnaligned(fromByteOffset: i + 8, as: UInt64.self))) &* prime
-            h2 = (h2 ^ UInt64(littleEndian: buffer.loadUnaligned(fromByteOffset: i + 16, as: UInt64.self))) &* prime
-            h3 = (h3 ^ UInt64(littleEndian: buffer.loadUnaligned(fromByteOffset: i + 24, as: UInt64.self))) &* prime
-            i += 32
+        let digest = SHA256.hash(data: buffer)
+        return digest.withUnsafeBytes { raw in
+            UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: 0, as: UInt64.self))
         }
-        var hash = h0
-        hash = (hash ^ h1) &* prime
-        hash = (hash ^ h2) &* prime
-        hash = (hash ^ h3) &* prime
-        while i + 8 <= count {
-            hash = (hash ^ UInt64(littleEndian: buffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))) &* prime
-            i += 8
-        }
-        while i < count {
-            hash = (hash ^ UInt64(buffer[i])) &* prime
-            i += 1
-        }
-        hash ^= hash >> 33
-        hash &*= prime
-        return hash
     }
 
     static func encodeBitmaps(_ bitmaps: [SplashBitmap]) -> Data? {

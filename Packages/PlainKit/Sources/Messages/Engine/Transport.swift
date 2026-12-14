@@ -315,7 +315,9 @@ private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
         continuation: CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>
     ) {
         var streamCont: AsyncThrowingStream<Data, any Error>.Continuation?
-        let stream = AsyncThrowingStream<Data, any Error> { c in
+        let stream = AsyncThrowingStream<Data, any Error>(
+            bufferingPolicy: .bufferingOldest(FixedChoices.messagesStreamMaxBufferedLines)
+        ) { c in
             streamCont = c
             c.onTermination = { [weak self] _ in self?.cancel() }
         }
@@ -460,18 +462,36 @@ private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
         case .ignore:
             break
         case .yield(let lines, let sc):
-            for line in lines { sc.yield(line) }
+            for line in lines {
+                if case .dropped = sc.yield(line) {
+                    let shouldCancel = lock.withLock { () -> Bool in
+                        guard !failed else { return false }
+                        failed = true
+                        streamContinuation = nil
+                        buffer = Data()
+                        return true
+                    }
+                    if shouldCancel {
+                        sc.finish(throwing: URLError(.dataLengthExceedsMaximum))
+                        task.cancel()
+                    }
+                    break
+                }
+            }
         case .overflow(let lines, let sc):
-            for line in lines { sc.yield(line) }
+            for line in lines { _ = sc.yield(line) }
             sc.finish(throwing: URLError(.dataLengthExceedsMaximum))
             task.cancel()
         }
     }
 
     func didComplete(task: URLSessionTask, error: (any Error)?) {
-        let (respCont, streamCont, trailing, hadFailed) = lock.withLock {
+        // Return `stream` out of the lock so releasing the last strong reference (which can
+        // synchronously invoke `onTermination` -> `cancel()`) never re-enters `lock`.
+        let (respCont, heldStream, streamCont, trailing, hadFailed) = lock.withLock {
             () -> (
                 CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>?,
+                AsyncThrowingStream<Data, any Error>?,
                 AsyncThrowingStream<Data, any Error>.Continuation?,
                 Data,
                 Bool
@@ -483,8 +503,9 @@ private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
                 self.task = nil
                 buffer = Data()
             }
-            return (responseContinuation, streamContinuation, buffer, failed)
+            return (responseContinuation, stream, streamContinuation, buffer, failed)
         }
+        _ = heldStream
         if let respCont {
             respCont.resume(throwing: error ?? URLError(.badServerResponse))
             streamCont?.finish()

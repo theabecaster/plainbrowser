@@ -273,6 +273,10 @@ extension FixedChoices {
     /// Minimum fraction change (1%) required to emit a download progress callback before
     /// `messagesDownloadProgressMaxSilence` elapses; initial and completion updates always emit.
     public static let messagesDownloadProgressMinDelta: Double = 0.01
+    /// Maximum unread SSE framed lines buffered in memory between `URLSession` and the engine's
+    /// stream loop before failing the connection so the engine reconnects cleanly (never silently
+    /// dropping event lines).
+    public static let messagesStreamMaxBufferedLines = 4096
 }
 
 // Typing indicators (docs/decisions.md, "Messages: typing indicators").

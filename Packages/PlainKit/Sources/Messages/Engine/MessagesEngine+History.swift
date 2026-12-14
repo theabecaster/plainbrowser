@@ -2,6 +2,9 @@ import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
+#if DEBUG
+import SQLite3
+#endif
 
 // The history log (docs/messages-account-data.md §4, protocol §9C, api §4C): every envelope the
 // account's devices accept, sealed under the account's history key and kept once by the server.
@@ -390,6 +393,12 @@ extension MessagesEngine {
     private func rescanDeletions(_ keys: AccountData.Keys, touched: inout Set<ID16>) async -> Bool {
         guard let s = scope, let startStore = s.store else { return true }
         do {
+            #if DEBUG
+            if historyRescanFlagReadFailuresRemaining > 0 {
+                historyRescanFlagReadFailuresRemaining -= 1
+                throw DatabaseError(resultCode: SQLITE_BUSY)
+            }
+            #endif
             let flag = try await startStore.read { db in try db.engineValue("history.rescan-deletions") }
             guard flag != nil else { return true }
         } catch {
@@ -595,7 +604,7 @@ extension MessagesEngine {
         }
     }
 
-    /// True when the pass read the log to its head.
+    /// True when the pass read the log to its head and applied what it read.
     private func readHistoryOnce() async -> Bool {
         guard let store, let keys = accountDataKeys() else { return false }
         historyRefreshed = []
@@ -608,7 +617,7 @@ extension MessagesEngine {
         if complete { rescanOK = await rescanDeletions(keys, touched: &touched) }
         await recountRestored(touched)
         if complete && rescanOK { scope?.historyRetry.succeeded(.read) }
-        return complete
+        return complete && rescanOK
     }
 
     /// The parked records first, then the log from the cursor to its head. False when it stopped

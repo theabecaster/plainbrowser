@@ -187,10 +187,9 @@ import Testing
         await pair.stop()
     }
 
-    /// If a busy database stops an upgraded phone from saving a deleted message during its
-    /// deletion rescan, the engine must back off and retry instead of counting the pass as done;
-    /// otherwise messages deleted on another device could linger on screen until an unrelated sync.
-    @Test func aFailedDeletionWriteInTheRescanIsRetriedNotCountedAsDone() async throws {
+    /// Sets up a pair where Ben has a deletion record in his history log, has read to its head,
+    /// and looks like an upgraded phone waiting to rescan for deletions.
+    private func makeUpgradedRescanPair() async throws -> (pair: Pair, store: SessionStore) {
         let pair = try await Pair.make()
         let store = try #require(await pair.ben.engine.store)
 
@@ -213,14 +212,28 @@ import Testing
             return ((try? await store.read { db in try db.engineValue("history.cursor") }) ?? nil) != nil
         }
 
-        // As an upgraded phone that skipped the deletion before, with a busy store when the rescan writes it.
-        let busy = Mutex(true)
+        // As an upgraded phone that skipped the deletion before.
         try await store.write { db in
             try db.execute(sql: "DELETE FROM message_deleted")
             try db.setEngineValue("history.rescan-deletions", Data([1]))
             try db.setEngineValue("history.rescan-cursor", nil)
+        }
+        return (pair, store)
+    }
+
+    /// If a busy database stops an upgraded phone from saving a deleted message during its
+    /// deletion rescan, the engine must back off and retry instead of counting the pass as done;
+    /// otherwise messages deleted on another device could linger on screen until an unrelated sync.
+    @Test func aFailedDeletionWriteInTheRescanIsRetriedNotCountedAsDone() async throws {
+        let (pair, store) = try await makeUpgradedRescanPair()
+        let calls = Mutex(0)
+        try await store.write { db in
             db.add(function: DatabaseFunction("plain_test_busy_deleted", argumentCount: 0) { _ in
-                if busy.withLock({ $0 }) { throw DatabaseError(resultCode: SQLITE_BUSY) }
+                let attempt = calls.withLock { count in
+                    count += 1
+                    return count
+                }
+                if attempt == 1 { throw DatabaseError(resultCode: SQLITE_BUSY) }
                 return nil
             })
             try db.execute(
@@ -229,20 +242,45 @@ import Testing
         }
         let before = await pair.ben.engine.historyRetryDelaysRecorded().count
 
-        _ = await pair.ben.engine.readHistory()
+        let read = await pair.ben.engine.readHistory()
+        #expect(read == false, "a pass whose rescan failed reported the log as read")
 
-        try await eventually("a failed deletion write in the rescan was counted as done and never retried", seconds: 30) {
-            await pair.ben.engine.historyRetryDelaysRecorded().count > before
-        }
         let delays = await pair.ben.engine.historyRetryDelaysRecorded()
         #expect(
             delays.dropFirst(before).first == FixedChoices.messagesHistoryRetryBackoff[0],
             "a failed deletion write in the rescan was counted as done and never retried"
         )
-        let rescanFlag = try await store.read { db in try db.engineValue("history.rescan-deletions") }
-        #expect(rescanFlag != nil)
 
-        busy.withLock { $0 = false }
+        try await eventually("the retry applies the deletion and clears the rescan flag", seconds: 30) {
+            (try? await store.read { db in
+                let count = try db.int("SELECT count(*) FROM message_deleted") ?? 0
+                let flag = try db.engineValue("history.rescan-deletions")
+                return count > 0 && flag == nil
+            }) == true
+        }
+        #expect(calls.withLock { $0 } >= 2)
+
+        try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.busy_message_deleted") }
+        await pair.stop()
+    }
+
+    /// If reading the deletion-rescan flag fails, the engine must back off and retry instead of
+    /// counting the pass as done; otherwise an upgraded phone would leave messages deleted on
+    /// another device on screen until an unrelated sync.
+    @Test func aFailedRescanFlagReadIsRetriedNotCountedAsDone() async throws {
+        let (pair, store) = try await makeUpgradedRescanPair()
+        await pair.ben.engine.setHistoryRescanFlagReadFailuresRemaining(1)
+        let before = await pair.ben.engine.historyRetryDelaysRecorded().count
+
+        let read = await pair.ben.engine.readHistory()
+        #expect(read == false, "a pass whose rescan flag read failed reported the log as read")
+
+        let delays = await pair.ben.engine.historyRetryDelaysRecorded()
+        #expect(
+            delays.dropFirst(before).first == FixedChoices.messagesHistoryRetryBackoff[0],
+            "a failed rescan flag read was counted as done and never retried"
+        )
+
         try await eventually("the retry applies the deletion and clears the rescan flag", seconds: 30) {
             (try? await store.read { db in
                 let count = try db.int("SELECT count(*) FROM message_deleted") ?? 0
@@ -251,7 +289,6 @@ import Testing
             }) == true
         }
 
-        try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.busy_message_deleted") }
         await pair.stop()
     }
 
@@ -259,57 +296,87 @@ import Testing
     /// counting the flush as done; otherwise a message the user unsent or deleted stays on the
     /// server's copy until an unrelated flush happens to run.
     @Test func aFailedForgetReadIsRetriedNotCountedAsDone() async throws {
-        let pair = try await Pair.make()
-        let store = try #require(await pair.ben.engine.store)
+        let server = FakeServer()
+        let sleeps = Sleeps()
+        let clock = TestClock()
+        let gate = RetryGate()
+        defer { Task { await gate.open() } }
+        let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            sleeps.record(seconds)
+            clock.advance(seconds)
+            if FixedChoices.messagesHistoryRetryBackoff.contains(seconds) {
+                await gate.wait()
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let base = URL(string: "https://fake.invalid")!
+        let ana = await TestDevice.make(
+            transport: server, baseURL: base, secret: "x",
+            sleep: sleep, now: { clock.now }
+        )
+        let ben = await TestDevice.make(
+            transport: server, baseURL: base, secret: "x",
+            sleep: sleep, now: { clock.now }
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("connected", seconds: 30) {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
 
-        _ = await pair.ana.send("one", in: pair.conversation)
+        let friend = try await ana.engine.lookUp(handle: "ben")
+        let chat = try await ana.engine.openConversation(withAccount: friend.id)
+        let store = try #require(await ben.engine.store)
+
+        _ = await ana.send("one", in: chat)
         try await eventually("ben settled", seconds: 30) {
-            let arrived = await pair.ben.texts(in: pair.conversation) == ["one"]
-            let uploaded = await pair.server.historyCount("ben") >= 1
+            let arrived = await ben.texts(in: chat) == ["one"]
+            let uploaded = await server.historyCount("ben") >= 1
             let empty = (try? await store.read { db in try db.int("SELECT count(*) FROM history_out") == 0 }) == true
-            let flushing = await pair.ben.engine.historyFlushing
-            let scheduled = await pair.ben.engine.historyFlushScheduled
+            let flushing = await ben.engine.historyFlushing
+            let scheduled = await ben.engine.historyFlushScheduled
             return arrived && uploaded && empty && !flushing && !scheduled
         }
 
-        let before = await pair.ben.engine.historyRetryDelaysRecorded().count
-        let forgetsBefore = await pair.server.count("POST /v1/history/forget")
+        await gate.close()
+        let before = await ben.engine.historyRetryDelaysRecorded().count
+        let forgetsBefore = await server.count("POST /v1/history/forget")
         let forgetID = Crypto.random32()
         try await store.write { db in
             try db.execute(sql: "INSERT INTO history_forget (record_id) VALUES (?)", arguments: [forgetID])
             try db.execute(sql: "ALTER TABLE history_forget RENAME TO history_forget_held")
         }
 
-        await pair.ben.engine.flushHistory()
+        await ben.engine.flushHistory()
 
         try await eventually("a failed read of the forgets was counted as done and never retried", seconds: 30) {
-            await pair.ben.engine.historyRetryDelaysRecorded().count > before
+            await ben.engine.historyRetryDelaysRecorded().count > before
         }
-        #expect(!(await pair.ben.engine.historyRetryTerminalForTest()), "a missing table must be retried, not a terminal stop")
-        let delays = await pair.ben.engine.historyRetryDelaysRecorded()
+        let delays = await ben.engine.historyRetryDelaysRecorded()
         #expect(
-            delays.dropFirst(before).first == FixedChoices.messagesHistoryRetryBackoff[0],
+            Array(delays.dropFirst(before)) == [FixedChoices.messagesHistoryRetryBackoff[0]],
             "a failed read of the forgets was counted as done and never retried"
         )
+        #expect(!(await ben.engine.historyRetryTerminalForTest()), "a missing table must be retried, not a terminal stop")
 
+        // Restore the table and release the held retry; the engine's own retry must post the forget.
         try await store.write { db in
             try db.execute(sql: "ALTER TABLE history_forget_held RENAME TO history_forget")
         }
-        // With the 5 ms fake sleep, retries can run the whole backoff ladder and stop before the
-        // table is renamed back. Returning to the foreground ends a non-terminal stop, then we
-        // flush once so the restored forget is posted.
-        if await pair.ben.engine.historyRetryStoppedForTest() {
-            await pair.ben.engine.setActive(false)
-            await pair.ben.engine.setActive(true)
-        }
-        await pair.ben.engine.flushHistory()
+        await gate.open()
         try await eventually("history_forget is emptied and posted to the server", seconds: 30) {
             let empty = (try? await store.read { db in try db.int("SELECT count(*) FROM history_forget") == 0 }) == true
-            let posted = await pair.server.count("POST /v1/history/forget")
+            let posted = await server.count("POST /v1/history/forget")
             return empty && posted > forgetsBefore
         }
 
-        await pair.stop()
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+        await ana.probe.stop()
+        await ben.probe.stop()
     }
 
     /// If the server cannot take a forget right now, the flush pass is not done and must not
@@ -477,4 +544,30 @@ private func sleptInOrder(_ expected: [TimeInterval], in all: [TimeInterval]) ->
         if value == expected[next] { next += 1 }
     }
     return next == expected.count
+}
+
+/// Holds a history-retry sleep until the test opens the gate.
+private actor RetryGate {
+    private var isOpen = true
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func close() {
+        isOpen = false
+    }
+
+    func open() {
+        isOpen = true
+        let pending = waiters
+        waiters.removeAll()
+        for continuation in pending {
+            continuation.resume()
+        }
+    }
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
 }

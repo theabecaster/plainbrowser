@@ -390,8 +390,10 @@ actor PreviewBackend: MessagesBackend {
         order = []
         drafts = [:]
         method = nil
+        profile = MessagesProfile()
         emit(.account(account))
         emit(.signInMethod(nil))
+        emit(.profile(profile))
         emit(.codeFingerprint(nil))
         emit(.connection(.offline))
         publishLists()

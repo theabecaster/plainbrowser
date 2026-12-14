@@ -2,6 +2,8 @@ import Foundation
 @testable import Messages
 import MessagesCore
 import PlainSQLite
+import SQLite3
+import Synchronization
 import Testing
 
 /// Account data follows the account (docs/messages-account-data.md): the settings record and the
@@ -1950,14 +1952,26 @@ import Testing
         // Queue the message for seeding and fail its seed delete atomically, so no flush can seed
         // it before Sign Out runs.
         let store = try #require(await ana2.engine.store)
+        let seedFailures = Mutex(0)
         let seeded = try await store.write { db -> Int64 in
+            db.add(function: DatabaseFunction("plain_test_seed_fails", argumentCount: 0) { _ -> (any DatabaseValueConvertible)? in
+                seedFailures.withLock { $0 += 1 }
+                throw DatabaseError(resultCode: SQLITE_ABORT)
+            })
             try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
-            try db.execute(sql: "CREATE TEMP TRIGGER fail_seed BEFORE DELETE ON main.history_seed BEGIN SELECT RAISE(ABORT, 'injected seed failure'); END")
-            return try db.int("SELECT count(*) FROM history_seed") ?? 0
+            try db.execute(
+                sql: "CREATE TEMP TRIGGER fail_seed BEFORE DELETE ON main.history_seed BEGIN SELECT plain_test_seed_fails(); END"
+            )
+            return try db.int(
+                "SELECT count(*) FROM history_seed WHERE message_id IN (SELECT id FROM message WHERE body = ?)",
+                ["unseeded"]
+            ) ?? 0
         }
-        #expect(seeded > 0)
+        #expect(seeded == 1)
 
-        do { try await ana2.engine.signOut() } catch {}
+        var signOutError: (any Error)?
+        do { try await ana2.engine.signOut() } catch { signOutError = error }
+        #expect(seedFailures.withLock { $0 } >= 1, "the injected seed failure never fired: this run proves nothing")
         if let openStore = await ana2.engine.store {
             try? await openStore.write { db in
                 try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
@@ -1973,11 +1987,13 @@ import Testing
                 #expect(kept > 0, "Sign Out deferred but lost the message")
                 await ana2.engine.setActive(true)
             } else {
+                #expect(signOutError != nil, "Sign Out stayed signed in without reporting an error")
                 #expect(await ana2.texts(in: chat).contains("unseeded"), "Sign Out stopped but lost the message")
                 await ana2.engine.flushHistory(evenIfStopped: true)
             }
             try await eventually("the message reaches the log") { await logHolds("unseeded", of: "ana", keys: keys) }
         } else {
+            #expect(signOutError == nil, "Sign Out erased the session after reporting an error: \(String(describing: signOutError))")
             try await eventually("signed out") { await ana2.probe.account == .signedOut }
             if (try? ana2.secrets.accountKey(account)) == nil {
                 try ana2.secrets.store(accountKey, account: account)

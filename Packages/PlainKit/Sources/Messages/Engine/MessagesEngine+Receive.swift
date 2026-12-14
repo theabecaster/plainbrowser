@@ -442,7 +442,10 @@ extension MessagesEngine {
                 do {
                     if let conversation = try await handle(row) {
                         touched.insert(conversation)
-                        unnotifiedCommitted.insert(conversation)
+                        // Single-envelope `handle` already emitted `.messagesCommitted` inside `applyBody`.
+                        if case .envelope = row {} else {
+                            unnotifiedCommitted.insert(conversation)
+                        }
                     }
                 } catch {
                     handleSessionError(error, token: used)
@@ -519,26 +522,15 @@ extension MessagesEngine {
             var heldCommits = preloaded.held
             var batchReplays = preloaded.replayed
             var batch: [QueueBatchOp] = []
-            // Speculative chains stay local until `writeStore.write` commits; if any early exit,
-            // cancellation, or error abandons staged rows, `defer` invalidates them in `s.chains`.
+            // Speculative chains stay local until `writeStore.write` commits; `s.chains` is never
+            // mutated before commit, so abandonment or rollback leaves concurrent updates intact.
             var stagedChains: [ID16: MembershipChain] = [:]
-            defer {
-                if !stagedChains.isEmpty, s.live {
-                    for cid in stagedChains.keys { s.chains.removeValue(forKey: cid) }
-                }
-            }
             let batchKeys = accountDataKeys()
             var stagedThrough = cursor
 
             func flushBatch(
                 _ ops: [QueueBatchOp], chains: [ID16: MembershipChain]
             ) async throws -> (lastQ: UInt64, touched: Set<ID16>, notified: Set<ID16>) {
-                var batchCommitted = false
-                defer {
-                    if !batchCommitted, s.live {
-                        for cid in chains.keys { s.chains.removeValue(forKey: cid) }
-                    }
-                }
                 guard let lastQ = ops.last?.q else { return (0, [], []) }
                 guard s.live, s.token == used, let writeStore = s.store, startStore.sameLease(writeStore) else {
                     throw StoreRetired()
@@ -583,8 +575,15 @@ extension MessagesEngine {
                     return applied
                 }
                 if s.live, s.token == used, startStore.sameLease(s.store) {
-                    for (cid, updatedChain) in chains { s.chains[cid] = updatedChain }
-                    batchCommitted = true
+                    // Merge only the committed receive watermark into the current chain so
+                    // concurrent membership updates (`ahead`, `unverifiable`) during the DB await
+                    // are preserved.
+                    for (cid, updatedChain) in chains {
+                        if var current = s.chains[cid] {
+                            _ = current.admit(rowSeq: updatedChain.lastRowSeq)
+                            s.chains[cid] = current
+                        }
+                    }
                 }
                 var batchTouched = Set<ID16>()
                 var notified = Set<ID16>()
@@ -714,7 +713,10 @@ extension MessagesEngine {
                     }
                     if let conversation = try await handle(row) {
                         touched.insert(conversation)
-                        unnotifiedCommitted.insert(conversation)
+                        // Single-envelope `handle` already emitted `.messagesCommitted` inside `applyBody`.
+                        if case .envelope = row {} else {
+                            unnotifiedCommitted.insert(conversation)
+                        }
                     }
                     cursor = row.q
                     stagedThrough = row.q

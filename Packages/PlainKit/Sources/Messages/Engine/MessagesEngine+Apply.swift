@@ -10,7 +10,7 @@ import PlainSQLite
 extension MessagesEngine {
     struct ApplyContext: Sendable {
         let own: OwnIdentity
-        let ownShownName: String
+        let ownShownName: String?
         let now: UInt64
         let visible: Bool
         let waits: String

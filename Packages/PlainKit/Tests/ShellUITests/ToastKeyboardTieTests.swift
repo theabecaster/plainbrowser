@@ -90,6 +90,177 @@ struct ToastKeyboardTieTests {
         )
     }
 
+    // MARK: AutoFill bar — keyboard guide ties live only while the bar shows
+
+    @Test func hidingAutoFillBarReleasesKeyboardGuideConstraints() throws {
+        let (browser, window) = try Self.makeTopBarHost()
+        defer { Self.tearDown(browser, in: window) }
+
+        #expect(browser.chromeOnTop, "Duo inner screen layout must have chrome on top")
+        #expect(browser.duo.top.isPillOnTop, "top-bar constraints must be active")
+        #expect(Self.rootKeyboardGuide(in: browser.view) == nil, "no keyboard guide before the bar shows")
+
+        let tab = Tab(id: UUID(), openerID: nil, pool: browser.session.pool, restoring: nil)
+        let suggestion = AutoFillBar.Suggestion(
+            action: .address(UUID()), glyph: .address, title: "Home", detail: nil, accessibilityLabel: "Home"
+        )
+
+        // Show through the production path and bring the bar visible so the hide goes through `didHide`.
+        browser.showAutoFillBar([suggestion], offer: AutoFillOffer(id: 1, group: .address, frameSite: nil), tab: tab)
+        let bar = browser.autoFillUI.bar
+        bar.show()
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        #expect(browser.autoFillUI.shown != nil)
+        #expect(bar.isShowing)
+        #expect(!bar.isHidden)
+
+        let guide = try #require(
+            Self.rootKeyboardGuide(in: browser.view),
+            "showing the AutoFill bar needs the root view's keyboard guide"
+        )
+        let whileShowing = Self.activeAppConstraints(referencing: guide, in: window)
+        #expect(
+            whileShowing.contains { $0.firstItem === bar || $0.secondItem === bar },
+            "while showing, the AutoFill bar must be constrained to the root keyboard guide: \(whileShowing)"
+        )
+
+        // An animated hide keeps the ties active while fading, and a re-show before completion keeps them.
+        browser.hideAutoFillBar()
+        if !bar.isHidden {
+            let whileFading = Self.activeAppConstraints(referencing: guide, in: window)
+            #expect(
+                whileFading.contains { $0.firstItem === bar || $0.secondItem === bar },
+                "while fading out, the AutoFill bar must keep its keyboard guide ties: \(whileFading)"
+            )
+        }
+        browser.showAutoFillBar([suggestion], offer: AutoFillOffer(id: 2, group: .address, frameSite: nil), tab: tab)
+        bar.show()
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        #expect(
+            Self.activeAppConstraints(referencing: guide, in: window).contains {
+                $0.firstItem === bar || $0.secondItem === bar
+            },
+            "re-showing the AutoFill bar before hide completion must keep its keyboard guide ties active"
+        )
+
+        // Hide to completion through the production non-animated path, then lay out.
+        browser.hideAutoFillBar(animated: false)
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        #expect(browser.autoFillUI.shown == nil)
+        #expect(!bar.isShowing)
+        #expect(bar.isHidden)
+
+        let afterHide = Self.activeAppConstraints(referencing: guide, in: window)
+        #expect(
+            afterHide.isEmpty,
+            "after the AutoFill bar hides, no active app constraint may reference the root keyboard guide: \(afterHide)"
+        )
+
+        // While hidden and untied, the rest constraint keeps vertical layout unambiguous.
+        let restConstraints = Self.activeBottomConstraints(for: bar, in: window)
+        #expect(
+            restConstraints.contains {
+                $0.secondItem === browser.view.safeAreaLayoutGuide && $0.secondAttribute == .bottom
+            },
+            "while hidden, the AutoFill bar must keep its safe-area rest constraint: \(restConstraints)"
+        )
+
+        // Hiding before `bar.show()` ever runs (cancelled while awaiting keyboard settle) also unties.
+        browser.showAutoFillBar([suggestion], offer: AutoFillOffer(id: 3, group: .address, frameSite: nil), tab: tab)
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        #expect(
+            Self.activeAppConstraints(referencing: guide, in: window).contains {
+                $0.firstItem === bar || $0.secondItem === bar
+            },
+            "showing the AutoFill bar must re-activate its keyboard guide ties"
+        )
+        browser.hideAutoFillBar()
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        #expect(bar.isHidden)
+        #expect(
+            Self.activeAppConstraints(referencing: guide, in: window).isEmpty,
+            "hiding the AutoFill bar before it becomes visible must still release its keyboard guide ties"
+        )
+    }
+
+    // MARK: Hide Items bar — keyboard guide tie lives only while the bar shows
+
+    @Test func hidingHideItemsBarReleasesKeyboardGuideConstraints() throws {
+        let (browser, window) = try Self.makeTopBarHost()
+        defer { Self.tearDown(browser, in: window) }
+
+        #expect(browser.chromeOnTop, "Duo inner screen layout must have chrome on top")
+        #expect(browser.duo.top.isPillOnTop, "top-bar constraints must be active")
+        #expect(Self.rootKeyboardGuide(in: browser.view) == nil, "no keyboard guide before the bar shows")
+
+        browser.showHideItemsBar()
+        let bar = browser.hiddenItemsUI.bar
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        #expect(browser.isShowingHideItemsBar)
+        #expect(bar.isShowing)
+        #expect(!bar.isHidden)
+
+        let guide = try #require(
+            Self.rootKeyboardGuide(in: browser.view),
+            "showing the Hide Items bar needs the root view's keyboard guide"
+        )
+        let whileShowing = Self.activeAppConstraints(referencing: guide, in: window)
+        #expect(
+            whileShowing.contains { $0.firstItem === bar || $0.secondItem === bar },
+            "while showing, the Hide Items bar must be constrained to the root keyboard guide: \(whileShowing)"
+        )
+
+        // An animated hide keeps the tie active while fading, and a re-show before completion keeps it.
+        browser.leaveHidingItems()
+        if !bar.isHidden {
+            let whileFading = Self.activeAppConstraints(referencing: guide, in: window)
+            #expect(
+                whileFading.contains { $0.firstItem === bar || $0.secondItem === bar },
+                "while fading out, the Hide Items bar must keep its keyboard guide tie: \(whileFading)"
+            )
+        }
+        browser.showHideItemsBar()
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        #expect(bar.isShowing)
+        #expect(!bar.isHidden)
+        #expect(
+            Self.activeAppConstraints(referencing: guide, in: window).contains {
+                $0.firstItem === bar || $0.secondItem === bar
+            },
+            "re-showing the Hide Items bar before hide completion must keep its keyboard guide tie active"
+        )
+
+        // Hide to completion through the production non-animated path, then lay out.
+        browser.leaveHidingItems(animated: false)
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        #expect(!browser.isShowingHideItemsBar)
+        #expect(!bar.isShowing)
+        #expect(bar.isHidden)
+
+        let afterHide = Self.activeAppConstraints(referencing: guide, in: window)
+        #expect(
+            afterHide.isEmpty,
+            "after the Hide Items bar hides, no active app constraint may reference the root keyboard guide: \(afterHide)"
+        )
+
+        // While hidden and untied, the rest constraint keeps vertical layout unambiguous.
+        let restConstraints = Self.activeBottomConstraints(for: bar, in: window)
+        #expect(
+            restConstraints.contains {
+                $0.secondItem === browser.view.safeAreaLayoutGuide && $0.secondAttribute == .bottom
+            },
+            "while hidden, the Hide Items bar must keep its safe-area rest constraint: \(restConstraints)"
+        )
+    }
+
     // MARK: 1d — Measurement: UIKit's own constraints on view.keyboardLayoutGuide with no app constraints
 
     /// Reports whether UIKit keeps active internal constraints on `view.keyboardLayoutGuide` when
@@ -321,7 +492,8 @@ struct ToastKeyboardTieTests {
     private static func tearDown(_ browser: BrowserViewController, in window: UIWindow) {
         browser.sheetUI.driver.stop()
         browser.tabsUI.toast.hide(animated: false)
-        browser.hideAutoFillBar()
+        browser.hideAutoFillBar(animated: false)
+        if browser.isShowingHideItemsBar { browser.leaveHidingItems(animated: false) }
         browser.pill.textField.resignFirstResponder()
         window.isHidden = true
         window.rootViewController = nil
@@ -375,11 +547,16 @@ struct ToastKeyboardTieTests {
 
     /// Active constraints in `root` with `firstItem === toast` and `firstAttribute == .bottom`.
     private static func activeToastBottomConstraints(toast: UIView, in root: UIView) -> [NSLayoutConstraint] {
+        activeBottomConstraints(for: toast, in: root)
+    }
+
+    /// Active constraints in `root` with `firstItem === target` and `firstAttribute == .bottom`.
+    private static func activeBottomConstraints(for target: UIView, in root: UIView) -> [NSLayoutConstraint] {
         var found: [NSLayoutConstraint] = []
         var seen = Set<ObjectIdentifier>()
         func walk(_ view: UIView) {
             for constraint in view.constraints where constraint.isActive {
-                guard constraint.firstItem === toast, constraint.firstAttribute == .bottom else { continue }
+                guard constraint.firstItem === target, constraint.firstAttribute == .bottom else { continue }
                 if seen.insert(ObjectIdentifier(constraint)).inserted {
                     found.append(constraint)
                 }

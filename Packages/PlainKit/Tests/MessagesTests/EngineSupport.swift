@@ -34,9 +34,11 @@ actor Probe {
     private(set) var joinCode = JoinCodeState.idle
     private(set) var joinCodes: [JoinCodeState] = []
     private(set) var pendingJoins: [PendingJoin] = []
+    private weak var engine: MessagesEngine?
     private var task: Task<Void, Never>?
 
     func attach(_ engine: MessagesEngine) {
+        self.engine = engine
         let events = engine.events()
         task = Task { [weak self] in
             for await event in events { await self?.apply(event) }
@@ -50,7 +52,8 @@ actor Probe {
         case .account(let v):
             account = v
             if v.isReady, profileWhenReady == nil { profileWhenReady = profile }
-        case .profile(let v): profile = v
+        case .profile:
+            if let engine { profile = engine.publishedProfile }
         case .photos(let v): photos = v
         case .setupStep(let v):
             setupStep = v

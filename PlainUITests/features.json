@@ -83,7 +83,8 @@
       ],
       "classes": [
         "SearchSheetTests",
-        "SearchSheetIdleTests"
+        "SearchSheetIdleTests",
+        "SidePaneSheetTapTests"
       ]
     },
     "bars": {
@@ -230,7 +231,8 @@
       "classes": [
         "SidePaneTests",
         "SidePaneDividerTests",
-        "SidePaneMessagesLaunchTests"
+        "SidePaneMessagesLaunchTests",
+        "SidePaneSheetTapTests"
       ]
     },
     "layout": {

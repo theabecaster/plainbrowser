@@ -307,6 +307,8 @@ import Testing
             if FixedChoices.messagesHistoryRetryBackoff.contains(seconds) {
                 await gate.wait()
             }
+            // The fake clock's own wait (as in the test at the top): a short yield so the engine's
+            // waits pass in milliseconds; no check follows it.
             try? await Task.sleep(for: .milliseconds(5))
         }
         let base = URL(string: "https://fake.invalid")!

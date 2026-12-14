@@ -710,6 +710,7 @@
         "CommentPersonTests",
         "CommentPersonCaptureTests",
         "MessagesListOrderTests",
+        "ChatSendScrollTests",
         "CommentMentionsTests",
         "CommentMentionTapTests",
         "CommentNamesTests"

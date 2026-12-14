@@ -50,6 +50,131 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 - **Delete or Undo pressed before a new send reaches the engine is lost (account-session-object Codex review round 3, adversarial finding 6, pre-existing, 2026-12-12):** a Delete or Undo pressed before a new send's save task reaches the engine is lost and the send goes out; the bubble stays visible (no hidden state). Fix: give the service and engine one send ownership token created with the optimistic bubble, or serialize per client id until the engine acknowledges the admission.
 
+- **A message just sent went under the text field, in a group chat (owner, 2026-12-10, TestFlight
+  build, production account):** "the message I just sent would go under the text field. I
+  cancelled up and left the app and now it's fine. but id like you to look at that and ensure its
+  smooth and performant bad message scrolling shows bad quality right off the bat." Later: "just a
+  regular message and the keyboard was up, not sure how I even got it to that state. I just
+  scrolled up the thread can't remember if the keyboard went down at that point but when I came
+  back down it is sending them and scrolling perfectly fine and as I expect." So: the only group
+  chat on that account, plain text (no mention, no reply), keyboard up; several sends in a row
+  each stayed under the field; scrolling up and back down to the newest message cleared it.
+  Fixed on branch `chat-send-scroll`, for the next TestFlight once merged. The screen did not keep
+  "follow the newest message" as a state: it judged it again at each change from where the view
+  stood, and a send counted only when its row came as a plain addition at the end. In a chat over
+  60 messages each new message moves the loaded window, so a send that came with that move stayed
+  under the field for anyone a few lines up. Now the view follows the newest message from the send,
+  Jump to Latest, or a scroll that rests at the end, until the person scrolls away; messages that
+  arrive below while reading up are counted on Jump to Latest. Long chats measure only the rows
+  that changed and let go of the earlier pages when the person is back at the newest message.
+  docs/decisions.md, "Messages: one owner of the history's scroll position".
+
+- **Messages: the plan's apply on the main thread costs 2-5.75 ms per arriving message (lead,
+  chat-send-scroll, 2026-12-13, perf follow-up):** with every arrival measured off the main thread
+  (`FixedChoices.messagesMeasureOnMainLimit` 0), what stays on it is the plan's apply
+  (`lastContinuation`): 2.0-5.75 ms per message at 60 and 100 messages, 2.0-2.4 ms at 3,000, on test
+  Mac 1 (7 passes, 423ffa3ac, build/chat-send-scroll-proof/costs/sweep-parts-mac1-423ffa3ac.txt).
+  Flat in the history and under a frame, but the whole arrival should sit under 4 ms. Look for a
+  smaller apply (fewer cells reconfigured, one layout pass). Picked up by the end-of-plan perf loop.
+
+- **Messages: a reply swipe can quote the wrong message when rows move under it (Codex round 1 on
+  chat-send-scroll 41623e1c7, 2026-12-13, pre-existing on messages):** the swipe keeps the
+  `IndexPath` from where it began (ConversationViewController `case .reply(let indexPath)`); a row
+  deleted above it, or the window sliding, before the release puts another message at that path,
+  and the composer quotes it. Fix: keep the message id from the start of the swipe.
+
+- **Messages: smaller chat-send-scroll review points left for later (Codex round 1 on 41623e1c7,
+  2026-12-13, polish):** the `messages.send` signpost can end while the new bubble is still
+  transparent and rising (it checks the layout frame, not the drawn one); a quote's flash after a
+  glide that a page load moved uses the old index path and a 350 ms literal not in FixedChoices;
+  the real-finger UI checks stop on drag and skip frames whose rows changed; the throw and
+  replacement-glide package tests drive UIKit's delegate calls instead of a real deceleration.
+
+- **Messages: a send under Hide Media costs more with history (lead, chat-send-scroll, 2026-12-13,
+  perf follow-up for the hidden-visit-index lane):** `aSendShowsUnderHideMedia` on test Mac 1
+  (d86da70b7): 16.55 ms of main-thread CPU per send at 60 messages, 68.90 ms at 3,000 (4.16x).
+  Under Hide Media `HiddenVisit.touches` is always true, so `hiddenModelChanged` walks the whole
+  loaded history on every change (covers, header word, rehidden check). Without Hide Media the send
+  is flat (14.30 vs 15.61 ms). Fix with the hidden-visit index: answer "anything hidden or carrying
+  media here" without the walk. Picked up by the end-of-plan perf loop.
+
+- **Messages: smaller chat-send-scroll review points (Codex round 2 on 73ed6d045..510b4bb73,
+  2026-12-13, polish):** MessagesAdapterTests count the visible/typing calls to the service but do
+  not assert the exact number when two screens show one chat; and a lease that is no longer active
+  (its screen gone without `endLease`) can keep the thread from trimming earlier pages until the
+  thread goes. Assert the exact calls; let an orphaned lease expire with its screen.
+
+- **Launch reads: LaunchReadTests flaky under load (lead, seen in chat-send-scroll's tier 1 at
+  3c2fc3b9b on test Mac 1, 2026-12-13, pre-existing, own lane):** seven `...ReadThatFailsGoesAgain`
+  tests (content mode, cookie banners, hidden items, popups, zoom, appearance, and the retried
+  cookie-banner read reaching private tabs) failed in the macOS `swift test` phase, then passed
+  alone. Each found the stored value still nil after `readsFinished()` ("the stored choice applies
+  after the retry"). Likely cause: `readsFinished()` can return before the scheduled retry of the
+  failed read has run, which a loaded host makes visible. The chat-send-scroll lane does not touch
+  launch reads. Fix: let `readsFinished()` wait for the retry the failure scheduled.
+
+- **Messages: an incoming message in a long chat waits for the whole window's off-main measure
+  (lead, chat-send-scroll, 2026-12-13, own lane):**
+  - Own sends show through a one-row tail measured on main (`measureSendTail`, tap-to-bubble 4.9 vs
+    9.9 ms at 60 vs 3,000). An arrival still waits for the whole-window measure off main.
+  - In the arrival profiling loop (menuOpen, test Mac 1, 9dc0bb88a), one arrival plus its quiet
+    took about 113 ms of wall time at 3,000 against 50 ms at 60. Main-thread CPU stayed about flat:
+    2.2 vs 1.8 ms. That is the loop's whole iteration, not yet arrival-to-shown; the lane's first
+    step is a test of the shown moment.
+  - The same path for sends measured 82.9 ms tap-to-bubble at 3,000 before the tail path.
+  - Fix: extend the tail splice to an arrival appended at the end. It needs guards beyond the
+    send's: names, avatars and run starts in groups; the typing bubble's handoff; incoming media
+    and Hide Media covers; hidden arrivals; unread and new-below state; seen faces. Bound: arrival
+    to shown at 3,000 within one frame (16.7 ms) of 60.
+
+- **Duo outer screen: a send tap after a keyboard drag did nothing, once (chat-send-scroll
+  matrix, 2026-12-13, not reproduced; for ci-green, not lane code per the lead):** Probable cause:
+  the simulator's hardware-keyboard setting (`ConnectHardwareKeyboard`) hides the software
+  keyboard after launch. ci-green will turn it off on `plain-*` simulators only. `ChatSendScrollTests/
+  testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows`, row duo-outer, at eb4c72c16. After
+  the keyboard drag and release, the test tapped the field and typed, and the send tap was
+  synthesized. Yet the text stayed in the field with the send arrow showing, and no keyboard was
+  on screen. XCUITest still listed a Keyboard element at {0,418,466,245} right after the release.
+  The rerun and five more runs did not reproduce it. In each of those runs, the field had focus at
+  the send and Send was hittable. The only button at Send's centre was `chat.composer.send`. The
+  test now prints `STATE` lines (keyboards, windows, field focus, what covers Send) around that
+  send, so the next hit carries its evidence in the row's xcodebuild.log. A related sign: in a
+  later loop at 645402acf, one run of the same test failed before any drag. The very first tap on
+  the field after launch brought no software keyboard ("the keyboard comes up"). So the duo-outer
+  simulator sometimes shows no keyboard for a field tap, which was also the state in the send
+  no-op.
+- **UI tests: bubble queries not scoped to the history (found in chat-send-scroll, 2026-12-13,
+  for ci-green):** `app.descendants(matching: .any)` with `label CONTAINS <text>` can match the
+  chats list's row, which stays in the hierarchy behind the pushed conversation and shows the
+  last message. On duo-outer this made a placement check read the row's frame (y=5) instead of the
+  bubble's. chat-send-scroll scoped its own tests to `chat.messages`. Still unscoped:
+  GroupSeenTests.swift:26 and 110–112, KeyboardReturnTests.swift:126, MentionsTests.swift:179,
+  MessageHoldTests.swift:26–28 and 99, PostPreviewCaptureTests.swift:29.
+
+- **Tests: process-global state held across an await (lead, for ci-green, found in
+  chat-send-scroll's sweep, 2026-12-13, pre-existing):** Swift Testing runs suites of one target
+  in parallel on the main actor. Global state a test sets and holds across an `await` leaks into
+  other suites' tests. chat-send-scroll's own case (`UIView.setAnimationsEnabled(false)` in
+  ConversationPinTests) made five HiddenRevealCaptionTests fail their `UIView.areAnimationsEnabled`
+  precondition in tier 1; it is fixed in that lane. Left for ci-green:
+  - `FeatureUITests/SiteCommentMentionFieldTests.swift` ~1514–1590: `AccessibilityAutomation.on()`
+    (`_AXSSetAutomationEnabled(1)`) held across `await until`, restored in a `defer`.
+  - `TabGalleryUITests/TabGalleryFeelTests.swift` 18, 114: `TransitionTrace.record(true)` held across
+    `Task.sleep`, reset in `tearDown()`.
+  - `TabGalleryUITests/SideTabsViewTests.swift` 182, 206: `UIView.setAnimationsEnabled(false)` in
+    synchronous XCTest methods (no await; XCTest cases in one bundle run one at a time, so lower
+    risk).
+
+- **test.sh: a parameterized Swift Testing id asked alone reads as an unreadable list (lead, seen
+  in chat-send-scroll, 2026-12-13, pre-existing, scripts):** `--package-ios
+  'ShellUITests/ConversationStateCostTests/aMessageComingIn(_:)'` runs the test (it passes), but
+  xcodebuild's `-enumerate-tests` with that `-only-testing` id lists every test of the suite as
+  disabled and none enabled, so `run_tests` reports "FAIL ... the run's test list could not be
+  read". The same happened at cab8af91c with `hideAgainDrawsEachMovingRowOnce(_:)`, before the
+  cost-suite split. Ids ending in `()` and whole suites list fine. Fix: when the list enables
+  nothing and every `-only-testing` id is a Swift Testing function, check the run's results
+  against the asked ids instead.
+
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the
   first seven pages contain only blocked authors and a later page holds a visible comment, so the
@@ -696,6 +821,23 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   message" until the lead picks a source (docs/research/messages-notifications.md §8, "Reaction
   quotes"). Meanwhile a removed reaction no longer pushes, and a reaction to someone else's
   message no longer says "your message".
+- **Perf: New Tab to keyboard at rest is 5% over perf-baseline on dev (2026-12-13, for the
+  end-of-work perf loop):** The simulator A/B of the `chat-send-scroll` lane (5521b9e1) against
+  `perf-baseline` (ba3dfd42) found New Tab to keyboard at rest moved from 477.2 to 502.9 ms
+  (+24.0 ms, +5.0%, interval +15.9 to +32.0, margin 24.1). Every other metric was the same.
+  Against the lane's own `dev` base (80414057), the same metric was the same (481.8 vs 474.4 ms).
+  So `dev` itself has drifted on this metric since `perf-baseline`; the lane does not touch the
+  New Tab path. Next: bisect `dev` between ba3dfd42 and 80414057 on `testNewTabToSearchField`.
+- **Messages: a rare jump under a still finger on the Duo inner screen (2026-12-13, follow-up,
+  chat-send-scroll):** `ChatSendScrollTests/testAStillFingerKeepsTheRowAtTheEyeInABusyGroup` failed
+  once in about 24 runs on the Duo inner row: the row at the eye moved up to 248 pt under a still
+  finger. The still report showed one offset move of -65 to -87 pt by the screen's own `setOffset`
+  from `apply`, ending 65 pt past the end of the history while UIKit tracked the touch (flag T), in
+  the frame of a change of rows (`v64`) as someone wrote. With the still-finger clamp cancel
+  (`cancelAutomaticOffsetAnimation`, Codex r6 on `chat-send-scroll`), it passed 3 of 3 runs; without
+  it, 1 of 2 valid runs failed with the same signature. So the cancel helps, but does not cover
+  every case. Next: find why `apply` places the offset past the end under a still finger at that
+  change, and keep the row at the eye pinned there.
 
 
 ## Done

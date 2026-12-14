@@ -21,6 +21,41 @@ New items go under "Open" or "New".
 
 ## New
 
+- **The long-chat hitch test reads the fixture, not the store (2026-12-10, chat-send-scroll,
+  Codex round 5):** `PerfTests.testLongChatScrollHitches` scrolls the made-up group with all
+  3,000 messages read (`MessagesFixtureModel`, scenario `scrollDeep`, round 9), so it never runs
+  `MessagesThread`'s reads or the ShellUI adapter's conversion (4.2 ms at 3,000 in Debug, off the
+  measured rows' path). Seed a store-backed long conversation for it.
+- **A real finger held across an arrival is not checked while it holds (2026-12-11,
+  chat-send-scroll, Codex review on 3ed2fb811):**
+  `ChatSendScrollTests.testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows` holds a drag
+  over the next message and checks only the send after it; XCUITest's press-and-hold gives no
+  look mid-gesture. The package tests check rows under the finger through the delegate calls,
+  not UIKit's own drag state. Check a row's frame during the hold, from a recording's frames.
+- **The throw tests drive the delegate, not UIKit's deceleration (2026-12-11, chat-send-scroll,
+  Codex review on c532467f0):** `ConversationPinTests` calls `scrollViewDidEndDragging(_:
+  willDecelerate: true)` and lands this screen's own move by hand, so it checks the screen's
+  state changes, not that a real throw stops when a jump takes over. A UI test that flicks and
+  then taps a quote, reading the offset after, would.
+- **The adapter cost test calls `convert` directly (2026-12-11, chat-send-scroll, Codex review
+  on 9931d0444):** `MessagesAdapterCostTests` times the conversion and checks counts; a change
+  that made `messages(in:)` convert on the main actor again, or dropped reuse, would pass. Drive
+  a `MessagesThread`'s derived hand-off through the adapter and bound the main actor's share
+  against a same-run reference.
+- **The measure-cache tests compare part of each row (2026-12-11, chat-send-scroll, Codex review
+  on c18035c3d):** `ChatMeasureCacheTests.expectSame` compares the source row and the outer
+  rectangles; nested media geometry, attributed text and footer state are not compared, and
+  hidden covers, open edit history and text-size changes are not among the cases. Compare whole
+  `ChatRowLayout` values (make it Equatable) and add those cases.
+- **The keyboard-drag UI test checks only the send after the hold (2026-12-11, chat-send-scroll,
+  Codex review on 32adceb57):** `ChatSendScrollTests` holds 1.8 s, then checks the next send; it
+  never checks that a row under the finger stayed put during the hold while messages came in.
+  Record an anchored row's frame during the hold and assert it.
+- **The send-scroll UI test measures against the field, not the composer's top (2026-12-11,
+  chat-send-scroll, Codex review on 6f6f4909e):** `ChatSendScrollTests` checks the bubble's
+  bottom against `chat.composer.field`'s top; a bubble under the composer's bar but above the
+  field passes. Give the composer an identifier XCUITest sees and compare with its top.
+
 ### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
 
 - **Passport's found card is full screen on a phone on its side** (2026-12-11, fix-page-sheet-landscape): a SwiftUI sheet sized to its content (`.presentationDetents([.height])`), and SwiftUI has no edge-attached setting for a sheet in compact height, so it fills the screen there; its Done button closes it. Kept as is (lead). UIKit sheets sized to their content go through `fitContent` (docs/decisions.md, "Content-sized sheets stay on the bottom edge").

@@ -16222,6 +16222,342 @@ the screen.
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
 
+## Messages: one owner of the history's scroll position; a change costs what it changed (owner, 2026-12-10, chat-send-scroll)
+
+The owner, on the TestFlight build, in the only group chat of his production account: "the
+message I just sent would go under the text field", several plain-text sends in a row with the
+keyboard up, until he scrolled up and back down to the newest message. Then: "ensure its smooth
+and performant bad message scrolling shows bad quality right off the bat."
+
+- **The cause.** Whether the view followed the newest message was not kept anywhere: each change
+  worked it out again from where the view stood (within 60 pt of the end), and the user's own send
+  counted only when the rows changed as a plain append ending in it. In a chat longer than one
+  page (60 messages) the store's answer to every message is a window that slid (its oldest
+  message left), which is not an append. A send that reached the screen together with that answer
+  (a history over 200 rows is measured off the main thread, so the two coalesce; the store
+  answered first; someone's message landed in the same moment; a message still waiting to be
+  stored stayed last) followed only if the view was within 60 pt of the end. Reading a few lines
+  back, or left there by an interactive keyboard drag, each send landed under the composer, and
+  the next one too, until a scroll to the end. Messages from others that arrived between 60 and
+  320 pt below sat under the composer with no Jump to Latest and no count. Four tests of
+  `ConversationPinTests` failed on the code before (`build/chat-send-scroll-proof/failing-first/`).
+  How the owner's view came to rest above the end is not known; every way there ends the same.
+- **The fix: one owner of the scroll position.** The screen keeps where the history stands as
+  two values, changed only by named transitions: `place` (following the newest message, with the
+  message it keeps in sight; or reading further up) and `mover` (nothing, the person's finger and
+  its throw (a tap on the status bar's scroll to the top counts as one), or this screen's own glide to the newest message or to a message). Every change
+  (rows, the keyboard and the composer, the typing bubble) asks them where the view goes; no
+  change decides it from the geometry. Following is set at open, by a send (wherever its row
+  lands), by the user's own message from another device, by Jump to Latest, and by a scroll that
+  rests within `FixedChoices.messagesFollowDistance` (60 pt) of the end. Only the person's scroll
+  away, a jump to an older message, or a grid opened above the view ends it. Following, the view
+  stands at the end, or at the top of the message it keeps in sight when what comes after it is
+  taller than the view (the user's messages still waiting to be stored stay last): that message
+  is never pushed above the header. It is the newest that came in, but the user's own message
+  wins over what came with it, so a send is never pushed away before it was seen. The keyboard and the composer set the offset where it belongs, not moved by
+  the change (UIKit may already have pulled it in as the room grew; moving it again left 60 pt
+  under the composer, a test caught that).
+- **Under the finger nothing moves, and nothing waits.** Rows that change during a drag or its
+  coast show at once; the first row on screen that is still there keeps its place, so what is
+  under the finger stays put (the top row may be the oldest message, gone as the window slid).
+  A keyboard dragged down near the end carries the history as far under the composer as it was.
+  The release decides the place: let go where the view followed when the drag began (the row
+  that was last then, back within the follow distance of where it was), or after a send during
+  the drag, it follows and glides to the newest that came in; elsewhere near the end it follows
+  the end; else it reads. A jump, a grid opening or the viewer taking over during a throw ends
+  the throw. Under the finger the offset is kept as it is, past an end too (a rubber band), and a
+  typing bubble that leaves takes its room from below without moving the rows. A Jump to Latest
+  caught on its way, away from the end, does not count as following at the release.
+- **A move that waits for its rows** (a quote's original read from further back, a grid's top
+  once its rows are measured) is one pending move, and any newer wish of the person's replaces
+  it: a drag, a send, Jump to Latest, another jump or grid. A quote search whose tap is older than
+  one of those (another quote's tap included) stops reading pages, and neither jumps nor says it
+  found nothing; a search looks at what is loaded before it reads a page. A grid opened
+  during a jump ends the jump.
+- **This screen's own moves.** Jump to Latest that a change or a resize meets is over: the change
+  places the view at the newest message. A jump to a message (a quote) that a change meets goes
+  on to where that message is then. A send or the user's own message ends either.
+- **Back at the newest message** with nothing moving the history (a scroll rests there, Jump to
+  Latest arrives, a send's row shown there), the earlier pages read on the way up go; not at the
+  send's tap, so a drag that begins before its row shows keeps what is under the finger; and
+  only with the view at the end, never while it keeps a send in sight above what came after it.
+  A finger that catches its own throw ends it: where it was caught decides, and the new drag
+  starts afresh (a send during the first is not the second's). After each change the screen
+  checks the rule and emits `messages.followBroken` when it does not hold (never expected; the
+  tests assert none). `messages.send` ends when the sent message's row shows, whatever shape the
+  change took. No delay, no second scroll.
+- **Why one owner (Codex rounds 1-7).** The first fix kept "follows" as a flag and patched each
+  finding: eleven flags set from ten places. Seven review rounds did not converge, and the
+  findings fell into four classes: where the view goes after a send, a reveal or a release
+  (9 findings); the screen's own moves against the person's (5); the rows held back under the
+  finger leaking into Hide, paging and reveals (7); history-sized main-thread work (5). The first
+  three are one design fault, no single owner of the position, and the hold was its own source
+  of findings. The hold is gone: it never covered the common case anyway (an earlier page comes
+  in under an upward fling and was always shown at once), and Hide now covers under a scroll as
+  it does at rest. A hidden message shown in rows the loaded window let go of (under a message's
+  Under a message's menu the rows wait as before; when the loaded window lets go of a message on
+  screen meanwhile (it slid as messages came in, the person at the top of what is loaded),
+  nothing tells the screen any more whether it was hidden since, so the menu closes and the rows
+  show without it.
+- **The cost, measured.** Debug build, iPhone 17 simulator on the job queue's local slot, medians
+  of five, in ms; a long group's history of text short and long, photos, cards, quotes, reactions
+  and mentions (`ConversationCostTests`, `WindowReadCostTests`, `MessagesAdapterCostTests`; the
+  COST lines are in `build/chat-send-scroll-proof/costs/`). Main thread per message that comes in
+  (the window slides): 60 rows 5.6 before, 3.7 after; 180 rows 11.2 before, 5.5 after (a history
+  up to 200 rows is measured on the main thread, so the send shows in the same frame); 600 rows
+  4.9 and 5.2; 3,000 rows 18.7 and 19.6. Measuring the rows off the main thread after one change:
+  3,000 rows 115 before, 23 after (the cache: only the new row is measured; the rest is hashing);
+  600 rows 23 and 5. Until the change shows: 3,000 rows 152 and 77 ms. Reading the window from the
+  store (off the main thread): 1.4 ms at 60, 10.5 at 600, 53 at 3,000.
+- **Chosen for the cost.**
+  - `ChatMeasureCache`: the last measure's rows by what a row's layout depends on (the row, first
+    or not, a bubble above it, its stack or edits open), for one width, text size and kind of
+    chat. A change measures the rows it touched. It holds the shown rows only.
+  - The adapter keeps each thread's converted window while it is the same array: the screen asks
+    again on every change of the model (someone typing, another chat's message), and that was a
+    full conversion (4.2 ms at 3,000) and a compare each time.
+  - Back at the newest message (a scroll comes to rest there, Jump to Latest, a send), the earlier pages
+    read on the way up go (`MessagesThread.dropEarlier`), cut at once on the main actor so no
+    later read takes rows the person has gone back into. The cut is where the last read said one
+    page begins (`newestPage` from the engine: a page counts stored rows, a run of photo changes
+    is one line for several, joins and key changes count none), so the read that follows holds
+    every row kept and can only add a notice above them. The 3,000-row costs above are now only
+    those of reading far up; at the newest message a change costs one page.
+  - Signposts `messages.apply` (rows shown) and `messages.loadEarlier` (an earlier page asked
+    for, until its rows show).
+- **Not chosen.** Reading only the new page on `loadEarlier` and keeping the rest: the read is off
+  the main thread (53 ms at 3,000, a page's latency, never a frame), the window must still be
+  read whole after an edit, a reaction or a receipt anywhere in it, and group-seen places faces by
+  the window's own messages; dropping the pages at the newest message bounds the cost instead.
+  Measuring every change off the main thread: the send would show a frame or more later.
+- **A message that comes in costs what it changed (lead, 2026-12-10, after Codex rounds 4-12
+  kept finding it).** Read far up a long chat (3,000 messages), each message that comes in cost
+  the main thread about 20 ms in Debug: every pass over the rows (their shape against the last,
+  the messages that came in, the index by message, the rows' tops, the accepted key changes) ran
+  there, then the old history was freed there. Now `ChatRowsPlan` does every pass off the main
+  thread with the measure, against the rows shown when the measure began (a plan for rows that
+  changed since, a cover put in place, is worked out again); `apply` swaps the results in and
+  touches the rows on screen only: the anchor rows and the faces by binary search over the rows'
+  tops, the rows found again by the index. Replaced histories are freed on a background thread.
+  The model's change walks no history either: sends under way, Retries and messages that failed
+  again are found with each measure (off the main thread for a long history) and settle when its
+  rows show, judged as they stood when it began (an older look never undoes a newer "Couldn't
+  send"); a send the history no longer holds (cancelled, deleted after it failed) is no longer
+  watched (Codex review on 3ed2fb811: it was looked for all the way up at every arrival); the @
+  suggestions' recent writers are looked for in the newest 120 messages
+  (`FixedChoices.messagesMentionRecentMessages`). The store's read makes the screen's messages
+  off the main actor (`MessagesThread.derive`, the adapter's conversion, reusing the last read's
+  for every item the same in the same place) and compares the window with the last there too;
+  the adapter then finds them in a step (the same array). On the main actor only what changes
+  the window there makes them again: a send's bubble before the store has it, the cut back to one
+  page. The store hashes the page's ids only while a send waits to be stored. The window and the
+  conversion each read replaces, or a newer read makes useless, and the rows held under an open
+  menu that newer ones replace, all as long as the history, are let go off the main actor too
+  (`releaseOffMain`, BrowserCore; Codex reviews on 3ed2fb811 and aa347c39c).
+  `ConversationCostTests` asserts the shape: a message coming in at 3,000 messages costs the main
+  thread within twice what it costs at 60 (or 2 ms over it); `ThreadDropEarlierTests` that each
+  read is made off the main actor from the last. The read also says whether the window holds a
+  hidden message (`holdsHidden(in:)`), so the screen does not look; the screen tells a changed
+  history by its storage, never by walking it; the uploads' rings watch only the messages that
+  move (worked out with the rows); the last measure's cache is freed off the main thread too, and
+  the cost test counts the measure's whole return. What stays proportional: a conversation with
+  something hidden, shown or covered walks its history for the visit (privacy first), and the
+  made-up data of the tests reads its whole history. One measure runs at a time and each one
+  that comes back shows (unless the width or the text size changed since); a change meanwhile
+  measures when it is back. Before, each change threw the measure under way away, so a busy chat
+  whose messages came faster than a measure (a slow phone, a loaded Mac in a package run) showed
+  nothing new until they stopped. A measure under way never shows when, since it began, the
+  width, the text size or what may show of a hidden message changed (Hide, Hide Again, the
+  visit's end, a quote whose message was hidden where the screen cannot see it): it was made with
+  the message uncovered. A grid's reveal waits for rows measured
+  with the grid open. The store's read also does off the main actor which waiting bubbles it
+  holds now (a send not stored yet no longer hashes the window there on every message). A read
+  shows when it is newer than the one shown, not only when it is the newest started: messages
+  that keep coming start a read each, and before, each was overtaken by the next, so nothing new
+  showed until they stopped (Codex review on c532467f0). A read begun before the window's size
+  changed (an earlier page asked for, the earlier pages let go) never shows. A read whose compare
+  and conversion began from a window that another read or a send has replaced since makes them
+  again, off the main actor (Codex review on 9931d0444). A key change's Accept looks up only the
+  rows accepted, from a table the measure builds, not every key change loaded. The newest join or
+  leave line (the members list's mark) is found with the read's conversion, off the main actor.
+  Rows held under a message's menu in a long history are measured again when it closes (from
+  the cache, off the main thread), and a measure whose plan other rows have overtaken is made
+  again the same way: no plan for a long history is made on the main thread (Codex review on
+  d01f5bc30). Uploads and downloads are watched for the messages on screen only (the
+  cells read their ring when filled in): a message coming in never looks at every photo still on
+  its way (Codex review on 4e1ca7328). The earlier pages are let go only while one screen shows the
+  conversation (two windows share its thread), and a Hide still on its way in one chat never
+  sends another chat's read through a copy of its history (Codex review on c18035c3d). A screen
+  off view never lets the earlier pages go, and a window that a reconnect replaced whole with
+  newer messages counts them all as come in (Codex review on 7e097947e). A finger resting on the
+  history owns it from the touch, before UIKit calls it a drag (`ChatTouchWatch`: sees the touch
+  and the lift, never recognizes or delays anything); a lift without a drag decides the place as
+  a drag's end does (Codex review on 32adceb57). The hold, like a drag, puts off a quote still
+  looked for and a grid's reveal, and keeps the history under the finger where the content
+  shrinks; the lift springs it back within its ends (Codex review on 565049aa6). A finger
+  still on the history when a glide ends (or a drag's end is reported first) takes the history
+  there; a touch that stops a throw ends it on the lift (Codex review on 6f6f4909e). What
+  stays proportional on the main thread: a conversation with something hidden, shown or covered
+  walks its history for the visit (`HiddenVisit`, privacy first: covers and revocations are
+  decided there, at once), and the made-up data of the tests reads its whole history. The device's Release
+  number and the long chat's hitch ratio at 120 Hz come from `PerfTests.testLongChatScrollHitches`
+  (budget `chatScrollHitchMsPerS`, device only) in the device pass.
+- **Who moves the history: the person's hold, the screen's glide, one rule (lead, 2026-12-11,
+  after six Codex rounds on finger and glide cases).** `mover` had mixed two facts, a finger on
+  the history and the screen moving it, and a dozen places set it: each one that forgot a finger
+  (a glide's end, a keyboard or typing change that cut a glide short, a tap's reveal) moved the
+  history under it. Now `ChatTouchWatch` alone says a finger is on the history (`fingerOn`); the
+  person's `hold` runs from the touch (or UIKit's drag) through the drag and its throw until all
+  are over, in whichever order UIKit and the watch report them; the screen's own `glide` is apart,
+  and a finger that comes down stops it where it is, as a caught throw. Every follow, anchor and
+  cut reads one rule, `mayMove` (no hold, no glide). Moves asked for meanwhile (a jump to a
+  message, a grid's reveal, Jump to Latest under a finger) wait in one queue and run from one
+  place, `runWaiting`, when the rule turns true (the release, a glide's end, rows shown); the
+  earlier pages' cut runs from there too once nothing waits. A drag still replaces what waits (the
+  person moved away on purpose); a still finger does not. During a throw with no finger, a move on
+  the person's wish (a tap's jump, Jump to Latest) takes the history over. The place is decided in
+  one spot, the release. Tested as a class: `whileThePersonHoldsTheHistoryNothingMovesIt` (a still
+  finger, a drag, a throw, a finger on a glide, against an arrival, the user's own from another
+  device and a jump); the keyboard-drag UI test reads, from the app, how far the row at the eye
+  moved through every change under the real finger (`-PlainReportHoldDrift`). The Codex pair on
+  9819fc7a6 found three more paths outside the rule, now in it: a grid's reveal animated the
+  offset on its own (it is a glide now, `.message(top:)`, so a finger stops it); the room changing
+  under a still finger near the end rode the composer (only UIKit's drag, the keyboard dragged
+  with the finger, rides it now; under any other hold the offset goes back to where it was, past
+  the end if need be); the typing bubble leaving under a hold let UIKit pull the offset in (it goes
+  back). A finger that comes down stops any animation of the screen's own, the spring back of the
+  last release included. The class test now also covers the room growing, the typing bubble
+  leaving and a grid's reveal, and checks that no animation of the offset runs under the hold.
+- **Who owns the window's pages: leases (lead, 2026-12-11, class C: two windows cut each other's
+  pages, an off-screen one asked for the cut, a reconnect's whole new window counted nothing).**
+  The screens on a conversation share one `MessagesThread` window; each holds a lease on it, the
+  messages it holds the window by (its first row's, whatever the row is, a notice or a key
+  change too, and the first row's of any rows waiting under a menu, set after each change it
+  shows), and the window keeps each and everything newer. All by id, in the store's order:
+  no date decides which message is older, since a sender's clock can tie or run backwards. Back at the newest message a
+  screen's own anchor goes to the newest page and the window is cut only where no other screen
+  shows anything older; a screen that closes ends its lease from one place (its navigation let it
+  go, or it was dismissed) and from its deinit as the backstop, once, and a late word from it
+  makes no lease again. A screen kept off view (under a post's tab, another window in front)
+  keeps its pages for as long as it lives. Each read checks, off the main actor, that every
+  anchor is still in it, by the window before the read: an anchor gone whose next newer message
+  is still there past the read's first went (deleted for everyone, an expired hidden message),
+  and that message takes its place in that read; one gone whose next newer is the read's first
+  slid out (messages came in) and is read again larger, first by as many as came in, then a
+  page, at most twice. A check that answers after the window or the lease changed changes
+  nothing; past the rereads or at the
+  cap an anchor gives way to the oldest message read (`anchorsMoved`), and the screen sees its top
+  rows leave as when any window slides. The window never holds more than
+  `FixedChoices.messagesThreadCap` (6,000 stored rows): N windows on one chat, each deep in its
+  history, cost one window, the deepest, so the worst case is about 10-25 MB per chat. The new
+  messages below are counted by id after the first row that stayed; the window always keeps a
+  screen's rows' first, so a row stays through any change but an anchor that gave way, and then
+  the whole new window counts; the guess by date is gone. `MessagesUIModel` gained
+  `setLease`/`endLease` and a screen id on `dropEarlier`; `loadEarlier` is as it was (callers: the
+  screen's top-of-history load and its quote search, which the gallery's Show in Chat uses;
+  the report sheet, the safety design screen and Send in Plain only read or hold a thread). The
+  thread's `messages` is set without the Observation macro's compare, which walked a long window
+  for a reaction near its end. A send's bubble in a long window (past
+  `FixedChoices.messagesMeasureWindow`, where the screen measures off the main thread too) is
+  put in a window made off the main actor with the adapter's conversion, so the main thread no
+  longer copies and walks 3,000 messages for it; in a short one it is put there at once, as
+  before. `ConversationStateCostTests.aSendShows` measures the main thread's cost and the tap
+  to the bubble at 60 and 3,000 (lead's condition: at 3,000 no later than before by more than a
+  frame, at 60 the same). A row stopped mid-glide under a still finger keeps its place through
+  a change of rows (frozen by row, not by cell, as cells are reused). The rows' rise is a UIKit
+  animation without a Core Animation key a package test can find, so the proof is a UI test
+  (`ChatSendScrollTests.testAStillFingerStopsTheRowsWhereTheEyeSeesThem`): real still presses
+  in a short chat right after each send, while its bubble rises and the rows glide up with it,
+  motion at a tenth of its speed, while the app (Debug, `-PlainReportHoldDrift`) reads every row's on-screen frame, as
+  drawn, each frame of the press; some presses must come while a row still moves. Its twin in
+  the long, busy group checks the row at the eye through messages coming in under the finger. Tested as a class: `ThreadLeaseTests` runs random steps of three
+  screens (loads, cuts, closes, shows) with messages coming in and anchors deleted between them,
+  on the engine's store, and checks after every step that each open screen's oldest message is
+  in the window, an anchor moves only for a reason, a closed lease never comes back and the cap
+  holds; and the delete, the cap and the close each alone.
+- **Main-thread work follows the change, everywhere (lead, 2026-12-11, class A: twelve findings,
+  each a walk or a free of the history on the main thread in one more place).** Two rules now,
+  each in one place. What may be measured and planned on the main thread: only when both what
+  shows now and what will show are short (`worksHere`); a plan walks the old rows as well as the
+  new, and the measure's cache lets go of the old rows' layouts, so back at the newest message
+  after reading 3,000 up, the cut to one page was planned against the 3,000 rows and freed their
+  layouts on the main thread; a menu's held rows released over a long history did the same. Now
+  either side long sends the work off the main thread with the measure, where every per-arrival
+  fact is already worked out (the plan and its diff, the sends and Retries watched, the key
+  accepts, the media on the move, the quoted messages; the adapter's conversion and the newest
+  join line come with the thread's read). And where a history-sized value is replaced: one swap
+  (`swap`) for the rows, the messages, the measure's cache and the rows held under a menu, which
+  always lets the old one go off the main thread. The thread's cut finds where its newest page
+  begins from the end and lets the pages go off the main actor; the adapter converts the cut from
+  the last window by looking first where a cut puts it. Tested as a class:
+  `ConversationStateCostTests` runs a message coming in on the app's own path (the engine's
+  preview behind the real adapter and thread) at 60 and 3,000 messages, in each side state (a Hide
+  on its way in another chat, a photo loading on screen, a Retry, a menu open, two windows, all at
+  once), and the cut back to one page, and measures the main thread's own CPU time from the
+  change until the screen is quiet, so a walk or a free anywhere on the main thread counts. The
+  bound states the class, flat in history size (lead, 2026-12-11: a borderline bound is
+  tomorrow's flaky test): seven samples at each size, the sizes taken in turn in one run, and
+  the median at 3,000 within `flatFactor` (2) of the median at 60 (the cut: against the same cut
+  with 120 read). The factor comes from the spread of the same work on a loaded test Mac: medians
+  timed minutes apart differed by up to 3.1x on one path, so the sizes are taken in turn; then
+  single samples still spread up to 2.1x, but the medians at 3,000 against 60 stayed within 0.87x
+  to 1.29x in all nine cases over two runs (931a2b80c, 7443e3576). One history walk on the main thread (building 3,000
+  messages' rows, 12 to 16 ms) is past the bound for every arrival and the cut; each case prints
+  its walk and whether the bound would see it.
+- **Measure on the main thread: never for an arrival (lead, 2026-12-13).** An arriving message
+  measures on the main thread only for histories whose on-main measure keeps the main thread at or
+  under 4 ms per arrival on test Mac 1; everything above measures off it, keeping the visible
+  result unchanged (no jump, earlier pages under the finger, a send above the composer). Measured
+  on test Mac 1 at `9141cbd53`
+  (`ConversationCostTests.theMainThreadsCostOfMeasuringOnItByHistorySize`, median of 7 interleaved
+  arrivals, main-thread ms on vs off): 10: 5.39 vs 2.74, 20: 13.77 vs 8.17 (noisy), 30: 6.76 vs
+  3.62, 40: 6.80 vs 4.79, 50: 5.90 vs 3.37, 60: 5.44 vs 3.04, 80: 5.70 vs 3.15, 100: 5.86 vs
+  5.81, 120: 7.19 vs 3.61, 150: 7.35 vs 1.99, 180: 9.46 vs 3.63; time until the row shows (on vs
+  off): 10: 5.43/5.26, 60: 5.57/4.40, 120: 7.26/7.07, 180: 9.69/7.41 ms (within a frame either
+  way; earlier at `73ed6d045`, 180 messages: 9.89 ms main / 10.15 ms visible on vs 3.11 / 9.55
+  off). No history size keeps the on-main measure at or under 4 ms, so
+  `FixedChoices.messagesMeasureOnMainLimit` is 0: every arrival (and every non-empty optimistic
+  send window in `MessagesThread`) runs off the main thread, while
+  `FixedChoices.messagesMeasureWindow` (200) stays for the first rows on open so a chat never
+  opens blank.
+- **What may show: one version of a measure's inputs (lead, 2026-12-11, after six Codex rounds
+  in a row found new holes).** A measure off the main thread takes the history as it shows and
+  what it was told about it: the hidden visit, the covers, the Retries' state. Each of those had
+  its own check against a stale answer (a quote cover set, a Retry snapshot, an epoch bump on a
+  Hide), and every input without one was a hole: a visit that ended because its only hidden
+  message slid out of the window let the Show's measure, still under way, show it. Now one
+  `inputsVersion` counts every change to those inputs (the visit changing, a cover put on, a
+  Retry tapped or settled); a measure keeps the version it began with, its rows show only while
+  the version is unchanged, and a voided one is made again from the history as it shows now.
+  Tested as a class: `aChangeToWhatMayShowVoidsEveryMeasureUnderWay` runs each change (Hide
+  Again, the visit ending as its message leaves, Hide here, Hide elsewhere, Hide Media, a quote's
+  message hidden elsewhere, a Retry that failed again, Hide Edits) against a measure held at a
+  barrier while the change lands. The Codex pair on 9819fc7a6 found two more: the edits shown and
+  the piles opened are inputs too (they bump the version now), and a cover put on voided every
+  measure, so under Hide Media each photo coming in covered voided the one under way and a busy
+  chat showed no rows until the photos paused. A cover is judged by the messages it covers
+  instead: the measure keeps the ids covered while it ran, and its rows are voided only if one of
+  them shows there uncovered, or a reply there quotes one (the quoted ids are gathered off the
+  main thread with the measure). A photo that came in after the measure began is not in it.
+  The Codex pair on 120de01ff found one more input: a DM's other person's name, in "Sends when
+  ... accepts" under a held message; a rename bumps the version and measures again (the class
+  test's case `dmRenamed`, in Gabriela's DM of the pending fixture).
+- **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade
+  the history to its place (docs/ui-motion.md); they slid before.
+- **Tests.** `ConversationPinTests` (29: sends while reading above in every way the rows can
+  change, a send before a waiting message, the keyboard and the composer, a keyboard drag that
+  springs back, drags near the end or far up, an arrival with the window sliding, a burst, a send
+  and a message that comes and goes, all under the finger, arrivals counted, the earlier pages
+  dropped back at the newest by a scroll, a send, and a Jump to Latest cut short by an arrival or
+  the keyboard, the store reordering a send before tall waiting messages, an earlier page under
+  the finger, a jump during a throw, a quote's jump with rows coming above, a grid opened at the
+  end, a grid's reveal that a drag cuts, `messages.send` ending on a slid window), `ChatMeasureCacheTests` (a cached measure equals a full one after every kind of
+  change, and measures again only the rows a change touched),
+  `ThreadDropEarlierTests` (the cut keeps what the next read holds, with a run of photo
+  changes), `ChatSendScrollTests` (the real keyboard, the long busy group, three
+  sends while reading above, a keyboard drag held while someone writes, and the frame strip), and the fixture scenario `scroll` (3,000
+  messages read through the store's window, someone writing every 1.5 s).
+
 ## Content-sized sheets stay on the bottom edge on a phone on its side (2026-12-11, fix-page-sheet-landscape)
 
 Found by the phone-bar-plain matrix (CaptureTests:408 failed on 17-land on dev, every run): on an

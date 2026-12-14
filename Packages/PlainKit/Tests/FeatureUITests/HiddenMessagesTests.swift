@@ -134,6 +134,45 @@ import UIKit
         #expect(!visit.apply([mine], hidesMedia: true)[0].isCovered)
     }
 
+    /// An own send keeps the user's message visible under Hide Media without opening the visit
+    /// (`showsAny`) or showing Hide Again.
+    @Test(.timeLimit(.minutes(1)))
+    func anOwnSendDuringAVisitNeitherOpensItNorShowsHideAgain() {
+        var visit = HiddenVisit()
+        var plain = Self.text("plain")
+        plain.isOwn = true
+        visit.sent([plain.id])
+        #expect(!visit.showsAny)
+        #expect(visit.headerAction([plain], hidesMedia: false) == .none)
+
+        var photoVisit = HiddenVisit()
+        var photo = Self.photo()
+        photo.isOwn = true
+        photoVisit.sent([photo.id])
+        #expect(!photoVisit.showsAny)
+        #expect(!photoVisit.isCovered(photo, hidesMedia: true))
+        #expect(photoVisit.headerAction([photo], hidesMedia: true) != .hideAgain)
+    }
+
+    /// Hiding a message the user sent in this visit covers it at once.
+    @Test(.timeLimit(.minutes(1)))
+    func hidingAnOwnSendCoversIt() {
+        var visit = HiddenVisit()
+        var mine = Self.text("mine")
+        mine.isOwn = true
+        visit.sent([mine.id])
+        visit.hide(mine.id)
+        #expect(visit.isCovered(mine, hidesMedia: false))
+
+        var photoVisit = HiddenVisit()
+        var photo = Self.photo()
+        photo.isOwn = true
+        photoVisit.sent([photo.id])
+        #expect(!photoVisit.isCovered(photo, hidesMedia: true))
+        photoVisit.hide(photo.id)
+        #expect(photoVisit.isCovered(photo, hidesMedia: true))
+    }
+
     @Test func aHideFromElsewhereCoversWhatWasShown() {
         // An own send in a Hide Media chat stays shown; a Hide of it from another device covers it.
         var visit = HiddenVisit()

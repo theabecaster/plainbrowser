@@ -330,6 +330,7 @@ final class ChatMessageCell: UICollectionViewCell {
 
         guard case .bubble(_, let bubble) = layout.row else {
             coverHeld = false
+            coverPending = false
             moveID = nil
             endRevealClip()
             heldChrome = []
@@ -439,6 +440,11 @@ final class ChatMessageCell: UICollectionViewCell {
                 if !moving { coverView.frame = placed(frame) }
                 coverView.setGlyphShown(true)
                 holdContent()
+                // Hold the drawn outline until the off-main covered layout arrives and `beginCover`
+                // starts the close: the cancelled reveal's completion can fire first and must not
+                // snap `coverView.frame` out to `coveredInPlace`.
+                moveID = nil
+                coverPending = true
             }
             if !coverHeld {
                 coverView.frame = placed(frame)
@@ -649,8 +655,9 @@ final class ChatMessageCell: UICollectionViewCell {
     /// outline (`holdShapeForMove`) while the cover's tint lifts off in a short crossfade
     /// (`Motion.suggestionFade`, the two contents of one place). One motion, nothing after it.
     func beginReveal() {
-        guard hasCoverView, layout?.cover != nil, !coverPending else { return }
+        guard hasCoverView, layout?.cover != nil else { return }
         coverHeld = true
+        coverPending = false
         revealing = true
         holdChrome()
         // A cover still closing (Hide Again a moment ago) opens again from where it is drawn,
@@ -1324,7 +1331,7 @@ final class ChatCollectionLayout: UICollectionViewLayout {
     private var tops: [CGFloat] = []
     private var heights: [CGFloat] = []
     private var total: CGFloat = 0
-    private var width: CGFloat = 0
+    private(set) var width: CGFloat = 0
     /// Room under the last row.
     static let bottomPadding: CGFloat = Spacing.s
 
@@ -1343,6 +1350,51 @@ final class ChatCollectionLayout: UICollectionViewLayout {
         total = y + footer + Self.bottomPadding
         invalidateLayout()
     }
+
+    /// The rows' heights and tops worked out already (`ChatRowsPlan`, off the main thread for a
+    /// long history): nothing here walks the rows.
+    func setLayout(heights: [CGFloat], tops: [CGFloat], rowsHeight: CGFloat, width: CGFloat) {
+        if self.width == width { before = (self.tops, self.heights) } else { forgetBefore() }
+        self.heights = heights
+        self.tops = tops
+        self.width = width
+        self.rowsHeight = rowsHeight
+        total = rowsHeight + footer + Self.bottomPadding
+        invalidateLayout()
+    }
+
+    /// Replaces heights and tops from `start` to the end in place (a send's tail on the main
+    /// thread): nothing before `start` is walked or copied.
+    func replaceTail(from start: Int, heights tailHeights: [CGFloat], width: CGFloat) {
+        forgetBefore()
+        let clamped = min(max(0, start), heights.count)
+        var y: CGFloat = clamped == 0 ? 0 : (clamped < tops.count ? tops[clamped] : rowsHeight)
+        heights.removeSubrange(clamped..<heights.count)
+        tops.removeSubrange(clamped..<tops.count)
+        for height in tailHeights {
+            tops.append(y)
+            heights.append(height)
+            y += height
+        }
+        self.width = width
+        rowsHeight = y
+        total = y + footer + Self.bottomPadding
+        invalidateLayout()
+    }
+
+    /// The first row whose bottom is past `y` (binary search), or nil past the last row.
+    func firstIndex(below y: CGFloat) -> Int? {
+        guard !heights.isEmpty else { return nil }
+        var low = 0
+        var high = heights.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if tops[mid] + heights[mid] <= y { low = mid + 1 } else { high = mid }
+        }
+        return tops[low] + heights[low] > y ? low : nil
+    }
+
+    var rowCount: Int { heights.count }
 
     private var rowsHeight: CGFloat = 0
     /// The rows' places before the last `setHeights`, until the move that follows it is laid out

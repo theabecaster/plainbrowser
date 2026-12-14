@@ -119,10 +119,21 @@ struct ToastKeyboardTieTests {
             Self.rootKeyboardGuide(in: browser.view),
             "showing the AutoFill bar needs the root view's keyboard guide"
         )
+        func hasAutoFillTies(_ constraints: [NSLayoutConstraint]) -> Bool {
+            let barTies = constraints.filter { $0.firstItem === bar || $0.secondItem === bar }
+            return barTies.count == 2
+                && Self.hasKeyboardTie(
+                    from: bar, to: guide, relation: .lessThanOrEqual, priority: .required, constant: -Spacing.s, in: barTies
+                )
+                && Self.hasKeyboardTie(
+                    from: bar, to: guide, relation: .equal, priority: .defaultHigh, constant: -Spacing.s, in: barTies
+                )
+        }
+
         let whileShowing = Self.activeAppConstraints(referencing: guide, in: window)
         #expect(
-            whileShowing.contains { $0.firstItem === bar || $0.secondItem === bar },
-            "while showing, the AutoFill bar must be constrained to the root keyboard guide: \(whileShowing)"
+            hasAutoFillTies(whileShowing),
+            "while showing, the AutoFill bar must have both exact keyboard guide ties: \(whileShowing)"
         )
 
         // An animated hide keeps the ties active while fading, and a re-show before completion keeps them.
@@ -130,19 +141,18 @@ struct ToastKeyboardTieTests {
         if !bar.isHidden {
             let whileFading = Self.activeAppConstraints(referencing: guide, in: window)
             #expect(
-                whileFading.contains { $0.firstItem === bar || $0.secondItem === bar },
-                "while fading out, the AutoFill bar must keep its keyboard guide ties: \(whileFading)"
+                hasAutoFillTies(whileFading),
+                "while fading out, the AutoFill bar must keep both exact keyboard guide ties: \(whileFading)"
             )
         }
         browser.showAutoFillBar([suggestion], offer: AutoFillOffer(id: 2, group: .address, frameSite: nil), tab: tab)
         bar.show()
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
+        let afterReshow = Self.activeAppConstraints(referencing: guide, in: window)
         #expect(
-            Self.activeAppConstraints(referencing: guide, in: window).contains {
-                $0.firstItem === bar || $0.secondItem === bar
-            },
-            "re-showing the AutoFill bar before hide completion must keep its keyboard guide ties active"
+            hasAutoFillTies(afterReshow),
+            "re-showing the AutoFill bar before hide completion must keep both exact keyboard guide ties active: \(afterReshow)"
         )
 
         // Hide to completion through the production non-animated path, then lay out.
@@ -172,11 +182,10 @@ struct ToastKeyboardTieTests {
         browser.showAutoFillBar([suggestion], offer: AutoFillOffer(id: 3, group: .address, frameSite: nil), tab: tab)
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
+        let beforeReveal = Self.activeAppConstraints(referencing: guide, in: window)
         #expect(
-            Self.activeAppConstraints(referencing: guide, in: window).contains {
-                $0.firstItem === bar || $0.secondItem === bar
-            },
-            "showing the AutoFill bar must re-activate its keyboard guide ties"
+            hasAutoFillTies(beforeReveal),
+            "showing the AutoFill bar must re-activate both exact keyboard guide ties: \(beforeReveal)"
         )
         browser.hideAutoFillBar()
         browser.view.setNeedsLayout()
@@ -210,10 +219,18 @@ struct ToastKeyboardTieTests {
             Self.rootKeyboardGuide(in: browser.view),
             "showing the Hide Items bar needs the root view's keyboard guide"
         )
+        func hasHideItemsTie(_ constraints: [NSLayoutConstraint]) -> Bool {
+            let barTies = constraints.filter { $0.firstItem === bar || $0.secondItem === bar }
+            return barTies.count == 1
+                && Self.hasKeyboardTie(
+                    from: bar, to: guide, relation: .equal, priority: .required, constant: -Spacing.s, in: barTies
+                )
+        }
+
         let whileShowing = Self.activeAppConstraints(referencing: guide, in: window)
         #expect(
-            whileShowing.contains { $0.firstItem === bar || $0.secondItem === bar },
-            "while showing, the Hide Items bar must be constrained to the root keyboard guide: \(whileShowing)"
+            hasHideItemsTie(whileShowing),
+            "while showing, the Hide Items bar must have its exact keyboard guide tie: \(whileShowing)"
         )
 
         // An animated hide keeps the tie active while fading, and a re-show before completion keeps it.
@@ -221,8 +238,8 @@ struct ToastKeyboardTieTests {
         if !bar.isHidden {
             let whileFading = Self.activeAppConstraints(referencing: guide, in: window)
             #expect(
-                whileFading.contains { $0.firstItem === bar || $0.secondItem === bar },
-                "while fading out, the Hide Items bar must keep its keyboard guide tie: \(whileFading)"
+                hasHideItemsTie(whileFading),
+                "while fading out, the Hide Items bar must keep its exact keyboard guide tie: \(whileFading)"
             )
         }
         browser.showHideItemsBar()
@@ -230,11 +247,10 @@ struct ToastKeyboardTieTests {
         browser.view.layoutIfNeeded()
         #expect(bar.isShowing)
         #expect(!bar.isHidden)
+        let afterReshow = Self.activeAppConstraints(referencing: guide, in: window)
         #expect(
-            Self.activeAppConstraints(referencing: guide, in: window).contains {
-                $0.firstItem === bar || $0.secondItem === bar
-            },
-            "re-showing the Hide Items bar before hide completion must keep its keyboard guide tie active"
+            hasHideItemsTie(afterReshow),
+            "re-showing the Hide Items bar before hide completion must keep its exact keyboard guide tie active: \(afterReshow)"
         )
 
         // Hide to completion through the production non-animated path, then lay out.
@@ -531,6 +547,28 @@ struct ToastKeyboardTieTests {
     /// that size or position `guide` within its owning view.
     private static func activeAppConstraints(referencing guide: UILayoutGuide, in root: UIView) -> [NSLayoutConstraint] {
         activeConstraints(referencing: guide, in: root).filter { !isInternalKeyboardGuideConstraint($0, for: guide) }
+    }
+
+    /// Whether `constraints` contains one active `item.bottom <relation> guide.top + constant`
+    /// tie with `priority`.
+    private static func hasKeyboardTie(
+        from item: UIView,
+        to guide: UILayoutGuide,
+        relation: NSLayoutConstraint.Relation,
+        priority: UILayoutPriority,
+        constant: CGFloat,
+        in constraints: [NSLayoutConstraint]
+    ) -> Bool {
+        constraints.filter {
+            $0.isActive
+                && $0.firstItem === item
+                && $0.firstAttribute == .bottom
+                && $0.secondItem === guide
+                && $0.secondAttribute == .top
+                && $0.relation == relation
+                && $0.priority == priority
+                && $0.constant == constant
+        }.count == 1
     }
 
     private static func isInternalKeyboardGuideConstraint(_ constraint: NSLayoutConstraint, for guide: UILayoutGuide) -> Bool {

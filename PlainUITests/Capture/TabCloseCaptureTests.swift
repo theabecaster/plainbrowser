@@ -26,6 +26,8 @@ final class TabCloseCaptureTests: XCTestCase {
     }
 
     func testCaptureTabCloseStrips() throws {
+        // Up to four paths (10 s close delay + 10 shots 0.6 s apart each) plus a relaunch exceed 120 s.
+        executionTimeAllowance = 300
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         tag = environment["PLAIN_CAPTURE_TAG"] ?? "close"

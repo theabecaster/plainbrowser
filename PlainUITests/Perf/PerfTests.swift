@@ -737,6 +737,8 @@ final class PerfTests: XCTestCase {
     /// iteration opens tabs and presents the tabs menu outside the measured window, then verifies
     /// the closed page left after stopping measurement.
     func testTabCloseHitches() throws {
+        // 5 top-up-and-close iterations run ~150 s on a simulator, over test.sh's 120 s default allowance.
+        executionTimeAllowance = 300
         let server = try TestServer()
         try server.start()
         defer { server.stop() }
@@ -817,6 +819,8 @@ final class PerfTests: XCTestCase {
     /// reflow), with hitches over that motion. Each iteration opens tabs and presents the gallery
     /// outside the measured window, then verifies the card count dropped after stopping measurement.
     func testGalleryCardCloseHitches() throws {
+        // 5 top-up-and-close iterations run ~150 s on a simulator, over test.sh's 120 s default allowance.
+        executionTimeAllowance = 300
         let server = try TestServer()
         try server.start()
         defer { server.stop() }

@@ -693,12 +693,21 @@ public final class TabGalleryViewController: UIViewController {
         }
     }
 
-    /// A card that left for good goes back to the pool.
+    /// A card that left for good goes back to the pool without changing the scroll position or
+    /// crossfading the gallery.
     private func retire(_ card: TabCardView) {
         releaseHeldCard(card)
         card.prepareForReuse()
         card.isHidden = true
         pool.append(card)
+    }
+
+    /// Runs any departing cards' close flights to completion in 120 Hz steps without a display,
+    /// invoking their retire completion path (tests).
+    func settleDeparturesForTesting() {
+        for entry in Array(departing.values) {
+            entry.card.settleFlightForTesting()
+        }
     }
 
     private func updateChrome() {

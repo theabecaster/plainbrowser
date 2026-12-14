@@ -642,9 +642,10 @@ final class TabCardView: UIView {
         onOpen?()
     }
 
-    /// Sends the card up and off the screen, then calls `completion`. After a swipe it flies on
-    /// with the release velocity, frame by frame (`CardDrag.fly`), so there is no hand-off. From a
-    /// button or menu the card is at rest and simply rises away.
+    /// Sends the card up and off the screen, shrinking slightly and fading as it rises, then calls
+    /// `completion`. After a swipe it flies on with the release velocity, frame by frame
+    /// (`CardDrag.fly`), so there is no hand-off. From a button or menu the card is at rest and
+    /// simply rises away.
     func throwAway(completion: @escaping () -> Void) {
         isLeaving = true
         isUserInteractionEnabled = false
@@ -657,6 +658,23 @@ final class TabCardView: UIView {
         // In the card's own units (it may be scaled), so the body clears the top on screen.
         let scale = max(transform.a, 0.01)
         drag.fly(to: -(bottomOnScreen + Spacing.xl) / scale, spring: Motion.cardThrowSpring, completion: completion)
+    }
+
+    /// Progress of an active close flight in 0...1, or nil when not flying off (tests).
+    var closeProgressForTesting: CGFloat? { drag.closeProgress }
+
+    /// Advances an active close flight by `delta` seconds without a display (tests).
+    func stepFlightForTesting(by delta: TimeInterval = 1.0 / 120) {
+        drag.stepForTesting(by: delta)
+    }
+
+    /// Runs an active close flight to completion in 120 Hz steps, without a display (tests).
+    func settleFlightForTesting() {
+        var frames = 0
+        while drag.isFlying, frames < 600 {
+            drag.stepForTesting(by: 1.0 / 120)
+            frames += 1
+        }
     }
 
     // MARK: Accessibility

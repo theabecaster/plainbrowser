@@ -35,6 +35,9 @@ final class CardDrag: NSObject, UIGestureRecognizerDelegate {
     private var takeUp: CGFloat = 0
     /// The last release's velocity in pt/s (negative up), for a throw that follows it.
     private var releaseVelocity: CGFloat = 0
+    /// Start and target offsets of an active close flight (`fly(to:spring:completion:)`), nil while
+    /// at rest, under a finger, or springing back so those keep full size and opacity.
+    private var closeFlight: (start: CGFloat, target: CGFloat)?
     /// The close line (`CardSwipe.closeFraction` of the card, measured up): `.threshold` lifting
     /// past it, `.selection` dragging back under it (docs/ui-reference.md, "Haptics", rule 4).
     /// The close itself plays `.close` as the card starts flying (the gallery's `closeTab`).
@@ -54,21 +57,47 @@ final class CardDrag: NSObject, UIGestureRecognizerDelegate {
 
     /// A finger is moving the card, or it is still springing back.
     var isActive: Bool { lift.state == .began || lift.state == .changed || driver.isRunning }
+    /// A throw or return spring is currently running.
+    var isFlying: Bool { driver.isRunning }
+    /// Progress of an active close flight in 0...1, or nil when not closing (tests).
+    var closeProgress: CGFloat? {
+        guard let flight = closeFlight else { return nil }
+        let span = flight.target - flight.start
+        return span == 0 ? 1 : ((driver.value - flight.start) / span).clamped(to: 0...1)
+    }
+
+    /// The scale and opacity a closing card takes at `progress` (0 at the throw's start, 1 at its
+    /// target): it shrinks toward `Motion.closeScale` and fades clear slightly before it clears the
+    /// screen, keeping one close language across Plain (docs/ui-motion.md §3).
+    static func closeLook(progress: CGFloat) -> (scale: CGFloat, alpha: CGFloat) {
+        let p = progress.clamped(to: 0...1)
+        let scale = 1 - (1 - Motion.closeScale) * p
+        let alpha = 1 - min(1, p / 0.8)
+        return (scale, alpha)
+    }
 
     /// Back at rest with nothing running (the card goes back to the pool).
     func reset() {
+        closeFlight = nil
         driver.jump(to: 0)
         releaseVelocity = 0
         apply(0)
+        if let body, body.alpha != 1 { body.alpha = 1 }
     }
 
     /// Sends the body to `offset` with `spring`, carrying the last release's velocity, then calls
-    /// `completion` (a closing card flying off the screen).
+    /// `completion` (a closing card flying off the screen, shrinking and fading as it rises).
     func fly(to offset: CGFloat, spring: Spring, completion: @escaping () -> Void) {
         guard let body else { return completion() }
         let velocity = releaseVelocity
         releaseVelocity = 0
+        closeFlight = (start: driver.value, target: offset)
         driver.animate(to: offset, velocity: velocity, spring: spring, in: body, onFrame: { [weak self] in self?.apply($0) }, completion: completion)
+    }
+
+    /// Advances a running flight by `delta` seconds without a display (tests).
+    func stepForTesting(by delta: TimeInterval = 1.0 / 120) {
+        driver.stepForTesting(by: delta)
     }
 
     // MARK: Gesture
@@ -81,6 +110,7 @@ final class CardDrag: NSObject, UIGestureRecognizerDelegate {
         let translation = gesture.translation.y
         switch gesture.state {
         case .began:
+            closeFlight = nil
             // Grabbed where it is on screen, even mid-spring.
             startOffset = CardSwipe.translation(forOffset: driver.stop(), cardHeight: closeHeight())
             takeUp = translation
@@ -141,6 +171,15 @@ final class CardDrag: NSObject, UIGestureRecognizerDelegate {
 
     private func apply(_ offset: CGFloat) {
         guard let body else { return }
+        if let flight = closeFlight {
+            let span = flight.target - flight.start
+            let progress: CGFloat = span == 0 ? 1 : (offset - flight.start) / span
+            let look = Self.closeLook(progress: progress)
+            let transform = CGAffineTransform(translationX: 0, y: offset).scaledBy(x: look.scale, y: look.scale)
+            if body.transform != transform { body.transform = transform }
+            if body.alpha != look.alpha { body.alpha = look.alpha }
+            return
+        }
         let transform = CGAffineTransform(translationX: 0, y: offset)
         if body.transform != transform { body.transform = transform }
     }

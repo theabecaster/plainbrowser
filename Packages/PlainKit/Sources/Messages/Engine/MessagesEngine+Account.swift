@@ -2622,8 +2622,8 @@ extension MessagesEngine {
     }
 
     /// Removes `signout-<hex>.json` leftovers files whose token id is not in `keeping`. Best effort
-    /// with logging; only called at boot once the pending list, `.signOutToken` items, and
-    /// `.session` item are all readable.
+    /// with logging; only called at boot once the pending list, `.signOutToken` items, `.session`
+    /// item, and reset-proof vault are all readable.
     func sweepOrphanLeftovers(keeping: Set<ID16>) {
         guard let directory = config.directory else {
             for hex in Array(memoryLeftovers.keys) {
@@ -2657,7 +2657,8 @@ extension MessagesEngine {
     }
 
     /// Sweeps orphan `signout-<hex>.json` files at boot only when the pending list, `.signOutToken`
-    /// items, and `.session` item are all readable; skips otherwise.
+    /// items, `.session` item, and reset-proof vault are all readable; skips otherwise so a
+    /// leftovers file is never removed while any token this phone holds could still carry it.
     func sweepOrphanLeftoversAtBoot(
         sessionItemRead: Result<Data?, any Error>,
         listed: [ID16]? = nil,
@@ -2708,7 +2709,13 @@ extension MessagesEngine {
         case .unreadable:
             return
         }
-        var keeping = Set(resolvedListed).union(resolvedItems)
+        let vaultEntries: [ID16: ResetProofVault.Entry]
+        do {
+            vaultEntries = try vault.entries()
+        } catch {
+            return
+        }
+        var keeping = Set(resolvedListed).union(resolvedItems).union(vaultEntries.keys)
         if let sessionItemID {
             keeping.insert(sessionItemID)
         }

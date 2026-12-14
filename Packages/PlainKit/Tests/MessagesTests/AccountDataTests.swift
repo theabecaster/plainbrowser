@@ -2843,6 +2843,89 @@ import Testing
         await stop(ana1, ana2, ben, cat1)
     }
 
+    /// If the app stops right after a confirmed account switch erases the old account's store
+    /// and before the old token is saved as a pending sign-out, the old token lives only in the
+    /// reset-proof vault. The next launch's orphan sweep must keep that token's leftovers file
+    /// until the lifecycle marks the token pending and uploads the old account's unsent history
+    /// with the old token.
+    @Test func aStopRightAfterTheSwitchEraseKeepsTheOldLeftovers() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys
+
+        let cat1 = try await signUp("cat")
+        let catAccountID = await cat1.accountID
+        let catAccount = try #require(ID16(uuidString: catAccountID))
+        let catAccountKey = try #require(try cat1.secrets.accountKey(catAccount))
+        await cat1.engine.setActive(false)
+        try ana2.secrets.store(catAccountKey, account: catAccount)
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        let store = try #require(await ana2.engine.store)
+        let queued = try await store.write { db -> Int64 in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            return try db.int(
+                "SELECT count(*) FROM history_seed WHERE message_id IN (SELECT id FROM message WHERE body = ?)",
+                ["unseeded"]
+            ) ?? 0
+        }
+        #expect(queued == 1)
+        #expect(await logHolds("unseeded", of: "ana", keys: keys) == false)
+
+        let oldRaw = try #require(try ana2.secrets.read(.session))
+        let oldTokenID = try #require(AccountLifecycle.tokenID(of: oldRaw))
+        let oldToken = Base64URL.encode(oldRaw)
+
+        await #expect(throws: MessagesError.differentAccount) {
+            try await ana2.engine.signInForDevelopment(name: "cat")
+        }
+
+        ana2.secrets.refusesWrite = { item in
+            if case .signOutToken = item { true } else { false }
+        }
+        try? await ana2.engine.confirmAccountSwitch()
+        ana2.secrets.refusesWrite = nil
+
+        // The old account's store was erased and its leftovers were saved, while `.keepPending`
+        // failed so the old token is held only in the reset-proof vault.
+        #expect(await ana2.engine.session == nil)
+        #expect(try ana2.secrets.read(.session) == nil)
+        #expect(try ana2.secrets.read(.signOutToken(oldTokenID)) == nil)
+        #expect(try await ana2.engine.readPendingSignOutIDs().isEmpty)
+        #expect(try ResetProofVault(ana2.secrets).entries()[oldTokenID] != nil)
+        #expect(try await ana2.engine.readLeftovers(oldTokenID)?.records.isEmpty == false)
+
+        // Simulate the app stopping and relaunching on the same directory and Keychain.
+        try await ana2.engine.closeForTest()
+        await ana2.probe.stop()
+        await ana2.engine.closeStore()
+
+        let relaunched = await device(ana2.secrets, directory: setup.directory)
+        await relaunched.engine.boot()
+        #expect(try await relaunched.engine.readLeftovers(oldTokenID)?.records.isEmpty == false)
+
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        await relaunched.engine.setActive(true)
+        await relaunched.engine.retryPendingSignOut()
+
+        try await eventually("unseeded reaches ana's log", seconds: 30) {
+            await logHolds("unseeded", of: "ana", keys: keys)
+        }
+        let unseededIDs = await logRecordIDs("unseeded", of: "ana", keys: keys)
+        #expect(!unseededIDs.isEmpty)
+        let uploaders = await server.historyUploader
+        for id in unseededIDs {
+            #expect(uploaders[id] == oldToken, "record was not uploaded with the old account's token")
+        }
+        try await eventually("pending sign-out completed", seconds: 30) {
+            let pendingEmpty = (try? await relaunched.engine.readPendingSignOutIDs())?.isEmpty == true
+            let signedOut = await server.signOutTokens.contains(oldToken)
+            return pendingEmpty && signedOut
+        }
+        await stop(ana1, relaunched, ben, cat1)
+    }
+
     /// A phone that read the log with a build before deletion records skipped them as an unknown
     /// kind and marked them seen. After the upgrade (`m10.deleted-for-me` sets the rescan) it
     /// reads the log once more for them and deletes the message.

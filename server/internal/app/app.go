@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"log/slog"
 	"net"
@@ -491,6 +492,10 @@ func (a *App) buildAuth() error {
 	publishCap := cfg.CountdownPublishConcurrency
 	if publishCap <= 0 {
 		publishCap = config.DefaultCountdownPublishConcurrency(a.Pool.Config().MaxConns)
+	}
+	poolMax := int(a.Pool.Config().MaxConns)
+	if poolMax < 4 || publishCap < 1 || publishCap > poolMax-2 {
+		return fmt.Errorf("app: PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY (%d) is invalid for PLAIN_DB_MAX_CONNS (%d): pool must be at least 4 and leave 2 connections for the scheduler and normal queries", publishCap, poolMax)
 	}
 	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx,
 		Bucket: deps.Bucket, Push: deps.Push, PushTopic: cfg.APNs.Topic, JoinBase: "https://" + cfg.WebHost,

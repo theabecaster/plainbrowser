@@ -29,6 +29,7 @@ import (
 	"plainbrowser.com/server/internal/countdowns"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/jobs"
 	"plainbrowser.com/server/internal/protocol"
 	"plainbrowser.com/server/internal/testpg"
 )
@@ -1999,6 +2000,7 @@ func TestCountdownPublishLockReleasedOnCancel(t *testing.T) {
 		if got := e.pool.Stat().AcquiredConns(); got != 0 {
 			t.Fatalf("acquired conns after cancel = %d, want 0", got)
 		}
+		e.waitBackendGone(ctx, firstPID)
 
 		call2Ctx, cancelCall2 := context.WithTimeout(ctx, 2*time.Second)
 		defer cancelCall2()
@@ -2109,6 +2111,7 @@ func TestCountdownPublishLockReleasedOnCancel(t *testing.T) {
 		if got := e.pool.Stat().AcquiredConns(); got != 0 {
 			t.Fatalf("acquired conns after cancel = %d, want 0", got)
 		}
+		e.waitBackendGone(ctx, firstPID)
 
 		call2Ctx, cancelCall2 := context.WithTimeout(ctx, 2*time.Second)
 		defer cancelCall2()
@@ -2139,8 +2142,8 @@ func TestCountdownPublishCapLeavesPoolHeadroom(t *testing.T) {
 
 	capN := e.svc.countdownPublishCap()
 	poolMax := int(e.pool.Config().MaxConns)
-	if capN < 1 || capN >= poolMax {
-		t.Fatalf("publish cap = %d for pool max = %d, want 1 <= cap < poolMax", capN, poolMax)
+	if capN < 1 || capN > poolMax-2 {
+		t.Fatalf("publish cap = %d for pool max = %d, want 1 <= cap <= poolMax-2", capN, poolMax)
 	}
 
 	alice := e.user("alice", "production", false)
@@ -2295,6 +2298,166 @@ func TestCountdownPublishCapLeavesPoolHeadroom(t *testing.T) {
 	}
 	if got := e.pool.Stat().AcquiredConns(); got != 0 {
 		t.Fatalf("acquired conns after all calls finished = %d, want 0", got)
+	}
+}
+
+// J1c item 6 (Finding D): with DBMaxConns=4, the publish cap clamped to its
+// maximum (DBMaxConns-2 = 2), one connection held as the scheduler's job lock,
+// and all publish calls blocked inside DeleteChannel, a normal pool query
+// (SELECT 1) must still complete within 2 s.
+func TestCountdownPublishCapWithSchedulerLockLeavesHeadroom(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	pool, err := db.Open(ctx, testpg.URL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	clk := clock.NewFake(now)
+	push := apnstest.New(clk.Now)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	const totalChannels = 3
+	expiredAt := now.Add(-time.Minute)
+	for i := 0; i < totalChannels; i++ {
+		if _, err := pool.Exec(ctx, `INSERT INTO countdown_channels
+			(key, publish_key, environment, channel_id, created_at, expires_at, final_e, final_z, final_w)
+			VALUES (NULL, $1, 'production', $2, $3, $4, $5, 0, $5)`,
+			fmt.Sprintf("sched-cap-key-%d", i),
+			fmt.Sprintf("Y2gt%08d", 900+i),
+			now.Add(-countdowns.Life-time.Minute),
+			expiredAt,
+			now.Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var inFlight, maxInFlight atomic.Int32
+	entered := make(chan struct{}, totalChannels)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unlockAll := func() { releaseOnce.Do(func() { close(release) }) }
+
+	bp := &ctxBlockingPush{
+		Fake: push,
+		onDeleteChannel: func(callCtx context.Context) (apns.Result, error) {
+			cur := inFlight.Add(1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			entered <- struct{}{}
+			defer inFlight.Add(-1)
+			select {
+			case <-release:
+				return apns.Result{Status: http.StatusNoContent}, nil
+			case <-callCtx.Done():
+				return apns.Result{}, callCtx.Err()
+			case <-ctx.Done():
+				return apns.Result{}, ctx.Err()
+			}
+		},
+	}
+
+	// Pass an override of DBMaxConns-1 (3) so runtime clamping enforces the
+	// DBMaxConns-2 (2) maximum even when configured above it.
+	svc := &Service{
+		Pool:                        pool,
+		Clock:                       clk,
+		Log:                         log,
+		Push:                        bp,
+		Broadcast:                   bp,
+		PushTopic:                   "com.plainbrowser.app",
+		CountdownPublishConcurrency: 3,
+	}
+	capN := svc.countdownPublishCap()
+
+	runner := jobs.New(pool, clk, log)
+	runner.Add(jobs.Job{Name: "countdown_sweep", Interval: 10 * time.Minute, Run: svc.SweepCountdowns})
+
+	sweepDone := make(chan error, 1)
+	sweepJoined := false
+	go func() {
+		sweepDone <- runner.RunNow(ctx, "countdown_sweep")
+	}()
+	defer func() {
+		unlockAll()
+		if !sweepJoined {
+			select {
+			case <-sweepDone:
+			case <-ctx.Done():
+			}
+		}
+	}()
+
+	for i := 0; i < capN; i++ {
+		select {
+		case <-entered:
+		case err := <-sweepDone:
+			sweepJoined = true
+			t.Fatalf("countdown_sweep finished before %d deleteChannel calls entered APNs: %v", capN, err)
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for %d/%d deleteChannel calls in flight", i+1, capN)
+		}
+	}
+
+	timer := time.NewTimer(100 * time.Millisecond)
+	select {
+	case <-entered:
+		timer.Stop()
+		t.Fatalf("more than cap (%d) deleteChannel calls entered APNs concurrently (inFlight=%d, max=%d)",
+			capN, inFlight.Load(), maxInFlight.Load())
+	case err := <-sweepDone:
+		timer.Stop()
+		sweepJoined = true
+		t.Fatalf("countdown_sweep finished while deleteChannel calls were blocked: %v", err)
+	case <-timer.C:
+	case <-ctx.Done():
+		timer.Stop()
+		t.Fatal(ctx.Err())
+	}
+
+	// One connection is held by jobs.Runner for the countdown_sweep advisory
+	// lock and capN connections are held by blocked DeleteChannel calls. A
+	// normal pool query must still complete within 2 s.
+	qctx, qcancel := context.WithTimeout(ctx, 2*time.Second)
+	var one int
+	qErr := pool.QueryRow(qctx, `SELECT 1`).Scan(&one)
+	qcancel()
+	if qErr != nil || one != 1 {
+		t.Fatalf("SELECT 1 through 4-conn pool while scheduler lock + %d deleteChannel calls blocked: one=%d err=%v", capN, one, qErr)
+	}
+	if capN != 2 {
+		t.Fatalf("countdownPublishCap() for DBMaxConns=4 = %d, want 2 (DBMaxConns-2)", capN)
+	}
+
+	unlockAll()
+	select {
+	case err = <-sweepDone:
+		sweepJoined = true
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for countdown_sweep to finish after release")
+	}
+	if err != nil {
+		t.Fatalf("countdown_sweep: %v", err)
+	}
+	if got := maxInFlight.Load(); got != int32(capN) {
+		t.Fatalf("max concurrent in-flight deleteChannel calls = %d, want %d", got, capN)
+	}
+	var remaining int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM countdown_channels`).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatalf("countdown_channels remaining after sweep = %d, want 0", remaining)
+	}
+	if got := pool.Stat().AcquiredConns(); got != 0 {
+		t.Fatalf("acquired conns after sweep finished = %d, want 0", got)
 	}
 }
 
@@ -2759,6 +2922,242 @@ func TestCountdownPurgeFromDeletionUnderPublishLock(t *testing.T) {
 	})
 }
 
+// J1c item 3 (Finding A): deleteChannel's own job fence inside its publish-lock
+// transaction rejects both an expired lease after waiting on the channel row
+// lock and a claim replaced by another worker while the detached ended channel
+// remains present.
+func TestCountdownPurgeDeleteJobFence(t *testing.T) {
+	t.Run("expired_lease_after_channel_row_lock", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		e := newCDInternalEnv(t)
+		alice := e.user("alice", "production", false)
+		bob := e.user("bob", "production", true)
+		conv := e.group(alice, bob)
+
+		key := e.insertCountdown(conv, alice, 600, bob)
+		if n, err := e.svc.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("initial start CountdownOnce: n=%d err=%v", n, err)
+		}
+		e.push.Reset()
+
+		if err := db.Tx(ctx, e.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			return e.svc.DeleteAccountData(ctx, tx, alice.acct, e.clk.Now())
+		}); err != nil {
+			t.Fatalf("DeleteAccountData: %v", err)
+		}
+		// Leave the detached channel present with ended_at already set so
+		// runCountdownPurge skips broadcast and enters deleteChannel directly.
+		e.exec(`UPDATE countdown_channels SET ended_at = $1 WHERE key IS NULL AND publish_key = $2`, e.clk.Now(), key)
+
+		jobs, err := e.svc.claimCountdownJobs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(jobs) != 1 || jobs[0].Kind != "purge" {
+			t.Fatalf("claimed %d jobs (%+v), want 1 purge job", len(jobs), jobs)
+		}
+		purgeJob := jobs[0]
+
+		// 59 s into the 60 s lease: valid before waiting on the channel row.
+		e.clk.Advance(countdownLease - time.Second)
+
+		lockTx, err := e.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if lockTx != nil {
+				_ = lockTx.Rollback(ctx)
+			}
+		}()
+		var lockPID int32
+		if err := lockTx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&lockPID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lockTx.Exec(ctx, `SELECT 1 FROM countdown_channels WHERE id = $1 FOR UPDATE`, *purgeJob.Channel); err != nil {
+			t.Fatal(err)
+		}
+
+		done := make(chan error, 1)
+		joined := false
+		go func() {
+			done <- e.svc.runCountdownPurge(ctx, purgeJob)
+		}()
+		defer func() {
+			if lockTx != nil {
+				_ = lockTx.Rollback(ctx)
+			}
+			if !joined {
+				select {
+				case <-done:
+				case <-ctx.Done():
+				}
+			}
+		}()
+
+		waiterPID, query := e.waitBlockedByPID(ctx, lockPID)
+		if !strings.Contains(query, "FROM countdown_channels WHERE id = $1 FOR UPDATE") {
+			t.Fatalf("blocked query = %q, want countdown_channels FOR UPDATE", query)
+		}
+		pubPIDs := e.advisoryLockPIDs(ctx, db.AdvisoryClassCountdownPublish, key)
+		if len(pubPIDs) != 1 || pubPIDs[0] != waiterPID {
+			t.Fatalf("publish lock pids = %v, want [%d]", pubPIDs, waiterPID)
+		}
+
+		// Advance 3 s (now 62 s > 60 s lease), then release the channel row.
+		e.clk.Advance(3 * time.Second)
+		if err := lockTx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		lockTx = nil
+
+		var runErr error
+		select {
+		case runErr = <-done:
+			joined = true
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for runCountdownPurge")
+		}
+		if runErr != nil {
+			t.Fatalf("runCountdownPurge: %v", runErr)
+		}
+		if len(e.push.Ops()) != 0 {
+			t.Fatalf("purge called APNs (%d op(s): %+v) with expired lease in deleteChannel, want 0", len(e.push.Ops()), e.push.Ops())
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_channels WHERE id = $1 AND ended_at IS NOT NULL`, *purgeJob.Channel); n != 1 {
+			t.Fatalf("detached ended channel row count = %d, want 1 (intact)", n)
+		}
+		if leftover := e.advisoryLockPIDs(ctx, db.AdvisoryClassCountdownPublish, key); len(leftover) != 0 {
+			t.Fatalf("leftover publish advisory lock(s): %v", leftover)
+		}
+		if got := e.pool.Stat().AcquiredConns(); got != 0 {
+			t.Fatalf("acquired conns after purge = %d, want 0", got)
+		}
+	})
+
+	t.Run("claim_replaced_while_channel_present", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		e := newCDInternalEnv(t)
+		alice := e.user("alice", "production", false)
+		bob := e.user("bob", "production", true)
+		conv := e.group(alice, bob)
+
+		key := e.insertCountdown(conv, alice, 600, bob)
+		if n, err := e.svc.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("initial start CountdownOnce: n=%d err=%v", n, err)
+		}
+		e.push.Reset()
+
+		if err := db.Tx(ctx, e.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			return e.svc.DeleteAccountData(ctx, tx, alice.acct, e.clk.Now())
+		}); err != nil {
+			t.Fatalf("DeleteAccountData: %v", err)
+		}
+		e.exec(`UPDATE countdown_channels SET ended_at = $1 WHERE key IS NULL AND publish_key = $2`, e.clk.Now(), key)
+
+		jobsA, err := e.svc.claimCountdownJobs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(jobsA) != 1 || jobsA[0].Kind != "purge" {
+			t.Fatalf("worker A claimed %d jobs (%+v), want 1 purge job", len(jobsA), jobsA)
+		}
+		jobA := jobsA[0]
+
+		lockTx, err := e.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if lockTx != nil {
+				_ = lockTx.Rollback(ctx)
+			}
+		}()
+		var lockPID int32
+		if err := lockTx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&lockPID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lockTx.Exec(ctx, `SELECT 1 FROM countdown_channels WHERE id = $1 FOR UPDATE`, *jobA.Channel); err != nil {
+			t.Fatal(err)
+		}
+
+		doneA := make(chan error, 1)
+		joinedA := false
+		go func() {
+			doneA <- e.svc.runCountdownPurge(ctx, jobA)
+		}()
+		defer func() {
+			if lockTx != nil {
+				_ = lockTx.Rollback(ctx)
+			}
+			if !joinedA {
+				select {
+				case <-doneA:
+				case <-ctx.Done():
+				}
+			}
+		}()
+
+		waiterPID, query := e.waitBlockedByPID(ctx, lockPID)
+		if !strings.Contains(query, "FROM countdown_channels WHERE id = $1 FOR UPDATE") {
+			t.Fatalf("blocked query = %q, want countdown_channels FOR UPDATE", query)
+		}
+		pubPIDs := e.advisoryLockPIDs(ctx, db.AdvisoryClassCountdownPublish, key)
+		if len(pubPIDs) != 1 || pubPIDs[0] != waiterPID {
+			t.Fatalf("publish lock pids = %v, want [%d]", pubPIDs, waiterPID)
+		}
+
+		// Expire A's lease and let worker B reclaim the purge job while the
+		// channel row stays present. B's claim refreshes claimed_at (so the
+		// lease timestamp is fresh) and replaces claim (so only claim != jobA.Claim
+		// fails A's fence).
+		e.clk.Advance(countdownLease + time.Second)
+		jobsB, err := e.svc.claimCountdownJobs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(jobsB) != 1 || jobsB[0].ID != jobA.ID || jobsB[0].Claim == jobA.Claim {
+			t.Fatalf("worker B claim = %+v, want same job %d with distinct claim from %d", jobsB, jobA.ID, jobA.Claim)
+		}
+		jobB := jobsB[0]
+
+		if err := lockTx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		lockTx = nil
+
+		var errA error
+		select {
+		case errA = <-doneA:
+			joinedA = true
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for worker A runCountdownPurge")
+		}
+		if errA != nil {
+			t.Fatalf("worker A runCountdownPurge: %v", errA)
+		}
+		if len(e.push.Ops()) != 0 {
+			t.Fatalf("worker A called APNs (%d op(s): %+v) after claim replacement, want 0", len(e.push.Ops()), e.push.Ops())
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_channels WHERE id = $1 AND ended_at IS NOT NULL`, *jobA.Channel); n != 1 {
+			t.Fatalf("detached ended channel row count after worker A = %d, want 1 (intact)", n)
+		}
+
+		// Worker B, holding the current claim, now deletes the channel cleanly.
+		if err := e.svc.runCountdownPurge(ctx, jobB); err != nil {
+			t.Fatalf("worker B runCountdownPurge: %v", err)
+		}
+		if ops := e.push.Ops(); len(ops) != 1 || ops[0].Kind != "delete" {
+			t.Fatalf("worker B ops = %+v, want 1 delete op", ops)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_channels WHERE id = $1`, *jobA.Channel); n != 0 {
+			t.Fatalf("detached channel row count after worker B = %d, want 0", n)
+		}
+	})
+}
+
 // J1a item 2: every call fence reads the authoritative clock (s.now()) AFTER
 // acquiring its row lock(s). A job 59 s into its 60 s lease that waits 3 s for
 // the row lock (fake clock advanced to 62 s while waiting) must reject the
@@ -2853,6 +3252,110 @@ func TestCountdownFenceUsesClockAfterRowLock(t *testing.T) {
 		}
 		if len(e.push.Sent()) != 0 {
 			t.Fatalf("sent %d push(es) with expired lease after row lock, want 0", len(e.push.Sent()))
+		}
+		if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.dev); out != "<null>" {
+			t.Fatalf("target outcome = %s, want <null>", out)
+		}
+	})
+
+	t.Run("start_device_lock", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		e := newCDInternalEnv(t)
+		alice := e.user("alice", "production", false)
+		bob := e.user("bob", "production", true)
+		conv := e.group(alice, bob)
+
+		key := e.insertCountdown(conv, alice, 600, bob)
+		e.exec(`INSERT INTO countdown_channels (key, publish_key, environment, channel_id, created_at, expires_at)
+			VALUES ($1, $1, 'production', 'Y2gt00000503', $2, $3)`, key, e.clk.Now(), e.clk.Now().Add(countdowns.Life))
+
+		jobs, err := e.svc.claimCountdownJobs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(jobs) != 1 || jobs[0].Kind != "start" {
+			t.Fatalf("claimed %d jobs, want 1 start job", len(jobs))
+		}
+		startJob := jobs[0]
+
+		// 59 s into the 60 s lease: valid when countdowns is locked, before
+		// waiting on Bob's devices row lock.
+		e.clk.Advance(countdownLease - time.Second)
+
+		lockTx, err := e.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if lockTx != nil {
+				_ = lockTx.Rollback(ctx)
+			}
+		}()
+		var lockPID int32
+		if err := lockTx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&lockPID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lockTx.Exec(ctx, `SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE`, bob.dev); err != nil {
+			t.Fatal(err)
+		}
+
+		type stepRes struct {
+			step startCallStep
+			err  error
+		}
+		done := make(chan stepRes, 1)
+		joined := false
+		go func() {
+			st, err := e.svc.sendCountdownStartOne(ctx, startJob, key, startTarget{
+				device: bob.dev, account: bob.acct, token: bob.actTok, tag: bob.actTag, env: bob.env,
+			})
+			done <- stepRes{step: st, err: err}
+		}()
+		defer func() {
+			if lockTx != nil {
+				_ = lockTx.Rollback(ctx)
+			}
+			if !joined {
+				select {
+				case <-done:
+				case <-ctx.Done():
+				}
+			}
+		}()
+
+		waiterPID, query := e.waitBlockedByPID(ctx, lockPID)
+		if !strings.Contains(query, "FROM devices WHERE device_id = $1 FOR SHARE") {
+			t.Fatalf("blocked query = %q, want devices FOR SHARE", query)
+		}
+		pubPIDs := e.advisoryLockPIDs(ctx, db.AdvisoryClassCountdownPublish, key)
+		if len(pubPIDs) != 1 || pubPIDs[0] != waiterPID {
+			t.Fatalf("publish lock pids = %v, want [%d]", pubPIDs, waiterPID)
+		}
+
+		// Advance 3 s while blocked on the devices row lock (now 62 s > 60 s lease).
+		e.clk.Advance(3 * time.Second)
+
+		if err := lockTx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		lockTx = nil
+
+		var res stepRes
+		select {
+		case res = <-done:
+			joined = true
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for sendCountdownStartOne")
+		}
+		if res.err != nil {
+			t.Fatalf("sendCountdownStartOne: %v", res.err)
+		}
+		if !res.step.fenceLost || res.step.pushed {
+			t.Fatalf("start step = %+v, want fenceLost=true pushed=false", res.step)
+		}
+		if len(e.push.Sent()) != 0 {
+			t.Fatalf("sent %d push(es) with expired lease after devices row lock, want 0", len(e.push.Sent()))
 		}
 		if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.dev); out != "<null>" {
 			t.Fatalf("target outcome = %s, want <null>", out)
@@ -5064,59 +5567,128 @@ func TestCountdownStaleOutcomeNeverOverwritesAcceptedStart(t *testing.T) {
 		e := newCDInternalEnv(t)
 		alice := e.user("alice", "production", false)
 		bob := e.user("bob", "production", true)
-		conv := e.group(alice, bob)
+		carol := e.user("carol", "production", true)
+		conv := e.group(alice, bob, carol)
 
-		key := e.insertCountdown(conv, alice, 600, bob)
-		// Temporarily make Bob ineligible (muted) while worker A claims the job.
-		e.exec(`UPDATE conversation_members SET muted_until = $3 WHERE conversation_id = $1 AND account_id = $2`,
-			conv, bob.acct, e.clk.Now().Add(time.Hour).UnixMilli())
+		key := e.insertCountdown(conv, alice, 600, bob, carol)
+		// Temporarily make Bob and Carol ineligible (muted) when worker A runs
+		// triage so worker A genuinely decides both are ineligible before
+		// stalling prior to recording the outcome.
+		e.exec(`UPDATE conversation_members SET muted_until = $3 WHERE conversation_id = $1 AND account_id = ANY($2)`,
+			conv, []ids.ID{bob.acct, carol.acct}, e.clk.Now().Add(time.Hour).UnixMilli())
 
-		jobsA, err := e.svc.claimCountdownJobs(ctx)
-		if err != nil {
-			t.Fatal(err)
+		stalledCh := make(chan struct{})
+		releaseCh := make(chan struct{})
+		var releaseOnce sync.Once
+		unlock := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+		var stalled atomic.Bool
+		e.svc.countdownStartBeforePreliminaryOutcome = func(hookCtx context.Context, k string) {
+			if k != key || !stalled.CompareAndSwap(false, true) {
+				return
+			}
+			close(stalledCh)
+			select {
+			case <-releaseCh:
+			case <-hookCtx.Done():
+			case <-ctx.Done():
+			}
 		}
-		if len(jobsA) != 1 || jobsA[0].Kind != "start" {
-			t.Fatalf("worker A claimed %d jobs, want 1 start job", len(jobsA))
-		}
-		jobA := jobsA[0]
 
-		// Worker A stalls; its lease expires, Bob becomes eligible again, and
-		// worker B reclaims the start job, sends successfully, and records sent_at.
+		type onceRes struct {
+			n   int
+			err error
+		}
+		workerADone := make(chan onceRes, 1)
+		workerAJoined := false
+		go func() {
+			n, err := e.svc.CountdownOnce(ctx)
+			workerADone <- onceRes{n: n, err: err}
+		}()
+		defer func() {
+			unlock()
+			if !workerAJoined {
+				select {
+				case <-workerADone:
+				case <-ctx.Done():
+				}
+			}
+		}()
+
+		select {
+		case <-stalledCh:
+		case res := <-workerADone:
+			workerAJoined = true
+			t.Fatalf("worker A finished before preliminary-outcome hook: n=%d err=%v", res.n, res.err)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for countdownStartBeforePreliminaryOutcome")
+		}
+
+		// Worker A has decided Bob and Carol are ineligible and is paused
+		// before recording the outcome. Expire A's lease, restore eligibility,
+		// and let worker B accept Bob's start (sent) while Carol gets a
+		// retryable APNs 503 (outcome='retry', sent_at IS NULL).
 		e.clk.Advance(countdownLease + time.Second)
-		e.exec(`UPDATE conversation_members SET muted_until = NULL WHERE conversation_id = $1 AND account_id = $2`,
-			conv, bob.acct)
+		e.exec(`UPDATE conversation_members SET muted_until = NULL WHERE conversation_id = $1 AND account_id = ANY($2)`,
+			conv, []ids.ID{bob.acct, carol.acct})
+		e.push.SetRespond(func(_ int, _ apns.Environment, n apns.Notification) (apns.Result, error) {
+			if n.Token == carol.actTok {
+				return apns.Result{Status: http.StatusServiceUnavailable, Reason: "ServiceUnavailable"}, nil
+			}
+			return apns.Result{Status: http.StatusOK}, nil
+		})
 		if n, err := e.svc.CountdownOnce(ctx); err != nil || n != 1 {
 			t.Fatalf("worker B CountdownOnce: n=%d err=%v", n, err)
 		}
 		var sentAtBefore *time.Time
-		var outcomeBefore string
+		var bobOutcomeBefore, carolOutcomeBefore string
 		if err := e.pool.QueryRow(ctx, `SELECT outcome, sent_at FROM countdown_targets WHERE key = $1 AND device_id = $2`,
-			key, bob.dev).Scan(&outcomeBefore, &sentAtBefore); err != nil {
+			key, bob.dev).Scan(&bobOutcomeBefore, &sentAtBefore); err != nil {
 			t.Fatal(err)
 		}
-		if outcomeBefore != "sent" || sentAtBefore == nil {
-			t.Fatalf("after worker B: outcome=%q sent_at=%v, want sent + non-nil", outcomeBefore, sentAtBefore)
+		if bobOutcomeBefore != "sent" || sentAtBefore == nil {
+			t.Fatalf("after worker B (bob): outcome=%q sent_at=%v, want sent + non-nil", bobOutcomeBefore, sentAtBefore)
+		}
+		if err := e.pool.QueryRow(ctx, `SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`,
+			key, carol.dev).Scan(&carolOutcomeBefore); err != nil {
+			t.Fatal(err)
+		}
+		if carolOutcomeBefore != "retry" {
+			t.Fatalf("after worker B (carol): outcome=%q, want retry", carolOutcomeBefore)
 		}
 
-		// Re-mute Bob so a stale unfenced read would see Bob ineligible again,
-		// then resume stale worker A.
-		e.exec(`UPDATE conversation_members SET muted_until = $3 WHERE conversation_id = $1 AND account_id = $2`,
-			conv, bob.acct, e.clk.Now().Add(time.Hour).UnixMilli())
-		if err := e.svc.runCountdownStart(ctx, jobA); err != nil {
-			t.Fatalf("stale worker A runCountdownStart: %v", err)
+		// Resume stale worker A with its captured ineligibility decision: its
+		// fenced write must observe the lost claim and overwrite neither Bob's
+		// accepted start nor Carol's retryable target.
+		unlock()
+		var resA onceRes
+		select {
+		case resA = <-workerADone:
+			workerAJoined = true
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for worker A")
+		}
+		if resA.err != nil || resA.n != 1 {
+			t.Fatalf("worker A CountdownOnce: n=%d err=%v", resA.n, resA.err)
 		}
 
 		var sentAtAfter *time.Time
-		var outcomeAfter string
+		var bobOutcomeAfter, carolOutcomeAfter string
 		if err := e.pool.QueryRow(ctx, `SELECT outcome, sent_at FROM countdown_targets WHERE key = $1 AND device_id = $2`,
-			key, bob.dev).Scan(&outcomeAfter, &sentAtAfter); err != nil {
+			key, bob.dev).Scan(&bobOutcomeAfter, &sentAtAfter); err != nil {
 			t.Fatal(err)
 		}
-		if outcomeAfter != "sent" || sentAtAfter == nil || !sentAtAfter.Equal(*sentAtBefore) {
-			t.Fatalf("stale worker A overwrote accepted start: outcome=%q sent_at=%v, want sent @ %v", outcomeAfter, sentAtAfter, sentAtBefore)
+		if bobOutcomeAfter != "sent" || sentAtAfter == nil || !sentAtAfter.Equal(*sentAtBefore) {
+			t.Fatalf("stale worker A overwrote accepted start: outcome=%q sent_at=%v, want sent @ %v", bobOutcomeAfter, sentAtAfter, sentAtBefore)
 		}
-		if len(e.push.Sent()) != 1 {
-			t.Fatalf("total start pushes = %d, want 1", len(e.push.Sent()))
+		if err := e.pool.QueryRow(ctx, `SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`,
+			key, carol.dev).Scan(&carolOutcomeAfter); err != nil {
+			t.Fatal(err)
+		}
+		if carolOutcomeAfter != "retry" {
+			t.Fatalf("stale worker A overwrote retryable target: outcome=%q, want retry", carolOutcomeAfter)
+		}
+		if len(e.push.Sent()) != 2 {
+			t.Fatalf("total start pushes = %d, want 2 (only worker B)", len(e.push.Sent()))
 		}
 	})
 

@@ -69,7 +69,10 @@ type Service struct {
 	ReportStored func()
 	// CountdownPublishConcurrency caps how many countdown publish calls may
 	// hold a session advisory lock (and pooled DB connection) across an
-	// outside APNs call at once. Zero defaults to max(1, poolMax/4).
+	// outside APNs call at once. Zero defaults to max(1, min(poolMax/4, poolMax-2))
+	// and runtime clamping never exceeds poolMax-2 (for poolMax > 2) so the
+	// scheduler's job-lock connection plus at least one normal query keep
+	// headroom.
 	CountdownPublishConcurrency int
 	countdownPublishSemOnce     sync.Once
 	countdownPublishSem         chan struct{}
@@ -96,6 +99,10 @@ type Service struct {
 	// sendCountdownStartOne's fence transaction right after locking the
 	// countdowns row FOR UPDATE.
 	countdownStartAfterRowLock func(ctx context.Context, key string)
+	// countdownStartBeforePreliminaryOutcome, when set by internal tests, runs
+	// right before runCountdownStart records preliminary triage outcomes
+	// ('ineligible', 'no_token', 'no_tag').
+	countdownStartBeforePreliminaryOutcome func(ctx context.Context, key string)
 	// countdownStartBeforeRejectOutcome, when set by internal tests, runs
 	// right before recording a non-retryable channel refusal outcome in
 	// runCountdownStart.

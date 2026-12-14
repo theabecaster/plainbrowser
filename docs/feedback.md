@@ -77,6 +77,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   intent (stamp) before the call, record acceptance against that stamp, keep repairs due for
   unresolved intents, and preserve them through account teardown (row 9). Codex L3a round 1,
   finding 12.
+  The same lane also covers refused ends (Codex L3a round 2, finding E; present since L2.5). Repro:
+  a start was accepted and its channel is live. The end broadcast then gets HTTP 403 with a reason
+  outside the three provider-token reasons in `apns/apns.go`, such as `TopicDisallowed`. The
+  ordinary end path closes the job as `sent` without marking the channel ended. The purge path sets
+  `ended_at` and deletes the channel anyway. If the configuration is fixed before expiry, nothing is
+  left to deliver the end, so the card stays until ActivityKit's own limit. Fix: an end is complete
+  only when it is accepted or the channel is confirmed gone. Keep any other refused end retryable
+  until its delivery deadline. Never delete a live purge channel after an end that was not
+  accepted. Test: a 403, then a successful response.
 - **Countdowns server, minor publisher notes (Codex L3a round 1, 2026-12-13, not stop-rule):**
   (1) rotating a device's activity token between target discovery and the start fence marks the
   device ineligible for that countdown; it should use the current token, and restart channel

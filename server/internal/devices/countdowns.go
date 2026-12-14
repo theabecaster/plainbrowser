@@ -116,8 +116,10 @@ func lockCountdownPublish(ctx context.Context, tx pgx.Tx, key string) error {
 // countdownPublishCap returns the concurrency cap on in-flight countdown
 // publish calls holding a session advisory lock (and pooled connection) across
 // an outside APNs call. When CountdownPublishConcurrency is unset (<= 0), it
-// defaults to max(1, poolMax/4); it is also clamped below poolMax when
-// poolMax > 1 so normal pool traffic always keeps headroom.
+// defaults to max(1, poolMax/4). The defensive clamp to poolMax-2 (or poolMax-1
+// when poolMax == 2) is kept only for tests that build a Service directly:
+// startup (app.go) refuses any configuration the clamp would change, so in
+// production the clamp never fires.
 func (s *Service) countdownPublishCap() int {
 	var poolMax int
 	if s.Pool != nil {
@@ -127,7 +129,9 @@ func (s *Service) countdownPublishCap() int {
 	if capN <= 0 {
 		capN = max(1, poolMax/4)
 	}
-	if poolMax > 1 && capN >= poolMax {
+	if poolMax > 2 && capN > poolMax-2 {
+		capN = poolMax - 2
+	} else if poolMax > 1 && capN >= poolMax {
 		capN = poolMax - 1
 	}
 	return max(1, capN)
@@ -225,6 +229,44 @@ func hasUnlockedTargetCountdowns(ctx context.Context, tx pgx.Tx, deviceIDs []ids
 		return false, fmt.Errorf("check unlocked target countdowns: %w", err)
 	}
 	return extra, nil
+}
+
+// clearGonePushTokenTx forgets a device's push token (and its dependent
+// activity_token/activity_tag) when push_token still matches token, locking
+// affected countdowns rows in ascending key order before modifying the devices
+// row and returning errRestart if a new target countdown appeared meanwhile
+// (§13.5 "The start's fence").
+func clearGonePushTokenTx(ctx context.Context, tx pgx.Tx, device ids.ID, token string) error {
+	devs := []ids.ID{device}
+	lockedKeys, err := lockTargetCountdownsForDevices(ctx, tx, devs)
+	if err != nil {
+		return err
+	}
+	// The activity token and tag follow the push token's environment, so they go too.
+	if _, err := tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
+		activity_token = NULL, activity_token_at = NULL, activity_tag = NULL
+		WHERE device_id = $1 AND push_token = $2`, device, token); err != nil {
+		return fmt.Errorf("clear gone push token: %w", err)
+	}
+	extra, err := hasUnlockedTargetCountdowns(ctx, tx, devs, lockedKeys)
+	if err != nil {
+		return err
+	}
+	if extra {
+		return errRestart
+	}
+	return nil
+}
+
+// ClearGonePushToken forgets a push token APNs called gone (410) along with
+// its activity token and tag, only if push_token still equals token, inside a
+// transaction that takes affected countdowns row locks in ascending key order
+// first (§13.5 "The start's fence"). Used by out-of-package push senders such
+// as moderation notices so every token-removal path shares one lock protocol.
+func ClearGonePushToken(ctx context.Context, pool db.Beginner, device ids.ID, token string) error {
+	return db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		return clearGonePushTokenTx(ctx, tx, device, token)
+	})
 }
 
 // lockTargetCountdownsForConversationAccounts locks every countdowns row in
@@ -1315,18 +1357,22 @@ func (s *Service) storeChannel(ctx context.Context, row int64, key, env, id stri
 // would be ended at once, plan §13.4 row 8a, so no push is sent),
 // 'ineligible', 'token_gone', 'no_answer', 'invalid', 'rejected:<reason>'.
 type startTargetsPrep struct {
-	targets   []startTarget
-	endsAt    time.Time
-	fenceLost bool
-	stop      string
+	targets    []startTarget
+	ineligible []ids.ID
+	noToken    []ids.ID
+	noTag      []ids.ID
+	endsAt     time.Time
+	fenceLost  bool
+	stop       string
 }
 
 // prepareCountdownStartTargets triages pending start targets inside a fenced
-// transaction (publish xact lock -> countdowns FOR UPDATE -> post-lock clock
-// -> job fence -> expiry/state check -> countdown_targets FOR UPDATE ->
-// devices FOR SHARE). Preliminary outcomes ('ineligible', 'no_token',
-// 'no_tag') are written only inside this fenced transaction and only to
-// targets still pending (sent_at IS NULL and outcome NULL or 'retry').
+// transaction (publish xact lock -> countdowns FOR UPDATE -> countdown_targets
+// FOR UPDATE -> devices FOR SHARE -> post-lock clock -> job fence ->
+// expiry/state check). Preliminary outcomes ('ineligible', 'no_token',
+// 'no_tag') are returned for runCountdownStart to record via
+// markCountdownTargetsOutcomeFenced, which re-checks the job fence and writes
+// only to still-pending targets (sent_at IS NULL and outcome NULL or 'retry').
 func (s *Service) prepareCountdownStartTargets(ctx context.Context, j countdownJob, key string) (startTargetsPrep, error) {
 	var prep startTargetsPrep
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -1341,6 +1387,59 @@ func (s *Service) prepareCountdownStartTargets(ctx context.Context, j countdownJ
 		if row == nil {
 			prep.stop = "gone"
 			return nil
+		}
+		trows, err := tx.Query(ctx, `SELECT device_id FROM countdown_targets
+			WHERE key = $1 AND sent_at IS NULL AND (outcome IS NULL OR outcome = 'retry')
+			ORDER BY device_id FOR UPDATE`, key)
+		if err != nil {
+			return fmt.Errorf("countdown start triage lock targets: %w", err)
+		}
+		pendingDevs, err := pgx.CollectRows(trows, pgx.RowTo[ids.ID])
+		if err != nil {
+			return fmt.Errorf("countdown start triage collect targets: %w", err)
+		}
+		type devInfo struct {
+			acct     ids.ID
+			inList   bool
+			signedIn bool
+			tok      string
+			tag      string
+			env      string
+			memberOK bool
+			muted    *int64
+		}
+		byDev := make(map[ids.ID]devInfo, len(pendingDevs))
+		if len(pendingDevs) > 0 {
+			drows, err := tx.Query(ctx, `SELECT d.device_id, d.account_id, d.in_list, d.signed_out_at IS NULL,
+					coalesce(d.activity_token, ''), coalesce(d.activity_tag, ''), coalesce(d.push_environment, ''),
+					d.account_id <> $3 AND coalesce((
+						SELECT a.banned_at IS NULL
+						  AND NOT `+blockedBetweenSQL("a.id", "$3")+`
+						  AND EXISTS (
+							SELECT 1 FROM conversation_members m
+							WHERE m.conversation_id = $2
+							  AND m.account_id = a.id
+							  AND m.state = 'accepted'
+						  )
+						FROM accounts a WHERE a.id = d.account_id
+					), false),
+					(SELECT m.muted_until FROM conversation_members m
+					 WHERE m.conversation_id = $2 AND m.account_id = d.account_id)
+				FROM devices d
+				WHERE d.device_id = ANY($1)
+				ORDER BY d.device_id
+				FOR SHARE`, pendingDevs, row.Conversation, row.Sender)
+			if err != nil {
+				return fmt.Errorf("countdown start triage read devices: %w", err)
+			}
+			var devID ids.ID
+			var info devInfo
+			if _, err := pgx.ForEachRow(drows, []any{&devID, &info.acct, &info.inList, &info.signedIn, &info.tok, &info.tag, &info.env, &info.memberOK, &info.muted}, func() error {
+				byDev[devID] = info
+				return nil
+			}); err != nil {
+				return fmt.Errorf("countdown start triage scan devices: %w", err)
+			}
 		}
 		callNow := s.now()
 		fenced, err := checkJobFenceTx(ctx, tx, j, callNow)
@@ -1368,70 +1467,19 @@ func (s *Service) prepareCountdownStartTargets(ctx context.Context, j countdownJ
 			prep.stop = "over"
 			return nil
 		}
-		trows, err := tx.Query(ctx, `SELECT device_id FROM countdown_targets
-			WHERE key = $1 AND sent_at IS NULL AND (outcome IS NULL OR outcome = 'retry')
-			ORDER BY device_id FOR UPDATE`, key)
-		if err != nil {
-			return fmt.Errorf("countdown start triage lock targets: %w", err)
-		}
-		pendingDevs, err := pgx.CollectRows(trows, pgx.RowTo[ids.ID])
-		if err != nil {
-			return fmt.Errorf("countdown start triage collect targets: %w", err)
-		}
-		if len(pendingDevs) == 0 {
-			return nil
-		}
-		type devInfo struct {
-			acct     ids.ID
-			inList   bool
-			signedIn bool
-			tok      string
-			tag      string
-			env      string
-			eligible bool
-		}
-		drows, err := tx.Query(ctx, `SELECT d.device_id, d.account_id, d.in_list, d.signed_out_at IS NULL,
-				coalesce(d.activity_token, ''), coalesce(d.activity_tag, ''), coalesce(d.push_environment, ''),
-				d.account_id <> $3 AND coalesce((
-					SELECT a.banned_at IS NULL
-					  AND NOT `+blockedBetweenSQL("a.id", "$3")+`
-					  AND EXISTS (
-						SELECT 1 FROM conversation_members m
-						WHERE m.conversation_id = $2
-						  AND m.account_id = a.id
-						  AND m.state = 'accepted'
-						  AND (m.muted_until IS NULL OR m.muted_until <= $4)
-					  )
-					FROM accounts a WHERE a.id = d.account_id
-				), false)
-			FROM devices d
-			WHERE d.device_id = ANY($1)
-			ORDER BY d.device_id
-			FOR SHARE`, pendingDevs, row.Conversation, row.Sender, callNow.UnixMilli())
-		if err != nil {
-			return fmt.Errorf("countdown start triage read devices: %w", err)
-		}
-		byDev := make(map[ids.ID]devInfo, len(pendingDevs))
-		var devID ids.ID
-		var info devInfo
-		if _, err := pgx.ForEachRow(drows, []any{&devID, &info.acct, &info.inList, &info.signedIn, &info.tok, &info.tag, &info.env, &info.eligible}, func() error {
-			byDev[devID] = info
-			return nil
-		}); err != nil {
-			return fmt.Errorf("countdown start triage scan devices: %w", err)
-		}
-		var ineligibleDevs, noTokenDevs, noTagDevs []ids.ID
+		nowMs := callNow.UnixMilli()
 		for _, d := range pendingDevs {
 			di, ok := byDev[d]
+			eligible := ok && di.inList && di.signedIn && di.memberOK && (di.muted == nil || *di.muted <= nowMs)
 			switch {
-			case !ok || !di.inList || !di.signedIn || !di.eligible:
-				ineligibleDevs = append(ineligibleDevs, d)
+			case !eligible:
+				prep.ineligible = append(prep.ineligible, d)
 			case di.tok == "" || (di.env != string(apns.Sandbox) && di.env != string(apns.Production)):
-				noTokenDevs = append(noTokenDevs, d)
+				prep.noToken = append(prep.noToken, d)
 			case di.tag == "":
 				// A card without attributes.a would be ended by the phone at once
 				// (plan §13.4 row 8a), so sending the alert would be wasted.
-				noTagDevs = append(noTagDevs, d)
+				prep.noTag = append(prep.noTag, d)
 			default:
 				prep.targets = append(prep.targets, startTarget{
 					device:  d,
@@ -1440,24 +1488,6 @@ func (s *Service) prepareCountdownStartTargets(ctx context.Context, j countdownJ
 					tag:     di.tag,
 					env:     di.env,
 				})
-			}
-		}
-		for _, batch := range []struct {
-			outcome string
-			devs    []ids.ID
-		}{
-			{"ineligible", ineligibleDevs},
-			{"no_token", noTokenDevs},
-			{"no_tag", noTagDevs},
-		} {
-			if len(batch.devs) == 0 {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `UPDATE countdown_targets SET outcome = $3
-				WHERE key = $1 AND device_id = ANY($2)
-				  AND sent_at IS NULL AND (outcome IS NULL OR outcome = 'retry')`,
-				key, batch.devs, batch.outcome); err != nil {
-				return fmt.Errorf("countdown start triage record %s: %w", batch.outcome, err)
 			}
 		}
 		return nil
@@ -1517,6 +1547,30 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 	}
 	if prep.stop != "" {
 		return s.finishCountdownJob(ctx, j, prep.stop, false, s.now())
+	}
+	if len(prep.ineligible) > 0 || len(prep.noToken) > 0 || len(prep.noTag) > 0 {
+		if s.countdownStartBeforePreliminaryOutcome != nil {
+			s.countdownStartBeforePreliminaryOutcome(ctx, key)
+		}
+		for _, batch := range []struct {
+			outcome string
+			devs    []ids.ID
+		}{
+			{"ineligible", prep.ineligible},
+			{"no_token", prep.noToken},
+			{"no_tag", prep.noTag},
+		} {
+			if len(batch.devs) == 0 {
+				continue
+			}
+			lost, ferr := s.markCountdownTargetsOutcomeFenced(ctx, j, key, batch.devs, batch.outcome)
+			if ferr != nil {
+				return ferr
+			}
+			if lost {
+				return nil
+			}
+		}
 	}
 	bc := s.broadcaster()
 	if bc == nil {
@@ -1702,6 +1756,23 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 			if s.countdownStartAfterRowLock != nil {
 				s.countdownStartAfterRowLock(ctx, key)
 			}
+			var chanEndedAt *time.Time
+			var chanExpiresAt time.Time
+			err = tx.QueryRow(ctx, `SELECT channel_id, ended_at, expires_at FROM countdown_channels
+				WHERE key = $1 AND environment = $2 AND channel_id IS NOT NULL`,
+				key, t.env).Scan(&channelID, &chanEndedAt, &chanExpiresAt)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("countdown start read channel: %w", err)
+			}
+			missingChan := errors.Is(err, pgx.ErrNoRows)
+			locked, err := lockCountdownTarget(ctx, tx, row.Key, t.device)
+			if err != nil {
+				return fmt.Errorf("countdown start claim target: %w", err)
+			}
+			// Read the authoritative clock and run the final job/lease, expiry
+			// and minimum-lead checks AFTER acquiring countdowns,
+			// countdown_targets and devices FOR SHARE locks, on every tx attempt
+			// (§13.5).
 			callNow = s.now()
 			fenced, err := checkJobFenceTx(ctx, tx, j, callNow)
 			if err != nil {
@@ -1720,17 +1791,9 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 				step.stop = "over"
 				return nil
 			}
-			var chanEndedAt *time.Time
-			var chanExpiresAt time.Time
-			err = tx.QueryRow(ctx, `SELECT channel_id, ended_at, expires_at FROM countdown_channels
-				WHERE key = $1 AND environment = $2 AND channel_id IS NOT NULL`,
-				key, t.env).Scan(&channelID, &chanEndedAt, &chanExpiresAt)
-			if errors.Is(err, pgx.ErrNoRows) {
+			if missingChan {
 				step.stop = "gone"
 				return nil
-			}
-			if err != nil {
-				return fmt.Errorf("countdown start read channel: %w", err)
 			}
 			if !callNow.Before(chanExpiresAt) {
 				step.stop = "expired"
@@ -1740,8 +1803,11 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 				step.stop = "over"
 				return nil
 			}
+			if !locked.pending {
+				return nil // another worker has it, or it is no longer pending
+			}
 			var ok bool
-			claimed, ok, err = claimCountdownTarget(ctx, tx, row, t, callNow)
+			claimed, ok, err = claimCountdownTarget(ctx, tx, row, t, locked, callNow)
 			if err != nil {
 				return fmt.Errorf("countdown start claim target: %w", err)
 			}
@@ -1843,25 +1909,59 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 	return step, err
 }
 
-// claimCountdownTarget atomically claims one pending start target for sending
-// inside sendCountdownStartOne's fenced transaction (which holds countdowns
-// FOR UPDATE). It locks the pending countdown_targets row FOR UPDATE, then
-// locks the target device row FOR SHARE and re-reads its CURRENT registration
-// (account, install, token, tag, environment) and eligibility, sending only if
-// the registration still belongs exclusively to the target device of the target
-// account and matches expected. On failure it records 'ineligible', 'no_token'
-// or 'no_tag' (only on still-pending rows) and returns ok false.
-func claimCountdownTarget(ctx context.Context, tx pgx.Tx, row *countdownRow, expected startTarget, now time.Time) (startTarget, bool, error) {
+type lockedCountdownTarget struct {
+	pending  bool
+	devFound bool
+	acct     ids.ID
+	inList   bool
+	signedIn bool
+	tok      string
+	tag      string
+	env      string
+}
+
+// lockCountdownTarget locks one pending countdown_targets row FOR UPDATE and,
+// when pending, locks its devices row FOR SHARE and reads its current
+// registration. Callers must hold countdowns FOR UPDATE and read the
+// authoritative clock and check the job fence AFTER this returns (§13.5).
+func lockCountdownTarget(ctx context.Context, tx pgx.Tx, key string, device ids.ID) (lockedCountdownTarget, error) {
 	var pending int
 	err := tx.QueryRow(ctx, `SELECT 1 FROM countdown_targets
 		WHERE key = $1 AND device_id = $2
 		  AND sent_at IS NULL AND (outcome IS NULL OR outcome = 'retry')
-		FOR UPDATE`, row.Key, expected.device).Scan(&pending)
+		FOR UPDATE`, key, device).Scan(&pending)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return startTarget{}, false, nil
+		return lockedCountdownTarget{}, nil
 	}
 	if err != nil {
-		return startTarget{}, false, fmt.Errorf("claim countdown target lock target: %w", err)
+		return lockedCountdownTarget{}, fmt.Errorf("claim countdown target lock target: %w", err)
+	}
+	out := lockedCountdownTarget{pending: true}
+	err = tx.QueryRow(ctx, `SELECT account_id, in_list, signed_out_at IS NULL,
+			coalesce(activity_token, ''), coalesce(activity_tag, ''), coalesce(push_environment, '')
+		FROM devices WHERE device_id = $1 FOR SHARE`, device).
+		Scan(&out.acct, &out.inList, &out.signedIn, &out.tok, &out.tag, &out.env)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return lockedCountdownTarget{}, fmt.Errorf("claim countdown target read device: %w", err)
+	}
+	out.devFound = true
+	return out, nil
+}
+
+// claimCountdownTarget atomically claims one already-locked pending start
+// target for sending inside sendCountdownStartOne's fenced transaction (which
+// holds countdowns FOR UPDATE, countdown_targets FOR UPDATE, and devices FOR
+// SHARE, and has verified the post-lock clock and job fence). It re-checks the
+// device's current registration and eligibility against now, sending only if
+// the registration still belongs exclusively to the target device of the target
+// account and matches expected. On failure it records 'ineligible', 'no_token'
+// or 'no_tag' (only on still-pending rows) and returns ok false.
+func claimCountdownTarget(ctx context.Context, tx pgx.Tx, row *countdownRow, expected startTarget, locked lockedCountdownTarget, now time.Time) (startTarget, bool, error) {
+	if !locked.pending {
+		return startTarget{}, false, nil
 	}
 	mark := func(outcome string) (startTarget, bool, error) {
 		if _, err := tx.Exec(ctx, `UPDATE countdown_targets SET outcome = $3
@@ -1872,30 +1972,16 @@ func claimCountdownTarget(ctx context.Context, tx pgx.Tx, row *countdownRow, exp
 		}
 		return startTarget{}, false, nil
 	}
-	var (
-		acct     ids.ID
-		inList   bool
-		signedIn bool
-		tok      string
-		tag      string
-		env      string
-	)
-	err = tx.QueryRow(ctx, `SELECT account_id, in_list, signed_out_at IS NULL,
-			coalesce(activity_token, ''), coalesce(activity_tag, ''), coalesce(push_environment, '')
-		FROM devices WHERE device_id = $1 FOR SHARE`, expected.device).
-		Scan(&acct, &inList, &signedIn, &tok, &tag, &env)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if !locked.devFound {
 		return mark("ineligible")
 	}
-	if err != nil {
-		return startTarget{}, false, fmt.Errorf("claim countdown target read device: %w", err)
-	}
+	acct, inList, signedIn, tok, tag, env := locked.acct, locked.inList, locked.signedIn, locked.tok, locked.tag, locked.env
 	if row.State != "running" || row.PublishedEnd || !inList || !signedIn || acct == row.Sender ||
 		(expected.account != ids.Nil && acct != expected.account) {
 		return mark("ineligible")
 	}
 	var eligible bool
-	err = tx.QueryRow(ctx, `SELECT a.banned_at IS NULL
+	err := tx.QueryRow(ctx, `SELECT a.banned_at IS NULL
 		  AND NOT `+blockedBetweenSQL("a.id", "$3")+`
 		  AND EXISTS (
 			SELECT 1 FROM conversation_members m

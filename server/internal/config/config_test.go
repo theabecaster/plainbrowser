@@ -582,20 +582,29 @@ func TestCountdownPublishConcurrency(t *testing.T) {
 	if err != nil || c.CountdownPublishConcurrency != 3 {
 		t.Fatalf("override 3: got %d err=%v", c.CountdownPublishConcurrency, err)
 	}
-	c, err = Load(env(base(map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "19"})))
-	if err != nil || c.CountdownPublishConcurrency != 19 {
-		t.Fatalf("override 19: got %d err=%v", c.CountdownPublishConcurrency, err)
+	c, err = Load(env(base(map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "18"})))
+	if err != nil || c.CountdownPublishConcurrency != 18 {
+		t.Fatalf("override 18: got %d err=%v", c.CountdownPublishConcurrency, err)
 	}
-	for _, tc := range []map[string]string{
-		{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "0"},
-		{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "-1"},
-		{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "20"},
-		{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "21"},
-		{"PLAIN_DB_MAX_CONNS": "4", "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "4"},
-		{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "many"},
+	c, err = Load(env(base(map[string]string{"PLAIN_DB_MAX_CONNS": "4", "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "2"})))
+	if err != nil || c.CountdownPublishConcurrency != 2 {
+		t.Fatalf("override 2 with maxConns=4: got %d err=%v", c.CountdownPublishConcurrency, err)
+	}
+	for _, tc := range []struct {
+		over map[string]string
+		want string
+	}{
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "0"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "-1"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "19"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "20"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_DB_MAX_CONNS": "4", "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "3"}, "1 to 2 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_DB_MAX_CONNS": "4", "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "4"}, "1 to 2 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "many"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
 	} {
-		if _, err := Load(env(base(tc))); err == nil || !strings.Contains(err.Error(), "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY") {
-			t.Errorf("%v: got %v", tc, err)
+		_, err := Load(env(base(tc.over)))
+		if err == nil || !strings.Contains(err.Error(), "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY") || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: got %v, want substring %q", tc.over, err, tc.want)
 		}
 	}
 }

@@ -39,9 +39,10 @@ type Config struct {
 	DBMaxConns int32
 	// CountdownPublishConcurrency caps how many countdown publish calls may
 	// hold a dedicated pooled connection across an outside APNs call (up to
-	// 10 s each) at once. Default is max(1, DBMaxConns/4) (5 at the default
-	// DBMaxConns of 20), leaving at least 75% of the pool free for normal
-	// traffic.
+	// 10 s each) at once. Default is max(1, min(DBMaxConns/4, DBMaxConns-2))
+	// (5 at the default DBMaxConns of 20), and overrides are validated as
+	// 1 to DBMaxConns-2 so the scheduler's job-lock connection plus at least
+	// one normal query always keep headroom.
 	CountdownPublishConcurrency int
 	// RateKey keys the HMAC of source addresses (auth §11). At least 32 bytes.
 	RateKey []byte
@@ -260,14 +261,15 @@ type APNs struct {
 }
 
 // DefaultCountdownPublishConcurrency returns the default cap on concurrent
-// countdown publish calls for a pool of maxConns: max(1, maxConns/4) (5 at the
-// default DBMaxConns of 20). Each in-flight publish call holds one dedicated
-// pooled connection for its session advisory lock across an outside APNs call
-// (up to 10 s), so capping publish concurrency at a quarter of the pool leaves
-// at least 75% of connections available for normal HTTP traffic, message
-// delivery and background jobs.
+// countdown publish calls for a pool of maxConns:
+// max(1, min(maxConns/4, maxConns-2)) (5 at the default DBMaxConns of 20).
+// Each in-flight publish call holds one dedicated pooled connection for its
+// session advisory lock across an outside APNs call (up to 10 s), and the job
+// scheduler holds one connection for its job advisory lock, so capping publish
+// concurrency at most maxConns-2 (and a quarter of the pool by default) leaves
+// headroom for the scheduler plus normal HTTP traffic and message delivery.
 func DefaultCountdownPublishConcurrency(maxConns int32) int {
-	return max(1, int(maxConns)/4)
+	return max(1, min(int(maxConns)/4, int(maxConns)-2))
 }
 
 // Getenv is os.Getenv's shape, injected for tests.
@@ -313,11 +315,12 @@ func Load(get Getenv) (Config, error) {
 			c.DBMaxConns = int32(n)
 		}
 	}
+	maxPublish := int(c.DBMaxConns) - 2
 	c.CountdownPublishConcurrency = DefaultCountdownPublishConcurrency(c.DBMaxConns)
 	if v := get("PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n >= int(c.DBMaxConns) {
-			errs = append(errs, fmt.Sprintf("PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY must be 1 to %d (below PLAIN_DB_MAX_CONNS)", c.DBMaxConns-1))
+		if err != nil || n < 1 || n > maxPublish {
+			errs = append(errs, fmt.Sprintf("PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY must be 1 to %d (at most PLAIN_DB_MAX_CONNS-2)", maxPublish))
 		} else {
 			c.CountdownPublishConcurrency = n
 		}

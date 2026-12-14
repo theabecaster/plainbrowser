@@ -9,8 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"plainbrowser.com/server/internal/apns"
 	"plainbrowser.com/server/internal/config"
+	"plainbrowser.com/server/internal/countdowns"
+	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/reportalerts"
 )
@@ -303,5 +307,149 @@ func TestOutboxTokenGoneClearsActivityFields(t *testing.T) {
 		AND push_token = $2 AND activity_token = $3 AND activity_token_at IS NOT NULL AND activity_tag = $4`,
 		ben.device, benNewTok, benActTok, benActTag); got != 1 {
 		t.Fatalf("ben device after guarded 410: expected refreshed token and activity fields kept, matched %d rows", got)
+	}
+}
+
+// J1c item 2 (round 1 item 10 remainder): moderation-notice 410 token cleanup
+// shares the countdown start fence's row lock protocol (lockTargetCountdownsForDevices
+// before updating devices, with hasUnlockedTargetCountdowns restart). Holding
+// an affected countdowns row FOR UPDATE in another transaction must block the
+// moderation cleanup until released, and let it clear the tokens once released.
+func TestOutboxTokenGoneLocksCountdownRow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	e := newEnv(t)
+	alice := e.user("alice")
+	ana := e.user("ana")
+	now := e.clock.Now()
+
+	const (
+		anaActTok = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+		anaActTag = "anaTag_lock_test_012345"
+	)
+	e.exec(`UPDATE devices SET activity_token = $2, activity_token_at = $3, activity_tag = $4 WHERE device_id = $1`,
+		ana.device, anaActTok, now, anaActTag)
+
+	// Seed a countdown sent by Alice targeting Ana's device.
+	conv := ids.NewV4()
+	var memHash [32]byte
+	copy(memHash[:], conv[:])
+	e.exec(`INSERT INTO conversations (id, kind, membership_version, membership_hash, last_seq, created_at)
+		VALUES ($1, 'group', 1, $2, 1, $3)`, conv, memHash[:], now)
+	clientID := ids.NewV7(now)
+	key := countdowns.Key(conv, alice.id, clientID)
+	e.exec(`INSERT INTO countdowns (key, conversation_id, sender, seq, at, duration_s, ends_at, expires_at)
+		VALUES ($1, $2, $3, 1, $4, 600, $5, $6)`,
+		key, conv, alice.id, now, now.Add(600*time.Second), now.Add(countdowns.Life))
+	e.exec(`INSERT INTO countdown_targets (key, device_id, created_at) VALUES ($1, $2, $3)`, key, ana.device, now)
+
+	// Ban Ana so mod_outbox queues a push notice for Ana's device, then advance
+	// past the 10-minute hold.
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
+	e.clock.Advance(10 * time.Minute)
+	e.push.SetRespond(func(_ int, _ apns.Environment, _ apns.Notification) (apns.Result, error) {
+		return apns.Result{Status: 410, Reason: "Unregistered"}, nil
+	})
+
+	// Hold the affected countdowns row FOR UPDATE in another transaction.
+	lockTx, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if lockTx != nil {
+			_ = lockTx.Rollback(ctx)
+		}
+	}()
+	var lockPID int32
+	if err := lockTx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&lockPID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockTx.Exec(ctx, `SELECT 1 FROM countdowns WHERE key = $1 FOR UPDATE`, key); err != nil {
+		t.Fatal(err)
+	}
+
+	sendDone := make(chan error, 1)
+	sendJoined := false
+	go func() {
+		sendDone <- e.app.Notes.Send(ctx)
+	}()
+	defer func() {
+		if lockTx != nil {
+			_ = lockTx.Rollback(ctx)
+		}
+		if !sendJoined {
+			select {
+			case <-sendDone:
+			case <-ctx.Done():
+			}
+		}
+	}()
+
+	// Observe the moderation cleanup blocked on lockPID via pg_stat_activity.
+	var blockedQuery string
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		select {
+		case err := <-sendDone:
+			sendJoined = true
+			t.Fatalf("moderation token-gone cleanup completed without waiting on countdowns row lock (err=%v)", err)
+		default:
+		}
+		var waiterPID int32
+		err := e.app.Pool.QueryRow(ctx, `SELECT pid, query FROM pg_stat_activity
+			WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
+			LIMIT 1`, lockPID).Scan(&waiterPID, &blockedQuery)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for moderation token-gone cleanup to block on countdowns row lock (pid %d)", lockPID)
+		}
+		timer := time.NewTimer(5 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case err := <-sendDone:
+			timer.Stop()
+			sendJoined = true
+			t.Fatalf("moderation token-gone cleanup completed without waiting on countdowns row lock (err=%v)", err)
+		case <-ctx.Done():
+			timer.Stop()
+			t.Fatalf("context done waiting for moderation cleanup to block on pid %d: %v", lockPID, ctx.Err())
+		}
+	}
+	if !strings.Contains(blockedQuery, "FROM countdowns") || !strings.Contains(blockedQuery, "FOR UPDATE") {
+		t.Fatalf("blocked query = %q, want countdowns FOR UPDATE", blockedQuery)
+	}
+	// While blocked, Ana's push and activity fields must still be intact.
+	if got := e.count(`SELECT count(*) FROM devices WHERE device_id = $1
+		AND push_token IS NOT NULL AND activity_token = $2 AND activity_tag = $3`,
+		ana.device, anaActTok, anaActTag); got != 1 {
+		t.Fatalf("ana device tokens cleared before countdowns row lock released: matched %d rows", got)
+	}
+
+	// Release the countdowns row lock and require cleanup to complete and clear tokens.
+	if err := lockTx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lockTx = nil
+
+	var sendErr error
+	select {
+	case sendErr = <-sendDone:
+		sendJoined = true
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for moderation notice Send after releasing countdowns row lock")
+	}
+	if sendErr != nil {
+		t.Fatalf("moderation notice Send: %v", sendErr)
+	}
+	if got := e.count(`SELECT count(*) FROM devices WHERE device_id = $1
+		AND push_token IS NULL AND push_environment IS NULL AND push_secret IS NULL AND NOT push_filtering
+		AND activity_token IS NULL AND activity_token_at IS NULL AND activity_tag IS NULL`, ana.device); got != 1 {
+		t.Fatalf("ana device after 410 cleanup: expected all push and activity fields cleared, matched %d rows", got)
 	}
 }

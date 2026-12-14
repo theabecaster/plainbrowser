@@ -330,7 +330,10 @@ final class AddressPill: UIView {
         if Self.leanFieldExperiment { applyPredictionTraits(lean: true) }
         textField.clearButtonMode = .whileEditing
         textField.enablesReturnKeyAutomatically = false
-        textField.translatesAutoresizingMaskIntoConstraints = false
+        // The field takes its frame in the same pass as the glass (`placeGlass`), not by
+        // constraints: a field bound to a hand-framed glass by constraints lags a pass behind it,
+        // and a layout forced in between (the keyboard's) once left its text off-centre for good.
+        textField.translatesAutoresizingMaskIntoConstraints = true
         // A long address must scroll inside the field, never widen the pill: the pill's width
         // (750 in the shell) has to beat the text's natural width.
         textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -369,11 +372,6 @@ final class AddressPill: UIView {
             }(),
             hostLeading,
             hostTrailing,
-
-            textField.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
-            textField.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
-            textField.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: Spacing.l + Spacing.xs),
-            textField.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -Spacing.s),
 
             // Along the bottom edge, inside the capsule's straight run.
             progressBar.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: radius - Spacing.xs),
@@ -450,12 +448,32 @@ final class AddressPill: UIView {
         }
     }
 
-    /// The glass, the rim and the soft ground under them, as drawn: the frame, less the skinny
-    /// bar's insets, widened by the collapse's outset. Frames only, the pill's own views: the
-    /// collapse calls it every frame without laying the pill out.
+    /// The glass, the address field, the rim and the soft ground under them, as drawn: the frame,
+    /// less the skinny bar's insets, widened by the collapse's outset. Frames only: the collapse
+    /// calls it every frame without laying the pill out.
     private func placeGlass() {
         let drawn = drawnBounds.insetBy(dx: 0, dy: drawnInset)
         if glass.frame != drawn { glass.frame = drawn }
+        // Framed in the same pass as the glass: a field bound to a hand-framed glass by
+        // constraints lags a pass behind it, and a layout forced in between (the keyboard's) once
+        // left its text off-centre for good.
+        let contentBounds = CGRect(origin: .zero, size: drawn.size)
+        let leading = Spacing.l + Spacing.xs
+        let trailing = Spacing.s
+        let x = effectiveUserInterfaceLayoutDirection == .rightToLeft ? trailing : leading
+        let fieldFrame = CGRect(
+            x: x, y: 0,
+            width: max(0, contentBounds.width - leading - trailing),
+            height: max(0, contentBounds.height)
+        )
+        if textField.transform.isIdentity {
+            if textField.frame != fieldFrame { textField.frame = fieldFrame }
+        } else {
+            let fieldBounds = CGRect(origin: .zero, size: fieldFrame.size)
+            let fieldCenter = CGPoint(x: fieldFrame.midX, y: fieldFrame.midY)
+            if textField.bounds != fieldBounds { textField.bounds = fieldBounds }
+            if textField.center != fieldCenter { textField.center = fieldCenter }
+        }
         if rim.frame != drawn { rim.frame = drawn }
         updateRimShape()
         scrim.shapes = [drawnBounds]

@@ -15570,6 +15570,9 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   view's keyboard guide (`AutoFillUIState.keyboardTies`, `HiddenItemsUIState.keyboardTie`) activate
   only while each bar shows and deactivate once its hide animation completes, falling back to a
   low-priority safe-area rest constraint while hidden.
+- **Address field framed with its glass in one pass (2026-12-14):** `AddressPill.placeGlass()` sets
+  `textField`'s frame with `glass`, because constraints to a hand-framed glass lagged a pass behind
+  and a keyboard layout forced in between once left its text off-centre for good.
 - **Review rounds 6 and 7 (Codex):** the low toast rides the keyboard except while the AutoFill bar
   is up: the bar holds that place and is in front, so the toast keeps its old place then rather than
   lie under the bar and take its taps (`placeLowToast`). A held toast for an entry past the pages

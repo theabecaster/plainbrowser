@@ -248,6 +248,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
+        tabsUI.toast.placementChanged = { [weak self] showing in self?.placeLowToast(toastShowing: showing) }
         verticalBarGround.isHidden = true
         view.insertSubview(verticalBarGround, belowSubview: panes.view)
         barRow.frame = chromeGlass.contentView.bounds

@@ -26,6 +26,9 @@ final class ShellToast: UIView {
     var message: String? { isShowing ? label.text : nil }
     /// Runs as a toast starts to show (the Dark Pages suggestion gives way to it).
     var willShow: (() -> Void)?
+    /// Runs when the toast's layout visibility changes: `true` before layout on show, `false` once
+    /// hidden (so the host ties the low toast to the keyboard guide only while it shows).
+    var placementChanged: ((Bool) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -244,6 +247,7 @@ final class ShellToast: UIView {
         Signposts.signposter.emitEvent(Signposts.toast)
         haptic?.play(in: self)
         willShow?()
+        placementChanged?(true)
         label.text = message
         // VoiceOver reads a two-part message as one sentence, not as its two lines.
         label.accessibilityLabel = parts == nil && shorter == nil ? nil : message
@@ -319,6 +323,7 @@ final class ShellToast: UIView {
         let finish = { [weak self] in
             guard let self, !isShowing else { return }
             isHidden = true
+            placementChanged?(false)
         }
         guard animated else {
             alpha = 0

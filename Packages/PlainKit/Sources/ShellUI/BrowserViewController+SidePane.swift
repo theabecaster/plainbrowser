@@ -979,6 +979,8 @@ extension BrowserViewController {
     /// `-PlainSidePane reader|find|history` (and `-PlainFind <text>` for Find), Debug builds: the
     /// pane open after launch's pages have loaded, for captures of states a test reaches by touch.
     /// `-PlainSidePaneWidth narrow|half|wide|full` opens it at that width (not saved).
+    /// `-PlainSidePaneCloseAfter <seconds>` closes the pane after that delay (Debug, for frame
+    /// strips of the close).
     public func debugSidePane(_ value: String?, find: String?) {
         guard let value, let section = SidePaneSection(rawValue: value) else { return }
         let arguments = ProcessInfo.processInfo.arguments
@@ -1004,6 +1006,10 @@ extension BrowserViewController {
             if let walk = BrowserViewController.debugNumber("-PlainPaneWalk") {
                 try? await Task.sleep(for: .seconds(walk))
                 await sidePaneUI.controller?.debugWalkPicker()
+            }
+            if let closeAfter = BrowserViewController.debugNumber("-PlainSidePaneCloseAfter") {
+                try? await Task.sleep(for: .seconds(closeAfter))
+                _ = closeSidePane(animated: true, cause: .user)
             }
         }
     }

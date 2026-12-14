@@ -4,10 +4,11 @@ import XCTest
 /// screen, landscape: "the side pane top bar wastes too much space; it should be on the same line
 /// as the address bar"): every section at Narrow and Half, the keyboard up, the whole width and
 /// back, a private tab, the rail instead of the strip, right-to-left, the largest text the header
-/// takes, and frame strips of the pane opening, a rest change, closing, and opening and closing
-/// with a 300 ms stall. For design review, not a test of behavior: it skips itself unless
+/// takes, and frame strips of the pane opening, a rest change, and closing. The frame strips of
+/// opening and closing with a 300 ms stall are their own test, so each test stays inside XCTest's
+/// 5-minute limit. For design review, not a test of behavior: both skip themselves unless
 /// `PLAIN_CAPTURE=1` reaches the runner (`TEST_RUNNER_PLAIN_CAPTURE=1`), and on screens without
-/// the pane.
+/// the pane. The matrix command runs both:
 /// `scripts/matrix.sh --rows duo-inner,duo-inner-portrait,ipad-pro-land -only-testing:PlainUITests/SidePaneTopCaptureTests`.
 @MainActor
 final class SidePaneTopCaptureTests: XCTestCase {
@@ -119,19 +120,29 @@ final class SidePaneTopCaptureTests: XCTestCase {
             pause(8)
         }
         app.terminate()
+    }
 
-        // Open and close at a twentieth of the speed with a 300 ms stall mid-slide.
-        app = launch(["-PlainAnimationSpeed", "0.05", "-PlainStallSlide", "300"])
-        app.go(to: server.address("/long"), heading: "Long Read")
-        pause(2)
-        if app.buttons["more"].firstMatch.exists {
-            app.typeKey("s", modifierFlags: [.control, .command])
-            for frame in 0..<12 { shot(String(format: "12-open-stall-%02d", frame), every: 0.2) }
-            pause(8)
-            app.typeKey("s", modifierFlags: [.control, .command])
-            for frame in 0..<12 { shot(String(format: "13-close-stall-%02d", frame), every: 0.2) }
-            pause(8)
-        }
+    func testCaptureSidePaneSlideStrips() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        try skipUnlessAWideWindowIsPossible()
+        tag = environment["PLAIN_CAPTURE_TAG"] ?? "pane"
+        server = try TestServer()
+        try server.start()
+
+        // Open and close at a twentieth of the speed with a 300 ms stall mid-slide. The page comes
+        // from `-PlainOpen`, and the app opens the pane about 4 s after launch (`-PlainSidePane`)
+        // and closes it 14 s after the open (`-PlainSidePaneCloseAfter`), so the shots run through
+        // both slides with no XCUITest step waiting for the app to go idle.
+        let app = launch([
+            "-PlainAnimationSpeed", "0.05",
+            "-PlainStallSlide", "300",
+            "-PlainOpen", "http://" + server.address("/long"),
+            "-PlainSidePane", "history",
+            "-PlainSidePaneCloseAfter", "14",
+        ])
+        for frame in 0..<40 { shot(String(format: "12-open-stall-%02d", frame), every: 0.3) }
+        for frame in 0..<50 { shot(String(format: "13-close-stall-%02d", frame), every: 0.3) }
         app.terminate()
     }
 

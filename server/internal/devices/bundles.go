@@ -251,15 +251,26 @@ func membershipStale(ctx context.Context, tx pgx.Tx, c *conversation, callerVers
 // lockIdentities takes lock 3 FOR SHARE on every account's identity row,
 // in ascending id order.
 func lockIdentities(ctx context.Context, tx pgx.Tx, accounts []ids.ID) error {
+	if len(accounts) == 0 {
+		return nil
+	}
 	sorted := append([]ids.ID(nil), accounts...)
 	sortIDs(sorted)
-	for _, a := range sorted {
-		// The gate first: it exists for accounts with no identity row yet.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, identityGate(a)); err != nil {
-			return err
+	gates := make([]int64, 0, len(sorted))
+	dedup := sorted[:0]
+	for i, a := range sorted {
+		if i > 0 && a == dedup[len(dedup)-1] {
+			continue
 		}
+		dedup = append(dedup, a)
+		gates = append(gates, identityGate(a))
 	}
-	_, err := tx.Exec(ctx, `SELECT 1 FROM account_identity WHERE account_id = ANY($1) ORDER BY account_id FOR SHARE`, sorted)
+	// The gates first, in ascending account id order: they exist for accounts
+	// with no identity row yet.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(k) FROM unnest($1::bigint[]) AS k`, gates); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 FROM account_identity WHERE account_id = ANY($1) ORDER BY account_id FOR SHARE`, dedup)
 	return err
 }
 
@@ -494,11 +505,14 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 		return fail(err)
 	}
 	// Lock 5 for every recipient device, in id order, then the rows.
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, devs); err != nil {
-		return fail(err)
-	}
 	classNames, notifyNames := names(protocol.ClassNames), names(protocol.NotifyNames)
-	var pushes []pushTarget
+	conv := c.ID
+	items := make([]enqueueItem, 0, len(b.Envelopes))
+	type queuedEnv struct {
+		device ids.ID
+		notify uint8
+	}
+	queuedEnvs := make([]queuedEnv, 0, len(b.Envelopes))
 	for _, e := range b.Envelopes {
 		if plan.blocked[owner[e.Device]] {
 			continue // content stops both ways between blocked accounts
@@ -507,16 +521,23 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 		if capped && notify == protocol.NotifyPing {
 			notify = protocol.NotifyNormal
 		}
-		conv := c.ID
-		row := Row{Kind: "envelope", At: now, Conversation: &conv, Seq: &seq, Sender: &sender, Body: map[string]any{
-			"sender_device": device, "client_id": b.ClientID, "class": classNames[e.Class], "notify": notifyNames[notify],
-			"retract_seq": b.retract, "prekey_id": B64(e.Prekey[:]), "enc": B64(e.Enc[:]), "ct": B64(e.CT)}}
-		numbers, err := s.enqueue(ctx, tx, []ids.ID{e.Device}, row)
-		if err != nil {
-			return fail(err)
-		}
-		if q, queued := numbers[e.Device]; queued && owner[e.Device] != sender {
-			pushes = append(pushes, pushTarget{device: e.Device, account: owner[e.Device], notify: notify, q: q})
+		items = append(items, enqueueItem{
+			Device: e.Device,
+			Body: map[string]any{
+				"sender_device": device, "client_id": b.ClientID, "class": classNames[e.Class], "notify": notifyNames[notify],
+				"retract_seq": b.retract, "prekey_id": B64(e.Prekey[:]), "enc": B64(e.Enc[:]), "ct": B64(e.CT),
+			},
+		})
+		queuedEnvs = append(queuedEnvs, queuedEnv{device: e.Device, notify: notify})
+	}
+	numbers, err := s.enqueueMany(ctx, tx, Row{Kind: "envelope", At: now, Conversation: &conv, Seq: &seq, Sender: &sender}, items)
+	if err != nil {
+		return fail(err)
+	}
+	var pushes []pushTarget
+	for _, e := range queuedEnvs {
+		if q, queued := numbers[e.device]; queued && owner[e.device] != sender {
+			pushes = append(pushes, pushTarget{device: e.device, account: owner[e.device], notify: e.notify, q: q})
 		}
 	}
 	// One notification job per recipient row whose precedence allows a push.

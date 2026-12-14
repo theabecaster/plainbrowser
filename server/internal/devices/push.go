@@ -153,7 +153,20 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 	}); err != nil {
 		return err
 	}
-	inserted := false
+	type plannedJob struct {
+		device  ids.ID
+		account ids.ID
+		kind    string
+		seq     int64
+		q       int64
+		quiet   bool
+		due     time.Time
+		busyM   bool
+	}
+	var planned []plannedJob
+	var busyDevs []ids.ID
+	var busySeqs, busyQs []int64
+	var busyQuiets []bool
 	for _, t := range targets {
 		in, ok := infos[t.device]
 		if !ok || d.blocked[t.account] {
@@ -172,33 +185,83 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 			// 3 s; a read position covering it cancels it.
 			due = now.Add(visibleHold)
 		}
-		if kind == "m" && busy {
-			// Updates of a busy group coalesce into one job per device, due
-			// 60 s after its first change, never postponed.
-			// The predicate is checked again on the row itself: a worker
-			// that claimed the job while this waited keeps its payload, and
-			// this message gets a job of its own.
-			tag, err := tx.Exec(ctx, `UPDATE push_jobs SET seq = $3, q = $4, sender = $5, quiet = quiet AND $6
-				WHERE id = (SELECT id FROM push_jobs WHERE device_id = $1 AND conversation_id = $2 AND kind = 'm'
-					AND done_at IS NULL AND claimed_at IS NULL ORDER BY id LIMIT 1)
-				AND done_at IS NULL AND claimed_at IS NULL`, t.device, c.ID, jobSeq, t.q, sender, quiet)
-			if err != nil {
-				return err
-			}
-			if tag.RowsAffected() == 1 {
-				continue
-			}
-			due = now.Add(busyUpdateEvery)
+		isBusyM := kind == "m" && busy
+		if isBusyM {
+			busyDevs = append(busyDevs, t.device)
+			busySeqs = append(busySeqs, jobSeq)
+			busyQs = append(busyQs, t.q)
+			busyQuiets = append(busyQuiets, quiet)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO push_jobs (device_id, account_id, conversation_id, kind, seq, q, sender, quiet, created_at, due_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, t.device, t.account, c.ID, kind, jobSeq, t.q, sender, quiet, now, due); err != nil {
+		planned = append(planned, plannedJob{
+			device: t.device, account: t.account, kind: kind,
+			seq: jobSeq, q: t.q, quiet: quiet, due: due, busyM: isBusyM,
+		})
+	}
+	if len(planned) == 0 {
+		return nil
+	}
+	coalesced := map[ids.ID]bool{}
+	if len(busyDevs) > 0 {
+		// Updates of a busy group coalesce into one job per device, due
+		// 60 s after its first change, never postponed.
+		// The predicate is checked again on the row itself: a worker
+		// that claimed the job while this waited keeps its payload, and
+		// this message gets a job of its own.
+		rows, err := tx.Query(ctx, `WITH inp AS (
+				SELECT device_id, seq, q, quiet
+				FROM unnest($1::uuid[], $2::bigint[], $3::bigint[], $4::boolean[]) AS t(device_id, seq, q, quiet)),
+			cand AS (
+				SELECT DISTINCT ON (p.device_id) p.id, i.seq, i.q, i.quiet
+				FROM inp i
+				JOIN push_jobs p ON p.device_id = i.device_id AND p.conversation_id = $5 AND p.kind = 'm'
+					AND p.done_at IS NULL AND p.claimed_at IS NULL
+				ORDER BY p.device_id, p.id)
+			UPDATE push_jobs p SET seq = c.seq, q = c.q, sender = $6, quiet = p.quiet AND c.quiet
+			FROM cand c
+			WHERE p.id = c.id AND p.done_at IS NULL AND p.claimed_at IS NULL
+			RETURNING p.device_id`, busyDevs, busySeqs, busyQs, busyQuiets, c.ID, sender)
+		if err != nil {
 			return err
 		}
-		inserted = true
+		var dev ids.ID
+		if _, err := pgx.ForEachRow(rows, []any{&dev}, func() error {
+			coalesced[dev] = true
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
-	if inserted {
-		_, err = tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
+	var insDevs, insAccts []ids.ID
+	var insKinds []string
+	var insSeqs, insQs []int64
+	var insQuiets []bool
+	var insDues []time.Time
+	for _, p := range planned {
+		if p.busyM {
+			if coalesced[p.device] {
+				continue
+			}
+			p.due = now.Add(busyUpdateEvery)
+		}
+		insDevs = append(insDevs, p.device)
+		insAccts = append(insAccts, p.account)
+		insKinds = append(insKinds, p.kind)
+		insSeqs = append(insSeqs, p.seq)
+		insQs = append(insQs, p.q)
+		insQuiets = append(insQuiets, p.quiet)
+		insDues = append(insDues, p.due)
 	}
+	if len(insDevs) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO push_jobs (device_id, account_id, conversation_id, kind, seq, q, sender, quiet, created_at, due_at)
+		SELECT t.device_id, t.account_id, $7, t.kind, t.seq, t.q, $8, t.quiet, $9, t.due_at
+		FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::bigint[], $5::bigint[], $6::boolean[], $10::timestamptz[])
+			AS t(device_id, account_id, kind, seq, q, quiet, due_at)`,
+		insDevs, insAccts, insKinds, insSeqs, insQs, insQuiets, c.ID, sender, now, insDues); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
 	return err
 }
 
@@ -285,6 +348,246 @@ type outgoing struct {
 	n   apns.Notification
 }
 
+type pushDeviceInfo struct {
+	token       *string
+	environment *string
+	secret      []byte
+	filtering   bool
+	banned      bool
+}
+
+type convMemberKey struct {
+	conv    ids.ID
+	account ids.ID
+}
+
+type pushConvMember struct {
+	kind  string
+	busy  bool
+	state string
+	muted *int64
+	read  int64
+}
+
+type accountSenderKey struct {
+	account ids.ID
+	sender  ids.ID
+}
+
+type queueBodyKey struct {
+	device ids.ID
+	q      int64
+}
+
+type unreadRowKey struct {
+	account   ids.ID
+	conv      ids.ID
+	isPing    bool
+	hasSender bool
+	sender    ids.ID
+}
+
+type unreadRowCount struct {
+	count  int64
+	others int64
+}
+
+// pushBatchData holds read-only state prefetched once for a claimed batch.
+type pushBatchData struct {
+	devices     map[ids.ID]pushDeviceInfo
+	badges      map[ids.ID]int64
+	convMembers map[convMemberKey]pushConvMember
+	blocked     map[accountSenderKey]bool
+	queueBodies map[queueBodyKey][]byte
+	unreadRows  map[unreadRowKey]unreadRowCount
+}
+
+func loadPushBatch(ctx context.Context, tx pgx.Tx, jobs []pushJob) (*pushBatchData, error) {
+	b := &pushBatchData{
+		devices:     make(map[ids.ID]pushDeviceInfo, len(jobs)),
+		badges:      make(map[ids.ID]int64),
+		convMembers: make(map[convMemberKey]pushConvMember),
+		blocked:     make(map[accountSenderKey]bool),
+		queueBodies: make(map[queueBodyKey][]byte),
+		unreadRows:  make(map[unreadRowKey]unreadRowCount),
+	}
+	// 1. Device tokens, secrets, filtering, and account ban state.
+	seenDev := make(map[ids.ID]bool, len(jobs))
+	devs := make([]ids.ID, 0, len(jobs))
+	for _, j := range jobs {
+		if !seenDev[j.Device] {
+			seenDev[j.Device] = true
+			devs = append(devs, j.Device)
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT d.device_id, d.push_token, d.push_environment, d.push_secret, d.push_filtering, a.banned_at IS NOT NULL
+		FROM devices d JOIN accounts a ON a.id = d.account_id
+		WHERE d.device_id = ANY($1) AND d.in_list AND d.signed_out_at IS NULL`, devs)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var devID ids.ID
+		var info pushDeviceInfo
+		if err := rows.Scan(&devID, &info.token, &info.environment, &info.secret, &info.filtering, &info.banned); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		b.devices[devID] = info
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Collect unique accounts, (conv, account), (account, sender), and (device, q)
+	// keys for jobs whose device passed the token and ban checks.
+	seenAcct := make(map[ids.ID]bool)
+	var badgeAccts []ids.ID
+	seenCM := make(map[convMemberKey]bool)
+	var cmConvs, cmAccts []ids.ID
+	seenBlk := make(map[accountSenderKey]bool)
+	var blkAccts, blkSenders []ids.ID
+	seenQB := make(map[queueBodyKey]bool)
+	var qbDevs []ids.ID
+	var qbQs []int64
+	for _, j := range jobs {
+		dev, ok := b.devices[j.Device]
+		if !ok || dev.token == nil || dev.environment == nil || dev.banned {
+			continue
+		}
+		if !seenAcct[j.Account] {
+			seenAcct[j.Account] = true
+			badgeAccts = append(badgeAccts, j.Account)
+		}
+		if j.Kind == "o" || j.Kind == "r" {
+			continue
+		}
+		if j.Conv != nil {
+			k := convMemberKey{conv: *j.Conv, account: j.Account}
+			if !seenCM[k] {
+				seenCM[k] = true
+				cmConvs = append(cmConvs, k.conv)
+				cmAccts = append(cmAccts, k.account)
+			}
+		}
+		if j.Sender != nil {
+			k := accountSenderKey{account: j.Account, sender: *j.Sender}
+			if !seenBlk[k] {
+				seenBlk[k] = true
+				blkAccts = append(blkAccts, k.account)
+				blkSenders = append(blkSenders, k.sender)
+			}
+		}
+		if j.Kind != "c" && j.Q != nil {
+			k := queueBodyKey{device: j.Device, q: *j.Q}
+			if !seenQB[k] {
+				seenQB[k] = true
+				qbDevs = append(qbDevs, k.device)
+				qbQs = append(qbQs, k.q)
+			}
+		}
+	}
+
+	// 2. Per-account badge counts, deduplicated across the batch.
+	if len(badgeAccts) > 0 {
+		rows, err := tx.Query(ctx, `SELECT u.account_id, count(*)
+			FROM unread_items u
+			WHERE u.account_id = ANY($1)
+			  AND u.seq > coalesce((SELECT r.seq FROM account_reads r WHERE r.account_id = u.account_id AND r.conversation_id = u.conversation_id), 0)
+			GROUP BY u.account_id`, badgeAccts)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var acct ids.ID
+			var n int64
+			if err := rows.Scan(&acct, &n); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			b.badges[acct] = n
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+
+	// 3. Conversation (including busy), membership, and read position.
+	if len(cmConvs) > 0 {
+		rows, err := tx.Query(ctx, `SELECT u.conv_id, u.account_id, c.kind, c.busy, m.state, m.muted_until, coalesce(r.seq, 0)
+			FROM unnest($1::uuid[], $2::uuid[]) AS u(conv_id, account_id)
+			JOIN conversations c ON c.id = u.conv_id
+			JOIN conversation_members m ON m.conversation_id = c.id AND m.account_id = u.account_id
+			LEFT JOIN account_reads r ON r.account_id = u.account_id AND r.conversation_id = u.conv_id`, cmConvs, cmAccts)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var k convMemberKey
+			var cm pushConvMember
+			if err := rows.Scan(&k.conv, &k.account, &cm.kind, &cm.busy, &cm.state, &cm.muted, &cm.read); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			b.convMembers[k] = cm
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+
+	// 4. Blocks between recipient and sender.
+	if len(blkAccts) > 0 {
+		rows, err := tx.Query(ctx, `SELECT u.account_id, u.sender_id
+			FROM unnest($1::uuid[], $2::uuid[]) AS u(account_id, sender_id)
+			WHERE `+blockedBetweenSQL("u.account_id", "u.sender_id"), blkAccts, blkSenders)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var k accountSenderKey
+			if err := rows.Scan(&k.account, &k.sender); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			b.blocked[k] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+
+	// 5. Envelope queue rows.
+	if len(qbDevs) > 0 {
+		rows, err := tx.Query(ctx, `SELECT q.device_id, q.q, q.body
+			FROM queue_rows q
+			JOIN unnest($1::uuid[], $2::bigint[]) AS u(device_id, q) ON q.device_id = u.device_id AND q.q = u.q
+			WHERE q.kind = 'envelope'`, qbDevs, qbQs)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var k queueBodyKey
+			var body []byte
+			if err := rows.Scan(&k.device, &k.q, &body); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			b.queueBodies[k] = append([]byte(nil), body...)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+
+	return b, nil
+}
+
 // claimPush claims due jobs. For each, in one transaction and before
 // anything is sent: the job is rechecked against blocks, mutes, requests,
 // bans and the read position and dropped if they changed (wire §8); the
@@ -306,24 +609,41 @@ func (s *Service) claimPush(ctx context.Context) ([]outgoing, error) {
 			err := r.Scan(&j.ID, &j.Device, &j.Account, &j.Conv, &j.Kind, &j.Seq, &j.Q, &j.Sender, &j.Quiet, &j.Body, &j.Attempts)
 			return j, err
 		})
+		if err != nil || len(jobs) == 0 {
+			return err
+		}
+		batch, err := loadPushBatch(ctx, tx, jobs)
 		if err != nil {
 			return err
 		}
+		var droppedIDs []int64
+		var droppedOutcomes []string
+		var claimedIDs []int64
 		for _, j := range jobs {
-			o, drop, err := s.preparePush(ctx, tx, j, now)
+			o, drop, err := s.preparePush(ctx, tx, j, batch, now)
 			if err != nil {
 				return err
 			}
 			if drop != "" {
-				if _, err := tx.Exec(ctx, `UPDATE push_jobs SET done_at = $2, outcome = $3 WHERE id = $1`, j.ID, now, drop); err != nil {
-					return err
-				}
+				droppedIDs = append(droppedIDs, j.ID)
+				droppedOutcomes = append(droppedOutcomes, drop)
 				continue
 			}
-			if _, err := tx.Exec(ctx, `UPDATE push_jobs SET attempts = attempts + 1, claimed_at = $2 WHERE id = $1`, j.ID, now); err != nil {
+			claimedIDs = append(claimedIDs, j.ID)
+			out = append(out, *o)
+		}
+		if len(droppedIDs) > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE push_jobs p SET done_at = $1, outcome = u.outcome
+				FROM unnest($2::bigint[], $3::text[]) AS u(id, outcome) WHERE p.id = u.id`,
+				now, droppedIDs, droppedOutcomes); err != nil {
 				return err
 			}
-			out = append(out, *o)
+		}
+		if len(claimedIDs) > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE push_jobs SET attempts = attempts + 1, claimed_at = $1 WHERE id = ANY($2)`,
+				now, claimedIDs); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -332,29 +652,16 @@ func (s *Service) claimPush(ctx context.Context) ([]outgoing, error) {
 
 // preparePush rechecks one job and builds its push. drop, when not empty,
 // is why the job ends without a push.
-func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, now time.Time) (o *outgoing, drop string, err error) {
-	var token, environment *string
-	var secret []byte
-	var filtering, banned bool
-	err = tx.QueryRow(ctx, `SELECT d.push_token, d.push_environment, d.push_secret, d.push_filtering, a.banned_at IS NOT NULL
-		FROM devices d JOIN accounts a ON a.id = d.account_id
-		WHERE d.device_id = $1 AND d.in_list AND d.signed_out_at IS NULL`, j.Device).Scan(&token, &environment, &secret, &filtering, &banned)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (token == nil || environment == nil)) {
+func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *pushBatchData, now time.Time) (o *outgoing, drop string, err error) {
+	dev, ok := batch.devices[j.Device]
+	if !ok || dev.token == nil || dev.environment == nil {
 		return nil, "no_token", nil
 	}
-	if err != nil {
-		return nil, "", err
-	}
-	if banned {
+	if dev.banned {
 		return nil, "banned", nil
 	}
-	var badge int64
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM unread_items u WHERE u.account_id = $1
-		AND u.seq > coalesce((SELECT r.seq FROM account_reads r WHERE r.account_id = u.account_id AND r.conversation_id = u.conversation_id), 0)`,
-		j.Account).Scan(&badge); err != nil {
-		return nil, "", err
-	}
-	n := apns.Notification{Token: *token, Topic: s.PushTopic, PushType: "alert", Priority: 10}
+	badge := batch.badges[j.Account]
+	n := apns.Notification{Token: *dev.token, Topic: s.PushTopic, PushType: "alert", Priority: 10}
 	payload := pushPayload{APS: pushAPS{Badge: badge}}
 	if j.Kind == "o" {
 		// The owner push (moderation 6.1): no user data, no mutable-content.
@@ -363,46 +670,36 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, now tim
 		n.Expiration = now.Add(alertLife)
 		payload.APS.Sound = "default"
 		n.Payload, err = json.Marshal(payload)
-		return &outgoing{job: j, env: apns.Environment(*environment), n: n}, "", err
+		return &outgoing{job: j, env: apns.Environment(*dev.environment), n: n}, "", err
 	}
 	if j.Kind == "r" {
 		// A friend request (request_push.go): its own recheck and payload.
-		return s.prepareRequestPush(ctx, tx, j, n, payload, secret, apns.Environment(*environment), now)
+		return s.prepareRequestPush(ctx, tx, j, n, payload, dev.secret, apns.Environment(*dev.environment), now)
 	}
 	conv := *j.Conv
 	// The state the job was made under, again (wire §8).
-	var kind, state string
-	var muted *int64
-	var read int64
-	var blocked bool
-	err = tx.QueryRow(ctx, `SELECT c.kind, m.state, m.muted_until,
-			coalesce((SELECT r.seq FROM account_reads r WHERE r.account_id = $2 AND r.conversation_id = $1), 0),
-			$3::uuid IS NOT NULL AND `+blockedBetweenSQL("$2", "$3")+`
-		FROM conversations c JOIN conversation_members m ON m.conversation_id = c.id AND m.account_id = $2
-		WHERE c.id = $1`, conv, j.Account, j.Sender).Scan(&kind, &state, &muted, &read, &blocked)
-	if errors.Is(err, pgx.ErrNoRows) {
+	cm, ok := batch.convMembers[convMemberKey{conv: conv, account: j.Account}]
+	if !ok {
 		return nil, "not_member", nil
 	}
-	if err != nil {
-		return nil, "", err
-	}
-	isMuted := muted != nil && *muted > now.UnixMilli()
+	blocked := j.Sender != nil && batch.blocked[accountSenderKey{account: j.Account, sender: *j.Sender}]
+	isMuted := cm.muted != nil && *cm.muted > now.UnixMilli()
 	switch {
 	case blocked:
 		return nil, "blocked", nil
-	case state != "accepted":
+	case cm.state != "accepted":
 		return nil, "request", nil
 	case j.Kind == "c" || j.Kind == "x":
-		if !filtering {
+		if !dev.filtering {
 			return nil, "no_filtering", nil
 		}
-	case read >= j.Seq:
+	case cm.read >= j.Seq:
 		return nil, "read", nil
-	case isMuted && (kind == "dm" || j.Kind == "m"):
+	case isMuted && (cm.kind == "dm" || j.Kind == "m"):
 		return nil, "muted", nil
 	}
-	ref := PushRef(secret, conv)
-	p := &pushP{K: j.Kind, R: ref, RS: read, S: j.Seq}
+	ref := PushRef(dev.secret, conv)
+	p := &pushP{K: j.Kind, R: ref, RS: cm.read, S: j.Seq}
 	payload.P = p
 	payload.APS.Alert = pushAlert{LocKey: "NEW_MESSAGE"}
 	payload.APS.Category, payload.APS.Mutable, payload.APS.Target, payload.APS.Thread = "msg", 1, ref, ref
@@ -412,13 +709,9 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, now tim
 	switch j.Kind {
 	case "m", "p":
 		row, gate, relevance := "m", dmSoundGate, 0.8
-		if kind == "group" {
+		if cm.kind == "group" {
 			gate = groupSoundGate
-			var busy bool
-			if err := tx.QueryRow(ctx, `SELECT busy FROM conversations WHERE id = $1`, conv).Scan(&busy); err != nil {
-				return nil, "", err
-			}
-			if busy {
+			if cm.busy {
 				gate = busyGroupGate
 			}
 		}
@@ -427,13 +720,22 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, now tim
 			n.CollapseID = "p." + ref
 		}
 		payload.APS.Relevance = &relevance
-		// The row's count and its other senders.
-		var count, others int64
-		if err := tx.QueryRow(ctx, `SELECT count(*), count(DISTINCT sender) FILTER (WHERE sender IS DISTINCT FROM $5)
-			FROM unread_items WHERE account_id = $1 AND conversation_id = $2 AND seq > $3 AND (ping OR NOT $4)`,
-			j.Account, conv, read, j.Kind == "p", j.Sender).Scan(&count, &others); err != nil {
-			return nil, "", err
+		// The row's count and its other senders (cached across the batch).
+		uk := unreadRowKey{account: j.Account, conv: conv, isPing: j.Kind == "p"}
+		if j.Sender != nil {
+			uk.hasSender = true
+			uk.sender = *j.Sender
 		}
+		rc, cached := batch.unreadRows[uk]
+		if !cached {
+			if err := tx.QueryRow(ctx, `SELECT count(*), count(DISTINCT sender) FILTER (WHERE sender IS DISTINCT FROM $5)
+				FROM unread_items WHERE account_id = $1 AND conversation_id = $2 AND seq > $3 AND (ping OR NOT $4)`,
+				j.Account, conv, cm.read, j.Kind == "p", j.Sender).Scan(&rc.count, &rc.others); err != nil {
+				return nil, "", err
+			}
+			batch.unreadRows[uk] = rc
+		}
+		count, others := rc.count, rc.others
 		p.N, p.W = &count, &others
 		// The sound: only on a first attempt, only when the row's gate
 		// allows it; the reservation is written here, before sending.
@@ -457,7 +759,7 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, now tim
 				// The clock went back: never a second sound.
 			case now.Sub(lastAt) >= gate:
 				sound = true
-			case row == "m" && read >= lastSeq:
+			case row == "m" && cm.read >= lastSeq:
 				sound = true // the account read past the last reserved seq
 			}
 			if sound {
@@ -472,7 +774,7 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, now tim
 		}
 	case "c":
 		// A clear carries the read position the rows are removed up to.
-		p.S = read
+		p.S = cm.read
 	}
 	if sound {
 		payload.APS.Sound, payload.APS.Level = "default", "active"
@@ -483,13 +785,9 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, now tim
 		if j.Q == nil {
 			return nil, "no_row", nil
 		}
-		var body []byte
-		err := tx.QueryRow(ctx, `SELECT body FROM queue_rows WHERE device_id = $1 AND q = $2 AND kind = 'envelope'`, j.Device, *j.Q).Scan(&body)
-		if errors.Is(err, pgx.ErrNoRows) {
+		body, ok := batch.queueBodies[queueBodyKey{device: j.Device, q: *j.Q}]
+		if !ok {
 			return nil, "acknowledged", nil // the device has the row already, or it was withdrawn
-		}
-		if err != nil {
-			return nil, "", err
 		}
 		var env struct {
 			PrekeyID B64 `json:"prekey_id"`
@@ -517,7 +815,7 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, now tim
 			return nil, "", err
 		}
 	}
-	return &outgoing{job: j, env: apns.Environment(*environment), n: n}, "", nil
+	return &outgoing{job: j, env: apns.Environment(*dev.environment), n: n}, "", nil
 }
 
 // finishPush records what APNs said about one claimed job.

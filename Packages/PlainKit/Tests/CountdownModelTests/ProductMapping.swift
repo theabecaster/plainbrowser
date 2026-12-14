@@ -17,11 +17,9 @@ import Foundation
 //   `lateGraceStepMs = 10_000`) matching the model's coarse-tick regime (where 1 tick >> 2 s).
 //
 // Approved departures (lead, 2026-12-13; docs/decisions.md / build/l2-design-plan.md):
-// 1. Row 8 drain stand-in: model `fullReadLc >= c.seenLc` maps to product `drainsCompleted > seenDrain`
-//    by setting `drainsCompleted = fullReadLc + 1` and `seenDrainByCardID[id] = c.seenLc`.
-// 2. Delete Conversation local card end: model keeps `f.held = true` with `f.deleted = true`, so
+// 1. Delete Conversation local card end: model keeps `f.held = true` with `f.deleted = true`, so
 //    passing both flags makes both model and product emit `13.4#7` when the message is deleted.
-// 3. Message-edit delivered row rule (`edit.deliveredRowGoes`): model has no edits; `deliveredRow.body`
+// 2. Message-edit delivered row rule (`edit.deliveredRowGoes`): model has no edits; `deliveredRow.body`
 //    is left empty so this outside-the-model rule never triggers on model states.
 
 enum ProductMapping {
@@ -93,6 +91,9 @@ enum ProductMapping {
         var totalLiveCards: Int
         var cfg: CountdownEffectsConfig
         var tickMs: UInt64
+        var phoneIndex: Int
+        var leavesSeen: Int
+        var leavesCut: Int
     }
 
     static func mapConfig(
@@ -137,19 +138,26 @@ enum ProductMapping {
             laAuth: ph.laAuth,
             showPreviewsAlways: true,
             startRefused: ph.startRefused,
-            // Row 8 drain-start-generation mapping (§13.4 row 8):
-            // model `ph.nextLc` starts at 1, `r.lc = ph.nextLc; ph.nextLc += 1` at read start,
-            // `c.seenLc = ph.nextLc` on first sighting, and `ph.fullReadLc = max(fullReadLc, r.lc)`
-            // on read completion. Mapping `drainStartGeneration = ph.nextLc - 1`,
-            // `completedDrainStartGeneration = ph.fullReadLc`, and `seenDrain = c.seenLc - 1`
-            // makes `completedDrainStartGeneration > seenDrain` iff `ph.fullReadLc >= c.seenLc`
-            // and `reconciled` assigns `seenDrain = ph.nextLc - 1` (exact isomorphism).
-            drainsCompleted: ph.fullReadLc,
-            openConversationID: nil,
-            drainStartGeneration: ph.nextLc - 1
+            readLc: Int64(ph.readLc),
+            fullReadLc: Int64(ph.fullReadLc),
+            nextLc: Int64(ph.nextLc),
+            openConversationID: nil
         )
 
-        var foldSnap = CountdownFoldSnapshot(
+        let mappedJournal = ph.journal.map { mapJournalEntry($0, tapLog: ph.tapLog, tickMs: tickMs) }
+        let mappedActions = ph.actions.map { mapAction($0, phone: p, tapLog: ph.tapLog, tickMs: tickMs) }
+        let orderFold = mapOrderFold(w, phone: p, fold: f, tickMs: tickMs)
+        let orderState = CountdownOrderState(
+            journal: mappedJournal,
+            actions: mappedActions,
+            cutLc: ph.cutLc.map(Int64.init),
+            fold: orderFold
+        )
+
+        // Legacy L2 stub fields (`effectiveAnswer`, `selectionAnswer`, `isSuppressed`) are left
+        // blank so `CountdownEffects` derives every answer, selection, and lift exclusively from
+        // `orderState` via `CountdownOrder` (build/l3b-design-plan.md §6.3).
+        let foldSnap = CountdownFoldSnapshot(
             key: mainKey,
             conversationID: "conv",
             messageID: "msg",
@@ -176,23 +184,23 @@ enum ProductMapping {
             isHidden: ph.hidden,
             isMuted: ph.muted,
             senderBlocked: ph.blocked,
-            isSuppressed: !w.lifted(p, cfg),
-            historyIncomplete: ph.historyIncomplete
+            isSuppressed: false,
+            historyIncomplete: ph.historyIncomplete,
+            orderState: orderState
         )
-        setFoldAnswers(&foldSnap, effective: w.effective(p, cfg).0, selection: w.selection(p, cfg).0)
 
-        var mainSeenDrain: [String: Int] = [:]
+        var mainSeenLc: [String: Int64] = [:]
         var mainCards: [CountdownCardSnapshot] = []
         var strayCards: [CountdownCardSnapshot] = []
-        var straySeenDrain: [String: Int] = [:]
+        var straySeenLc: [String: Int64] = [:]
         for c in ph.cards {
             let cid = cardID(for: c.id)
             if c.stray {
                 strayCards.append(mapCard(c, key: strayKey, startServerMs: startMs, tickMs: tickMs))
-                if let slc = c.seenLc { straySeenDrain[cid] = slc - 1 }
+                if let slc = c.seenLc { straySeenLc[cid] = Int64(slc) }
             } else {
                 mainCards.append(mapCard(c, key: mainKey, startServerMs: startMs, tickMs: tickMs))
-                if let slc = c.seenLc { mainSeenDrain[cid] = slc - 1 }
+                if let slc = c.seenLc { mainSeenLc[cid] = Int64(slc) }
             }
         }
 
@@ -204,13 +212,14 @@ enum ProductMapping {
             remFireServerMs: toMs(ph.remFire + clockShift, tickMs: tickMs),
             remRedacted: ph.remRedacted,
             verificationEndServerMs: ph.verificationEnd.map { toMs($0, tickMs: tickMs) },
+            stopLc: ph.stopLc.map(Int64.init),
             stopMark: ph.stopMark,
             stopRemoveOpen: ph.stopRemoveOpen,
             stopEndOpen: ph.stopEndOpen.isEmpty ? [] : ph.stopEndOpen.map { cardID(for: $0) },
             nseMark: ph.nseMark,
             seenCardIDs: ph.seen.isEmpty ? [] : ph.seen.compactMap { $0 == World.strayId ? nil : cardID(for: $0) },
             seenBoot: Int64(ph.seenBoot),
-            seenDrainByCardID: mainSeenDrain,
+            seenLcByCardID: mainSeenLc,
             goneBoot: ph.goneBoot.map { Int64($0) },
             endingCardIDs: ph.ending.isEmpty ? [] : ph.ending.compactMap { $0 == World.strayId ? nil : cardID(for: $0) },
             verifiedCardIDs: ph.verified.isEmpty ? [] : ph.verified.compactMap { $0 == World.strayId ? nil : cardID(for: $0) },
@@ -281,7 +290,7 @@ enum ProductMapping {
                 local: CountdownLocalState(
                     seenCardIDs: ph.seen.contains(World.strayId) ? [strayID] : [],
                     seenBoot: Int64(ph.seenBoot),
-                    seenDrainByCardID: straySeenDrain,
+                    seenLcByCardID: straySeenLc,
                     endingCardIDs: ph.ending.contains(World.strayId) ? [strayID] : []
                 ),
                 pendingRequest: nil,
@@ -301,7 +310,10 @@ enum ProductMapping {
             stray: strayInput,
             totalLiveCards: ph.cards.count,
             cfg: mapConfig(cfg, tickMs: tickMs, dueWindowMs: dueWindowMs),
-            tickMs: tickMs
+            tickMs: tickMs,
+            phoneIndex: p,
+            leavesSeen: f.leaves,
+            leavesCut: ph.leavesCut
         )
     }
 
@@ -362,7 +374,7 @@ enum ProductMapping {
             verificationEndServerMs: otherEndMs,
             seenCardIDs: [],
             seenBoot: Int64(ph.boot),
-            seenDrainByCardID: [:],
+            seenLcByCardID: [:],
             goneBoot: nil
         )
         b.main.conversationLeft = false
@@ -406,13 +418,16 @@ enum ProductMapping {
         case cardRedraw(id: Int, contentE: Int, contentZ: Bool, stamp: Int, staleWall: Int, rule: String)
         case writeRecord(ComparableRecordFields)
         case deleteRecord
+        case drain(ComparableDrainDecision)
+        case promote(ComparablePromoteDecision?)
+        case leaveCut(ComparableLeaveCutDecision?)
 
         var ruleName: String? {
             switch self {
             case .now(let a): a.why.rule
             case .remAdd(_, _, let r), .remRemove(_, _, _, _, _, let r), .rowRemove(let r),
                  .cardEnd(_, _, let r), .cardStart(_, let r), .cardRedraw(_, _, _, _, _, let r): r
-            case .writeRecord, .deleteRecord: nil
+            case .writeRecord, .deleteRecord, .drain, .promote, .leaveCut: nil
             }
         }
 
@@ -429,7 +444,77 @@ enum ProductMapping {
                 "cardRedraw(\(id), e: \(e), z: \(z), stamp: \(st), staleWall: \(sw), rule: \(rule))"
             case .writeRecord(let rec): "writeRecord(\(rec))"
             case .deleteRecord: "deleteRecord"
+            case .drain(let d): "drain(\(d))"
+            case .promote(let p): "promote(\(String(describing: p)))"
+            case .leaveCut(let l): "leaveCut(\(String(describing: l)))"
             }
+        }
+    }
+
+    struct ComparableAnswerSource: Equatable, Sendable, CustomStringConvertible {
+        var answer: Ans
+        var source: World.Source
+        var foldFromThisDevice: Bool?
+        var foldLc: Int?
+
+        var description: String {
+            "(\(answer), \(source), own=\(String(describing: foldFromThisDevice)), lc=\(String(describing: foldLc)))"
+        }
+    }
+
+    struct ComparableActionOutcome: Equatable, Sendable, CustomStringConvertible {
+        var lc: Int
+        var outcome: Outcome
+
+        var description: String { "lc\(lc):\(outcome)" }
+    }
+
+    struct ComparableOrderSnapshot: Equatable, Sendable, CustomStringConvertible {
+        var outcomes: [ComparableActionOutcome]
+        var latestActionLc: Int?
+        var effective: ComparableAnswerSource
+        var lifted: Bool
+        var selection: ComparableAnswerSource
+        var stopActive: Bool
+
+        var description: String {
+            "Order(outcomes: \(outcomes), latestActionLc: \(String(describing: latestActionLc)), effective: \(effective), lifted: \(lifted), selection: \(selection), stopActive: \(stopActive))"
+        }
+    }
+
+    enum ComparableDrainDecision: Equatable, Sendable, CustomStringConvertible {
+        case empty
+        case blockedWaitingForRead
+        case cut(newCutLc: Int)
+        case tap(action: Action, clearStop: Bool, markRowAnsweredNothing: Bool)
+
+        var description: String {
+            switch self {
+            case .empty: "empty"
+            case .blockedWaitingForRead: "blockedWaitingForRead"
+            case .cut(let cutLc): "cut(newCutLc: \(cutLc))"
+            case .tap(let a, let clearStop, let rowNothing):
+                "tap(action: \(a), clearStop: \(clearStop), rowNothing: \(rowNothing))"
+            }
+        }
+    }
+
+    struct ComparablePromoteDecision: Equatable, Sendable, CustomStringConvertible {
+        var updatedActions: [Action]
+        var clearStop: Bool
+
+        var description: String {
+            "Promote(actions: \(updatedActions), clearStop: \(clearStop))"
+        }
+    }
+
+    struct ComparableLeaveCutDecision: Equatable, Sendable, CustomStringConvertible {
+        var cutLc: Int
+        var newLeavesCut: Int
+        var newNextLc: Int
+
+        var description: String {
+            "LeaveCut(cutLc: \(cutLc), newLeavesCut: \(newLeavesCut), newNextLc: \(newNextLc))"
         }
     }
 
@@ -442,13 +527,14 @@ enum ProductMapping {
         var stopEndOpen: [Int]
         var seen: [Int]
         var seenBoot: Int
+        var seenLcByCardID: [Int: Int]
         var goneBoot: Int?
         var ending: [Int]
         var startIntent: Int?
         var rulesHit: [String]
 
         var description: String {
-            "Reconcile(rem: \(rem), remRedacted: \(remRedacted), remFire: \(String(describing: remFire)), verificationEnd: \(String(describing: verificationEnd)), stopRemoveOpen: \(stopRemoveOpen), stopEndOpen: \(stopEndOpen), seen: \(seen), seenBoot: \(seenBoot), goneBoot: \(String(describing: goneBoot)), ending: \(ending), startIntent: \(String(describing: startIntent)), rulesHit: \(rulesHit))"
+            "Reconcile(rem: \(rem), remRedacted: \(remRedacted), remFire: \(String(describing: remFire)), verificationEnd: \(String(describing: verificationEnd)), stopRemoveOpen: \(stopRemoveOpen), stopEndOpen: \(stopEndOpen), seen: \(seen), seenBoot: \(seenBoot), seenLc: \(seenLcByCardID), goneBoot: \(String(describing: goneBoot)), ending: \(ending), startIntent: \(String(describing: startIntent)), rulesHit: \(rulesHit))"
         }
     }
 
@@ -564,6 +650,10 @@ enum ProductMapping {
         var rules: [String] = []
         if case .armed = before.rem, after.rem == .consumed { rules.append("13.3#5") }
         if before.goneBoot != after.goneBoot { rules.append("13.4#11") }
+        var seenLc: [Int: Int] = [:]
+        for c in after.cards where !c.stray {
+            if let slc = c.seenLc { seenLc[c.id] = slc }
+        }
         return ComparableReconcile(
             rem: after.rem,
             remRedacted: after.remRedacted,
@@ -573,6 +663,7 @@ enum ProductMapping {
             stopEndOpen: after.stopEndOpen,
             seen: after.seen.filter { $0 != World.strayId },
             seenBoot: after.seenBoot,
+            seenLcByCardID: seenLc,
             goneBoot: after.goneBoot,
             ending: after.ending.filter { $0 != World.strayId },
             startIntent: after.startIntent,
@@ -590,6 +681,10 @@ enum ProductMapping {
         } else {
             remFire = nil
         }
+        var seenLc: [Int: Int] = [:]
+        for (cardID, lc) in loc.seenLcByCardID {
+            if let id = modelCardID(from: cardID) { seenLc[id] = Int(lc) }
+        }
         return ComparableReconcile(
             rem: unmapRem(loc.rem, clockShift: clockShift, tickMs: bundle.tickMs),
             remRedacted: loc.remRedacted,
@@ -599,10 +694,190 @@ enum ProductMapping {
             stopEndOpen: loc.stopEndOpen.compactMap(modelCardID),
             seen: loc.seenCardIDs.compactMap(modelCardID),
             seenBoot: Int(loc.seenBoot),
+            seenLcByCardID: seenLc,
             goneBoot: loc.goneBoot.map { Int($0) },
             ending: loc.endingCardIDs.compactMap(modelCardID),
             startIntent: loc.startIntentCardID.flatMap(modelCardID),
             rulesHit: out.rulesHit
+        )
+    }
+
+    // MARK: Order & Journal-Step Comparisons (`CountdownOrder` vs `Derived.swift` / `Reducer.swift`)
+
+    static func modelOrderSnapshot(_ w: World, phone p: Int, _ cfg: Config) -> ComparableOrderSnapshot {
+        let ph = w.phones[p]
+        let f = w.fold(p, cfg)
+        let outcomes = ph.actions.map { ComparableActionOutcome(lc: $0.lc, outcome: w.outcome(p, $0, f)) }
+        let latestLc = w.latestAction(p, f)?.lc
+        let (effAns, effSrc) = w.effective(p, cfg)
+        let effIsFold: Bool = if case .fold = effSrc { true } else { false }
+        let effComparable = ComparableAnswerSource(
+            answer: effAns,
+            source: effSrc,
+            foldFromThisDevice: effIsFold ? (f.answerPhone == p) : nil,
+            foldLc: effIsFold ? (f.answerPhone == p ? f.answerLc : nil) : nil
+        )
+        let (selAns, selSrc) = w.selection(p, cfg)
+        let selIsFold: Bool = if case .fold = selSrc { true } else { false }
+        let selComparable = ComparableAnswerSource(
+            answer: selAns,
+            source: selSrc,
+            foldFromThisDevice: selIsFold ? (f.answerPhone == p) : nil,
+            foldLc: selIsFold ? (f.answerPhone == p ? f.answerLc : nil) : nil
+        )
+        return ComparableOrderSnapshot(
+            outcomes: outcomes,
+            latestActionLc: latestLc,
+            effective: effComparable,
+            lifted: w.lifted(p, cfg),
+            selection: selComparable,
+            stopActive: w.stopActive(p)
+        )
+    }
+
+    static func productOrderSnapshot(_ bundle: ProductBundle) -> ComparableOrderSnapshot {
+        let order = bundle.main.fold?.orderState ?? CountdownOrderState()
+        let outcomes = order.actions.map { action in
+            ComparableActionOutcome(
+                lc: Int(action.lc),
+                outcome: unmapOutcome(CountdownOrder.outcome(action: action, fold: order.fold))
+            )
+        }
+        let latestLc = CountdownOrder.latestAction(actions: order.actions, fold: order.fold).map { Int($0.lc) }
+        let (effAns, effSrc) = CountdownOrder.effective(actions: order.actions, fold: order.fold)
+        let lifted = CountdownOrder.lifted(cutLc: order.cutLc, actions: order.actions, fold: order.fold)
+        let (selAns, selSrc) = CountdownOrder.selection(
+            key: mainKey,
+            journal: order.journal,
+            actions: order.actions,
+            cutLc: order.cutLc,
+            fold: order.fold,
+            serverNowMs: bundle.ctx.serverNowMs
+        )
+        let stopActive = CountdownOrder.stopActive(local: bundle.main.local)
+        return ComparableOrderSnapshot(
+            outcomes: outcomes,
+            latestActionLc: latestLc,
+            effective: unmapAnswerSource(effAns, effSrc),
+            lifted: lifted,
+            selection: unmapAnswerSource(selAns, selSrc),
+            stopActive: stopActive
+        )
+    }
+
+    static func modelDrainDecision(_ w: World, phone p: Int, _ cfg: Config) -> ComparableDrainDecision {
+        let ph = w.phones[p]
+        guard let head = ph.journal.first else { return .empty }
+        if case .tap = head.kind, ph.readLc <= head.lc, ph.account == .r {
+            return .blockedWaitingForRead
+        }
+        var copy = w
+        copy.phones[p].rowAnsweredNothing = false
+        var dummyCov = Coverage()
+        copy.drain(p, cfg, &dummyCov)
+        if copy.phones[p].deliveredRow == nil {
+            copy.phones[p].rowAnsweredNothing = false
+        }
+        switch head.kind {
+        case .cut:
+            return .cut(newCutLc: copy.phones[p].cutLc ?? -1)
+        case .tap:
+            let added = copy.phones[p].actions.last!
+            let clearStop = (ph.stopLc != nil && copy.phones[p].stopLc == nil)
+            let markRowNothing = copy.phones[p].rowAnsweredNothing
+            return .tap(action: added, clearStop: clearStop, markRowAnsweredNothing: markRowNothing)
+        }
+    }
+
+    static func productDrainDecision(_ bundle: ProductBundle) -> ComparableDrainDecision {
+        let order = bundle.main.fold?.orderState ?? CountdownOrderState()
+        let head = order.journal.first
+        let clientID = head.map { actionClientID(phone: bundle.phoneIndex, lc: Int($0.lc)) } ?? ""
+        let decision = CountdownOrder.drainDecision(
+            head: head,
+            readLc: bundle.ctx.readLc,
+            isAccountSignedIn: bundle.ctx.signedInAccountTag != nil,
+            signedIn: CountdownEffects.signedIn(bundle.ctx),
+            fold: order.fold,
+            answerable: CountdownEffects.answerable(bundle.main.fold, bundle.ctx),
+            cutLc: order.cutLc,
+            stopLc: bundle.main.local.stopLc,
+            hasOwnDeliveredRow: CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx),
+            actionClientID: clientID
+        )
+        switch decision {
+        case .empty:
+            return .empty
+        case .blockedWaitingForRead:
+            return .blockedWaitingForRead
+        case .cut(_, let newCutLc):
+            return .cut(newCutLc: Int(newCutLc))
+        case .tap(let action, let clearStop, let markRowAnsweredNothing):
+            return .tap(
+                action: unmapAction(action, tickMs: bundle.tickMs),
+                clearStop: clearStop,
+                markRowAnsweredNothing: markRowAnsweredNothing
+            )
+        }
+    }
+
+    static func modelPromoteDecision(_ w: World, phone p: Int, _ cfg: Config) -> ComparablePromoteDecision? {
+        let ph = w.phones[p]
+        let f = w.fold(p, cfg)
+        guard f.held, ph.actions.contains(where: \.unread) else { return nil }
+        let valid = w.answerable(p, cfg)
+        var actions = ph.actions
+        var stopLc = ph.stopLc
+        var clearStop = false
+        for i in actions.indices where actions[i].unread {
+            actions[i].unread = false
+            if !valid {
+                actions[i].sent = .ignored
+                if stopLc == actions[i].lc {
+                    stopLc = nil
+                    clearStop = true
+                }
+            }
+        }
+        return ComparablePromoteDecision(updatedActions: actions, clearStop: clearStop)
+    }
+
+    static func productPromoteDecision(_ bundle: ProductBundle) -> ComparablePromoteDecision? {
+        let order = bundle.main.fold?.orderState ?? CountdownOrderState()
+        guard let decision = CountdownOrder.promoteDecision(
+            actions: order.actions,
+            foldHeld: order.fold.held,
+            answerable: CountdownEffects.answerable(bundle.main.fold, bundle.ctx),
+            stopLc: bundle.main.local.stopLc
+        ) else { return nil }
+        return ComparablePromoteDecision(
+            updatedActions: decision.updatedActions.map { unmapAction($0, tickMs: bundle.tickMs) },
+            clearStop: decision.clearStop
+        )
+    }
+
+    static func modelLeaveCutDecision(_ w: World, phone p: Int, _ cfg: Config) -> ComparableLeaveCutDecision? {
+        let ph = w.phones[p]
+        let f = w.fold(p, cfg)
+        guard ph.account == .r, f.leaves > ph.leavesCut else { return nil }
+        return ComparableLeaveCutDecision(
+            cutLc: ph.nextLc,
+            newLeavesCut: ph.leavesCut + 1,
+            newNextLc: ph.nextLc + 1
+        )
+    }
+
+    static func productLeaveCutDecision(_ bundle: ProductBundle) -> ComparableLeaveCutDecision? {
+        guard let decision = CountdownOrder.leaveCutDecision(
+            isAccountSignedIn: bundle.ctx.signedInAccountTag != nil,
+            leavesSeen: bundle.leavesSeen,
+            leavesCut: bundle.leavesCut,
+            nextLc: bundle.ctx.nextLc
+        ) else { return nil }
+        return ComparableLeaveCutDecision(
+            cutLc: Int(decision.cutLc),
+            newLeavesCut: decision.newLeavesCut,
+            newNextLc: Int(decision.newNextLc)
         )
     }
 
@@ -649,29 +924,173 @@ enum ProductMapping {
 
     // MARK: Private Conversion Helpers
 
+    private static func actionClientID(phone p: Int, lc: Int) -> String {
+        "p\(p)-lc\(lc)"
+    }
+
+    private static func mapAns(_ a: Ans) -> CountdownJournalAnswer {
+        switch a {
+        case .inn: .going
+        case .late: .late
+        case .cant: .out
+        case .none: .none
+        }
+    }
+
+    private static func unmapAns(_ a: CountdownJournalAnswer) -> Ans {
+        switch a {
+        case .going: .inn
+        case .late: .late
+        case .out: .cant
+        case .none: .none
+        }
+    }
+
+    private static func mapSent(_ s: Action.Sent) -> CountdownActionSentState {
+        switch s {
+        case .queued: .queued
+        case .inFlight: .inFlight
+        case .sent(let seq): .sent(seq: UInt64(seq))
+        case .refused: .refused
+        case .dropped: .dropped
+        case .ignored: .ignored
+        }
+    }
+
+    private static func unmapSent(_ s: CountdownActionSentState) -> Action.Sent {
+        switch s {
+        case .queued: .queued
+        case .inFlight: .inFlight
+        case .sent(let seq): .sent(Int(seq))
+        case .refused: .refused
+        case .dropped: .dropped
+        case .ignored: .ignored
+        }
+    }
+
+    private static func unmapOutcome(_ o: CountdownActionOutcome) -> Outcome {
+        switch o {
+        case .pending: .pending
+        case .landed: .landed
+        case .refused: .refused
+        case .droppedLate: .late
+        case .ignored: .ignored
+        }
+    }
+
+    private static func unmapAnswerSource(
+        _ ans: CountdownJournalAnswer,
+        _ src: CountdownEffectiveSource
+    ) -> ComparableAnswerSource {
+        switch src {
+        case .none:
+            ComparableAnswerSource(answer: unmapAns(ans), source: .none, foldFromThisDevice: nil, foldLc: nil)
+        case .action(let lc):
+            ComparableAnswerSource(answer: unmapAns(ans), source: .action(Int(lc)), foldFromThisDevice: nil, foldLc: nil)
+        case .fold(let seq, let fromThisDevice, let lc):
+            ComparableAnswerSource(
+                answer: unmapAns(ans),
+                source: .fold(Int(seq)),
+                foldFromThisDevice: fromThisDevice,
+                foldLc: lc.map(Int.init)
+            )
+        case .tap(let lc):
+            ComparableAnswerSource(answer: unmapAns(ans), source: .tap(Int(lc)), foldFromThisDevice: nil, foldLc: nil)
+        }
+    }
+
+    private static func mapJournalEntry(
+        _ e: Entry, tapLog: [TapRecord], tickMs: UInt64
+    ) -> CountdownJournalEntry {
+        let kind: CountdownJournalEntry.Kind = switch e.kind {
+        case .cut:
+            .cut(CountdownJournalCut(scope: .chat, key: mainKey))
+        case .tap(let v, let moment, let postEnd, let unread):
+            .tap(CountdownJournalTap(
+                key: mainKey,
+                answer: mapAns(v),
+                momentServerMs: moment.map { toMs($0, tickMs: tickMs) },
+                fromRow: tapLog.first(where: { $0.lc == e.lc })?.fromRow ?? false,
+                postEnd: postEnd,
+                unread: unread
+            ))
+        }
+        return CountdownJournalEntry(lc: Int64(e.lc), kind: kind, lost: e.lost)
+    }
+
+    private static func mapAction(
+        _ a: Action, phone p: Int, tapLog: [TapRecord], tickMs: UInt64
+    ) -> CountdownActionRecord {
+        CountdownActionRecord(
+            lc: Int64(a.lc),
+            key: mainKey,
+            clientID: actionClientID(phone: p, lc: a.lc),
+            value: mapAns(a.value),
+            momentServerMs: a.moment.map { toMs($0, tickMs: tickMs) },
+            sentState: mapSent(a.sent),
+            postEnd: a.postEnd,
+            unread: a.unread,
+            fromRow: tapLog.first(where: { $0.lc == a.lc })?.fromRow ?? false
+        )
+    }
+
+    private static func unmapAction(_ a: CountdownActionRecord, tickMs: UInt64) -> Action {
+        Action(
+            lc: Int(a.lc),
+            value: unmapAns(a.value),
+            moment: a.momentServerMs.map { fromMs($0, tickMs: tickMs) },
+            sent: unmapSent(a.sentState),
+            postEnd: a.postEnd,
+            unread: a.unread
+        )
+    }
+
+    private static func mapOrderFold(
+        _ w: World, phone p: Int, fold f: Fold, tickMs: UInt64
+    ) -> CountdownOrderFold {
+        let stored = w.phones[p].stored
+        var storedOwnClientIDs = Set<String>()
+        var countedOwnClientIDs = Set<String>()
+        var storedSeqs = Set<UInt64>()
+        var countedSeqs = Set<UInt64>()
+        for k in w.server.log.indices where stored & (1 << UInt64(k)) != 0 {
+            let bit: UInt64 = 1 << UInt64(k)
+            let isCounted = (f.counted & bit) != 0
+            storedSeqs.insert(UInt64(k))
+            if isCounted { countedSeqs.insert(UInt64(k)) }
+            if case .answer(_, let q, let lc) = w.server.log[k].kind, q == p {
+                let cid = actionClientID(phone: p, lc: lc)
+                storedOwnClientIDs.insert(cid)
+                if isCounted { countedOwnClientIDs.insert(cid) }
+            }
+        }
+        let ownAnswer: CountdownOrderFold.OwnAnswer? = f.answerSeq.map { seq in
+            CountdownOrderFold.OwnAnswer(
+                answer: mapAns(f.answer),
+                seq: UInt64(seq),
+                atServerMs: toMs(f.answerAt, tickMs: tickMs),
+                fromThisDevice: f.answerPhone == p,
+                lc: f.answerPhone == p ? Int64(f.answerLc) : nil
+            )
+        }
+        return CountdownOrderFold(
+            held: f.held,
+            state: mapCState(f.state),
+            endServerMs: toMs(f.end, tickMs: tickMs),
+            storedOwnEventClientIDs: storedOwnClientIDs,
+            countedOwnEventClientIDs: countedOwnClientIDs,
+            storedEventSeqs: storedSeqs,
+            countedEventSeqs: countedSeqs,
+            ownAnswer: ownAnswer
+        )
+    }
+
     private static func mapCState(_ s: CState) -> CountdownFoldSnapshot.State {
         switch s {
         case .running: .running
         case .cancelled: .cancelled
         case .replaced: .replaced
         case .unsent: .unsent
-        }
-    }
-
-    /// Assigns `effectiveAnswer` and `selectionAnswer` via contextual member lookup so
-    /// `CountdownModelTests` does not need a direct `MessagesCore` dependency.
-    private static func setFoldAnswers(_ fold: inout CountdownFoldSnapshot, effective: Ans, selection: Ans) {
-        switch effective {
-        case .inn: fold.effectiveAnswer = .going
-        case .late: fold.effectiveAnswer = .late
-        case .cant: fold.effectiveAnswer = .out
-        case .none: fold.effectiveAnswer = nil
-        }
-        switch selection {
-        case .inn: fold.selectionAnswer = .going
-        case .late: fold.selectionAnswer = .late
-        case .cant: fold.selectionAnswer = .out
-        case .none: fold.selectionAnswer = nil
         }
     }
 
@@ -982,7 +1401,13 @@ enum ProductMapping {
                 id: id, contentE: content.e, contentZ: content.z,
                 stamp: stamp, staleWall: stale, rule: rule
             )
-        case .reconcile, .signOutFinish, .drain, .promote, .leaveCut:
+        case .drain:
+            return .drain(modelDrainDecision(w, phone: p, cfg))
+        case .promote:
+            return .promote(modelPromoteDecision(w, phone: p, cfg))
+        case .leaveCut:
+            return .leaveCut(modelLeaveCutDecision(w, phone: p, cfg))
+        case .reconcile, .signOutFinish:
             return nil
         }
     }
@@ -1079,7 +1504,7 @@ enum ProductMapping {
             return 4
         case .cardEnd(_, _, let rule):
             return 5 + endRulePriority(rule)
-        case .writeRecord, .deleteRecord, .cardStart, .cardRedraw:
+        case .writeRecord, .deleteRecord, .cardStart, .cardRedraw, .drain, .promote, .leaveCut:
             return 20
         }
     }

@@ -2,14 +2,19 @@ import Foundation
 @testable import Messages
 import Testing
 
-/// Differential proof of the L2 countdown effects port (`CountdownEffects` in `Messages` vs. the
-/// executable model in `Model/`). Runs the same seeded random walks as `ExplorerTests` (following
-/// `ExplorerTests.Cap` via `PLAIN_COUNTDOWN_MODEL`: quick by default, smoke under `smoke`, full
-/// under `full`, slow under `slow`) and compares model vs. product at every state for every phone:
+/// Differential proof of the countdown effects and order core (`CountdownEffects` +
+/// `CountdownOrder` in `Messages` vs. the executable model in `Model/`). Runs the same seeded
+/// random walks as `ExplorerTests` (following `ExplorerTests.Cap` via `PLAIN_COUNTDOWN_MODEL`:
+/// quick by default, smoke under `smoke`, full under `full`, slow under `slow`) and compares
+/// model vs. product at every state for every phone:
+/// - `CountdownOrder`: `outcome`, `latestAction`, `effective` (answer + source), `lifted`,
+///   `selection` (answer + source), `stopActive`, `drainDecision`, `promoteDecision`, and
+///   `leaveCutDecision`
 /// - `desired` (request, add, rowGoes, ends with rules, needRecord, start)
 /// - `effectWork` across all 5 `Scope`s and all 3 `Reach`es
 /// - `owedAtOnce` and `stopStep` across all 3 `Reach`es
-/// - `reconciled`, `recordIntent`, and `recordResult` at every event where the model invokes them
+/// - `reconciled`, `recordIntent`, `recordResult`, `.drain`, `.promote`, and `.leaveCut` at every
+///   event where the model invokes them
 /// - 2 s tolerance invariance on whole-tick inputs (`CountdownChoices.dueWindowMs`)
 /// - rule-name coverage against `Rules.swift` so the differential comparison is provably non-vacuous
 @Suite struct DifferentialTests {
@@ -219,6 +224,13 @@ import Testing
         var walksRun = 0
         var statesCompared = 0
         var phoneStatesCompared = 0
+        var orderChecks = 0
+        var drainDecisionChecks = 0
+        var promoteDecisionChecks = 0
+        var leaveCutDecisionChecks = 0
+        var drainEventChecks = 0
+        var promoteEventChecks = 0
+        var leaveCutEventChecks = 0
         var intentChecks = 0
         var resultChecks = 0
         var reconcileChecks = 0
@@ -330,12 +342,42 @@ import Testing
                 var leaveCfg = tierACfg
                 leaveCfg.families.insert(.member)
                 leaveCfg.budget.membership = 1
+                let leaveGoalCfg = leaveCfg
                 let (_, p0In, p0Prefix) = Explorer.seeds(leaveCfg)[2]
                 firstMismatch = runDifferentialPrefix(
                     label: "deterministic conversation leave", cfg: leaveCfg, from: p0In, prefix: p0Prefix,
                     goals: [.event(.member(.leave, 0))], settle: true,
                     checkTolerance: true, stats: &stats
                 )
+                // Round 7 moved `leavesCut += 1` synchronously into `World.store` (`Reducer.swift:881`,
+                // `G11.leaveCutAtStore`), so `f.leaves > ph.leavesCut` is never produced by `World.enabled`
+                // alone. Build the stored-leave state via `Explorer.drive`, then rewind `leavesCut` to 0
+                // (modeling crash recovery between storing `leaves_seen` and journaling `.cut`,
+                // `build/l3b-design-plan.md §4.3`) so `.leaveCut` (`Reducer.swift:156, 1458-1464`) and
+                // `CountdownOrder.leaveCutDecision` execute differentially end-to-end.
+                if firstMismatch == nil {
+                    var wLeave = p0In
+                    var leaveCov = Coverage()
+                    let leftDrove = Explorer.drive(
+                        &wLeave, leaveGoalCfg, goals: [.event(.member(.leave, 0))], cov: &leaveCov,
+                        label: "prepare stored leave for leaveCut"
+                    ) { _ in true }
+                    #expect(leftDrove)
+                    if leftDrove {
+                        Explorer.settlePhone(&wLeave, leaveGoalCfg, phone: 0, cov: &leaveCov, label: "settle stored leave") { _ in true }
+                        wLeave.phones[0].leavesCut = 0
+                        firstMismatch = runDifferentialPrefix(
+                            label: "deterministic leaveCut recovery", cfg: leaveGoalCfg,
+                            from: wLeave, prefix: p0Prefix + [.member(.leave, 0)],
+                            goals: [
+                                Explorer.Goal("p0 runs leaveCut for uncut stored leave") { w, ev in
+                                    ev == .appStep(0) && w.queueWork(0, leaveGoalCfg) == .leaveCut
+                                },
+                            ],
+                            settle: true, checkTolerance: true, stats: &stats
+                        )
+                    }
+                }
             }
             if firstMismatch == nil {
                 let tierBCfg: Config = {
@@ -357,17 +399,58 @@ import Testing
                     settle: true, checkTolerance: true, stats: &stats
                 )
             }
+            if firstMismatch == nil {
+                // Deterministic unread-tap drain + promote prefixes (both valid and void/invalid
+                // with stop-clear) so `.promote` and `.drain` execute even at `quick`.
+                for isVoid in [false, true] {
+                    guard firstMismatch == nil else { break }
+                    var unreadCfg = Config()
+                    unreadCfg.tierB = false
+                    unreadCfg.voidCountdown = isVoid
+                    unreadCfg.families = [.tick, .deliver, .tap, .appStep, .fast, .dispatch, .crash, .launch]
+                    unreadCfg.tapValues = [.inn, .cant]
+                    unreadCfg.individualDelivery = false
+                    unreadCfg.phoneOneFull = false
+                    unreadCfg.budget = Budget(taps: 2, crashes: 1)
+                    let goalCfg = unreadCfg
+                    let (_, startSeed, startPrefix) = Explorer.seeds(unreadCfg)[0]
+                    firstMismatch = runDifferentialPrefix(
+                        label: isVoid ? "deterministic void unread promote" : "deterministic valid unread promote",
+                        cfg: unreadCfg, from: startSeed, prefix: startPrefix,
+                        goals: [
+                            .event(.tap(0, .cant)),
+                            .event(.readStart(0)),
+                            .event(.readTimeout(0)),
+                            Explorer.Goal("p0 drains unread Can't") { w, ev in
+                                ev == .appStep(0) && w.queueWork(0, goalCfg) == .drain
+                            },
+                            .event(.readStart(0)),
+                            .event(.queueRead(0)),
+                            Explorer.Goal("p0 promotes unread Can't") { w, ev in
+                                ev == .appStep(0) && w.queueWork(0, goalCfg) == .promote
+                            },
+                        ],
+                        settle: true, checkTolerance: true, stats: &stats
+                    )
+                }
+            }
         }
 
         print(
             "differential (\(ExplorerTests.cap)): \(stats.walksRun) walks, \(stats.statesCompared) states "
-                + "(\(stats.phoneStatesCompared) phone-states, \(stats.toleranceChecks) 2s-tolerance checks, "
+                + "(\(stats.phoneStatesCompared) phone-states, \(stats.orderChecks) order, "
+                + "\(stats.drainEventChecks) drain/\(stats.promoteEventChecks) promote/\(stats.leaveCutEventChecks) leaveCut events, "
+                + "\(stats.toleranceChecks) 2s-tolerance checks, "
                 + "\(stats.reconcileChecks) reconciled, \(stats.intentChecks) recordIntent, \(stats.resultChecks) recordResult); "
                 + "matched rules (\(stats.productRulesHit.count)): \(stats.productRulesHit.sorted().joined(separator: " "))"
         )
 
         #expect(firstMismatch == nil, "\(firstMismatch?.description ?? "")")
         #expect(stats.statesCompared > 0)
+        #expect(stats.orderChecks > 0)
+        #expect(stats.drainEventChecks > 0)
+        #expect(stats.promoteEventChecks > 0)
+        #expect(stats.leaveCutEventChecks > 0)
 
         // Coverage: every rule name in `Rules.swift` reached by the walk that belongs to the pure
         // core (or `recordResult` arming `#1`/`#7`) must have been produced by the product core on
@@ -898,6 +981,60 @@ import Testing
             )
         }
 
+        // 0. `CountdownOrder` derivations (`outcome`, `latestAction`, `effective`, `lifted`,
+        //    `selection`, `stopActive`) and `.drain`/`.promote`/`.leaveCut` decisions on every state.
+        let mOrder = ProductMapping.modelOrderSnapshot(w, phone: p, cfg)
+        let pOrder = ProductMapping.productOrderSnapshot(bundle)
+        stats.orderChecks += 1
+        if mOrder != pOrder {
+            return fail("order", model: "\(mOrder)", product: "\(pOrder)")
+        }
+        if let tolBundle {
+            let tOrder = ProductMapping.productOrderSnapshot(tolBundle)
+            if tOrder != pOrder {
+                return fail("2sTolerance.order", model: "\(pOrder)", product: "\(tOrder)")
+            }
+        }
+
+        let mDrain = ProductMapping.modelDrainDecision(w, phone: p, cfg)
+        let pDrain = ProductMapping.productDrainDecision(bundle)
+        stats.drainDecisionChecks += 1
+        if mDrain != pDrain {
+            return fail("drainDecision", model: "\(mDrain)", product: "\(pDrain)")
+        }
+        if let tolBundle {
+            let tDrain = ProductMapping.productDrainDecision(tolBundle)
+            if tDrain != pDrain {
+                return fail("2sTolerance.drainDecision", model: "\(pDrain)", product: "\(tDrain)")
+            }
+        }
+
+        let mPromote = ProductMapping.modelPromoteDecision(w, phone: p, cfg)
+        let pPromote = ProductMapping.productPromoteDecision(bundle)
+        stats.promoteDecisionChecks += 1
+        if mPromote != pPromote {
+            return fail("promoteDecision", model: String(describing: mPromote), product: String(describing: pPromote))
+        }
+        if let tolBundle {
+            let tPromote = ProductMapping.productPromoteDecision(tolBundle)
+            if tPromote != pPromote {
+                return fail("2sTolerance.promoteDecision", model: String(describing: pPromote), product: String(describing: tPromote))
+            }
+        }
+
+        let mLeaveCut = ProductMapping.modelLeaveCutDecision(w, phone: p, cfg)
+        let pLeaveCut = ProductMapping.productLeaveCutDecision(bundle)
+        stats.leaveCutDecisionChecks += 1
+        if mLeaveCut != pLeaveCut {
+            return fail("leaveCutDecision", model: String(describing: mLeaveCut), product: String(describing: pLeaveCut))
+        }
+        if let tolBundle {
+            let tLeaveCut = ProductMapping.productLeaveCutDecision(tolBundle)
+            if tLeaveCut != pLeaveCut {
+                return fail("2sTolerance.leaveCutDecision", model: String(describing: pLeaveCut), product: String(describing: tLeaveCut))
+            }
+        }
+
         // 1. `desired` (+ 2 s tolerance invariance)
         let mDes = ProductMapping.modelDesired(w, phone: p, cfg)
         let pDes = ProductMapping.productDesired(bundle, cardOrder: cardOrder)
@@ -1114,16 +1251,16 @@ import Testing
         }
 
         // Reconcile isolation (G12): foreign request, delivered row, and live cards on the same key
-        // must never mutate `"other"`'s `rem`, `seenCardIDs`, `seenDrainByCardID`, or `goneBoot`.
+        // must never mutate `"other"`'s `rem`, `seenCardIDs`, `seenLcByCardID`, or `goneBoot`.
         let otherRec = CountdownEffects.reconciled(otherBundle.main, otherBundle.ctx)
         if otherRec.local.rem != .none {
             return fail("\(tag).reconciled.rem", ".none (G12 isolated)", "\(otherRec.local.rem)")
         }
-        if !otherRec.local.seenCardIDs.isEmpty || !otherRec.local.seenDrainByCardID.isEmpty || otherRec.local.goneBoot != nil {
+        if !otherRec.local.seenCardIDs.isEmpty || !otherRec.local.seenLcByCardID.isEmpty || otherRec.local.goneBoot != nil {
             return fail(
                 "\(tag).reconciled.cards",
-                "seen=[], seenDrain=[:], goneBoot=nil",
-                "seen=\(otherRec.local.seenCardIDs), seenDrain=\(otherRec.local.seenDrainByCardID), goneBoot=\(String(describing: otherRec.local.goneBoot))"
+                "seen=[], seenLc=[:], goneBoot=nil",
+                "seen=\(otherRec.local.seenCardIDs), seenLc=\(otherRec.local.seenLcByCardID), goneBoot=\(String(describing: otherRec.local.goneBoot))"
             )
         }
         // Conversely, if `"other"` had `.armed` locally while only R's foreign request sits on the
@@ -1213,6 +1350,93 @@ import Testing
                 stats.resultChecks += 1
                 if mFired != pFired { return fail(p, "event.signOutFinish.callResultInputs", model: "fired=\(mFired)", product: "fired=\(pFired)") }
                 if mRem != pRem { return fail(p, "event.signOutFinish.recordResult", model: "\(mRem)", product: "\(pRem)") }
+            case .drain:
+                var after = w
+                var dummyCov = Coverage()
+                after.apply(.appStep(p), cfg, &dummyCov)
+                let afterPh = after.phones[p]
+                let pDrain = ProductMapping.productDrainDecision(bundle)
+                stats.drainEventChecks += 1
+                switch pDrain {
+                case .cut(let newCutLc):
+                    if afterPh.cutLc != newCutLc || afterPh.actions != ph.actions {
+                        return fail(
+                            p, "event.drain.cut",
+                            model: "cutLc=\(String(describing: afterPh.cutLc)), actions=\(afterPh.actions)",
+                            product: "cutLc=\(newCutLc), actions=\(ph.actions)"
+                        )
+                    }
+                case .tap(let action, let clearStop, let markRowAnsweredNothing):
+                    let expectedActions = ph.actions + [action]
+                    let expectedStopLc: Int? = clearStop ? nil : ph.stopLc
+                    let expectedStopMark = clearStop ? false : ph.stopMark
+                    let expectedStopRemoveOpen = clearStop ? false : ph.stopRemoveOpen
+                    let expectedStopEndOpen = clearStop ? [] : ph.stopEndOpen
+                    let expectedRowNothing = ph.rowAnsweredNothing || markRowAnsweredNothing
+                    if afterPh.actions != expectedActions
+                        || afterPh.stopLc != expectedStopLc
+                        || afterPh.stopMark != expectedStopMark
+                        || afterPh.stopRemoveOpen != expectedStopRemoveOpen
+                        || afterPh.stopEndOpen != expectedStopEndOpen
+                        || afterPh.rowAnsweredNothing != expectedRowNothing
+                    {
+                        return fail(
+                            p, "event.drain.tap",
+                            model: "actions=\(afterPh.actions), stopLc=\(String(describing: afterPh.stopLc)), stopMark=\(afterPh.stopMark), stopRemoveOpen=\(afterPh.stopRemoveOpen), stopEndOpen=\(afterPh.stopEndOpen), rowNothing=\(afterPh.rowAnsweredNothing)",
+                            product: "actions=\(expectedActions), stopLc=\(String(describing: expectedStopLc)), stopMark=\(expectedStopMark), stopRemoveOpen=\(expectedStopRemoveOpen), stopEndOpen=\(expectedStopEndOpen), rowNothing=\(expectedRowNothing)"
+                        )
+                    }
+                case .empty, .blockedWaitingForRead:
+                    return fail(p, "event.drain.unexpected", model: "drain ran", product: "\(pDrain)")
+                }
+            case .promote:
+                var after = w
+                var dummyCov = Coverage()
+                after.apply(.appStep(p), cfg, &dummyCov)
+                let afterPh = after.phones[p]
+                let pPromote = ProductMapping.productPromoteDecision(bundle)
+                stats.promoteEventChecks += 1
+                guard let pPromote else {
+                    return fail(p, "event.promote.unexpected", model: "promote ran", product: "nil")
+                }
+                let expectedStopLc: Int? = pPromote.clearStop ? nil : ph.stopLc
+                let expectedStopMark = pPromote.clearStop ? false : ph.stopMark
+                let expectedStopRemoveOpen = pPromote.clearStop ? false : ph.stopRemoveOpen
+                let expectedStopEndOpen = pPromote.clearStop ? [] : ph.stopEndOpen
+                if afterPh.actions != pPromote.updatedActions
+                    || afterPh.stopLc != expectedStopLc
+                    || afterPh.stopMark != expectedStopMark
+                    || afterPh.stopRemoveOpen != expectedStopRemoveOpen
+                    || afterPh.stopEndOpen != expectedStopEndOpen
+                {
+                    return fail(
+                        p, "event.promote",
+                        model: "actions=\(afterPh.actions), stopLc=\(String(describing: afterPh.stopLc)), stopMark=\(afterPh.stopMark), stopRemoveOpen=\(afterPh.stopRemoveOpen), stopEndOpen=\(afterPh.stopEndOpen)",
+                        product: "actions=\(pPromote.updatedActions), stopLc=\(String(describing: expectedStopLc)), stopMark=\(expectedStopMark), stopRemoveOpen=\(expectedStopRemoveOpen), stopEndOpen=\(expectedStopEndOpen)"
+                    )
+                }
+            case .leaveCut:
+                var after = w
+                var dummyCov = Coverage()
+                after.apply(.appStep(p), cfg, &dummyCov)
+                let afterPh = after.phones[p]
+                let pLeaveCut = ProductMapping.productLeaveCutDecision(bundle)
+                stats.leaveCutEventChecks += 1
+                guard let pLeaveCut else {
+                    return fail(p, "event.leaveCut.unexpected", model: "leaveCut ran", product: "nil")
+                }
+                let appendedCut = afterPh.journal.last == Entry(lc: pLeaveCut.cutLc, kind: .cut)
+                if !appendedCut
+                    || afterPh.leavesCut != pLeaveCut.newLeavesCut
+                    || afterPh.cutLc != pLeaveCut.cutLc
+                    || afterPh.nextLc != pLeaveCut.newNextLc
+                {
+                    return fail(
+                        p, "event.leaveCut",
+                        model: "journalLast=\(String(describing: afterPh.journal.last)), leavesCut=\(afterPh.leavesCut), cutLc=\(String(describing: afterPh.cutLc)), nextLc=\(afterPh.nextLc)",
+                        product: "\(pLeaveCut)"
+                    )
+                }
             case .begin(let kind, _):
                 switch kind {
                 case .remAdd where !ph.stopMark && !ph.nseMark, .remRemove:

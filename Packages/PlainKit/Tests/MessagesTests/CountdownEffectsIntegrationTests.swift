@@ -571,7 +571,8 @@ import Testing
         await runner1.waitUntilIdle()
 
         let snapAfterSighting = await facts1.snapshot()
-        #expect(snapAfterSighting.localByKey["unmatched-k1"]?.seenDrainByCardID[pushed.id] == genWhileDraining)
+        #expect(snapAfterSighting.localByKey["unmatched-k1"]?.seenLcByCardID[pushed.id] == Int64(genWhileDraining))
+        #expect(snapAfterSighting.mappedFullReadLc < Int64(genWhileDraining))
         let liveIDsAfterSighting = activityKit.liveSnapshot().map { $0.id }
         #expect(liveIDsAfterSighting == [pushed.id])
         #expect(!rules1.snapshot().contains(CountdownEffectsRule.cardUnmatchedEnded))
@@ -585,7 +586,7 @@ import Testing
         #expect(inFlightResult == true)
 
         // Fail any new catch-up drain, then run a pass: the drain that started BEFORE sighting
-        // completed (`completed == genWhileDraining == seenDrain`), which MUST NOT qualify!
+        // completed (`fullReadLc == Int64(genWhileDraining) - 1 < seenLc`), which MUST NOT qualify!
         await server.fail("/v1/queue", times: 10, of: "ben")
         await runner1.runPassAndWait()
 
@@ -619,7 +620,8 @@ import Testing
         let snapBeforeLaunch = await facts2.snapshot()
         #expect(snapBeforeLaunch.drainStartGeneration == 0)
         #expect(snapBeforeLaunch.completedDrainStartGeneration == 0)
-        #expect(snapBeforeLaunch.localByKey["unmatched-k1"]?.seenDrainByCardID[pushed.id] == 0)
+        #expect(snapBeforeLaunch.mappedFullReadLc == -1)
+        #expect(snapBeforeLaunch.localByKey["unmatched-k1"]?.seenLcByCardID[pushed.id] == 0)
         #expect(snapBeforeLaunch.leftKeys.contains(seenKey))
         #expect(!snapBeforeLaunch.leftKeys.contains("unmatched-k1"))
 
@@ -629,7 +631,8 @@ import Testing
 
         let snapAfterLaunch = await facts2.snapshot()
         #expect(snapAfterLaunch.completedDrainStartGeneration == 0)
-        #expect(snapAfterLaunch.localByKey["unmatched-k1"]?.seenDrainByCardID[pushed.id] == 0)
+        #expect(snapAfterLaunch.mappedFullReadLc == -1)
+        #expect(snapAfterLaunch.localByKey["unmatched-k1"]?.seenLcByCardID[pushed.id] == 0)
         let liveIDsAfterLaunch = activityKit.liveSnapshot().map { $0.id }
         #expect(liveIDsAfterLaunch == [pushed.id])
         #expect(!rules2.snapshot().contains(CountdownEffectsRule.cardUnmatchedEnded))
@@ -1270,7 +1273,7 @@ import Testing
         // removes `k2`'s delivered row and completes, `k2`'s row/card local state is cleared.
         #expect(baseFacts.localState(for: "k2").chatOpened == false)
         #expect(baseFacts.localState(for: "k2").seenCardIDs.isEmpty)
-        #expect(baseFacts.localState(for: "k2").seenDrainByCardID.isEmpty)
+        #expect(baseFacts.localState(for: "k2").seenLcByCardID.isEmpty)
         #expect(baseFacts.currentSnapshot().signedInAccountTag == nil)
         #expect(baseFacts.currentSnapshot().signOutOpenForAccountTag == nil)
         #expect(notifications.pendingSnapshot().isEmpty)
@@ -2694,7 +2697,7 @@ import Testing
                 signedInAccountTag: signedInTag, signOutOpenForAccountTag: nil,
                 serverNowMs: nowMs, wallNowMs: nowMs, bootSession: 1,
                 isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
-                showPreviewsAlways: true, startRefused: false, drainsCompleted: 1, openConversationID: nil
+                showPreviewsAlways: true, startRefused: false, readLc: 0, fullReadLc: 0, nextLc: 1, openConversationID: nil
             )
 
             let ownStopSpecs: [(key: String, conv: String, label: String, offsetMs: UInt64)] = [
@@ -2740,7 +2743,7 @@ import Testing
                     CountdownLocalState(
                         rem: .armed, remFireServerMs: fold.endServerMs, remRedacted: false,
                         verificationEndServerMs: fold.endServerMs, seenCardIDs: [cardID],
-                        seenBoot: 1, seenDrainByCardID: [cardID: 1]
+                        seenBoot: 1, seenLcByCardID: [cardID: 1]
                     ),
                     for: fold.key
                 )
@@ -3610,7 +3613,7 @@ import Testing
                 signedInAccountTag: "acctB", signOutOpenForAccountTag: nil,
                 serverNowMs: nowMs, wallNowMs: nowMs, bootSession: 1,
                 isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
-                showPreviewsAlways: true, startRefused: false, drainsCompleted: 1, openConversationID: nil
+                showPreviewsAlways: true, startRefused: false, readLc: 0, fullReadLc: 0, nextLc: 1, openConversationID: nil
             )
 
             let f1 = Self.makeFold(
@@ -3677,7 +3680,7 @@ import Testing
                         verificationEndServerMs: fold.endServerMs,
                         seenCardIDs: [cardID],
                         seenBoot: 1,
-                        seenDrainByCardID: [cardID: 1]
+                        seenLcByCardID: [cardID: 1]
                     ),
                     for: fold.key
                 )

@@ -166,7 +166,7 @@ public enum CountdownEffects {
             label: showWords ? fold.label : nil,
             senderName: (showWords && !fold.isMine) ? fold.senderName : nil,
             startServerMs: fold.startServerMs,
-            selection: fold.selectionAnswer,
+            selection: resolvedSelectionAnswer(fold, ctx),
             buttons: !fold.isMine && running(fold, ctx) && answerable(fold, ctx),
             serverMinusWallMs: serverMinusWallMs(ctx) ?? 0,
             goingNames: showWords ? fold.goingNames : [],
@@ -272,19 +272,56 @@ public enum CountdownEffects {
             && !(f.isMine && f.senderLeft)
     }
 
+    /// Effective answer derived via `CountdownOrder` when `fold.orderState` is present, falling
+    /// back to the legacy L2 snapshot field while the live engine still supplies L2 snapshots.
+    static func resolvedEffectiveAnswer(_ fold: CountdownFoldSnapshot) -> CountdownAnswer? {
+        if let order = fold.orderState {
+            return CountdownOrder.effective(actions: order.actions, fold: order.fold).answer.countdownAnswer
+        }
+        return fold.effectiveAnswer
+    }
+
+    /// Selection derived via `CountdownOrder` when `fold.orderState` is present, falling back to
+    /// the legacy L2 snapshot field while the live engine still supplies L2 snapshots.
+    static func resolvedSelectionAnswer(
+        _ fold: CountdownFoldSnapshot,
+        _ ctx: CountdownPhoneContext
+    ) -> CountdownAnswer? {
+        if let order = fold.orderState {
+            return CountdownOrder.selection(
+                key: fold.key,
+                journal: order.journal,
+                actions: order.actions,
+                cutLc: order.cutLc,
+                fold: order.fold,
+                serverNowMs: ctx.serverNowMs
+            ).answer.countdownAnswer
+        }
+        return fold.selectionAnswer
+    }
+
+    /// Lift predicate derived via `CountdownOrder.lifted` when `fold.orderState` is present,
+    /// falling back to `!fold.isSuppressed` while the live engine still supplies L2 snapshots.
+    static func resolvedLifted(_ fold: CountdownFoldSnapshot) -> Bool {
+        if let order = fold.orderState {
+            return CountdownOrder.lifted(cutLc: order.cutLc, actions: order.actions, fold: order.fold)
+        }
+        return !fold.isSuppressed
+    }
+
     /// `Answerable` and not suppressed by a leave/block cut without a lift (ports
     /// `Derived.eligible`, §13.6, G11).
     static func eligible(_ fold: CountdownFoldSnapshot?, _ ctx: CountdownPhoneContext) -> Bool {
         guard let f = fold else { return false }
-        return answerable(f, ctx) && !f.isSuppressed
+        return answerable(f, ctx) && resolvedLifted(f)
     }
 
     /// Effective answer is In or Late, or sender's own countdown, with no local stop holding
     /// (ports `Derived.asked`, §13.6).
     static func asked(_ fold: CountdownFoldSnapshot?, _ local: CountdownLocalState) -> Bool {
-        guard let f = fold, !local.stopMark else { return false }
+        guard let f = fold, !CountdownOrder.stopActive(local: local) else { return false }
         if f.isMine { return true }
-        return f.effectiveAnswer?.asksForReminder ?? false
+        return resolvedEffectiveAnswer(f)?.asksForReminder ?? false
     }
 
     /// `Eligible` and `Asked`; a sender's provisional (unaccepted) countdown never wants a reminder
@@ -333,8 +370,8 @@ public enum CountdownEffects {
     ) -> Bool {
         guard let f = input.fold, !input.conversationDeleted, !input.senderBlocked else { return false }
         guard eligible(f, ctx),
-              f.effectiveAnswer != .out,
-              !input.local.stopMark,
+              resolvedEffectiveAnswer(f) != .out,
+              !CountdownOrder.stopActive(local: input.local),
               asked(f, input.local) || (pushed && !f.isMuted),
               !gone(input.local, ctx)
         else { return false }
@@ -423,7 +460,7 @@ public enum CountdownEffects {
             why = .notSignedIn
         } else if input.local.nseMark {
             why = .nseMark
-        } else if input.local.stopMark {
+        } else if CountdownOrder.stopActive(local: input.local) {
             why = .stopMark
         } else if !w && held {
             why = signOutOpenHere ? .signOut : .wantsEnded
@@ -481,8 +518,8 @@ public enum CountdownEffects {
             }
         }
 
-        // Row 8a: missing/wrong account, signed out, or stop mark on this countdown.
-        for c in input.liveCards where !belongsToSignedInAccount(c.accountTag, ctx) || (c.key == input.key && input.local.stopMark) {
+        // Row 8a: missing/wrong account, signed out, or stop active on this countdown.
+        for c in input.liveCards where !belongsToSignedInAccount(c.accountTag, ctx) || (c.key == input.key && CountdownOrder.stopActive(local: input.local)) {
             appendEnd(c.id, CountdownEffectsRule.cardWrongAccountOrStop)
         }
 
@@ -497,12 +534,12 @@ public enum CountdownEffects {
 
         let foldGoneStop = isFoldGoneStop(input)
 
-        // Row 8: unmatched pushed card ends once a full queue drain whose start generation is
-        // later than Plain's first sighting has completed (`completedDrainStartGeneration > seenDrain`).
+        // Row 8: an unmatched pushed card is kept until a queue read that began after Plain first
+        // saw it has reached the head (`fullReadLc >= seenLc`; model `Effects.swift:208`).
         // Deleted conversations and blocked senders belong to Row 7 (`13.4#7`) and never wait for
         // a drain.
         for c in input.liveCards where c.isPushed && !held && !foldGoneStop {
-            if let seenDrain = input.local.seenDrainByCardID[c.id], ctx.completedDrainStartGeneration > seenDrain {
+            if ctx.fullReadLc >= (input.local.seenLcByCardID[c.id] ?? Int64.max) {
                 appendEnd(c.id, CountdownEffectsRule.cardUnmatchedEnded)
             }
         }
@@ -998,7 +1035,7 @@ public enum CountdownEffects {
 
     /// Resolves open intents (`stopRemoveOpen`, `endingCardIDs`, `stopEndOpen`, `rem`,
     /// `startIntentCardID`) and card sightings (`seenBoot`, `seenCardIDs`, `goneBoot`,
-    /// `seenDrainByCardID`) against the system's current lists, final fact first (ports
+    /// `seenLcByCardID`) against the system's current lists, final fact first (ports
     /// `Reducer.reconciled` and `Reducer.appStep(.reconcile)`, §13.3, §13.4 steps 1–2, G13).
     static func reconciled(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext) -> CountdownReconcileOutput {
         var local = input.local
@@ -1017,7 +1054,7 @@ public enum CountdownEffects {
         // A card Plain was ending (its own end or a stop's) that is no longer live is Plain's own
         // end, never gone (G13: final fact wins over the unfinished intent). Ignore foreign-account
         // cards on the same key so another account's leftover card never pollutes `seenCardIDs`,
-        // `seenDrainByCardID`, or `goneBoot` (G12, L2 r1 F2).
+        // `seenLcByCardID`, or `goneBoot` (G12, L2 r1 F2).
         let liveIDs = input.liveCards
             .filter { $0.key == input.key && !isForeignAccount($0.accountTag, ctx) }
             .map(\.id)
@@ -1087,11 +1124,11 @@ public enum CountdownEffects {
             if !local.seenCardIDs.contains(id) {
                 local.seenCardIDs.append(id)
             }
-            if local.seenDrainByCardID[id] == nil {
-                local.seenDrainByCardID[id] = max(ctx.drainStartGeneration, ctx.completedDrainStartGeneration)
+            if local.seenLcByCardID[id] == nil {
+                local.seenLcByCardID[id] = ctx.nextLc
             }
         }
-        local.seenDrainByCardID = local.seenDrainByCardID.filter { liveSet.contains($0.key) }
+        local.seenLcByCardID = local.seenLcByCardID.filter { liveSet.contains($0.key) }
 
         if local.startIntentCardID != nil { local.startIntentCardID = nil }
         return CountdownReconcileOutput(local: local, changed: local != input.local, rulesHit: rulesHit)

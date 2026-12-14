@@ -17,7 +17,8 @@ import Testing
         signedInAccountTag: String? = account, signOutOpenForAccountTag: String? = nil,
         serverNowMs: UInt64? = nowMs, wallNowMs: UInt64 = wallMs, bootSession: Int64 = 1,
         isForeground: Bool = true, unlocked: Bool = true, notifAuth: Bool = true, laAuth: Bool = true,
-        showPreviewsAlways: Bool = true, startRefused: Bool = false, drainsCompleted: Int = 1,
+        showPreviewsAlways: Bool = true, startRefused: Bool = false,
+        readLc: Int64 = 0, fullReadLc: Int64 = 0, nextLc: Int64 = 1,
         openConversationID: String? = nil
     ) -> CountdownPhoneContext {
         CountdownPhoneContext(
@@ -25,7 +26,8 @@ import Testing
             serverNowMs: serverNowMs, wallNowMs: wallNowMs, bootSession: bootSession,
             isForeground: isForeground, unlocked: unlocked, notifAuth: notifAuth, laAuth: laAuth,
             showPreviewsAlways: showPreviewsAlways, startRefused: startRefused,
-            drainsCompleted: drainsCompleted, openConversationID: openConversationID
+            readLc: readLc, fullReadLc: fullReadLc, nextLc: nextLc,
+            openConversationID: openConversationID
         )
     }
 
@@ -37,7 +39,8 @@ import Testing
         senderLeft: Bool = false, goingNames: [String] = ["Leo"],
         effectiveAnswer: CountdownAnswer? = .going, selectionAnswer: CountdownAnswer? = .going,
         isHidden: Bool = false, isMuted: Bool = false, senderBlocked: Bool = false,
-        isSuppressed: Bool = false, historyIncomplete: Bool = false
+        isSuppressed: Bool = false, historyIncomplete: Bool = false,
+        orderState: CountdownOrderState? = nil
     ) -> CountdownFoldSnapshot {
         CountdownFoldSnapshot(
             key: key, conversationID: conversationID, messageID: "m-" + key, thread: "t1",
@@ -47,7 +50,7 @@ import Testing
             provisional: provisional, senderLeft: senderLeft, goingNames: goingNames,
             effectiveAnswer: effectiveAnswer, selectionAnswer: selectionAnswer, isHidden: isHidden,
             isMuted: isMuted, senderBlocked: senderBlocked, isSuppressed: isSuppressed,
-            historyIncomplete: historyIncomplete
+            historyIncomplete: historyIncomplete, orderState: orderState
         )
     }
 
@@ -204,10 +207,10 @@ import Testing
     @Test(arguments: [true, false])
     func r5PushedCardUnderStopEndsAtPass(held: Bool) {
         let pushed = Self.card(id: "pushed-1", isPushed: true)
-        let local = CountdownLocalState(stopMark: true, seenDrainByCardID: [pushed.id: 5])
+        let local = CountdownLocalState(stopMark: true, seenLcByCardID: [pushed.id: 5])
         let input = CountdownKeyInput(key: "k1", fold: held ? Self.fold() : nil, local: local, liveCards: [pushed])
         #expect(
-            CountdownEffects.effectWork(input, Self.context(drainsCompleted: 5), totalLiveCards: 1, Self.cfg, scope: .pass)
+            CountdownEffects.effectWork(input, Self.context(readLc: 4, fullReadLc: 4, nextLc: 5), totalLiveCards: 1, Self.cfg, scope: .pass)
                 == .begin(.cardEnd(key: "k1", cardID: pushed.id, stop: false), rule: CountdownEffectsRule.cardWrongAccountOrStop)
         )
     }
@@ -549,14 +552,14 @@ import Testing
     /// Pins §13.4 step 3 card end order (`13.4#8end`, `13.4#3`, `13.4#14`, `13.4.unverifiedEnded`)
     /// and `SenderPhone` rules (provisional card without reminder, `senderLeft` permanently disabling effects).
     @Test func cardEndOrderAndSenderSpecialization() {
-        let ctx = Self.context(drainsCompleted: 3)
+        let ctx = Self.context(readLc: 2, fullReadLc: 2, nextLc: 3)
 
-        // Row 8: unmatched pushed card kept while drainsCompleted == seenDrain, ended once > seenDrain.
+        // Row 8: unmatched pushed card kept while fullReadLc < seenLc, ended once fullReadLc >= seenLc.
         let stray = Self.card(id: "stray", isPushed: true)
-        let strayInput = CountdownKeyInput(key: "k1", fold: nil, local: CountdownLocalState(seenDrainByCardID: [stray.id: 3]), liveCards: [stray])
+        let strayInput = CountdownKeyInput(key: "k1", fold: nil, local: CountdownLocalState(seenLcByCardID: [stray.id: 3]), liveCards: [stray])
         #expect(CountdownEffects.desired(strayInput, ctx, totalLiveCards: 1, Self.cfg).ends.isEmpty)
         #expect(
-            CountdownEffects.desired(strayInput, Self.context(drainsCompleted: 4), totalLiveCards: 1, Self.cfg).ends
+            CountdownEffects.desired(strayInput, Self.context(readLc: 3, fullReadLc: 3, nextLc: 4), totalLiveCards: 1, Self.cfg).ends
                 == [CountdownDesired.CardEnd(id: stray.id, rule: CountdownEffectsRule.cardUnmatchedEnded)]
         )
 
@@ -668,11 +671,11 @@ import Testing
     /// `13.4#8left`, winning over row 8 keep-until-read / `13.4#8end` and row 7 `13.4#7`, while
     /// row `8a` (wrong account or stop mark) still wins over `13.4#8left`.
     @Test func conversationLeftEndsCardsAtOnce() {
-        let ctx = Self.context(drainsCompleted: 3)
-        let unsampledCtx = Self.context(serverNowMs: nil, drainsCompleted: 3)
+        let ctx = Self.context(readLc: 2, fullReadLc: 2, nextLc: 3)
+        let unsampledCtx = Self.context(serverNowMs: nil, readLc: 2, fullReadLc: 2, nextLc: 3)
         let pushed = Self.card(id: "p-1", isPushed: true)
         let local = Self.card(id: "l-1", isPushed: false)
-        let localState = CountdownLocalState(seenDrainByCardID: [pushed.id: 3], verifiedCardIDs: [local.id])
+        let localState = CountdownLocalState(seenLcByCardID: [pushed.id: 3], verifiedCardIDs: [local.id])
         let expectedEnds = [
             CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardConversationLeft),
             CountdownDesired.CardEnd(id: local.id, rule: CountdownEffectsRule.cardConversationLeft),
@@ -699,7 +702,7 @@ import Testing
         )
         #expect(CountdownEffects.desired(unheldNilFold, ctx, totalLiveCards: 2, Self.cfg).ends == expectedEnds)
         #expect(CountdownEffects.desired(unheldNilFold, unsampledCtx, totalLiveCards: 2, Self.cfg).ends == expectedEnds)
-        #expect(CountdownEffects.desired(unheldNilFold, Self.context(drainsCompleted: 4), totalLiveCards: 2, Self.cfg).ends == expectedEnds)
+        #expect(CountdownEffects.desired(unheldNilFold, Self.context(readLc: 3, fullReadLc: 3, nextLc: 4), totalLiveCards: 2, Self.cfg).ends == expectedEnds)
 
         // 4. Unheld folds (`held == false`) with `!member` or `isMine && senderLeft` -> `13.4#8left`.
         let unheldRecipient = CountdownKeyInput(
@@ -724,7 +727,7 @@ import Testing
             ]
         )
         let withStop = CountdownKeyInput(
-            key: "k1", fold: nil, local: CountdownLocalState(stopMark: true, seenDrainByCardID: [pushed.id: 3]),
+            key: "k1", fold: nil, local: CountdownLocalState(stopMark: true, seenLcByCardID: [pushed.id: 3]),
             liveCards: [pushed], conversationLeft: true
         )
         #expect(
@@ -733,11 +736,10 @@ import Testing
         )
     }
 
-    /// L2 r1 #8: Row 8 records `drainStartGeneration` at first sighting and qualifies an unmatched
-    /// pushed card only when a drain whose start generation is strictly greater than its sighting
-    /// completes (`completedDrainStartGeneration > seenDrain`). A drain already in progress when
-    /// the card appeared (`drainStartGeneration == 2, completedDrainStartGeneration == 1 -> 2`)
-    /// does not qualify; a drain started after sighting (`startGen == 3 -> completed == 3`) does.
+    /// L2 r1 #8 / L3b step 2: Row 8 records `nextLc` at first sighting (`seenLc`) and qualifies an
+    /// unmatched pushed card only when a full queue read reaching at least `seenLc` completes
+    /// (`fullReadLc >= seenLc`). A read already in progress when the card appeared (`nextLc == 2`,
+    /// `fullReadLc == 0 -> 1`) does not qualify; a read started after sighting (`fullReadLc == 2`) does.
     @Test func row8DrainStartGenerationVsCompletedGeneration() {
         let pushed = Self.card(id: "push-in-flight", isPushed: true)
         let inProgressCtx = CountdownPhoneContext(
@@ -745,29 +747,29 @@ import Testing
             serverNowMs: Self.nowMs, wallNowMs: Self.wallMs, bootSession: 1,
             isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
             showPreviewsAlways: true, startRefused: false,
-            drainsCompleted: 1, openConversationID: nil, drainStartGeneration: 2
+            readLc: 0, fullReadLc: 0, nextLc: 2, openConversationID: nil
         )
         let rec = CountdownEffects.reconciled(CountdownKeyInput(key: "k1", fold: nil, liveCards: [pushed]), inProgressCtx)
-        #expect(rec.local.seenDrainByCardID[pushed.id] == 2)
+        #expect(rec.local.seenLcByCardID[pushed.id] == 2)
 
-        // When the in-progress drain (startGen 2) finishes, completed == 2 == seenDrain -> NOT qualified.
+        // When the in-progress read finishes at fullReadLc == 1 < seenLc (2) -> NOT qualified.
         let afterInFlightDrainCtx = CountdownPhoneContext(
             signedInAccountTag: Self.account, signOutOpenForAccountTag: nil,
             serverNowMs: Self.nowMs, wallNowMs: Self.wallMs, bootSession: 1,
             isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
             showPreviewsAlways: true, startRefused: false,
-            drainsCompleted: 2, openConversationID: nil, drainStartGeneration: 2
+            readLc: 1, fullReadLc: 1, nextLc: 2, openConversationID: nil
         )
         let input = CountdownKeyInput(key: "k1", fold: nil, local: rec.local, liveCards: [pushed])
         #expect(CountdownEffects.desired(input, afterInFlightDrainCtx, totalLiveCards: 1, Self.cfg).ends.isEmpty)
 
-        // A new drain starting after sighting (startGen 3) and completing -> QUALIFIES.
+        // A new read starting after sighting and completing at fullReadLc == 2 >= seenLc -> QUALIFIES.
         let afterNewDrainCtx = CountdownPhoneContext(
             signedInAccountTag: Self.account, signOutOpenForAccountTag: nil,
             serverNowMs: Self.nowMs, wallNowMs: Self.wallMs, bootSession: 1,
             isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
             showPreviewsAlways: true, startRefused: false,
-            drainsCompleted: 3, openConversationID: nil, drainStartGeneration: 3
+            readLc: 2, fullReadLc: 2, nextLc: 3, openConversationID: nil
         )
         #expect(
             CountdownEffects.desired(input, afterNewDrainCtx, totalLiveCards: 1, Self.cfg).ends
@@ -776,7 +778,7 @@ import Testing
     }
 
     /// L2 r1 F2: a foreign account's leftover live card on the same key must never enter the
-    /// signed-in account's `seenCardIDs` / `seenDrainByCardID` or poison `goneBoot` if it vanishes.
+    /// signed-in account's `seenCardIDs` / `seenLcByCardID` or poison `goneBoot` if it vanishes.
     @Test func reconciledIgnoresForeignAccountCardsOnSameKey() {
         let foreignCard = Self.card(id: "card-acctA", key: "k1", accountTag: "acctA", isPushed: true)
         let ctxB = Self.context(signedInAccountTag: "acctB", signOutOpenForAccountTag: "acctA")
@@ -796,7 +798,7 @@ import Testing
 
         let rec1 = CountdownEffects.reconciled(inputWithForeign, ctxB)
         #expect(rec1.local.seenCardIDs.isEmpty)
-        #expect(rec1.local.seenDrainByCardID.isEmpty)
+        #expect(rec1.local.seenLcByCardID.isEmpty)
         #expect(rec1.local.goneBoot == nil)
         #expect(CountdownEffects.recordMatches(inputWithForeign, ctxB) == false)
 
@@ -816,10 +818,10 @@ import Testing
     /// foreign App Group records delete immediately (`Properties.swift:245-250` `signedOutClean`,
     /// G12) even when an own unmatched pushed card is present.
     @Test func deletedAndBlockedUnheldPushedCardsEndViaRow7WithoutDrain() {
-        let ctx = Self.context(drainsCompleted: 3)
-        let afterDrainCtx = Self.context(drainsCompleted: 4)
+        let ctx = Self.context(readLc: 2, fullReadLc: 2, nextLc: 3)
+        let afterDrainCtx = Self.context(readLc: 3, fullReadLc: 3, nextLc: 4)
         let pushed = Self.card(id: "p-1", isPushed: true)
-        let local = CountdownLocalState(seenDrainByCardID: [pushed.id: 3])
+        let local = CountdownLocalState(seenLcByCardID: [pushed.id: 3])
 
         // 1. Deleted conversation (fold gone): ends via 13.4#7 with NO drain wait (and beats 13.4#8end).
         // Lead ruling A — matches the executable model's observable outcome:
@@ -901,5 +903,359 @@ import Testing
         #expect(dForeign.ends.isEmpty && dForeign.needRecord == false)
         let foreignStep = CountdownEffects.cardStep(withForeignRecord, dForeign, ctx, Self.cfg)
         #expect(foreignStep == .deleteRecord(key: "k1"))
+    }
+
+    // MARK: L3b Step 2 — Pure Local-Order Derivation Pins (`CountdownOrder`)
+
+    /// Pins `Derived.swift:84-87, 102-109` (`CountdownOrder.latestAction` & `effective`):
+    /// a `.droppedLate` action whose sampled moment was strictly before `fold.endServerMs` stands
+    /// as the effective answer (including when the fold has an earlier or same-timestamp answer, or
+    /// a later answer from this same device), unless another phone authored a counted answer in the
+    /// fold with `atServerMs > moment`. An unsampled or post-end `.droppedLate` action does not stand.
+    @Test func droppedLateActionStandsBeforeEndUnlessOtherPhoneAnsweredLater() {
+        let endMs = Self.nowMs + 600_000
+        let tapMoment = Self.nowMs + 100_000
+        let lateAction = CountdownActionRecord(
+            lc: 4,
+            key: "k1",
+            clientID: "cid-late",
+            value: .going,
+            momentServerMs: tapMoment,
+            sentState: .dropped
+        )
+
+        // 1. Fold has no own answer -> droppedLate before end stands.
+        let emptyFold = CountdownOrderFold(held: true, state: .running, endServerMs: endMs)
+        let effEmpty = CountdownOrder.effective(actions: [lateAction], fold: emptyFold)
+        #expect(effEmpty.answer == .going)
+        #expect(effEmpty.source == .action(lc: 4))
+
+        // 2. Other phone answered at or before `tapMoment` -> droppedLate STILL stands.
+        let earlierOtherFold = CountdownOrderFold(
+            held: true, state: .running, endServerMs: endMs,
+            ownAnswer: .init(answer: .out, seq: 12, atServerMs: tapMoment, fromThisDevice: false, lc: nil)
+        )
+        let effEarlierOther = CountdownOrder.effective(actions: [lateAction], fold: earlierOtherFold)
+        #expect(effEarlierOther.answer == .going)
+        #expect(effEarlierOther.source == .action(lc: 4))
+
+        // 3. Same device has a fold answer with `atServerMs > tapMoment` -> still stands (only OTHER phone overrides).
+        let laterSelfFold = CountdownOrderFold(
+            held: true, state: .running, endServerMs: endMs,
+            ownAnswer: .init(answer: .out, seq: 13, atServerMs: tapMoment + 5_000, fromThisDevice: true, lc: 2)
+        )
+        let effLaterSelf = CountdownOrder.effective(actions: [lateAction], fold: laterSelfFold)
+        #expect(effLaterSelf.answer == .going)
+        #expect(effLaterSelf.source == .action(lc: 4))
+
+        // 4. Other phone answered strictly after `tapMoment` -> other phone's fold answer wins.
+        let laterOtherFold = CountdownOrderFold(
+            held: true, state: .running, endServerMs: endMs,
+            ownAnswer: .init(answer: .out, seq: 14, atServerMs: tapMoment + 1, fromThisDevice: false, lc: nil)
+        )
+        let effLaterOther = CountdownOrder.effective(actions: [lateAction], fold: laterOtherFold)
+        #expect(effLaterOther.answer == .out)
+        #expect(effLaterOther.source == .fold(seq: 14, fromThisDevice: false, lc: nil))
+
+        // 5. Unsampled (`momentServerMs == nil`) or at/after end (`moment >= end`) `.droppedLate` is skipped by `latestAction`.
+        let unsampledDrop = CountdownActionRecord(
+            lc: 5, key: "k1", clientID: "cid-unsampled", value: .late, momentServerMs: nil, sentState: .dropped
+        )
+        let atEndDrop = CountdownActionRecord(
+            lc: 6, key: "k1", clientID: "cid-atend", value: .late, momentServerMs: endMs, sentState: .dropped
+        )
+        let latestSkipped = CountdownOrder.latestAction(actions: [unsampledDrop, atEndDrop], fold: emptyFold)
+        #expect(latestSkipped == nil)
+        let effSkipped = CountdownOrder.effective(actions: [unsampledDrop, atEndDrop], fold: earlierOtherFold)
+        #expect(effSkipped.answer == .out)
+        #expect(effSkipped.source == .fold(seq: 12, fromThisDevice: false, lc: nil))
+    }
+
+    /// Pins `Derived.swift:83` (`CountdownOrder.latestAction` & `effective`):
+    /// a `postEnd` plain reaction (`value == .none`, `postEnd == true`) that is still `.pending`
+    /// is skipped by `latestAction`, so it never hides a prior answer in the fold (or a prior
+    /// standing action). Once its self-copy is counted in the fold, the fold's `.none` (at `.fold(seq)`)
+    /// takes effect.
+    @Test func postEndPlainReactionPendingDoesNotHideAnswer() {
+        let endMs = Self.nowMs + 600_000
+        let priorFold = CountdownOrderFold(
+            held: true,
+            state: .running,
+            endServerMs: endMs,
+            ownAnswer: .init(answer: .going, seq: 10, atServerMs: Self.nowMs, fromThisDevice: true, lc: 1)
+        )
+        let pendingPostEnd = CountdownActionRecord(
+            lc: 2,
+            key: "k1",
+            clientID: "cid-postend",
+            value: .none,
+            momentServerMs: endMs + 1_000,
+            sentState: .queued,
+            postEnd: true
+        )
+
+        // While queued or sent without self-copy (still .pending), postEnd plain reaction is NOT L.
+        let latestWhileQueued = CountdownOrder.latestAction(actions: [pendingPostEnd], fold: priorFold)
+        #expect(latestWhileQueued == nil)
+        let effWhileQueued = CountdownOrder.effective(actions: [pendingPostEnd], fold: priorFold)
+        #expect(effWhileQueued.answer == .going)
+        #expect(effWhileQueued.source == .fold(seq: 10, fromThisDevice: true, lc: 1))
+
+        // Same when HTTP 200 arrived (`.sent(seq)`) before the self-copy lands in the fold.
+        var sentPostEnd = pendingPostEnd
+        sentPostEnd.sentState = .sent(seq: 20)
+        let outcomeSent = CountdownOrder.outcome(action: sentPostEnd, fold: priorFold)
+        #expect(outcomeSent == .pending)
+        let effWhileSent = CountdownOrder.effective(actions: [sentPostEnd], fold: priorFold)
+        #expect(effWhileSent.answer == .going)
+        #expect(effWhileSent.source == .fold(seq: 10, fromThisDevice: true, lc: 1))
+
+        // Through `CountdownEffects`, the fold snapshot with `orderState` keeps `.going` on the card record.
+        let orderState = CountdownOrderState(journal: [], actions: [sentPostEnd], cutLc: nil, fold: priorFold)
+        let snap = Self.fold(
+            endServerMs: endMs,
+            effectiveAnswer: nil,
+            selectionAnswer: nil,
+            orderState: orderState
+        )
+        let record = CountdownEffects.computeRecord(snap, Self.context(), rev: 1)
+        #expect(record.selection == .going)
+
+        // If a +5 extended `endServerMs` so the postEnd plain reaction WAS counted in the fold, the fold clears the answer.
+        let countedPostEndFold = CountdownOrderFold(
+            held: true,
+            state: .running,
+            endServerMs: endMs + 300_000,
+            storedOwnEventClientIDs: ["cid-postend"],
+            countedOwnEventClientIDs: ["cid-postend"],
+            storedEventSeqs: [20],
+            countedEventSeqs: [20],
+            ownAnswer: .init(answer: .none, seq: 20, atServerMs: endMs + 1_000, fromThisDevice: true, lc: 2)
+        )
+        let outcomeLanded = CountdownOrder.outcome(action: sentPostEnd, fold: countedPostEndFold)
+        #expect(outcomeLanded == .landed)
+        let effAfterCount = CountdownOrder.effective(actions: [sentPostEnd], fold: countedPostEndFold)
+        #expect(effAfterCount.answer == .none)
+        #expect(effAfterCount.source == .fold(seq: 20, fromThisDevice: true, lc: 2))
+    }
+
+    /// Pins `Derived.swift:115-137` (`CountdownOrder.lifted`, `selection`) and `CountdownEffects`
+    /// integration: a cut at `cutLc = 5` suppresses a prior fold In (`lc = 2`), is lifted by a
+    /// newer pending In from this phone (`lc = 6`), and is re-held (suppressed again) if that
+    /// newer In is `.refused`.
+    @Test func cutLiftedByNewerOwnInAndReheldWhenRefused() {
+        let endMs = Self.nowMs + 600_000
+        let foldWithOldIn = CountdownOrderFold(
+            held: true,
+            state: .running,
+            endServerMs: endMs,
+            ownAnswer: .init(answer: .going, seq: 10, atServerMs: Self.nowMs - 10_000, fromThisDevice: true, lc: 2)
+        )
+        let cutLc: Int64 = 5
+
+        // 1. Before any newer In: cut holds (old In at lc 2 <= cutLc 5 does not lift).
+        let liftedBefore = CountdownOrder.lifted(cutLc: cutLc, actions: [], fold: foldWithOldIn)
+        #expect(liftedBefore == false)
+        let selBefore = CountdownOrder.selection(
+            key: "k1", journal: [], actions: [], cutLc: cutLc, fold: foldWithOldIn, serverNowMs: Self.nowMs
+        )
+        #expect(selBefore.answer == .none)
+        #expect(selBefore.source == .none)
+
+        // 2. Newer In from this phone (`lc = 6 > cutLc = 5`) lifts the cut and restores eligibility & selection.
+        let newerIn = CountdownActionRecord(
+            lc: 6,
+            key: "k1",
+            clientID: "cid-lift",
+            value: .going,
+            momentServerMs: Self.nowMs,
+            sentState: .queued
+        )
+        let liftedByNewIn = CountdownOrder.lifted(cutLc: cutLc, actions: [newerIn], fold: foldWithOldIn)
+        #expect(liftedByNewIn == true)
+        let selLifted = CountdownOrder.selection(
+            key: "k1", journal: [], actions: [newerIn], cutLc: cutLc, fold: foldWithOldIn, serverNowMs: Self.nowMs
+        )
+        #expect(selLifted.answer == .going)
+        #expect(selLifted.source == .action(lc: 6))
+
+        let liftedSnap = Self.fold(
+            endServerMs: endMs,
+            effectiveAnswer: nil,
+            selectionAnswer: nil,
+            isSuppressed: false,
+            orderState: CountdownOrderState(journal: [], actions: [newerIn], cutLc: cutLc, fold: foldWithOldIn)
+        )
+        let eligibleLifted = CountdownEffects.eligible(liftedSnap, Self.context())
+        #expect(eligibleLifted == true)
+        let wantsLifted = CountdownEffects.wants(liftedSnap, CountdownLocalState(), Self.context())
+        #expect(wantsLifted == true)
+        let recordLifted = CountdownEffects.computeRecord(liftedSnap, Self.context(), rev: 1)
+        #expect(recordLifted.selection == .going)
+
+        // 3. Newer In is refused -> effective falls back to old fold In (`lc = 2 <= cutLc = 5`) -> cut re-holds!
+        var refusedIn = newerIn
+        refusedIn.sentState = .refused
+        let liftedAfterRefuse = CountdownOrder.lifted(cutLc: cutLc, actions: [refusedIn], fold: foldWithOldIn)
+        #expect(liftedAfterRefuse == false)
+        let selAfterRefuse = CountdownOrder.selection(
+            key: "k1", journal: [], actions: [refusedIn], cutLc: cutLc, fold: foldWithOldIn, serverNowMs: Self.nowMs
+        )
+        #expect(selAfterRefuse.answer == .none)
+        #expect(selAfterRefuse.source == .none)
+
+        let reheldSnap = Self.fold(
+            endServerMs: endMs,
+            effectiveAnswer: nil,
+            selectionAnswer: nil,
+            isSuppressed: false,
+            orderState: CountdownOrderState(journal: [], actions: [refusedIn], cutLc: cutLc, fold: foldWithOldIn)
+        )
+        let eligibleReheld = CountdownEffects.eligible(reheldSnap, Self.context())
+        #expect(eligibleReheld == false)
+        let wantsReheld = CountdownEffects.wants(reheldSnap, CountdownLocalState(), Self.context())
+        #expect(wantsReheld == false)
+        let recordReheld = CountdownEffects.computeRecord(reheldSnap, Self.context(), rev: 2)
+        #expect(recordReheld.selection == nil)
+    }
+
+    /// Pins lead ruling Q3 & `Derived.swift:55-76` (`CountdownOrder.outcome`) plus
+    /// `MessagesCore.CountdownTimeline.fold(..., ownAccount:)`:
+    /// HTTP 200 (`.sent(seq)`) alone leaves an action `.pending`; it becomes `.landed` ONLY when
+    /// its own self-copy is stored and counted in the fold (or `.droppedLate` / `.ignored` if
+    /// stored but not counted by the fold).
+    @Test func outcomeStaysPendingAfterSendUntilSelfCopyCounted() {
+        let sender = ID16(hi: 1, lo: 1)
+        let me = ID16(hi: 2, lo: 2)
+        let myClientID = ID16(hi: 3, lo: 3)
+        let startMs = Self.nowMs - 60_000
+        let origin = CountdownTimeline.Origin(seq: 1, at: startMs, durationS: 600, sender: sender)
+        let endMs = startMs + 600_000
+
+        let sentAction = CountdownActionRecord(
+            lc: 3,
+            key: "k1",
+            clientID: myClientID.uuidString,
+            value: .going,
+            momentServerMs: Self.nowMs,
+            sentState: .sent(seq: 15)
+        )
+
+        // 1. HTTP 200 received (`.sent(15)`), self-copy NOT yet stored in fold -> `.pending` (never `.landed`).
+        let emptyTimeline = CountdownTimeline.fold(origin, events: [], ownAccount: me)
+        let foldBeforeSelfCopy = CountdownOrderFold(held: true, timeline: emptyTimeline, actions: [sentAction])
+        let outcomeBefore = CountdownOrder.outcome(action: sentAction, fold: foldBeforeSelfCopy)
+        #expect(outcomeBefore == .pending)
+        let effBefore = CountdownOrder.effective(actions: [sentAction], fold: foldBeforeSelfCopy)
+        #expect(effBefore.answer == .going)
+        #expect(effBefore.source == .action(lc: 3))
+
+        // 2. Self-copy stored locally with `at >= end` so fold did NOT count it -> `.droppedLate` (or `.ignored` if `postEnd`).
+        let lateEvent = CountdownTimeline.Event(
+            seq: 15, at: endMs + 1_000, account: me, kind: .reaction(.going), clientID: myClientID, fromThisDevice: true
+        )
+        let uncountedTimeline = CountdownTimeline.fold(origin, events: [lateEvent], ownAccount: me)
+        #expect(uncountedTimeline.countedClientIDs.isEmpty)
+        #expect(uncountedTimeline.ownAnswerMeta == nil)
+        let foldUncounted = CountdownOrderFold(
+            held: true,
+            timeline: uncountedTimeline,
+            actions: [sentAction],
+            storedOwnEventClientIDs: [myClientID.uuidString],
+            storedEventSeqs: [15]
+        )
+        let outcomeUncounted = CountdownOrder.outcome(action: sentAction, fold: foldUncounted)
+        #expect(outcomeUncounted == .droppedLate)
+
+        var postEndSent = sentAction
+        postEndSent.value = .none
+        postEndSent.postEnd = true
+        let outcomePostEndUncounted = CountdownOrder.outcome(action: postEndSent, fold: foldUncounted)
+        #expect(outcomePostEndUncounted == .ignored)
+
+        // 3. Self-copy stored locally with `at < end` so fold counts it -> `.landed`, and `effective` provenance moves to `.fold`.
+        let onTimeEvent = CountdownTimeline.Event(
+            seq: 15, at: Self.nowMs + 500, account: me, kind: .reaction(.going), clientID: myClientID, fromThisDevice: true
+        )
+        let countedTimeline = CountdownTimeline.fold(origin, events: [onTimeEvent], ownAccount: me)
+        let hasClientID = countedTimeline.countedClientIDs.contains(myClientID)
+        #expect(hasClientID == true)
+        #expect(countedTimeline.ownAnswerMeta?.answer == .going)
+        #expect(countedTimeline.ownAnswerMeta?.seq == 15)
+        #expect(countedTimeline.ownAnswerMeta?.fromThisDevice == true)
+
+        let foldCounted = CountdownOrderFold(
+            held: true,
+            timeline: countedTimeline,
+            actions: [sentAction],
+            storedOwnEventClientIDs: [myClientID.uuidString],
+            storedEventSeqs: [15],
+            countedEventSeqs: [15]
+        )
+        let outcomeCounted = CountdownOrder.outcome(action: sentAction, fold: foldCounted)
+        #expect(outcomeCounted == .landed)
+        let effCounted = CountdownOrder.effective(actions: [sentAction], fold: foldCounted)
+        #expect(effCounted.answer == .going)
+        #expect(effCounted.source == .fold(seq: 15, fromThisDevice: true, lc: 3))
+    }
+
+    /// Pins `Reducer.swift:775, 1510-1539`: `CountdownOrder.drainDecision` marks
+    /// `rowAnsweredNothing` only when a signed-in, non-lost row tap settles `.ignored` AND an own
+    /// delivered row is still present (never when the row was already removed, e.g. by a later stop).
+    @Test func drainDecisionMarksRowAnsweredNothingOnlyWithDeliveredRow() {
+        let endMs = Self.nowMs
+        let fold = CountdownOrderFold(held: true, state: .running, endServerMs: endMs)
+        let lateRowTap = CountdownJournalEntry(
+            lc: 3,
+            kind: .tap(CountdownJournalTap(
+                key: "k1", answer: .going, momentServerMs: endMs, fromRow: true, unread: false
+            )),
+            lost: false
+        )
+
+        // Ignored row tap with own delivered row still present -> marks rowAnsweredNothing.
+        let withRow = CountdownOrder.drainDecision(
+            head: lateRowTap, readLc: 4, isAccountSignedIn: true, signedIn: true,
+            fold: fold, answerable: true, cutLc: nil, stopLc: 6, hasOwnDeliveredRow: true, actionClientID: "c1"
+        )
+        if case .tap(let action, let clearStop, let markRow) = withRow {
+            #expect(action.sentState == .ignored && !clearStop && markRow == true)
+        } else {
+            Issue.record("expected .tap decision")
+        }
+
+        // Same ignored row tap after delivered row is already gone (e.g. removed by stopLc=6) -> false.
+        let withoutRow = CountdownOrder.drainDecision(
+            head: lateRowTap, readLc: 4, isAccountSignedIn: true, signedIn: true,
+            fold: fold, answerable: true, cutLc: nil, stopLc: 6, hasOwnDeliveredRow: false, actionClientID: "c1"
+        )
+        if case .tap(let action, let clearStop, let markRow) = withoutRow {
+            #expect(action.sentState == .ignored && !clearStop && markRow == false)
+        } else {
+            Issue.record("expected .tap decision")
+        }
+
+        // Lost at sign-out or not signed in -> never marks rowAnsweredNothing even if row present.
+        var lostTap = lateRowTap
+        lostTap.lost = true
+        let lostDecision = CountdownOrder.drainDecision(
+            head: lostTap, readLc: 4, isAccountSignedIn: true, signedIn: true,
+            fold: fold, answerable: true, cutLc: nil, stopLc: 6, hasOwnDeliveredRow: true, actionClientID: "c1"
+        )
+        if case .tap(let action, _, let markRow) = lostDecision {
+            #expect(action.sentState == .ignored && markRow == false)
+        } else {
+            Issue.record("expected .tap decision")
+        }
+
+        let signedOutDecision = CountdownOrder.drainDecision(
+            head: lateRowTap, readLc: 4, isAccountSignedIn: true, signedIn: false,
+            fold: fold, answerable: true, cutLc: nil, stopLc: 6, hasOwnDeliveredRow: true, actionClientID: "c1"
+        )
+        if case .tap(let action, _, let markRow) = signedOutDecision {
+            #expect(action.sentState == .ignored && markRow == false)
+        } else {
+            Issue.record("expected .tap decision")
+        }
     }
 }

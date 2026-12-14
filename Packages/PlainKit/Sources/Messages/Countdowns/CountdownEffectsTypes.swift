@@ -475,6 +475,222 @@ public struct CountdownInFlightNotifications: Hashable, Sendable {
     }
 }
 
+/// Durable delivery status of a drained countdown action (model `Action.Sent`, `World.swift:498`).
+public enum CountdownActionSentState: Hashable, Sendable {
+    case queued
+    case inFlight
+    case sent(seq: UInt64)
+    case refused
+    case dropped
+    case ignored
+}
+
+/// Derived outcome of a drained countdown action (model `Outcome`, `World.swift:510`).
+/// Never persisted; always computed at read time from `sentState` and the fold (`Derived.swift:55-76`).
+public enum CountdownActionOutcome: UInt8, Hashable, Sendable {
+    case pending
+    case landed
+    case refused
+    case droppedLate
+    case ignored
+}
+
+/// One drained answer action in the per-account action log (model `Action`, `World.swift:496-508`).
+public struct CountdownActionRecord: Hashable, Sendable {
+    public var lc: Int64
+    public var key: String
+    /// Client ID of the reaction event sent for this action (empty when unassigned or ignored).
+    public var clientID: String
+    public var value: CountdownJournalAnswer
+    /// Sampled server-time moment of the tap in ms, or `nil` when unsampled (G2).
+    public var momentServerMs: UInt64?
+    public var sentState: CountdownActionSentState
+    /// Plain reaction made while this phone showed the countdown ended: not L while pending.
+    public var postEnd: Bool
+    /// Made from a notification on a countdown this phone did not hold yet.
+    public var unread: Bool
+    /// Made from a delivered reminder row's notification action (§13.7).
+    public var fromRow: Bool
+
+    public init(
+        lc: Int64 = CountdownChoices.initialLc,
+        key: String = "",
+        clientID: String = "",
+        value: CountdownJournalAnswer = .none,
+        momentServerMs: UInt64? = nil,
+        sentState: CountdownActionSentState = .queued,
+        postEnd: Bool = false,
+        unread: Bool = false,
+        fromRow: Bool = false
+    ) {
+        self.lc = lc
+        self.key = key
+        self.clientID = clientID
+        self.value = value
+        self.momentServerMs = momentServerMs
+        self.sentState = sentState
+        self.postEnd = postEnd
+        self.unread = unread
+        self.fromRow = fromRow
+    }
+}
+
+/// Durable suppression cut recorded for a countdown key (G11, l3b-design-plan §3.1).
+public struct CountdownCutRecord: Hashable, Sendable {
+    public var key: String
+    public var cutLc: Int64
+    public var provisionalAtMs: UInt64?
+    public var expiresAtMs: UInt64
+
+    public init(
+        key: String = "",
+        cutLc: Int64 = CountdownChoices.initialLc,
+        provisionalAtMs: UInt64? = nil,
+        expiresAtMs: UInt64 = 0
+    ) {
+        self.key = key
+        self.cutLc = cutLc
+        self.provisionalAtMs = provisionalAtMs
+        self.expiresAtMs = expiresAtMs
+    }
+}
+
+/// Provenance of the answer returned by `CountdownOrder.effective` or `CountdownOrder.selection`
+/// (model `World.Source`, `Derived.swift:93`).
+public enum CountdownEffectiveSource: Hashable, Sendable {
+    case none
+    case action(lc: Int64)
+    case fold(seq: UInt64, fromThisDevice: Bool, lc: Int64?)
+    case tap(lc: Int64)
+}
+
+/// Pure fold facts consumed by `CountdownOrder` derivations (model `Fold` + stored self-copies,
+/// `World.swift:412-433`, `Derived.swift:55-137`).
+public struct CountdownOrderFold: Hashable, Sendable {
+    /// Metadata of the signed-in account's newest counted reaction in the fold (including a plain
+    /// reaction whose `answer` is `.none`, so `.fold(seq:...)` stays intact; `Derived.swift:111-112`).
+    public struct OwnAnswer: Hashable, Sendable {
+        public var answer: CountdownJournalAnswer
+        public var seq: UInt64
+        public var atServerMs: UInt64
+        public var fromThisDevice: Bool
+        /// Local `lc` when `fromThisDevice == true` and matched to a local action; `nil` otherwise.
+        public var lc: Int64?
+
+        public init(
+            answer: CountdownJournalAnswer = .none,
+            seq: UInt64 = 0,
+            atServerMs: UInt64 = 0,
+            fromThisDevice: Bool = false,
+            lc: Int64? = nil
+        ) {
+            self.answer = answer
+            self.seq = seq
+            self.atServerMs = atServerMs
+            self.fromThisDevice = fromThisDevice
+            self.lc = lc
+        }
+    }
+
+    public var held: Bool
+    public var state: CountdownFoldSnapshot.State
+    public var endServerMs: UInt64
+    /// Client IDs of reaction events authored by this device whose self-copy is stored locally.
+    public var storedOwnEventClientIDs: Set<String>
+    /// Client IDs of reaction events counted by the fold (`CountdownTimeline.State.countedClientIDs`).
+    public var countedOwnEventClientIDs: Set<String>
+    /// Server `seq`s of events stored locally on this phone (for `.sent(seq)` self-copy lookup).
+    public var storedEventSeqs: Set<UInt64>
+    /// Server `seq`s of events counted by the fold (for `.sent(seq)` self-copy lookup).
+    public var countedEventSeqs: Set<UInt64>
+    /// Signed-in account's newest counted reaction in the fold, if any.
+    public var ownAnswer: OwnAnswer?
+
+    public init(
+        held: Bool = false,
+        state: CountdownFoldSnapshot.State = .running,
+        endServerMs: UInt64 = 0,
+        storedOwnEventClientIDs: Set<String> = [],
+        countedOwnEventClientIDs: Set<String> = [],
+        storedEventSeqs: Set<UInt64> = [],
+        countedEventSeqs: Set<UInt64> = [],
+        ownAnswer: OwnAnswer? = nil
+    ) {
+        self.held = held
+        self.state = state
+        self.endServerMs = endServerMs
+        self.storedOwnEventClientIDs = storedOwnEventClientIDs
+        self.countedOwnEventClientIDs = countedOwnEventClientIDs
+        self.storedEventSeqs = storedEventSeqs
+        self.countedEventSeqs = countedEventSeqs
+        self.ownAnswer = ownAnswer
+    }
+
+    /// Builds a `CountdownOrderFold` from `MessagesCore.CountdownTimeline.State` and the local
+    /// device's action log, matching `ownAnswerMeta.clientID` back to its local `lc`.
+    public init(
+        held: Bool,
+        timeline: CountdownTimeline.State,
+        actions: [CountdownActionRecord] = [],
+        storedOwnEventClientIDs: Set<String> = [],
+        storedEventSeqs: Set<UInt64> = [],
+        countedEventSeqs: Set<UInt64> = []
+    ) {
+        let mappedState: CountdownFoldSnapshot.State = switch timeline.terminal {
+        case nil: .running
+        case .cancelled: .cancelled
+        case .replaced: .replaced
+        case .unsent: .unsent
+        }
+        let countedIDs = Set(timeline.countedClientIDs.map(\.uuidString))
+        let own: OwnAnswer? = timeline.ownAnswerMeta.map { meta in
+            let lc: Int64? = if meta.fromThisDevice, let cid = meta.clientID?.uuidString {
+                actions.first(where: { $0.clientID == cid })?.lc
+            } else {
+                nil
+            }
+            return OwnAnswer(
+                answer: CountdownJournalAnswer(meta.answer),
+                seq: meta.seq,
+                atServerMs: meta.at,
+                fromThisDevice: meta.fromThisDevice,
+                lc: lc
+            )
+        }
+        self.init(
+            held: held,
+            state: mappedState,
+            endServerMs: timeline.end,
+            storedOwnEventClientIDs: storedOwnEventClientIDs,
+            countedOwnEventClientIDs: countedIDs,
+            storedEventSeqs: storedEventSeqs,
+            countedEventSeqs: countedEventSeqs,
+            ownAnswer: own
+        )
+    }
+}
+
+/// Raw per-key journal, action log, cut, and fold metadata consumed by `CountdownEffects` via
+/// `CountdownOrder` instead of pre-computed stub answers/suppression flags.
+public struct CountdownOrderState: Hashable, Sendable {
+    public var journal: [CountdownJournalEntry]
+    public var actions: [CountdownActionRecord]
+    public var cutLc: Int64?
+    public var fold: CountdownOrderFold
+
+    public init(
+        journal: [CountdownJournalEntry] = [],
+        actions: [CountdownActionRecord] = [],
+        cutLc: Int64? = nil,
+        fold: CountdownOrderFold = CountdownOrderFold()
+    ) {
+        self.journal = journal
+        self.actions = actions
+        self.cutLc = cutLc
+        self.fold = fold
+    }
+}
+
 /// Durable + derived local state for one countdown key (ports non-ghost `Phone` fields,
 /// `World.swift`; §13.3, §13.4, §13.7).
 public struct CountdownLocalState: Hashable, Sendable {
@@ -482,15 +698,34 @@ public struct CountdownLocalState: Hashable, Sendable {
     public var remFireServerMs: UInt64?
     public var remRedacted: Bool
     public var verificationEndServerMs: UInt64?
-    public var stopMark: Bool
+    /// Local stop order number (`lc`) set by a Can't tap (model `Phone.stopLc`, §13.7).
+    /// Always kept in lockstep with `stopMark` (`stopMark == (stopLc != nil)`, lead ruling Q8).
+    public var stopLc: Int64? {
+        didSet {
+            let active = (stopLc != nil)
+            if stopMark != active { stopMark = active }
+        }
+    }
+    /// Local stop mark, kept in lockstep with `stopLc != nil` (lead ruling Q8).
+    /// Setting `true` while `stopLc == nil` sets `stopLc = 0`; setting `false` clears `stopLc`.
+    public var stopMark: Bool {
+        didSet {
+            if stopMark {
+                if stopLc == nil { stopLc = 0 }
+            } else if stopLc != nil {
+                stopLc = nil
+            }
+        }
+    }
     public var stopRemoveOpen: Bool
     public var stopEndOpen: [String]
     /// L3 NSE durable removal mark (real input field; caller sets `false` in L2 until L3).
     public var nseMark: Bool
     public var seenCardIDs: [String]
     public var seenBoot: Int64
-    /// Per card ID, the `drainsCompleted` count when Plain first saw the card (§13.4 row 8).
-    public var seenDrainByCardID: [String: Int]
+    /// Per card ID, the `nextLc` watermark when Plain first saw the card (§13.4 row 8;
+    /// model `Card.seenLc`).
+    public var seenLcByCardID: [String: Int64]
     /// Boot session in which a seen card vanished without Plain's own end (§13.4 rows 11–12).
     public var goneBoot: Int64?
     public var endingCardIDs: [String]
@@ -505,13 +740,14 @@ public struct CountdownLocalState: Hashable, Sendable {
         remFireServerMs: UInt64? = nil,
         remRedacted: Bool = false,
         verificationEndServerMs: UInt64? = nil,
+        stopLc: Int64? = nil,
         stopMark: Bool = false,
         stopRemoveOpen: Bool = false,
         stopEndOpen: [String] = [],
         nseMark: Bool = false,
         seenCardIDs: [String] = [],
         seenBoot: Int64 = 0,
-        seenDrainByCardID: [String: Int] = [:],
+        seenLcByCardID: [String: Int64] = [:],
         goneBoot: Int64? = nil,
         endingCardIDs: [String] = [],
         verifiedCardIDs: [String] = [],
@@ -524,13 +760,21 @@ public struct CountdownLocalState: Hashable, Sendable {
         self.remFireServerMs = remFireServerMs
         self.remRedacted = remRedacted
         self.verificationEndServerMs = verificationEndServerMs
-        self.stopMark = stopMark
+        let resolvedStopLc: Int64? = if let stopLc {
+            stopLc
+        } else if stopMark {
+            0
+        } else {
+            nil
+        }
+        self.stopLc = resolvedStopLc
+        self.stopMark = (resolvedStopLc != nil)
         self.stopRemoveOpen = stopRemoveOpen
         self.stopEndOpen = stopEndOpen
         self.nseMark = nseMark
         self.seenCardIDs = seenCardIDs
         self.seenBoot = seenBoot
-        self.seenDrainByCardID = seenDrainByCardID
+        self.seenLcByCardID = seenLcByCardID
         self.goneBoot = goneBoot
         self.endingCardIDs = endingCardIDs
         self.verifiedCardIDs = verifiedCardIDs
@@ -573,17 +817,24 @@ public struct CountdownFoldSnapshot: Hashable, Sendable {
     public var provisional: Bool
     public var senderLeft: Bool
     public var goingNames: [String]
-    /// Effective answer (§13.2; model `Derived.effective`).
+    /// Legacy pre-computed effective answer used while the live engine still builds L2 snapshots
+    /// (ignored whenever `orderState != nil`, where `CountdownEffects` derives via `CountdownOrder`).
     public var effectiveAnswer: CountdownAnswer?
-    /// Selection shown on every surface (§13.7; model `Derived.selection`, journal-derived in L3).
+    /// Legacy pre-computed selection used while the live engine still builds L2 snapshots
+    /// (ignored whenever `orderState != nil`, where `CountdownEffects` derives via `CountdownOrder`).
     public var selectionAnswer: CountdownAnswer?
     public var isHidden: Bool
     public var isMuted: Bool
     public var senderBlocked: Bool
-    /// Suppressed by a leave or block cut without a lift (model `!lifted`, G11).
+    /// Legacy suppression flag used while the live engine still builds L2 snapshots
+    /// (ignored whenever `orderState != nil`, where `CountdownEffects` derives `!CountdownOrder.lifted`).
     public var isSuppressed: Bool
     /// Chat history gap (§5.3, L3 input field; caller sets `false` until L3).
     public var historyIncomplete: Bool
+    /// Raw L3b order state (journal, actions, `cutLc`, fold metadata). When non-nil,
+    /// `CountdownEffects` derives `effective`, `selection`, and `lifted` exclusively through
+    /// `CountdownOrder` and ignores `effectiveAnswer`, `selectionAnswer`, and `isSuppressed`.
+    public var orderState: CountdownOrderState?
 
     public init(
         key: String,
@@ -613,7 +864,8 @@ public struct CountdownFoldSnapshot: Hashable, Sendable {
         isMuted: Bool,
         senderBlocked: Bool,
         isSuppressed: Bool,
-        historyIncomplete: Bool
+        historyIncomplete: Bool,
+        orderState: CountdownOrderState? = nil
     ) {
         self.key = key
         self.conversationID = conversationID
@@ -643,6 +895,7 @@ public struct CountdownFoldSnapshot: Hashable, Sendable {
         self.senderBlocked = senderBlocked
         self.isSuppressed = isSuppressed
         self.historyIncomplete = historyIncomplete
+        self.orderState = orderState
     }
 }
 
@@ -667,23 +920,19 @@ public struct CountdownPhoneContext: Hashable, Sendable {
     /// Lock Screen preview setting (`Show Previews == .always`, §14.8 R17).
     public var showPreviewsAlways: Bool
     public var startRefused: Bool
-    /// Highest drain start generation whose full queue drain completed by reaching the head (§13.4 row 8).
-    public var drainsCompleted: Int
-    /// Monotonic generation assigned whenever a queue drain starts (§13.4 row 8). Exceeds
-    /// `drainsCompleted` while a drain is in progress or failed, so a card first seen while a
-    /// drain is running records that drain's start generation and only ends after a later drain
-    /// starts and completes.
-    public var drainStartGeneration: Int
+    /// Highest `lc` of a queue read attempt that finished or timed out (model `Phone.readLc`,
+    /// `World.swift:790`; gates journal `.tap` draining in `Reducer.swift:160`).
+    public var readLc: Int64
+    /// Highest `lc` of a queue read that reached the head (model `Phone.fullReadLc`,
+    /// `World.swift:792`; gates §13.4 row 8 in `Effects.swift:208`).
+    public var fullReadLc: Int64
+    /// Next `lc` to be assigned in the intake journal (model `Phone.nextLc`, `World.swift:739`;
+    /// stamped as `seenLc` when a card is first seen in `Reducer.swift:130`).
+    public var nextLc: Int64
     public var openConversationID: String?
     /// Engine session/store/token epoch at snapshot time so mutating ops drop or undo across
     /// account switches and re-enrollments (B2).
     public var sessionEpoch: Int
-
-    /// Alias for `drainsCompleted` emphasizing that it tracks completed drain start generations.
-    public var completedDrainStartGeneration: Int {
-        get { drainsCompleted }
-        set { drainsCompleted = newValue }
-    }
 
     public init(
         signedInAccountTag: String?,
@@ -697,10 +946,11 @@ public struct CountdownPhoneContext: Hashable, Sendable {
         laAuth: Bool,
         showPreviewsAlways: Bool,
         startRefused: Bool,
-        drainsCompleted: Int,
+        readLc: Int64 = -1,
+        fullReadLc: Int64 = -1,
+        nextLc: Int64 = CountdownChoices.initialLc,
         openConversationID: String?,
-        sessionEpoch: Int = 0,
-        drainStartGeneration: Int? = nil
+        sessionEpoch: Int = 0
     ) {
         self.signedInAccountTag = signedInAccountTag
         self.signOutOpenForAccountTag = signOutOpenForAccountTag
@@ -713,8 +963,9 @@ public struct CountdownPhoneContext: Hashable, Sendable {
         self.laAuth = laAuth
         self.showPreviewsAlways = showPreviewsAlways
         self.startRefused = startRefused
-        self.drainsCompleted = drainsCompleted
-        self.drainStartGeneration = drainStartGeneration ?? drainsCompleted
+        self.readLc = readLc
+        self.fullReadLc = fullReadLc
+        self.nextLc = nextLc
         self.openConversationID = openConversationID
         self.sessionEpoch = sessionEpoch
     }

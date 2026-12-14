@@ -36,7 +36,9 @@ import Testing
             laAuth: laAuth,
             showPreviewsAlways: showPreviewsAlways,
             startRefused: false,
-            drainsCompleted: 1,
+            readLc: 0,
+            fullReadLc: 0,
+            nextLc: 1,
             openConversationID: openConversationID
         )
     }
@@ -480,7 +482,7 @@ import Testing
             "Messages/Countdowns/CountdownEffectLock.swift", "Messages/Countdowns/CountdownEffectsRunner.swift",
             "Messages/Countdowns/CountdownAccountTag.swift",
             "Messages/Countdowns/CountdownLocalStore.swift", "Messages/Countdowns/CountdownAccountEffectsStore.swift",
-            "Messages/Countdowns/CountdownIntakeJournal.swift",
+            "Messages/Countdowns/CountdownIntakeJournal.swift", "Messages/Countdowns/CountdownOrder.swift",
             "Messages/Countdowns/SystemCountdownRecordStore.swift", "Messages/Countdowns/EngineCountdownFacts.swift",
             "PlainShared/CountdownActivity.swift",
             "../../../Plain/SystemActivityKit.swift",

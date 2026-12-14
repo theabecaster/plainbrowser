@@ -43,6 +43,14 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
         set { drainsCompleted = newValue }
     }
 
+    /// Step-2 bridge mapping the engine's drain counters into L3b `lc` watermarks until Step 3/4
+    /// persist `read_lc` / `full_read_lc` / `next_lc` durably: `fullReadLc = completed - 1` and
+    /// `nextLc = max(startGen, completed)` preserve exact row 8 semantics (`fullReadLc >= seenLc`
+    /// iff `completed > seenDrain`).
+    var mappedReadLc: Int64 { Int64(drainsCompleted) - 1 }
+    var mappedFullReadLc: Int64 { Int64(drainsCompleted) - 1 }
+    var mappedNextLc: Int64 { Int64(max(drainStartGeneration, drainsCompleted)) }
+
     public init(
         signedInAccountTag: String? = nil, signOutOpenForAccountTag: String? = nil,
         isForeground: Bool = true, drainsCompleted: Int = 0, openConversationID: String? = nil,
@@ -913,7 +921,7 @@ public actor CountdownEffectsRunner {
                     var shouldContinue = false
                     for item in outstandingCards {
                         let liveCard = postSnap.liveCards.first { $0.id == item.cardID }
-                        if succeeded && postSnap.ctx.completedDrainStartGeneration > item.seenDrain {
+                        if succeeded && postSnap.ctx.fullReadLc >= item.seenLc {
                             catchUpSatisfiedCardIDs.insert(item.cardID)
                             shouldContinue = true
                         } else if liveCard == nil {
@@ -935,23 +943,23 @@ public actor CountdownEffectsRunner {
 
     private static func outstandingUnmatchedCards(
         in snap: PassSnapshot, satisfied: Set<String>
-    ) -> [(cardID: String, seenDrain: Int)] {
+    ) -> [(cardID: String, seenLc: Int64)] {
         guard let signedIn = snap.ctx.signedInAccountTag, !signedIn.isEmpty,
               snap.ctx.signOutOpenForAccountTag == nil
         else { return [] }
-        var out: [(cardID: String, seenDrain: Int)] = []
+        var out: [(cardID: String, seenLc: Int64)] = []
         for input in snap.allInputs {
             guard input.fold?.held != true,
-                  !input.local.stopMark,
+                  !CountdownOrder.stopActive(local: input.local),
                   !CountdownEffects.conversationLeft(input),
                   !CountdownEffects.isFoldGoneStop(input)
             else { continue }
             for card in input.liveCards where card.isPushed && card.accountTag == signedIn {
                 guard !satisfied.contains(card.id),
-                      let seenDrain = input.local.seenDrainByCardID[card.id],
-                      snap.ctx.completedDrainStartGeneration <= seenDrain
+                      let seenLc = input.local.seenLcByCardID[card.id],
+                      snap.ctx.fullReadLc < seenLc
                 else { continue }
-                out.append((card.id, seenDrain))
+                out.append((card.id, seenLc))
             }
         }
         return out
@@ -1117,8 +1125,8 @@ public actor CountdownEffectsRunner {
             serverNowMs: clock.sampledServerNowMs(), wallNowMs: clock.wallNowMs(), bootSession: clock.bootSession,
             isForeground: factsSnap.isForeground, unlocked: unlocked, notifAuth: notifSettings.authorizationAllowed,
             laAuth: laEnabled, showPreviewsAlways: notifSettings.showPreviewsAlways, startRefused: startRefused,
-            drainsCompleted: factsSnap.drainsCompleted, openConversationID: factsSnap.openConversationID,
-            sessionEpoch: factsSnap.sessionEpoch, drainStartGeneration: factsSnap.drainStartGeneration
+            readLc: factsSnap.mappedReadLc, fullReadLc: factsSnap.mappedFullReadLc, nextLc: factsSnap.mappedNextLc,
+            openConversationID: factsSnap.openConversationID, sessionEpoch: factsSnap.sessionEpoch
         )
 
         var keySet = Set(factsSnap.foldsByKey.keys)
@@ -1218,8 +1226,9 @@ public actor CountdownEffectsRunner {
                     var currentInput = input
                     currentInput.local = latestFacts.localByKey[key] ?? CountdownLocalState()
                     var currentCtx = snap.ctx
-                    currentCtx.drainsCompleted = latestFacts.drainsCompleted
-                    currentCtx.drainStartGeneration = latestFacts.drainStartGeneration
+                    currentCtx.readLc = latestFacts.mappedReadLc
+                    currentCtx.fullReadLc = latestFacts.mappedFullReadLc
+                    currentCtx.nextLc = latestFacts.mappedNextLc
                     currentCtx.signOutOpenForAccountTag = latestFacts.signOutOpenForAccountTag
                     let rec = CountdownEffects.reconciled(currentInput, currentCtx)
                     if rec.changed {
@@ -2455,12 +2464,12 @@ public actor CountdownEffectsRunner {
         inFlightRedrawByCardID.removeValue(forKey: started.id)
         emit(Signposts.messagesCountdownActivityStart, rule: verified ? CountdownEffectsRule.cardVerified : CountdownEffectsRule.cardUnverified)
         let bootSession = postSnap.ctx.bootSession
-        let seenGen = max(postSnap.ctx.drainStartGeneration, postSnap.ctx.completedDrainStartGeneration)
+        let seenLc = postSnap.ctx.nextLc
         let mergedLocal: CountdownLocalState? = await mutateLocalState(for: key, ownership: ownership) { current in
             if verified, !current.verifiedCardIDs.contains(id) { current.verifiedCardIDs.append(id) }
             if current.seenBoot != bootSession { current.seenCardIDs = []; current.seenBoot = bootSession }
             if !current.seenCardIDs.contains(id) { current.seenCardIDs.append(id) }
-            current.seenDrainByCardID[id] = seenGen
+            current.seenLcByCardID[id] = seenLc
             if current.startIntentCardID == startIntentID { current.startIntentCardID = nil }
             return current
         }
@@ -2617,7 +2626,7 @@ public actor CountdownEffectsRunner {
     }
 
     private static func clearStop(in local: inout CountdownLocalState, clearMark: Bool) {
-        if clearMark { local.stopMark = false }
+        if clearMark { local.stopLc = nil }
         local.stopRemoveOpen = false
         local.stopEndOpen = []
     }

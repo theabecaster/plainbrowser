@@ -55,7 +55,7 @@ enum CountdownLocalStore {
                 nseMark: false,
                 seenCardIDs: [],
                 seenBoot: (row["seen_boot"] as Int64?) ?? 0,
-                seenDrainByCardID: [:],
+                seenLcByCardID: [:],
                 goneBoot: row["gone_boot"] as Int64?,
                 endingCardIDs: [],
                 verifiedCardIDs: [],
@@ -91,7 +91,7 @@ enum CountdownLocalStore {
             if ((row["verified"] as Int64?) ?? 0) != 0 { state.verifiedCardIDs.append(activityID) }
             if ((row["ending"] as Int64?) ?? 0) != 0 { state.endingCardIDs.append(activityID) }
             if ((row["stop_end_open"] as Int64?) ?? 0) != 0 { state.stopEndOpen.append(activityID) }
-            if let seenDrain = row["seen_drain"] as Int64? { state.seenDrainByCardID[activityID] = Int(seenDrain) }
+            if let seenDrain = row["seen_drain"] as Int64? { state.seenLcByCardID[activityID] = seenDrain }
             states[key] = state
         }
         return states
@@ -197,7 +197,7 @@ enum CountdownLocalStore {
         let endingSet = Set(state.endingCardIDs)
         let stopEndSet = Set(state.stopEndOpen)
         var cardIDs = seenSet.union(verifiedSet).union(endingSet).union(stopEndSet)
-        cardIDs.formUnion(state.seenDrainByCardID.keys)
+        cardIDs.formUnion(state.seenLcByCardID.keys)
         for cardID in cardIDs.sorted() {
             let verified = verifiedSet.contains(cardID)
             try db.execute(
@@ -215,7 +215,7 @@ enum CountdownLocalStore {
                     verified ? 1 : 0,
                     endingSet.contains(cardID) ? 1 : 0,
                     stopEndSet.contains(cardID) ? 1 : 0,
-                    state.seenDrainByCardID[cardID].map { Int64($0) },
+                    state.seenLcByCardID[cardID],
                 ]
             )
         }

@@ -154,7 +154,7 @@ import Testing
             nseMark: false,
             seenCardIDs: ["card-1", "card-2"],
             seenBoot: 42,
-            seenDrainByCardID: ["card-1": 0, "card-2": 7],
+            seenLcByCardID: ["card-1": 0, "card-2": 7],
             goneBoot: 41,
             endingCardIDs: ["card-1", "card-4"],
             verifiedCardIDs: ["card-2", "card-5"],
@@ -180,7 +180,7 @@ import Testing
             stopMark: false,
             seenCardIDs: ["card-b"],
             seenBoot: 99,
-            seenDrainByCardID: ["card-b": 3],
+            seenLcByCardID: ["card-b": 3],
             verifiedCardIDs: ["card-b"]
         )
         try await CountdownLocalStore.save(otherAccountState, for: "k1", accountTag: "acctB", in: store)
@@ -1008,14 +1008,14 @@ import Testing
         // 1. Persisted seen_drain normalization for launch restart safety (#8).
         let store = try MessagesStore.inMemory()
         try await CountdownLocalStore.save(
-            CountdownLocalState(seenCardIDs: ["push-1"], seenBoot: 1, seenDrainByCardID: ["push-1": 9]),
+            CountdownLocalState(seenCardIDs: ["push-1"], seenBoot: 1, seenLcByCardID: ["push-1": 9]),
             for: "k1", accountTag: "acctA", in: store
         )
         let beforeReset = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)
-        #expect(beforeReset["k1"]?.seenDrainByCardID["push-1"] == 9)
+        #expect(beforeReset["k1"]?.seenLcByCardID["push-1"] == 9)
         try await CountdownLocalStore.resetSeenDrainsForNewLaunch(in: store)
         let afterReset = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)
-        #expect(afterReset["k1"]?.seenDrainByCardID["push-1"] == 0)
+        #expect(afterReset["k1"]?.seenLcByCardID["push-1"] == 0)
 
         // 2. Atomic read-modify-write & sign-out deletion on SystemCountdownRecordStore (#13).
         let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-rec-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -2037,29 +2037,6 @@ import Testing
     }
 
     @Test func countdownLockOrderEnforcesEffectThenRecordThenJournal() async throws {
-        final class LockEventCollector: @unchecked Sendable {
-            private let lock = NSLock()
-            private var events: [CountdownLockOrder.Event] = []
-
-            func record(_ event: CountdownLockOrder.Event) {
-                lock.lock()
-                defer { lock.unlock() }
-                events.append(event)
-            }
-
-            func clear() {
-                lock.lock()
-                defer { lock.unlock() }
-                events.removeAll()
-            }
-
-            func snapshot() -> [CountdownLockOrder.Event] {
-                lock.lock()
-                defer { lock.unlock() }
-                return events
-            }
-        }
-
         let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-lockorder-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -2072,81 +2049,78 @@ import Testing
         let recordStore = SystemCountdownRecordStore(url: recordsURL)
         let journal = CountdownIntakeJournal(directory: countdownsDir)
 
-        let collector = LockEventCollector()
-        CountdownLockOrder.setObserver { event in
-            collector.record(event)
-        }
-        defer { CountdownLockOrder.setObserver(nil) }
-
-        // 1. Valid global hierarchy: effect (1) -> record (2) -> journal (3).
-        let sampleRecord = CountdownRecordContent(
-            rev: 1, accountTag: "acctA", key: "k1", conversationID: "c1", messageID: "m1",
-            words: .full, label: "Squads", senderName: "Ana", startServerMs: 1_000_000,
-            selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
-        )
-        try await effectLock.withLock(key: "acctA:k1") {
-            _ = try await recordStore.update { rev, records -> Int64 in
-                rev += 1
-                var updated = sampleRecord
-                updated.rev = rev
-                records["k1"] = updated
-                let snap = try? journal.snapshotSync(for: "acctA")
-                return snap?.nextLc ?? 0
+        let collector = CountdownLockOrder.Recorder()
+        try await CountdownLockOrder.$recorder.withValue(collector) {
+            // 1. Valid global hierarchy: effect (1) -> record (2) -> journal (3).
+            let sampleRecord = CountdownRecordContent(
+                rev: 1, accountTag: "acctA", key: "k1", conversationID: "c1", messageID: "m1",
+                words: .full, label: "Squads", senderName: "Ana", startServerMs: 1_000_000,
+                selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+            )
+            try await effectLock.withLock(key: "acctA:k1") {
+                _ = try await recordStore.update { rev, records -> Int64 in
+                    rev += 1
+                    var updated = sampleRecord
+                    updated.rev = rev
+                    records["k1"] = updated
+                    let snap = try? journal.snapshotSync(for: "acctA")
+                    return snap?.nextLc ?? 0
+                }
             }
-        }
-        let validEvents = collector.snapshot()
-        let validExpected: [CountdownLockOrder.Event] = [
-            CountdownLockOrder.Event(level: .effect, kind: .acquire),
-            CountdownLockOrder.Event(level: .record, kind: .acquire),
-            CountdownLockOrder.Event(level: .journal, kind: .acquire),
-            CountdownLockOrder.Event(level: .journal, kind: .release),
-            CountdownLockOrder.Event(level: .record, kind: .release),
-            CountdownLockOrder.Event(level: .effect, kind: .release),
-        ]
-        #expect(validEvents == validExpected)
+            let validEvents = collector.snapshot()
+            let validExpected: [CountdownLockOrder.Event] = [
+                CountdownLockOrder.Event(level: .effect, kind: .acquire),
+                CountdownLockOrder.Event(level: .record, kind: .acquire),
+                CountdownLockOrder.Event(level: .journal, kind: .acquire),
+                CountdownLockOrder.Event(level: .journal, kind: .release),
+                CountdownLockOrder.Event(level: .record, kind: .release),
+                CountdownLockOrder.Event(level: .effect, kind: .release),
+            ]
+            #expect(validEvents == validExpected)
 
-        // 2. Journal operations are strict leaves: they only ever acquire and release `.journal`,
-        //    never touching `.record` or `.effect` while holding `journal.lock`.
-        collector.clear()
-        let tap = try await journal.appendTap(
-            accountTag: "acctA", key: "k1", answer: .going, momentServerMs: 10_000, tappedWallMs: 10_000
-        )
-        _ = try await journal.appendCut(
-            accountTag: "acctA", scope: .chat, conversationServerID: "c1", provisionalWallMs: 10_100
-        )
-        _ = try await journal.allocateReadLc(accountTag: "acctA")
-        _ = try await journal.removeEntry(accountTag: "acctA", lc: tap.lc)
-        try journal.markAllTapsLostSync(for: "acctA")
-        try await journal.dropAccountBucket(for: "acctA")
+            // 2. Journal operations are strict leaves: they only ever acquire and release `.journal`,
+            //    never touching `.record` or `.effect` while holding `journal.lock`.
+            collector.clear()
+            let tap = try await journal.appendTap(
+                accountTag: "acctA", key: "k1", answer: .going, momentServerMs: 10_000, tappedWallMs: 10_000
+            )
+            _ = try await journal.appendCut(
+                accountTag: "acctA", scope: .chat, conversationServerID: "c1", provisionalWallMs: 10_100
+            )
+            _ = try await journal.allocateReadLc(accountTag: "acctA")
+            _ = try await journal.removeEntry(accountTag: "acctA", lc: tap.lc)
+            try journal.markAllTapsLostSync(for: "acctA")
+            try await journal.dropAccountBucket(for: "acctA")
 
-        let leafEvents = collector.snapshot()
-        #expect(leafEvents.count == 12)
-        var nonJournalSeen = false
-        var leafViolationSeen = false
-        for event in leafEvents {
-            if event.level != .journal { nonJournalSeen = true }
-            if case .violation = event.kind { leafViolationSeen = true }
-        }
-        #expect(nonJournalSeen == false)
-        #expect(leafViolationSeen == false)
+            let leafEvents = collector.snapshot()
+            #expect(leafEvents.count == 12)
+            var nonJournalSeen = false
+            var leafViolationSeen = false
+            for event in leafEvents {
+                if event.level != .journal { nonJournalSeen = true }
+                if case .violation = event.kind { leafViolationSeen = true }
+            }
+            #expect(nonJournalSeen == false)
+            #expect(leafViolationSeen == false)
 
-        // 3. Reverse-order acquisition (record while holding journal; effect while holding record)
-        //    must be caught and reported as a lock-order violation.
-        collector.clear()
-        await CountdownLockOrder.$heldLevels.withValue([.journal]) {
-            _ = await recordStore.readAll()
-        }
-        let reverseRecordEvents = collector.snapshot()
-        let expectedReverseRecord = CountdownLockOrder.Event(level: .record, kind: .violation(held: .journal))
-        #expect(reverseRecordEvents.contains(expectedReverseRecord))
+            // 3. Reverse-order acquisition (record while holding journal; effect while holding record)
+            //    must be caught and reported as a lock-order violation.
+            collector.clear()
+            await CountdownLockOrder.$heldLevels.withValue([.journal]) {
+                _ = await recordStore.readAll()
+            }
+            let reverseRecordEvents = collector.snapshot()
+            let expectedReverseRecord = CountdownLockOrder.Event(level: .record, kind: .violation(held: .journal))
+            #expect(reverseRecordEvents.contains(expectedReverseRecord))
 
-        collector.clear()
-        try await CountdownLockOrder.$heldLevels.withValue([.record]) {
-            try await effectLock.withLock(key: "acctA:k2") { () }
+            collector.clear()
+            try await CountdownLockOrder.$heldLevels.withValue([.record]) {
+                try await effectLock.withLock(key: "acctA:k2") { () }
+            }
+            let reverseEffectEvents = collector.snapshot()
+            let expectedReverseEffect = CountdownLockOrder.Event(level: .effect, kind: .violation(held: .record))
+            #expect(reverseEffectEvents.contains(expectedReverseEffect))
         }
-        let reverseEffectEvents = collector.snapshot()
-        let expectedReverseEffect = CountdownLockOrder.Event(level: .effect, kind: .violation(held: .record))
-        #expect(reverseEffectEvents.contains(expectedReverseEffect))
     }
 
     @Test func recordLockSerializesTwoConcurrentWriters() async throws {

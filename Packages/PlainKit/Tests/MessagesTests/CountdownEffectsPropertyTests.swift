@@ -640,7 +640,7 @@ private struct PropertyWalkDriver {
     var pushedAfterStopUnchecked: Set<String> = []
     var localCardAfterStop: String?
     var publishedServerContents: [String: Set<ServerContentKey>] = [:]
-    var unmatchedSeenDrain: [String: (key: String, seenDrain: Int)] = [:]
+    var unmatchedSeenLc: [String: (key: String, seenLc: Int64)] = [:]
     var unmatchedEndedEarly: String?
     var tapRevExpected: [String: (rev: Int, cards: Set<String>)] = [:]
     var badTap: String?
@@ -952,7 +952,7 @@ private struct PropertyWalkDriver {
                     let content = CountdownCardContent(endServerMs: c.content.endServerMs, zero: true, stamp: nextStamp())
                     publishedServerContents[c.key, default: []].insert(.init(endServerMs: content.endServerMs, zero: true))
                     env.activityKit.deliverChannelContent(key: c.key, content: content, staleWallMs: c.content.endServerMs, end: isEnd)
-                    if isEnd { unmatchedSeenDrain.removeValue(forKey: c.id) }
+                    if isEnd { unmatchedSeenLc.removeValue(forKey: c.id) }
                     await env.runner.handleDrained(keys: [c.key]); await env.runner.waitUntilIdle(); syncOracleAfterPass()
                     return "channelContent(\(c.key), end:\(isEnd))"
                 }
@@ -961,7 +961,7 @@ private struct PropertyWalkDriver {
                 let live = env.activityKit.liveSnapshot()
                 if !live.isEmpty {
                     let c = live[rng.below(live.count)]
-                    unmatchedSeenDrain.removeValue(forKey: c.id)
+                    unmatchedSeenLc.removeValue(forKey: c.id)
                     _ = env.activityKit.swipe(cardID: c.id)
                     await env.runner.handleActivityEvent(.stateChanged(cardID: c.id, key: c.key, dismissedOrEnded: true))
                     await env.runner.waitUntilIdle()
@@ -1031,7 +1031,7 @@ private struct PropertyWalkDriver {
                 await env.simulateProcessCrash()
                 env.activityKit.reboot()
                 env.clock.reboot()
-                unmatchedSeenDrain.removeAll()
+                unmatchedSeenLc.removeAll()
                 pushedAfterStopUnchecked.removeAll()
                 lastSampledNow = nil
                 lastSampledBoot = env.clock.bootSession
@@ -1110,7 +1110,7 @@ private struct PropertyWalkDriver {
                     }
                     env.facts.mutate { s in s.foldsByKey = [:]; s.localByKey = [:]; s.leftKeys = [] }
                     stopActive = stopActive.filter { $0.key.account != tag }
-                    unmatchedSeenDrain.removeAll()
+                    unmatchedSeenLc.removeAll()
                     pushedAfterStopUnchecked.removeAll()
                     syncOracleAfterPass()
                     return "signOut(\(tag))"
@@ -1161,7 +1161,7 @@ private struct PropertyWalkDriver {
             return "showPreviews(\(!cur.showPreviewsAlways))"
         } else if sub == 2 {
             let cur = await env.activityKit.areActivitiesEnabled()
-            if cur { unmatchedSeenDrain.removeAll() }
+            if cur { unmatchedSeenLc.removeAll() }
             env.activityKit.setActivitiesEnabled(!cur)
             await env.runner.handleActivityEvent(.enablementChanged(!cur))
             await env.runner.waitUntilIdle(); syncOracleAfterPass()
@@ -1455,14 +1455,14 @@ private struct PropertyWalkDriver {
         let liveCards = env.activityKit.liveSnapshot()
         let liveIDs = Set(liveCards.map(\.id))
 
-        // Check `unmatchedKeptUntilRead`: any unmatched pushed card that vanished while drains <= seenDrain.
+        // Check `unmatchedKeptUntilRead`: any unmatched pushed card that vanished while fullReadLc < seenLc.
         // Keys that became held now belong to Row 7, keys with stopMark belong to Row 8a, keys in a
         // left conversation belong to Row 8left, and a second pushed card on the same key belongs to Row 14.
-        for (cardID, info) in unmatchedSeenDrain where !liveIDs.contains(cardID) {
+        for (cardID, info) in unmatchedSeenLc where !liveIDs.contains(cardID) {
             let fold = snap.foldsByKey[info.key]
             let leftChat = snap.leftKeys.contains(info.key)
                 || (fold.map { !$0.member || ($0.isMine && $0.senderLeft) } ?? false)
-            if snap.drainsCompleted <= info.seenDrain,
+            if snap.mappedFullReadLc < info.seenLc,
                snap.signOutOpenForAccountTag == nil,
                snap.signedInAccountTag != nil,
                fold?.held != true,
@@ -1470,10 +1470,10 @@ private struct PropertyWalkDriver {
                snap.localByKey[info.key]?.stopMark != true,
                !liveCards.contains(where: { $0.isPushed && $0.key == info.key && $0.accountTag == snap.signedInAccountTag }),
                unmatchedEndedEarly == nil {
-                unmatchedEndedEarly = "unmatched card \(cardID) (\(info.key)) ended at drains=\(snap.drainsCompleted) <= seenDrain=\(info.seenDrain)"
+                unmatchedEndedEarly = "unmatched card \(cardID) (\(info.key)) ended at fullReadLc=\(snap.mappedFullReadLc) < seenLc=\(info.seenLc)"
             }
         }
-        unmatchedSeenDrain = unmatchedSeenDrain.filter { liveIDs.contains($0.key) && snap.foldsByKey[$0.value.key]?.held != true }
+        unmatchedSeenLc = unmatchedSeenLc.filter { liveIDs.contains($0.key) && snap.foldsByKey[$0.value.key]?.held != true }
 
         // Track newly seen unmatched pushed cards belonging to the signed-in account.
         for c in liveCards where c.isPushed && c.accountTag == snap.signedInAccountTag && snap.foldsByKey[c.key]?.held != true {
@@ -1481,8 +1481,8 @@ private struct PropertyWalkDriver {
             let leftChat = snap.leftKeys.contains(c.key)
                 || (fold.map { !$0.member || ($0.isMine && $0.senderLeft) } ?? false)
             guard !leftChat else { continue }
-            if let sd = snap.localByKey[c.key]?.seenDrainByCardID[c.id] {
-                unmatchedSeenDrain[c.id] = (key: c.key, seenDrain: sd)
+            if let seenLc = snap.localByKey[c.key]?.seenLcByCardID[c.id] {
+                unmatchedSeenLc[c.id] = (key: c.key, seenLc: seenLc)
             }
         }
 
@@ -1829,11 +1829,11 @@ private struct PropertyWalkDriver {
                     // an unmatched pushed card waiting for a qualifying drain must have been
                     // recorded on its first pass, must have requested catch-up, and must end once
                     // a drain started after sighting completes.
-                    guard let seenDrain = local.seenDrainByCardID[c.id] else {
-                        return "unmatchedCardEnds: unmatched pushed card \(c.id) missing seenDrain after pass"
+                    guard let seenLc = local.seenLcByCardID[c.id] else {
+                        return "unmatchedCardEnds: unmatched pushed card \(c.id) missing seenLc after pass"
                     }
-                    if ctx.drainsCompleted > seenDrain {
-                        return "unmatchedEndsAfterRead: unmatched pushed card \(c.id) survived drain"
+                    if ctx.fullReadLc >= seenLc {
+                        return "unmatchedEndsAfterRead: unmatched pushed card \(c.id) survived qualifying read"
                     }
                     if env.facts.catchUpRequests == 0 {
                         return "unmatchedCardEnds: unmatched pushed card \(c.id) waits for drain with no catch-up requested"
@@ -1896,7 +1896,7 @@ private struct PropertyWalkDriver {
         if env.clock.sampledServerNowMs() == nil { env.clock.sample(skewMs: 0) }
         env.facts.mutate { s in s.isForeground = true }
         recordPastFireOrGraceCauses()
-        // First pass reconciles any newly delivered/unlocked cards so `seenDrain` is recorded.
+        // First pass reconciles any newly delivered/unlocked cards so `seenLc` is recorded.
         await env.runner.handleForeground()
         await env.runner.waitUntilIdle()
         // Qualifying full queue drain after sighting ends every unmatched pushed card (§13.4 row 8).
@@ -1999,9 +1999,10 @@ private struct PropertyWalkDriver {
             laAuth: laEnabled,
             showPreviewsAlways: settings.showPreviewsAlways,
             startRefused: refused,
-            drainsCompleted: snap.drainsCompleted,
-            openConversationID: snap.openConversationID,
-            drainStartGeneration: snap.drainStartGeneration
+            readLc: snap.mappedReadLc,
+            fullReadLc: snap.mappedFullReadLc,
+            nextLc: snap.mappedNextLc,
+            openConversationID: snap.openConversationID
         )
     }
 

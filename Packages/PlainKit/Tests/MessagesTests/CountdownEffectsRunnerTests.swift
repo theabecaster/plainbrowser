@@ -727,7 +727,7 @@ import Testing
                 signedInAccountTag: Self.account, signOutOpenForAccountTag: nil,
                 serverNowMs: Self.nowMs, wallNowMs: Self.nowMs, bootSession: 1,
                 isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
-                showPreviewsAlways: true, startRefused: false, drainsCompleted: 1, openConversationID: nil
+                showPreviewsAlways: true, startRefused: false, readLc: 0, fullReadLc: 0, nextLc: 1, openConversationID: nil
             ),
             rev: 1
         )
@@ -1289,9 +1289,9 @@ import Testing
 
         final class SightingCapture: @unchecked Sendable {
             private let lock = NSLock()
-            var seenAtCatchUp: Int?
-            func set(_ v: Int?) { lock.withLock { seenAtCatchUp = v } }
-            func get() -> Int? { lock.withLock { seenAtCatchUp } }
+            var seenAtCatchUp: Int64?
+            func set(_ v: Int64?) { lock.withLock { seenAtCatchUp = v } }
+            func get() -> Int64? { lock.withLock { seenAtCatchUp } }
         }
         let capture = SightingCapture()
         let factsRef = env.facts
@@ -1301,7 +1301,7 @@ import Testing
             staleWallMs: Self.nowMs + 600_000
         )
         factsRef.setBeforeCatchUpHook {
-            capture.set(factsRef.localState(for: "k-row8").seenDrainByCardID[pushed.id])
+            capture.set(factsRef.localState(for: "k-row8").seenLcByCardID[pushed.id])
         }
 
         await env.runner.handleActivityEvent(.started(pushed))
@@ -1324,7 +1324,7 @@ import Testing
         await env.simulateProcessRelaunch()
         await env.runner.handleLaunch()
         await env.runner.waitUntilIdle()
-        #expect(env.facts.localState(for: "k-row8").seenDrainByCardID[pushed.id] == 0)
+        #expect(env.facts.localState(for: "k-row8").seenLcByCardID[pushed.id] == 0)
         let liveIDsAfterRelaunch = env.activityKit.liveSnapshot().map { $0.id }
         #expect(liveIDsAfterRelaunch == [pushed.id])
 
@@ -1722,7 +1722,7 @@ import Testing
         // Kept live while no qualifying read has completed; neither 8left nor 8end fired.
         let liveIDsInitially = env.activityKit.liveSnapshot().map { $0.id }
         #expect(liveIDsInitially == [stray.id])
-        #expect(env.facts.localState(for: "k-never-seen-unknown").seenDrainByCardID[stray.id] == 3)
+        #expect(env.facts.localState(for: "k-never-seen-unknown").seenLcByCardID[stray.id] == 3)
         #expect(!env.rulesHit.contains(CountdownEffectsRule.cardConversationLeft))
         #expect(!env.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded))
 
@@ -2908,7 +2908,7 @@ import Testing
             signedInAccountTag: "acctB", signOutOpenForAccountTag: nil,
             serverNowMs: Self.nowMs, wallNowMs: Self.nowMs, bootSession: 1,
             isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
-            showPreviewsAlways: true, startRefused: false, drainsCompleted: 1, openConversationID: nil
+            showPreviewsAlways: true, startRefused: false, readLc: 0, fullReadLc: 0, nextLc: 1, openConversationID: nil
         )
 
         // 1. Hidden chat (`k1`): live pushed card + unredacted pending + `.full` record, plus a
@@ -2952,7 +2952,7 @@ import Testing
         ))
         #expect(env.notifications.fire(id: hiddenRowID))
         env.facts.setLocalState(
-            CountdownLocalState(rem: .armed, remFireServerMs: foldHidden.endServerMs, seenCardIDs: ["card-k1"], seenBoot: 1, seenDrainByCardID: ["card-k1": 1]),
+            CountdownLocalState(rem: .armed, remFireServerMs: foldHidden.endServerMs, seenCardIDs: ["card-k1"], seenBoot: 1, seenLcByCardID: ["card-k1": 1]),
             for: "k1"
         )
 

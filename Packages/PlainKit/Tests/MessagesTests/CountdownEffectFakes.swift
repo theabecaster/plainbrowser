@@ -888,9 +888,9 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
             s.snapshot.drainStartGeneration = 0
             s.snapshot.drainsCompleted = 0
             for (k, var loc) in s.snapshot.localByKey {
-                if !loc.seenDrainByCardID.isEmpty {
-                    for cardID in loc.seenDrainByCardID.keys {
-                        loc.seenDrainByCardID[cardID] = 0
+                if !loc.seenLcByCardID.isEmpty {
+                    for cardID in loc.seenLcByCardID.keys {
+                        loc.seenLcByCardID[cardID] = 0
                     }
                     s.snapshot.localByKey[k] = loc
                 }

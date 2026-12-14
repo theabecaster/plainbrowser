@@ -192,12 +192,50 @@ public enum CountdownTimeline {
         public let at: UInt64
         public let account: ID16
         public let kind: Kind
+        /// Client ID of the reaction/event when available (used to derive action outcomes & lifts).
+        public let clientID: ID16?
+        /// Whether this event was authored by this device (used for lift & cross-phone late tie-breaks).
+        public let fromThisDevice: Bool
 
-        public init(seq: UInt64, at: UInt64, account: ID16, kind: Kind) {
+        public init(
+            seq: UInt64,
+            at: UInt64,
+            account: ID16,
+            kind: Kind,
+            clientID: ID16? = nil,
+            fromThisDevice: Bool = false
+        ) {
             self.seq = seq
             self.at = at
             self.account = account
             self.kind = kind
+            self.clientID = clientID
+            self.fromThisDevice = fromThisDevice
+        }
+    }
+
+    /// Metadata of the signed-in account's newest counted reaction in the fold (§13.2).
+    /// Recorded for every counted reaction by `ownAccount`, including a plain reaction (`answer == nil`),
+    /// so `effective` preserves `.fold(seq)` and cross-phone late-answer tie-breaks know the exact time.
+    public struct OwnAnswerMeta: Equatable, Hashable, Sendable {
+        public let answer: CountdownAnswer?
+        public let seq: UInt64
+        public let at: UInt64
+        public let clientID: ID16?
+        public let fromThisDevice: Bool
+
+        public init(
+            answer: CountdownAnswer?,
+            seq: UInt64,
+            at: UInt64,
+            clientID: ID16? = nil,
+            fromThisDevice: Bool = false
+        ) {
+            self.answer = answer
+            self.seq = seq
+            self.at = at
+            self.clientID = clientID
+            self.fromThisDevice = fromThisDevice
         }
     }
 
@@ -216,6 +254,30 @@ public enum CountdownTimeline {
         public var lastChangeSeq: UInt64?
         /// Every change the fold accepted, by `seq`: only these are drawn as the change's line.
         public var acceptedChanges: Set<UInt64> = []
+        /// Client IDs of reaction events that the fold actually counted (used to derive `.landed`).
+        public var countedClientIDs: Set<ID16> = []
+        /// Metadata of `ownAccount`'s latest counted reaction in this fold, if `ownAccount` was supplied.
+        public var ownAnswerMeta: OwnAnswerMeta?
+
+        public init(
+            end: UInt64,
+            extensions: Int = 0,
+            terminal: Terminal? = nil,
+            answers: [ID16: CountdownAnswer] = [:],
+            lastChangeSeq: UInt64? = nil,
+            acceptedChanges: Set<UInt64> = [],
+            countedClientIDs: Set<ID16> = [],
+            ownAnswerMeta: OwnAnswerMeta? = nil
+        ) {
+            self.end = end
+            self.extensions = extensions
+            self.terminal = terminal
+            self.answers = answers
+            self.lastChangeSeq = lastChangeSeq
+            self.acceptedChanges = acceptedChanges
+            self.countedClientIDs = countedClientIDs
+            self.ownAnswerMeta = ownAnswerMeta
+        }
 
         public func phase(now: UInt64) -> Phase {
             switch terminal {
@@ -234,7 +296,7 @@ public enum CountdownTimeline {
     /// The fold. Events are applied in `seq` order; each is validated against the state the fold
     /// holds at that point (§13.1, §13.2); events at or below the countdown's `seq` and duplicates
     /// of one `seq` count once.
-    public static func fold(_ origin: Origin, events: [Event]) -> State {
+    public static func fold(_ origin: Origin, events: [Event], ownAccount: ID16? = nil) -> State {
         var state = State(end: origin.at + origin.durationS * 1000)
         var seen = Set<UInt64>()
         for e in events.sorted(by: { $0.seq < $1.seq }) where e.seq > origin.seq && seen.insert(e.seq).inserted {
@@ -264,6 +326,18 @@ public enum CountdownTimeline {
                 // The host has no answer (§13.2).
                 guard e.account != origin.sender else { continue }
                 if let answer { state.answers[e.account] = answer } else { state.answers[e.account] = nil }
+                if let clientID = e.clientID {
+                    state.countedClientIDs.insert(clientID)
+                }
+                if let ownAccount, e.account == ownAccount {
+                    state.ownAnswerMeta = OwnAnswerMeta(
+                        answer: answer,
+                        seq: e.seq,
+                        at: e.at,
+                        clientID: e.clientID,
+                        fromThisDevice: e.fromThisDevice
+                    )
+                }
             case .unsend:
                 break
             }

@@ -370,10 +370,11 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             laAuth: laAuth,
             showPreviewsAlways: showPreviewsAlways,
             startRefused: startRefused,
-            drainsCompleted: snapshot.drainsCompleted,
+            readLc: snapshot.mappedReadLc,
+            fullReadLc: snapshot.mappedFullReadLc,
+            nextLc: snapshot.mappedNextLc,
             openConversationID: snapshot.openConversationID,
-            sessionEpoch: snapshot.sessionEpoch,
-            drainStartGeneration: snapshot.drainStartGeneration
+            sessionEpoch: snapshot.sessionEpoch
         )
     }
 

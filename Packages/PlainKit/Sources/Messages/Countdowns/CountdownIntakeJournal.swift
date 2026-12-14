@@ -275,32 +275,33 @@ enum CountdownLockOrder {
         var kind: Kind
     }
 
-    @TaskLocal static var heldLevels: [Level] = []
-
-    private final class ObserverBox: @unchecked Sendable {
+    /// Task-isolated event collector installed via `CountdownLockOrder.$recorder.withValue(...)`
+    /// so parallel tests never observe each other's lock events.
+    final class Recorder: @unchecked Sendable {
         private let lock = NSLock()
-        private var observer: (@Sendable (Event) -> Void)?
+        private var events: [Event] = []
 
-        func set(_ newObserver: (@Sendable (Event) -> Void)?) {
+        func record(_ event: Event) {
             lock.lock()
             defer { lock.unlock() }
-            observer = newObserver
+            events.append(event)
         }
 
-        func emit(_ event: Event) {
-            let current: (@Sendable (Event) -> Void)?
+        func clear() {
             lock.lock()
-            current = observer
-            lock.unlock()
-            current?(event)
+            defer { lock.unlock() }
+            events.removeAll()
+        }
+
+        func snapshot() -> [Event] {
+            lock.lock()
+            defer { lock.unlock() }
+            return events
         }
     }
 
-    private static let observerBox = ObserverBox()
-
-    static func setObserver(_ observer: (@Sendable (Event) -> Void)?) {
-        observerBox.set(observer)
-    }
+    @TaskLocal static var heldLevels: [Level] = []
+    @TaskLocal static var recorder: Recorder?
 
     /// Records acquisition of `level` on top of `inherited` (or the current task-local stack)
     /// and returns the updated stack to bind for the critical section.
@@ -308,15 +309,15 @@ enum CountdownLockOrder {
     static func recordAcquire(_ level: Level, inherited: [Level]? = nil) -> [Level] {
         let current = inherited ?? heldLevels
         if let higher = current.first(where: { $0 > level }) {
-            observerBox.emit(Event(level: level, kind: .violation(held: higher)))
+            recorder?.record(Event(level: level, kind: .violation(held: higher)))
         } else {
-            observerBox.emit(Event(level: level, kind: .acquire))
+            recorder?.record(Event(level: level, kind: .acquire))
         }
         return current + [level]
     }
 
     static func recordRelease(_ level: Level) {
-        observerBox.emit(Event(level: level, kind: .release))
+        recorder?.record(Event(level: level, kind: .release))
     }
 }
 #endif
@@ -820,13 +821,16 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     private func runOnIOQueue<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
         #if DEBUG
         let inheritedLevels = CountdownLockOrder.heldLevels
+        let inheritedRecorder = CountdownLockOrder.recorder
         #endif
         return try await withCheckedThrowingContinuation { continuation in
             Self.ioQueue.async {
                 do {
                     #if DEBUG
-                    let result = try CountdownLockOrder.$heldLevels.withValue(inheritedLevels) {
-                        try body()
+                    let result = try CountdownLockOrder.$recorder.withValue(inheritedRecorder) {
+                        try CountdownLockOrder.$heldLevels.withValue(inheritedLevels) {
+                            try body()
+                        }
                     }
                     #else
                     let result = try body()

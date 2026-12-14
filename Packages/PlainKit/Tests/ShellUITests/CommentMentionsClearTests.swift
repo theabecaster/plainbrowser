@@ -15,7 +15,7 @@ import Testing
     @Test func test46_test51f_clearHistoryAndDataClearsTheCommentMentions() async throws {
         let database = try AppDatabase.inMemory()
         let calls = Calls()
-        var clearer = LiveBrowsingDataClearer(database: database, settle: {})
+        var clearer = LiveBrowsingDataClearer(database: database, settle: {}, notices: NotificationCenter())
         clearer.clearCommentMentions = {
             calls.count += 1
             return true
@@ -29,7 +29,7 @@ import Testing
     @Test func i5_2_commentMentionsThatCouldNotBeRemovedFailTheClear() async throws {
         let database = try AppDatabase.inMemory()
         let done = Calls()
-        var clearer = LiveBrowsingDataClearer(database: database, settle: {})
+        var clearer = LiveBrowsingDataClearer(database: database, settle: {}, notices: NotificationCenter())
         clearer.clearCommentMentions = { false }
         clearer.cleared = { await MainActor.run { done.count += 1 } }
         await #expect(throws: LiveBrowsingDataClearer.CommentMentionsNotCleared.self) {

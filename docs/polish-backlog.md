@@ -79,6 +79,17 @@ New items go under "Open" or "New".
   normal speed. Until then the Reduce Motion close (a 0.2 s `Motion.crossfade`) is covered by
   `PageCloseCoversTests` and the strip and sidebar layout tests, not by a strip.
 
+### Matrix tooling on test Mac 2 (2026-12-14, tab-close-motion)
+
+- **The Duo's inner rows can't be captured on test Mac 2.** `scripts/duo-fold.sh` fails to drive
+  Device Hub there with AppleScript error -1719, "Can't get menu bar 1 of process DeviceHub" (in
+  duo-fold.log). Then `scripts/matrix.sh --resizable`, the documented stand-in, shows an all-black
+  window: the capture tests find no controls ("menu.closeTab did not appear", "no hittable
+  closeTab button in gallery"), and every attachment is black. Fix: give Device Hub what it needs
+  there (an unlocked GUI session and Accessibility access for the runner, then a check), and make
+  the resizable stand-in draw the app. Until then, run duo-inner rows on this Mac's simulator slot
+  (`matrix.sh --host local --rows duo-inner`).
+
 ### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
 
 - **Passport's found card is full screen on a phone on its side** (2026-12-11, fix-page-sheet-landscape): a SwiftUI sheet sized to its content (`.presentationDetents([.height])`), and SwiftUI has no edge-attached setting for a sheet in compact height, so it fills the screen there; its Done button closes it. Kept as is (lead). UIKit sheets sized to their content go through `fitContent` (docs/decisions.md, "Content-sized sheets stay on the bottom edge").

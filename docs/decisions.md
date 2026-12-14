@@ -16799,3 +16799,18 @@ Owner chose recovery with a kept copy, 2026-12-13 (keeps the signed-in session; 
   the file byte-identical while letting pending server sign-outs (`.retryPending` /
   `performSignOutOnServer` / `finishSignOut`) proceed.
 
+## Switch to Tab closes the empty tab it started from (2026-12-14)
+
+- **Chosen:** picking a "Switch to Tab" row in this window from an untouched empty tab closes that
+  empty tab with no trace (no Reopen) once the target tab is selected (`switchToOpenTab` →
+  `dropEmptyTab`). A tab with content stays as it was, and an empty half of a split stays with its
+  split (`TabStore.show` either replaces an untouched empty half with the chosen tab or keeps the
+  split as a pair off screen). `EngineTabs.select` also schedules a tab-list notification when the
+  store's selection moves, so the strip, sidebar and switcher update their selection even when no
+  tab was added or closed.
+- **Why:** owner report (2026-12-14). Someone who opens a New Tab, types an address, and taps
+  Switch to Tab only used that empty tab to reach the open one; leaving it behind cluttered the
+  strip with an unused New Tab and (before `EngineTabs.select` notified the lists) left that empty
+  tab looking selected. Matches Safari and records the explicit exception to "Leaving an empty tab
+  keeps it" in `docs/state-rules.md` principle 7.
+

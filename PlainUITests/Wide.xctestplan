@@ -43,6 +43,7 @@
         "StripCollapseTests",
         "StripEdgeTests",
         "StripSplitDragTests",
+        "StripSwitchToTabTests",
         "TabReorderTests",
         "TopBarOrderTests",
         "CommentMentionTapTests/test40_aWideWindowOpensThePageAsATabOfItsOwn()",

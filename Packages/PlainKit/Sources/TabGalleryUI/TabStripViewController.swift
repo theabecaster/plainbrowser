@@ -101,6 +101,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     }
     /// Unit tests only: called after an applied reload finishes.
     var onReloadCompletedForTests: (() -> Void)?
+    #if DEBUG
     private struct WeakCell {
         weak var cell: UICollectionViewCell?
     }
@@ -110,6 +111,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     var lastFadedClosingCellsForTests: [UICollectionViewCell] {
         lastFadedClosingCells.compactMap(\.cell)
     }
+    #endif
 
     /// Debug builds: the counts and the faded edges on the strip's view, for the UI tests
     /// (`StripCaptureTests`, `StripEdgeTests`). The view is a container, not an accessibility
@@ -840,13 +842,17 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let leaving = Set(old.itemIdentifiers).subtracting(newOrder)
         guard !leaving.isEmpty else { return }
         let replaced = flow.replaced?.before
+        #if DEBUG
         var faded: [WeakCell] = []
+        #endif
         for cell in collectionView.visibleCells {
             guard let indexPath = collectionView.indexPath(for: cell),
                   indexPath != replaced,
                   let id = diffable.itemIdentifier(for: indexPath),
                   leaving.contains(id) else { continue }
+            #if DEBUG
             faded.append(WeakCell(cell: cell))
+            #endif
             UIView.animate(
                 withDuration: Self.closingContentFade,
                 delay: 0,
@@ -859,7 +865,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
                 }
             )
         }
+        #if DEBUG
         lastFadedClosingCells = faded
+        #endif
     }
 
     /// The hairline between two flat tabs, none beside a plate (the tab on screen, a split on

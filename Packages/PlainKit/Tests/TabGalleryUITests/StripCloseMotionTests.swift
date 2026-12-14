@@ -159,11 +159,13 @@ final class StripCloseMotionTests: XCTestCase {
         }
     }
 
+    #if DEBUG
     /// Closing a tab in the strip fades the leaving cell's content (its title, icon, × and plate)
     /// ahead of `Motion.contentSpring` (`closingContentFade` < half the spring's duration) so the
     /// closing tab is gone before its neighbour's frame reaches it, while surviving cells keep
     /// full alpha and `prepareForReuse` restores a faded cell's content alpha to 1.
     func testClosingTabContentFadesAheadOfCloseSpring() async throws {
+        try XCTSkipIf(Motion.prefersCrossfade, "the content fade runs on the spring path only; Reduce Motion crossfades")
         XCTAssertTrue(UIView.areAnimationsEnabled, "the test exercises the animated diffable close path")
         XCTAssertGreaterThan(TabStripViewController.closingContentFade, 0)
         XCTAssertLessThan(
@@ -217,5 +219,6 @@ final class StripCloseMotionTests: XCTestCase {
         faded.prepareForReuse()
         XCTAssertEqual(faded.contentView.alpha, 1, accuracy: 0.001, "prepareForReuse restores contentView alpha")
     }
+    #endif
 }
 #endif

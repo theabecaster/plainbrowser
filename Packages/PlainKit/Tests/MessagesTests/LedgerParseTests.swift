@@ -1919,4 +1919,608 @@ struct LedgerParseTests {
 
         try await boot4.closeForTest()
     }
+
+    // MARK: Damaged-ledger recovery leftovers
+
+    /// Damaged-ledger recovery on a live session whose `history_out` and settings uploads are
+    /// refused by the server must not lose the unsent row or pending setting change when it erases
+    /// `messages.sqlite`: once uploads work again and the live session activates, reaches `.ready`,
+    /// and flushes, the record reaches the account's log uploaded with the live session's own token
+    /// (never another token) and the pending setting change reaches the server's settings record.
+    @Test(.timeLimit(.minutes(2)))
+    func aDamagedLedgerNeverErasesALiveSessionsUnsentHistory() async throws {
+        let directory = try makeDirectory("pending-deletes-live-leftovers")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        let anaIDString = await ana.accountID
+        let anaAccount = try #require(ID16(uuidString: anaIDString))
+        let keysA = try #require(await ana.engine.accountDataKeys())
+        let storeA = try #require(await ana.engine.store)
+        let rawSession = try #require(try secrets.read(.session))
+        let liveTokenID = try #require(AccountLifecycle.tokenID(of: rawSession))
+        let liveSessionToken = Base64URL.encode(rawSession)
+        try await ana.engine.closeForTest()
+
+        let recordA = HistoryRecord.snapshot(.init(
+            conversation: ID16.random(),
+            seq: 1,
+            at: 1_750_000_000_002,
+            author: anaAccount,
+            client: ID16.random(),
+            json: Data(#"{"text":"ANA_LIVE_RECOVERY_HISTORY"}"#.utf8)
+        ))
+        let recordAPlain = try recordA.plaintext()
+        let recordAID = keysA.recordID(of: recordA)
+        let pinnedChat = ID16.random().uuidString
+        try await storeA.write { db in
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [recordAID, recordAPlain]
+            )
+            try MessagesEngine.keepSettings([.pin(pinnedChat, true)], in: db)
+        }
+        await ana.engine.closeStore()
+        await ana.probe.stop()
+
+        #expect(await server.historyCount("ana") == 0)
+        #expect(await server.settings["ana"] == nil)
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        await server.refuse("PUT /v1/account/settings", times: 1_000_000, status: 503, code: "unavailable")
+
+        let readableAccount = ID16.random()
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let damagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let sessionURL = directory.appending(path: "session.json")
+        let damagedBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        for _ in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            #expect(await boot.pendingDeletesUnreadable == true)
+            #expect((try? Data(contentsOf: pendingDeletesURL)) == damagedBytes)
+            #expect(!FileManager.default.fileExists(atPath: damagedURL.path))
+            try await boot.closeForTest()
+        }
+
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot3.boot()
+
+        #expect(await boot3.pendingDeletesUnreadable == false)
+        #expect(await server.historyCount("ana") == 0)
+        #expect(await server.settings["ana"] == nil)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 0)
+        #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(try secrets.read(.session) == rawSession)
+        #expect(await boot3.session?.accountID == anaIDString)
+        #expect(try await boot3.readPendingSignOutIDs().isEmpty)
+        let savedLeftovers = try #require(try await boot3.readLeftovers(liveTokenID))
+        #expect(savedLeftovers.liveOwned == true)
+        #expect(savedLeftovers.settings == [.pin(pinnedChat, true)])
+
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        await server.refuse("PUT /v1/account/settings", times: 0, status: 503, code: "unavailable")
+
+        let probe3 = Probe()
+        await probe3.attach(boot3)
+        await boot3.setActive(true)
+        try await eventually("Ana stays signed in and reaches ready after recovery", seconds: 30) {
+            let engineReady = await boot3.accountState.isReady
+            let probeReady = await probe3.account.isReady
+            let currentSession = await boot3.session
+            return engineReady && probeReady && currentSession?.accountID == anaIDString
+        }
+        await boot3.flushHistory()
+
+        try await eventually("unsent history record and pending setting reach ana's server state after recovery", seconds: 30) {
+            let records = await server.history["ana"] ?? []
+            guard records.contains(where: { $0.id == recordAID }),
+                  let blob = await server.settings["ana"]?.blob,
+                  case .plaintext(let json) = keysA.openSettings(blob)
+            else { return false }
+            let pins = (MessagesEngine.settingsJSON(json)["pins"] as? [String]) ?? []
+            return pins.contains(pinnedChat)
+        }
+
+        let anaServerHistory = await server.history["ana"] ?? []
+        let uploaded = try #require(anaServerHistory.first { $0.id == recordAID })
+        #expect(keysA.openRecord(id: uploaded.id, blob: uploaded.blob) == .record(recordA))
+        let uploaders = await server.historyUploader
+        #expect(uploaders[recordAID] == liveSessionToken)
+        let settingsBlob = try #require(await server.settings["ana"]?.blob)
+        guard case .plaintext(let settingsJSONData) = keysA.openSettings(settingsBlob) else {
+            Issue.record("ana's settings blob on the server could not be opened after recovery")
+            try await boot3.closeForTest()
+            await probe3.stop()
+            return
+        }
+        let pins = (MessagesEngine.settingsJSON(settingsJSONData)["pins"] as? [String]) ?? []
+        #expect(pins.contains(pinnedChat))
+        #expect(await server.exact("POST /v1/auth/sign-out") == 0)
+
+        try await boot3.closeForTest()
+        await probe3.stop()
+    }
+
+    /// Deliberate behaviour pin: when damaged-ledger recovery finds a `messages.sqlite` store that
+    /// does not belong to the signed-in account and device (`skipped_store_mismatch`), recovery
+    /// erases the store without capturing `signout-*.json` leftovers and uploads nothing.
+    ///
+    /// This is deliberate: those rows cannot be sent with any token this phone holds, so do not
+    /// "fix" recovery into capturing or sending them (docs/decisions.md, "Damaged-ledger recovery
+    /// erases a store it cannot attribute").
+    @Test(.timeLimit(.minutes(2)))
+    func aStoreOfAnotherAccountIsErasedWithoutLeftovers() async throws {
+        let directory = try makeDirectory("pending-deletes-mismatched-store")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        let anaIDString = await ana.accountID
+        let keysA = try #require(await ana.engine.accountDataKeys())
+        let storeA = try #require(await ana.engine.store)
+        try await ana.engine.closeForTest()
+
+        // Attribute the store on disk to another account and device key so
+        // `flushHistoryBestEffortForLedgerRecovery` logs `skipped_store_mismatch`, and seed a
+        // `history_out` row in it.
+        let otherAccount = ID16.random()
+        let otherDeviceKeyHash = Crypto.sha256(Data("other-device-key".utf8)).raw
+        let foreignRecord = HistoryRecord.snapshot(.init(
+            conversation: ID16.random(),
+            seq: 1,
+            at: 1_750_000_000_003,
+            author: otherAccount,
+            client: ID16.random(),
+            json: Data(#"{"text":"OTHER_ACCOUNT_HISTORY"}"#.utf8)
+        ))
+        let foreignRecordPlain = try foreignRecord.plaintext()
+        let foreignRecordID = keysA.recordID(of: foreignRecord)
+        try await storeA.write { db in
+            try db.execute(
+                sql: "UPDATE account SET account_id = ?, device_key_hash = ? WHERE id = 1",
+                arguments: [otherAccount.uuidString, otherDeviceKeyHash]
+            )
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [foreignRecordID, foreignRecordPlain]
+            )
+        }
+        await ana.engine.closeStore()
+        await ana.probe.stop()
+
+        let readableAccount = ID16.random()
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let damagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let sessionURL = directory.appending(path: "session.json")
+        let damagedBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        for _ in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            #expect(await boot.pendingDeletesUnreadable == true)
+            #expect(FileManager.default.fileExists(atPath: storeURL.path))
+            #expect(!FileManager.default.fileExists(atPath: damagedURL.path))
+            try await boot.closeForTest()
+        }
+
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot3.boot()
+
+        #expect(await boot3.pendingDeletesUnreadable == false)
+        #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(await boot3.session?.accountID == anaIDString)
+
+        let entriesAfterRecovery = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        #expect(!entriesAfterRecovery.contains { $0.hasPrefix("signout-") && $0.hasSuffix(".json") })
+        #expect(await server.history.values.allSatisfy(\.isEmpty))
+        #expect(await server.exact("POST /v1/history/records") == 0)
+
+        let probe3 = Probe()
+        await probe3.attach(boot3)
+        await boot3.setActive(true)
+        try await eventually("Ana stays signed in and reaches ready after mismatched-store erase", seconds: 30) {
+            let engineReady = await boot3.accountState.isReady
+            let probeReady = await probe3.account.isReady
+            let currentSession = await boot3.session
+            return engineReady && probeReady && currentSession?.accountID == anaIDString
+        }
+        await boot3.flushHistory()
+
+        let entriesAfterReady = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        #expect(!entriesAfterReady.contains { $0.hasPrefix("signout-") && $0.hasSuffix(".json") })
+        #expect(await server.history.values.allSatisfy(\.isEmpty))
+        #expect(await server.exact("POST /v1/history/records") == 0)
+
+        try await boot3.closeForTest()
+        await probe3.stop()
+    }
+
+    /// Damaged-ledger recovery must never upload or capture a store's unsent history when Keychain
+    /// `.session` holds a token whose id differs from `session.json`'s `tokenID`: recovery defers
+    /// without erasing `messages.sqlite` and uploads no history record.
+    @Test(.timeLimit(.minutes(2)))
+    func aRecoveryNeverSendsRowsWithAnotherAccountsToken() async throws {
+        let directory = try makeDirectory("pending-deletes-token-mismatch")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        let anaIDString = await ana.accountID
+        let anaAccount = try #require(ID16(uuidString: anaIDString))
+        let keysA = try #require(await ana.engine.accountDataKeys())
+        let storeA = try #require(await ana.engine.store)
+        let anaRawSession = try #require(try secrets.read(.session))
+        let anaTokenID = try #require(AccountLifecycle.tokenID(of: anaRawSession))
+        try await ana.engine.closeForTest()
+
+        let recordA = HistoryRecord.snapshot(.init(
+            conversation: ID16.random(),
+            seq: 1,
+            at: 1_750_000_000_004,
+            author: anaAccount,
+            client: ID16.random(),
+            json: Data(#"{"text":"ANA_MISMATCH_TOKEN_HISTORY"}"#.utf8)
+        ))
+        let recordAPlain = try recordA.plaintext()
+        let recordAID = keysA.recordID(of: recordA)
+        try await storeA.write { db in
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [recordAID, recordAPlain]
+            )
+        }
+        await ana.engine.closeStore()
+        await ana.probe.stop()
+
+        // Replace Keychain `.session` with another account's real session token while `session.json`
+        // still names Ana's `tokenID`.
+        let benSecrets = InMemorySecretStore()
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: benSecrets,
+            cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        try await ben.signUp(name: "ben", handle: "ben")
+        let benRawSession = try #require(try benSecrets.read(.session))
+        let benTokenID = try #require(AccountLifecycle.tokenID(of: benRawSession))
+        #expect(benTokenID != anaTokenID)
+        try await ben.engine.closeForTest()
+        await ben.probe.stop()
+
+        try secrets.write(.session, benRawSession)
+
+        let readableAccount = ID16.random()
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let damagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let recoveryMarkerURL = directory.appending(path: RecoverableLedgerFile.pendingDeletes.recoveryMarkerFileName)
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let sessionURL = directory.appending(path: "session.json")
+        let damagedBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        for _ in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            #expect(await boot.pendingDeletesUnreadable == true)
+            #expect(FileManager.default.fileExists(atPath: storeURL.path))
+            #expect(!FileManager.default.fileExists(atPath: damagedURL.path))
+            #expect(await server.exact("POST /v1/history/records") == 0)
+            try await boot.closeForTest()
+        }
+
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot3.boot()
+
+        #expect(await boot3.pendingDeletesUnreadable == true)
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
+        #expect(FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(await server.exact("POST /v1/history/records") == 0)
+        #expect(await server.historyCount("ana") == 0)
+        #expect(await server.historyCount("ben") == 0)
+        let entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        #expect(!entries.contains { $0.hasPrefix("signout-") && $0.hasSuffix(".json") })
+
+        let checkStore = try MessagesStore.open(directory: directory)
+        let remainingRows = try await checkStore.read { db in
+            try db.int("SELECT count(*) FROM history_out WHERE record_id = ?", [recordAID]) ?? 0
+        }
+        checkStore.close()
+        #expect(remainingRows == 1)
+
+        try await boot3.closeForTest()
+    }
+
+    /// Damaged-ledger recovery defers when reading the account key throws (the key can still
+    /// arrive, e.g. Keychain locked before first unlock): `messages.sqlite` and the `history_out`
+    /// row stay intact until the Keychain read succeeds, after which the next boot finishes
+    /// recovery and uploads the row to Ana's log with the live session token.
+    @Test(.timeLimit(.minutes(2)))
+    func aKeyThatCanStillArriveDefersRecovery() async throws {
+        final class LogCapture: Sendable {
+            private let lines = Mutex<[String]>([])
+            func append(_ line: String) { lines.withLock { $0.append(line) } }
+            func snapshot() -> [String] { lines.withLock { $0 } }
+        }
+        let capturedLogs = LogCapture()
+        MessagesEngine.unsendableLeftoversLog = { line in capturedLogs.append(line) }
+
+        let directory = try makeDirectory("pending-deletes-key-read-fails")
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        defer {
+            MessagesEngine.unsendableLeftoversLog = nil
+            secrets.refusesRead = nil
+            cloud.refusesRead = nil
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let server = FakeServer()
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        let anaIDString = await ana.accountID
+        let anaAccount = try #require(ID16(uuidString: anaIDString))
+        let keysA = try #require(await ana.engine.accountDataKeys())
+        let storeA = try #require(await ana.engine.store)
+        let rawSession = try #require(try secrets.read(.session))
+        let liveSessionToken = Base64URL.encode(rawSession)
+        try await ana.engine.closeForTest()
+
+        let recordA = HistoryRecord.snapshot(.init(
+            conversation: ID16.random(),
+            seq: 1,
+            at: 1_750_000_000_005,
+            author: anaAccount,
+            client: ID16.random(),
+            json: Data(#"{"text":"ANA_LOCKED_KEY_HISTORY"}"#.utf8)
+        ))
+        let recordAPlain = try recordA.plaintext()
+        let recordAID = keysA.recordID(of: recordA)
+        try await storeA.write { db in
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [recordAID, recordAPlain]
+            )
+        }
+        await ana.engine.closeStore()
+        await ana.probe.stop()
+
+        let refuseAccountKeyRead: @Sendable (SecretItem) -> Bool = { item in
+            switch item {
+            case .accountKey(anaAccount), .syncedAccountKey(anaAccount, _), .localAccountKey(anaAccount):
+                true
+            default:
+                false
+            }
+        }
+        secrets.refusesRead = refuseAccountKeyRead
+        cloud.refusesRead = refuseAccountKeyRead
+
+        let readableAccount = ID16.random()
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let damagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let recoveryMarkerURL = directory.appending(path: RecoverableLedgerFile.pendingDeletes.recoveryMarkerFileName)
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let sessionURL = directory.appending(path: "session.json")
+        let damagedBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        for _ in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            #expect(await boot.pendingDeletesUnreadable == true)
+            #expect(FileManager.default.fileExists(atPath: storeURL.path))
+            #expect(!FileManager.default.fileExists(atPath: damagedURL.path))
+            try await boot.closeForTest()
+        }
+
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot3.boot()
+
+        #expect(await boot3.pendingDeletesUnreadable == true)
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
+        #expect(FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(await server.historyCount("ana") == 0)
+        #expect(await server.exact("POST /v1/history/records") == 0)
+        #expect(capturedLogs.snapshot().isEmpty)
+
+        let checkStore = try MessagesStore.open(directory: directory)
+        let remainingRows = try await checkStore.read { db in
+            try db.int("SELECT count(*) FROM history_out WHERE record_id = ?", [recordAID]) ?? 0
+        }
+        checkStore.close()
+        #expect(remainingRows == 1)
+        try await boot3.closeForTest()
+
+        // Once the Keychain read succeeds, the next boot resumes from `.damaged`, uploads the row
+        // with the live session token, and finishes recovery.
+        secrets.refusesRead = nil
+        cloud.refusesRead = nil
+        let boot4 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot4.boot()
+
+        #expect(await boot4.pendingDeletesUnreadable == false)
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        try await eventually("unsent history record reaches ana's log after recovery", seconds: 30) {
+            let records = await server.history["ana"] ?? []
+            return records.contains { $0.id == recordAID }
+        }
+        let anaServerHistory = await server.history["ana"] ?? []
+        let uploaded = try #require(anaServerHistory.first { $0.id == recordAID })
+        #expect(keysA.openRecord(id: uploaded.id, blob: uploaded.blob) == .record(recordA))
+        let uploaders = await server.historyUploader
+        #expect(uploaders[recordAID] == liveSessionToken)
+        #expect(capturedLogs.snapshot().isEmpty)
+        try await boot4.closeForTest()
+    }
+
+    /// Damaged-ledger recovery proceeds when the account key is absent from local and cloud secret
+    /// stores (the key cannot arrive): recovery erases `messages.sqlite`, keeps the session, logs
+    /// one public line with `reason=key_absent` and `rows=1`, and uploads nothing.
+    @Test(.timeLimit(.minutes(2)))
+    func aKeyThatIsGoneLetsRecoveryFinish() async throws {
+        final class LogCapture: Sendable {
+            private let lines = Mutex<[String]>([])
+            func append(_ line: String) { lines.withLock { $0.append(line) } }
+            func snapshot() -> [String] { lines.withLock { $0 } }
+        }
+        let capturedLogs = LogCapture()
+        MessagesEngine.unsendableLeftoversLog = { line in capturedLogs.append(line) }
+
+        let directory = try makeDirectory("pending-deletes-missing-key")
+        defer {
+            MessagesEngine.unsendableLeftoversLog = nil
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        let anaIDString = await ana.accountID
+        let anaAccount = try #require(ID16(uuidString: anaIDString))
+        let keysA = try #require(await ana.engine.accountDataKeys())
+        let storeA = try #require(await ana.engine.store)
+        let rawSession = try #require(try secrets.read(.session))
+        try await ana.engine.closeForTest()
+
+        let recordA = HistoryRecord.snapshot(.init(
+            conversation: ID16.random(),
+            seq: 1,
+            at: 1_750_000_000_005,
+            author: anaAccount,
+            client: ID16.random(),
+            json: Data(#"{"text":"ANA_MISSING_KEY_HISTORY"}"#.utf8)
+        ))
+        let recordAPlain = try recordA.plaintext()
+        let recordAID = keysA.recordID(of: recordA)
+        try await storeA.write { db in
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [recordAID, recordAPlain]
+            )
+        }
+        await ana.engine.closeStore()
+        await ana.probe.stop()
+
+        // Remove Ana's account key from both local and cloud secret stores before the damaged boots.
+        _ = try #require(try cloud.accountKey(anaAccount))
+        try cloud.delete(.accountKey(anaAccount))
+        for pub in try cloud.syncedAccountKeyIDs(anaAccount) {
+            try cloud.delete(.syncedAccountKey(anaAccount, pub))
+        }
+        try secrets.delete(.accountKey(anaAccount))
+        for pub in try secrets.syncedAccountKeyIDs(anaAccount) {
+            try secrets.delete(.syncedAccountKey(anaAccount, pub))
+        }
+        try secrets.deleteLocalAccountKey(anaAccount)
+        for pub in try secrets.keptAccountKeyIDs(anaAccount) {
+            try secrets.delete(.keptAccountKey(anaAccount, pub))
+        }
+        try secrets.deletePendingAccountKey(anaAccount)
+        #expect(try cloud.accountKeys(anaAccount).isEmpty)
+        #expect(try secrets.accountKeys(anaAccount).isEmpty)
+        #expect(try secrets.localAccountKey(anaAccount) == nil)
+
+        let readableAccount = ID16.random()
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let damagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let recoveryMarkerURL = directory.appending(path: RecoverableLedgerFile.pendingDeletes.recoveryMarkerFileName)
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let sessionURL = directory.appending(path: "session.json")
+        let damagedBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        for _ in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            #expect(await boot.pendingDeletesUnreadable == true)
+            #expect(FileManager.default.fileExists(atPath: storeURL.path))
+            #expect(!FileManager.default.fileExists(atPath: damagedURL.path))
+            #expect(capturedLogs.snapshot().isEmpty)
+            try await boot.closeForTest()
+        }
+
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot3.boot()
+
+        #expect(await boot3.pendingDeletesUnreadable == false)
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(try secrets.read(.session) == rawSession)
+        #expect(await boot3.session?.accountID == anaIDString)
+        #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
+        #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(await server.exact("POST /v1/history/records") == 0)
+        #expect(await server.historyCount("ana") == 0)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 0)
+
+        let logs = capturedLogs.snapshot()
+        #expect(logs.count == 1)
+        let line = try #require(logs.first)
+        #expect(line.contains("reason=key_absent"))
+        #expect(line.contains("rows=1"))
+        #expect(!line.contains(anaIDString))
+        #expect(!line.contains("ANA_MISSING_KEY_HISTORY"))
+
+        try await boot3.closeForTest()
+    }
 }

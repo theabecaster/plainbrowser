@@ -16810,6 +16810,27 @@ Owner chose recovery with a kept copy, 2026-12-13 (keeps the signed-in session; 
   the file byte-identical while letting pending server sign-outs (`.retryPending` /
   `performSignOutOnServer` / `finishSignOut`) proceed.
 
+## Damaged-ledger recovery erases a store it cannot attribute (2026-12-14, signout-leftovers-lifecycle)
+
+Before damaged-ledger recovery erases `messages.sqlite`, it captures any unsent history and account
+data into sealed leftovers (`signout-<token-id>.json`) durably on disk, to be sent with the token
+that owns them (the remembered pending sign-out's token, or the live session's own token on its
+next history flush). A store whose `account` row does not match this phone's signed-in session and
+device key is erased without capture, because no token this phone holds may send those rows. Pinned
+by `aStoreOfAnotherAccountIsErasedWithoutLeftovers`.
+
+## An erase never runs before unsent history is saved; a missing key never blocks forever (owner, 2026-12-14, signout-leftovers-lifecycle)
+
+Sign Out, damaged-ledger recovery and a confirmed account switch write the sealed leftovers file
+durably (`DurableFile.publish`) before the token that carries it is committed or the store is
+erased; a failed write stops the step. A file already there for the same token is merged: records
+and forgets joined, settings and profile from the newest capture, another account's content never
+kept. A switch keeps the old token pending only when there is something to carry. A missing account
+key is split by whether it can still arrive: a throw from `readOwnAccountKey` (locked, transient)
+fails the switch with the retryable error or defers recovery; nil, or a key the account's list
+replaced, lets them go on with one public log line, because those rows were never sendable from
+this phone (owner: a switch must never be blocked forever).
+
 ## Switch to Tab closes the empty tab it started from (2026-12-14)
 
 - **Chosen:** picking a "Switch to Tab" row in this window from an untouched empty tab closes that

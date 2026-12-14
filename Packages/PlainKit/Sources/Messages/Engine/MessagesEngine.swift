@@ -152,6 +152,46 @@ actor MessagesEngine: MessagesBackend {
         set { droppedHistoryRowLogBox.hook.withLock { $0 = newValue } }
     }
 
+    private final class UnsendableLeftoversLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let unsendableLeftoversLogBox = UnsendableLeftoversLogBox()
+
+    /// Test seam: receives the exact line logged when `accountDataLeftovers(strict: true)` skips
+    /// unsent history rows because the account key cannot arrive (`key_absent` or `key_replaced`).
+    /// Nil in production. // test seam
+    nonisolated static var unsendableLeftoversLog: (@Sendable (String) -> Void)? {
+        get { unsendableLeftoversLogBox.hook.withLock { $0 } }
+        set { unsendableLeftoversLogBox.hook.withLock { $0 = newValue } }
+    }
+
+    private final class DroppedForeignLeftoversLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let droppedForeignLeftoversLogBox = DroppedForeignLeftoversLogBox()
+
+    /// Test seam: receives the exact line logged when a leftovers file belonging to another account
+    /// is dropped. Nil in production. // test seam
+    nonisolated static var droppedForeignLeftoversLog: (@Sendable (String) -> Void)? {
+        get { droppedForeignLeftoversLogBox.hook.withLock { $0 } }
+        set { droppedForeignLeftoversLogBox.hook.withLock { $0 = newValue } }
+    }
+
+    private final class UnprovenOwnerLeftoversLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let unprovenOwnerLeftoversLogBox = UnprovenOwnerLeftoversLogBox()
+
+    /// Test seam: receives the exact line logged when `performSignOutOnServer` refuses to send a
+    /// leftovers file because the pending token's account cannot be proven. Nil in production. // test seam
+    nonisolated static var unprovenOwnerLeftoversLog: (@Sendable (String) -> Void)? {
+        get { unprovenOwnerLeftoversLogBox.hook.withLock { $0 } }
+        set { unprovenOwnerLeftoversLogBox.hook.withLock { $0 = newValue } }
+    }
+
     #if DEBUG
     private final class HistoryRecordSealerOverrideBox: Sendable {
         let hook = Mutex<(@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))?>(nil)
@@ -175,6 +215,33 @@ actor MessagesEngine: MessagesBackend {
         let line = "messages.signOut dropped unsendable history_out row id=\(recordIDHex) reason=\(reason)"
         log.error("messages.signOut dropped unsendable history_out row id=\(recordIDHex, privacy: .public) reason=\(reason, privacy: .public)")
         droppedHistoryRowLog?(line)
+    }
+
+    /// Logs one public line when `accountDataLeftovers(strict: true)` proceeds without unsent
+    /// history rows because the account key cannot arrive (`key_absent` or `key_replaced`),
+    /// carrying only the row count (or `unknown` when counting failed) and reason (no ids, no
+    /// content).
+    nonisolated static func logUnsendableLeftovers(rows: Int?, reason: String) {
+        let countText = rows.map(String.init) ?? "unknown"
+        let line = "messages.leftovers unsendable rows=\(countText) reason=\(reason)"
+        log.error("messages.leftovers unsendable rows=\(countText, privacy: .public) reason=\(reason, privacy: .public)")
+        unsendableLeftoversLog?(line)
+    }
+
+    /// Logs one public line when a leftovers file belonging to another account is dropped
+    /// (no account ids, no content).
+    nonisolated static func logDroppedForeignLeftovers() {
+        let line = "messages.leftovers dropped foreign file"
+        log.error("messages.leftovers dropped foreign file")
+        droppedForeignLeftoversLog?(line)
+    }
+
+    /// Logs one public line when a leftovers file is kept unsent because the pending token's
+    /// account cannot be proven (no account ids, no content).
+    nonisolated static func logUnprovenOwnerLeftovers() {
+        let line = "messages.leftovers unproven owner"
+        log.error("messages.leftovers unproven owner")
+        unprovenOwnerLeftoversLog?(line)
     }
 
     /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and
@@ -441,6 +508,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: fails the next `n` reads of `signout-<id>.json` (0 = normal reads).
     var leftoversReadFailuresRemaining = 0 // test seam
     func setLeftoversReadFailuresRemaining(_ count: Int) { leftoversReadFailuresRemaining = count } // test seam
+    /// Tests: fails the next `n` writes of `signout-<id>.json` (0 = normal writes).
+    var leftoversWriteFailuresRemaining = 0 // test seam
+    func setLeftoversWriteFailuresRemaining(_ count: Int) { leftoversWriteFailuresRemaining = count } // test seam
     /// Tests: fails the next `n` modification-date attribute reads in `sweepAttachmentFiles` (0 = normal reads).
     var fileModDateReadFailuresRemaining = 0 // test seam
     func setFileModDateReadFailuresRemaining(_ count: Int) { fileModDateReadFailuresRemaining = count } // test seam
@@ -1248,6 +1318,8 @@ actor MessagesEngine: MessagesBackend {
     var ledgerDamageCountUnreadableThisBoot = false
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
+    /// Live-session leftovers flush in progress, so at most one pass runs at a time.
+    var flushingSessionLeftovers = false
     var blockChanges: Int {
         get { scope?.blockChanges ?? 0 }
         set { scope?.blockChanges = newValue }
@@ -2359,6 +2431,9 @@ actor MessagesEngine: MessagesBackend {
             deviceKeyUnreadable = false
             storeOpenUnreadable = false
             pendingSignOutsUnreadable = false
+            if duringBoot {
+                sweepOrphanLeftoversAtBoot(sessionItemRead: read)
+            }
             if cachedPendingSignOutIntent != nil || pendingSignOutIntentClearOwed {
                 _ = clearPendingSignOutIntent()
             }
@@ -2386,6 +2461,13 @@ actor MessagesEngine: MessagesBackend {
             if let id = raw.flatMap(PendingSignOuts.id(of:)) {
                 let listedResult = Result { try readPendingSignOutIDs() }
                 let itemsRead = config.secrets.readSignOutTokenIDsThreeWay()
+                if duringBoot, case .success(let listed) = listedResult {
+                    sweepOrphanLeftoversAtBoot(
+                        sessionItemRead: read,
+                        listed: listed,
+                        pendingItemsRead: itemsRead
+                    )
+                }
                 let listedMatch = (try? listedResult.get())?.contains(id) == true
                 let itemsMatch: Bool
                 if case .present(let ids) = itemsRead {
@@ -2427,6 +2509,9 @@ actor MessagesEngine: MessagesBackend {
             } else {
                 pendingSignOutsUnreadable = false
                 signingOut = false
+                if duringBoot {
+                    sweepOrphanLeftoversAtBoot(sessionItemRead: read)
+                }
             }
             // A Sign Out keeps its token as pending before it erases anything: a session whose token
             // is pending was being signed out when the app stopped, so the erase finishes now.

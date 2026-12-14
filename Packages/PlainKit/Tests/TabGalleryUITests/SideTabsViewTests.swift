@@ -597,7 +597,7 @@ extension SideTabsViewTests {
     }
 
     /// A closed row in the sidebar shrinks to `Motion.closeScale` and fades behind its neighbours
-    /// at its frame while the rows below rise into its place; non-deleted rows keep their
+    /// at its position while the rows below rise into its place; non-deleted rows keep their
     /// attributes unchanged, and Reduce Motion fades without scaling.
     func testSideTabsFlowLayoutShrinksAClosedRowInPlace() throws {
         let data = FakeSideTabs(count: 3, cached: true)
@@ -608,19 +608,23 @@ extension SideTabsViewTests {
         let keptPath = IndexPath(item: 0, section: 0)
         let deletedFrameBefore = try XCTUnwrap(layout.layoutAttributesForItem(at: deletedPath)?.frame)
         let keptFrameBefore = try XCTUnwrap(layout.layoutAttributesForItem(at: keptPath)?.frame)
+        let deletedCenterBefore = CGPoint(x: deletedFrameBefore.midX, y: deletedFrameBefore.midY)
+        let keptCenterBefore = CGPoint(x: keptFrameBefore.midX, y: keptFrameBefore.midY)
 
         // Direct check of the layout's disappearing rule for deleted, Reduce Motion and kept rows.
         let deletedBase = UICollectionViewLayoutAttributes(forCellWith: deletedPath)
         deletedBase.frame = deletedFrameBefore
         let deletedEnd = try XCTUnwrap(layout.disappearingAttributes(base: deletedBase, isDeleted: true, reducedMotion: false))
-        XCTAssertEqual(deletedEnd.frame.size, deletedFrameBefore.size)
+        XCTAssertEqual(deletedEnd.center, deletedCenterBefore)
+        XCTAssertEqual(deletedEnd.size, deletedFrameBefore.size)
         XCTAssertEqual(deletedEnd.transform.a, Motion.closeScale, accuracy: 0.0001)
         XCTAssertEqual(deletedEnd.transform.d, Motion.closeScale, accuracy: 0.0001)
         XCTAssertEqual(deletedEnd.alpha, 0)
         XCTAssertEqual(deletedEnd.zIndex, -1)
 
         let reducedEnd = try XCTUnwrap(layout.disappearingAttributes(base: deletedBase, isDeleted: true, reducedMotion: true))
-        XCTAssertEqual(reducedEnd.frame.size, deletedFrameBefore.size)
+        XCTAssertEqual(reducedEnd.center, deletedCenterBefore)
+        XCTAssertEqual(reducedEnd.size, deletedFrameBefore.size)
         XCTAssertEqual(reducedEnd.transform, .identity)
         XCTAssertEqual(reducedEnd.alpha, 0)
         XCTAssertEqual(reducedEnd.zIndex, -1)
@@ -628,7 +632,8 @@ extension SideTabsViewTests {
         let keptBase = UICollectionViewLayoutAttributes(forCellWith: keptPath)
         keptBase.frame = keptFrameBefore
         let keptEnd = try XCTUnwrap(layout.disappearingAttributes(base: keptBase, isDeleted: false, reducedMotion: false))
-        XCTAssertEqual(keptEnd.frame, keptFrameBefore)
+        XCTAssertEqual(keptEnd.center, keptCenterBefore)
+        XCTAssertEqual(keptEnd.size, keptFrameBefore.size)
         XCTAssertEqual(keptEnd.transform, .identity)
         XCTAssertEqual(keptEnd.alpha, 1)
         XCTAssertEqual(keptEnd.zIndex, 0)
@@ -650,7 +655,8 @@ extension SideTabsViewTests {
         XCTAssertTrue(layout.deleted.isEmpty, "finalizeCollectionViewUpdates clears deleted index paths")
         if !Motion.prefersCrossfade {
             let liveDeleted = try XCTUnwrap(observed[deletedPath])
-            XCTAssertEqual(liveDeleted.frame.size, deletedFrameBefore.size)
+            XCTAssertEqual(liveDeleted.center, deletedCenterBefore)
+            XCTAssertEqual(liveDeleted.size, deletedFrameBefore.size)
             XCTAssertEqual(liveDeleted.transform.a, Motion.closeScale, accuracy: 0.0001)
             XCTAssertEqual(liveDeleted.transform.d, Motion.closeScale, accuracy: 0.0001)
             XCTAssertEqual(liveDeleted.alpha, 0)
@@ -658,7 +664,7 @@ extension SideTabsViewTests {
         }
         for path in [keptPath, IndexPath(item: 2, section: 0)] {
             if let liveKept = observed[path] {
-                XCTAssertEqual(liveKept.frame.size, keptFrameBefore.size)
+                XCTAssertEqual(liveKept.size, keptFrameBefore.size)
                 XCTAssertEqual(liveKept.transform, .identity)
                 XCTAssertEqual(liveKept.zIndex, 0)
             }

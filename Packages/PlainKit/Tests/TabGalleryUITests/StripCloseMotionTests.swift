@@ -5,7 +5,7 @@ import XCTest
 @testable import TabGalleryUI
 
 /// The wide tab strip's close motion (`StripFlowLayout`, docs/ui-motion.md §3): a deleted tab
-/// keeps its frame size and position while shrinking to `Motion.closeScale` and fading behind its
+/// keeps its size and center while shrinking to `Motion.closeScale` and fading behind its
 /// neighbours (`zIndex = -1`), leaving non-deleted and replaced items untouched.
 @MainActor
 final class StripCloseMotionTests: XCTestCase {
@@ -20,33 +20,36 @@ final class StripCloseMotionTests: XCTestCase {
         window = nil
     }
 
-    /// A deleted item's final attributes keep its frame size and position, scale to
-    /// `Motion.closeScale`, fade to zero and sit behind its neighbours; a non-deleted item and one
-    /// replaced in place (combine or separate) stay untouched.
+    /// A deleted item's final attributes keep its size and center, scale to `Motion.closeScale`,
+    /// fade to zero and sit behind its neighbours; a non-deleted item and one replaced in place
+    /// (combine or separate) stay untouched.
     func testFinalAttributesForDeletedAndNonDeletedItems() throws {
         let layout = StripFlowLayout()
         let path = IndexPath(item: 1, section: 0)
         let frame = CGRect(x: 200, y: 0, width: 180, height: TabStripViewController.touchHeight)
+        let center = CGPoint(x: frame.midX, y: frame.midY)
         let base = UICollectionViewLayoutAttributes(forCellWith: path)
         base.frame = frame
 
         let deleted = try XCTUnwrap(layout.disappearingAttributes(for: path, base: base, isDeleted: true, reducedMotion: false))
-        XCTAssertEqual(deleted.frame, frame, "the closing tab keeps its frame size and position")
-        XCTAssertEqual(deleted.size, frame.size)
+        XCTAssertEqual(deleted.center, center, "the closing tab keeps its frame size and position")
+        XCTAssertEqual(deleted.size, frame.size, "the closing tab keeps its frame size and position")
         XCTAssertEqual(deleted.transform, CGAffineTransform(scaleX: Motion.closeScale, y: Motion.closeScale))
         XCTAssertEqual(deleted.alpha, 0, accuracy: 0.001)
         XCTAssertEqual(deleted.zIndex, -1, "neighbours slide over the closing tab")
         XCTAssertEqual(base.alpha, 1, "the base attributes are copied, never mutated")
 
         let kept = try XCTUnwrap(layout.disappearingAttributes(for: path, base: base, isDeleted: false, reducedMotion: false))
-        XCTAssertEqual(kept.frame, frame)
+        XCTAssertEqual(kept.center, center)
+        XCTAssertEqual(kept.size, frame.size)
         XCTAssertEqual(kept.transform, .identity)
         XCTAssertEqual(kept.alpha, 1, accuracy: 0.001)
         XCTAssertEqual(kept.zIndex, 0)
 
         layout.replaced = (before: path, after: path)
         let replaced = try XCTUnwrap(layout.disappearingAttributes(for: path, base: base, isDeleted: true, reducedMotion: false))
-        XCTAssertEqual(replaced.frame, frame)
+        XCTAssertEqual(replaced.center, center)
+        XCTAssertEqual(replaced.size, frame.size)
         XCTAssertEqual(replaced.transform, .identity, "an entry replaced in place cross-fades without shrinking")
         XCTAssertEqual(replaced.alpha, 1, accuracy: 0.001)
         XCTAssertEqual(replaced.zIndex, 0)
@@ -61,7 +64,8 @@ final class StripCloseMotionTests: XCTestCase {
         base.frame = frame
 
         let deleted = try XCTUnwrap(layout.disappearingAttributes(for: path, base: base, isDeleted: true, reducedMotion: true))
-        XCTAssertEqual(deleted.frame, frame)
+        XCTAssertEqual(deleted.center, CGPoint(x: frame.midX, y: frame.midY))
+        XCTAssertEqual(deleted.size, frame.size)
         XCTAssertEqual(deleted.transform, .identity, "Reduce Motion never scales")
         XCTAssertEqual(deleted.alpha, 0, accuracy: 0.001)
         XCTAssertEqual(deleted.zIndex, 0)

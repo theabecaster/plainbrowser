@@ -909,6 +909,8 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: every wait a history retry was scheduled with, in order. // test seam
     var historyRetryDelaysForTest: [TimeInterval] = [] // test seam
     func historyRetryDelaysRecorded() -> [TimeInterval] { historyRetryDelaysForTest } // test seam
+    /// Tests only: whether this session stopped its history retries (HistoryRetry). // test seam
+    func historyRetryStoppedForTest() -> Bool { scope?.historyRetry.stopped ?? false } // test seam
     #endif
     var photosPublished: [String: ProfilePhotoFile]? {
         get { scope?.photosPublished }

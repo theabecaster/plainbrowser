@@ -117,4 +117,53 @@ import Testing
         try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.busy_history_cursor") }
         await pair.stop()
     }
+
+    /// A busy spell that outlasts every wait stops history sync, but only until the app comes back
+    /// to the foreground: otherwise a phone would miss history for hours after a 16-minute lock.
+    @Test func historyResumesInTheForegroundAfterTheLadderRunsOut() async throws {
+        let pair = try await Pair.make()
+        let store = try #require(await pair.ben.engine.store)
+        let busy = Mutex(true)
+        try await store.write { db in
+            db.add(function: DatabaseFunction("plain_test_busy_always", argumentCount: 0) { _ in
+                if busy.withLock({ $0 }) { throw DatabaseError(resultCode: SQLITE_BUSY) }
+                return nil
+            })
+            // Clear any cursor Pair.make stored, so only a later write can bring it back.
+            try db.setEngineValue("history.cursor", nil)
+            try db.execute(
+                sql: "CREATE TEMP TRIGGER busy_always_history_cursor BEFORE INSERT ON main.engine_value WHEN NEW.key = 'history.cursor' BEGIN SELECT plain_test_busy_always(); END"
+            )
+        }
+
+        _ = await pair.ana.send("one", in: pair.conversation)
+        try await eventually("one arrives") { await pair.ben.texts(in: pair.conversation) == ["one"] }
+        try await eventually("the ladder runs out", seconds: 30) {
+            await pair.ben.engine.readHistory()
+            return await pair.ben.engine.historyRetryStoppedForTest()
+        }
+
+        let delays = await pair.ben.engine.historyRetryDelaysRecorded()
+        #expect(Array(delays.prefix(FixedChoices.messagesHistoryRetryBackoff.count)) == FixedChoices.messagesHistoryRetryBackoff)
+
+        busy.withLock { $0 = false }
+
+        // Still stopped before the foreground.
+        _ = await pair.ben.engine.readHistory()
+        #expect(await pair.ben.engine.historyRetryStoppedForTest())
+        let cursor = try await store.read { db in try db.engineValue("history.cursor") }
+        #expect(cursor == nil, "history ran again before the app came back")
+
+        // The app goes to the background and comes back.
+        await pair.ben.engine.setActive(false)
+        await pair.ben.engine.setActive(true)
+        try await eventually("history resumes in the foreground", seconds: 30) {
+            await pair.ben.engine.readHistory()
+            return ((try? await store.read { db in try db.engineValue("history.cursor") }) ?? nil) != nil
+        }
+        #expect(!(await pair.ben.engine.historyRetryStoppedForTest()))
+
+        try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.busy_always_history_cursor") }
+        await pair.stop()
+    }
 }

@@ -825,7 +825,7 @@ public final class TabGalleryViewController: UIViewController {
             card.onSwipeAway = { [weak self] in self?.closeSplit(half.split.id) }
             card.setSplitHalf(isLeft: half.isLeft, partnerTitle: items[half.partner]?.displayTitle ?? "", seam: CGFloat(FixedChoices.switcherSplitSeam))
         } else {
-            card.onClose = { [weak self] in self?.closeTab(id) }
+            card.onClose = { [weak self] in Motion.afterDebugCloseDelay { [weak self] in self?.closeTab(id) } }
             card.onSwipeAway = { [weak self] in self?.closeTab(id) }
             card.setSplitHalf(isLeft: nil, partnerTitle: "")
         }

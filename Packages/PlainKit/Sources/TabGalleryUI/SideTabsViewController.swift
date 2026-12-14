@@ -511,7 +511,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             item: item, isFocused: id == focusedTabID, isInOtherPane: id == otherID, visibleWidth: visibleWidth, icons: dataSource,
             shortTitles: shortTitles
         )
-        cell.onClose = { [weak self] in self?.close(id) }
+        cell.onClose = { [weak self] in Motion.afterDebugCloseDelay { [weak self] in self?.close(id) } }
         cell.onSplitWith = dataSource.canOpenInOtherPane ? { [weak self] in self?.offerSplitWith(id) } : nil
     }
 

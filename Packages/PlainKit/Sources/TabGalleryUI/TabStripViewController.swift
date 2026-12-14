@@ -279,7 +279,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
                     item: item, isFocused: id == focusedTabID, isInOtherPane: id == otherID && id != focusedTabID, icons: dataSource,
                     shortTitles: shortTitles
                 )
-                cell.onClose = { [weak self] in self?.closeHolding(id) }
+                cell.onClose = { [weak self] in Motion.afterDebugCloseDelay { [weak self] in self?.closeHolding(id) } }
             }
             return cell
         }

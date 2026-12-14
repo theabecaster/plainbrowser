@@ -4,12 +4,16 @@ import XCTest
 /// show no pop, no blank frame"): closing the page on screen from the tabs menu, closing a tab in
 /// the strip (wide windows), closing a card in the switcher, and closing a row in the expanded
 /// sidebar (wide windows). Each close's spring is 0.3-0.32 s; at `-PlainAnimationSpeed 0.05` it
-/// runs ~6.4 s, so 10 shots 0.6 s apart cover the spring and its rest. For design review, not a
+/// runs ~6.4 s, so 10 shots 0.6 s apart cover the spring and its rest. XCUITest's tap waits for
+/// the app to go idle (including slowed animations like menu dismissal), so `-PlainTabCloseAfter 10`
+/// delays each close by 10 s in Debug builds; the test measures from the tap and pauses for the
+/// remaining delay so the first shot lands just after the close starts. For design review, not a
 /// test of behavior: skips itself unless `PLAIN_CAPTURE=1` reaches the runner
 /// (`TEST_RUNNER_PLAIN_CAPTURE=1`). Run with:
 /// `scripts/matrix.sh --rows 17,duo-inner,ipad-pro-land,17-motion -only-testing:PlainUITests/TabCloseCaptureTests`.
 @MainActor
 final class TabCloseCaptureTests: XCTestCase {
+    private let closeDelay: TimeInterval = 10
     private var tag = "close"
     private var server: TestServer!
 
@@ -29,7 +33,7 @@ final class TabCloseCaptureTests: XCTestCase {
         try server.start()
 
         let openURLs = ["/a", "/b", "/c", "/long"].map { "http://" + server.address($0) }.joined(separator: ",")
-        let baseArguments = ["-PlainAnimationSpeed", "0.05", "-PlainOpen", openURLs]
+        let baseArguments = ["-PlainAnimationSpeed", "0.05", "-PlainTabCloseAfter", String(Int(closeDelay)), "-PlainOpen", openURLs]
 
         var app = launch(baseArguments)
         // Let the four -PlainOpen pages settle before capturing.
@@ -45,7 +49,7 @@ final class TabCloseCaptureTests: XCTestCase {
             longPress(tabsButton, in: app)
             let closeTab = app.buttons["menu.closeTab"].firstMatch
             if closeTab.waitFor(timeout: 5) {
-                tap(closeTab, in: app)
+                tapThenWaitForClose { tap(closeTab, in: app) }
                 for f in 0..<10 { shot(String(format: "1-page-%02d", f), every: 0.6) }
                 // Let the slowed close and toast settle.
                 pause(4)
@@ -65,7 +69,7 @@ final class TabCloseCaptureTests: XCTestCase {
                 .buttons["Close Tab"].firstMatch
             let stripClose = stripTabClose.exists ? stripTabClose : strip.buttons["Close Tab"].firstMatch
             if stripClose.exists {
-                tap(stripClose, in: app)
+                tapThenWaitForClose { tap(stripClose, in: app) }
                 for f in 0..<10 { shot(String(format: "2-strip-%02d", f), every: 0.6) }
                 // Let the slowed strip close and width hold settle.
                 pause(4)
@@ -78,7 +82,7 @@ final class TabCloseCaptureTests: XCTestCase {
                 let target = selected.exists ? selected : stripTabs.firstMatch
                 if target.exists, app.showsInWindow(target) {
                     XCTContext.runActivity(named: "strip Close Tab button not exposed; tapping selected stripTab trailing close") { _ in }
-                    tapTrailingClose(of: target, insetFromRight: 22, in: app)
+                    tapThenWaitForClose { tapTrailingClose(of: target, insetFromRight: 22, in: app) }
                     for f in 0..<10 { shot(String(format: "2-strip-%02d", f), every: 0.6) }
                     pause(4)
                     openTabs -= 1
@@ -101,7 +105,7 @@ final class TabCloseCaptureTests: XCTestCase {
             shot("3-gallery-before")
             let cardCloses = app.buttons.matching(identifier: "closeTab")
             if cardCloses.firstMatch.waitFor(timeout: 5), let closeCard = firstTappable(in: cardCloses, of: app) {
-                tap(closeCard, in: app)
+                tapThenWaitForClose { tap(closeCard, in: app) }
                 for f in 0..<10 { shot(String(format: "3-card-%02d", f), every: 0.6) }
                 // Let the slowed card throw and reflow settle.
                 pause(4)
@@ -121,7 +125,7 @@ final class TabCloseCaptureTests: XCTestCase {
             let sidebarCloses = app.buttons.matching(identifier: "sideTab.close")
             if sidebarCloses.firstMatch.waitFor(timeout: 3), let closeRow = firstTappable(in: sidebarCloses, of: app) {
                 shot("4-sidebar-before")
-                tap(closeRow, in: app)
+                tapThenWaitForClose { tap(closeRow, in: app) }
                 for f in 0..<10 { shot(String(format: "4-sidebar-%02d", f), every: 0.6) }
             } else {
                 // SideTabCell is an accessibility element, so XCUITest may not expose sideTab.close
@@ -130,7 +134,7 @@ final class TabCloseCaptureTests: XCTestCase {
                 if sideRows.firstMatch.waitFor(timeout: 3), let row = firstTappable(in: sideRows, of: app) {
                     XCTContext.runActivity(named: "sideTab.close not exposed; tapping first sideTab trailing close") { _ in }
                     shot("4-sidebar-before")
-                    tapTrailingClose(of: row, insetFromRight: 26, in: app)
+                    tapThenWaitForClose { tapTrailingClose(of: row, insetFromRight: 26, in: app) }
                     for f in 0..<10 { shot(String(format: "4-sidebar-%02d", f), every: 0.6) }
                 } else {
                     recordMissing("4-sidebar-missing", detail: "sideTab.close and sideTab row did not appear")
@@ -185,6 +189,19 @@ final class TabCloseCaptureTests: XCTestCase {
             return hittable
         }
         return elements.first(where: { app.showsInWindow($0) })
+    }
+
+    private func tapThenWaitForClose(_ action: () -> Void) {
+        let start = Date()
+        action()
+        let elapsed = Date().timeIntervalSince(start)
+        if elapsed > closeDelay {
+            XCTContext.runActivity(named: "close began during the tap's idle wait; strip may miss the start") { _ in }
+        }
+        let remaining = max(0, closeDelay - elapsed - 0.2)
+        if remaining > 0 {
+            pause(remaining)
+        }
     }
 
     private func tap(_ element: XCUIElement, in app: XCUIApplication) {

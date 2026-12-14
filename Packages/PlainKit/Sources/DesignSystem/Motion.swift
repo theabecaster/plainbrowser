@@ -297,5 +297,28 @@ public enum Motion {
             completion: { _ in completion?() }
         )
     }
+
+    #if DEBUG
+    /// `-PlainTabCloseAfter <seconds>`: Debug builds only; delays user tab-close actions for the
+    /// tab-close frame strips.
+    private static let debugTabCloseAfter: TimeInterval? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainTabCloseAfter"), index + 1 < arguments.count,
+              let value = Double(arguments[index + 1]), value > 0 else { return nil }
+        return value
+    }()
+    #endif
+
+    /// Debug only, for the tab-close frame strips: XCUITest's tap waits for the app to go idle, so
+    /// the close must start after the tap returns.
+    public static func afterDebugCloseDelay(_ action: @escaping @MainActor () -> Void) {
+        #if DEBUG
+        if let delay = debugTabCloseAfter {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { action() }
+            return
+        }
+        #endif
+        action()
+    }
 }
 #endif

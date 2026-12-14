@@ -353,8 +353,10 @@ extension MessagesEngine {
                     do {
                         let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
                         return (idx, .success(answer))
-                    } catch {
+                    } catch let error as APIError {
                         return (idx, .failure(error))
+                    } catch {
+                        return (idx, .failure(.transport))
                     }
                 }
             }
@@ -368,8 +370,10 @@ extension MessagesEngine {
                         do {
                             let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
                             return (launchIdx, .success(answer))
-                        } catch {
+                        } catch let error as APIError {
                             return (launchIdx, .failure(error))
+                        } catch {
+                            return (launchIdx, .failure(.transport))
                         }
                     }
                 }

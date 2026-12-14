@@ -62,27 +62,31 @@ const (
 // (db.AdvisoryClassCountdownChannel, db.AdvisoryClassCountdownPublish).
 //
 // Lock order everywhere (§13.5):
-//  1. conversation lock
-//  2. sender advisory lock
-//  3. device advisory locks in ascending id
-//  4. per-environment channel lock (db.AdvisoryClassCountdownChannel, ascending env, xact)
-//  5. countdown publish locks (db.AdvisoryClassCountdownPublish, ascending key;
+//  1. accounts / account_guard / conversations / account_identity / prekeys / device_queues (wire locks)
+//  2. push_token -> activity_token advisory locks (HandlePutPush only)
+//  3. per-environment channel lock (db.AdvisoryClassCountdownChannel, ascending env, xact)
+//  4. countdown publish locks (db.AdvisoryClassCountdownPublish, ascending key;
 //     session-level in publisher outside-call cycles, xact-level in deletion,
-//     expiry, and channel reservation/conversion)
-//  6. countdown row locks (ascending key), then countdown_channels rows (ascending id)
-//     / countdown_targets rows
+//     expiry, channel reservation/conversion, and fenced target triage)
+//  5. countdown row locks (ascending key, FOR UPDATE), then countdown_channels
+//     rows (ascending id) / countdown_targets rows (ascending device_id)
+//  6. devices rows (FOR SHARE in start fence/triage; UPDATE in token/sign-out paths)
 //
-// No path ever acquires the channel lock (4) while already holding a session
-// publish lock (5): channel creation/conversion (channelFor, storeChannel) runs
-// in short transactions before the start loop, each taking channel -> publish
-// (xact) -> row and committing before any APNs call, while publisher outside
-// call cycles (sendCountdownStartOne, sendCountdownChannelOne,
-// sendCountdownPurgeBroadcast, and deleteChannel) take only the session publish
-// lock (5) and run separate short fence and record transactions on that
-// connection so no row lock is held across APNs calls. Account deletion (row 9)
-// and expiry/sweep (row 10) take channel (4) -> publish (5, xact) -> rows (6),
-// so they wait for at most the one outside call in flight and never invert the
-// order against any publisher or channel path.
+// Every eligibility-changing path (HandlePutPush, HandleDeletePush, 410 token
+// clears, endDevices/sign-out, HandleCommit removals, HandleBlock, setMute,
+// BanCountdowns) takes affected countdowns row locks in ascending key order
+// before modifying eligibility or devices rows. No path ever acquires the
+// channel lock while already holding a session publish lock: channel
+// creation/conversion (channelFor, storeChannel) runs in short transactions
+// before the start loop, each taking channel -> publish (xact) -> row and
+// committing before any APNs call, while publisher outside call cycles
+// (sendCountdownStartOne, sendCountdownChannelOne, sendCountdownPurgeBroadcast,
+// and deleteChannel) take only the session publish lock and run separate short
+// fence and record transactions on that connection so no row lock is held
+// across APNs calls. Account deletion (row 9) and expiry/sweep (row 10) take
+// channel -> publish (xact) -> rows, so they wait for at most the one outside
+// call in flight and never invert the order against any publisher or channel
+// path.
 
 // countdownEnvs lists every push environment in ascending order, for paths
 // that take the per-environment channel lock across environments before
@@ -183,6 +187,85 @@ func lockCountdownPublishKeys(ctx context.Context, tx pgx.Tx, keys []string) err
 	return nil
 }
 
+// lockTargetCountdownsForDevices locks every countdowns row targeting any
+// device in deviceIDs in ascending key order (plan §13.5 "The start's fence").
+func lockTargetCountdownsForDevices(ctx context.Context, tx pgx.Tx, deviceIDs []ids.ID) ([]string, error) {
+	if len(deviceIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT key FROM countdowns
+		WHERE key IN (SELECT DISTINCT key FROM countdown_targets WHERE device_id = ANY($1))
+		ORDER BY key FOR UPDATE`, deviceIDs)
+	if err != nil {
+		return nil, fmt.Errorf("lock target countdowns for devices: %w", err)
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("collect target countdowns for devices: %w", err)
+	}
+	return keys, nil
+}
+
+// hasUnlockedTargetCountdowns reports whether any countdown_targets row for
+// deviceIDs now references a live countdown key absent from lockedKeys.
+func hasUnlockedTargetCountdowns(ctx context.Context, tx pgx.Tx, deviceIDs []ids.ID, lockedKeys []string) (bool, error) {
+	if len(deviceIDs) == 0 {
+		return false, nil
+	}
+	if lockedKeys == nil {
+		lockedKeys = []string{}
+	}
+	var extra bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM countdown_targets t
+		JOIN countdowns c ON c.key = t.key
+		WHERE t.device_id = ANY($1) AND NOT (t.key = ANY($2::text[]))
+	)`, deviceIDs, lockedKeys).Scan(&extra)
+	if err != nil {
+		return false, fmt.Errorf("check unlocked target countdowns: %w", err)
+	}
+	return extra, nil
+}
+
+// lockTargetCountdownsForConversationAccounts locks every countdowns row in
+// conv targeting any device of accounts in ascending key order (§13.5 "The
+// start's fence").
+func lockTargetCountdownsForConversationAccounts(ctx context.Context, tx pgx.Tx, conv ids.ID, accounts []ids.ID) error {
+	if len(accounts) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM countdowns
+		WHERE conversation_id = $1
+		  AND key IN (
+			SELECT DISTINCT t.key FROM countdown_targets t
+			JOIN devices d ON d.device_id = t.device_id
+			WHERE d.account_id = ANY($2)
+		  )
+		ORDER BY key FOR UPDATE`, conv, accounts); err != nil {
+		return fmt.Errorf("lock target countdowns for conversation accounts: %w", err)
+	}
+	return nil
+}
+
+// lockTargetCountdownsBetweenAccounts locks every countdowns row sent by one
+// of (a, b) targeting any device of the other in ascending key order (§13.5
+// "The start's fence").
+func lockTargetCountdownsBetweenAccounts(ctx context.Context, tx pgx.Tx, a, b ids.ID) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM countdowns c
+		WHERE (c.sender = $1 AND EXISTS (
+				SELECT 1 FROM countdown_targets t JOIN devices d ON d.device_id = t.device_id
+				WHERE t.key = c.key AND d.account_id = $2
+			))
+		   OR (c.sender = $2 AND EXISTS (
+				SELECT 1 FROM countdown_targets t JOIN devices d ON d.device_id = t.device_id
+				WHERE t.key = c.key AND d.account_id = $1
+			))
+		ORDER BY c.key FOR UPDATE`, a, b); err != nil {
+		return fmt.Errorf("lock target countdowns between accounts: %w", err)
+	}
+	return nil
+}
+
 // checkJobFenceTx reports whether j's claim is still the active, non-expired
 // owner of its countdown_jobs row (plan §13.5).
 func checkJobFenceTx(ctx context.Context, tx pgx.Tx, j countdownJob, now time.Time) (bool, error) {
@@ -256,15 +339,16 @@ type countdownRow struct {
 	PublishedE   *int64
 	PublishedZ   *int16
 	PublishedW   *int64
+	PublishedEnd bool
 }
 
 func lockCountdown(ctx context.Context, tx pgx.Tx, key string) (*countdownRow, error) {
 	r := countdownRow{Key: key}
 	err := tx.QueryRow(ctx, `SELECT conversation_id, sender, seq, at, extensions, ends_at, state, expires_at,
-		published_e, published_z, published_w
+		published_e, published_z, published_w, published_end
 		FROM countdowns WHERE key = $1 FOR UPDATE`, key).
 		Scan(&r.Conversation, &r.Sender, &r.Seq, &r.At, &r.Extensions, &r.EndsAt, &r.State, &r.ExpiresAt,
-			&r.PublishedE, &r.PublishedZ, &r.PublishedW)
+			&r.PublishedE, &r.PublishedZ, &r.PublishedW, &r.PublishedEnd)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -321,6 +405,45 @@ func publishStampInTx(ctx context.Context, tx pgx.Tx, row *countdownRow, end tim
 	return countdownStamp{End: time.Unix(e, 0).UTC(), Zero: zero, W: w}, nil
 }
 
+// publishEndStampInTx stores or reuses the countdown's final end tuple
+// (e, z, w) while row is locked FOR UPDATE (§13.5 "The publisher"): once an
+// end is stored (published_end = true), it is final and reused unchanged on
+// every retry; storing the end takes a strictly higher monotonic stamp w =
+// max(now, published_w + 1) and invalidates all pending zero/update jobs so no
+// non-end publish can follow.
+func publishEndStampInTx(ctx context.Context, tx pgx.Tx, row *countdownRow, end time.Time, zero bool, now time.Time) (countdownStamp, error) {
+	have := row.PublishedE != nil && row.PublishedZ != nil && row.PublishedW != nil
+	if row.PublishedEnd && have {
+		return countdownStamp{
+			End:  time.Unix(*row.PublishedE, 0).UTC(),
+			Zero: *row.PublishedZ != 0,
+			W:    *row.PublishedW,
+		}, nil
+	}
+	e := end.Unix()
+	var z int16
+	if zero {
+		z = 1
+	}
+	w := now.Unix()
+	if row.PublishedW != nil && *row.PublishedW >= w {
+		w = *row.PublishedW + 1
+	}
+	if _, err := tx.Exec(ctx, `UPDATE countdowns SET published_e = $2, published_z = $3, published_w = $4, published_end = true WHERE key = $1`,
+		row.Key, e, z, w); err != nil {
+		return countdownStamp{}, fmt.Errorf("countdown store end stamp: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE countdown_jobs SET done_at = $2, outcome = 'dropped'
+		WHERE key = $1 AND kind IN ('zero', 'update') AND done_at IS NULL`, row.Key, now); err != nil {
+		return countdownStamp{}, fmt.Errorf("countdown drop pending non-end jobs: %w", err)
+	}
+	row.PublishedE = &e
+	row.PublishedZ = &z
+	row.PublishedW = &w
+	row.PublishedEnd = true
+	return countdownStamp{End: time.Unix(e, 0).UTC(), Zero: zero, W: w}, nil
+}
+
 // publishCountdownStamp runs publishStampInTx in a transaction that takes
 // key's publish lock and locks its countdowns row. When key is nil or the row
 // is already gone (as in a channel purge after account deletion), it falls
@@ -351,19 +474,34 @@ func (s *Service) publishCountdownStamp(ctx context.Context, key *string, end ti
 	return st, found, err
 }
 
-// finalWExpr returns the SQL expression that computes a detached channel's
-// final end stamp w from its countdown row c and nowSec (whole Unix seconds):
-// reuse published_w when the final content (e = nowSec, z = 0) equals the
-// published content, else max(nowSec, published_w + 1).
-func finalWExpr(nowSecParam string) string {
-	return `coalesce(cc.final_w, CASE
-		WHEN c.published_e IS NOT NULL AND c.published_z IS NOT NULL AND c.published_w IS NOT NULL
-			AND c.published_e = ` + nowSecParam + `::bigint AND c.published_z = 0
-		THEN c.published_w
-		WHEN c.published_w IS NOT NULL AND c.published_w >= ` + nowSecParam + `::bigint
-		THEN c.published_w + 1
-		ELSE ` + nowSecParam + `::bigint
-	END)`
+// detachChannelFinalSetSQL returns the SQL SET clause that detaches
+// countdown_channels cc from countdowns c and persists the complete final end
+// content tuple (final_e, final_z, final_w) across all environments before c
+// is deleted (§13.5 rows 9-10): if c already stored an end (published_end),
+// reuse its stored (published_e, published_z, published_w) unchanged; else
+// store (ends_at, zeroReached, max(nowSec, published_w + 1)).
+func detachChannelFinalSetSQL(nowParam, nowSecParam string) string {
+	return `key = NULL,
+		publish_key = coalesce(cc.publish_key, cc.key),
+		final_e = coalesce(cc.final_e, CASE
+			WHEN c.published_end AND c.published_e IS NOT NULL AND c.published_z IS NOT NULL AND c.published_w IS NOT NULL
+			THEN c.published_e
+			ELSE floor(extract(epoch from c.ends_at))::bigint
+		END),
+		final_z = coalesce(cc.final_z, CASE
+			WHEN c.published_end AND c.published_e IS NOT NULL AND c.published_z IS NOT NULL AND c.published_w IS NOT NULL
+			THEN c.published_z
+			WHEN c.state = 'ended' OR (c.state = 'running' AND ` + nowParam + `::timestamptz >= c.ends_at)
+			THEN 1::smallint
+			ELSE 0::smallint
+		END),
+		final_w = coalesce(cc.final_w, CASE
+			WHEN c.published_end AND c.published_e IS NOT NULL AND c.published_z IS NOT NULL AND c.published_w IS NOT NULL
+			THEN c.published_w
+			WHEN c.published_w IS NOT NULL AND c.published_w >= ` + nowSecParam + `::bigint
+			THEN c.published_w + 1
+			ELSE ` + nowSecParam + `::bigint
+		END)`
 }
 
 // countUsage adds n to one of the day's cost counters.
@@ -580,7 +718,7 @@ func (s *Service) applyCountdownChange(ctx context.Context, tx pgx.Tx, c *conver
 			return false, nil
 		}
 	}
-	running := row.State == "running" && now.Before(row.EndsAt)
+	running := row.State == "running" && !row.PublishedEnd && now.Before(row.EndsAt)
 	if !running {
 		return false, nil
 	}
@@ -637,40 +775,72 @@ func endCountdown(ctx context.Context, tx pgx.Tx, key, state string, now time.Ti
 
 // deleteAccountCountdowns runs in Delete Account (§5.3 retention, §13.5 row 9,
 // P10): the account's countdowns are deleted at once; each of their channels
-// loses its key, stores its monotonic final end stamp (final_w) computed
-// before the countdown row goes, and gets a purge job, which ends it and
-// deletes it at APNs. It takes the per-environment channel locks (ascending
-// env), then the publish locks of the account's countdown keys in ascending
-// key order, then re-reads and locks the countdown rows (ascending key) and
-// their channel rows (ascending id), so it waits for at most the one outside
-// publisher call in progress and no send prepared before the deletion goes
-// after it.
+// loses its key, persists its complete final end tuple (final_e, final_z,
+// final_w) computed before the countdown row goes, and gets a purge job, which
+// ends it and deletes it at APNs.
 func deleteAccountCountdowns(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error {
+	return deleteAccountCountdownsWithTargets(ctx, tx, account, nil, now)
+}
+
+// deleteAccountCountdownsWithTargets performs deleteAccountCountdowns and also
+// locks any countdowns rows targeting targetDevices in the same ascending key
+// order (after channel and publish locks), so DeleteAccountData can lock all
+// affected countdown rows before endDevices updates the account's devices rows
+// without inverting the global lock order.
+func deleteAccountCountdownsWithTargets(ctx context.Context, tx pgx.Tx, account ids.ID, targetDevices []ids.ID, now time.Time) error {
 	rows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE sender = $1 ORDER BY key`, account)
 	if err != nil {
 		return fmt.Errorf("delete account countdowns read keys: %w", err)
 	}
-	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	senderKeys, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return fmt.Errorf("delete account countdowns collect keys: %w", err)
 	}
+	var targetKeys []string
+	if len(targetDevices) > 0 {
+		trows, err := tx.Query(ctx, `SELECT DISTINCT key FROM countdown_targets WHERE device_id = ANY($1) ORDER BY key`, targetDevices)
+		if err != nil {
+			return fmt.Errorf("delete account countdowns read target keys: %w", err)
+		}
+		targetKeys, err = pgx.CollectRows(trows, pgx.RowTo[string])
+		if err != nil {
+			return fmt.Errorf("delete account countdowns collect target keys: %w", err)
+		}
+	}
 	var purgeCount int64
-	if len(keys) > 0 {
+	if len(senderKeys) > 0 {
 		for _, env := range countdownEnvs {
 			if err := lockCountdownChannelEnv(ctx, tx, env); err != nil {
 				return err
 			}
 		}
-		if err := lockCountdownPublishKeys(ctx, tx, keys); err != nil {
+		if err := lockCountdownPublishKeys(ctx, tx, senderKeys); err != nil {
 			return err
 		}
-		lockedRows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE sender = $1 AND key = ANY($2) ORDER BY key FOR UPDATE`, account, keys)
+	}
+	allKeys := make([]string, 0, len(senderKeys)+len(targetKeys))
+	allKeys = append(allKeys, senderKeys...)
+	allKeys = append(allKeys, targetKeys...)
+	slices.Sort(allKeys)
+	allKeys = slices.Compact(allKeys)
+	if len(allKeys) > 0 {
+		lockedRows, err := tx.Query(ctx, `SELECT key, sender = $1 FROM countdowns WHERE key = ANY($2) ORDER BY key FOR UPDATE`, account, allKeys)
 		if err != nil {
 			return fmt.Errorf("delete account countdowns lock rows: %w", err)
 		}
-		locked, err := pgx.CollectRows(lockedRows, pgx.RowTo[string])
+		type lockedKey struct {
+			Key      string
+			IsSender bool
+		}
+		lockedAll, err := pgx.CollectRows(lockedRows, pgx.RowToStructByPos[lockedKey])
 		if err != nil {
 			return fmt.Errorf("delete account countdowns collect locked: %w", err)
+		}
+		var locked []string
+		for _, lk := range lockedAll {
+			if lk.IsSender {
+				locked = append(locked, lk.Key)
+			}
 		}
 		if len(locked) > 0 {
 			if _, err := tx.Exec(ctx, `SELECT 1 FROM countdown_channels WHERE key = ANY($1) ORDER BY id FOR UPDATE`, locked); err != nil {
@@ -678,7 +848,7 @@ func deleteAccountCountdowns(ctx context.Context, tx pgx.Tx, account ids.ID, now
 			}
 			tag, err := tx.Exec(ctx, `WITH ch AS (
 					UPDATE countdown_channels cc
-					SET key = NULL, publish_key = coalesce(cc.publish_key, cc.key), final_w = `+finalWExpr("$3")+`
+					SET `+detachChannelFinalSetSQL("$2", "$3")+`
 					FROM countdowns c
 					WHERE cc.key = c.key AND c.key = ANY($1)
 					RETURNING cc.id, cc.channel_id, cc.expires_at)
@@ -705,25 +875,38 @@ func deleteAccountCountdowns(ctx context.Context, tx pgx.Tx, account ids.ID, now
 	return nil
 }
 
-// BanCountdowns runs in the ban's transaction (moderation 7.1, plan P10):
-// the banned account's running countdowns are cancelled, so a start not yet
-// sent never goes and live cards end at once.
+// BanCountdowns runs in the ban's transaction (moderation 7.1, plan P10,
+// §13.5 "The start's fence"): the banned account's running countdowns are
+// cancelled so live cards end at once, and any countdowns targeting the banned
+// account's devices are locked in the same ascending key order so concurrent
+// start fences see the ban.
 func (s *Service) BanCountdowns(ctx context.Context, tx pgx.Tx, account ids.ID, already bool) error {
 	// Ended ones too: their "Now" cards stay until settle, so their end moves
 	// to now as well (they stay "ended").
-	rows, err := tx.Query(ctx, `SELECT key, state FROM countdowns WHERE sender = $1 AND state IN ('running', 'ended') ORDER BY key FOR UPDATE`, account)
+	rows, err := tx.Query(ctx, `SELECT key, sender = $1, state FROM countdowns
+		WHERE (sender = $1 AND state IN ('running', 'ended'))
+		   OR key IN (
+			SELECT DISTINCT t.key FROM countdown_targets t
+			JOIN devices d ON d.device_id = t.device_id
+			WHERE d.account_id = $1
+		   )
+		ORDER BY key FOR UPDATE`, account)
 	if err != nil {
-		return err
+		return fmt.Errorf("ban countdowns lock rows: %w", err)
 	}
 	type row struct {
-		Key   string
-		State string
+		Key      string
+		IsSender bool
+		State    string
 	}
 	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
 	if err != nil {
-		return err
+		return fmt.Errorf("ban countdowns collect rows: %w", err)
 	}
 	for _, r := range list {
+		if !r.IsSender || (r.State != "running" && r.State != "ended") {
+			continue
+		}
 		state := "cancelled"
 		if r.State == "ended" {
 			state = "ended"
@@ -899,10 +1082,11 @@ func (s *Service) countPushes(ctx context.Context, key *string, column string, n
 }
 
 type startTarget struct {
-	device ids.ID
-	token  string
-	tag    string
-	env    string
+	device  ids.ID
+	account ids.ID
+	token   string
+	tag     string
+	env     string
 }
 
 type channelResult struct {
@@ -910,6 +1094,7 @@ type channelResult struct {
 	wait      bool
 	retry     bool
 	gone      bool
+	expired   bool
 	over      bool
 	fenceLost bool
 	reason    string
@@ -957,7 +1142,11 @@ func (s *Service) channelFor(ctx context.Context, bc apns.Broadcaster, j countdo
 			res.fenceLost = true
 			return nil
 		}
-		if !callNow.Before(j.ExpiresAt) || !callNow.Before(cdRow.ExpiresAt) || cdRow.State != "running" || cdRow.EndsAt.Sub(callNow) < countdowns.MinLead {
+		if !callNow.Before(j.ExpiresAt) || !callNow.Before(cdRow.ExpiresAt) {
+			res.expired = true
+			return nil
+		}
+		if cdRow.State != "running" || cdRow.PublishedEnd || cdRow.EndsAt.Sub(callNow) < countdowns.MinLead {
 			res.over = true
 			return nil
 		}
@@ -1085,8 +1274,8 @@ func (s *Service) storeChannel(ctx context.Context, row int64, key, env, id stri
 		err = tx.QueryRow(ctx, `UPDATE countdown_channels SET channel_id = $2, publish_key = coalesce(publish_key, $3) WHERE id = $1 RETURNING key`, row, id, key).Scan(&storedKey)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The intent row went (the sweep): keep the channel only to purge it.
-			if err := tx.QueryRow(ctx, `INSERT INTO countdown_channels (key, publish_key, environment, channel_id, created_at, expires_at, final_w)
-				VALUES (NULL, $1, $2, $3, $4, $4, $5) RETURNING id`, key, env, id, now, now.Unix()).Scan(&row); err != nil {
+			if err := tx.QueryRow(ctx, `INSERT INTO countdown_channels (key, publish_key, environment, channel_id, created_at, expires_at, final_e, final_z, final_w)
+				VALUES (NULL, $1, $2, $3, $4, $4, $5, 0, $5) RETURNING id`, key, env, id, now, now.Unix()).Scan(&row); err != nil {
 				return fmt.Errorf("store channel insert detached: %w", err)
 			}
 			storedKey = nil
@@ -1098,7 +1287,10 @@ func (s *Service) storeChannel(ctx context.Context, row int64, key, env, id stri
 			return nil
 		}
 		if storedKey != nil && cdRow == nil {
-			if _, err := tx.Exec(ctx, `UPDATE countdown_channels SET key = NULL, publish_key = coalesce(publish_key, key, $3), final_w = coalesce(final_w, $2) WHERE id = $1`, row, now.Unix(), key); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE countdown_channels
+				SET key = NULL, publish_key = coalesce(publish_key, key, $3),
+				    final_e = coalesce(final_e, $2), final_z = coalesce(final_z, 0), final_w = coalesce(final_w, $2)
+				WHERE id = $1`, row, now.Unix(), key); err != nil {
 				return fmt.Errorf("store channel detach: %w", err)
 			}
 		}
@@ -1122,78 +1314,220 @@ func (s *Service) storeChannel(ctx context.Context, row int64, key, env, id stri
 // 'no_tag' (activity_token set without activity_tag: a card without "a"
 // would be ended at once, plan §13.4 row 8a, so no push is sent),
 // 'ineligible', 'token_gone', 'no_answer', 'invalid', 'rejected:<reason>'.
+type startTargetsPrep struct {
+	targets   []startTarget
+	endsAt    time.Time
+	fenceLost bool
+	stop      string
+}
+
+// prepareCountdownStartTargets triages pending start targets inside a fenced
+// transaction (publish xact lock -> countdowns FOR UPDATE -> post-lock clock
+// -> job fence -> expiry/state check -> countdown_targets FOR UPDATE ->
+// devices FOR SHARE). Preliminary outcomes ('ineligible', 'no_token',
+// 'no_tag') are written only inside this fenced transaction and only to
+// targets still pending (sent_at IS NULL and outcome NULL or 'retry').
+func (s *Service) prepareCountdownStartTargets(ctx context.Context, j countdownJob, key string) (startTargetsPrep, error) {
+	var prep startTargetsPrep
+	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		prep = startTargetsPrep{}
+		if err := lockCountdownPublish(ctx, tx, key); err != nil {
+			return err
+		}
+		row, err := lockCountdown(ctx, tx, key)
+		if err != nil {
+			return fmt.Errorf("countdown start triage lock row: %w", err)
+		}
+		if row == nil {
+			prep.stop = "gone"
+			return nil
+		}
+		callNow := s.now()
+		fenced, err := checkJobFenceTx(ctx, tx, j, callNow)
+		if err != nil {
+			return err
+		}
+		if !fenced {
+			prep.fenceLost = true
+			return nil
+		}
+		prep.endsAt = row.EndsAt
+		if !callNow.Before(j.ExpiresAt) || !callNow.Before(row.ExpiresAt) {
+			prep.stop = "expired"
+			return nil
+		}
+		if row.State != "running" || row.PublishedEnd || row.EndsAt.Sub(callNow) < countdowns.MinLead {
+			prep.stop = "over"
+			return nil
+		}
+		var anyEnded bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_channels WHERE key = $1 AND ended_at IS NOT NULL)`, key).Scan(&anyEnded); err != nil {
+			return fmt.Errorf("countdown start triage check ended: %w", err)
+		}
+		if anyEnded {
+			prep.stop = "over"
+			return nil
+		}
+		trows, err := tx.Query(ctx, `SELECT device_id FROM countdown_targets
+			WHERE key = $1 AND sent_at IS NULL AND (outcome IS NULL OR outcome = 'retry')
+			ORDER BY device_id FOR UPDATE`, key)
+		if err != nil {
+			return fmt.Errorf("countdown start triage lock targets: %w", err)
+		}
+		pendingDevs, err := pgx.CollectRows(trows, pgx.RowTo[ids.ID])
+		if err != nil {
+			return fmt.Errorf("countdown start triage collect targets: %w", err)
+		}
+		if len(pendingDevs) == 0 {
+			return nil
+		}
+		type devInfo struct {
+			acct     ids.ID
+			inList   bool
+			signedIn bool
+			tok      string
+			tag      string
+			env      string
+			eligible bool
+		}
+		drows, err := tx.Query(ctx, `SELECT d.device_id, d.account_id, d.in_list, d.signed_out_at IS NULL,
+				coalesce(d.activity_token, ''), coalesce(d.activity_tag, ''), coalesce(d.push_environment, ''),
+				d.account_id <> $3 AND coalesce((
+					SELECT a.banned_at IS NULL
+					  AND NOT `+blockedBetweenSQL("a.id", "$3")+`
+					  AND EXISTS (
+						SELECT 1 FROM conversation_members m
+						WHERE m.conversation_id = $2
+						  AND m.account_id = a.id
+						  AND m.state = 'accepted'
+						  AND (m.muted_until IS NULL OR m.muted_until <= $4)
+					  )
+					FROM accounts a WHERE a.id = d.account_id
+				), false)
+			FROM devices d
+			WHERE d.device_id = ANY($1)
+			ORDER BY d.device_id
+			FOR SHARE`, pendingDevs, row.Conversation, row.Sender, callNow.UnixMilli())
+		if err != nil {
+			return fmt.Errorf("countdown start triage read devices: %w", err)
+		}
+		byDev := make(map[ids.ID]devInfo, len(pendingDevs))
+		var devID ids.ID
+		var info devInfo
+		if _, err := pgx.ForEachRow(drows, []any{&devID, &info.acct, &info.inList, &info.signedIn, &info.tok, &info.tag, &info.env, &info.eligible}, func() error {
+			byDev[devID] = info
+			return nil
+		}); err != nil {
+			return fmt.Errorf("countdown start triage scan devices: %w", err)
+		}
+		var ineligibleDevs, noTokenDevs, noTagDevs []ids.ID
+		for _, d := range pendingDevs {
+			di, ok := byDev[d]
+			switch {
+			case !ok || !di.inList || !di.signedIn || !di.eligible:
+				ineligibleDevs = append(ineligibleDevs, d)
+			case di.tok == "" || (di.env != string(apns.Sandbox) && di.env != string(apns.Production)):
+				noTokenDevs = append(noTokenDevs, d)
+			case di.tag == "":
+				// A card without attributes.a would be ended by the phone at once
+				// (plan §13.4 row 8a), so sending the alert would be wasted.
+				noTagDevs = append(noTagDevs, d)
+			default:
+				prep.targets = append(prep.targets, startTarget{
+					device:  d,
+					account: di.acct,
+					token:   di.tok,
+					tag:     di.tag,
+					env:     di.env,
+				})
+			}
+		}
+		for _, batch := range []struct {
+			outcome string
+			devs    []ids.ID
+		}{
+			{"ineligible", ineligibleDevs},
+			{"no_token", noTokenDevs},
+			{"no_tag", noTagDevs},
+		} {
+			if len(batch.devs) == 0 {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `UPDATE countdown_targets SET outcome = $3
+				WHERE key = $1 AND device_id = ANY($2)
+				  AND sent_at IS NULL AND (outcome IS NULL OR outcome = 'retry')`,
+				key, batch.devs, batch.outcome); err != nil {
+				return fmt.Errorf("countdown start triage record %s: %w", batch.outcome, err)
+			}
+		}
+		return nil
+	})
+	return prep, err
+}
+
+// markCountdownTargetsOutcomeFenced records outcome on pending targets inside
+// a fenced transaction (publish xact lock -> countdowns FOR UPDATE ->
+// post-lock clock -> job fence). Writes are restricted to targets still
+// pending (sent_at IS NULL and outcome NULL or 'retry') so a stale worker can
+// never overwrite an accepted start.
+func (s *Service) markCountdownTargetsOutcomeFenced(ctx context.Context, j countdownJob, key string, devIDs []ids.ID, outcome string) (fenceLost bool, err error) {
+	if len(devIDs) == 0 {
+		return false, nil
+	}
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		fenceLost = false
+		if err := lockCountdownPublish(ctx, tx, key); err != nil {
+			return err
+		}
+		row, err := lockCountdown(ctx, tx, key)
+		if err != nil {
+			return fmt.Errorf("countdown target outcome lock row: %w", err)
+		}
+		if row == nil {
+			return nil
+		}
+		callNow := s.now()
+		fenced, err := checkJobFenceTx(ctx, tx, j, callNow)
+		if err != nil {
+			return err
+		}
+		if !fenced {
+			fenceLost = true
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE countdown_targets SET outcome = $3
+			WHERE key = $1 AND device_id = ANY($2)
+			  AND sent_at IS NULL AND (outcome IS NULL OR outcome = 'retry')`,
+			key, devIDs, outcome); err != nil {
+			return fmt.Errorf("countdown target outcome update: %w", err)
+		}
+		return nil
+	})
+	return fenceLost, err
+}
+
 func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
-	now := s.now()
 	key := *j.Key
-	var state string
-	var end time.Time
-	err := s.Pool.QueryRow(ctx, `SELECT state, ends_at FROM countdowns WHERE key = $1`, key).Scan(&state, &end)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return s.finishCountdownJob(ctx, j, "gone", false, now)
-	}
+	prep, err := s.prepareCountdownStartTargets(ctx, j, key)
 	if err != nil {
-		return fmt.Errorf("countdown start read: %w", err)
+		return err
 	}
-	if state != "running" || end.Sub(now) < countdowns.MinLead {
-		return s.finishCountdownJob(ctx, j, "over", false, now)
+	if prep.fenceLost {
+		return nil
+	}
+	if prep.stop != "" {
+		return s.finishCountdownJob(ctx, j, prep.stop, false, s.now())
 	}
 	bc := s.broadcaster()
 	if bc == nil {
-		return s.finishCountdownJob(ctx, j, "no_broadcast", false, now)
+		return s.finishCountdownJob(ctx, j, "no_broadcast", false, s.now())
 	}
-	// Who may still get it is asked again now, as a message's push would be:
-	// a ban, a block either way, a leave or a mute since the bundle was taken
-	// (a retry can come minutes later) means no card.
-	rows, err := s.Pool.Query(ctx, `SELECT t.device_id, coalesce(d.activity_token, ''), coalesce(d.activity_tag, ''), coalesce(d.push_environment, ''),
-			a.banned_at IS NULL AND NOT `+blockedBetweenSQL("d.account_id", "c.sender")+`
-			  AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conversation_id = c.conversation_id AND m.account_id = d.account_id
-			    AND m.state = 'accepted' AND (m.muted_until IS NULL OR m.muted_until <= $2))
-		FROM countdown_targets t JOIN devices d ON d.device_id = t.device_id JOIN accounts a ON a.id = d.account_id
-		  JOIN countdowns c ON c.key = t.key
-		WHERE t.key = $1 AND t.sent_at IS NULL AND (t.outcome IS NULL OR t.outcome = 'retry')
-		  AND d.in_list AND d.signed_out_at IS NULL ORDER BY t.device_id`, key, now.UnixMilli())
-	if err != nil {
-		return fmt.Errorf("countdown start targets: %w", err)
-	}
-	setOutcome := func(d ids.ID, outcome string) error {
-		_, err := s.Pool.Exec(ctx, `UPDATE countdown_targets SET outcome = $3, sent_at = NULL WHERE key = $1 AND device_id = $2`, key, d, outcome)
-		return err
-	}
-	var targets []startTarget
-	var ineligible []ids.ID
-	var dev ids.ID
-	var tok, tag, env string
-	var eligible bool
-	if _, err := pgx.ForEachRow(rows, []any{&dev, &tok, &tag, &env, &eligible}, func() error {
-		if !eligible {
-			ineligible = append(ineligible, dev)
-			return nil
-		}
-		targets = append(targets, startTarget{device: dev, token: tok, tag: tag, env: env})
-		return nil
-	}); err != nil {
-		return fmt.Errorf("countdown start scan targets: %w", err)
-	}
-	for _, d := range ineligible {
-		if err := setOutcome(d, "ineligible"); err != nil {
-			return fmt.Errorf("countdown start ineligible: %w", err)
-		}
-	}
+	end := prep.endsAt
 	// The channels first, one per environment used (in ascending env order).
 	retry := false
 	var errs error
 	byEnv := map[string][]startTarget{}
-	for _, t := range targets {
-		if t.token == "" || (t.env != string(apns.Sandbox) && t.env != string(apns.Production)) {
-			errs = errors.Join(errs, setOutcome(t.device, "no_token"))
-			continue
-		}
-		if t.tag == "" {
-			// A card without attributes.a would be ended by the phone at once
-			// (plan §13.4 row 8a), so sending the alert would be wasted.
-			errs = errors.Join(errs, setOutcome(t.device, "no_tag"))
-			continue
-		}
+	for _, t := range prep.targets {
 		byEnv[t.env] = append(byEnv[t.env], t)
 	}
 	envs := make([]string, 0, len(byEnv))
@@ -1216,6 +1550,11 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 				return errs
 			}
 			return s.finishCountdownJob(ctx, j, "gone", false, s.now())
+		case cres.expired:
+			if errs != nil {
+				return errs
+			}
+			return s.finishCountdownJob(ctx, j, "expired", false, s.now())
 		case cres.over:
 			if errs != nil {
 				return errs
@@ -1226,8 +1565,19 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 		case cres.wait || cres.retry:
 			retry = true // the targets stay pending
 		default:
-			for _, t := range list {
-				errs = errors.Join(errs, setOutcome(t.device, "rejected:"+cres.reason))
+			if s.countdownStartBeforeRejectOutcome != nil {
+				s.countdownStartBeforeRejectOutcome(ctx, key)
+			}
+			devIDs := make([]ids.ID, len(list))
+			for i, t := range list {
+				devIDs[i] = t.device
+			}
+			lost, ferr := s.markCountdownTargetsOutcomeFenced(ctx, j, key, devIDs, "rejected:"+cres.reason)
+			if ferr != nil {
+				errs = errors.Join(errs, ferr)
+			}
+			if lost {
+				return errs
 			}
 		}
 	}
@@ -1252,10 +1602,29 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 		}
 		if step.clearToken != "" {
 			// Clear the gone activity token outside the publish lock so the
-			// publish transaction never acquires a devices row lock (S16).
+			// publish transaction never acquires a devices row lock (S16),
+			// locking affected countdowns rows in ascending key order first
+			// (§13.5 "The start's fence").
 			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			if _, e := s.Pool.Exec(cctx, `UPDATE devices SET activity_token = NULL, activity_token_at = NULL, activity_tag = NULL
-				WHERE device_id = $1 AND activity_token = $2`, t.device, step.clearToken); e != nil {
+			if e := db.Tx(cctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+				devs := []ids.ID{t.device}
+				lockedKeys, err := lockTargetCountdownsForDevices(cctx, tx, devs)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.Exec(cctx, `UPDATE devices SET activity_token = NULL, activity_token_at = NULL, activity_tag = NULL
+					WHERE device_id = $1 AND activity_token = $2`, t.device, step.clearToken); err != nil {
+					return fmt.Errorf("countdown clear gone activity token: %w", err)
+				}
+				extra, err := hasUnlockedTargetCountdowns(cctx, tx, devs, lockedKeys)
+				if err != nil {
+					return err
+				}
+				if extra {
+					return errRestart
+				}
+				return nil
+			}); e != nil {
 				errs = errors.Join(errs, fmt.Errorf("countdown clear gone activity token: %w", e))
 			}
 			cancel()
@@ -1330,6 +1699,9 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 				step.stop = "gone"
 				return nil
 			}
+			if s.countdownStartAfterRowLock != nil {
+				s.countdownStartAfterRowLock(ctx, key)
+			}
 			callNow = s.now()
 			fenced, err := checkJobFenceTx(ctx, tx, j, callNow)
 			if err != nil {
@@ -1344,12 +1716,15 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 				step.stop = "expired"
 				return nil
 			}
-			if row.State != "running" || row.EndsAt.Sub(callNow) < countdowns.MinLead {
+			if row.State != "running" || row.PublishedEnd || row.EndsAt.Sub(callNow) < countdowns.MinLead {
 				step.stop = "over"
 				return nil
 			}
-			err = tx.QueryRow(ctx, `SELECT channel_id FROM countdown_channels WHERE key = $1 AND environment = $2 AND channel_id IS NOT NULL`,
-				key, t.env).Scan(&channelID)
+			var chanEndedAt *time.Time
+			var chanExpiresAt time.Time
+			err = tx.QueryRow(ctx, `SELECT channel_id, ended_at, expires_at FROM countdown_channels
+				WHERE key = $1 AND environment = $2 AND channel_id IS NOT NULL`,
+				key, t.env).Scan(&channelID, &chanEndedAt, &chanExpiresAt)
 			if errors.Is(err, pgx.ErrNoRows) {
 				step.stop = "gone"
 				return nil
@@ -1357,8 +1732,16 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 			if err != nil {
 				return fmt.Errorf("countdown start read channel: %w", err)
 			}
+			if !callNow.Before(chanExpiresAt) {
+				step.stop = "expired"
+				return nil
+			}
+			if chanEndedAt != nil {
+				step.stop = "over"
+				return nil
+			}
 			var ok bool
-			claimed, ok, err = claimCountdownTarget(ctx, tx, key, t, callNow)
+			claimed, ok, err = claimCountdownTarget(ctx, tx, row, t, callNow)
 			if err != nil {
 				return fmt.Errorf("countdown start claim target: %w", err)
 			}
@@ -1449,7 +1832,7 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 				at = &callNow
 			}
 			if _, err := tx.Exec(rctx, `UPDATE countdown_targets SET outcome = $3, sent_at = $4
-				WHERE key = $1 AND device_id = $2 AND outcome = 'sending'`,
+				WHERE key = $1 AND device_id = $2 AND outcome = 'sending' AND sent_at IS NULL`,
 				key, claimed.device, outcome, at); err != nil {
 				return fmt.Errorf("countdown start record outcome: %w", err)
 			}
@@ -1461,53 +1844,101 @@ func (s *Service) sendCountdownStartOne(ctx context.Context, j countdownJob, key
 }
 
 // claimCountdownTarget atomically claims one pending start target for sending
-// after re-checking eligibility (running countdown, accepted non-muted member,
-// not blocked either way, not banned, device in_list and signed in) and that
-// activity_token, activity_tag and push_environment still match expected. On
-// failure it records 'ineligible', 'no_token' or 'no_tag' and returns ok false.
-func claimCountdownTarget(ctx context.Context, q db.Querier, key string, expected startTarget, now time.Time) (startTarget, bool, error) {
-	var outcome, tok, tag, env string
-	err := q.QueryRow(ctx, `UPDATE countdown_targets t
-		SET outcome = CASE
-			WHEN NOT (
-				c.state = 'running'
-				AND d.device_id IS NOT NULL AND coalesce(d.in_list, false) AND d.signed_out_at IS NULL
-				AND a.id IS NOT NULL AND a.banned_at IS NULL
-				AND NOT `+blockedBetweenSQL("d.account_id", "c.sender")+`
-				AND EXISTS (
-					SELECT 1 FROM conversation_members m
-					WHERE m.conversation_id = c.conversation_id
-					  AND m.account_id = d.account_id
-					  AND m.state = 'accepted'
-					  AND (m.muted_until IS NULL OR m.muted_until <= $3)
-				)
-			) THEN 'ineligible'
-			WHEN d.activity_token IS NULL OR d.activity_token = ''
-				OR d.push_environment IS NULL OR d.push_environment NOT IN ('sandbox', 'production')
-			THEN 'no_token'
-			WHEN d.activity_tag IS NULL OR d.activity_tag = ''
-			THEN 'no_tag'
-			WHEN d.activity_token <> $4 OR d.activity_tag <> $5 OR d.push_environment <> $6
-			THEN 'ineligible'
-			ELSE 'sending'
-		END
-		FROM countdowns c
-		LEFT JOIN devices d ON d.device_id = $2
-		LEFT JOIN accounts a ON a.id = d.account_id
-		WHERE t.key = $1 AND t.device_id = $2 AND c.key = t.key
-		  AND t.sent_at IS NULL AND (t.outcome IS NULL OR t.outcome = 'retry')
-		RETURNING t.outcome, coalesce(d.activity_token, ''), coalesce(d.activity_tag, ''), coalesce(d.push_environment, '')`,
-		key, expected.device, now.UnixMilli(), expected.token, expected.tag, expected.env).Scan(&outcome, &tok, &tag, &env)
+// inside sendCountdownStartOne's fenced transaction (which holds countdowns
+// FOR UPDATE). It locks the pending countdown_targets row FOR UPDATE, then
+// locks the target device row FOR SHARE and re-reads its CURRENT registration
+// (account, install, token, tag, environment) and eligibility, sending only if
+// the registration still belongs exclusively to the target device of the target
+// account and matches expected. On failure it records 'ineligible', 'no_token'
+// or 'no_tag' (only on still-pending rows) and returns ok false.
+func claimCountdownTarget(ctx context.Context, tx pgx.Tx, row *countdownRow, expected startTarget, now time.Time) (startTarget, bool, error) {
+	var pending int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM countdown_targets
+		WHERE key = $1 AND device_id = $2
+		  AND sent_at IS NULL AND (outcome IS NULL OR outcome = 'retry')
+		FOR UPDATE`, row.Key, expected.device).Scan(&pending)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return startTarget{}, false, nil
 	}
 	if err != nil {
-		return startTarget{}, false, err
+		return startTarget{}, false, fmt.Errorf("claim countdown target lock target: %w", err)
 	}
-	if outcome != "sending" {
+	mark := func(outcome string) (startTarget, bool, error) {
+		if _, err := tx.Exec(ctx, `UPDATE countdown_targets SET outcome = $3
+			WHERE key = $1 AND device_id = $2
+			  AND sent_at IS NULL AND (outcome IS NULL OR outcome = 'retry')`,
+			row.Key, expected.device, outcome); err != nil {
+			return startTarget{}, false, fmt.Errorf("claim countdown target record %s: %w", outcome, err)
+		}
 		return startTarget{}, false, nil
 	}
-	return startTarget{device: expected.device, token: tok, tag: tag, env: env}, true, nil
+	var (
+		acct     ids.ID
+		inList   bool
+		signedIn bool
+		tok      string
+		tag      string
+		env      string
+	)
+	err = tx.QueryRow(ctx, `SELECT account_id, in_list, signed_out_at IS NULL,
+			coalesce(activity_token, ''), coalesce(activity_tag, ''), coalesce(push_environment, '')
+		FROM devices WHERE device_id = $1 FOR SHARE`, expected.device).
+		Scan(&acct, &inList, &signedIn, &tok, &tag, &env)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return mark("ineligible")
+	}
+	if err != nil {
+		return startTarget{}, false, fmt.Errorf("claim countdown target read device: %w", err)
+	}
+	if row.State != "running" || row.PublishedEnd || !inList || !signedIn || acct == row.Sender ||
+		(expected.account != ids.Nil && acct != expected.account) {
+		return mark("ineligible")
+	}
+	var eligible bool
+	err = tx.QueryRow(ctx, `SELECT a.banned_at IS NULL
+		  AND NOT `+blockedBetweenSQL("a.id", "$3")+`
+		  AND EXISTS (
+			SELECT 1 FROM conversation_members m
+			WHERE m.conversation_id = $2
+			  AND m.account_id = a.id
+			  AND m.state = 'accepted'
+			  AND (m.muted_until IS NULL OR m.muted_until <= $4)
+		  )
+		FROM accounts a WHERE a.id = $1`, acct, row.Conversation, row.Sender, now.UnixMilli()).Scan(&eligible)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !eligible) {
+		return mark("ineligible")
+	}
+	if err != nil {
+		return startTarget{}, false, fmt.Errorf("claim countdown target check eligibility: %w", err)
+	}
+	if tok == "" || (env != string(apns.Sandbox) && env != string(apns.Production)) {
+		return mark("no_token")
+	}
+	if tag == "" {
+		return mark("no_tag")
+	}
+	if tok != expected.token || tag != expected.tag || env != expected.env {
+		return mark("ineligible")
+	}
+	var movedToOther bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE activity_token = $1 AND device_id <> $2)`,
+		tok, expected.device).Scan(&movedToOther); err != nil {
+		return startTarget{}, false, fmt.Errorf("claim countdown target verify token owner: %w", err)
+	}
+	if movedToOther {
+		return mark("ineligible")
+	}
+	tagExec, err := tx.Exec(ctx, `UPDATE countdown_targets SET outcome = 'sending'
+		WHERE key = $1 AND device_id = $2
+		  AND sent_at IS NULL AND (outcome IS NULL OR outcome = 'retry')`,
+		row.Key, expected.device)
+	if err != nil {
+		return startTarget{}, false, fmt.Errorf("claim countdown target set sending: %w", err)
+	}
+	if tagExec.RowsAffected() != 1 {
+		return startTarget{}, false, nil
+	}
+	return startTarget{device: expected.device, account: acct, token: tok, tag: tag, env: env}, true, nil
 }
 
 type channelRow struct {
@@ -1527,12 +1958,14 @@ type channelCallStep struct {
 
 // buildChannelPayloadTx applies any row state transition for kind and
 // allocates or reuses the monotonic stamp w while row is locked FOR UPDATE
-// under the publish lock.
+// under the publish lock. Once an end is stored (row.PublishedEnd), every
+// non-end publish is suppressed and retries of the end reuse its stored
+// (e, z, w) tuple unchanged (§13.5 "The publisher").
 func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, kind string, now time.Time) (payload []byte, stop string, movedTo time.Time, err error) {
 	zeroReached := row.State == "ended" || (row.State == "running" && !now.Before(row.EndsAt))
 	switch kind {
 	case "update":
-		if row.State != "running" || !now.Before(row.EndsAt) {
+		if row.PublishedEnd || row.State != "running" || !now.Before(row.EndsAt) {
 			return nil, "superseded", time.Time{}, nil
 		}
 		st, err := publishStampInTx(ctx, tx, row, row.EndsAt, false, now, false)
@@ -1541,6 +1974,9 @@ func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, ki
 		}
 		return countdowns.UpdatePayload(st.End, st.Zero, st.W), "", time.Time{}, nil
 	case "zero":
+		if row.PublishedEnd {
+			return nil, "dropped", time.Time{}, nil
+		}
 		switch {
 		case row.State == "ended":
 			// A retry or second channel: zero was reached on an earlier attempt.
@@ -1552,6 +1988,7 @@ func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, ki
 			if _, err := tx.Exec(ctx, `UPDATE countdowns SET state = 'ended' WHERE key = $1`, row.Key); err != nil {
 				return nil, "", time.Time{}, err
 			}
+			row.State = "ended"
 		}
 		st, err := publishStampInTx(ctx, tx, row, row.EndsAt, true, now, false)
 		if err != nil {
@@ -1559,12 +1996,21 @@ func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, ki
 		}
 		return countdowns.UpdatePayload(st.End, st.Zero, st.W), "", time.Time{}, nil
 	case "end":
+		if row.PublishedEnd && row.PublishedE != nil && row.PublishedZ != nil && row.PublishedW != nil {
+			st := countdownStamp{
+				End:  time.Unix(*row.PublishedE, 0).UTC(),
+				Zero: *row.PublishedZ != 0,
+				W:    *row.PublishedW,
+			}
+			return countdowns.EndPayload(now, st.End, st.Zero, st.W), "", time.Time{}, nil
+		}
 		if row.State == "running" && zeroReached {
 			if _, err := tx.Exec(ctx, `UPDATE countdowns SET state = 'ended' WHERE key = $1`, row.Key); err != nil {
 				return nil, "", time.Time{}, err
 			}
+			row.State = "ended"
 		}
-		st, err := publishStampInTx(ctx, tx, row, row.EndsAt, zeroReached, now, false)
+		st, err := publishEndStampInTx(ctx, tx, row, row.EndsAt, zeroReached, now)
 		if err != nil {
 			return nil, "", time.Time{}, err
 		}
@@ -1590,6 +2036,9 @@ func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error
 		return fmt.Errorf("countdown channel check start: %w", err)
 	}
 	if starting {
+		if !now.Before(j.ExpiresAt) {
+			return s.finishCountdownJob(ctx, j, "expired", false, now)
+		}
 		return s.waitAgain(ctx, j, now.Add(countdownWait))
 	}
 	q := `SELECT id FROM countdown_channels WHERE key = $1 AND channel_id IS NOT NULL ORDER BY id`
@@ -1688,6 +2137,20 @@ func (s *Service) prepareCountdownChannelState(ctx context.Context, j countdownJ
 			step.stop = "expired"
 			return nil
 		}
+		if j.Kind != "end" {
+			var anyEnded bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_channels WHERE key = $1 AND ended_at IS NOT NULL)`, key).Scan(&anyEnded); err != nil {
+				return fmt.Errorf("countdown channel check ended: %w", err)
+			}
+			if row.PublishedEnd || anyEnded {
+				if j.Kind == "zero" {
+					step.stop = "dropped"
+				} else {
+					step.stop = "superseded"
+				}
+				return nil
+			}
+		}
 		_, stop, movedTo, err := buildChannelPayloadTx(ctx, tx, row, j.Kind, callNow)
 		if err != nil {
 			return fmt.Errorf("countdown channel state: %w", err)
@@ -1734,8 +2197,9 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 			}
 			var chanPtr *string
 			var endedAt *time.Time
-			err = tx.QueryRow(ctx, `SELECT environment, channel_id, ended_at FROM countdown_channels WHERE id = $1 AND key = $2 FOR UPDATE`,
-				chanID, key).Scan(&env, &chanPtr, &endedAt)
+			var chanExpiresAt time.Time
+			err = tx.QueryRow(ctx, `SELECT environment, channel_id, ended_at, expires_at FROM countdown_channels WHERE id = $1 AND key = $2 FOR UPDATE`,
+				chanID, key).Scan(&env, &chanPtr, &endedAt, &chanExpiresAt)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("countdown channel lock channel: %w", err)
 			}
@@ -1752,12 +2216,34 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 			if missingChan {
 				return nil // detached or removed meanwhile
 			}
-			if !callNow.Before(j.ExpiresAt) || !callNow.Before(row.ExpiresAt) {
+			if !callNow.Before(j.ExpiresAt) || !callNow.Before(row.ExpiresAt) || !callNow.Before(chanExpiresAt) {
 				step.stop = "expired"
 				return nil
 			}
-			if j.Kind == "end" && endedAt != nil {
+			if endedAt != nil {
+				if j.Kind == "end" {
+					return nil
+				}
+				if j.Kind == "zero" {
+					step.stop = "dropped"
+				} else {
+					step.stop = "superseded"
+				}
 				return nil
+			}
+			if j.Kind != "end" {
+				var anyEnded bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_channels WHERE key = $1 AND ended_at IS NOT NULL)`, key).Scan(&anyEnded); err != nil {
+					return fmt.Errorf("countdown channel check ended: %w", err)
+				}
+				if row.PublishedEnd || anyEnded {
+					if j.Kind == "zero" {
+						step.stop = "dropped"
+					} else {
+						step.stop = "superseded"
+					}
+					return nil
+				}
 			}
 			var stop string
 			var movedTo time.Time
@@ -1771,7 +2257,10 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 				return nil
 			}
 			channel = *chanPtr
-			expiresAt = row.ExpiresAt
+			expiresAt = chanExpiresAt
+			if row.ExpiresAt.Before(expiresAt) {
+				expiresAt = row.ExpiresAt
+			}
 			ready = true
 			return nil
 		}); err != nil {
@@ -1951,9 +2440,10 @@ func (s *Service) sendCountdownPurgeBroadcast(ctx context.Context, bc apns.Broad
 			}
 			var chanPtr *string
 			var ended *time.Time
-			var finalW *int64
-			err = tx.QueryRow(ctx, `SELECT environment, channel_id, ended_at, expires_at, final_w FROM countdown_channels WHERE id = $1 FOR UPDATE`, chanID).
-				Scan(&env, &chanPtr, &ended, &expires, &finalW)
+			var finalE, finalW *int64
+			var finalZ *int16
+			err = tx.QueryRow(ctx, `SELECT environment, channel_id, ended_at, expires_at, final_e, final_z, final_w FROM countdown_channels WHERE id = $1 FOR UPDATE`, chanID).
+				Scan(&env, &chanPtr, &ended, &expires, &finalE, &finalZ, &finalW)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("countdown purge lock channel: %w", err)
 			}
@@ -1982,22 +2472,52 @@ func (s *Service) sendCountdownPurgeBroadcast(ctx context.Context, bc apns.Broad
 			if ended != nil {
 				return nil
 			}
-			if !expires.After(callNow) {
-				expires = callNow.Add(time.Hour)
+			// Never extend a channel's original delivery deadline: an expired
+			// channel skips broadcasting and proceeds directly to cleanup.
+			if !callNow.Before(expires) || (row != nil && !callNow.Before(row.ExpiresAt)) {
+				return nil
 			}
 			var st countdownStamp
 			switch {
-			case finalW != nil:
-				st = countdownStamp{End: callNow, Zero: false, W: *finalW}
+			case finalE != nil && finalZ != nil && finalW != nil:
+				st = countdownStamp{
+					End:  time.Unix(*finalE, 0).UTC(),
+					Zero: *finalZ != 0,
+					W:    *finalW,
+				}
 			case row != nil:
-				st, err = publishStampInTx(ctx, tx, row, callNow, false, callNow, false)
+				zeroReached := row.State == "ended" || (row.State == "running" && !callNow.Before(row.EndsAt))
+				st, err = publishEndStampInTx(ctx, tx, row, row.EndsAt, zeroReached, callNow)
 				if err != nil {
 					return fmt.Errorf("countdown purge stamp: %w", err)
 				}
+				var z int16
+				if st.Zero {
+					z = 1
+				}
+				if _, err := tx.Exec(ctx, `UPDATE countdown_channels
+					SET final_e = coalesce(final_e, $2), final_z = coalesce(final_z, $3), final_w = coalesce(final_w, $4)
+					WHERE id = $1`, chanID, st.End.Unix(), z, st.W); err != nil {
+					return fmt.Errorf("countdown purge store final tuple: %w", err)
+				}
 			default:
-				st = countdownStamp{End: callNow, Zero: false, W: callNow.Unix()}
-				if _, err := tx.Exec(ctx, `UPDATE countdown_channels SET final_w = $2 WHERE id = $1 AND final_w IS NULL`, chanID, st.W); err != nil {
-					return fmt.Errorf("countdown purge store final_w: %w", err)
+				eSec := callNow.Unix()
+				if finalE != nil {
+					eSec = *finalE
+				}
+				var z int16
+				if finalZ != nil {
+					z = *finalZ
+				}
+				w := callNow.Unix()
+				if finalW != nil {
+					w = *finalW
+				}
+				st = countdownStamp{End: time.Unix(eSec, 0).UTC(), Zero: z != 0, W: w}
+				if _, err := tx.Exec(ctx, `UPDATE countdown_channels
+					SET final_e = coalesce(final_e, $2), final_z = coalesce(final_z, $3), final_w = coalesce(final_w, $4)
+					WHERE id = $1`, chanID, eSec, z, w); err != nil {
+					return fmt.Errorf("countdown purge store final tuple: %w", err)
 				}
 			}
 			channel = *chanPtr
@@ -2210,9 +2730,9 @@ func (s *Service) SweepCountdowns(ctx context.Context) error {
 		}
 		lockNow := s.now()
 		if _, err := tx.Exec(ctx, `UPDATE countdown_channels cc
-			SET key = NULL, publish_key = coalesce(cc.publish_key, cc.key), final_w = `+finalWExpr("$2")+`
+			SET `+detachChannelFinalSetSQL("$2", "$3")+`
 			FROM countdowns c
-			WHERE cc.key = c.key AND c.key = ANY($1)`, expired, lockNow.Unix()); err != nil {
+			WHERE cc.key = c.key AND c.key = ANY($1)`, expired, lockNow, lockNow.Unix()); err != nil {
 			return fmt.Errorf("sweep countdowns detach channels: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM countdowns WHERE key = ANY($1)`, expired); err != nil {

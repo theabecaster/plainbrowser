@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -653,6 +654,33 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		// Plan §13.5 "The start's fence": lock affected countdowns rows in
+		// ascending key order before modifying any device row, so token
+		// registration and takeover serialize with the start fence.
+		rows, err := tx.Query(ctx, `SELECT device_id FROM devices
+			WHERE device_id = $1
+			   OR (push_token = $2 AND device_id <> $1)
+			   OR ($3 AND activity_token = $4 AND device_id <> $1)
+			ORDER BY device_id`, *sess.Device, token, setActivity, activity)
+		if err != nil {
+			return fmt.Errorf("put push affected devices: %w", err)
+		}
+		affected, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+		if err != nil {
+			return fmt.Errorf("put push collect affected devices: %w", err)
+		}
+		lockedKeys, err := lockTargetCountdownsForDevices(ctx, tx, affected)
+		if err != nil {
+			return err
+		}
+		if s.countdownPutPushAfterRowLock != nil {
+			s.countdownPutPushAfterRowLock(ctx, lockedKeys)
+		}
+		if len(affected) > 0 {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM devices WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, affected); err != nil {
+				return fmt.Errorf("put push lock devices: %w", err)
+			}
+		}
 		now := s.now()
 		tag, err := tx.Exec(ctx, `UPDATE devices SET push_token = $2, push_environment = $3, push_secret = $4, push_filtering = $5,
 				activity_token = CASE WHEN $8 THEN $9 WHEN $10 OR push_environment IS DISTINCT FROM $3 THEN NULL ELSE activity_token END,
@@ -673,15 +701,27 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		// phone before, and its sign-out never reached the server) loses it,
 		// and that account's messages stop alerting this phone. Its activity
 		// token and tag are the same install's, so they go too.
-		_, err = tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
+		if _, err := tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
 				activity_token = NULL, activity_token_at = NULL, activity_tag = NULL
-			WHERE push_token = $2 AND device_id <> $1`, *sess.Device, token)
-		if err != nil || !setActivity {
+			WHERE push_token = $2 AND device_id <> $1`, *sess.Device, token); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE devices SET activity_token = NULL, activity_token_at = NULL, activity_tag = NULL WHERE activity_token = $2 AND device_id <> $1`,
-			*sess.Device, activity)
-		return err
+		if setActivity {
+			if _, err := tx.Exec(ctx, `UPDATE devices SET activity_token = NULL, activity_token_at = NULL, activity_tag = NULL WHERE activity_token = $2 AND device_id <> $1`,
+				*sess.Device, activity); err != nil {
+				return err
+			}
+		}
+		if !s.countdownPutPushSkipUnlockedCheck {
+			extra, err := hasUnlockedTargetCountdowns(ctx, tx, affected, lockedKeys)
+			if err != nil {
+				return err
+			}
+			if extra {
+				return errRestart
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -693,12 +733,31 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 // HandleDeletePush is DELETE /v1/devices/me/push. The activity token and tag
 // go with the push token.
 func (s *Service) HandleDeletePush(w http.ResponseWriter, r *http.Request) error {
-	sess, err := s.Auth.Authenticate(r.Context(), r, auth.NeedBound)
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
 	if err != nil {
 		return err
 	}
-	if _, err := s.Pool.Exec(r.Context(), `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
-		activity_token = NULL, activity_token_at = NULL, activity_tag = NULL WHERE device_id = $1`, *sess.Device); err != nil {
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		devs := []ids.ID{*sess.Device}
+		lockedKeys, err := lockTargetCountdownsForDevices(ctx, tx, devs)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
+			activity_token = NULL, activity_token_at = NULL, activity_tag = NULL WHERE device_id = $1`, *sess.Device); err != nil {
+			return fmt.Errorf("delete push update device: %w", err)
+		}
+		extra, err := hasUnlockedTargetCountdowns(ctx, tx, devs, lockedKeys)
+		if err != nil {
+			return err
+		}
+		if extra {
+			return errRestart
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

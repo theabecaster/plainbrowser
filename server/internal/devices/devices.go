@@ -84,6 +84,22 @@ type Service struct {
 	// countdownCallTimeoutOverride, when > 0 in internal tests, overrides
 	// countdownCallTimeout for outside APNs calls.
 	countdownCallTimeoutOverride time.Duration
+	// countdownPutPushAfterRowLock, when set by internal tests, runs inside
+	// HandlePutPush's transaction right after locking affected countdowns rows.
+	countdownPutPushAfterRowLock func(ctx context.Context, keys []string)
+	// countdownPutPushSkipUnlockedCheck, when set by internal tests, skips
+	// HandlePutPush's post-update hasUnlockedTargetCountdowns restart check so
+	// tests can isolate lockTargetCountdownsForDevices from its secondary
+	// restart defence.
+	countdownPutPushSkipUnlockedCheck bool
+	// countdownStartAfterRowLock, when set by internal tests, runs inside
+	// sendCountdownStartOne's fence transaction right after locking the
+	// countdowns row FOR UPDATE.
+	countdownStartAfterRowLock func(ctx context.Context, key string)
+	// countdownStartBeforeRejectOutcome, when set by internal tests, runs
+	// right before recording a non-retryable channel refusal outcome in
+	// runCountdownStart.
+	countdownStartBeforeRejectOutcome func(ctx context.Context, key string)
 }
 
 var b64 = base64.RawURLEncoding.Strict()
@@ -558,6 +574,10 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 // token and queue deleted. column is removed_at (a list removed them) or
 // signed_out_at (their session ended).
 func (s *Service) endDevices(ctx context.Context, tx pgx.Tx, devices []ids.ID, column string, now time.Time) error {
+	return s.endDevicesOpts(ctx, tx, devices, column, now, true)
+}
+
+func (s *Service) endDevicesOpts(ctx context.Context, tx pgx.Tx, devices []ids.ID, column string, now time.Time, lockCountdowns bool) error {
 	if len(devices) == 0 {
 		return nil
 	}
@@ -569,6 +589,14 @@ func (s *Service) endDevices(ctx context.Context, tx pgx.Tx, devices []ids.ID, c
 	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, sorted); err != nil {
 		return err
+	}
+	if lockCountdowns {
+		// Plan §13.5 "The start's fence": lock affected countdowns rows in
+		// ascending key order before clearing devices' tokens or marking them
+		// signed out/removed.
+		if _, err := lockTargetCountdownsForDevices(ctx, tx, sorted); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE prekeys p SET retired_at = $2,
 			watermark = coalesce((SELECT last_q FROM device_queues q WHERE q.device_id = p.device_id), 0)
@@ -840,7 +868,14 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, own); err != nil {
 		return err
 	}
-	if err := s.endDevices(ctx, tx, own, "signed_out_at", now); err != nil {
+	// Countdowns (plan §5.3, §13.5 row 9 & "The start's fence", P10): lock
+	// channel -> publish -> countdowns (both sender and own target keys in one
+	// ascending key order) -> countdown_channels before endDevices updates the
+	// account's devices rows, so no lock order inversion occurs.
+	if err := deleteAccountCountdownsWithTargets(ctx, tx, account, own, now); err != nil {
+		return err
+	}
+	if err := s.endDevicesOpts(ctx, tx, own, "signed_out_at", now, false); err != nil {
 		return err
 	}
 	// Withdraw what it sent: every envelope row it sent that still sits in
@@ -848,11 +883,6 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	// at, so no queue number disappears.
 	if _, err := tx.Exec(ctx, `UPDATE queue_rows SET kind = 'void', body = '{}'::jsonb, conversation_id = NULL, seq = NULL, sender_account = NULL
 		WHERE sender_account = $1 AND kind = 'envelope'`, account); err != nil {
-		return err
-	}
-	// Countdowns (plan §5.3, P10): its countdowns go at once, their channels
-	// are ended and deleted at APNs by purge jobs.
-	if err := deleteAccountCountdowns(ctx, tx, account, now); err != nil {
 		return err
 	}
 	// Site Comments (site-comments §11), after the wire's locks: its likes

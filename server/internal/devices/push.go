@@ -547,13 +547,27 @@ func (s *Service) finishPush(ctx context.Context, o outgoing, res apns.Result, s
 	case res.TokenGone():
 		// The token is forgotten, only if it is still the one that was used.
 		return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			// Plan §13.5 "The start's fence": lock affected countdowns rows in
+			// ascending key order before clearing the device's tokens.
+			devs := []ids.ID{o.job.Device}
+			lockedKeys, err := lockTargetCountdownsForDevices(ctx, tx, devs)
+			if err != nil {
+				return err
+			}
 			// The activity token and tag follow the push token's environment, so they go too.
 			if _, err := tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
 				activity_token = NULL, activity_token_at = NULL, activity_tag = NULL
 				WHERE device_id = $1 AND push_token = $2`, o.job.Device, o.n.Token); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, `UPDATE push_jobs SET done_at = $2, outcome = 'token_gone' WHERE id = $1`, o.job.ID, now)
+			extra, err := hasUnlockedTargetCountdowns(ctx, tx, devs, lockedKeys)
+			if err != nil {
+				return err
+			}
+			if extra {
+				return errRestart
+			}
+			_, err = tx.Exec(ctx, `UPDATE push_jobs SET done_at = $2, outcome = 'token_gone' WHERE id = $1`, o.job.ID, now)
 			return err
 		})
 	case res.AuthFailed():

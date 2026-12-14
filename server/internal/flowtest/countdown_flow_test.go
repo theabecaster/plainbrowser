@@ -305,7 +305,7 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e.clock.Set(end.Add(countdowns.Settle))
 	e.cdRun()
 	bc = e.chanOps("broadcast")
-	if len(bc) != 3 || string(bc[2].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end, true, end.Unix())) {
+	if len(bc) != 3 || string(bc[2].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end, true, e.clock.Now().Unix())) {
 		t.Fatalf("end: %d %s", len(bc), bc[len(bc)-1].B.Payload)
 	}
 	if aps := apsOf(t, bc[2].B.Payload); aps["event"] != "end" || aps["dismissal-date"] != float64(e.clock.Now().Unix()) {
@@ -774,6 +774,8 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 		"countdown_channels.created_at", "countdown_channels.expires_at", "countdown_channels.ended_at", "countdown_channels.final_w",
 		// Anonymous countdown key kept through teardown so purges run under the publish lock (plan §13.5 row 9), never an account id.
 		"countdown_channels.publish_key",
+		// Stored end's content (e, z) kept for retries across teardown (plan §13.5 row 9), no account data.
+		"countdown_channels.final_e", "countdown_channels.final_z",
 		"countdown_device_starts.device_id", "countdown_device_starts.at",
 		"countdown_jobs.id", "countdown_jobs.key", "countdown_jobs.channel", "countdown_jobs.kind", "countdown_jobs.due_at",
 		"countdown_jobs.expires_at", "countdown_jobs.attempts", "countdown_jobs.claimed_at", "countdown_jobs.claim",
@@ -785,6 +787,8 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 		"countdowns.key", "countdowns.conversation_id", "countdowns.sender", "countdowns.seq", "countdowns.at", "countdowns.duration_s",
 		"countdowns.extensions", "countdowns.ends_at", "countdowns.state", "countdowns.pushes", "countdowns.expires_at",
 		"countdowns.published_e", "countdowns.published_z", "countdowns.published_w",
+		// Holds whether the stored published tuple is the final end for retries (plan §13.5 row 9), no account data.
+		"countdowns.published_end",
 		"devices.activity_token", "devices.activity_token_at", "devices.activity_tag",
 		"sent_bundles.countdown",
 	}
@@ -832,8 +836,11 @@ func TestCountdownNoTokensInLogs(t *testing.T) {
 	}
 }
 
-// Review round 1 (Codex 1, 6): a zero or an end that APNs refuses for a
-// while is sent again until it goes, the zero still with "z": 1.
+// Review round 1 (Codex 1, 6) and J1b item 8 (plan §13.5 rows 6-7, "The
+// publisher" step 1): a zero refused by APNs is retried with "z": 1 past the
+// old five-attempt / seven-minute give-up while before settle; once settle
+// passes the target is the stored end (carrying "z": 1), the pending zero is
+// dropped, and no zero update follows it.
 func TestCountdownZeroRetried(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -844,9 +851,6 @@ func TestCountdownZeroRetried(t *testing.T) {
 	e.friends(ana, ben)
 	c := e.dmChat(ana, ad, ben)
 	e.registerActivity(btok, 0x20, "production", true)
-	start := e.clock.Now()
-	c.start(ana, atok, 300)
-	e.cdRun()
 	fail := true
 	e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
 		if op.Kind == "broadcast" && fail && strings.Contains(string(op.B.Payload), `"event":"update"`) {
@@ -854,24 +858,88 @@ func TestCountdownZeroRetried(t *testing.T) {
 		}
 		return apns.Result{Status: map[string]int{"create": 201, "delete": 204, "broadcast": 200}[op.Kind]}, nil
 	})
-	e.clock.Set(start.Add(300 * time.Second))
-	for i := 0; i < 8; i++ { // 5 s, 20 s, 80 s, then every 5 min: past the old seven-minute give-up
-		e.cdRun()
-		e.clock.Advance(5 * time.Minute)
+
+	// Part 1: zero refused past the old 5-attempt (~7 min) give-up still
+	// succeeds with "z": 1 when APNs recovers before settle.
+	start1 := e.clock.Now()
+	r1, k1, _ := c.start(ana, atok, 300)
+	if answer(r1) != "accepted" {
+		t.Fatalf("start1: %v", r1.Body)
 	}
+	end1 := start1.Add(300 * time.Second)
+	e.cdRun()
+	e.clock.Set(end1)
+	for _, step := range []time.Duration{0, 5 * time.Second, 20 * time.Second, 80 * time.Second, 5 * time.Minute} {
+		e.clock.Advance(step)
+		e.cdRun()
+	}
+	// Attempt 6 at end + 11m45s (past 5 attempts, still before 15 min settle).
+	e.clock.Advance(5 * time.Minute)
 	fail = false
 	e.cdRun()
-	if e.count(`SELECT count(*) FROM countdown_jobs WHERE kind = 'zero' AND outcome = 'sent' AND attempts >= 6`) != 1 {
-		t.Fatal("the zero was not retried until it went")
+	if e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'zero' AND outcome = 'sent' AND attempts = 6`, k1) != 1 {
+		t.Fatal("the zero was not retried past 5 attempts before settle")
 	}
-	var zeros int
-	for _, o := range e.chanOps("broadcast") {
-		if aps := apsOf(t, o.B.Payload); aps["event"] == "update" && aps["content-state"].(map[string]any)["z"] == float64(1) {
-			zeros++
+	bc1 := e.chanOps("broadcast")
+	if len(bc1) != 6 {
+		t.Fatalf("%d zero attempts before settle, want 6", len(bc1))
+	}
+	for i, o := range bc1 {
+		if aps := apsOf(t, o.B.Payload); aps["event"] != "update" || aps["content-state"].(map[string]any)["z"] != float64(1) {
+			t.Fatalf("attempt %d: %s", i+1, o.B.Payload)
 		}
 	}
-	if zeros < 6 {
-		t.Fatalf("%d zero attempts", zeros)
+	e.clock.Set(end1.Add(countdowns.Settle))
+	e.cdRun()
+
+	// Part 2: zero refused all the way through settle keeps retrying with
+	// "z": 1 before settle; once settle passes the end ("z": 1) is sent, the
+	// pending zero job is dropped, and no zero update follows it.
+	bcBefore := len(e.chanOps("broadcast"))
+	fail = true
+	start2 := e.clock.Now()
+	r2, k2, _ := c.start(ana, atok, 300)
+	if answer(r2) != "accepted" {
+		t.Fatalf("start2: %v", r2.Body)
+	}
+	end2 := start2.Add(300 * time.Second)
+	e.cdRun()
+	e.clock.Set(end2)
+	for _, step := range []time.Duration{0, 5 * time.Second, 20 * time.Second, 80 * time.Second, 5 * time.Minute, 5 * time.Minute} {
+		e.clock.Advance(step)
+		e.cdRun()
+	}
+	if e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'zero' AND done_at IS NULL AND attempts = 6`, k2) != 1 {
+		t.Fatal("the zero stopped retrying before settle")
+	}
+	bc2 := e.chanOps("broadcast")[bcBefore:]
+	if len(bc2) != 6 {
+		t.Fatalf("%d zero attempts before settle, want 6", len(bc2))
+	}
+	for i, o := range bc2 {
+		if aps := apsOf(t, o.B.Payload); aps["event"] != "update" || aps["content-state"].(map[string]any)["z"] != float64(1) {
+			t.Fatalf("pre-settle attempt %d: %s", i+1, o.B.Payload)
+		}
+	}
+	e.clock.Set(end2.Add(countdowns.Settle))
+	e.cdRun()
+	if e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'end' AND outcome = 'sent'`, k2) != 1 {
+		t.Fatal("the end was not sent at settle")
+	}
+	if e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'zero' AND outcome = 'dropped' AND attempts = 6`, k2) != 1 {
+		t.Fatal("the pending zero was not dropped when the end was stored")
+	}
+	bc2 = e.chanOps("broadcast")[bcBefore:]
+	if len(bc2) != 7 || string(bc2[6].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end2, true, e.clock.Now().Unix())) {
+		t.Fatalf("settle end: %d %s", len(bc2), bc2[len(bc2)-1].B.Payload)
+	}
+	// APNs recovers and the zero's old retry time (end + 16m45s) passes: no
+	// zero update may follow the stored end.
+	fail = false
+	e.clock.Advance(10 * time.Minute)
+	e.cdRun()
+	if got := len(e.chanOps("broadcast")[bcBefore:]); got != 7 {
+		t.Fatalf("%d broadcasts after settle end, want 7 (no zero after end)", got)
 	}
 }
 

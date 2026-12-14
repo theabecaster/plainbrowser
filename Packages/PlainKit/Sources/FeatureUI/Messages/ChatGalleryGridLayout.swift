@@ -32,6 +32,15 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         case empty
     }
 
+    nonisolated struct UpdateHint: Equatable {
+        /// Section indices removed (in pre-update numbering).
+        var removed: IndexSet = []
+        /// Section indices inserted (in post-update numbering).
+        var inserted: IndexSet = []
+        /// Section indices whose items changed (in post-update numbering).
+        var changed: IndexSet = []
+    }
+
     private struct SectionEntry {
         var key: SectionKey?
         var spec: Spec
@@ -60,10 +69,15 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
     /// subsequent `prepare(forCollectionViewUpdates:)` only re-measures explicitly reloaded sections.
     private var syncedInCurrentBatch = false
     private var measuredInCurrentBatch = Set<Int>()
+    /// Optional section-level delta hint supplied before a diffable section apply so
+    /// `recomputeIncremental` splices and visits only changed/inserted sections.
+    private var pendingUpdateHint: UpdateHint?
 
     #if DEBUG
     /// Cumulative count of sections whose `Spec` was recomputed during `prepare()` or updates.
     private(set) var sectionsMeasuredForTest = 0
+    /// Cumulative count of `sectionKeyFor` delegate calls made by the layout.
+    private(set) var sectionsVisitedForTest = 0
     #endif
 
     override init() {
@@ -84,9 +98,57 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         inDataSourceUpdate = false
         syncedInCurrentBatch = false
         measuredInCurrentBatch.removeAll(keepingCapacity: true)
+        pendingUpdateHint = nil
         sections.removeAll(keepingCapacity: true)
         contentHeight = 0
         hasPrepared = false
+    }
+
+    /// Supplies section-level delta indices before a diffable section apply so
+    /// `recomputeIncremental` splices `sections` and visits only changed/inserted sections.
+    func setUpdateHint(_ hint: UpdateHint) {
+        guard let existing = pendingUpdateHint else {
+            pendingUpdateHint = hint
+            return
+        }
+        guard hint.removed.isEmpty else {
+            pendingUpdateHint = nil
+            return
+        }
+        if hint.inserted.isEmpty {
+            var merged = existing
+            merged.changed.formUnion(hint.changed)
+            pendingUpdateHint = merged
+            return
+        }
+        let sortedNewInserts = Array(hint.inserted)
+        func shift(_ index: Int) -> Int {
+            var adjusted = index
+            for insertAt in sortedNewInserts {
+                if insertAt <= adjusted {
+                    adjusted += 1
+                } else {
+                    break
+                }
+            }
+            return adjusted
+        }
+        var shiftedInserted = IndexSet()
+        for idx in existing.inserted { shiftedInserted.insert(shift(idx)) }
+        shiftedInserted.formUnion(hint.inserted)
+        var shiftedChanged = IndexSet()
+        for idx in existing.changed { shiftedChanged.insert(shift(idx)) }
+        shiftedChanged.formUnion(hint.changed)
+        pendingUpdateHint = UpdateHint(
+            removed: existing.removed,
+            inserted: shiftedInserted,
+            changed: shiftedChanged
+        )
+    }
+
+    /// Clears any unconsumed update hint so the next `prepare()` falls back to the full path.
+    func clearUpdateHint() {
+        pendingUpdateHint = nil
     }
 
     // MARK: Invalidation
@@ -203,7 +265,7 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
             guard !reloaded.isEmpty else { return }
             var firstChanged: Int?
             for section in reloaded.sorted() {
-                let key = delegate.gridLayout(self, sectionKeyFor: section)
+                let key = sectionKey(for: section, delegate: delegate)
                 let spec = delegate.gridLayout(self, specForSection: section, width: width)
                 sections[section] = Self.makeEntry(key: key, spec: spec, originY: sections[section].originY)
                 measuredInCurrentBatch.insert(section)
@@ -455,6 +517,13 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
 
     // MARK: Internals
 
+    private func sectionKey(for section: Int, delegate: any ChatGalleryGridLayoutDelegate) -> SectionKey? {
+        #if DEBUG
+        sectionsVisitedForTest += 1
+        #endif
+        return delegate.gridLayout(self, sectionKeyFor: section)
+    }
+
     private func recomputeAll(
         sectionCount: Int,
         width: CGFloat,
@@ -470,6 +539,7 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         needsFullRecompute = false
         needsDataSourceSync = false
         dirtySections.removeAll(keepingCapacity: true)
+        pendingUpdateHint = nil
         let inBatch = inDataSourceUpdate || syncedInCurrentBatch
         if inDataSourceUpdate {
             syncedInCurrentBatch = true
@@ -487,7 +557,7 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         next.reserveCapacity(sectionCount)
         var y: CGFloat = 0
         for section in 0..<sectionCount {
-            let key = delegate.gridLayout(self, sectionKeyFor: section)
+            let key = sectionKey(for: section, delegate: delegate)
             let spec = delegate.gridLayout(self, specForSection: section, width: width)
             let entry = Self.makeEntry(key: key, spec: spec, originY: y)
             next.append(entry)
@@ -506,6 +576,8 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
     private func recomputeIncremental(sectionCount: Int, width: CGFloat) {
         let wasDataSourceSync = needsDataSourceSync || sectionCount != sections.count
         let dirty = dirtySections
+        let hint = pendingUpdateHint
+        pendingUpdateHint = nil
 
         needsDataSourceSync = false
         dirtySections.removeAll(keepingCapacity: true)
@@ -524,7 +596,7 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         if !wasDataSourceSync {
             var firstChanged: Int?
             for section in dirty.sorted() where sections.indices.contains(section) {
-                let key = delegate.gridLayout(self, sectionKeyFor: section)
+                let key = sectionKey(for: section, delegate: delegate)
                 let spec = delegate.gridLayout(self, specForSection: section, width: width)
                 let oldHeight = sections[section].height
                 sections[section] = Self.makeEntry(key: key, spec: spec, originY: sections[section].originY)
@@ -544,6 +616,10 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
             return
         }
 
+        if let hint, applyHintedSync(hint, sectionCount: sectionCount, width: width, dirty: dirty, inBatch: inBatch, delegate: delegate) {
+            return
+        }
+
         var oldByID: [AnyHashable: (index: Int, entry: SectionEntry)] = [:]
         oldByID.reserveCapacity(sections.count)
         for (index, entry) in sections.enumerated() {
@@ -558,7 +634,7 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         var firstChanged: Int?
 
         for section in 0..<sectionCount {
-            let newKey = delegate.gridLayout(self, sectionKeyFor: section)
+            let newKey = sectionKey(for: section, delegate: delegate)
             let isDirty = dirty.contains(section)
             if !isDirty, let newKey, let existing = oldByID[newKey.id], existing.entry.key == newKey {
                 next.append(existing.entry)
@@ -586,6 +662,77 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         } else if sectionCount != oldCount {
             contentHeight = sections.last.map { $0.originY + $0.height } ?? 0
         }
+    }
+
+    private func applyHintedSync(
+        _ hint: UpdateHint,
+        sectionCount: Int,
+        width: CGFloat,
+        dirty: Set<Int>,
+        inBatch: Bool,
+        delegate: any ChatGalleryGridLayoutDelegate
+    ) -> Bool {
+        let oldCount = sections.count
+        if let maxRemoved = hint.removed.last, maxRemoved >= oldCount {
+            return false
+        }
+        let remainingCount = oldCount - hint.removed.count
+        guard remainingCount + hint.inserted.count == sectionCount else {
+            return false
+        }
+        if let maxInserted = hint.inserted.last, maxInserted >= sectionCount {
+            return false
+        }
+        if let maxChanged = hint.changed.last, maxChanged >= sectionCount {
+            return false
+        }
+
+        if !hint.removed.isEmpty {
+            for index in hint.removed.reversed() {
+                sections.remove(at: index)
+            }
+        }
+        if !hint.inserted.isEmpty {
+            let placeholder = SectionEntry(key: nil, spec: .empty, originY: 0, height: 0, rowOffsets: [], rowsTotalHeight: 0)
+            for index in hint.inserted {
+                sections.insert(placeholder, at: index)
+            }
+        }
+
+        var toMeasure = hint.inserted
+        toMeasure.formUnion(hint.changed)
+        for index in dirty where index >= 0 && index < sectionCount {
+            toMeasure.insert(index)
+        }
+
+        for section in toMeasure {
+            let key = sectionKey(for: section, delegate: delegate)
+            let spec = delegate.gridLayout(self, specForSection: section, width: width)
+            sections[section] = Self.makeEntry(key: key, spec: spec, originY: sections[section].originY)
+            if inBatch {
+                measuredInCurrentBatch.insert(section)
+            }
+            #if DEBUG
+            sectionsMeasuredForTest += 1
+            #endif
+        }
+
+        var firstHinted: Int?
+        if let firstRemoved = hint.removed.first {
+            firstHinted = min(firstHinted ?? firstRemoved, firstRemoved)
+        }
+        if let firstInserted = hint.inserted.first {
+            firstHinted = min(firstHinted ?? firstInserted, firstInserted)
+        }
+        if let firstMeasured = toMeasure.first {
+            firstHinted = min(firstHinted ?? firstMeasured, firstMeasured)
+        }
+        if let firstHinted {
+            recomputeOrigins(from: firstHinted)
+        } else if sectionCount != oldCount {
+            contentHeight = sections.last.map { $0.originY + $0.height } ?? 0
+        }
+        return true
     }
 
     private func recomputeOrigins(from startIndex: Int) {

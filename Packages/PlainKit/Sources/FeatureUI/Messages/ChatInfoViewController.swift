@@ -308,6 +308,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         if state.compactHeader != compact {
             state.compactHeader = compact
             if collectionView.collectionViewLayout === gridLayout {
+                gridLayout.clearUpdateHint()
                 gridLayout.invalidateLayout()
             }
         }
@@ -316,6 +317,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let hadMargins = lastRowMargins != nil
             lastRowMargins = margins
             if hadMargins, collectionView.collectionViewLayout === gridLayout {
+                gridLayout.clearUpdateHint()
                 gridLayout.invalidateLayout()
             }
         }
@@ -325,7 +327,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
-        coordinator.animate(alongsideTransition: { _ in self.collectionView.collectionViewLayout.invalidateLayout() })
+        coordinator.animate(alongsideTransition: { _ in
+            if self.collectionView.collectionViewLayout === self.gridLayout {
+                self.gridLayout.clearUpdateHint()
+            }
+            self.collectionView.collectionViewLayout.invalidateLayout()
+        })
     }
 
     // MARK: Reading the model
@@ -3086,6 +3093,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 previousSnapshot = nil
             }
             measurePhase(.apply) {
+                if collectionView.collectionViewLayout === gridLayout {
+                    gridLayout.clearUpdateHint()
+                }
                 dataSource.apply(plan.snapshot, animatingDifferences: false)
             }
             measurePhase(.deferred) {
@@ -3175,6 +3185,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             if let base = baseToApply {
                 baseToApply = nil
                 measurePhase(.apply) {
+                    if collectionView.collectionViewLayout === gridLayout {
+                        gridLayout.clearUpdateHint()
+                    }
                     dataSource.apply(base, animatingDifferences: animated) { [weak self] in self?.listApplied() }
                 }
                 measurePhase(.steps) {
@@ -3183,6 +3196,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             } else {
                 applyingSectionSteps = true
                 deferredListApplied = false
+                let usesGridLayout = collectionView.collectionViewLayout === gridLayout
+                var sectionCountNow = usesGridLayout ? dataSource.numberOfSections(in: collectionView) : 0
                 for (index, step) in sectionSteps.enumerated() {
                     let items = measurePhase(.steps) {
                         var snapshot = NSDiffableDataSourceSectionSnapshot<Item>()
@@ -3190,6 +3205,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         return snapshot
                     }
                     measurePhase(.apply) {
+                        if usesGridLayout {
+                            if let existingIndex = dataSource.index(for: step.section) {
+                                gridLayout.setUpdateHint(.init(changed: IndexSet(integer: existingIndex)))
+                            } else {
+                                let insertedIndex = sectionCountNow
+                                sectionCountNow += 1
+                                gridLayout.setUpdateHint(.init(inserted: IndexSet(integer: insertedIndex)))
+                            }
+                        }
                         if index == sectionSteps.count - 1 {
                             dataSource.apply(items, to: step.section, animatingDifferences: animated) { [weak self] in
                                 guard let self else { return }
@@ -3230,6 +3254,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 return snapshot
             }
             measurePhase(.apply) {
+                if collectionView.collectionViewLayout === gridLayout {
+                    gridLayout.clearUpdateHint()
+                }
                 dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in self?.listApplied() }
             }
         }

@@ -11,6 +11,10 @@ extension MessagesFixtureModel {
     nonisolated public enum GalleryConversation {
         /// Trail Crew: six people, 3,000 items.
         public static let crew = MessagesFixtureModel.id(301)
+        /// Many Months: 400 photos, one per calendar month across 400 months.
+        public static let manyMonths = MessagesFixtureModel.id(302)
+        /// Big Month: 2,400 photos all in one calendar month.
+        public static let bigMonth = MessagesFixtureModel.id(303)
     }
 
     /// Items per made-up page.
@@ -386,5 +390,132 @@ extension MessagesFixtureModel {
             self.galleryOnly[crew] = items
             self.galleryRevisions[crew, default: 0] += 1
         }
+    }
+
+    private func attachGalleryPhotoFiles(for conversation: UUID) {
+        let previousTask = galleryFilesTask
+        galleryFilesTask = Task { [weak self] in
+            await previousTask?.value
+            guard let self else { return }
+            let files: [URL]
+            if !self.galleryPhotoFiles.isEmpty {
+                files = self.galleryPhotoFiles
+            } else {
+                files = await Task.detached(priority: .userInitiated) { () -> [URL] in
+                    (0..<24).compactMap {
+                        FixtureMedia.photo(seed: $0 % 6, aspect: [1.0, 0.75, 1.5, 0.5625][$0 % 4], name: "crew-\($0)")
+                    }
+                }.value
+                self.galleryPhotoFiles = files
+            }
+            guard !files.isEmpty, var items = self.galleryOnly[conversation] else { return }
+            for index in items.indices {
+                guard case .media(var media) = items[index].content, media.state == .ready else { continue }
+                media.file = files[index % files.count]
+                items[index].content = .media(media)
+            }
+            self.galleryOnly[conversation] = items
+            self.galleryRevisions[conversation, default: 0] += 1
+        }
+    }
+
+    /// Adds a conversation whose gallery holds one ready photo per calendar month across `months`
+    /// distinct months (newest first), for testing incremental layout across many sections.
+    @discardableResult
+    func addManyMonthsGallery(months: Int = 400) -> UUID {
+        let conversation = GalleryConversation.manyMonths
+        let ana = ChatPerson(id: Self.id(320), name: "Ana Ruiz", handle: "ana")
+        if !conversations.contains(where: { $0.id == conversation }) {
+            add(conversation, title: "Many Months", people: [ana], messages: [
+                ChatMessage(id: Self.id(3301), sender: ana, isOwn: false, text: "Archive", date: now.addingTimeInterval(-3600)),
+            ])
+        }
+        let calendar = Calendar.current
+        var anchorParts = calendar.dateComponents([.year, .month], from: now)
+        anchorParts.day = 15
+        anchorParts.hour = 12
+        anchorParts.minute = 0
+        anchorParts.second = 0
+        let anchor = calendar.date(from: anchorParts) ?? now
+        var thumbs = [String: Data]()
+        var only = [ChatGalleryItem]()
+        only.reserveCapacity(months)
+        for i in 0..<months {
+            let date = calendar.date(byAdding: .month, value: -i, to: anchor) ?? anchor.addingTimeInterval(-Double(i) * 31 * 86400)
+            let message = Self.id(700_000 + i)
+            let aspect = [1.0, 0.75, 1.5, 0.5625, 1.33][i % 5]
+            let thumbKey = "\(i % 6)-\(i % 5)"
+            let thumb: Data? = {
+                if let data = thumbs[thumbKey] { return data }
+                let data = FixturePictures.jpeg(index: i % 6, aspect: aspect, width: 24)
+                thumbs[thumbKey] = data
+                return data
+            }()
+            let media = ChatMedia(
+                id: "\(message.uuidString)/0", index: 0, kind: .photo, aspect: aspect,
+                thumb: thumb, state: .ready
+            )
+            only.append(ChatGalleryItem(
+                id: "\(message.uuidString.lowercased())/a0", message: message, index: 0,
+                sender: i % 2 == 0 ? me : ana, isOwn: i % 2 == 0, date: date, content: .media(media)
+            ))
+        }
+        only.sort { $0.date > $1.date }
+        galleryOnly[conversation] = only
+        galleryOnlyPlaces[conversation] = Dictionary(uniqueKeysWithValues: only.enumerated().map { ($0.element.id, $0.offset) })
+        galleryPins[conversation] = []
+        galleryRevisions[conversation, default: 0] += 1
+        attachGalleryPhotoFiles(for: conversation)
+        return conversation
+    }
+
+    /// Adds a conversation whose gallery holds `count` ready photos all in a single calendar month
+    /// (newest first), for measuring main-thread apply cost on one large month section.
+    @discardableResult
+    func addSingleMonthGallery(count: Int = 2_400) -> UUID {
+        let conversation = GalleryConversation.bigMonth
+        let ana = ChatPerson(id: Self.id(321), name: "Ana Ruiz", handle: "ana")
+        if !conversations.contains(where: { $0.id == conversation }) {
+            add(conversation, title: "Big Month", people: [ana], messages: [
+                ChatMessage(id: Self.id(3302), sender: ana, isOwn: false, text: "One big month", date: now.addingTimeInterval(-3600)),
+            ])
+        }
+        let calendar = Calendar.current
+        var anchorParts = calendar.dateComponents([.year, .month], from: now)
+        anchorParts.day = 20
+        anchorParts.hour = 12
+        anchorParts.minute = 0
+        anchorParts.second = 0
+        let anchor = calendar.date(from: anchorParts) ?? now
+        var thumbs = [String: Data]()
+        var only = [ChatGalleryItem]()
+        only.reserveCapacity(count)
+        for i in 0..<count {
+            let date = anchor.addingTimeInterval(-Double(i) * 60)
+            let message = Self.id(800_000 + i)
+            let aspect = [1.0, 0.75, 1.5, 0.5625, 1.33][i % 5]
+            let thumbKey = "\(i % 6)-\(i % 5)"
+            let thumb: Data? = {
+                if let data = thumbs[thumbKey] { return data }
+                let data = FixturePictures.jpeg(index: i % 6, aspect: aspect, width: 24)
+                thumbs[thumbKey] = data
+                return data
+            }()
+            let media = ChatMedia(
+                id: "\(message.uuidString)/0", index: 0, kind: .photo, aspect: aspect,
+                thumb: thumb, state: .ready
+            )
+            only.append(ChatGalleryItem(
+                id: "\(message.uuidString.lowercased())/a0", message: message, index: 0,
+                sender: i % 2 == 0 ? me : ana, isOwn: i % 2 == 0, date: date, content: .media(media)
+            ))
+        }
+        only.sort { $0.date > $1.date }
+        galleryOnly[conversation] = only
+        galleryOnlyPlaces[conversation] = Dictionary(uniqueKeysWithValues: only.enumerated().map { ($0.element.id, $0.offset) })
+        galleryPins[conversation] = []
+        galleryRevisions[conversation, default: 0] += 1
+        attachGalleryPhotoFiles(for: conversation)
+        return conversation
     }
 }

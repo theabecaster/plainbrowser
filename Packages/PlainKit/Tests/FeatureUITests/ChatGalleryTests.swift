@@ -2020,6 +2020,269 @@ import UIKit
         }
     }
 
+    /// On a 400-month Media gallery (one photo per month), a one-section change (appending a photo
+    /// to one existing month) and a pin move visit only the hinted changed sections in
+    /// `ChatGalleryGridLayout` rather than calling `sectionKeyFor` across all ~404 sections.
+    @MainActor @Test func theGridLayoutVisitsOnlyHintedSectionsAcross400Months() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = model.addManyMonthsGallery(months: 400)
+        let host = StubHost()
+        host.hidesMedia = false
+
+        try await withEmbeddedInfo(model, chat, host: host) { controller, _ in
+            controller.measuresLayoutForTest = true
+            let list = controller.collectionView!
+            let layout = try #require(list.collectionViewLayout as? ChatGalleryGridLayout, "Media tab uses ChatGalleryGridLayout")
+
+            var pages = 0
+            while !controller.tabAtEndForTest {
+                let before = controller.listedForTest.count
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "many-months page joins", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    controller.listedForTest.count > before || controller.tabAtEndForTest
+                }
+                pages += 1
+                try #require(pages <= 20, "no more pages than the 400-month tab has")
+            }
+
+            list.contentOffset.y = -list.adjustedContentInset.top
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "400-month gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            await nextMainTurn()
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+
+            let totalSections = controller.sectionIdentifiersForTest.count
+            try #require(totalSections >= 400, "400 month sections are loaded (got \(totalSections))")
+            try #require(controller.listedForTest.count == 400, "all 400 photos are loaded")
+
+            // (1) One-section change: append one photo to one existing month.
+            let sampleCandidate = controller.listedForTest.max { $0.date < $1.date }
+            let sample = try #require(sampleCandidate, "found newest month photo")
+            let sampleMedia = try #require(sample.media)
+            let addedMessageID = UUID()
+            var addedMessage = ChatMessage(
+                id: addedMessageID, sender: model.me, isOwn: true, text: "",
+                date: sample.date.addingTimeInterval(60), canUnsend: true
+            )
+            addedMessage.media = [ChatMedia(
+                id: "\(addedMessageID.uuidString)/0", index: 0, kind: .photo, aspect: 1,
+                thumb: sampleMedia.thumb, file: sampleMedia.file, state: .ready
+            )]
+            let addedItemID = "\(addedMessageID.uuidString.lowercased())/a0"
+
+            let visitedBeforeAppend = layout.sectionsVisitedForTest
+            let appliesBeforeAppend = controller.listAppliesCountForTest
+            let passesBeforeAppend = controller.wholeListPassesForTest
+
+            var history = model.messages(in: chat)
+            history.append(addedMessage)
+            model.replaceHistory(history, in: chat)
+
+            try await until(controller, "one-month photo append lands", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && controller.listAppliesCountForTest > appliesBeforeAppend
+                    && controller.listedForTest.contains { $0.id == addedItemID }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+
+            let visitedAppend = layout.sectionsVisitedForTest - visitedBeforeAppend
+            let changedSectionsAppend = controller.lastPlanStepSectionsForTest
+            #expect(changedSectionsAppend == 1, "one-month append touched one section")
+            #expect(visitedAppend > 0, "layout visited the changed section")
+            #expect(
+                visitedAppend <= changedSectionsAppend + 2,
+                "layout visited \(visitedAppend) sections on a 1-section append across \(totalSections) sections (expected <= \(changedSectionsAppend + 2))"
+            )
+            #expect(controller.wholeListPassesForTest == passesBeforeAppend, "one-month append ran zero whole-list passes")
+
+            // (2) Pin one photo from a middle month (2 changed sections: source month + .pinned).
+            let sortedPhotos = controller.listedForTest.sorted { $0.date > $1.date }
+            let pinTarget = sortedPhotos[sortedPhotos.count / 2]
+            let lastSection = controller.sectionIdentifiersForTest.count - 1
+            let lastTileBeforePin = try #require(
+                list.layoutAttributesForItem(at: IndexPath(item: 0, section: lastSection)),
+                "last month tile has attributes before pin"
+            )
+
+            let visitedBeforePin = layout.sectionsVisitedForTest
+            let appliesBeforePin = controller.listAppliesCountForTest
+            let passesBeforePin = controller.wholeListPassesForTest
+
+            model.setGalleryPinned(true, item: pinTarget, in: chat)
+            try await until(controller, "pin move across 400 months lands", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && controller.listAppliesCountForTest > appliesBeforePin
+                    && controller.listedForTest.contains { $0.id == pinTarget.id && $0.isPinned }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+
+            let visitedPin = layout.sectionsVisitedForTest - visitedBeforePin
+            let changedSectionsPin = controller.lastPlanStepSectionsForTest
+            #expect(changedSectionsPin == 2, "pin touched two sections")
+            #expect(visitedPin > 0, "layout visited the changed sections on pin")
+            #expect(
+                visitedPin <= changedSectionsPin + 2,
+                "layout visited \(visitedPin) sections on a 2-section pin across \(totalSections) sections (expected <= \(changedSectionsPin + 2))"
+            )
+            #expect(controller.wholeListPassesForTest == passesBeforePin, "pin across 400 months ran zero whole-list passes")
+            let lastTileAfterPin = try #require(
+                list.layoutAttributesForItem(at: IndexPath(item: 0, section: lastSection)),
+                "last month tile keeps valid attributes after pin"
+            )
+            #expect(lastTileAfterPin.frame.height > 0 && lastTileBeforePin.frame.height > 0)
+        }
+    }
+
+    /// Measurement-only report on a single 2,400-photo month: opens Media, loads up to the last
+    /// page, settles, then measures (1) a page append and (2) one pin, printing each landing's
+    /// `.apply`, `.steps`, and total main-thread CPU milliseconds from `landingPhasesForTest`.
+    @MainActor @Test func aBigMonthLandingReportsItsMainThreadApplyCost() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = model.addSingleMonthGallery(count: 2_400)
+        let host = StubHost()
+        host.hidesMedia = false
+
+        @MainActor func milliseconds(_ duration: Duration) -> Double {
+            let (seconds, attoseconds) = duration.components
+            return Double(seconds) * 1_000.0 + Double(attoseconds) / 1e15
+        }
+
+        @MainActor func report(_ kind: String, phases: [String: Duration]) {
+            let applyMs = milliseconds(phases["apply"] ?? .zero)
+            let stepsMs = milliseconds(phases["steps"] ?? .zero)
+            let totalMs = milliseconds(phases.values.reduce(.zero, +))
+            print(
+                "BIG-MONTH-APPLY kind=\(kind)"
+                    + " applyMs=\(String(format: "%.1f", applyMs))"
+                    + " stepsMs=\(String(format: "%.1f", stepsMs))"
+                    + " totalMs=\(String(format: "%.1f", totalMs))"
+            )
+        }
+
+        try await withEmbeddedInfo(model, chat, host: host) { controller, _ in
+            controller.measuresLayoutForTest = true
+            let list = controller.collectionView!
+
+            var pages = 0
+            while controller.listedForTest.count < 2_280 && !controller.tabAtEndForTest {
+                let before = controller.listedForTest.count
+                try await until(controller, "big-month setup page starts", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                    list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                    list.layoutIfNeeded()
+                }) {
+                    controller.pageReadsForTest > 0 || controller.listedForTest.count > before || controller.tabAtEndForTest
+                }
+                list.contentOffset.y = -list.adjustedContentInset.top
+                try await until(controller, "big-month setup page joins", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    (controller.listedForTest.count > before || controller.tabAtEndForTest)
+                        && !controller.readingForTest && controller.pageReadsForTest == 0
+                }
+                pages += 1
+                try #require(pages <= 40, "no more pages than the big-month tab has")
+            }
+
+            list.contentOffset.y = -list.adjustedContentInset.top
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "big-month gallery settles before append", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            await nextMainTurn()
+            try #require(!controller.tabAtEndForTest, "final page remains for measured append")
+
+            // (1) Page append onto the single big month (2,280 -> 2,400).
+            let countBeforeAppend = controller.listedForTest.count
+            let phasesBeforeAppend = controller.landingPhasesForTest.count
+            list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "big-month page append lands", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                controller.listedForTest.count > countBeforeAppend
+                    && controller.landingPhasesForTest.count > phasesBeforeAppend
+                    && !controller.readingForTest && controller.pageReadsForTest == 0
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            #expect(controller.landingPhasesForTest.count > phasesBeforeAppend, "page append landing recorded")
+            let appendPhases = try #require(controller.landingPhasesForTest.dropFirst(phasesBeforeAppend).first)
+            report("append", phases: appendPhases)
+
+            list.contentOffset.y = -list.adjustedContentInset.top
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "big-month gallery settles before pin", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            #expect(controller.listedForTest.count == 2_400, "all 2,400 photos loaded in the big month")
+
+            // (2) One pin on the 2,400-photo single month.
+            let pinCandidate = controller.listedForTest
+                .filter { !$0.isPinned && $0.media?.state == .ready && $0.media?.file != nil }
+                .max { $0.date < $1.date }
+            let pinTarget = try #require(pinCandidate, "found an unpinned photo to pin")
+            let phasesBeforePin = controller.landingPhasesForTest.count
+            let movesBeforePin = controller.pinMovesAppliedForTest
+
+            controller.pinForTest(pinTarget.id, true)
+            try await until(controller, "big-month pin lands", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && !controller.refreshingForTest
+                    && controller.pinMovesAppliedForTest > movesBeforePin
+                    && controller.landingPhasesForTest.count > phasesBeforePin
+                    && controller.listedForTest.contains { $0.id == pinTarget.id && $0.isPinned }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            #expect(controller.landingPhasesForTest.count > phasesBeforePin, "pin landing recorded")
+            let pinPhases = try #require(controller.landingPhasesForTest.dropFirst(phasesBeforePin).last)
+            report("pin", phases: pinPhases)
+        }
+    }
+
     /// On a large Media gallery, visible cells (and accessible pinned/month headers) sorted in
     /// VoiceOver's section-then-item order read row by row in layout direction, and every month
     /// header sits above the first tile of its section — both at the top and after scrolling to

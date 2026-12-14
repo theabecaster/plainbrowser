@@ -128,20 +128,27 @@ final class NoticesTests: XCTestCase {
             "the removal's toast shows while the search keyboard is up"
         )
 
-        let toastElement = toastContainer.exists ? toastContainer : toastText
+        XCTAssertTrue(toastContainer.waitFor(timeout: 3), "the toast container exists")
+
         // Wait for the toast's entrance slide to settle before comparing frames.
         let settledAbove = waitUntil(timeout: 3) {
-            guard toastElement.exists, keyboard.exists else { return false }
-            let tf = toastElement.frame, kf = keyboard.frame
-            return !tf.isEmpty && !kf.isEmpty && tf.maxY <= kf.minY
+            guard toastContainer.exists, keyboard.exists else { return false }
+            let tf = toastContainer.frame, kf = keyboard.frame
+            return !tf.isEmpty && kf.height > 120 && tf.maxY <= kf.minY
         }
-        let toastFrame = toastElement.frame
+        XCTAssertTrue(field.hasKeyboardFocus, "the address field still has keyboard focus while the toast shows")
         let keyboardFrame = keyboard.frame
         XCTAssertTrue(
-            settledAbove && toastFrame.maxY <= keyboardFrame.minY,
-            "toast must sit above the keyboard: toast=\(toastFrame) keyboard=\(keyboardFrame)"
+            keyboard.exists && keyboardFrame.height > 120,
+            "the keyboard is still up while the toast shows: exists=\(keyboard.exists) frame=\(keyboardFrame)"
         )
-        XCTAssertTrue(toastElement.isHittable, "the toast is hittable above the keyboard")
+        let toastFrame = toastContainer.frame
+        XCTAssertFalse(toastFrame.isEmpty, "the toast container has a non-empty frame")
+        XCTAssertTrue(
+            settledAbove && toastFrame.maxY <= keyboardFrame.minY,
+            "toast container must sit above the keyboard: toast=\(toastFrame) keyboard=\(keyboardFrame)"
+        )
+        XCTAssertTrue(toastContainer.isHittable, "the toast container is hittable above the keyboard")
         XCTAssertTrue(toastButton.exists && toastButton.isHittable, "the toast's Show button is hittable above the keyboard")
     }
 

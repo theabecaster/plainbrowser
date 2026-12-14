@@ -445,11 +445,10 @@ extension BrowserViewController {
     /// not up: a constraint to the root view's keyboard guide binds the whole root view's layout
     /// to keyboard animations, so when hidden (or while the AutoFill bar holds that place, in
     /// front) it rests at the safe area's bottom without making or keeping the keyboard tie.
-    func placeLowToast(toastShowing: Bool? = nil) {
+    func placeLowToast() {
         let top = duo.top
         guard top.isPillOnTop, let rest = top.toastLowRest else { return }
-        let showing = toastShowing ?? tabsUI.toast.isShowing
-        let overKeyboard = showing && autoFillUI.shown == nil
+        let overKeyboard = tabsUI.toast.isShowing && autoFillUI.shown == nil
         if overKeyboard {
             let low = lowToastOverKeyboard()
             guard !low.isActive || rest.isActive else { return }

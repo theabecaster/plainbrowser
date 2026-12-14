@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import Foundation
 @testable import ShellUI
 import Storage
@@ -167,56 +168,129 @@ struct ToastKeyboardTieTests {
         #expect(browser.chromeOnTop, "Duo inner screen layout must have chrome on top")
         #expect(browser.duo.top.isPillOnTop, "top-bar constraints must be active")
 
-        // 1. AutoFill bar already showing when a toast appears: toast pins to safe area bottom.
-        browser.autoFillUI.shown = (UUID(), AutoFillOffer(id: 1, group: .address, frameSite: nil))
-        browser.placeLowToast()
-        browser.tabsUI.toast.show("Saved to AutoFill")
+        let toast = browser.tabsUI.toast
+        let tab = Tab(id: UUID(), openerID: nil, pool: browser.session.pool, restoring: nil)
+        let suggestion = AutoFillBar.Suggestion(
+            action: .address(UUID()), glyph: .address, title: "Home", detail: nil, accessibilityLabel: "Home"
+        )
+
+        // 1. AutoFill bar already showing when a toast appears: toast pins to safeAreaLayoutGuide.bottom.
+        browser.showAutoFillBar([suggestion], offer: AutoFillOffer(id: 1, group: .address, frameSite: nil), tab: tab)
+        toast.show("Saved to AutoFill")
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
-        #expect(browser.tabsUI.toast.isShowing)
+        #expect(browser.autoFillUI.shown != nil)
+        #expect(toast.isShowing)
 
-        let whileAutoFillUp = Self.activeToastBottomTargets(toast: browser.tabsUI.toast, in: window)
+        let whileAutoFillUp = Self.activeToastBottomConstraints(toast: toast, in: window)
         #expect(
-            whileAutoFillUp.contains { $0 === browser.view.safeAreaLayoutGuide },
-            "with AutoFill bar up, toast bottom must pin to safeAreaLayoutGuide"
+            whileAutoFillUp.contains {
+                $0.firstItem === toast && $0.firstAttribute == .bottom
+                    && $0.secondItem === browser.view.safeAreaLayoutGuide && $0.secondAttribute == .bottom
+            },
+            "with AutoFill bar up, toast.bottom must pin to safeAreaLayoutGuide.bottom: \(whileAutoFillUp)"
         )
         #expect(
-            !whileAutoFillUp.contains { $0 is UIKeyboardLayoutGuide },
-            "with AutoFill bar up, toast bottom must not pin to keyboardLayoutGuide"
+            !whileAutoFillUp.contains { $0.secondItem is UIKeyboardLayoutGuide },
+            "with AutoFill bar up, toast.bottom must not pin to keyboardLayoutGuide: \(whileAutoFillUp)"
         )
+        if let guide = Self.rootKeyboardGuide(in: browser.view) {
+            #expect(
+                !Self.activeAppConstraints(referencing: guide, in: window).contains {
+                    $0.firstItem === toast || $0.secondItem === toast
+                },
+                "with AutoFill bar up, no active constraint may tie toast to keyboardLayoutGuide"
+            )
+        }
 
         // 2. AutoFill bar leaves while the toast is still showing: toast moves back over keyboard.
         browser.hideAutoFillBar()
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
         #expect(browser.autoFillUI.shown == nil)
-        #expect(browser.tabsUI.toast.isShowing)
+        #expect(toast.isShowing)
 
         let keyboardGuide = try #require(Self.rootKeyboardGuide(in: browser.view))
-        let afterAutoFillGone = Self.activeToastBottomTargets(toast: browser.tabsUI.toast, in: window)
+        let afterAutoFillGone = Self.activeToastBottomConstraints(toast: toast, in: window)
         #expect(
-            afterAutoFillGone.contains { $0 === keyboardGuide },
-            "once AutoFill bar hides while toast shows, toast bottom must pin to keyboardLayoutGuide"
+            afterAutoFillGone.contains {
+                $0.firstItem === toast && $0.firstAttribute == .bottom
+                    && $0.secondItem === keyboardGuide && $0.secondAttribute == .top
+            },
+            "once AutoFill bar hides while toast shows, toast.bottom must pin to keyboardLayoutGuide.top: \(afterAutoFillGone)"
         )
         #expect(
-            !afterAutoFillGone.contains { $0 === browser.view.safeAreaLayoutGuide },
-            "once AutoFill bar hides, the safe-area bottom constraint must be inactive"
+            !afterAutoFillGone.contains { $0.secondItem === browser.view.safeAreaLayoutGuide },
+            "once AutoFill bar hides, the safe-area bottom constraint must be inactive: \(afterAutoFillGone)"
         )
 
         // 3. AutoFill bar arrives while the toast is already showing over the keyboard.
-        browser.autoFillUI.shown = (UUID(), AutoFillOffer(id: 2, group: .address, frameSite: nil))
-        browser.placeLowToast()
+        browser.showAutoFillBar([suggestion], offer: AutoFillOffer(id: 2, group: .address, frameSite: nil), tab: tab)
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
+        #expect(browser.autoFillUI.shown != nil)
+        #expect(toast.isShowing)
 
-        let whenAutoFillReturns = Self.activeToastBottomTargets(toast: browser.tabsUI.toast, in: window)
+        let whenAutoFillReturns = Self.activeToastBottomConstraints(toast: toast, in: window)
         #expect(
-            whenAutoFillReturns.contains { $0 === browser.view.safeAreaLayoutGuide },
-            "when AutoFill bar returns while toast shows, toast moves back to safeAreaLayoutGuide"
+            whenAutoFillReturns.contains {
+                $0.firstItem === toast && $0.firstAttribute == .bottom
+                    && $0.secondItem === browser.view.safeAreaLayoutGuide && $0.secondAttribute == .bottom
+            },
+            "when AutoFill bar returns while toast shows, toast.bottom moves back to safeAreaLayoutGuide.bottom: \(whenAutoFillReturns)"
         )
         #expect(
-            !whenAutoFillReturns.contains { $0 is UIKeyboardLayoutGuide },
-            "when AutoFill bar returns, keyboardLayoutGuide constraint must deactivate"
+            !whenAutoFillReturns.contains { $0.secondItem is UIKeyboardLayoutGuide },
+            "when AutoFill bar returns, keyboardLayoutGuide constraint must deactivate: \(whenAutoFillReturns)"
+        )
+        #expect(
+            !Self.activeAppConstraints(referencing: keyboardGuide, in: window).contains {
+                $0.firstItem === toast || $0.secondItem === toast
+            },
+            "when AutoFill bar returns, no active constraint may tie toast to keyboardLayoutGuide"
+        )
+    }
+
+    // MARK: Regression — Address field text stays vertically centered after focus under a top bar
+
+    @Test func addressFieldTextIsCenteredAfterFocusUnderTopBar() throws {
+        let (browser, window) = try Self.makeTopBarHost()
+        defer { Self.tearDown(browser, in: window) }
+
+        #expect(browser.chromeOnTop, "top-bar layout must have chrome on top")
+        #expect(browser.duo.top.isPillOnTop, "top-bar constraints must be active")
+
+        let field = browser.pill.textField
+        let focused = field.isFirstResponder || browser.pill.beginEditing()
+        #expect(focused, "the address field must take focus")
+
+        window.layoutIfNeeded()
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        field.setNeedsLayout()
+        field.layoutIfNeeded()
+
+        var fragment = Self.findLayoutFragmentView(in: field)
+        if fragment.map({ $0.convert($0.bounds, to: field).isEmpty }) ?? true {
+            field.insertText("a")
+            window.layoutIfNeeded()
+            browser.view.setNeedsLayout()
+            browser.view.layoutIfNeeded()
+            field.setNeedsLayout()
+            field.layoutIfNeeded()
+            fragment = Self.findLayoutFragmentView(in: field)
+        }
+
+        let fragmentView = try #require(
+            fragment,
+            "focused address field must host a _UITextLayoutFragmentView"
+        )
+        let fragmentFrame = fragmentView.convert(fragmentView.bounds, to: field)
+        #expect(!fragmentFrame.isEmpty, "layout fragment frame must be non-empty: \(fragmentFrame)")
+        #expect(!field.bounds.isEmpty, "address field bounds must be non-empty: \(field.bounds)")
+        #expect(
+            abs(fragmentFrame.midY - field.bounds.midY) <= 1.5,
+            "address field text must be vertically centered: frag=\(fragmentFrame) field=\(field.bounds)"
         )
     }
 
@@ -247,6 +321,7 @@ struct ToastKeyboardTieTests {
     private static func tearDown(_ browser: BrowserViewController, in window: UIWindow) {
         browser.sheetUI.driver.stop()
         browser.tabsUI.toast.hide(animated: false)
+        browser.hideAutoFillBar()
         browser.pill.textField.resignFirstResponder()
         window.isHidden = true
         window.rootViewController = nil
@@ -298,17 +373,15 @@ struct ToastKeyboardTieTests {
         return false
     }
 
-    /// The items actively constraining `toast.bottomAnchor` anywhere in `root`.
-    private static func activeToastBottomTargets(toast: UIView, in root: UIView) -> [AnyObject] {
-        var targets: [AnyObject] = []
+    /// Active constraints in `root` with `firstItem === toast` and `firstAttribute == .bottom`.
+    private static func activeToastBottomConstraints(toast: UIView, in root: UIView) -> [NSLayoutConstraint] {
+        var found: [NSLayoutConstraint] = []
+        var seen = Set<ObjectIdentifier>()
         func walk(_ view: UIView) {
             for constraint in view.constraints where constraint.isActive {
-                if constraint.firstItem === toast, constraint.firstAttribute == .bottom,
-                   let second = constraint.secondItem {
-                    targets.append(second)
-                } else if constraint.secondItem === toast, constraint.secondAttribute == .bottom,
-                          let first = constraint.firstItem {
-                    targets.append(first)
+                guard constraint.firstItem === toast, constraint.firstAttribute == .bottom else { continue }
+                if seen.insert(ObjectIdentifier(constraint)).inserted {
+                    found.append(constraint)
                 }
             }
             for subview in view.subviews {
@@ -316,7 +389,24 @@ struct ToastKeyboardTieTests {
             }
         }
         walk(root)
-        return targets
+        return found
+    }
+
+    /// Walks `root`'s visible subviews breadth-first for the field editor's `_UITextLayoutFragmentView`.
+    private static func findLayoutFragmentView(in root: UIView) -> UIView? {
+        var queue = root.subviews.filter { !$0.isHidden }
+        var index = 0
+        while index < queue.count {
+            let view = queue[index]
+            index += 1
+            if String(describing: type(of: view)).contains("LayoutFragment") {
+                return view
+            }
+            for child in view.subviews where !child.isHidden {
+                queue.append(child)
+            }
+        }
+        return nil
     }
 }
 #endif

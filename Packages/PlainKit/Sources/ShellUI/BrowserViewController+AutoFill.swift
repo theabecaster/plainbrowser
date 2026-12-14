@@ -180,7 +180,7 @@ extension BrowserViewController {
         }
     }
 
-    private func showAutoFillBar(_ suggestions: [AutoFillBar.Suggestion], offer: AutoFillOffer, tab: Tab) {
+    func showAutoFillBar(_ suggestions: [AutoFillBar.Suggestion], offer: AutoFillOffer, tab: Tab) {
         let bar = autoFillUI.bar
         if !autoFillUI.isInstalled {
             autoFillUI.isInstalled = true

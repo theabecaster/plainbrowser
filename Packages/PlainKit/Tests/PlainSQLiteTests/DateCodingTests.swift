@@ -212,21 +212,30 @@ import Testing
         }
 
         // Adjacent IEEE-754 doubles around half-millisecond boundaries across negative, near-1970,
-        // near-2001, current, and distant-future dates must match DateFormatter exactly.
-        let halfMillisBases: [TimeInterval] = [
-            -12_212_553_599.9995, // 1583
-            -1.0005, -0.0005, 0.0005, 1.0015, // around 1970
-            978_307_199.9995, 978_307_200.0005, // around 2001
-            1_767_225_600.0005, 1_797_271_236.5005, // 2026
-            253_402_300_799.9985, // 9999
+        // near-2001, current, and distant-future dates must match DateFormatter exactly. Step
+        // through `timeIntervalSinceReferenceDate` directly so dates around 1970 stay distinct.
+        let halfMillisBases: [Date] = [
+            Date(timeIntervalSince1970: -12_212_553_599.9995), // 1583
+            Date(timeIntervalSince1970: -1.0005),
+            Date(timeIntervalSince1970: -0.0005),
+            Date(timeIntervalSince1970: 0.0005),
+            Date(timeIntervalSince1970: 1.0015), // around 1970
+            Date(timeIntervalSinceReferenceDate: -0.0005),
+            Date(timeIntervalSinceReferenceDate: 0.0005), // around 2001
+            Date(timeIntervalSince1970: 1_767_225_600.0005),
+            Date(timeIntervalSince1970: 1_797_271_236.5005), // 2026
+            Date(timeIntervalSince1970: 253_402_300_799.9985), // 9999
         ]
         for base in halfMillisBases {
-            var value = base
-            for _ in 0..<8 { value = value.nextDown }
+            var ref = base.timeIntervalSinceReferenceDate
+            for _ in 0..<8 { ref = ref.nextDown }
+            var previousBits: UInt64?
             for _ in 0...16 {
-                let date = Date(timeIntervalSince1970: value)
-                #expect(date.databaseValue == .text(formatter.string(from: date)), "\(value)")
-                value = value.nextUp
+                let date = Date(timeIntervalSinceReferenceDate: ref)
+                #expect(date.timeIntervalSinceReferenceDate.bitPattern != previousBits)
+                previousBits = date.timeIntervalSinceReferenceDate.bitPattern
+                #expect(date.databaseValue == .text(formatter.string(from: date)), "\(ref)")
+                ref = ref.nextUp
             }
         }
     }

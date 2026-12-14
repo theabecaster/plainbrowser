@@ -17,6 +17,17 @@ public struct Favicon: Hashable, Sendable, Codable {
     }
 }
 
+/// Lightweight fingerprint of a cached icon without loading its PNG bytes.
+public struct FaviconMetadata: Hashable, Sendable {
+    public var updatedAt: Date
+    public var byteCount: Int
+
+    public init(updatedAt: Date, byteCount: Int) {
+        self.updatedAt = updatedAt
+        self.byteCount = byteCount
+    }
+}
+
 extension AppDatabase {
     public func favicon(forHost host: String) async throws -> Favicon? {
         let key = host.lowercased()
@@ -75,6 +86,36 @@ extension AppDatabase {
         }
     }
 
+    /// Metadata for cached icons matching `hosts`, keyed by lowercased host, without loading blobs.
+    public func faviconMetadata(forHosts hosts: some Collection<String>) async throws -> [String: FaviconMetadata] {
+        let keys = Array(Set(hosts.map { $0.lowercased() }))
+        guard !keys.isEmpty else { return [:] }
+        return try await writer.read { db in
+            var result: [String: FaviconMetadata] = [:]
+            result.reserveCapacity(keys.count)
+            let chunkSize = FixedChoices.faviconHostQueryChunkSize
+            var start = 0
+            while start < keys.count {
+                let end = min(start + chunkSize, keys.count)
+                let slice = keys[start..<end]
+                let marks = Array(repeating: "?", count: slice.count).joined(separator: ",")
+                let cursor = try Row.fetchCursor(
+                    db,
+                    sql: "SELECT \"host\", \"updatedAt\", length(\"data\") FROM \"\(Schema.favicon)\" WHERE \"host\" IN (\(marks))",
+                    arguments: StatementArguments(slice)
+                )
+                while let row = try cursor.next() {
+                    let host: String = try row.decode(String.self, at: 0)
+                    let updatedAt: Date = try row.decode(Date.self, at: 1)
+                    let byteCount: Int = try row.decode(Int.self, at: 2)
+                    result[host] = FaviconMetadata(updatedAt: updatedAt, byteCount: byteCount)
+                }
+                start = end
+            }
+            return result
+        }
+    }
+
     public func saveFavicon(_ favicon: Favicon) async throws {
         try await writer.write { db in
             try favicon.upsert(db)
@@ -82,21 +123,32 @@ extension AppDatabase {
     }
 
     /// Inserts each icon whose host has none yet, in one transaction, so an icon stored meanwhile
-    /// by a page visit always wins. Returns whether any icon was inserted.
-    @discardableResult
-    public func saveFaviconsIfMissing(_ favicons: [Favicon]) async throws -> Bool {
-        guard !favicons.isEmpty else { return false }
+    /// by a page visit always wins. Returns stored metadata for each host actually inserted.
+    public func insertMissingFavicons(_ favicons: [Favicon]) async throws -> [String: FaviconMetadata] {
+        guard !favicons.isEmpty else { return [:] }
         return try await writer.write { db in
             let statement = try db.cachedStatement(
                 sql: "INSERT OR IGNORE INTO \"\(Schema.favicon)\" (\"host\", \"data\", \"updatedAt\") VALUES (?, ?, ?)"
             )
-            var saved = false
+            var inserted: [String: FaviconMetadata] = [:]
+            inserted.reserveCapacity(favicons.count)
             for favicon in favicons {
-                try statement.execute(arguments: [favicon.host, favicon.data, favicon.updatedAt])
-                if db.changesCount > 0 { saved = true }
+                let storedDateValue = favicon.updatedAt.databaseValue
+                try statement.execute(arguments: [favicon.host, favicon.data, storedDateValue])
+                if db.changesCount > 0 {
+                    let storedDate = Date.fromDatabaseValue(storedDateValue) ?? favicon.updatedAt
+                    inserted[favicon.host] = FaviconMetadata(updatedAt: storedDate, byteCount: favicon.data.count)
+                }
             }
-            return saved
+            return inserted
         }
+    }
+
+    /// Inserts each icon whose host has none yet, in one transaction, so an icon stored meanwhile
+    /// by a page visit always wins. Returns whether any icon was inserted.
+    @discardableResult
+    public func saveFaviconsIfMissing(_ favicons: [Favicon]) async throws -> Bool {
+        try await !insertMissingFavicons(favicons).isEmpty
     }
 
     public func removeFavicon(forHost host: String) async throws {

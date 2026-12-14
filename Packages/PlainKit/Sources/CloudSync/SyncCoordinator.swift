@@ -400,12 +400,16 @@ public actor SyncCoordinator {
                     var fallback: [SyncOutboxSnapshot] = []
                     fallback.reserveCapacity(ready.count)
                     for change in ready {
-                        let known = try? await database.syncRecordName(for: change.entity, creating: false)
-                        // A read that failed is not a deletion: it waits for the next push.
-                        guard let snapshot = try? await database.syncSnapshot(for: change.entity, recordName: known, now: now()) else { continue }
-                        fallback.append(SyncOutboxSnapshot(
-                            change: change, recordName: known, value: snapshot.value,
-                            systemFields: snapshot.systemFields, lastHash: snapshot.lastHash))
+                        // A read that failed is not a missing mapping or a deletion: it waits for the next push.
+                        do {
+                            let known = try await database.syncRecordName(for: change.entity, creating: false)
+                            let snapshot = try await database.syncSnapshot(for: change.entity, recordName: known, now: now())
+                            fallback.append(SyncOutboxSnapshot(
+                                change: change, recordName: known, value: snapshot.value,
+                                systemFields: snapshot.systemFields, lastHash: snapshot.lastHash))
+                        } catch {
+                            continue
+                        }
                     }
                     snapshots = fallback
                 }

@@ -70,6 +70,14 @@ New items go under "Open" or "New".
   text.** Seen in the tab-close frame strips on `se` after a close; it predates this lane, which
   does not touch `ShellToast` or its strings. Fix: fit the label on one line, by a tighter layout
   or a shorter string, without truncating Reopen.
+- **Frame-strip captures under Reduce Motion never go idle at `-PlainAnimationSpeed 0.05`.** On
+  the `17-motion` matrix row, every XCUITest idle wait in `TabCloseCaptureTests` ran its full
+  ~120 s (the long press at 14 s, the Close Tab tap at 136 s, the next tap at 267 s), and the test
+  passed its 300 s allowance with no motion in the strip. Rows with normal motion go idle at once.
+  Which animation never settles under Reduce Motion is not yet known. Fix: find it (an Instruments
+  Core Animation trace on that row) and make it settle, or have captures under Reduce Motion run at
+  normal speed. Until then the Reduce Motion close (a 0.2 s `Motion.crossfade`) is covered by
+  `PageCloseCoversTests` and the strip and sidebar layout tests, not by a strip.
 
 ### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
 

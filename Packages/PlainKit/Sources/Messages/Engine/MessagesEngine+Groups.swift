@@ -7,14 +7,21 @@ import PlainSQLite
 // `MessagesEngine+GroupPhoto.swift`).
 extension MessagesEngine {
     func createGroup(name: String, memberAccountIDs: [String]) async throws -> String {
-        guard let own, let deviceKey, let store else { throw MessagesError.notSignedIn }
+        try await withSession {
+            try await performCreateGroup(name: name, memberAccountIDs: memberAccountIDs)
+        }
+    }
+
+    private func performCreateGroup(name: String, memberAccountIDs: [String]) async throws -> String {
+        guard let s = scope, let own = s.own, let deviceKey = s.deviceKey, let startStore = s.store else { throw MessagesError.notSignedIn }
         let cleaned = BodyEncoder.clean(name)
         let others = Set(memberAccountIDs.compactMap(ID16.init(uuidString:))).subtracting([own.account])
         guard others.count == Set(memberAccountIDs).subtracting([own.account.uuidString]).count else { throw MessagesError.notFound }
         guard others.count + 1 <= MessagesRules.maxGroupMembers, cleaned.unicodeScalars.count <= 64 else { throw MessagesError.tooLong }
         // Every member needs keys before anything can be sealed to them.
         await loadPins(others)
-        guard others.allSatisfy({ trust[$0] != nil }) else { throw MessagesError.notFound }
+        try s.checkLive()
+        guard others.allSatisfy({ s.trust[$0] != nil }) else { throw MessagesError.notFound }
         let now = nowMs
         let conversation = ID16.random()
         let signed: SignedCommit
@@ -31,12 +38,15 @@ extension MessagesEngine {
                 try await self.api.run("POST", "/v1/conversations/\(conversation.uuidString)/commits", token: token, body: Wire.CommitRequest(signed))
             }
         } catch { throw surfaced(error) }
+        try s.checkLive()
+        guard let writeStore = s.store, startStore.sameLease(writeStore) else { throw MessagesError.notSignedIn }
         guard let chain = MembershipChain(created: signed, actorKey: deviceKey.publicKey) else { throw MessagesError.notAllowed }
         let account = own.account
+        let sessionKey = s.key
         // The chain counts once it is stored. A failed write leaves no group here; its create
         // commit's queue row brings it (`handleCommit`).
-        do { try await store.write("messages.createGroup") { db -> Void in
-            try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account)
+        do { try await writeStore.write("messages.createGroup") { db -> Void in
+            try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account, sessionKey: sessionKey)
             guard let row = try db.conversationRowID(conversation) else { return }
             if !cleaned.isEmpty {
                 try db.execute(sql: "UPDATE conversation SET title = ? WHERE id = ?", arguments: [cleaned, row])
@@ -48,7 +58,8 @@ extension MessagesEngine {
                 try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
             }
         } } catch { throw surfaced(error) }
-        chains[conversation] = chain
+        try s.checkLive()
+        s.chains[conversation] = chain
         await sendProfileIfNeeded(conversation)
         await publishAll()
         wakeOutbox()
@@ -56,33 +67,41 @@ extension MessagesEngine {
     }
 
     func members(conversationID: String) async -> [GroupMember] {
-        guard let store, let own else { return [] }
-        let me = own.account.uuidString
-        let rows = (try? await store.read { db -> [GroupMember] in
-            let blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
-            return try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT c.account_id, c.handle, c.display_name, m.role FROM member m
-                    JOIN contact c ON c.id = m.contact_id JOIN conversation v ON v.id = m.conversation_id
-                    WHERE v.server_id = ? AND m.left_version IS NULL
-                    """,
-                arguments: [conversationID]
-            ).map { r in
-                let account: String = r["account_id"]
-                return GroupMember(
-                    friend: Friend(id: account, handle: r["handle"] ?? "", name: r["display_name"], isBlocked: blocked.contains(account)),
-                    isAdmin: (r["role"] as Int64) == 1, isMe: account == me
-                )
+        await withSession(orElse: []) {
+            guard let store, let own else { return [] }
+            let me = own.account.uuidString
+            let rows = (try? await store.read { db -> [GroupMember] in
+                let blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
+                return try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT c.account_id, c.handle, c.display_name, m.role FROM member m
+                        JOIN contact c ON c.id = m.contact_id JOIN conversation v ON v.id = m.conversation_id
+                        WHERE v.server_id = ? AND m.left_version IS NULL
+                        """,
+                    arguments: [conversationID]
+                ).map { r in
+                    let account: String = r["account_id"]
+                    return GroupMember(
+                        friend: Friend(id: account, handle: r["handle"] ?? "", name: r["display_name"], isBlocked: blocked.contains(account)),
+                        isAdmin: (r["role"] as Int64) == 1, isMe: account == me
+                    )
+                }
+            }) ?? []
+            return rows.sorted { a, b in
+                a.isAdmin != b.isAdmin ? a.isAdmin : a.friend.handle < b.friend.handle
             }
-        }) ?? []
-        return rows.sorted { a, b in
-            a.isAdmin != b.isAdmin ? a.isAdmin : a.friend.handle < b.friend.handle
         }
     }
 
     func changeGroup(conversationID: String, change: GroupChange) async throws {
-        guard let own, let deviceKey, let store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        try await withSession {
+            try await performChangeGroup(conversationID: conversationID, change: change)
+        }
+    }
+
+    private func performChangeGroup(conversationID: String, change: GroupChange) async throws {
+        guard let s = scope, let own = s.own, let deviceKey = s.deviceKey, let startStore = s.store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         func ids(_ list: [String]) throws -> [ID16] {
             let parsed = list.compactMap(ID16.init(uuidString:))
             guard parsed.count == list.count, !parsed.isEmpty else { throw MessagesError.notFound }
@@ -94,13 +113,14 @@ extension MessagesEngine {
         // Not stored: nothing is sent, and the person can try again.
         if case .leave = change {
             do {
-                try await store.write("messages.refuseOnLeave") { db -> Void in
+                try await startStore.write("messages.refuseOnLeave") { db -> Void in
                     try db.execute(sql: "UPDATE conversation SET \(Self.refusedSQL) WHERE server_id = ? AND kind = 1", arguments: [conversation.uuidString])
                 }
             } catch { throw surfaced(error) }
         }
         // A commit that lost a race is built again on the new state, once (protocol §10 "Ordering").
         for attempt in 0..<2 {
+            try s.checkLive()
             guard var chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }
             if chain.sendRefusal(for: own.account) != nil { throw MessagesError.notAllowed }
             let prev = chain.sendState
@@ -115,7 +135,8 @@ extension MessagesEngine {
                 guard prev.isAdmin(own.account) else { throw MessagesError.notAllowed }
                 guard current.count + targets.count <= MessagesRules.maxGroupMembers else { throw MessagesError.tooLong }
                 await loadPins(targets)
-                guard targets.allSatisfy({ trust[$0] != nil }) else { throw MessagesError.notFound }
+                try s.checkLive()
+                guard targets.allSatisfy({ s.trust[$0] != nil }) else { throw MessagesError.notFound }
                 op = .add
                 members += targets.map { Member(account: $0, role: .member) }
             case .remove(let list):
@@ -164,6 +185,8 @@ extension MessagesEngine {
             }
             // The send state moves at once; the commit's own row moves the receive chain.
             await loadPins([own.account])
+            try s.checkLive()
+            guard let writeStore = s.store, startStore.sameLease(writeStore) else { throw MessagesError.notSignedIn }
             let decision = chain.handleStale(
                 headVersion: signed.commit.newVersion, commits: [signed], actorKey: { [trust] a, d in trust[a]?.historicalDeviceKey(d) }
             )
@@ -172,12 +195,13 @@ extension MessagesEngine {
             let left = op == .leave
             let keys = accountDataKeys()
             let leaveAccountTag = left ? CountdownAccountTag.make(account: account, ensuringIn: config.secrets) : nil
+            let sessionKey = s.key
             // The server took the commit: sends see it at once, as before. A failed write drops
             // the cache back to the stored chain, and the commit's own queue row moves it.
-            if decision == .reseal { chains[conversation] = moved }
+            if decision == .reseal { s.chains[conversation] = moved }
             let title: String?
-            do { title = try await store.write("messages.changeGroup") { db -> String? in
-                if decision == .reseal { try self.saveChain(moved, in: db, nowMs: now, own: account, keys: keys) }
+            do { title = try await writeStore.write("messages.changeGroup") { db -> String? in
+                if decision == .reseal { try self.saveChain(moved, in: db, nowMs: now, own: account, keys: keys, sessionKey: sessionKey) }
                 guard let row = try db.conversationRowID(conversation) else { return nil }
                 guard left else { return try String.fetchOne(db, sql: "SELECT title FROM conversation WHERE id = ?", arguments: [row]) }
                 if decision != .reseal, let leaveAccountTag, !leaveAccountTag.isEmpty {
@@ -195,9 +219,10 @@ extension MessagesEngine {
                 try Self.noteForget(forget, keys: keys, in: db)
                 return nil
             } } catch {
-                chains[conversation] = nil
+                if s.live { s.chains[conversation] = nil }
                 throw surfaced(error)
             }
+            try s.checkLive()
             // People just added see the group's name, not a list of handles (M25): it goes to
             // them, like the photo, when this add comes back in the queue (`handleCommit`), so a
             // name another member gave just before the add is the one they get.
@@ -230,22 +255,30 @@ extension MessagesEngine {
     /// once it is applied here; false while it is still on its way (it stays in the outbox).
     @discardableResult
     func renameGroup(conversationID: String, name: String) async throws -> Bool {
-        guard let own, let store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        try await withSession {
+            try await performRenameGroup(conversationID: conversationID, name: name)
+        }
+    }
+
+    private func performRenameGroup(conversationID: String, name: String) async throws -> Bool {
+        guard let s = scope, let own = s.own, let startStore = s.store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let cleaned = BodyEncoder.clean(name)
         guard cleaned.unicodeScalars.count <= 64 else { throw MessagesError.tooLong }
         guard let chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }
+        try s.checkLive()
+        guard let writeStore = s.store, startStore.sameLease(writeStore) else { throw MessagesError.notSignedIn }
         guard chain.sendRefusal(for: own.account) == nil else { throw MessagesError.notAllowed }
         let now = nowMs
         let hash = chain.sendState.hash
         let client = Identifiers.makeClientID(nowMs: now)
         // Before the row can go out (`setGroupPhoto`).
-        groupChangesWaiting.insert(client)
+        s.groupChangesWaiting.insert(client)
         defer {
-            groupChangesWaiting.remove(client)
-            groupChangesRefused.remove(client)
+            s.groupChangesWaiting.remove(client)
+            s.groupChangesRefused.remove(client)
         }
         do {
-            try await store.write("messages.renameGroup") { db in
+            try await writeStore.write("messages.renameGroup") { db in
                 guard let row = try db.int("SELECT id FROM conversation WHERE server_id = ? AND state = 0", [conversation.uuidString]) else { throw MessagesError.notFound }
                 let content = OutboxContent(
                     body: BodyEncoder.groupMeta(commit: hash, name: cleaned), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
@@ -254,6 +287,6 @@ extension MessagesEngine {
             }
         } catch { throw surfaced(error) }
         wakeOutbox()
-        return try await groupChangeLanded(client, in: conversation, store: store, settles: false)
+        return try await groupChangeLanded(client, in: conversation, store: writeStore, settles: false)
     }
 }

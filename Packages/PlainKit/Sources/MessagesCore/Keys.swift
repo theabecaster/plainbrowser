@@ -355,18 +355,20 @@ extension SecretStore {
 
     /// The kept key whose public key is `publicKey`.
     public func keptAccountKey(_ account: ID16, signing publicKey: Bytes32) throws -> AccountKey? {
-        guard let seed = try read(.keptAccountKey(account, publicKey)) else { return nil }
-        let key = try AccountKey(seed: seed)
+        guard let key = try readThreeWay(.keptAccountKey(account, publicKey), decode: { try AccountKey(seed: $0) }).valueOrAbsent() else {
+            return nil
+        }
         // The item's name is derived from the key; an item that disagrees is not that key.
         return key.publicKey == publicKey ? key : nil
     }
 
     /// Where this device's copy of the account key came from (key-recovery-design §7.3).
     public func localAccountKey(_ account: ID16) throws -> LocalAccountKey? {
-        guard let seed = try read(.localAccountKey(account)) else { return nil }
-        let key = try AccountKey(seed: seed)
-        if let replaced = try read(.replacedAccountKey(account)).flatMap(Bytes32.init),
-           try read(.madeAccountKeyID(account)).flatMap(Bytes32.init) == key.publicKey
+        guard let key = try readThreeWay(.localAccountKey(account), decode: { try AccountKey(seed: $0) }).valueOrAbsent() else {
+            return nil
+        }
+        if let replaced = try readThreeWay(.replacedAccountKey(account)).valueOrAbsent().flatMap(Bytes32.init),
+           try readThreeWay(.madeAccountKeyID(account)).valueOrAbsent().flatMap(Bytes32.init) == key.publicKey
         {
             return LocalAccountKey(key: key, provenance: .made(replaced: replaced))
         }
@@ -395,8 +397,10 @@ extension SecretStore {
 
     /// The pending Start Fresh key and the key it replaces (nil from a build before it was kept).
     public func pendingAccountKey(_ account: ID16) throws -> (key: AccountKey, replaces: Bytes32?)? {
-        guard let seed = try read(.pendingAccountKey(account)) else { return nil }
-        return (try AccountKey(seed: seed), try read(.pendingReplacedKey(account)).flatMap(Bytes32.init))
+        guard let key = try readThreeWay(.pendingAccountKey(account), decode: { try AccountKey(seed: $0) }).valueOrAbsent() else {
+            return nil
+        }
+        return (key, try readThreeWay(.pendingReplacedKey(account)).valueOrAbsent().flatMap(Bytes32.init))
     }
 
     public func deletePendingAccountKey(_ account: ID16) throws {
@@ -427,12 +431,15 @@ extension SecretStore {
     /// older builds wrote, each key once.
     public func accountKeys(_ account: ID16) throws -> [AccountKey] {
         var keys = try syncedAccountKeyIDs(account).compactMap { id -> AccountKey? in
-            guard let seed = try read(.syncedAccountKey(account, id)) else { return nil }
-            let key = try AccountKey(seed: seed)
+            guard let key = try readThreeWay(.syncedAccountKey(account, id), decode: { try AccountKey(seed: $0) }).valueOrAbsent() else {
+                return nil
+            }
             // The item's name is derived from the key; an item that disagrees is not that key.
             return key.publicKey == id ? key : nil
         }
-        if let legacy = try read(.accountKey(account)).map({ try AccountKey(seed: $0) }), !keys.contains(where: { $0.publicKey == legacy.publicKey }) {
+        if let legacy = try readThreeWay(.accountKey(account), decode: { try AccountKey(seed: $0) }).valueOrAbsent(),
+           !keys.contains(where: { $0.publicKey == legacy.publicKey })
+        {
             keys.append(legacy)
         }
         return keys
@@ -440,10 +447,16 @@ extension SecretStore {
 
     /// The account key iCloud Keychain holds whose public key is `publicKey`.
     public func accountKey(_ account: ID16, signing publicKey: Bytes32) throws -> AccountKey? {
-        if let seed = try read(.syncedAccountKey(account, publicKey)), let key = try? AccountKey(seed: seed), key.publicKey == publicKey {
+        if let key = try readThreeWay(.syncedAccountKey(account, publicKey), decode: { try AccountKey(seed: $0) }).valueOrAbsent(),
+           key.publicKey == publicKey
+        {
             return key
         }
-        if let legacy = try read(.accountKey(account)).map({ try AccountKey(seed: $0) }), legacy.publicKey == publicKey { return legacy }
+        if let legacy = try readThreeWay(.accountKey(account), decode: { try AccountKey(seed: $0) }).valueOrAbsent(),
+           legacy.publicKey == publicKey
+        {
+            return legacy
+        }
         return nil
     }
 
@@ -452,10 +465,12 @@ extension SecretStore {
     /// device knows the server retired (best effort: only those builds read it alone).
     public func store(_ key: AccountKey, account: ID16, retiring retired: Bytes32? = nil) throws {
         try write(.syncedAccountKey(account, key.publicKey), key.signing.seed)
-        let legacy = try? read(.accountKey(account)).flatMap { try? AccountKey(seed: $0) }
-        if legacy == nil || (retired != nil && legacy?.publicKey == retired) {
-            try? write(.accountKey(account), key.signing.seed)
-        }
+        do {
+            let raw = try read(.accountKey(account))
+            if raw == nil || (retired != nil && raw.flatMap({ try? AccountKey(seed: $0) })?.publicKey == retired) {
+                try? write(.accountKey(account), key.signing.seed)
+            }
+        } catch {}
     }
 
     /// Takes a key the server retired out of iCloud Keychain, on every device: it can never sign
@@ -464,11 +479,14 @@ extension SecretStore {
         try delete(.syncedAccountKey(account, publicKey))
     }
 
-    public func deviceKey() throws -> DeviceKey? { try read(.deviceKey).map { try DeviceKey(seed: $0) } }
+    public func deviceKey() throws -> DeviceKey? {
+        try readThreeWay(.deviceKey, decode: { try DeviceKey(seed: $0) }).valueOrAbsent()
+    }
 
     public func prekey(_ id: ID16) throws -> PrekeyPrivate? {
-        guard let raw = try read(.prekey(id)) else { return nil }
-        let key = try PrekeyPrivate(raw: raw)
+        guard let key = try readThreeWay(.prekey(id), decode: { try PrekeyPrivate(raw: $0) }).valueOrAbsent() else {
+            return nil
+        }
         // The item's name is derived from the key; an item that disagrees is not that prekey.
         return key.prekeyID == id ? key : nil
     }

@@ -880,7 +880,7 @@ import UserNotifications
         let actions = try await CountdownActionStore.readActions(
             accountTag: benTag,
             key: benCd.key,
-            from: coldStore
+            from: coldStore.base
         )
         try #require(actions.count == 1)
         let action = actions[0]

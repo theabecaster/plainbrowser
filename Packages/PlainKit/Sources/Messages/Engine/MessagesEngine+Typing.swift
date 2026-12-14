@@ -3,6 +3,7 @@ import Foundation
 import MessagesCore
 import PerfSignposts
 import PlainSQLite
+import Synchronization
 
 // Typing indicators (docs/decisions.md, "Messages: typing indicators"; protocol §8 class
 // `ephemeral`, api §10). A typing signal is an end-to-end encrypted envelope the server only
@@ -69,11 +70,13 @@ extension MessagesEngine {
     /// when the field is cleared or the conversation leaves the screen. Cheap to call often:
     /// `TypingRules` decides when a signal really goes.
     func setTyping(_ typing: Bool, conversationID: String) async {
-        guard let conversation = ID16(uuidString: conversationID) else { return }
-        if !typing, typingOut[conversation] == nil { return }
-        if typing, let refused = typingOut[conversation]?.refusedUntil, nowMs < refused { return }
-        typingOut[conversation, default: TypingOut()].wantsOn = typing
-        await driveTyping(conversation)
+        await withSession(orElse: ()) {
+            guard let conversation = ID16(uuidString: conversationID) else { return }
+            if !typing, typingOut[conversation] == nil { return }
+            if typing, let refused = typingOut[conversation]?.refusedUntil, nowMs < refused { return }
+            typingOut[conversation, default: TypingOut()].wantsOn = typing
+            await driveTyping(conversation)
+        }
     }
 
     /// A message of this account went into the conversation: the other side drops the bubble when
@@ -169,21 +172,24 @@ extension MessagesEngine {
     private func postTyping(_ on: Bool, to conversation: ID16) async -> Bool {
         // `connection`, not `active`: the "stopped" of a trip to the background goes while the
         // stream is still up.
-        guard connection == .connected, let token, let own, let deviceKey else { return false }
+        guard let s = scope, connection == .connected, let token = s.token, let own = s.own, let deviceKey = s.deviceKey else { return false }
         let gate = await typingGate(conversation)
-        guard gate.allowed, let chain = await chain(of: conversation), chain.sendRefusal(for: own.account) == nil else { return false }
+        guard s.live, gate.allowed, let chain = await chain(of: conversation), chain.sendRefusal(for: own.account) == nil else { return false }
         let state = chain.sendState
         let members = state.members.map(\.account).filter { $0 != own.account && !gate.blocked.contains($0.uuidString) }
         // Nobody left: a DM with a blocked person, or a group of blocked people only.
         guard !members.isEmpty else { return false }
         let now = nowMs
         for account in members {
-            if trust[account] == nil { _ = await pin(of: account) }
-            let fresh = offered[account].map { now - min(now, $0.at) < MessagesRules.hourMs } ?? false
+            guard s.live else { return false }
+            if s.trust[account] == nil { _ = await pin(of: account) }
+            guard s.live else { return false }
+            let fresh = s.offered[account].map { now - min(now, $0.at) < MessagesRules.hourMs } ?? false
             // Prekeys this device has not read for an hour are read once; a failure only leaves
             // that person out of this signal.
-            if trust[account] == nil || !fresh { _ = try? await refreshDevices(account) }
+            if s.trust[account] == nil || !fresh { _ = try? await refreshDevices(account) }
         }
+        guard s.live else { return false }
         // An account whose key change waits for Accept is left out, as a message would leave it.
         guard case .success(let audience) = AudiencePlanner.plan(
             members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
@@ -214,9 +220,10 @@ extension MessagesEngine {
         // The reads above suspend: Read Receipts, a block, a request or the session may have
         // changed meanwhile, and what was allowed then is asked once more before anything goes.
         let latest = await typingGate(conversation)
-        guard connection == .connected, self.token == token, latest.allowed,
+        guard s.live, connection == .connected, s.token == token, latest.allowed,
               audience.targets.allSatisfy({ !latest.blocked.contains($0.account.uuidString) })
         else { return false }
+        let sessionKey = s.key
         do {
             try await api.run(
                 "POST", "/v1/conversations/\(conversation.uuidString)/typing", token: token,
@@ -227,9 +234,7 @@ extension MessagesEngine {
             // A membership this device has not caught up with, a prekey that moved, the limit:
             // nothing to repair for a signal that is stale in seconds. A session that ended is
             // handled as everywhere.
-            if ["session_invalid", "account_banned", "upgrade_required", "device_required"].contains(error.code ?? "") {
-                handleSessionError(error, token: token)
-            }
+            handleBestEffortSessionError(error, session: sessionKey, token: token)
             return false
         }
     }
@@ -369,19 +374,25 @@ extension MessagesEngine {
     /// One task ends the bubbles whose refresh never came. Every wait is the same length, so the
     /// earliest end is always the next to pass.
     private func scheduleTypingExpiry() {
-        guard typingExpiry == nil else { return }
-        typingExpiryRun += 1
-        let run = typingExpiryRun
-        typingExpiry = MessagesEngine.$batchEpoch.withValue(nil) {
-            Task { [weak self] in
-                while !Task.isCancelled {
-                    guard let wait = await self?.nextTypingExpiry() else { break }
-                    if wait > 0 { await self?.config.typingWait(wait) }
-                    guard !Task.isCancelled else { break }
-                    await self?.expireTyping()
+        guard let s = scope, s.typingExpiry == nil else { return }
+        let key = Self.bound ?? current.key
+        s.typingExpiryRun += 1
+        let run = s.typingExpiryRun
+        s.typingExpiry = Task { [weak self, typingWait = config.typingWait] in
+            while !Task.isCancelled {
+                guard let self else { break }
+                let next = Mutex<TimeInterval?>(nil)
+                await self.inSession(key) {
+                    let wait = await self.nextTypingExpiry()
+                    next.withLock { $0 = wait }
                 }
-                await self?.typingExpiryEnded(run)
+                guard let wait = next.withLock({ $0 }) else { break }
+                if wait > 0 { await typingWait(wait) }
+                guard !Task.isCancelled else { break }
+                await self.inSession(key) { await self.expireTyping() }
             }
+            guard let self else { return }
+            await self.inSession(key) { await self.typingExpiryEnded(run) }
         }
     }
 

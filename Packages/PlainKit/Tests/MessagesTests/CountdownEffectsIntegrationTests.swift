@@ -163,7 +163,7 @@ import Testing
         #expect(notifications.queuedCallCount >= 1)
         let benStoreOpt = await ben.engine.store
         let benStore = try #require(benStoreOpt)
-        let actionsWhileCallsStalled = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore)
+        let actionsWhileCallsStalled = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore.base)
         let valuesWhileCallsStalled = actionsWhileCallsStalled.map { $0.value }
         #expect(valuesWhileCallsStalled == [.going])
 
@@ -184,7 +184,7 @@ import Testing
         #expect(activityKit.liveSnapshot().isEmpty)
         let preAnswerSnap = await baseFacts.snapshot()
         #expect(preAnswerSnap.localByKey[key1]?.stopMark == true)
-        let actionsWhileDrainStalled = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore)
+        let actionsWhileDrainStalled = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore.base)
         let valuesWhileDrainStalled = actionsWhileDrainStalled.map { $0.value }
         #expect(valuesWhileDrainStalled == [.going])
 
@@ -198,7 +198,7 @@ import Testing
         #expect(recordStore.record(for: key1) == nil)
         let afterCant = await countdown(ben, id1, in: group)
         #expect(afterCant?.myAnswer == CountdownAnswer.out)
-        let actionsAfterCant = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore)
+        let actionsAfterCant = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore.base)
         let valuesAfterCant = actionsAfterCant.map { $0.value }
         #expect(valuesAfterCant == [.going, .out])
 
@@ -2038,7 +2038,7 @@ import Testing
         #expect(signOutThrewWriteFailed == true)
         #expect(FileManager.default.fileExists(atPath: storeFile.path))
         #expect(try benPair.secrets.read(.countdownTagKey) != nil)
-        let pendingAfterFailure = await ben.engine.pendingSignOutIDs()
+        let pendingAfterFailure = try await ben.engine.readPendingSignOutIDs()
         #expect(pendingAfterFailure.count == 1)
         let sessionAfterFailure = await ben.engine.session
         #expect(sessionAfterFailure != nil)
@@ -5554,7 +5554,7 @@ import Testing
         let unreadVoidFirst = try #require(unreadVoid.first)
         #expect(unreadVoidFirst.action.value == .out && unreadVoidFirst.action.unread == true && unreadVoidFirst.unreadTarget == targetVoid)
         #expect(outboxBeforePromote == 0)
-        let voidStopBefore = try await CountdownLocalStore.readAll(accountTag: benTag, from: benStore)[keyVoid]
+        let voidStopBefore = try await CountdownLocalStore.readAll(accountTag: benTag, from: benStore.base)[keyVoid]
         #expect(voidStopBefore?.stopMark == true && voidStopBefore?.stopLc == unreadVoidFirst.action.lc)
 
         // Release Ben's queue so both countdowns land: promotion runs in one transaction per key
@@ -5629,7 +5629,7 @@ import Testing
             return anaCd?.answers.first?.answer == .late && benCd?.myAnswer == .late
         }
         try await eventually("Void request countdown lands and promotes to ignored") {
-            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: keyVoid, from: benStore)) ?? []
+            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: keyVoid, from: benStore.base)) ?? []
             return actions.first?.unread == false && actions.first?.sentState == .ignored
         }
         await runner.waitUntilSettled()
@@ -5677,9 +5677,9 @@ import Testing
         #expect(landedEvents[1].answer == CountdownAnswer.late.rawValue)
         #expect(landedEvents[0].seq < landedEvents[1].seq)
 
-        let promoted1 = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore)
-        let promotedVoid = try await CountdownActionStore.readActions(accountTag: benTag, key: keyVoid, from: benStore)
-        let voidStopAfter = try await CountdownLocalStore.readAll(accountTag: benTag, from: benStore)[keyVoid]
+        let promoted1 = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore.base)
+        let promotedVoid = try await CountdownActionStore.readActions(accountTag: benTag, key: keyVoid, from: benStore.base)
+        let voidStopAfter = try await CountdownLocalStore.readAll(accountTag: benTag, from: benStore.base)[keyVoid]
         let allPromoted1Read = promoted1.allSatisfy { !$0.unread }
         try #require(promoted1.count == 2)
         #expect(allPromoted1Read == true)
@@ -5761,7 +5761,7 @@ import Testing
         }
         #expect(notifications.pendingSnapshot().count == 1)
         #expect(activityKit.liveSnapshot().count == 1)
-        let firstActions = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        let firstActions = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore.base)
         let firstInLc = try #require(firstActions.first?.lc)
 
         // 2. Ana removes Ben from `group`: Ben's `saveChain` transitions the group to `.left`
@@ -5771,11 +5771,11 @@ import Testing
         try await eventually("Ben removed from group and leave cut recorded") {
             let snap = await facts.snapshot()
             guard snap.foldsByKey[key]?.member == false else { return false }
-            let cut = try? await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+            let cut = try? await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore.base)
             return cut != nil && notifications.pendingSnapshot().isEmpty && activityKit.liveSnapshot().isEmpty
         }
         await runner.waitUntilSettled()
-        let cutRow = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+        let cutRow = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore.base)
         let cutLc = try #require(cutRow?.cutLc)
         #expect(cutLc > firstInLc)
         let pendingAfterRemove = notifications.pendingSnapshot()
@@ -5809,7 +5809,7 @@ import Testing
         await runner.handleAnswer(.going, for: key, fromRow: false)
         await runner.waitUntilSettled()
 
-        let actionsAfterNewIn = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        let actionsAfterNewIn = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore.base)
         let newInAction = try #require(actionsAfterNewIn.last)
         #expect(newInAction.lc > cutLc)
         let liftedSnap = await facts.snapshot()
@@ -5830,7 +5830,7 @@ import Testing
         await server.refuse("POST /v1/bundles", times: 1, status: 400, code: "bad_request")
         await server.release("POST /v1/bundles")
         try await eventually("refused newer In recorded and effects ended") {
-            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)) ?? []
+            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore.base)) ?? []
             let refused = actions.first(where: { $0.lc == newInAction.lc })?.sentState == .refused
             return refused
                 && notifications.pendingSnapshot().isEmpty
@@ -5847,7 +5847,7 @@ import Testing
             try #require(relockIdle != nil)
         }
 
-        let actionsAfterRelock = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        let actionsAfterRelock = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore.base)
         let refusedNewInRaw = actionsAfterRelock.first { $0.lc == newInAction.lc }
         let refusedNewIn = try #require(refusedNewInRaw)
         #expect(refusedNewIn.sentState == .refused)
@@ -5876,7 +5876,7 @@ import Testing
         }
         let repairedCut = try #require(chatCutAfter)
         #expect(repairedCut.leavesSeen == repairedCut.leavesCut)
-        let cutRowAfterRepair = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+        let cutRowAfterRepair = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore.base)
         #expect((cutRowAfterRepair?.cutLc ?? 0) > cutLc)
 
         await runner.stop()
@@ -5986,7 +5986,7 @@ import Testing
         #expect(entriesAfterReadoptDrain.isEmpty)
         let aliceStore1Opt = await dev.engine.store
         let aliceStore1 = try #require(aliceStore1Opt)
-        let actionsAfterReadopt = try await CountdownActionStore.readActions(accountTag: tagA, key: key, from: aliceStore1)
+        let actionsAfterReadopt = try await CountdownActionStore.readActions(accountTag: tagA, key: key, from: aliceStore1.base)
         let hasNonIgnoredAfterReadopt = actionsAfterReadopt.contains { $0.sentState != .ignored }
         let outboxAfterReadopt = try await aliceStore1.read { db in
             try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind = 3") ?? 0
@@ -6409,7 +6409,7 @@ import Testing
             try #require(inSettled != nil)
         }
         try await eventually("Ben's In self-copy lands") {
-            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)) ?? []
+            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore.base)) ?? []
             guard let first = actions.first, let clientID = ID16(uuidString: first.clientID) else { return false }
             let eventLanded = (try? await benStore.read { db in
                 try db.int(
@@ -6431,11 +6431,11 @@ import Testing
         #expect(liveBefore.count == 1)
         #expect(recordBefore != nil)
 
-        let firstActions = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        let firstActions = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore.base)
         let firstInLc = try #require(firstActions.first?.lc)
         let preLeaveSnap = await facts.snapshot()
         let preLeaveFold = try #require(preLeaveSnap.foldsByKey[key])
-        let cutBefore = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+        let cutBefore = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore.base)
         #expect(cutBefore == nil)
 
         // 2. Pause Ben's stream and hold GET /v1/queue so the server's echoed leave commit stays
@@ -6468,7 +6468,7 @@ import Testing
 
         // 3. Assert `countdown_cut` was recorded immediately at own leave (`cutLc > firstInLc`,
         //    suppressing the prior In) AND every effect ended at once (no reminder, card, record).
-        let cutAfter = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+        let cutAfter = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore.base)
         let pendingAfter = notifications.pendingSnapshot()
         let liveAfter = activityKit.liveSnapshot()
         let recordAfter = recordStore.record(for: key)
@@ -7639,7 +7639,7 @@ import Testing
         let benLiveIdle = await ben.engine.countdownWorkLive
         let benPassesIdle = await benRunner.debugPassesRunCount
         let benJournalAccessIdle = benJournal.debugFileAccessCount
-        let metaIdle = try await CountdownActionStore.readMeta(accountTag: benTag, from: benStore)
+        let metaIdle = try await CountdownActionStore.readMeta(accountTag: benTag, from: benStore.base)
         #expect(benLiveIdle == false)
         #expect(benPassesIdle == 0)
         #expect(benJournalAccessIdle == 0)
@@ -7675,7 +7675,7 @@ import Testing
             }
 
             // The idle drain skipped `allocateCountdownLc`, so `read_lc` is still `-1`.
-            let metaMidDrain = try await CountdownActionStore.readMeta(accountTag: benTag, from: benStore)
+            let metaMidDrain = try await CountdownActionStore.readMeta(accountTag: benTag, from: benStore.base)
             #expect(metaMidDrain.readLc == -1)
             let benCdRaw = await countdown(ben, cdID, in: group)
             let benCd = try #require(benCdRaw)
@@ -7708,7 +7708,7 @@ import Testing
         let tapLcFinal = tapLc
         try await eventually("Ben's In answer is sent via catch-up read and lands on Ana") {
             let entries = (try? await benJournal.entries(for: benTag)) ?? []
-            let meta = try? await CountdownActionStore.readMeta(accountTag: benTag, from: benStore)
+            let meta = try? await CountdownActionStore.readMeta(accountTag: benTag, from: benStore.base)
             let anaCd = await countdown(ana, cdID, in: group)
             let benCd = await countdown(ben, cdID, in: group)
             let anaHasBenIn = anaCd?.answers.contains { $0.person.accountID == benAccountStr && $0.answer == .going } == true
@@ -7729,7 +7729,7 @@ import Testing
             return
         }
 
-        let metaAfter = try await CountdownActionStore.readMeta(accountTag: benTag, from: benStore)
+        let metaAfter = try await CountdownActionStore.readMeta(accountTag: benTag, from: benStore.base)
         let journalAfter = try await benJournal.entries(for: benTag)
         let anaCdAfterRaw = await countdown(ana, cdID, in: group)
         let anaCdAfter = try #require(anaCdAfterRaw)
@@ -7829,7 +7829,7 @@ import Testing
             cutLc: 1,
             provisionalAtMs: originalTapMs,
             expiresAtMs: expectedUnreadExpiryMs,
-            in: benStore
+            in: benStore.base
         )
 
         // Append an offline unread tap (`momentServerMs: nil`, `tappedWallMs: originalTapMs`) to
@@ -7854,7 +7854,7 @@ import Testing
         )
         let unreadEntry = try #require(appendedUnread)
         _ = try await CountdownActionStore.recordQueueReadCompletion(
-            accountTag: benTag, readLc: unreadEntry.lc + 1, reachedHead: true, in: benStore
+            accountTag: benTag, readLc: unreadEntry.lc + 1, reachedHead: true, in: benStore.base
         )
 
         await benRunner.runPassAndWait()
@@ -7869,7 +7869,7 @@ import Testing
         #expect(unreadStored[0].tappedAtMs == originalTapMs)
         #expect(unreadStored[0].expiresAtMs == expectedUnreadExpiryMs)
 
-        let refreshedCut = try await CountdownActionStore.readCut(accountTag: benTag, key: provCutKey, from: benStore)
+        let refreshedCut = try await CountdownActionStore.readCut(accountTag: benTag, key: provCutKey, from: benStore.base)
         #expect(refreshedCut?.provisionalAtMs == nil)
         #expect(refreshedCut?.expiresAtMs == baseNowMs + CountdownChoices.unreadAndCutRetentionMs)
 
@@ -8043,7 +8043,7 @@ import Testing
         let actions = try await CountdownActionStore.readActions(
             accountTag: benTag,
             key: benCd.key,
-            from: coldStore
+            from: coldStore.base
         )
         try #require(actions.count == 1)
         let action = actions[0]
@@ -8141,7 +8141,7 @@ import Testing
             let stagedActions = try await CountdownActionStore.readActions(
                 accountTag: benTag,
                 key: benCd.key,
-                from: stagingStore
+                from: stagingStore.base
             )
             try #require(stagedActions.count == 1)
             stagedAction = stagedActions[0]
@@ -8154,9 +8154,9 @@ import Testing
                 accountTag: benTag,
                 readLc: stagedAction.lc + 1,
                 reachedHead: true,
-                in: stagingStore
+                in: stagingStore.base
             )
-            let metaBefore = try await CountdownActionStore.readMeta(accountTag: benTag, from: stagingStore)
+            let metaBefore = try await CountdownActionStore.readMeta(accountTag: benTag, from: stagingStore.base)
             let outboxCountBefore = try await stagingStore.read { db in
                 try db.int("SELECT count(*) FROM outbox") ?? 0
             }
@@ -8227,7 +8227,7 @@ import Testing
         let actionsAfter = try await CountdownActionStore.readActions(
             accountTag: benTag,
             key: benCd.key,
-            from: coldStore
+            from: coldStore.base
         )
         try #require(actionsAfter.count == 1)
         let sentAction = actionsAfter[0]
@@ -8296,7 +8296,7 @@ import Testing
             accountTag: benTag,
             readLc: entry.lc + 1,
             reachedHead: true,
-            in: benStore
+            in: benStore.base
         )
 
         // 1. First drain commits `countdown_action`, `outbox`, and `reaction` under one client ID.
@@ -8429,7 +8429,7 @@ import Testing
         await runner.handleAnswer(.going, for: key, fromRow: false)
         await runner.waitUntilSettled()
         try await eventually("F13 Ben's In self-copy lands") {
-            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)) ?? []
+            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore.base)) ?? []
             guard let first = actions.first, let cid = ID16(uuidString: first.clientID) else { return false }
             let landed = (try? await benStore.read { db in
                 try db.int(
@@ -8439,7 +8439,7 @@ import Testing
             }) ?? false
             return landed
         }
-        let firstActions = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        let firstActions = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore.base)
         let firstInLc = try #require(firstActions.first?.lc)
 
         // 2. Install `applyAfterCommit` on `ben.engine` to snapshot the committed SQLite DB via
@@ -8470,13 +8470,13 @@ import Testing
                 try db.int("SELECT 1 FROM block WHERE account_id = ? LIMIT 1", [anaAccountStr]) != nil
             }) ?? false
             guard isBlockedNow, crashBox.claim() else { return }
-            let cutAtCommit = try? await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+            let cutAtCommit = try? await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore.base)
             crashBox.setCut(cutAtCommit?.cutLc)
             do {
                 // `VACUUM INTO` cannot run inside a transaction (`benStore.read` wraps in
                 // `BEGIN DEFERRED`); run on the writer outside any transaction to capture the
                 // exact committed WAL state at `applyAfterCommit`.
-                try await benStore.writer.writeWithoutTransaction { db in
+                try await benStore.base.writer.writeWithoutTransaction { db in
                     try db.execute(sql: "VACUUM INTO ?", arguments: [crashDBPath])
                 }
             } catch {
@@ -8528,7 +8528,7 @@ import Testing
         try await benReopened.engine.setBlocked(false, accountID: anaAccountStr)
         let reopenedStoreOpt = await benReopened.engine.store
         let reopenedStore = try #require(reopenedStoreOpt)
-        let cutAfterUnblock = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: reopenedStore)
+        let cutAfterUnblock = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: reopenedStore.base)
         let cutLcAfterUnblock = try #require(cutAfterUnblock?.cutLc)
         #expect(cutLcAfterUnblock == cutLcAtCommit)
         #expect(cutLcAfterUnblock > firstInLc)

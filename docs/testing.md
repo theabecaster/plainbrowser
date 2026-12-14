@@ -244,6 +244,16 @@ build, test and matrix job runs on the test Macs through the job queue ("Waiting
 - `scripts/test.sh`: what `check.sh` runs on the test Mac. Options: `--swift`, `--package-ios`,
   `--plan`, `--only`, `--skip`, `--devices duo,17,ipad`, `--no-ui`, `--no-retry`, `--slow`.
   With no options it runs all of `swift test` and the Smoke plan on the Duo and iPhone 17.
+
+  In both package phases (`--swift` and `--package-ios`), `scripts/test.sh` runs every cost suite
+  (`*CostTests` under `Packages/PlainKit/Tests/<Target>/`) in its own invocation after the rest.
+  Those tests measure main-thread CPU (`CLOCK_THREAD_CPUTIME_ID`), and `@Suite(.serialized)` orders
+  only inside one suite, so other suites' parallel main-actor tests would be counted in the
+  measured window (`ShellUITests/ConversationStateCostTests/aMessageComingIn` went FLAKY in tier 1
+  on 2026-12-13 for this reason). The cost invocation itself runs its tests one at a time
+  (`swift test --no-parallel`, `-parallel-testing-enabled NO`), so two cost suites never measure
+  each other. Name any new cost test suite `...CostTests` (in a `*CostTests.swift` file) so it is
+  isolated automatically.
 - `scripts/matrix.sh`: screenshots per screen class for UI changes. Narrow it to the screens the
   change touches with `--rows` and `-only-testing:` (`docs/device-matrix.md`).
 - `scripts/perf-ab.sh`, `scripts/perf-gate.sh`: perf (`docs/development.md`).

@@ -86,12 +86,14 @@ public struct MessagesSharedFiles: Sendable {
     public var settingUp: URL { root.appending(path: "setting-up") }
     /// What the Share extension heard from the server about the session (`MessagesSessionEndMark`).
     public var sessionEndMark: URL { root.appending(path: "session-ended") }
+    /// Locally requested Sign Out while shared-session invalidation is in progress or owed (`MessagesSignOutMark`).
+    public var signOutMark: URL { root.appending(path: "sign-out") }
     public var handoff: URL { root.appending(path: "Handoff", directoryHint: .isDirectory) }
 
     /// The snapshot, verified against the Keychain's snapshot key and the ids the session token
     /// carries; nil fails closed (protocol §14).
     public func snapshot(secrets: any SecretStore, session: MessagesSessionFile) -> TrustSnapshot? {
-        guard session.signedIn, let account = session.accountID, let device = session.deviceID,
+        guard session.signedIn, !session.isGenerationExhausted, let account = session.accountID, let device = session.deviceID,
               let key = try? secrets.read(.snapshotKey), let file = try? Data(contentsOf: trustSnapshot)
         else { return nil }
         return TrustSnapshot.read(file: file, key: key, account: account, device: device)
@@ -130,6 +132,11 @@ public struct MessagesSessionFile: Equatable, Sendable {
     /// Nil while the session works. Written by the app whenever its account state changes.
     public var ended: Ended?
 
+    /// True when the generation counter has reached `UInt64.max` and cannot advance further
+    /// without wrapping or reusing an earlier generation. Extensions fail closed on exhausted
+    /// generations while the app can still write the signed-out file (round 17, item 4).
+    public var isGenerationExhausted: Bool { generation == .max }
+
     public init(signedIn: Bool, generation: UInt64, accountID: ID16?, deviceID: ID16?, ended: Ended? = nil) {
         self.signedIn = signedIn
         self.generation = generation
@@ -148,16 +155,32 @@ public struct MessagesSessionFile: Equatable, Sendable {
         var ended: String?
     }
 
+    /// Three-way read of `Messages/session` through `FileRead`: `.present(file)` when valid,
+    /// `.absent` ONLY on a confirmed missing file (`ENOENT` / `NSFileReadNoSuchFileError` /
+    /// `NSFileNoSuchFileError`), and `.unreadable(error)` for any I/O, permission, decode,
+    /// unsupported-version, or injected fault error.
+    public static func readThreeWay(_ url: URL) -> ThreeWayRead<MessagesSessionFile> {
+        FileRead.read(at: url) { data in
+            let f = try JSONDecoder().decode(File.self, from: data)
+            guard f.v == version else { throw CocoaError(.fileReadCorruptFile) }
+            return MessagesSessionFile(
+                signedIn: f.signed_in, generation: f.generation,
+                accountID: f.account_id.flatMap(ID16.init(uuidString:)), deviceID: f.device_id.flatMap(ID16.init(uuidString:)),
+                // A value this build does not know is still an ended session: fail closed.
+                ended: f.ended.map { Ended(rawValue: $0) ?? .signInAgain }
+            )
+        }
+    }
+
+    /// Throwing three-way read of `Messages/session`: returns `nil` ONLY when the file is
+    /// confirmed absent, and throws on any I/O, decode, unsupported-version, or fault error.
+    public static func readChecked(_ url: URL) throws -> MessagesSessionFile? {
+        try readThreeWay(url).valueOrAbsent()
+    }
+
     /// Nil when the file is missing or unreadable: an extension treats that as signed out.
     public static func read(_ url: URL) -> MessagesSessionFile? {
-        guard let data = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(File.self, from: data), f.v == version
-        else { return nil }
-        return MessagesSessionFile(
-            signedIn: f.signed_in, generation: f.generation,
-            accountID: f.account_id.flatMap(ID16.init(uuidString:)), deviceID: f.device_id.flatMap(ID16.init(uuidString:)),
-            // A value this build does not know is still an ended session: fail closed.
-            ended: f.ended.map { Ended(rawValue: $0) ?? .signInAgain }
-        )
+        try? readChecked(url)
     }
 
     public func write(to url: URL) throws {
@@ -208,11 +231,22 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
         return Crypto.sha256(token).raw == tokenHash
     }
 
+    /// Three-way read of `Messages/session-ended` through `FileRead`.
+    public static func readThreeWay(_ url: URL) -> ThreeWayRead<MessagesSessionEndMark> {
+        FileRead.read(at: url) { data in
+            let f = try JSONDecoder().decode(File.self, from: data)
+            guard f.v == version, let hash = Data(base64Encoded: f.token_sha256), hash.count == 32 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return MessagesSessionEndMark(
+                generation: f.generation, tokenHash: hash,
+                ended: MessagesSessionFile.Ended(rawValue: f.ended) ?? .signInAgain
+            )
+        }
+    }
+
     public static func read(_ url: URL) -> MessagesSessionEndMark? {
-        guard let data = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(File.self, from: data), f.v == version,
-              let hash = Data(base64Encoded: f.token_sha256), hash.count == 32
-        else { return nil }
-        return MessagesSessionEndMark(generation: f.generation, tokenHash: hash, ended: MessagesSessionFile.Ended(rawValue: f.ended) ?? .signInAgain)
+        try? readThreeWay(url).valueOrAbsent()
     }
 
     /// Publishes the mark under the mark's lock (`withLock`), so the app never removes a mark it
@@ -230,7 +264,9 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
     @discardableResult
     public static func remove(in files: MessagesSharedFiles, ifStill expected: MessagesSessionEndMark?) -> Bool {
         withLock(files) {
-            if let expected, read(files.sessionEndMark) != expected { return false }
+            if let expected {
+                guard case .present(let current) = readThreeWay(files.sessionEndMark), current == expected else { return false }
+            }
             return (try? FileManager.default.removeItem(at: files.sessionEndMark)) != nil
         } ?? false
     }
@@ -261,6 +297,110 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
 
     public func write(to url: URL) throws {
         let f = File(v: Self.version, generation: generation, token_sha256: tokenHash.base64EncodedString(), ended: ended.rawValue)
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys]
+        try DurableFile.publish(try e.encode(f), at: url)
+    }
+}
+
+/// `Messages/sign-out`: the app's word that Sign Out was requested locally and shared-session
+/// invalidation is in progress or owed (round 16, item 4; round 17, item 1). Only the app writes
+/// and deletes it; extensions read it via `readThreeWay` and refuse access while it applies or is
+/// unreadable. Identifies the session by the owner's 16-byte token id
+/// (`AccountLifecycle.tokenID(of:)`), so the app can publish it even while Keychain `.session` is
+/// temporarily unreadable. Generation `0` marks a sign-out recorded while `Messages/session` was
+/// unreadable or exhausted and applies to any signed-in generation carrying the exact same token id.
+/// UTF-8 JSON, durable rename.
+public struct MessagesSignOutMark: Equatable, Sendable {
+    public static let version: UInt64 = 1
+
+    public var generation: UInt64
+    /// 16-byte id of the session token being signed out (`AccountLifecycle.tokenID(of:)`).
+    public var tokenID: ID16
+
+    public init(generation: UInt64, tokenID: ID16) {
+        self.generation = generation
+        self.tokenID = tokenID
+    }
+
+    public init?(generation: UInt64, token: Data) {
+        guard let tokenID = AccountLifecycle.tokenID(of: token) else { return nil }
+        self.init(generation: generation, tokenID: tokenID)
+    }
+
+    private struct File: Codable {
+        var v: UInt64
+        var generation: UInt64
+        var token_id: String
+    }
+
+    /// Whether the mark is about this session and this token id. A mark written while
+    /// `Messages/session` was unreadable or exhausted carries generation `0` and applies to any
+    /// signed-in generation carrying the exact same token id.
+    public func applies(to session: MessagesSessionFile, tokenID: ID16) -> Bool {
+        guard session.signedIn else { return false }
+        guard session.generation == generation || generation == 0 else { return false }
+        return tokenID == self.tokenID
+    }
+
+    /// Whether the mark is about this session and this raw session token, deriving its token id
+    /// via `AccountLifecycle.tokenID(of:)`.
+    public func applies(to session: MessagesSessionFile, token: Data?) -> Bool {
+        guard let token, let id = AccountLifecycle.tokenID(of: token) else { return false }
+        return applies(to: session, tokenID: id)
+    }
+
+    /// Three-way read of `Messages/sign-out` through `FileRead`.
+    public static func readThreeWay(_ url: URL) -> ThreeWayRead<MessagesSignOutMark> {
+        FileRead.read(at: url) { data in
+            let f = try JSONDecoder().decode(File.self, from: data)
+            guard f.v == version, let id = Hex.decode(f.token_id).flatMap(ID16.init) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return MessagesSignOutMark(generation: f.generation, tokenID: id)
+        }
+    }
+
+    public static func read(_ url: URL) -> MessagesSignOutMark? {
+        try? readThreeWay(url).valueOrAbsent()
+    }
+
+    /// Publishes the mark under `sign-out.lock`.
+    @discardableResult
+    public func publish(in files: MessagesSharedFiles) -> Bool {
+        Self.withLock(files) { (try? write(to: files.signOutMark)) != nil } ?? false
+    }
+
+    /// Removes the mark only if it is still `expected` (any mark when nil), under `sign-out.lock`.
+    @discardableResult
+    public static func remove(in files: MessagesSharedFiles, ifStill expected: MessagesSignOutMark?) -> Bool {
+        withLock(files) {
+            if let expected {
+                guard case .present(let current) = readThreeWay(files.signOutMark), current == expected else { return false }
+            }
+            return (try? FileRead.removeIfPresent(at: files.signOutMark)) != nil
+        } ?? false
+    }
+
+    /// Exclusive `flock` on `sign-out.lock`, bounded by `lockWait` (same rules as `MessagesSessionEndMark.withLock`).
+    static func withLock<T>(_ files: MessagesSharedFiles, wait: Duration = lockWait, _ body: () -> T) -> T? {
+        try? FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
+        let fd = open(files.signOutMark.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        let deadline = ContinuousClock.now + wait
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR, ContinuousClock.now < deadline else { return nil }
+            usleep(10_000)
+        }
+        defer { flock(fd, LOCK_UN) }
+        return body()
+    }
+
+    static let lockWait: Duration = .milliseconds(300)
+
+    public func write(to url: URL) throws {
+        let f = File(v: Self.version, generation: generation, token_id: tokenID.hex)
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys]
         try DurableFile.publish(try e.encode(f), at: url)

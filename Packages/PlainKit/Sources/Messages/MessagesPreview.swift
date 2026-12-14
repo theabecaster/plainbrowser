@@ -245,6 +245,71 @@ actor PreviewBackend: MessagesBackend {
         touch(conversationID)
     }
 
+    #if DEBUG
+    // MARK: Tests
+
+    /// Recorded `setVisible` calls, in order (`MessagesAdapterTests`).
+    private(set) var visibilityCallsForTests: [(visible: Bool, conversationID: String)] = []
+    /// Recorded `setTyping` calls, in order (`MessagesAdapterTests`).
+    private(set) var typingCallsForTests: [(typing: Bool, conversationID: String)] = []
+
+    /// The conversation's history grown to `count` messages, older than what it holds: text
+    /// short and long from its members and the user, every fifth with a reaction, every seventh a
+    /// reply (the chat-send-scroll lane's cost tests: a long chat on the real adapter path).
+    func growForTests(conversationID: String, to count: Int) {
+        guard var c = byID[conversationID], c.messages.count < count else { return }
+        let me = MessageItem.Sender(accountID: Self.me.id, handle: Self.me.handle, isMe: true)
+        let people = directory.values.sorted { $0.handle < $1.handle }.prefix(3).map {
+            MessageItem.Sender(accountID: $0.id, handle: $0.handle, name: $0.name, isMe: false)
+        }
+        let lines = [
+            "On my way", "Did anyone check the weather for Sunday?", "Yes",
+            "That makes sense. I think the second loop is better, the climb is shorter and the view at the top is the same.",
+        ]
+        let oldest = c.messages.first?.sentAt ?? start
+        let added = count - c.messages.count
+        var older: [MessageItem] = []
+        older.reserveCapacity(added)
+        for index in 0..<added {
+            let from = index % 4 == 0 ? me : people[index % people.count]
+            let reply = index % 7 == 6 ? older.last.map { MessageItem.ReplyQuote(messageID: $0.id, sender: $0.sender, text: $0.text) } : nil
+            older.append(MessageItem(
+                id: UUID().uuidString.lowercased(), conversationID: conversationID, sender: from,
+                sentAt: oldest.addingTimeInterval(-Double(added - index) * 60), content: .text(lines[index % lines.count]), reply: reply,
+                reactions: index % 5 == 2 ? [.init(emoji: "👍", count: 1, includesMe: false, senders: [people[0].accountID])] : [],
+                delivery: from.isMe ? .read : nil
+            ))
+        }
+        c.messages = older + c.messages
+        byID[conversationID] = c
+        touch(conversationID)
+    }
+
+    /// A message from one of the people comes in.
+    @discardableResult
+    func receiveForTests(_ content: MessageItem.Content, in conversationID: String) -> String? {
+        guard var c = byID[conversationID], let person = directory.values.sorted(by: { $0.handle < $1.handle }).first else { return nil }
+        let id = UUID().uuidString.lowercased()
+        c.messages.append(MessageItem(
+            id: id, conversationID: conversationID, sender: .init(accountID: person.id, handle: person.handle, name: person.name, isMe: false),
+            sentAt: Date(), content: content
+        ))
+        byID[conversationID] = c
+        touch(conversationID)
+        return id
+    }
+
+    /// The user's newest message there.
+    func lastOwnForTests(in conversationID: String) -> String? {
+        byID[conversationID]?.messages.last { $0.sender.isMe }?.id
+    }
+
+    /// One of the user's messages as the server has it now (`.failed`: a send that did not go).
+    func setDeliveryForTests(_ delivery: MessageItem.Delivery, messageID: String, in conversationID: String) {
+        try? change(messageID, in: conversationID) { $0.delivery = delivery }
+    }
+    #endif
+
     // MARK: MessagesBackend
 
     nonisolated var apiBaseURL: URL { URL(string: "https://api.dev.plainbrowser.com")! }
@@ -610,7 +675,7 @@ actor PreviewBackend: MessagesBackend {
         return true
     }
 
-    func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
+    func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) {
         var all = byID[conversationID]?.messages ?? []
         // A quote of a hidden message says so, as the engine's do.
         let hidesMedia = byID[conversationID]?.summary.hidesMedia ?? false
@@ -623,7 +688,9 @@ actor PreviewBackend: MessagesBackend {
             }
         }.map(\.id))
         for index in all.indices where all[index].reply.map({ hidden.contains($0.messageID) }) == true { all[index].reply?.isHidden = true }
-        return (Array(all.suffix(limit)), all.count > limit, Int64(all.count))
+        let window = Array(all.suffix(limit))
+        let page = min(limit, MessagesThread.pageSize)
+        return (window, all.count > limit, Int64(all.count), window.count > page ? window[window.count - page].id : nil)
     }
 
     func sendDueNow(within seconds: TimeInterval) -> Bool { true }
@@ -631,6 +698,10 @@ actor PreviewBackend: MessagesBackend {
     func conversationID(forPushThread thread: String) -> String? { nil }
 
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) -> Bool { false }
+
+    func replyFromNotification(
+        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+    ) -> NotificationReplyOutcome { .notKept }
 
     @discardableResult
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) -> Bool {
@@ -669,6 +740,11 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func unsend(messageID: String, conversationID: String) throws {
+        _ = try unsendOutcome(messageID: messageID, conversationID: conversationID)
+    }
+
+    @discardableResult
+    func unsendOutcome(messageID: String, conversationID: String) throws -> Bool {
         try change(messageID, in: conversationID) { item in
             guard item.canUnsend else { throw MessagesError.tooLate }
             item.content = .unsent
@@ -677,6 +753,7 @@ actor PreviewBackend: MessagesBackend {
             item.canEdit = false
             item.canUnsend = false
         }
+        return true
     }
 
     func react(emoji: String?, messageID: String, conversationID: String) throws {
@@ -706,8 +783,16 @@ actor PreviewBackend: MessagesBackend {
     func loadAttachment(messageID: String, index: Int, conversationID: String) {}
 
     func deleteLocally(messageID: String, conversationID: String) {
+        _ = deleteLocallyOutcome(messageID: messageID, conversationID: conversationID)
+    }
+
+    @discardableResult
+    func deleteLocallyOutcome(messageID: String, conversationID: String) -> Bool {
+        let before = byID[conversationID]?.messages.count ?? 0
         byID[conversationID]?.messages.removeAll { $0.id == messageID }
-        touch(conversationID)
+        let removed = (byID[conversationID]?.messages.count ?? 0) < before
+        if removed { touch(conversationID) }
+        return removed
     }
 
     func draft(conversationID: String) -> String { drafts[conversationID] ?? "" }
@@ -724,10 +809,17 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func setVisible(_ visible: Bool, conversationID: String) {
+        #if DEBUG
+        visibilityCallsForTests.append((visible, conversationID))
+        #endif
         if visible { markRead(conversationID: conversationID) }
     }
 
-    func setTyping(_ typing: Bool, conversationID: String) {}
+    func setTyping(_ typing: Bool, conversationID: String) {
+        #if DEBUG
+        typingCallsForTests.append((typing, conversationID))
+        #endif
+    }
 
     func setMuted(until: Date?, conversationID: String) throws {
         guard byID[conversationID] != nil else { throw MessagesError.notFound }

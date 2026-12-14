@@ -43,12 +43,11 @@ struct ChatInfoView: View {
     /// row in half (`InfoFold`).
     var onFold: ((CGFloat) -> Void)?
 
-    @State private var name = ""
+    @State private var draft = GroupNameDraft()
     @State private var isAdding = false
     @State private var confirmsLeave = false
     @State private var confirmsDelete = false
     @State private var removing: ChatMember?
-    @State private var renamedTo: String?
     @FocusState private var nameFocused: Bool
     /// Hide Media as the user just set it, until the model says so (or the ask said no).
     @State private var hidesMediaSet: Bool?
@@ -95,13 +94,13 @@ struct ChatInfoView: View {
                 }
                 if summary.isGroup, canEdit {
                     Section {
-                        TextField(MessagesWording.groupName, text: $name)
+                        TextField(MessagesWording.groupName, text: Binding(get: { draft.text }, set: { draft.edit($0) }))
                             .focused($nameFocused)
                             .submitLabel(.done)
                             .onSubmit(rename)
                             // Back in the field is a new try: a rename that did not go through
                             // can be sent again with the same name (review §4).
-                            .onChange(of: nameFocused) { _, focused in if focused { renamedTo = nil } }
+                            .onChange(of: nameFocused) { _, focused in if focused { draft.refocus() } }
                             .accessibilityIdentifier("chat.info.name")
                     } header: {
                         // Named, so the row reads as the place to rename the group, not a label.
@@ -175,9 +174,10 @@ struct ChatInfoView: View {
             onDone()
         })
         .onAppear {
-            name = summary?.title ?? ""
+            draft.follow(summary?.title ?? "")
             Signposts.signposter.emitEvent(Signposts.messagesInfo, "open")
         }
+        .onChange(of: summary?.title) { _, title in draft.follow(title ?? "") }
         // A swipe down closes the sheet without Done: the new name still counts.
         .onDisappear(perform: rename)
         .sheet(isPresented: $isAdding) {
@@ -254,11 +254,9 @@ struct ChatInfoView: View {
     }
 
     private func rename() {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let summary, summary.isGroup, !trimmed.isEmpty, trimmed != summary.title, trimmed != renamedTo else { return }
         // Done, Return and the sheet's close may each ask: the name goes once.
-        renamedTo = trimmed
-        model.rename(conversation, to: trimmed)
+        guard let summary, let name = draft.outgoing(title: summary.title, isGroup: summary.isGroup) else { return }
+        model.rename(conversation, to: name)
     }
 
     /// Hide Media (docs/state-rules.md, "Messages: hidden messages"): on at once; off only once

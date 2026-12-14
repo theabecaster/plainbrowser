@@ -63,11 +63,30 @@ enum MessagesBackendEvent: Sendable {
     case joinedKey(Bool)
 }
 
+/// Outcome of storing an outgoing message in the backend.
+enum SendStoreOutcome: Equatable, Sendable {
+    case stored
+    case cancelled
+    case failed
+}
+
+/// What became of an inline reply typed on a notification, judged inside one live session.
+enum NotificationReplyOutcome: Equatable, Sendable {
+    case sent
+    case queued
+    case keptAsDraft(conversationID: String?)
+    case notKept
+    case stale
+}
+
 /// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.
 /// Every method runs off the main thread.
 protocol MessagesBackend: Sendable {
     /// One stream for the service's life. The current state is replayed to it at once.
     func events() -> AsyncStream<MessagesBackendEvent>
+    /// Emits whether a remembered Sign Out intent currently quarantines the session (the UI keeps
+    /// `.loading`, while extensions, subscribers, notifications and badge treat it as signed out).
+    func signOutQuarantinedStream() -> AsyncStream<Bool>
 
     /// The app became active or inactive: the event stream is held only while active.
     func setActive(_ active: Bool) async
@@ -199,13 +218,18 @@ protocol MessagesBackend: Sendable {
     func setGroupPhoto(conversationID: String, jpeg: Data?) async throws -> Bool
 
     // Messages.
-    /// The newest `limit` messages, oldest first, whether older ones exist, and the highest
-    /// conversation `seq` this device has processed (a report's snapshot).
-    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64)
+    /// The newest `limit` messages, oldest first, whether older ones exist, the highest
+    /// conversation `seq` this device has processed (a report's snapshot), and the id of the first
+    /// item a read of one page (`MessagesThread.pageSize`) would hold as its oldest message, when
+    /// there is more than a page (`MessagesThread.dropEarlier` cuts there).
+    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?)
     /// `id` was made by the service, so the bubble is on screen before this returns. False: the
     /// message could not be stored (it is not in the outbox).
     @discardableResult
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> Bool
+    /// Stores a send and distinguishes cancellation during staging from a store failure.
+    @discardableResult
+    func sendOutcome(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> SendStoreOutcome
     /// Sends what the outbox holds now, with Plain in the background (an inline reply): true once
     /// no own message is left on its way, false at the end of `seconds`.
     func sendDueNow(within seconds: TimeInterval) async -> Bool
@@ -217,10 +241,19 @@ protocol MessagesBackend: Sendable {
     /// Keeps an inline reply that could not be stored as a message: the conversation's draft, or,
     /// for a conversation not found yet, kept until a connection finds it. False: nothing kept it.
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool
+    /// Handles an inline notification reply inside one live session, refusing replies whose
+    /// `originAccount` is missing or belongs to another account with `.stale`.
+    func replyFromNotification(
+        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+    ) async -> NotificationReplyOutcome
     func retry(messageID: String, conversationID: String) async
     /// `mentions`: the new text's picked names (group mentions), in `text`'s UTF-16 units.
     func edit(messageID: String, conversationID: String, text: String, mentions: [OutgoingMention]) async throws
     func unsend(messageID: String, conversationID: String) async throws
+    /// Unsends a stored message or cancels an in-flight admission before commit. Returns true when
+    /// cancellation or deletion was confirmed by the backend.
+    @discardableResult
+    func unsendOutcome(messageID: String, conversationID: String) async throws -> Bool
     func react(emoji: String?, messageID: String, conversationID: String) async throws
     /// Countdowns (docs/research/chat-timer-plan.md §13): an answer (nil takes it back), and the
     /// sender's +5 Min or Cancel Countdown, whose message says `words`.
@@ -234,6 +267,10 @@ protocol MessagesBackend: Sendable {
     func countdownCatchUp() async
     func countdownKey(messageID: String, conversationID: String) async -> String?
     func deleteLocally(messageID: String, conversationID: String) async
+    /// Removes a stored message from this device or cancels an in-flight admission before commit.
+    /// Returns true only when cancellation or durable deletion succeeded.
+    @discardableResult
+    func deleteLocallyOutcome(messageID: String, conversationID: String) async -> Bool
     /// Loads an attachment that waits for a tap (a large video, a file) or failed for the
     /// network; nothing for one already here or gone.
     func loadAttachment(messageID: String, index: Int, conversationID: String) async
@@ -272,10 +309,31 @@ extension MessagesBackend {
     func countdownCatchUp() async {}
     func countdownKey(messageID: String, conversationID: String) async -> String? { nil }
 }
-
-// Comment mentions (docs/research/comment-mentions-design.md). Defaults for a backend without
-// them (the fixtures): a post only posts, nothing is counted, a Delete is the sheet's own.
 extension MessagesBackend {
+    func signOutQuarantinedStream() -> AsyncStream<Bool> {
+        AsyncStream { $0.finish() }
+    }
+
+    @discardableResult
+    func sendOutcome(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> SendStoreOutcome {
+        let stored = await send(message, id: id, sentAt: sentAt, conversationID: conversationID)
+        return stored ? .stored : .failed
+    }
+
+    @discardableResult
+    func unsendOutcome(messageID: String, conversationID: String) async throws -> Bool {
+        try await unsend(messageID: messageID, conversationID: conversationID)
+        return true
+    }
+
+    @discardableResult
+    func deleteLocallyOutcome(messageID: String, conversationID: String) async -> Bool {
+        await deleteLocally(messageID: messageID, conversationID: conversationID)
+        return true
+    }
+
+    // Comment mentions (docs/research/comment-mentions-design.md). Defaults for a backend without
+    // them (the fixtures): a post only posts, nothing is counted, a Delete is the sheet's own.
     func postComment(
         _ draft: CommentMentionDraft, post: @escaping @Sendable () async -> Result<Comment, CommentsError>
     ) async -> Result<Comment, CommentsError> {

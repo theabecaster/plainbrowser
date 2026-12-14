@@ -314,7 +314,7 @@ extension MessagesEngine {
     func readCountdownLocalStates(accountTag: String) async -> [String: CountdownLocalState] {
         await boot()
         guard let store, !accountTag.isEmpty else { return [:] }
-        let loaded = try? await CountdownLocalStore.readAll(accountTag: accountTag, from: store)
+        let loaded = try? await CountdownLocalStore.readAll(accountTag: accountTag, from: store.base)
         return loaded ?? [:]
     }
 
@@ -329,7 +329,7 @@ extension MessagesEngine {
               !countdownEffectsStore.isSignOutOpenSync(for: accountTag)
         else { return false }
         do {
-            try await CountdownLocalStore.save(state, for: key, accountTag: accountTag, nowMs: nowMs, in: store)
+            try await CountdownLocalStore.save(state, for: key, accountTag: accountTag, nowMs: nowMs, in: store.base)
             return true
         } catch {
             return false

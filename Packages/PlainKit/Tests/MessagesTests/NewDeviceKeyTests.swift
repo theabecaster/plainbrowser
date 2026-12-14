@@ -65,7 +65,8 @@ import Testing
         #expect(await server.count("/v1/account/identity/replace") == 0)
         #expect(await server.exact("POST /v1/devices") == 1)
         #expect(await first.probe.account.isReady)
-        #expect(await phone.engine.session?.keyAsked == nil)
+        let keyAsked = await phone.engine.session?.keyAsked
+        #expect(keyAsked == nil)
         await stop(first, phone)
     }
 
@@ -108,7 +109,8 @@ import Testing
 
         try await again.engine.replaceAccountKey()
         try await eventually("ready") { await again.probe.account.isReady }
-        #expect(await again.engine.session?.keyAsked == nil)
+        let keyAsked = await again.engine.session?.keyAsked
+        #expect(keyAsked == nil)
         await stop(first, again)
     }
 

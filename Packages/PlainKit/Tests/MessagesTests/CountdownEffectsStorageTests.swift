@@ -3175,7 +3175,7 @@ import Testing
         let benAccountStr = await ben.accountID
         let benAccountID = try #require(ID16(uuidString: benAccountStr))
         let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets))
-        let actionsAfterTap = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        let actionsAfterTap = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore.base)
         #expect(actionsAfterTap.count == 1 && actionsAfterTap[0].value == .going)
 
         let benItemsPending = await ben.engine.messages(conversationID: group, limit: 200).items
@@ -3197,7 +3197,7 @@ import Testing
         let cutLc = actionsAfterTap[0].lc + 5
         _ = try await CountdownActionStore.upsertCut(
             accountTag: benTag, key: key, cutLc: cutLc, provisionalAtMs: nil,
-            expiresAtMs: CountdownActionStore.unreadAndCutExpiresAtMs(from: nowMs), in: benStore
+            expiresAtMs: CountdownActionStore.unreadAndCutExpiresAtMs(from: nowMs), in: benStore.base
         )
         let benItemsCut = await ben.engine.messages(conversationID: group, limit: 200).items
         let cutAnswer = benItemsCut.first { $0.id == msgID }?.countdown?.myAnswer
@@ -3226,7 +3226,7 @@ import Testing
                 tappedAtMs: nowMs,
                 heldEndServerMs: nowMs + 600_000
             ),
-            in: benStore
+            in: benStore.base
         )
         let benItemsLifted = await ben.engine.messages(conversationID: group, limit: 200).items
         let liftedAnswer = benItemsLifted.first { $0.id == msgID }?.countdown?.myAnswer

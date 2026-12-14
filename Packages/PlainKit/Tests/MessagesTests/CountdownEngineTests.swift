@@ -694,7 +694,7 @@ import Testing
                 accountTag: benTag, action: unreadAction, clientID: unreadClient,
                 tappedAtMs: sampledNow, heldEndServerMs: nil, outbox: nil
             ),
-            in: benStore
+            in: benStore.base
         )
 
         // Enqueue a held action at lc = 2 (on `heldID`): its outbox row exists with smaller outbox.id,
@@ -1219,7 +1219,7 @@ import Testing
                 accountTag: benTag, action: droppedAction, clientID: droppedClient,
                 tappedAtMs: momentMs, heldEndServerMs: foldInitial.endServerMs, outbox: nil
             ),
-            in: benStore
+            in: benStore.base
         )
 
         let facts = EngineCountdownFacts(

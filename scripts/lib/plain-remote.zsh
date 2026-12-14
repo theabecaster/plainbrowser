@@ -650,6 +650,14 @@ run_local() {
 if [[ $host == device || $host == duo ]]; then
   phonelock=$qtmp/plain-device.lock; phone=test; [[ $host == duo ]] && { phonelock=$qtmp/plain-duo.lock; phone=duo; }
   [[ -n $src ]] || { echo "plain-remote: device needs a git worktree" >&2; exit 2; }
+  # The phone id comes from the main checkout's local.env, never a lane copy, and the "device"
+  # host can never reach the owner's Duo (a stale PLAIN_DEVICE put a lane job on it, 2026-12-14).
+  phone_env=${PLAIN_REPO:-$HOME/plainbrowser}/scripts/local.env
+  test_id=$(sed -n 's/^PLAIN_DEVICE=\([A-Za-z0-9-]*\).*/\1/p' $phone_env | head -1)
+  duo_id=$(sed -n 's/^PLAIN_DUO_DEVICE=\([A-Za-z0-9-]*\).*/\1/p' $phone_env | head -1)
+  if [[ $host == duo ]]; then export PLAIN_DEVICE=$duo_id; else export PLAIN_DEVICE=$test_id; fi
+  if [[ -z $PLAIN_DEVICE || -z $duo_id ]]; then echo "plain-remote: $phone_env needs PLAIN_DEVICE and PLAIN_DUO_DEVICE" >&2; exit 2; fi
+  if [[ $host == device && $PLAIN_DEVICE == $duo_id ]]; then echo "plain-remote: refused, the device host points at the owner's Duo" >&2; exit 2; fi
   while true; do
     ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
     rm -f $ran

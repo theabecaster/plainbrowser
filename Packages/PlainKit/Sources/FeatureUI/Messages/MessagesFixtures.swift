@@ -84,6 +84,19 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// of Mira, who left, reads as plain words. Opening Run club plays a mention of the user
         /// arriving (`playMention`), for the frame strips.
         case mentions
+        /// A long group (chat-send-scroll lane): Trail crew, 3,000 messages of text short and long,
+        /// photos, cards, quotes, reactions and mentions, read from a window of 60 that grows a page
+        /// at a time near the top and slides as messages come in, as the service's store does
+        /// (`MessagesThread`). For the conversation's scroll measures and the send's UI test.
+        case scroll
+        #if DEBUG
+        /// The same long group, whose arrivals stop at the person's first send, so a send's
+        /// placement is checked with nothing coming in after it (chat-send-scroll, Codex r4).
+        case scrollQuietAfterSend
+        #endif
+        /// The same long group with all 3,000 messages read, as after reading to the top: every
+        /// message that comes in slides the whole window. The scroll perf test's worst case.
+        case scrollDeep
     }
 
     public private(set) var me: ChatPerson
@@ -100,6 +113,15 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var failure: ChatFailure?
 
     private var history: [UUID: [ChatMessage]] = [:]
+    /// Conversations read through a window of their newest messages, as the service's store
+    /// reads them (`MessagesThread`): how many it holds now.
+    private var windows: [UUID: Int] = [:]
+    /// Whether each conversation's visible history holds a hidden message or a hidden quote,
+    /// worked out when its history or window changes (`holdsHidden(in:)`), matching
+    /// `MessagesServiceModel.hiddenHint`.
+    @ObservationIgnored private var hiddenHint: [UUID: Bool] = [:]
+    /// The store's page (`MessagesThread.pageSize`).
+    nonisolated static let windowPage = 60
     /// Uploads and downloads in progress, by message.
     private var transfers: [UUID: Double] = [:]
     private var membership: [UUID: [ChatMember]] = [:]
@@ -107,6 +129,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
     private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     /// What a person sent while their key change waited, shown on Accept, by conversation.
     private var held: [UUID: [UUID: [ChatMessage]]] = [:]
+    #if DEBUG
+    @ObservationIgnored private let scenario: Scenario
+    #endif
     /// Fixed "now": captures do not change from run to run. Sends use the real clock.
     @ObservationIgnored private let now: Date
     /// How long a made-up send takes to leave and to arrive.
@@ -116,6 +141,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored private var picturesTask: Task<Void, Never>?
 
     public init(_ scenario: Scenario = .standard, now: Date = MessagesFixtureModel.referenceNow, sendDelay: Duration = .milliseconds(600)) {
+        #if DEBUG
+        self.scenario = scenario
+        #endif
         self.now = now
         self.sendDelay = sendDelay
         me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
@@ -136,6 +164,16 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
         if scenario == .previews {
             buildPreviews()
+            return
+        }
+        #if DEBUG
+        let isScroll = scenario == .scroll || scenario == .scrollQuietAfterSend || scenario == .scrollDeep
+        #else
+        let isScroll = scenario == .scroll || scenario == .scrollDeep
+        #endif
+        if isScroll {
+            keepsWholeHistory = scenario == .scrollDeep
+            buildScroll(deep: scenario == .scrollDeep)
             return
         }
         build()
@@ -174,7 +212,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             try? await Task.sleep(for: .seconds(seconds))
             guard let self, !Task.isCancelled else { return }
             let message = ChatMessage(id: UUID(), sender: noor, isOwn: false, text: "Home safe", date: self.now.addingTimeInterval(60))
-            self.history[Conversation.studio, default: []].append(message)
+            self.appendMessage(message, to: Conversation.studio)
             self.update(Conversation.studio) { $0.unreadCount += 1 }
             self.refreshSummary(Conversation.studio)
         }
@@ -208,6 +246,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if visible, seenPlays, conversation == Conversation.runClub, seenPlay == nil { playSeen() }
         if visible, mentionPlays, conversation == Conversation.runClub, mentionPlay == nil { playMention() }
         if !visible, arrivalPlays, arrivalPlay == nil { playArrival() }
+        if conversation == Conversation.longGroup, windows[conversation] != nil {
+            #if DEBUG
+            if visible, scrollPlay == nil, !scrollArrivalsStopped { playScrollArrivals() }
+            #else
+            if visible, scrollPlay == nil { playScrollArrivals() }
+            #endif
+            if !visible { scrollPlay?.cancel(); scrollPlay = nil }
+        }
     }
 
     // MARK: Mentions (the `mentions` scenario)
@@ -232,7 +278,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         toNoor.mentions = [mention(noor, in: toNoor.text)].compactMap { $0 }
         // Mira left the group: her mention is the sent words, plain.
         let left = ChatMessage(id: Self.id(9402), sender: noor, isOwn: false, text: "Mira said she'd pace us", date: date.addingTimeInterval(120))
-        history[Conversation.runClub, default: []] += [toMe, toNoor, left]
+        for message in [toMe, toNoor, left] { appendMessage(message, to: Conversation.runClub) }
         refreshSummary(Conversation.runClub)
         update(Conversation.runClub) {
             $0.unreadCount = 3
@@ -251,7 +297,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             guard let self, !Task.isCancelled else { return }
             var arriving = ChatMessage(id: UUID(), sender: noor, isOwn: false, text: "Abe, bring the good coffee too", date: Date())
             arriving.mentions = [self.mention(self.me, in: arriving.text, isMe: true)].compactMap { $0 }
-            self.history[conversation, default: []].append(arriving)
+            self.appendMessage(arriving, to: conversation)
             self.refreshSummary(conversation)
         }
     }
@@ -314,8 +360,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
             (2, { seen([noor], at: lastOwn) }),
             (5, {
                 seen([ivy], at: nil)
-                self.history[conversation, default: []].append(
-                    ChatMessage(id: ivysID, sender: ivy, isOwn: false, text: "See you at the bridge", date: self.now)
+                self.appendMessage(
+                    ChatMessage(id: ivysID, sender: ivy, isOwn: false, text: "See you at the bridge", date: self.now),
+                    to: conversation
                 )
                 self.refreshSummary(conversation)
             }),
@@ -354,7 +401,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
         guard let ana = people["ana"], let sam = people["sam"], let ivy = people["ivy"] else { return }
         func said(_ person: ChatPerson, _ text: String) {
-            history[conversation, default: []].append(ChatMessage(id: UUID(), sender: person, isOwn: false, text: text, date: self.now))
+            appendMessage(ChatMessage(id: UUID(), sender: person, isOwn: false, text: text, date: self.now), to: conversation)
             refreshSummary(conversation)
         }
         var steps: [(Double, @MainActor () -> Void)] = []
@@ -384,12 +431,44 @@ public final class MessagesFixtureModel: MessagesUIModel {
             }
         }
     }
-    public func hasEarlier(in conversation: UUID) -> Bool { false }
-    public func loadEarlier(in conversation: UUID) async {}
+    public func hasEarlier(in conversation: UUID) -> Bool {
+        windows[conversation].map { $0 < (history[conversation]?.count ?? 0) } ?? false
+    }
+
+    /// A windowed conversation (the scroll scenario) reads one more page, as the store does: a
+    /// moment later, the window 60 larger.
+    public func loadEarlier(in conversation: UUID) async {
+        guard let limit = windows[conversation], hasEarlier(in: conversation) else { return }
+        try? await Task.sleep(for: .milliseconds(15))
+        setWindow(limit + Self.windowPage, for: conversation)
+    }
+
+    /// The messages each screen holds the window by (`setLease`), for tests: the fixture's window
+    /// is cut by its own rule (`dropEarlier`).
+    @ObservationIgnored public private(set) var leasesForTests: [UUID: [UUID]] = [:]
+    public func setLease(in conversation: UUID, screen: UUID, anchors: [UUID]) { leasesForTests[screen] = anchors }
+    public func endLease(in conversation: UUID, screen: UUID) {}
+
+    public func dropEarlier(in conversation: UUID, screen: UUID) {
+        // `scrollDeep` stands for a person who read the whole history and reads on: the perf test
+        // measures that window, so it is not let go at the open (the screen opens at the newest).
+        guard !keepsWholeHistory else { return }
+        if let limit = windows[conversation], limit > Self.windowPage { setWindow(Self.windowPage, for: conversation) }
+    }
+
+    public func holdsHidden(in conversation: UUID) -> Bool? {
+        // Hide Media on: `messages(in:)` marks quotes of media messages as hidden on the fly,
+        // matching the adapter's `quotesAhead` (`MessagesServiceModel.messages(in:)`): answer
+        // nil so the screen looks itself.
+        guard summary(conversation)?.hidesMedia != true else { return nil }
+        return hiddenHint[conversation]
+    }
 
     public func messages(in conversation: UUID) -> [ChatMessage] {
-        let messages = history[conversation] ?? []
+        var messages = history[conversation] ?? []
+        if let limit = windows[conversation], messages.count > limit { messages = Array(messages.suffix(limit)) }
         let hidesMedia = summary(conversation)?.hidesMedia ?? false
+        if !hidesMedia, hiddenHint[conversation] == false { return messages }
         // A quote of a hidden message says so until it is shown, as the engine's quotes do.
         let hidden = Set(messages.filter { HiddenMessages.isHidden($0, hidesMedia: hidesMedia) }.map(\.id))
         guard !hidden.isEmpty, messages.contains(where: { $0.quote.map { hidden.contains($0.messageID) } ?? false }) else { return messages }
@@ -431,6 +510,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     @discardableResult
     public func send(text raw: String, mentions picked: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
+        #if DEBUG
+        stopScrollArrivalsIfNeeded(in: conversation)
+        #endif
         let (text, mentions) = mentioned(raw, picked, in: conversation)
         let id = UUID()
         let quote = replyingTo.flatMap { original in
@@ -442,9 +524,20 @@ public final class MessagesFixtureModel: MessagesUIModel {
             id: id, sender: me, isOwn: true, text: text, card: card, date: max(Date(), newest.addingTimeInterval(1)), delivery: .sending, quote: quote,
             canEdit: !text.isEmpty, canUnsend: true
         )
-        history[conversation, default: []].append(message)
+        // A windowed conversation, as the service: the bubble joins the window at once, then the
+        // store's answer is the window of the same size, its oldest message gone.
+        appendMessage(message, to: conversation, growsWindow: true)
         if !mentions.isEmpty { change(id, in: conversation) { $0.mentions = mentions } }
         refreshSummary(conversation)
+        if windows[conversation] != nil {
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(30))
+                // Unless the earlier pages were let go meanwhile (`dropEarlier`): one page then.
+                if let self, let limit = self.windows[conversation], limit > Self.windowPage {
+                    self.setWindow(limit - 1, for: conversation)
+                }
+            }
+        }
         // A request not accepted yet holds what is sent, as the service does.
         if summary(conversation)?.isWaitingForAccept == true {
             change(id, in: conversation) { $0.delivery = .waitingForAccept }
@@ -586,6 +679,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     @discardableResult
     public func send(text: String, mentions: [ChatComposerMention], attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
+        #if DEBUG
+        stopScrollArrivalsIfNeeded(in: conversation)
+        #endif
         // The fixtures show what was picked at once; the UI lane fills uploads in (transfer).
         let media = attachments.filter { $0.kind != .file }
         var ids: [UUID] = []
@@ -664,7 +760,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func discard(_ message: UUID, in conversation: UUID) {
         transfers[message] = nil
+        let removedHidden = history[conversation]?.contains { $0.id == message && Self.isHiddenOrQuotesHidden($0) } ?? false
         history[conversation]?.removeAll { $0.id == message }
+        if windows[conversation] != nil || removedHidden { recomputeHiddenHint(for: conversation) }
         refreshSummary(conversation)
     }
 
@@ -742,13 +840,18 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func setHidden(_ hidden: Bool, message: UUID, in conversation: UUID) {
         guard let index = history[conversation]?.lastIndex(where: { $0.id == message }) else { return }
+        let before = Self.isHiddenOrQuotesHidden(history[conversation]![index])
         history[conversation]?[index].isHidden = hidden
+        let after = Self.isHiddenOrQuotesHidden(history[conversation]![index])
+        if before != after { updateHiddenHint(for: conversation, index: index, becameHidden: after) }
         refreshSummary(conversation)
     }
 
     public func delete(_ conversation: UUID) {
         conversations.removeAll { $0.id == conversation }
         history[conversation] = nil
+        windows[conversation] = nil
+        hiddenHint[conversation] = nil
         membership[conversation] = nil
         drafts[conversation] = nil
     }
@@ -765,7 +868,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         conversations.insert(
             ChatSummary(id: id, title: title, isGroup: isGroup, people: picked, preview: "", date: Date()), at: 0
         )
-        history[id] = []
+        setHistory([], for: id)
         membership[id] = [ChatMember(person: me, isAdmin: isGroup, isMe: true)]
             + picked.map { ChatMember(person: $0, isAdmin: false, isMe: false) }
         return id
@@ -804,8 +907,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
         // Several changes in a row are one line, the last.
         if let last = history[conversation]?.last, last.kind == .notice, last.isOwn, last.text.hasSuffix("the group photo.") {
             history[conversation]?.removeLast()
+            if Self.isHiddenOrQuotesHidden(last) { recomputeHiddenHint(for: conversation) }
         }
-        history[conversation, default: []].append(ChatMessage(id: UUID(), kind: .notice, sender: me, isOwn: true, text: line, date: Date()))
+        appendMessage(ChatMessage(id: UUID(), kind: .notice, sender: me, isOwn: true, text: line, date: Date()), to: conversation)
         return .changed
     }
 
@@ -858,7 +962,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             }
             messages += held[person]?[summary.id] ?? []
             messages.sort { $0.date < $1.date }
-            history[summary.id] = messages
+            setHistory(messages, for: summary.id)
             refreshSummary(summary.id)
         }
         held[person] = nil
@@ -882,12 +986,213 @@ public final class MessagesFixtureModel: MessagesUIModel {
         return card
     }
 
+    // MARK: Scroll (the `scroll` scenario)
+
+    @ObservationIgnored private var scrollPlay: Task<Void, Never>?
+    /// The `scrollDeep` scenario: the earlier pages are never let go (`dropEarlier`).
+    @ObservationIgnored private var keepsWholeHistory = false
+    #if DEBUG
+    /// Set once the first own send in `Conversation.longGroup` stops `scrollPlay`
+    /// (`scrollQuietAfterSend`), so visibility changes do not restart arrivals.
+    @ObservationIgnored private var scrollArrivalsStopped = false
+
+    private func stopScrollArrivalsIfNeeded(in conversation: UUID) {
+        guard scenario == .scrollQuietAfterSend, conversation == Conversation.longGroup else { return }
+        scrollArrivalsStopped = true
+        scrollPlay?.cancel()
+        scrollPlay = nil
+    }
+    #endif
+
+    /// A busy group: while it shows, someone writes every 1.5 s (up to 400 messages), so scrolls
+    /// and sends meet messages coming in, and the window slides under them as the store's does.
+    private func playScrollArrivals() {
+        #if DEBUG
+        guard !scrollArrivalsStopped else { return }
+        #endif
+        let conversation = Conversation.longGroup
+        let voices = friends
+        let lines = ["Coming?", "Leaving now", "Haha yes", "Look at this view, the whole valley is clear today and you can see the lake."]
+        scrollPlay = Task { [weak self] in
+            for index in 0..<400 {
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard let self, !Task.isCancelled, !voices.isEmpty else { return }
+                #if DEBUG
+                guard !self.scrollArrivalsStopped else { return }
+                #endif
+                let sender = voices[index % voices.count]
+                let message = ChatMessage(id: UUID(), sender: sender, isOwn: false, text: lines[index % lines.count], date: Date())
+                self.appendMessage(message, to: conversation)
+                self.refreshSummary(conversation)
+            }
+        }
+    }
+
+    private func buildScroll(deep: Bool) {
+        let ivy = ChatPerson(id: Self.id(6), name: "Ivy Tran", handle: "ivy")
+        let sam = ChatPerson(id: Self.id(5), name: "Sam Okafor", handle: "sam")
+        let noor = ChatPerson(id: Self.id(7), name: "Noor Haddad", handle: "noor")
+        let leo = ChatPerson(id: Self.id(2), name: "Leo Park", handle: "leo")
+        friends = [ivy, sam, noor, leo]
+        let people = [ivy, sam, noor, leo]
+        let messages = Self.longGroupHistory(count: 3000, me: me, people: people, end: now)
+        add(Conversation.longGroup, title: "Trail crew", people: people, group: true, messages: messages, pinned: true)
+        setWindow(deep ? messages.count : Self.windowPage, for: Conversation.longGroup)
+        conversations.sort { $0.date > $1.date }
+    }
+
+    /// A long group's history, oldest first, ending a minute before `end`: five voices, a message
+    /// every 7 minutes and two quiet hours after every 25th (a time line), short and long lines, a photo or
+    /// two every 13th, a card every 9th, a quote every 11th, reactions every 5th and a mention
+    /// every 7th. The same every time, for measures that compare runs.
+    static func longGroupHistory(count: Int, me: ChatPerson, people: [ChatPerson], end: Date) -> [ChatMessage] {
+        let lines = [
+            "On my way", "Did anyone check the weather for Sunday?", "Yes", "Not yet, tonight",
+            "That makes sense. I think the second loop is better, because it keeps us off the main road until the bridge and the climb after it is shaded.",
+            "Ha", "Okay", "Let me check and get back to you in a bit", "👍", "Where are you?", "Two minutes away",
+            "I looked at the map again this morning and the trail after the lake is closed until spring, so we turn back at the hut.",
+        ]
+        let voices = [me] + people
+        let thumbs = (0..<6).map { FixturePictures.jpeg(index: $0, aspect: 1.2, width: 24) }
+        var messages: [ChatMessage] = []
+        messages.reserveCapacity(count)
+        // Two hours of quiet after every 25th message: a time line between them.
+        func offset(_ index: Int) -> TimeInterval { 420 * Double(index) + 7200 * Double(index / 25) }
+        let start = end.addingTimeInterval(-60 - offset(count))
+        for index in 0..<count {
+            let sender = voices[(index / 2 + index % 3) % voices.count]
+            let own = sender == me
+            let messageID = Self.id(200_000 + index)
+            let card = index % 9 == 4 ? Self.cards[index / 9 % Self.cards.count] : nil
+            var text = card == nil ? lines[index % lines.count] : ""
+            var mention: ChatPerson?
+            if index % 7 == 3, card == nil {
+                mention = people[index % people.count]
+                text = "\(mention!.name), " + text
+            }
+            var message = ChatMessage(
+                id: messageID, sender: sender, isOwn: own, text: text, card: card, date: start.addingTimeInterval(offset(index)), delivery: own ? .read : nil
+            )
+            if index % 13 == 6 {
+                let photos = index % 2 == 0 ? 2 : 1
+                message.media = (0..<photos).map { item in
+                    ChatMedia(id: "\(messageID.uuidString)/\(item)", index: item, kind: .photo, aspect: item == 0 ? 1.2 : 0.75, thumb: thumbs[(index + item) % 6])
+                }
+                message.text = index % 4 == 0 ? "From the top" : ""
+            }
+            if let mention { message.mentions = [ChatMention(person: mention.id, handle: mention.handle, range: NSRange(location: 0, length: (mention.name as NSString).length), name: mention.name, isMe: false)] }
+            if index % 11 == 5, let quoted = messages.dropLast(2).last { message.quote = ChatQuote(of: quoted) }
+            if index % 5 == 2 { message.reactions = [ChatReaction(emoji: "👍", count: 1 + index % 3, isMine: index % 2 == 0)] }
+            messages.append(message)
+        }
+        return messages
+    }
+
     // MARK: Internals
+
+    /// Tests: the whole history, whatever window is read.
+    func allMessagesForTests(in conversation: UUID) -> [ChatMessage] { history[conversation] ?? [] }
+
+    /// Tests: who the conversation shows as typing.
+    func setTypingForTests(_ people: [ChatPerson], in conversation: UUID) {
+        update(conversation) { $0.typing = people }
+    }
 
     /// Tests: a conversation's whole history, as the store would hand it.
     func replaceHistory(_ messages: [ChatMessage], in conversation: UUID) {
-        history[conversation] = messages
+        setHistory(messages, for: conversation)
         refreshSummary(conversation)
+    }
+
+    nonisolated private static func isHiddenOrQuotesHidden(_ message: ChatMessage) -> Bool {
+        message.isHidden || message.quote?.isHidden == true
+    }
+
+    private func visibleSlice(of conversation: UUID) -> ArraySlice<ChatMessage> {
+        guard let all = history[conversation] else { return [] }
+        if let limit = windows[conversation], all.count > limit { return all.suffix(max(0, limit)) }
+        return all[...]
+    }
+
+    private func recomputeHiddenHint(for conversation: UUID) {
+        guard history[conversation] != nil else {
+            hiddenHint[conversation] = nil
+            return
+        }
+        hiddenHint[conversation] = visibleSlice(of: conversation).contains(where: Self.isHiddenOrQuotesHidden)
+    }
+
+    private func setHistory(_ messages: [ChatMessage], for conversation: UUID) {
+        history[conversation] = messages
+        recomputeHiddenHint(for: conversation)
+    }
+
+    /// Appends one message and updates `hiddenHint` in O(1) without walking the history (unless a
+    /// hidden message slid out of a windowed conversation).
+    private func appendMessage(_ message: ChatMessage, to conversation: UUID, growsWindow: Bool = false) {
+        let beforeCount = history[conversation]?.count ?? 0
+        let dropped: ChatMessage?
+        if growsWindow, let limit = windows[conversation] {
+            windows[conversation] = limit + 1
+            dropped = nil
+        } else if let limit = windows[conversation], limit > 0, beforeCount >= limit {
+            dropped = history[conversation]?[beforeCount - limit]
+        } else {
+            dropped = nil
+        }
+        history[conversation, default: []].append(message)
+        if let limit = windows[conversation], limit <= 0 {
+            hiddenHint[conversation] = false
+            return
+        }
+        if Self.isHiddenOrQuotesHidden(message) {
+            hiddenHint[conversation] = true
+        } else if let current = hiddenHint[conversation] {
+            if current, let dropped, Self.isHiddenOrQuotesHidden(dropped) {
+                recomputeHiddenHint(for: conversation)
+            }
+        } else if beforeCount == 0 {
+            hiddenHint[conversation] = false
+        }
+    }
+
+    private func setWindow(_ newLimit: Int, for conversation: UUID) {
+        let oldLimit = windows[conversation]
+        windows[conversation] = newLimit
+        guard let all = history[conversation] else { return }
+        let oldStart = oldLimit.map { max(0, all.count - max(0, $0)) } ?? 0
+        let newStart = max(0, all.count - max(0, newLimit))
+        guard newStart != oldStart else { return }
+        if newStart < oldStart {
+            if hiddenHint[conversation] == true { return }
+            if hiddenHint[conversation] == false {
+                if all[newStart..<oldStart].contains(where: Self.isHiddenOrQuotesHidden) {
+                    hiddenHint[conversation] = true
+                }
+            } else {
+                recomputeHiddenHint(for: conversation)
+            }
+        } else {
+            if hiddenHint[conversation] == false { return }
+            if hiddenHint[conversation] == true {
+                if all[oldStart..<newStart].contains(where: Self.isHiddenOrQuotesHidden) {
+                    recomputeHiddenHint(for: conversation)
+                }
+            } else {
+                recomputeHiddenHint(for: conversation)
+            }
+        }
+    }
+
+    private func updateHiddenHint(for conversation: UUID, index: Int, becameHidden: Bool) {
+        guard let all = history[conversation] else { return }
+        let start = windows[conversation].map { max(0, all.count - max(0, $0)) } ?? 0
+        guard index >= start else { return }
+        if becameHidden {
+            hiddenHint[conversation] = true
+        } else if hiddenHint[conversation] == true {
+            recomputeHiddenHint(for: conversation)
+        }
     }
 
     private func update(_ conversation: UUID, _ change: (inout ChatSummary) -> Void) {
@@ -895,29 +1200,35 @@ public final class MessagesFixtureModel: MessagesUIModel {
         change(&conversations[index])
     }
 
-    private func change(_ message: UUID, in conversation: UUID, _ change: (inout ChatMessage) -> Void) {
+    private func change(_ message: UUID, in conversation: UUID, _ mutate: (inout ChatMessage) -> Void) {
         guard let index = history[conversation]?.lastIndex(where: { $0.id == message }) else { return }
-        change(&history[conversation]![index])
+        let before = Self.isHiddenOrQuotesHidden(history[conversation]![index])
+        mutate(&history[conversation]![index])
+        let after = Self.isHiddenOrQuotesHidden(history[conversation]![index])
+        if before != after { updateHiddenHint(for: conversation, index: index, becameHidden: after) }
         if index == (history[conversation]?.count ?? 0) - 1 { refreshSummary(conversation) }
     }
 
     private func note(_ text: String, in conversation: UUID) {
-        history[conversation, default: []].append(
-            ChatMessage(id: UUID(), kind: .notice, sender: me, isOwn: true, text: text, date: Date())
-        )
+        appendMessage(ChatMessage(id: UUID(), kind: .notice, sender: me, isOwn: true, text: text, date: Date()), to: conversation)
     }
 
     /// The list's row follows the conversation's last message.
     private func refreshSummary(_ conversation: UUID) {
         guard let last = history[conversation]?.last(where: { $0.kind != .notice }) else {
-            return update(conversation) { $0.preview = "" }
+            return update(conversation) {
+                $0.preview = ""
+                $0.hiddenMessageIDs = []
+            }
         }
         update(conversation) { summary in
             summary.preview = Self.preview(last, inGroup: summary.isGroup, hidesMedia: summary.hidesMedia)
             summary.date = last.date
             summary.isWaitingToSend = last.isOwn && last.delivery == .sending
             summary.hasFailed = last.isOwn && last.delivery == .failed
-            summary.hiddenMessageIDs = Set((self.history[conversation] ?? []).filter(\.isHidden).map(\.id))
+            summary.hiddenMessageIDs = self.windows[conversation] == nil && self.hiddenHint[conversation] == false
+                ? []
+                : Set((self.history[conversation] ?? []).filter(\.isHidden).map(\.id))
         }
         // The conversation with the newest message leads the list.
         conversations.sort { $0.date > $1.date }
@@ -1001,6 +1312,8 @@ extension MessagesFixtureModel {
         public static let bookClub = MessagesFixtureModel.id(108)
         /// The pending scenario's request Gabriela has not accepted.
         public static let gabriela = MessagesFixtureModel.id(110)
+        /// The scroll scenario's long group.
+        public static let longGroup = MessagesFixtureModel.id(111)
         /// The previews scenario's one conversation.
         public static let previews = MessagesFixtureModel.id(111)
         /// The seen scenario's nine-person group.
@@ -1031,7 +1344,7 @@ extension MessagesFixtureModel {
     private func buildPreviews() {
         let mia = ChatPerson(id: Self.id(3), name: "Mia Chen", handle: "mia")
         friends = [mia]
-        history[Conversation.previews] = []
+        setHistory([], for: Conversation.previews)
         membership[Conversation.previews] = []
         conversations.append(ChatSummary(
             id: Conversation.previews, title: mia.name, isGroup: false, people: [mia], preview: "", date: now
@@ -1043,17 +1356,17 @@ extension MessagesFixtureModel {
                 let card = await builder.build(url).card
                 guard let self, !Task.isCancelled else { return }
                 let own = index % 2 == 0
-                self.history[Conversation.previews, default: []].append(ChatMessage(
+                self.appendMessage(ChatMessage(
                     id: Self.id(9300 + index), sender: own ? self.me : mia, isOwn: own, text: "", card: card,
                     date: self.now.addingTimeInterval(Double(index) * 60), delivery: own ? .delivered : nil
-                ))
+                ), to: Conversation.previews)
                 self.refreshSummary(Conversation.previews)
             }
             guard let self else { return }
-            self.history[Conversation.previews, default: []].append(ChatMessage(
+            self.appendMessage(ChatMessage(
                 id: Self.id(9399), sender: mia, isOwn: false, text: "Previews ready",
                 date: self.now.addingTimeInterval(Double(Self.previewLinks.count) * 60)
-            ))
+            ), to: Conversation.previews)
             self.refreshSummary(Conversation.previews)
         }
     }
@@ -1303,7 +1616,7 @@ extension MessagesFixtureModel {
                 thumb: FixturePictures.jpeg(index: 2, aspect: 1.5, width: 24)
             ),
         ]
-        history[Conversation.gabriela] = [link, text, photo]
+        setHistory([link, text, photo], for: Conversation.gabriela)
         var summary = ChatSummary(
             id: Conversation.gabriela, title: gabriela.name, isGroup: false, people: [gabriela], preview: "", date: photo.date
         )
@@ -1325,13 +1638,13 @@ extension MessagesFixtureModel {
         }
         // Leo's DM (a friend the user verified): the change, then the user's message that waits
         // for Accept.
-        history[Conversation.leo, default: []].append(keyRow(9101, leo, morning, pending: true))
+        appendMessage(keyRow(9101, leo, morning, pending: true), to: Conversation.leo)
         var waiting = ChatMessage(
             id: Self.id(9102), sender: me, isOwn: true, text: "Did you get home ok", date: morning.addingTimeInterval(240),
             delivery: .waitingForAccept
         )
         waiting.notDeliveredTo = [leo.name]
-        history[Conversation.leo, default: []].append(waiting)
+        appendMessage(waiting, to: Conversation.leo)
         drafts[Conversation.leo] = nil
         update(Conversation.leo) {
             $0.draft = nil
@@ -1346,7 +1659,7 @@ extension MessagesFixtureModel {
             group.insert(keyRow(9104, leo, group[index].date.addingTimeInterval(-60), pending: true), at: index)
             let late = group.filter { $0.sender.id == leo.id && !$0.isOwn && $0.kind == .message }
             group.removeAll { $0.sender.id == leo.id && !$0.isOwn && $0.kind == .message }
-            history[Conversation.runClub] = group
+            setHistory(group, for: Conversation.runClub)
             held[leo.id]?[Conversation.runClub] = late
         }
         update(Conversation.runClub) { $0.keyChanged = [leo] }
@@ -1354,7 +1667,7 @@ extension MessagesFixtureModel {
         // says so quietly ("hold only verified friends").
         if var chat = history[Conversation.dad], chat.count >= 2 {
             chat.insert(keyRow(9105, dad, chat[1].date.addingTimeInterval(-600), pending: false, quiet: true), at: 1)
-            history[Conversation.dad] = chat
+            setHistory(chat, for: Conversation.dad)
         }
         refreshSummary(Conversation.leo)
     }
@@ -1387,7 +1700,7 @@ extension MessagesFixtureModel {
         _ id: UUID, title: String, people: [ChatPerson], group: Bool = false, admin: Bool = false, messages: [ChatMessage],
         unread: Int = 0, pinned: Bool = false, mutedUntil: Date? = nil
     ) {
-        history[id] = messages
+        setHistory(messages, for: id)
         membership[id] = [ChatMember(person: me, isAdmin: admin, isMe: true)]
             + people.map { ChatMember(person: $0, isAdmin: false, isMe: false) }
         let last = messages.last { $0.kind != .notice }
@@ -1598,7 +1911,7 @@ extension MessagesFixtureModel {
             }
             messages = older + messages
         }
-        history[MediaConversation.ivy] = messages
+        setHistory(messages, for: MediaConversation.ivy)
         refreshSummary(MediaConversation.ivy)
     }
 

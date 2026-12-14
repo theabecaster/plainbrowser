@@ -238,14 +238,22 @@ struct SearchSheetScrollTests {
         #expect(abs(sheet.rowsScroll.contentSize.height - FavoritesStrip.height) < 0.5)
     }
 
-    /// Browse for Me lives inside the scroll content above the first suggestion row, and keeps its
-    /// reserved place when the text turns into an address so suggestions do not move.
+    /// Browse for Me lives inside the scroll content above the first suggestion row while shown,
+    /// and collapses its space completely when it leaves (for example when the text turns into an
+    /// address) so suggestions move back up with no blank gap.
     @Test func browseForMeScrollsInsideRowsScrollAboveSuggestions() {
         let (window, sheet) = makeSheet(cardHeight: 220)
         defer { window.isHidden = true }
 
-        sheet.setBrowseForMe(reserved: true, query: "swift")
-        sheet.show(makeSuggestions("swift"))
+        let suggestions = makeSuggestions("swift")
+        sheet.show(suggestions)
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+        let firstRowWithoutBrowse = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
+        let heightWithoutBrowse = sheet.rowsScroll.contentSize.height
+
+        sheet.setBrowseForMe(query: "swift")
+        sheet.show(suggestions)
         sheet.applyPendingNow()
         window.layoutIfNeeded()
 
@@ -258,15 +266,87 @@ struct SearchSheetScrollTests {
         let firstRowFrame = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
         #expect(browseFrame.height >= Metrics.rowHeight - 0.5)
         #expect(browseFrame.maxY <= firstRowFrame.minY)
+        #expect(abs(sheet.header.bounds.height - browseFrame.height) < 0.5)
+        #expect(abs(sheet.rowsScroll.contentSize.height - (heightWithoutBrowse + browseFrame.height)) < 0.5)
 
-        sheet.setBrowseForMe(reserved: true, query: nil)
+        sheet.setBrowseForMe(query: nil)
+        sheet.show(makeSuggestions("swift.com"))
         sheet.applyPendingNow()
         window.layoutIfNeeded()
+
+        let headerFrame = sheet.header.convert(sheet.header.bounds, to: sheet.rowsScroll)
         let firstRowAfterAddress = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
-        #expect(!sheet.browseRow.isHidden)
         #expect(sheet.browseRow.alpha == 0)
+        #expect(sheet.browseRow.query == nil)
         #expect(!sheet.browseRow.isUserInteractionEnabled)
-        #expect(firstRowAfterAddress.minY == firstRowFrame.minY, "reserved place keeps suggestions still")
+        #expect(sheet.browseRow.accessibilityElementsHidden)
+        #expect(abs(sheet.header.bounds.height) < 0.5, "header height must be zero with no favorites")
+        #expect(abs(firstRowAfterAddress.minY - headerFrame.minY) < 0.5, "first suggestion must sit at the header's top with no blank space")
+        #expect(abs(firstRowAfterAddress.minY - firstRowWithoutBrowse.minY) < 0.5, "first suggestion must sit where it would with no Browse for Me")
+        #expect(abs(sheet.rowsScroll.contentSize.height - heightWithoutBrowse) < 0.5)
+    }
+
+    /// When the favorites strip leaves (typing starts or favorites empty), the header collapses
+    /// to zero height, suggestions sit at the header's top with no blank space, and a scrolled
+    /// offset clamps to the shorter content.
+    @Test func favoritesLeavingLeavesNoBlankSpace() {
+        let (window, sheet) = makeSheet(cardHeight: 220)
+        defer { window.isHidden = true }
+
+        let focus = makeSuggestions("focus")
+        sheet.show(focus)
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+        let firstRowWithoutFavorites = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
+        let heightWithoutFavorites = sheet.rowsScroll.contentSize.height
+
+        sheet.setFavorites([FavoritePage(url: URL(string: "https://example.com")!, title: "Example")])
+        sheet.setFavoritesAllowed(true)
+        sheet.show(focus)
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+        let firstRowWithFavorites = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
+        #expect(abs(sheet.header.bounds.height - FavoritesStrip.height) < 0.5)
+        #expect(firstRowWithFavorites.minY >= FavoritesStrip.height - 0.5)
+
+        sheet.setFavoritesAllowed(false)
+        sheet.show(makeSuggestions("typed"))
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+
+        let headerFrame = sheet.header.convert(sheet.header.bounds, to: sheet.rowsScroll)
+        let firstRowAfterDisallow = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
+        #expect(sheet.favoritesStrip.alpha == 0)
+        #expect(!sheet.favoritesStrip.isUserInteractionEnabled)
+        #expect(sheet.favoritesStrip.accessibilityElementsHidden)
+        #expect(abs(sheet.header.bounds.height) < 0.5, "header height must be zero after favorites leave")
+        #expect(abs(firstRowAfterDisallow.minY - headerFrame.minY) < 0.5, "first suggestion must sit at the header's top with no blank space")
+        #expect(abs(firstRowAfterDisallow.minY - firstRowWithoutFavorites.minY) < 0.5)
+        #expect(abs(sheet.rowsScroll.contentSize.height - heightWithoutFavorites) < 0.5)
+
+        sheet.setFavoritesAllowed(true)
+        sheet.show(focus)
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+        let maxOffsetBefore = sheet.rowsScroll.contentSize.height - sheet.rowsScroll.bounds.height
+        #expect(maxOffsetBefore > 0)
+        sheet.rowsScroll.contentOffset = CGPoint(x: 0, y: maxOffsetBefore)
+
+        sheet.setFavorites([])
+        sheet.show(focus)
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+
+        let headerFrameAfterEmpty = sheet.header.convert(sheet.header.bounds, to: sheet.rowsScroll)
+        let firstRowAfterEmpty = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
+        let maxOffsetAfter = max(0, sheet.rowsScroll.contentSize.height - sheet.rowsScroll.bounds.height)
+        #expect(sheet.favoritesStrip.alpha == 0)
+        #expect(!sheet.favoritesStrip.isUserInteractionEnabled)
+        #expect(sheet.favoritesStrip.accessibilityElementsHidden)
+        #expect(abs(sheet.header.bounds.height) < 0.5, "header height must be zero when favorites empty")
+        #expect(abs(firstRowAfterEmpty.minY - headerFrameAfterEmpty.minY) < 0.5)
+        #expect(abs(sheet.rowsScroll.contentSize.height - heightWithoutFavorites) < 0.5)
+        #expect(sheet.rowsScroll.contentOffset.y <= maxOffsetAfter + 0.5, "contentOffset must clamp to the shorter list")
     }
 
     /// `gestureRecognizerShouldBegin` for pull-to-close from the favorites strip or Browse for Me
@@ -302,7 +382,7 @@ struct SearchSheetScrollTests {
 
         sheet.rowsScroll.contentOffset = .zero
         sheet.setFavoritesAllowed(false)
-        sheet.setBrowseForMe(reserved: true, query: "swift")
+        sheet.setBrowseForMe(query: "swift")
         sheet.show(makeSuggestions("swift"))
         sheet.applyPendingNow()
         window.layoutIfNeeded()
@@ -332,13 +412,13 @@ struct SearchSheetScrollTests {
         var atTopSameLead = makeSuggestions("atTop")
         atTopSameLead[0] = .search("alpha 0")
         sheet.setFavoritesAllowed(false)
-        sheet.setBrowseForMe(reserved: true, query: "alpha")
+        sheet.setBrowseForMe(query: "alpha")
         sheet.show(atTopSameLead)
         sheet.applyPendingNow()
         window.layoutIfNeeded()
         #expect(sheet.rowsScroll.contentOffset.y == 0, "header change at top with same first suggestion stays at top")
 
-        sheet.setBrowseForMe(reserved: false, query: nil)
+        sheet.setBrowseForMe(query: nil)
         sheet.setFavoritesAllowed(true)
         sheet.show(makeSuggestions("delta"))
         sheet.applyPendingNow()
@@ -350,12 +430,12 @@ struct SearchSheetScrollTests {
         var sameLead = makeSuggestions("beta")
         sameLead[0] = .search("delta 0")
         sheet.setFavoritesAllowed(false)
-        sheet.setBrowseForMe(reserved: true, query: "delta")
+        sheet.setBrowseForMe(query: "delta")
         sheet.show(sameLead)
         sheet.applyPendingNow()
         #expect(sheet.rowsScroll.contentOffset.y == 80, "header change with same first suggestion keeps offset")
 
-        sheet.setBrowseForMe(reserved: false, query: nil)
+        sheet.setBrowseForMe(query: nil)
         sheet.setFavoritesAllowed(true)
         sheet.show(makeSuggestions("gamma"))
         sheet.applyPendingNow()
@@ -382,7 +462,7 @@ struct SearchSheetScrollTests {
         #expect(sheet.browseRow.isHidden)
 
         sheet.setFavoritesAllowed(false)
-        sheet.setBrowseForMe(reserved: true, query: "a")
+        sheet.setBrowseForMe(query: "a")
         sheet.applyPendingNow()
         window.layoutIfNeeded()
 
@@ -424,7 +504,8 @@ struct SearchSheetScrollTests {
         defer { window.isHidden = true }
 
         let suggestions = makeSuggestions("swift", count: 4)
-        sheet.setBrowseForMe(reserved: true, query: "swift")
+        #expect(sheet.setBrowseForMe(query: "swift"))
+        #expect(!sheet.setBrowseForMe(query: "swift"))
         sheet.show(suggestions)
         sheet.applyPendingNow()
         window.layoutIfNeeded()
@@ -439,7 +520,8 @@ struct SearchSheetScrollTests {
         #expect(browseHeight >= Metrics.rowHeight - 0.5)
         #expect(firstRowBefore.minY >= browseHeight - 0.5)
 
-        sheet.setBrowseForMe(reserved: false, query: nil)
+        #expect(sheet.setBrowseForMe(query: nil))
+        #expect(!sheet.setBrowseForMe(query: nil))
         sheet.applyHeaderNow()
         window.layoutIfNeeded()
 

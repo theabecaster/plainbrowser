@@ -264,8 +264,9 @@ struct ResetProofTests {
         old.secrets.refusesRead = nil
 
         #expect(boundary.isCommitted, "Sign Out did not reach the .keepPending commit boundary")
-        #expect(await old.engine.pendingSignOutIDs() == [id], "the pending sign-out was not listed")
-        #expect(PendingSignOuts.read(in: directory) == [id], "the pending sign-out was not written to disk")
+        let pendingIDs = try await old.engine.readPendingSignOutIDs()
+        #expect(pendingIDs == [id], "the pending sign-out was not listed")
+        #expect(try PendingSignOuts.readChecked(in: directory) == [id], "the pending sign-out was not written to disk")
 
         // Next start on the same durable storage: the session is erased locally.
         await server.fail("/v1/devices/me/push", times: 0)
@@ -283,7 +284,8 @@ struct ResetProofTests {
         #expect(await restarted.session == nil, "the session remained locally after the next start")
         #expect(try old.secrets.read(.session) == nil, "the session token remained after the next start")
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
-        #expect(await restarted.pendingSignOutIDs().isEmpty, "the pending sign-out did not drain on the next start")
+        let restartedPendingIDs = try await restarted.readPendingSignOutIDs()
+        #expect(restartedPendingIDs.isEmpty, "the pending sign-out did not drain on the next start")
     }
 
     /// Sign Out whose new pending sign-out cannot be read back (the Keychain refuses reads of
@@ -342,13 +344,14 @@ struct ResetProofTests {
         await server.fail("/v1/devices/me/push", times: 1000)
         try await old.engine.signOut()
         await old.engine.leavingTask?.value
-        let pending = await old.engine.pendingSignOutIDs()
+        let pending = try await old.engine.readPendingSignOutIDs()
         #expect(pending.count == 1)
         await server.fail("/v1/devices/me/push", times: 0)
         old.secrets.refusesRead = Self.refusing(["signOut"])
         await old.engine.retryPendingSignOut()
         old.secrets.refusesRead = nil
-        #expect(await old.engine.pendingSignOutIDs() == pending, "the refused read dropped the pending sign-out")
+        let remainingPending = try await old.engine.readPendingSignOutIDs()
+        #expect(remainingPending == pending, "the refused read dropped the pending sign-out")
         #expect(try pending.allSatisfy { try old.secrets.read(.signOutToken($0)) != nil }, "the refused read deleted the token")
         await old.engine.retryPendingSignOut()
         #expect(try proofs(old, account) == [oldToken])
@@ -452,7 +455,8 @@ struct ResetProofTests {
         await server.setEndsOnPushUnregister(true)
         try await old.engine.signOut()
         await old.engine.leavingTask?.value
-        #expect(await old.engine.pendingSignOutIDs().isEmpty, "the sign-out did not finish")
+        let pendingIDs = try await old.engine.readPendingSignOutIDs()
+        #expect(pendingIDs.isEmpty, "the sign-out did not finish")
         await old.engine.checkEndedAccount()
         #expect(try proofs(old, account) == [oldToken], "the 204 dropped the proof")
     }
@@ -657,7 +661,8 @@ struct ResetProofTests {
         try await old.engine.signOut()
         await old.engine.leavingTask?.value
         try await old.engine.signInForDevelopment(name: "ana")
-        #expect(await old.engine.pendingSignOutIDs().count == 1, "the sign-out was meant to wait")
+        let pendingIDs = try await old.engine.readPendingSignOutIDs()
+        #expect(pendingIDs.count == 1, "the sign-out was meant to wait")
         // Held first, then answered: no pass gets its answer unheld.
         await server.holdAnswers(push)
         await server.fail(push, times: 0)
@@ -691,7 +696,8 @@ struct ResetProofTests {
         // its tokens (mutation R7b).
         #expect(await server.count(devices) == asked, "the Start Fresh went on without its tokens")
         #expect(try new.secrets.deviceKey()?.publicKey == key, "a device key was written")
-        #expect(await new.engine.session?.enrollmentKey == enrollment, "the enrollment's state changed")
+        let currentEnrollment = await new.engine.session?.enrollmentKey
+        #expect(currentEnrollment == enrollment, "the enrollment's state changed")
         #expect(try new.secrets.pendingAccountKey(account) == nil)
     }
 
@@ -956,7 +962,8 @@ struct ResetProofTests {
         await server.releaseAnswers(signOut)
         try await signingIn.value
         await phone.engine.leavingTask?.value
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty, "the sign-out's answer never landed")
+        let pendingIDs = try await phone.engine.readPendingSignOutIDs()
+        #expect(pendingIDs.isEmpty, "the sign-out's answer never landed")
         #expect(try phone.secrets.resetProofNames().isEmpty, "a late answer brought Ana's token back")
     }
 
@@ -1009,9 +1016,9 @@ struct ResetProofTests {
         await server.hold(profile)
         let leaving = Task { try await phone.engine.signOut() }
         try await eventually("the flush waits") { await server.waitingCount(profile) > 0 }
-        let epoch = await phone.engine.sessionEpoch
+        let generation = await phone.engine.currentSessionKey.generation
         let signingIn = Task { try await phone.engine.signInForDevelopment(name: "ana") }
-        try await eventually("signed in again") { await phone.engine.sessionEpoch > epoch }
+        try await eventually("signed in again") { await phone.engine.currentSessionKey.generation > generation }
         await server.release(profile)
         try await signingIn.value
         if case .failure(let error) = await leaving.result {
@@ -1052,7 +1059,7 @@ struct ResetProofTests {
         await engine.checkEndedAccount()
         await engine.retryPendingSignOut()
         #expect(try Self.proofs(old.secrets, account) == [oldToken])
-        #expect(PendingSignOuts.read(in: directory).isEmpty)
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
     }
 
     /// A Start Fresh that cannot read the proofs fails before anything changes; it never goes
@@ -1095,11 +1102,11 @@ struct ResetProofTests {
         try PendingSignOuts.write([id], in: directory)
         other.secrets.refusesWrite = Self.refusing(["vault"])
         await other.engine.retryPendingSignOut()
-        #expect(PendingSignOuts.read(in: directory) == [id], "still pending")
+        #expect(try PendingSignOuts.readChecked(in: directory) == [id], "still pending")
         other.secrets.refusesWrite = nil
         await other.engine.retryPendingSignOut()
         #expect(try proofs(other, account) == [oldToken])
-        #expect(PendingSignOuts.read(in: directory).isEmpty)
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
     }
 
     /// An older build's offline Sign Out after the run's first Start Fresh (review rx-code15/
@@ -1123,7 +1130,7 @@ struct ResetProofTests {
         let push = "/v1/devices/me/push"
         await server.fail(push, times: 1000)
         await other.engine.retryPendingSignOut()
-        #expect(PendingSignOuts.read(in: directory) == [id], "an unanswered sign-out stays pending")
+        #expect(try PendingSignOuts.readChecked(in: directory) == [id], "an unanswered sign-out stays pending")
         #expect(try ResetProofVault(other.secrets).holds(oldToken), "the offline try left the token outside the vault")
         await server.fail(push, times: 0)
         let (engine, again, suite) = try Self.reinstalled(other.secrets, server: server)
@@ -1159,7 +1166,7 @@ struct ResetProofTests {
         await engine.checkEndedAccount()
         await engine.retryPendingSignOut()
         #expect(try Self.proofs(store, account) == [oldToken], "the reinstall lost the older build's proof")
-        #expect(PendingSignOuts.read(in: directory).isEmpty, "the sign-out was never finished")
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty, "the sign-out was never finished")
     }
 
     /// A pending sign-out of an account other than the one signed in here: its answer's proof is
@@ -1178,7 +1185,7 @@ struct ResetProofTests {
         try ben.secrets.write(.signOutToken(id), oldToken)
         try PendingSignOuts.write([id], in: directory)
         await ben.engine.retryPendingSignOut()
-        #expect(PendingSignOuts.read(in: directory).isEmpty)
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
         #expect(try ben.secrets.resetProofNames().isEmpty)
     }
 
@@ -1540,7 +1547,8 @@ struct ResetProofTests {
         #expect(try new.secrets.localAccountKey(account) == nil, "a local account key was written")
         #expect(try new.secrets.accountKeys(account).isEmpty, "an iCloud account key was written")
         #expect(try new.secrets.deviceKey()?.publicKey == key, "a device key was written")
-        #expect(await new.engine.session?.enrollmentKey == enrollment, "the enrollment's state changed")
+        let currentEnrollment = await new.engine.session?.enrollmentKey
+        #expect(currentEnrollment == enrollment, "the enrollment's state changed")
     }
 
     /// An orphaned `.signOutToken(id)` Keychain item with no entry in the pending list (review
@@ -1553,7 +1561,8 @@ struct ResetProofTests {
         let orphan = try #require(try old.secrets.read(.session))
         let id = try #require(PendingSignOuts.id(of: orphan))
         try new.secrets.write(.signOutToken(id), orphan)
-        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+        let pendingIDs = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingIDs.isEmpty)
         try ResetProofVault(new.secrets).record(orphan, .unknown(account), nowMs: 1_000)
         await new.engine.checkEndedAccount()
         var request = URLRequest(url: Self.base.appending(path: "v1/account/status"))
@@ -1669,7 +1678,11 @@ struct ResetProofTests {
         await restarted.engine.checkEndedAccount()
         await restarted.engine.retryPendingSignOut()
 
-        #expect(try ResetProofVault(secrets).check() == nil, "Ana's stale check credential was not dropped")
+        // F4 (design §7, r1-12): `owed` rebuilt Ben's matching check credential from Ben's leftover
+        // `.session` item (sweeping Ana's stale check to the vault where `account_deleted` dropped
+        // it) before deleting `.session`.
+        #expect(try ResetProofVault(secrets).check() == benToken, "Ben's check credential was not rebuilt from .session")
+        #expect(try secrets.read(.session) == nil, "Ben's ended .session item was not deleted after rebuilding check")
         #expect(try !ResetProofVault(secrets).holds(anaToken), "Ana's deleted token remained in the vault")
 
         let session = await restarted.engine.session
@@ -1684,5 +1697,113 @@ struct ResetProofTests {
         #expect(benProofs.contains(benProof), "Ben's existing proof was deleted")
         #expect(benProofs.contains(benToken), "Ben's ended session proof was deleted")
         try await restarted.engine.closeForTest()
+    }
+
+    /// Design §3 & §13 [r27, r28]: holding Start Fresh's status ask while `setActive(true)` runs
+    /// produces exactly one enrollment POST (the activation waits on the reservation and retires
+    /// with the old session), and when the server refuses Start Fresh, the failure tail restores
+    /// the `.keyMissing` setup step under the new session.
+    @Test func aStartFreshDuringItsStatusAskAndAnActivationRunsOneEnrollment() async throws {
+        let overflowCount = max(1, ResetProofName.sendLimit - ResetProofName.limit + 1)
+
+        // Phase 1: server refuses Start Fresh while an activation races the held status ask.
+        do {
+            let server = FakeServer()
+            let (old, new) = try await phones(server)
+            let account = try #require(ID16(uuidString: await new.accountID))
+            let vault = ResetProofVault(new.secrets)
+            for i in 0..<ResetProofName.limit {
+                let proof = Crypto.random32()
+                try vault.record(proof, .proof(account), nowMs: 1_000 + UInt64(i))
+                await server.endAsProof(Base64URL.encode(proof), of: "ana")
+            }
+            for i in 0..<overflowCount {
+                try vault.record(Crypto.random32(), .unknown(account), nowMs: 2_000 + UInt64(i))
+            }
+
+            await new.engine.setActive(false)
+            await server.refuse("POST /v1/account/identity/replace", times: 1, status: 403, code: "reauth_required")
+            await server.hold("GET /v1/account/status")
+            let replaceBefore = await server.count("POST /v1/account/identity/replace")
+            let devicesBefore = await server.count("POST /v1/devices")
+            let identityBefore = await server.exact("POST /v1/account/identity")
+
+            let failingStartFresh = Task { try await new.engine.replaceAccountKey() }
+            try await eventually("Start Fresh status ask held (failure path)") {
+                let waiting = await server.waitingCount("GET /v1/account/status") >= 1
+                let reserved = await new.engine.enrollTask != nil
+                return waiting && reserved
+            }
+            let activation = Task { await new.engine.setActive(true) }
+            try await eventually("activated while Start Fresh status ask held (failure path)") {
+                await new.engine.active
+            }
+
+            await server.release("GET /v1/account/status")
+            await #expect(throws: MessagesError.reauthRequired) {
+                try await within("refused Start Fresh finishes") { try await failingStartFresh.value }
+            }
+            try await within("first activation finishes") { await activation.value }
+
+            #expect(await server.count("POST /v1/account/identity/replace") == replaceBefore + 1)
+            #expect(await server.count("POST /v1/devices") == devicesBefore)
+            #expect(await server.exact("POST /v1/account/identity") == identityBefore)
+            try await eventually("setup step restored to keyMissing") { await new.probe.setupStep == .keyMissing }
+            #expect(await new.engine.setupStep == .keyMissing)
+            #expect(!(await new.probe.account.isReady))
+
+            for device in [old, new] {
+                await device.engine.setActive(false)
+                await device.probe.stop()
+            }
+        }
+
+        // Phase 2: server accepts Start Fresh while an activation races the held status ask.
+        do {
+            let server = FakeServer()
+            let (old, new) = try await phones(server)
+            let account = try #require(ID16(uuidString: await new.accountID))
+            let vault = ResetProofVault(new.secrets)
+            for i in 0..<ResetProofName.limit {
+                let proof = Crypto.random32()
+                try vault.record(proof, .proof(account), nowMs: 1_000 + UInt64(i))
+                await server.endAsProof(Base64URL.encode(proof), of: "ana")
+            }
+            for i in 0..<overflowCount {
+                try vault.record(Crypto.random32(), .unknown(account), nowMs: 2_000 + UInt64(i))
+            }
+
+            await new.engine.setActive(false)
+            await server.hold("GET /v1/account/status")
+            let replaceBefore = await server.count("POST /v1/account/identity/replace")
+            let devicesBefore = await server.count("POST /v1/devices")
+            let identityBefore = await server.exact("POST /v1/account/identity")
+
+            let succeedingStartFresh = Task { try await new.engine.replaceAccountKey() }
+            try await eventually("Start Fresh status ask held (success path)") {
+                let waiting = await server.waitingCount("GET /v1/account/status") >= 1
+                let reserved = await new.engine.enrollTask != nil
+                return waiting && reserved
+            }
+            let activation = Task { await new.engine.setActive(true) }
+            try await eventually("activated while Start Fresh status ask held (success path)") {
+                await new.engine.active
+            }
+
+            await server.release("GET /v1/account/status")
+            try await within("succeeding Start Fresh finishes") { try await succeedingStartFresh.value }
+            try await within("second activation finishes") { await activation.value }
+
+            #expect(await server.count("POST /v1/account/identity/replace") == replaceBefore + 1)
+            #expect(await server.count("POST /v1/devices") == devicesBefore)
+            #expect(await server.exact("POST /v1/account/identity") == identityBefore)
+            try await eventually("new phone ready") { await new.probe.account.isReady }
+            try await eventually("new phone connected") { await new.probe.connection == .connected }
+
+            for device in [old, new] {
+                await device.engine.setActive(false)
+                await device.probe.stop()
+            }
+        }
     }
 }

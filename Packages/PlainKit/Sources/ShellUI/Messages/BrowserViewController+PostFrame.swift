@@ -157,8 +157,10 @@ extension BrowserViewController {
         if isEditingAddress { endAddressEditing() }
         let tab = session.tabs.newTab(url: Self.postAddress(for: card))
         openPost(card, in: tab)
+        // Loading before it shows, unless the frame is its page: one that only carries its
+        // address stays blank.
+        if !tab.showsPostFrame { tab.load(card.url) }
         show(tab)
-        if tab.url == nil { tab.load(card.url) }
         guard arguments.contains("-PlainPostFrameKill") else { return }
         Task { [weak tab] in
             for _ in 0..<300 {

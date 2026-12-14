@@ -68,28 +68,28 @@ extension MessagesEngine {
     /// still on its way.
     func sendDueNow(within seconds: TimeInterval) async -> Bool {
         await boot()
-        guard store != nil, token != nil, session?.enrolled == true else { return false }
-        if needsCountdownInFlightReset {
-            _ = await attemptCountdownInFlightReset(
-                resetBackoff: false,
-                scheduleRetryOnFailure: true,
-                wakeOutboxOnSuccess: false
-            )
-        }
-        let deadline = ContinuousClock.now + .seconds(seconds)
-        // Cold background launch with a due countdown action and no ServerTime sample yet (G2, F3):
-        // one bounded queue read samples `ServerTime` from the response's `Date` header so the
-        // outbox can dispatch on an engine that was never active.
-        if sampledServerNowMs == nil {
-            let hasCountdownDue = await hasDueCountdownActions()
-            if hasCountdownDue, ContinuousClock.now < deadline, !Task.isCancelled {
-                _ = await drainQueue()
+        return await withSession(orElse: false) {
+            guard store != nil, token != nil, session?.enrolled == true else { return false }
+            if needsCountdownInFlightReset {
+                _ = await attemptCountdownInFlightReset(
+                    resetBackoff: false,
+                    scheduleRetryOnFailure: true,
+                    wakeOutboxOnSuccess: false
+                )
             }
-        }
-        // The drain runs beside the wait, so the deadline bounds the wait even when a send is
-        // slow; at the deadline it is cancelled (an item cut off mid-send stays in the outbox).
-        let drain = MessagesEngine.$batchEpoch.withValue(nil) {
-            Task { [weak self] in
+            let deadline = ContinuousClock.now + .seconds(seconds)
+            // Cold background launch with a due countdown action and no ServerTime sample yet (G2, F3):
+            // one bounded queue read samples `ServerTime` from the response's `Date` header so the
+            // outbox can dispatch on an engine that was never active.
+            if sampledServerNowMs == nil {
+                let hasCountdownDue = await hasDueCountdownActions()
+                if hasCountdownDue, ContinuousClock.now < deadline, !Task.isCancelled {
+                    _ = await drainQueue()
+                }
+            }
+            // The drain runs beside the wait, so the deadline bounds the wait even when a send is
+            // slow; at the deadline it is cancelled (an item cut off mid-send stays in the outbox).
+            let drain = Task { [weak self] in
                 while !Task.isCancelled {
                     // A drain already running (the active loop's) is asked to look again instead.
                     await self?.drainOutbox()
@@ -97,12 +97,12 @@ extension MessagesEngine {
                     try? await Task.sleep(for: .milliseconds(200))
                 }
             }
+            while ContinuousClock.now < deadline, !Task.isCancelled, await dueMessages() > 0 {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            drain.cancel()
+            return await dueMessages() == 0
         }
-        while ContinuousClock.now < deadline, !Task.isCancelled, await dueMessages() > 0 {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        drain.cancel()
-        return await dueMessages() == 0
     }
 
     /// Own messages and reactions (a countdown answer from a notification) that are due or on
@@ -227,13 +227,13 @@ extension MessagesEngine {
                 }
                 // Nothing due now: come back when the earliest wait ends.
                 // Only the active loop is woken; a background send waits in `sendDueNow`.
-                if outboxWake != nil, let next = due?.next, UInt64(next) > now {
+                if let s = scope, s.outboxWake != nil, let next = due?.next, UInt64(next) > now {
+                    let key = Self.bound ?? current.key
                     let wait = Double(UInt64(next) - now) / 1000
-                    MessagesEngine.$batchEpoch.withValue(nil) {
-                        _ = Task { [weak self, sleep = config.sleep] in
-                            await sleep(wait)
-                            await self?.wakeOutbox()
-                        }
+                    _ = Task { [weak self, sleep = config.sleep] in
+                        await sleep(wait)
+                        guard let self else { return }
+                        await self.inSession(key) { await self.wakeOutbox() }
                     }
                 }
                 await publishUnsent()
@@ -290,20 +290,20 @@ extension MessagesEngine {
 
     /// The outbox rests for `messagesWriteRetryDelay` (`outboxResting`), then looks again once.
     func retryOutboxAfterWriteFailure() {
-        guard !outboxResting else { return }
-        outboxResting = true
-        MessagesEngine.$batchEpoch.withValue(nil) {
-            _ = Task { [weak self, sleep = config.sleep] in
-                await sleep(FixedChoices.messagesWriteRetryDelay)
-                await self?.endOutboxRest()
-            }
+        guard let s = scope, !s.outboxResting else { return }
+        let key = Self.bound ?? current.key
+        s.outboxResting = true
+        _ = Task { [weak self, sleep = config.sleep] in
+            await sleep(FixedChoices.messagesWriteRetryDelay)
+            guard let self else { return }
+            await self.inSession(key) { await self.endOutboxRest() }
         }
     }
 
     private func endOutboxRest() {
         outboxResting = false
         if needsCountdownInFlightReset {
-            MessagesEngine.$batchEpoch.withValue(nil) {
+            MessagesEngine.$bound.withValue(nil) {
                 _ = Task { [weak self] in
                     guard let self else { return }
                     let ok = await self.attemptCountdownInFlightReset(
@@ -396,7 +396,7 @@ extension MessagesEngine {
         countdownInFlightResetAttempts += 1
         let epoch = sessionEpoch
         let sleep = config.sleep
-        countdownInFlightResetTask = MessagesEngine.$batchEpoch.withValue(nil) {
+        countdownInFlightResetTask = MessagesEngine.$bound.withValue(nil) {
             Task { [weak self] in
                 await sleep(delay)
                 guard !Task.isCancelled, let self else { return }
@@ -449,7 +449,7 @@ extension MessagesEngine {
     /// Seals (or takes the stored bundle) and posts one item, following api §14's actions.
     /// The only place an outbox item is posted from, and `mayPost` is asked before every post.
     private func deliver(_ item: OutboxItem) async -> SendOutcome {
-        guard let token else { return .stop }
+        guard let s = scope, let token = s.token else { return .stop }
         // An item with no answer yet resends the identical stored bundle (the reseal rule).
         var bundle: Wire.BundleRequest? = item.state == .sealed ? item.bundle.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) } : nil
         if let actionLc = item.countdownActionLc {
@@ -471,17 +471,20 @@ extension MessagesEngine {
         // server that is behind, a fork) or a key change: api §14 `devices_changed`.
         var leftOut = Set<ID16>()
         for _ in 0..<4 {
+            guard s.live, s.token == token else { return .stop }
             if bundle == nil {
                 do { bundle = try await seal(item, leaving: leftOut) } catch let refusal as SealRefusal {
                     switch refusal {
                     case .offline: return .retry(after: nil)
                     case .cannotSend(let why): return .failed(why)
                     case .waitForKey(let accounts): return .waitForKey(accounts)
+                    case .stopped: return .stop
                     }
                 } catch { return .failed("seal") }
                 // Countdowns tier B: the metadata rides beside the envelopes, outside the hash.
                 bundle?.countdown = item.content.countdownStart
                 bundle?.countdownChange = item.content.countdownChange
+                guard s.live, s.token == token else { return .stop }
                 // The item is marked sealed before anything is posted; one removed meanwhile
                 // (an unsend before it left) is not sent.
                 guard let bundle, let data = try? Wire.encode(bundle) else { return .gone }
@@ -491,14 +494,18 @@ extension MessagesEngine {
                 case nil: return .notStored
                 }
             }
+            guard s.live, s.token == token else { return .stop }
             guard let request = bundle else { return .failed("seal") }
             // This account's name and photo go to a DM only once its accept counts (protocol
             // §10A): decided here, as the last thing before the post, for a stored bundle too.
             guard await mayPost(item) else { return .waitForAccept }
+            guard s.live, s.token == token else { return .stop }
             do {
                 let answer: Wire.BundleResponse = try await api.call("POST", "/v1/bundles", token: token, body: request)
                 return .sent(seq: answer.seq, at: answer.acceptedAt, excluded: request.excluded)
             } catch {
+                guard s.live, s.token == token else { return .stop }
+                if case .noLocalToken = error { return .stop }
                 if error.isUnknownOutcome { return .retry(after: nil) }
                 let wire = error.wire
                 switch error.code ?? "" {
@@ -513,8 +520,10 @@ extension MessagesEngine {
                     let head = wire.membershipVersion ?? 0
                     let newer = commits.filter { $0.commit.newVersion > chain.sendState.version }
                     let ready = await prepareOutOfBandActors(newer)
+                    guard s.live, s.token == token else { return .stop }
                     if !ready || newer.contains(where: { currentActorKey($0.commit.actorAccount, $0.commit.actorDevice) == nil }) {
                         _ = await drainQueue()
+                        guard s.live, s.token == token else { return .stop }
                         guard let caughtUp = await self.chain(of: item.conversation), caughtUp.sendState.version >= head else { return .retry(after: nil) }
                         bundle = nil
                         break
@@ -522,7 +531,7 @@ extension MessagesEngine {
                     let decision = chain.handleStale(
                         headVersion: head, commits: commits, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }
                     )
-                    chains[item.conversation] = chain
+                    s.chains[item.conversation] = chain
                     guard decision == .reseal else { return .failed("cannot_verify") }
                     bundle = nil
                 case "devices_changed":
@@ -531,21 +540,22 @@ extension MessagesEngine {
                         if let list = try? account.list.parsed() {
                             outcome = await offerList(list, of: account.accountID, source: .outOfBand(nowMs: nowMs))
                         }
+                        guard s.live, s.token == token else { return .stop }
                         noteOffered(account.accountID, account.devices)
                         // A list this device refuses, or a key change: the account is left out and
                         // shown "Not delivered to Ana", never sealed to again and again (the loop
                         // that otherwise ends in "Not Delivered" for everyone).
                         var refused = false
                         if case .refused = outcome { refused = true }
-                        if refused || trust[account.accountID]?.state == .changed, account.accountID != own?.account {
+                        if refused || s.trust[account.accountID]?.state == .changed, account.accountID != s.own?.account {
                             leftOut.insert(account.accountID)
                         }
                     }
                     bundle = nil
                 case "prekey_stale":
                     // The answer names devices, not accounts: every member's prekeys are read again.
-                    if let chain = await chain(of: item.conversation) {
-                        for m in chain.sendState.members { offered[m.account] = nil }
+                    if let chain = await chain(of: item.conversation), s.live {
+                        for m in chain.sendState.members { s.offered[m.account] = nil }
                     }
                     bundle = nil
                 case "not_found":
@@ -893,7 +903,7 @@ extension MessagesEngine {
 
     // MARK: Sealing (protocol §8 "Signing and sealing")
 
-    enum SealRefusal: Error { case offline, cannotSend(String), waitForKey([ID16]) }
+    enum SealRefusal: Error { case offline, cannotSend(String), waitForKey([ID16]), stopped }
 
     /// Builds the bundle of an item: the audience at the conversation's send state, one envelope
     /// per device, each signed by this device and sealed to that device's current prekey.
@@ -948,6 +958,7 @@ extension MessagesEngine {
             if trust[account] == nil { _ = await pin(of: account) }
             if trust[account] == nil || !fresh {
                 do { try await refreshDevices(account) } catch {
+                    if case .noLocalToken = error { throw SealRefusal.stopped }
                     if error.isUnknownOutcome { throw SealRefusal.offline }
                     if account == own.account { throw SealRefusal.cannotSend(error.code ?? "own_list") }
                 }
@@ -959,7 +970,10 @@ extension MessagesEngine {
         )
         if case .failure(let failure) = plan {
             let account: ID16 = switch failure { case .needList(let a), .needNewerList(let a): a }
-            do { try await refreshDevices(account) } catch { if error.isUnknownOutcome { throw SealRefusal.offline } }
+            do { try await refreshDevices(account) } catch {
+                if case .noLocalToken = error { throw SealRefusal.stopped }
+                if error.isUnknownOutcome { throw SealRefusal.offline }
+            }
             plan = AudiencePlanner.plan(
                 members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
                 offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
@@ -1024,11 +1038,11 @@ extension MessagesEngine {
     /// failed because this device could not build the conversation's chain (`no_conversation`:
     /// a DM a replaced phone made, before its earlier lists were kept; it may build now).
     func requeueUnanswered() async {
-        guard let store else { return }
+        guard let s = scope, let startStore = s.store else { return }
         let now = nowMs
         let since = Int64(now) - Int64(FixedChoices.messagesOutboxAutoRetryWithin * 1000)
         // Lost, the next connect moves them again.
-        let moved = (await store.attempt("messages.requeueUnanswered") { db -> Int in
+        let moved = (await startStore.attempt("messages.requeueUnanswered") { db -> Int in
             let ids = try Int64.fetchAll(
                 db,
                 sql: """
@@ -1101,19 +1115,22 @@ extension MessagesEngine {
             )
             return count + db.changesCount
         }) ?? 0
+        guard s.live else { return }
         kickTransfers()
         // Photos and files held the same way, and requests whose accept this device missed: off
         // this call, the connect does not wait for it.
         // Then the statements this device owes for accepts made on it (protocol §10A).
-        MessagesEngine.$batchEpoch.withValue(nil) {
-            _ = Task {
+        let key = s.key
+        _ = Self.$bound.withValue(key) {
+            Task {
                 await self.recheckRequests()
                 await self.sendOwedAccepts()
             }
         }
         guard moved > 0 else { return }
         await publishAll()
-        for conversation in (try? await store.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
+        guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
+        for conversation in (try? await readStore.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
             emit(.messagesChanged(conversationID: conversation))
         }
         wakeOutbox()
@@ -1170,7 +1187,7 @@ extension MessagesEngine {
     }
 
     func resendExcluded(to account: ID16) async {
-        guard let store else { return }
+        guard let s = scope, let store = s.store else { return }
         let now = nowMs
         // Not stored: tried again after a rest, and at every connect (`resendOwedExclusions`).
         let done = await store.attempt("messages.resendExcluded") { db -> Void in
@@ -1233,13 +1250,15 @@ extension MessagesEngine {
                 )
             }
         }
-        if done == nil {
+        if done == nil, s.live {
+            let key = Self.bound ?? current.key
             Task { [weak self, sleep = config.sleep] in
                 await sleep(FixedChoices.messagesWriteRetryDelay)
-                await self?.resendExcluded(to: account)
+                guard let self else { return }
+                await self.inSession(key) { await self.resendExcluded(to: account) }
             }
         }
-        wakeOutbox()
+        if s.live { wakeOutbox() }
     }
 
     /// An unsend or an edit of a message also reaches the copies made for accounts it left out:
@@ -1299,16 +1318,18 @@ extension MessagesEngine {
     ///   lists at once as a request this account sent ("Requested"), until their
     ///   `request_accepted` row. The caller sends the request's one message.
     func createDM(with peer: ID16, replacing: Bool = false, asksFirst: Bool = false) async throws -> ID16 {
-        guard let own, let deviceKey, let store else { throw MessagesError.notSignedIn }
+        guard let s = scope, let own = s.own, let deviceKey = s.deviceKey, let startStore = s.store else { throw MessagesError.notSignedIn }
         let conversation = Identifiers.dmConversationID(own.account, peer)
-        if !replacing, try await store.read({ db in try db.conversationRowID(conversation) }) != nil, await chain(of: conversation) != nil {
+        if !replacing, try await startStore.read({ db in try db.conversationRowID(conversation) }) != nil, await chain(of: conversation) != nil {
             return conversation
         }
         // The other side must have keys before anything can be sealed to it.
         if await pin(of: peer) == nil {
             do { try await refreshDevices(peer) } catch { throw surfaced(error) }
-            guard trust[peer] != nil else { throw MessagesError.notFound }
+            try s.checkLive()
+            guard s.trust[peer] != nil else { throw MessagesError.notFound }
         }
+        try s.checkLive()
         let now = nowMs
         let commit = try Commit(
             conversationID: conversation, kind: .dm, predVersion: 0, predHash: .zero, op: .create, actorAccount: own.account,
@@ -1328,20 +1349,24 @@ extension MessagesEngine {
             guard error.code == "exists", let existing = try? error.wire?.existingCommit() else { throw surfaced(error) }
             fresh = false
             await loadPins([existing.commit.actorAccount])
+            try s.checkLive()
             guard let key = historicalKey(existing.commit.actorAccount, existing.commit.actorDevice) else { throw MessagesError.notAllowed }
             signed = existing
             actorKey = key
         }
+        try s.checkLive()
+        guard let writeStore = s.store, startStore.sameLease(writeStore) else { throw MessagesError.notSignedIn }
         guard let chain = MembershipChain(created: signed, actorKey: actorKey) else { throw MessagesError.notAllowed }
         let account = own.account
+        let sessionKey = s.key
         // A DM this account made waits from its first row here, until what the server says of
         // it is judged below (protocol §10A): nothing is told to its other member meanwhile, and
         // a quit in between leaves it waiting, for the connect's recheck.
         let judged = !replacing && signed.commit.actorAccount == account
         // The chain counts once it is stored; a failed write leaves the DM to be made again
         // (the server answers `exists` and its commit is adopted).
-        do { try await store.write("messages.createDM") { db -> Void in
-            try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account)
+        do { try await writeStore.write("messages.createDM") { db -> Void in
+            try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account, sessionKey: sessionKey)
             // Creating a DM accepts the other side (api §8).
             try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [peer.uuidString])
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state IN (1, 3)", arguments: [conversation.uuidString])
@@ -1352,17 +1377,19 @@ extension MessagesEngine {
                 )
             }
         } } catch { throw surfaced(error) }
-        chains[conversation] = chain
+        try s.checkLive()
+        s.chains[conversation] = chain
         // A DM made here is a request this account sent until the other side accepts (api §8):
         // the server's member state says so (a group co-member's too). A server from before
         // requests at creation answers "accepted" with no generation: an Add then knows it asked.
         // A DM adopted from the server (another phone of this account made it, or the other side
         // did) asks too: while the other side has not accepted, it is a request this account sent,
         // and this account's name waits for their accept (`sendProfileIfNeeded`).
-        acceptsWhileCreating.remove(conversation)
+        s.acceptsWhileCreating.remove(conversation)
         let info: Wire.ConversationResponse? = try? await authed { token throws(APIError) in
             try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
         }
+        try s.checkLive()
         let them = info?.members.first { $0.accountID == peer }
         let theirs = them?.state
         var asked = theirs == .request || (fresh && asksFirst && theirs == .accepted && info?.generation == nil)
@@ -1377,11 +1404,13 @@ extension MessagesEngine {
             case .bare: asked = acceptNeedsProof()
             }
         }
+        try s.checkLive()
+        guard let judgeStore = s.store, startStore.sameLease(judgeStore) else { throw MessagesError.notSignedIn }
         // Their accept may have landed while this waited: it wins (it was judged where it came).
-        let waits = asked && !acceptsWhileCreating.contains(conversation)
+        let waits = asked && !s.acceptsWhileCreating.contains(conversation)
         let kept = proved, ends = judged && !asked
         // Lost, the DM keeps waiting as stored above, and the connect's recheck asks again.
-        await store.attempt("messages.judgeDM") { db -> Void in
+        await judgeStore.attempt("messages.judgeDM") { db -> Void in
             // The statement that held is kept.
             if kept { try db.execute(sql: "UPDATE conversation SET accept_proven = 1 WHERE server_id = ?", arguments: [conversation.uuidString]) }
             if waits {
@@ -1399,7 +1428,7 @@ extension MessagesEngine {
                 )
             }
         }
-        acceptsWhileCreating.remove(conversation)
+        s.acceptsWhileCreating.remove(conversation)
         await publishAll()
         return conversation
     }

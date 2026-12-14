@@ -79,11 +79,14 @@
       "paths": [
         "Packages/PlainKit/Sources/ShellUI/SearchSheet.swift",
         "Packages/PlainKit/Sources/ShellUI/SearchSheetGeometry.swift",
-        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SearchSheet.swift"
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SearchSheet.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SheetPaneTapScript.swift",
+        "Packages/PlainKit/Sources/ShellUI/SidePaneTouchWatcher.swift"
       ],
       "classes": [
         "SearchSheetTests",
-        "SearchSheetIdleTests"
+        "SearchSheetIdleTests",
+        "SidePaneSheetTapTests"
       ]
     },
     "bars": {
@@ -230,7 +233,8 @@
       "classes": [
         "SidePaneTests",
         "SidePaneDividerTests",
-        "SidePaneMessagesLaunchTests"
+        "SidePaneMessagesLaunchTests",
+        "SidePaneSheetTapTests"
       ]
     },
     "layout": {
@@ -710,6 +714,7 @@
         "CommentPersonTests",
         "CommentPersonCaptureTests",
         "MessagesListOrderTests",
+        "ChatSendScrollTests",
         "CommentMentionsTests",
         "CommentMentionTapTests",
         "CommentNamesTests"

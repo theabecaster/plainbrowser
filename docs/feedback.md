@@ -40,20 +40,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   once more after the same account signs in again. Option (not a plan step): consumed countdown
   state could follow the account in its synced data so a re-sign-in never rings a consumed reminder
   again.
-- **Messages: history write failures retry forever (lead, 2026-12-14, pre-existing; a lane for a
-  bounded retry with backoff is queued):** `MessagesEngine+History.swift`
-  `retryHistoryAfterWriteFailure` schedules another pass after every failed history write, with
-  no limit and no backoff. A failure that never clears is retried until the process ends. In
-  `MessagesTests` that happens when a test's store files are deleted while its engine still runs:
-  every write fails with SQLite 6922 (`SQLITE_IOERR_VNODE`, the file was removed). On test Mac 1,
-  one 8-minute window logged about 134,000 failures each at `messages.historyInbox`,
-  `messages.historyCursor` and `messages.expireParked`. The same counts appear on the countdowns
-  L3b step 2 base, so step 3 did not cause it. In 1 run of 9, `swift test` spun for 25 minutes and
-  never finished. The stack was `readHistory`, then `readHistoryPages`, `readHistoryOnce`,
-  `retryHistoryAfterWriteFailure`, and `readHistory` again, in `ProfilePhotoTests` frames. On a
-  phone, the same loop costs battery for as long as a write keeps failing. Fix: give the retry a
-  bound and a backoff, and stop it when the store is closed or its files are gone. Add a test with
-  a store whose file is deleted: the engine must stop retrying.
 - **Countdowns: `CountdownTimeline.overCap` still voids the 5th countdown in an hour (open ruling,
   2026-12-13):** `CountdownTimeline.overCap` still voids the 5th countdown in an hour
   (`MessagesEngine+Countdown.swift` ~188–192), but plan §13.1 says no count of earlier countdowns
@@ -115,6 +101,192 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   transaction. (4) Admission does not take the specified sender and device advisory locks before
   counting quotas, so two starts in different chats can both take the last place. Take the ordered
   locks first, and skip admission when no device qualifies.
+
+- **Dev regression: the banned notice's Sign Out and Delete Account popover is not beside its control on the iPad in portrait (fix-sheet-pane-tap tier 1, lead, 2026-12-14):** `PlainUITests/PassportDialogAnchorTests/testBannedSignOutAndDeleteAskFromTheirButtons` fails on origin/dev 8fb2d1fe7 on the `ipad-pro` row (portrait, window 1032x1376, no sheet). It fails at `PassportDialogAnchorTests.swift:102`: "XCTAssertLessThanOrEqual failed: ("69.0") is greater than ("64.0") - the popover is not beside its control: dialog (387.5, 546.5, 256.0, 130.0), control (441.5, 745.5, 149.0, 44.0)". The lane head 904587e4c fails with the same numbers, alone and in the tier 1 Wide run (failed twice). Logs: `build/fix-sheet-pane-tap-proof/passport-ipad-pro-dev-8fb2d1fe7.log`, `build/fix-sheet-pane-tap-proof/passport-ipad-pro-head-904587e4c.log`. The lead will start a lane for it.
+
+- **Side pane: a drag on the divider with the search sheet up only closes the sheet (fix-sheet-pane-tap Codex review round 1, polish, 2026-12-14):** the divider's handle sits outside the pane's view, so the sheet's pass-through does not cover it: a touch there is the sheet's outside tap, and the divider takes a drag only from the next touch (`sidePaneDividerMayAct` refuses while the field is open). Fix, if wanted: let the sheet pass through over the divider's handle too and close the sheet at the touch's start, as on the pane.
+- **Accessibility: activating a side-pane control without a touch while the search sheet is up (fix-sheet-pane-tap Codex review round 1, accessibility, 2026-12-14):** on wide screens a touch on the side pane closes the search sheet and reaches the pane in the same tap (`SidePaneTouchWatcher`). Full Keyboard Access (Space on a focused pane control) and any `accessibilityActivate` path never make a touch, so they bypass the watcher: the control acts (History's segment switches the section) while the sheet stays open over the page. VoiceOver's double-tap on a standard control (no `accessibilityActivate` override: the picker's segments, the header's buttons) is delivered as a touch at its activation point, so it should go through the sheet's pass-through and the watcher like a finger; that is unverified in UI tests, which cannot run VoiceOver (lead accepted the reasoning, 2026-12-14). Controls that override `accessibilityActivate` (`ChatMessageCell`) bypass it the same way. Fix: close the sheet when a pane control is activated while the field is open (observe the pane's focus or activation, or make the sheet `accessibilityViewIsModal` with an escape), then check both on a device with VoiceOver and Full Keyboard Access.
+- **Perf: dev drift since `perf-baseline`, the bar swipe (fix-sheet-pane-tap A/B, 2026-12-14; joins the New Tab and search focus item below):** against `perf-baseline` (ba3dfd42) the lane head 904587e4 read the bar swipe +34.3 ms (+11.4%, 302.3 to 338.2 ms, worse), New Tab +24.0 ms (+5.2%, worse) and memory with 10 tabs +4.8 MB (+7.9%, worse), all on mac1. Against origin/dev 8fb2d1fe on mac1 the lane is the same on the bar swipe (+1.0%, 335.9 to 336.5 ms) and on New Tab (-0.5%), and memory is inconclusive with a lower median (61.9 to 61.2 MB, -2.6%). So the bar swipe gap is dev drift since `perf-baseline`, like New Tab. Rows in `docs/perf-log.md`.
+- **HIGH, data loss: history writes that fail without a word can lose messages at Sign Out (history-retry-bound Codex review round 2, lead, 2026-12-14; lane `signout-seed-guard`):** three places in the Messages engine end a history pass on a failed write as if it worked. (1) Sign Out's last flush seeds `history_seed` through `seedHistory` (`MessagesEngine+History.swift:464`); a failed seed transaction ends the pass quietly, and the Sign Out leftovers (`MessagesEngine+Account.swift:2375`) keep `history_out` and `history_forget` but not `history_seed`, so the erase can take messages that never reached the log. This is on `dev` too. (2) `rescanDeletions` (`MessagesEngine+History.swift:398`) reports success after a failed write (`applyDeleted` fails, the pass returns true) and resets the read ladder. (3) In `flushForgets` (`MessagesEngine+History.swift:207`) a failed read of `history_forget`, or a server refusal that may pass, counts as success and resets the flush ladder before the forget is done. Fix: Sign Out does not erase while `history_seed` has rows (or carries them in its leftovers); the rescan and the forget read return failure and go through `retryHistoryAfterWriteFailure`; tests make each write fail and check that nothing is erased or counted as done.
+
+- **HIGH, cross-account: a failed account switch can leave A's photo showing until a stream event lands (history-retry-bound tier 1, lead, 2026-12-14; lane `signout-seed-guard`):** `AccountLifecycleTests/anAccountSwitchWithFailedProfilePhotoRemovalNeverShowsOldPhotoToNextAccount` failed at line 4751 (`probe.profile.photoJPEG == nil`) 6 times in 170 runs on the history-retry-bound lane under heavy load on this Mac (load 31 to 38), and 0 in 100 on `dev`; 30 interleaved lane/dev pairs under added load then failed 0 and 0, so it is not lane code. Cause: on the erase/switch path `performEraseLocal` (`MessagesEngine+Account.swift:4353`) clears the profile only by emitting `.profile(MessagesProfile())` on the event stream; the probe and the UI (`MessagesService.swift:173`) read it from that stream, so until the event lands the old account's photo stays. Fix: clear the profile synchronously on the erase/switch path, before the stream event, and keep the test's check strict.
+
+- **History retries: the foreground clears pending marks but not the timers (history-retry-bound Codex review round 2, polish, 2026-12-14):** `HistoryRetry.resumeInForeground` (`HistoryRetry.swift:75`) clears `pending` while an older retry timer may still be waiting. A new failure then sets a second timer, and the old timer's wake can clear the new one's mark, so one extra retry can run early. Bounded by the ladder, no spin. Fix: give each timer a generation (or cancel the old task) and clear a mark only for its own generation.
+
+- **Perf: dev drift since `perf-baseline`, New Tab and search field focus (pane-spring A/B, lead, 2026-12-14; adds to the New Tab drift item from `chat-send-scroll`):** `pane-spring` (60edd41d) against `perf-baseline` (ba3dfd42) on test Mac 2: New Tab to keyboard at rest 473.1 to 502.1 ms (+27.2 ms, +5.7%, worse), and main() to search field focused 318.9 to 332.1 ms (+13.8 ms, interval +10.9 to +16.7, margin 15.9, inconclusive after 8 rounds). On the same Mac `dev` itself (feefa784) measured 502.7 and 331.8 ms, and the lane's A/B against `dev` found every metric the same, so both gaps are `dev`'s drift. Next: bisect `dev` between ba3dfd42 and feefa784 on `testNewTabToSearchField` and `testLaunchToSearchFieldReady`.
+- **Capture harness: the side pane's key-driven frame strips are taken after the motion (pane-spring, lead, 2026-12-13):** in `SidePaneTopCaptureTests.testCaptureSidePaneTop` the strips `8-open`, `9-to-half`, `10-to-narrow` and `11-close` start with an XCUITest key press or tap, and XCUITest waits for the app to go idle before it returns. At `-PlainAnimationSpeed 0.05` the slide is then already over, so every frame shows the pane at rest (duo-inner and ipad-pro-land, 2026-12-13). The shortcut itself works. Fix: start each motion from the app (a Debug launch argument or a delayed Debug action, as `testCaptureSidePaneSlideStrips` does with `-PlainSidePane`), so the shots run while it moves.
+
+- **Duo, first device: a fold change mid-slide waits for the side pane's rest (pane-spring Codex review round 2, minor, 2026-12-13):** while the side pane slides, `viewWillLayoutSubviews` skips `updateDuoLayout()`, and the slide settles only on a bounds change or a column/lane change seen by `slideGeometryChanged`. A fold change that keeps the same bounds (new reserved regions) is not re-checked until the slide rests, so for up to one slide the pane and bar keep the old regions. Fix: re-check the slide's geometry when the fold's reserved regions change (or settle the slide on any fold change), with a hosted test that changes the regions mid-slide. Check first on the Duo.
+
+- **The bar-recovery UI test probes after the script ends (pane-spring Codex review round 2, polish, 2026-12-13):** `testTheBarWorksAtOnceAfterLeavingMidSlide` taps Tabs and Messages after the script's remaining taps and settle delay, not right on the return. A hold that lasts until the slide rests is by design (rule C), so this does not hide the stop-rule bug it guards, but a probe right after the return would be tighter. Fix: probe in the interrupt closure once the app is back and the slide has rested.
+
+- **Side-pane turn-around test lacks a mid-close precondition (pane-spring Codex review round 2, polish, 2026-12-13):** `testAReopenMidCloseGoesOnFromWhereThePaneIs` can reopen after the close has finished or before the pane moved. Fix: assert an active close and a measurable displacement before reopening.
+
+- **Slide lane check derives both endpoints from observed frames (pane-spring Codex review round 2, polish, 2026-12-13):** in `SidePaneSlideTests` the expected lane endpoints come from the observed first and last frames, so a lane that never moves but is narrow enough could pass. Fix: compute the endpoints from the layout (`DuoLayout(...).chromeLane` before and after) and assert the lane travels.
+
+- **Side pane: the edge swipe's catch of a running slide is unreachable (pane-spring Codex review round 1, polish, 2026-12-13):** the gesture delegate rejects an edge swipe while the pane animates, so the `.began` branch that stops a running slide never runs, and the slide-back resets the offset from finger travel. Fix: decide whether a swipe may catch a moving pane; if yes, let the delegate accept it and start from the drawn offset; if no, remove the branch.
+
+- **Side pane: a cancelled edge-swipe slide-back has no signpost (pane-spring Codex review round 1, polish, 2026-12-13):** the slide back after a swipe that does not open has no `PerfSignposts` interval, unlike the open. Fix: add a signposted interval around the slide-back.
+
+- **Engine: a new tab's address does not load on the warm web view (lead, fix-mention-link-blank-tab,
+  2026-12-13):** `newTab(url:)` makes a saved tab whose address is only the restore's fallback.
+  The new tab takes the warm web view, which has loaded an empty page and so reports
+  `about:blank`. `WebViewPool.apply` loads the fallback only when `webView.url == nil`, so it skips
+  the load and the tab stays white. This was the cause of two TestFlight bugs: a chat's link
+  (89fd7c240, 2026-12-09) and a comment mention or link from Messages (owner, 2026-12-13: "the new
+  tab just stays white"). Each was fixed at its caller with `tab.load(url)` before `show`. Proposed
+  fix: in `apply`, treat a web view whose only page is the warm-up page (`about:blank`, no
+  back/forward item) as having no address, so every `newTab(url:)` caller loads. Kept out of the
+  hotfix: it changes every restore, so it needs the perf A/B and the restore tests.
+
+- **Pending-key settlement can still run from an existing forget-local-key entry while the sign-out list is unreadable (account-session-object Codex review round 5, minor, 2026-12-13):** C5: when an account is already present in `forget-local-key` from an earlier interrupted sign-out, `.retryPending` falls back to enumerated Keychain pending items and calls `settleUnresolvedKeys`, which can promote a serving key and delete its pending item while `signouts.json` is unreadable. Fix: require a successful checked `signouts.json` read before destructive key settlement, including for previously recorded waiting accounts, and add a regression test.
+
+- **In-process enrollment wedge after a transient store-open failure (account-session-object Codex review round 5, minor, 2026-12-13):** C6/A7: a transient store-open failure sets `storeOpenUnreadable = true`, and if a later retry reaches a definitive missing device key or store/key mismatch and marks the session unenrolled without clearing the flag, `resume`, `enroll`, and Start Fresh stay blocked until a process restart clears it. Fix: clear `storeOpenUnreadable` once a retry reaches a definitive missing-key or mismatch result before transitioning to ordinary unenrolled recovery, and test both outcomes.
+
+- **Confirmed-deletion planner branch lacks the unreadable-session guard (account-session-object Codex review round 5, minor, 2026-12-13):** C7/A9: the `.answered(.accountDeleted)` planner branch in `AccountLifecycle.plan` lacks the `!state.unreadable.contains(.sessionFile)` guard before planning `.recordPendingDelete`, `.erase`, and `.deleteEverything` (the executor's re-read in `revalidateErase` still protects the local erase). Fix: apply the `.sessionFile` guard before generating deletion steps in `.answered(.accountDeleted)` and add a planner test.
+
+- **Snapshot-key read failure leaves an obsolete trust snapshot usable instead of failing closed (account-session-object Codex review round 5, minor, 2026-12-13):** A6: a `.snapshotKey` read failure in `writeTrustSnapshotOnce` returns without removing the previous authenticated trust snapshot, leaving old visibility or block rules usable once Keychain recovers instead of failing closed. Fix: preserve the existing key, invalidate the stale snapshot via `failClosed(files:own:)`, retry publication, and test publishing changed visibility inputs after recovery.
+
+- **Holder-item and sign-out-list read-failure audit is incomplete (account-session-object Codex review round 5, minor, 2026-12-13):** A8: the holder-item audit is incomplete (`holder(for:)` and `sweepTokens()` still pass `nil` on a failed `.session` read, boot/enrollment still use non-throwing `pendingSignOutIDs()` and default `signOutTokenIDs()` to `[]`, and `signOutPendingTokens()` still uses non-throwing `accountsWaitingForSignOut()`). Fix: propagate unknown/unreadable state consistently through these decisions and defer dependent work until a successful read while preserving malformed sign-out list recovery from durable token items.
+
+- **Ordinary-send exact UUID parse count is a static-review invariant (account-session-object Codex review round 5, minor, 2026-12-13):** C2/A2: the ordinary send's exact UUID parse count is a static-review invariant: the test counts calls through the parse wrappers only, so a new direct `ID16(uuidString:)` in `sendOutcome` would not be caught. Fix: observe the underlying `ID16(uuidString:)` conversion boundary in a test-scoped hook, or keep exact conversion count enforced by static review while the test pins wrapper routing.
+
+- **Sign Out whose folder-erase marker cannot be written reports success while leaving the session usable (account-session-object Codex review round 4, minor, 2026-12-12):** Sign Out whose folder-erase marker cannot be written reports success but leaves the session usable; it should disable the live session and retry, or report the failure. Fix: disable the live session and schedule a retry while retaining durable ownership evidence, or report the local Sign Out failure to the caller.
+
+- **Blocking test gate silently releases on timeout (account-session-object Codex review round 4, adversarial finding 5, pre-existing, 2026-12-12):** `BlockingGate.wait()` in `MediaTests.swift` discards the semaphore timeout result, and `replacingSessionDuringPreparationWritesNothingIntoSuccessorsAttachments` treats an absent post-finalization observation as empty, so a slow host can lose the intended interleaving without failing. Fix: record and assert explicit `BlockingGate` release (failing on timeout), and separately assert that the post-finalization observation executed with the successor directory installed.
+
+- **Send Later shares pending across the update are not sent (lead, account-session-object, 2026-12-12):** a Send Later share pending across the update is not sent: records written by the previous build carry no account or device, so Plain never imports them and they expire. Product follow-up: decide whether to show or recover them.
+
+- **Delete or Undo pressed before a new send reaches the engine is lost (account-session-object Codex review round 3, adversarial finding 6, pre-existing, 2026-12-12):** a Delete or Undo pressed before a new send's save task reaches the engine is lost and the send goes out; the bubble stays visible (no hidden state). Fix: give the service and engine one send ownership token created with the optimistic bubble, or serialize per client id until the engine acknowledges the admission.
+
+- **A message just sent went under the text field, in a group chat (owner, 2026-12-10, TestFlight
+  build, production account):** "the message I just sent would go under the text field. I
+  cancelled up and left the app and now it's fine. but id like you to look at that and ensure its
+  smooth and performant bad message scrolling shows bad quality right off the bat." Later: "just a
+  regular message and the keyboard was up, not sure how I even got it to that state. I just
+  scrolled up the thread can't remember if the keyboard went down at that point but when I came
+  back down it is sending them and scrolling perfectly fine and as I expect." So: the only group
+  chat on that account, plain text (no mention, no reply), keyboard up; several sends in a row
+  each stayed under the field; scrolling up and back down to the newest message cleared it.
+  Fixed on branch `chat-send-scroll`, for the next TestFlight once merged. The screen did not keep
+  "follow the newest message" as a state: it judged it again at each change from where the view
+  stood, and a send counted only when its row came as a plain addition at the end. In a chat over
+  60 messages each new message moves the loaded window, so a send that came with that move stayed
+  under the field for anyone a few lines up. Now the view follows the newest message from the send,
+  Jump to Latest, or a scroll that rests at the end, until the person scrolls away; messages that
+  arrive below while reading up are counted on Jump to Latest. Long chats measure only the rows
+  that changed and let go of the earlier pages when the person is back at the newest message.
+  docs/decisions.md, "Messages: one owner of the history's scroll position".
+
+- **Messages: the plan's apply on the main thread costs 2-5.75 ms per arriving message (lead,
+  chat-send-scroll, 2026-12-13, perf follow-up):** with every arrival measured off the main thread
+  (`FixedChoices.messagesMeasureOnMainLimit` 0), what stays on it is the plan's apply
+  (`lastContinuation`): 2.0-5.75 ms per message at 60 and 100 messages, 2.0-2.4 ms at 3,000, on test
+  Mac 1 (7 passes, 423ffa3ac, build/chat-send-scroll-proof/costs/sweep-parts-mac1-423ffa3ac.txt).
+  Flat in the history and under a frame, but the whole arrival should sit under 4 ms. Look for a
+  smaller apply (fewer cells reconfigured, one layout pass). Picked up by the end-of-plan perf loop.
+
+- **Messages: a reply swipe can quote the wrong message when rows move under it (Codex round 1 on
+  chat-send-scroll 41623e1c7, 2026-12-13, pre-existing on messages):** the swipe keeps the
+  `IndexPath` from where it began (ConversationViewController `case .reply(let indexPath)`); a row
+  deleted above it, or the window sliding, before the release puts another message at that path,
+  and the composer quotes it. Fix: keep the message id from the start of the swipe.
+
+- **Messages: smaller chat-send-scroll review points left for later (Codex round 1 on 41623e1c7,
+  2026-12-13, polish):** the `messages.send` signpost can end while the new bubble is still
+  transparent and rising (it checks the layout frame, not the drawn one); a quote's flash after a
+  glide that a page load moved uses the old index path and a 350 ms literal not in FixedChoices;
+  the real-finger UI checks stop on drag and skip frames whose rows changed; the throw and
+  replacement-glide package tests drive UIKit's delegate calls instead of a real deceleration.
+
+- **Messages: a send under Hide Media costs more with history (lead, chat-send-scroll, 2026-12-13,
+  perf follow-up for the hidden-visit-index lane):** `aSendShowsUnderHideMedia` on test Mac 1
+  (d86da70b7): 16.55 ms of main-thread CPU per send at 60 messages, 68.90 ms at 3,000 (4.16x).
+  Under Hide Media `HiddenVisit.touches` is always true, so `hiddenModelChanged` walks the whole
+  loaded history on every change (covers, header word, rehidden check). Without Hide Media the send
+  is flat (14.30 vs 15.61 ms). Fix with the hidden-visit index: answer "anything hidden or carrying
+  media here" without the walk. Picked up by the end-of-plan perf loop.
+
+- **Messages: smaller chat-send-scroll review points (Codex round 2 on 73ed6d045..510b4bb73,
+  2026-12-13, polish):** MessagesAdapterTests count the visible/typing calls to the service but do
+  not assert the exact number when two screens show one chat; and a lease that is no longer active
+  (its screen gone without `endLease`) can keep the thread from trimming earlier pages until the
+  thread goes. Assert the exact calls; let an orphaned lease expire with its screen.
+
+- **Launch reads: LaunchReadTests flaky under load (lead, seen in chat-send-scroll's tier 1 at
+  3c2fc3b9b on test Mac 1, 2026-12-13, pre-existing, own lane):** seven `...ReadThatFailsGoesAgain`
+  tests (content mode, cookie banners, hidden items, popups, zoom, appearance, and the retried
+  cookie-banner read reaching private tabs) failed in the macOS `swift test` phase, then passed
+  alone. Each found the stored value still nil after `readsFinished()` ("the stored choice applies
+  after the retry"). Likely cause: `readsFinished()` can return before the scheduled retry of the
+  failed read has run, which a loaded host makes visible. The chat-send-scroll lane does not touch
+  launch reads. Fix: let `readsFinished()` wait for the retry the failure scheduled.
+  Seen again in history-retry-bound's tier 1 at 9c3b3b540 on this Mac (load 31 to 38,
+  2026-12-14): `aHiddenItemsReadThatFailsGoesAgain`, `aPopupsReadThatFailsGoesAgain`,
+  `aRetriedCookieBannersReadReachesPrivateTabs` and `anAppearanceReadThatFailsGoesAgain` failed,
+  then passed alone. That lane does not touch launch reads.
+
+- **Messages: an incoming message in a long chat waits for the whole window's off-main measure
+  (lead, chat-send-scroll, 2026-12-13, own lane):**
+  - Own sends show through a one-row tail measured on main (`measureSendTail`, tap-to-bubble 4.9 vs
+    9.9 ms at 60 vs 3,000). An arrival still waits for the whole-window measure off main.
+  - In the arrival profiling loop (menuOpen, test Mac 1, 9dc0bb88a), one arrival plus its quiet
+    took about 113 ms of wall time at 3,000 against 50 ms at 60. Main-thread CPU stayed about flat:
+    2.2 vs 1.8 ms. That is the loop's whole iteration, not yet arrival-to-shown; the lane's first
+    step is a test of the shown moment.
+  - The same path for sends measured 82.9 ms tap-to-bubble at 3,000 before the tail path.
+  - Fix: extend the tail splice to an arrival appended at the end. It needs guards beyond the
+    send's: names, avatars and run starts in groups; the typing bubble's handoff; incoming media
+    and Hide Media covers; hidden arrivals; unread and new-below state; seen faces. Bound: arrival
+    to shown at 3,000 within one frame (16.7 ms) of 60.
+
+- **Duo outer screen: a send tap after a keyboard drag did nothing, once (chat-send-scroll
+  matrix, 2026-12-13, not reproduced; for ci-green, not lane code per the lead):** Probable cause:
+  the simulator's hardware-keyboard setting (`ConnectHardwareKeyboard`) hides the software
+  keyboard after launch. ci-green will turn it off on `plain-*` simulators only. `ChatSendScrollTests/
+  testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows`, row duo-outer, at eb4c72c16. After
+  the keyboard drag and release, the test tapped the field and typed, and the send tap was
+  synthesized. Yet the text stayed in the field with the send arrow showing, and no keyboard was
+  on screen. XCUITest still listed a Keyboard element at {0,418,466,245} right after the release.
+  The rerun and five more runs did not reproduce it. In each of those runs, the field had focus at
+  the send and Send was hittable. The only button at Send's centre was `chat.composer.send`. The
+  test now prints `STATE` lines (keyboards, windows, field focus, what covers Send) around that
+  send, so the next hit carries its evidence in the row's xcodebuild.log. A related sign: in a
+  later loop at 645402acf, one run of the same test failed before any drag. The very first tap on
+  the field after launch brought no software keyboard ("the keyboard comes up"). So the duo-outer
+  simulator sometimes shows no keyboard for a field tap, which was also the state in the send
+  no-op.
+- **UI tests: bubble queries not scoped to the history (found in chat-send-scroll, 2026-12-13,
+  for ci-green):** `app.descendants(matching: .any)` with `label CONTAINS <text>` can match the
+  chats list's row, which stays in the hierarchy behind the pushed conversation and shows the
+  last message. On duo-outer this made a placement check read the row's frame (y=5) instead of the
+  bubble's. chat-send-scroll scoped its own tests to `chat.messages`. Still unscoped:
+  GroupSeenTests.swift:26 and 110–112, KeyboardReturnTests.swift:126, MentionsTests.swift:179,
+  MessageHoldTests.swift:26–28 and 99, PostPreviewCaptureTests.swift:29.
+
+- **Tests: process-global state held across an await (lead, for ci-green, found in
+  chat-send-scroll's sweep, 2026-12-13, pre-existing):** Swift Testing runs suites of one target
+  in parallel on the main actor. Global state a test sets and holds across an `await` leaks into
+  other suites' tests. chat-send-scroll's own case (`UIView.setAnimationsEnabled(false)` in
+  ConversationPinTests) made five HiddenRevealCaptionTests fail their `UIView.areAnimationsEnabled`
+  precondition in tier 1; it is fixed in that lane. Left for ci-green:
+  - `FeatureUITests/SiteCommentMentionFieldTests.swift` ~1514–1590: `AccessibilityAutomation.on()`
+    (`_AXSSetAutomationEnabled(1)`) held across `await until`, restored in a `defer`.
+  - `TabGalleryUITests/TabGalleryFeelTests.swift` 18, 114: `TransitionTrace.record(true)` held across
+    `Task.sleep`, reset in `tearDown()`.
+  - `TabGalleryUITests/SideTabsViewTests.swift` 182, 206: `UIView.setAnimationsEnabled(false)` in
+    synchronous XCTest methods (no await; XCTest cases in one bundle run one at a time, so lower
+    risk).
+
+- **test.sh: a parameterized Swift Testing id asked alone reads as an unreadable list (lead, seen
+  in chat-send-scroll, 2026-12-13, pre-existing, scripts):** `--package-ios
+  'ShellUITests/ConversationStateCostTests/aMessageComingIn(_:)'` runs the test (it passes), but
+  xcodebuild's `-enumerate-tests` with that `-only-testing` id lists every test of the suite as
+  disabled and none enabled, so `run_tests` reports "FAIL ... the run's test list could not be
+  read". The same happened at cab8af91c with `hideAgainDrawsEachMovingRowOnce(_:)`, before the
+  cost-suite split. Ids ending in `()` and whole suites list fine. Fix: when the list enables
+  nothing and every `-only-testing` id is a Swift Testing function, check the run's results
+  against the asked ids instead.
 
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the
@@ -307,6 +479,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     full-target runs on `dev` `6f6635143` on a test Mac. Not yet triaged.
   - **`MessagesTests` `CardBuilderPlatformTests/anInstagramShareLinkBuildsTheReelsCard`:**
     failed once in a full-target run because the card built without its picture. Not yet triaged.
+    Seen again 2026-12-13 in tier 1 (account-session-object), passed alone.
+  - **`MessagesTests` `AccountLifecycleTests/signOutSealFailuresDropOnlyDeterministicRows`:**
+    failed in a full-target `swift test` run (tier 1, lane account-session-object, 2026-12-13) and
+    passed alone. Not yet triaged.
   - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
     hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
   - **UI tests (`SwipeBackTests/testConversationContentSwipePopsOffABubble`, quarantined):**
@@ -758,6 +934,23 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   message" until the lead picks a source (docs/research/messages-notifications.md §8, "Reaction
   quotes"). Meanwhile a removed reaction no longer pushes, and a reaction to someone else's
   message no longer says "your message".
+- **Perf: New Tab to keyboard at rest is 5% over perf-baseline on dev (2026-12-13, for the
+  end-of-work perf loop):** The simulator A/B of the `chat-send-scroll` lane (5521b9e1) against
+  `perf-baseline` (ba3dfd42) found New Tab to keyboard at rest moved from 477.2 to 502.9 ms
+  (+24.0 ms, +5.0%, interval +15.9 to +32.0, margin 24.1). Every other metric was the same.
+  Against the lane's own `dev` base (80414057), the same metric was the same (481.8 vs 474.4 ms).
+  So `dev` itself has drifted on this metric since `perf-baseline`; the lane does not touch the
+  New Tab path. Next: bisect `dev` between ba3dfd42 and 80414057 on `testNewTabToSearchField`.
+- **Messages: a rare jump under a still finger on the Duo inner screen (2026-12-13, follow-up,
+  chat-send-scroll):** `ChatSendScrollTests/testAStillFingerKeepsTheRowAtTheEyeInABusyGroup` failed
+  once in about 24 runs on the Duo inner row: the row at the eye moved up to 248 pt under a still
+  finger. The still report showed one offset move of -65 to -87 pt by the screen's own `setOffset`
+  from `apply`, ending 65 pt past the end of the history while UIKit tracked the touch (flag T), in
+  the frame of a change of rows (`v64`) as someone wrote. With the still-finger clamp cancel
+  (`cancelAutomaticOffsetAnimation`, Codex r6 on `chat-send-scroll`), it passed 3 of 3 runs; without
+  it, 1 of 2 valid runs failed with the same signature. So the cancel helps, but does not cover
+  every case. Next: find why `apply` places the offset past the end under a still finger at that
+  change, and keep the row at the eye pinned there.
 
 
 ## Done

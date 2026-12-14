@@ -589,14 +589,14 @@ extension MessagesEngine {
         let initialAccountTag = CountdownAccountTag.make(account: initialOwn.account, ensuringIn: config.secrets)
         let actionLc: Int64?
         if let initialAccountTag, !initialAccountTag.isEmpty {
-            actionLc = await allocateCountdownLc(for: initialAccountTag, in: initialStore)
+            actionLc = await allocateCountdownLc(for: initialAccountTag, in: initialStore.base)
         } else {
             actionLc = nil
         }
         if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
             throw MessagesError.notSignedIn
         }
-        guard let store, let own, store === initialStore, own.account == initialOwn.account else {
+        guard let store, let own, initialStore.sameLease(store), own.account == initialOwn.account else {
             throw MessagesError.notSignedIn
         }
         let now = nowMs
@@ -722,7 +722,7 @@ extension MessagesEngine {
     /// keeps the unmatched card's read outstanding for a later retry.
     func runCountdownCatchUp() async -> Bool {
         await boot()
-        guard store != nil, token != nil, session?.enrolled == true, queueDrains == 0 else { return false }
+        guard !signOutQuarantined, store != nil, token != nil, session?.enrolled == true, queueDrains == 0 else { return false }
         countdownWorkLive = true
         if await drainQueue() {
             notifyCountdownDrained()
@@ -736,7 +736,7 @@ extension MessagesEngine {
     @discardableResult
     func syncCountdownJournalFloor(for accountTag: String, in targetStore: MessagesStore? = nil) async -> Int64 {
         guard !accountTag.isEmpty else { return CountdownChoices.initialLc }
-        let activeStore = targetStore ?? store
+        let activeStore = targetStore ?? store?.base
         let dbFloor: Int64
         if let activeStore {
             dbFloor = (try? await activeStore.read { db in
@@ -797,6 +797,9 @@ extension MessagesEngine {
     /// from identity unavailable (active session whose tag secret cannot be read from Keychain or
     /// whose enrolled store is not yet open).
     func currentCountdownAccountIdentity(ensureSecret: Bool) -> CountdownAccountIdentityState {
+        guard !signOutQuarantined else {
+            return .unavailable
+        }
         guard let session,
               session.invalid == false,
               session.banned == false,
@@ -874,7 +877,7 @@ extension MessagesEngine {
         else { return false }
         countdownWorkLive = true
         let epoch = currentBatchEpoch
-        if let meta = try? await CountdownActionStore.readMeta(accountTag: accountTag, from: startStore),
+        if let meta = try? await CountdownActionStore.readMeta(accountTag: accountTag, from: startStore.base),
            meta.readLc > throughLc
         {
             return true
@@ -882,12 +885,12 @@ extension MessagesEngine {
         let minNextLc = max(throughLc + 1, CountdownChoices.initialLc)
         countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, minNextLc)
         countdownIntakeJournal?.raiseLcFloor(to: minNextLc, for: accountTag)
-        let readLc = await allocateCountdownLc(for: accountTag, in: startStore)
-        guard currentBatchEpoch == epoch, self.token == currentToken, self.store === startStore else {
+        let readLc = await allocateCountdownLc(for: accountTag, in: startStore.base)
+        guard currentBatchEpoch == epoch, self.token == currentToken, startStore.sameLease(self.store) else {
             return false
         }
         let gate = CountdownTapReadRaceGate()
-        let drainTask = MessagesEngine.$batchEpoch.withValue(nil) {
+        let drainTask = MessagesEngine.$bound.withValue(nil) {
             Task { [weak self] in
                 guard let self else {
                     gate.finish(reachedHead: false)
@@ -917,13 +920,13 @@ extension MessagesEngine {
             if !Task.isCancelled,
                currentBatchEpoch == epoch,
                self.token == currentToken,
-               self.store === startStore
+               startStore.sameLease(self.store)
             {
                 _ = try? await CountdownActionStore.recordQueueReadCompletion(
                     accountTag: accountTag,
                     readLc: readLc,
                     reachedHead: false,
-                    in: startStore
+                    in: startStore.base
                 )
             }
         }
@@ -950,7 +953,7 @@ extension MessagesEngine {
             provisionalWallMs: now
         )
         let cutLc: Int64
-        _ = await syncCountdownJournalFloor(for: accountTag, in: store)
+        _ = await syncCountdownJournalFloor(for: accountTag, in: store.base)
         if let journal = countdownIntakeJournal,
            let entry = try? await journal.appendCut(
                accountTag: accountTag,
@@ -963,7 +966,7 @@ extension MessagesEngine {
             cutLc = entry.lc
             countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, cutLc + 1)
         } else {
-            cutLc = await allocateCountdownLc(for: accountTag, in: store)
+            cutLc = await allocateCountdownLc(for: accountTag, in: store.base)
         }
         _ = try? await store.write { db in
             _ = try CountdownActionStore.applyCutToKnownCountdowns(
@@ -1006,7 +1009,7 @@ extension MessagesEngine {
               !accountTag.isEmpty,
               !senderAccountID.isEmpty
         else { return nil }
-        let cutLc = await allocateCountdownLc(for: accountTag, in: store)
+        let cutLc = await allocateCountdownLc(for: accountTag, in: store.base)
         return PreparedBlockCut(accountTag: accountTag, cutLc: cutLc)
     }
 
@@ -1092,7 +1095,7 @@ extension MessagesEngine {
             provisionalWallMs: now
         )
         let cutLc: Int64
-        _ = await syncCountdownJournalFloor(for: accountTag, in: store)
+        _ = await syncCountdownJournalFloor(for: accountTag, in: store.base)
         if let journal = countdownIntakeJournal,
            let entry = try? await journal.appendCut(
                accountTag: accountTag,
@@ -1105,7 +1108,7 @@ extension MessagesEngine {
             cutLc = entry.lc
             countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, cutLc + 1)
         } else {
-            cutLc = await allocateCountdownLc(for: accountTag, in: store)
+            cutLc = await allocateCountdownLc(for: accountTag, in: store.base)
         }
         _ = try? await store.write { db in
             _ = try CountdownActionStore.applyCutToKnownCountdowns(
@@ -1153,7 +1156,7 @@ extension MessagesEngine {
                     provisionalWallMs: now
                 )
                 let cutLc: Int64
-                _ = await syncCountdownJournalFloor(for: accountTag, in: store)
+                _ = await syncCountdownJournalFloor(for: accountTag, in: store.base)
                 if let journal = countdownIntakeJournal,
                    let entry = try? await journal.appendCut(
                        accountTag: accountTag,
@@ -1166,7 +1169,7 @@ extension MessagesEngine {
                     cutLc = entry.lc
                     countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, cutLc + 1)
                 } else {
-                    cutLc = await allocateCountdownLc(for: accountTag, in: store)
+                    cutLc = await allocateCountdownLc(for: accountTag, in: store.base)
                 }
                 _ = try? await store.write { db in
                     _ = try CountdownActionStore.applyCutToKnownCountdowns(
@@ -1972,7 +1975,7 @@ extension MessagesEngine {
         let generation = countdownSignOutTaskGeneration
         let (stream, continuation) = AsyncStream<Void>.makeStream()
         countdownSignOutContinuation = continuation
-        lastCountdownSignOutTask = MessagesEngine.$batchEpoch.withValue(nil) {
+        lastCountdownSignOutTask = MessagesEngine.$bound.withValue(nil) {
             Task { [weak self] in
                 for await _ in stream { break }
                 await self?.clearCountdownSignOutTask(generation: generation)
@@ -2349,7 +2352,7 @@ extension MessagesEngine {
         if hasPendingCountdownSignOut {
             ensureCountdownSignOutTask()
         }
-        let task = MessagesEngine.$batchEpoch.withValue(nil) {
+        let task = MessagesEngine.$bound.withValue(nil) {
             Task {
                 await self.runCountdownDeliveryLoop(
                     runner: runner,

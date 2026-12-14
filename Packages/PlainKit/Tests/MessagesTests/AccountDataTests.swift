@@ -1410,7 +1410,8 @@ import Testing
         await ana2.engine.retryPendingSignOut()
         try await eventually("pinned on ana1") { await ana1.probe.conversations.first { $0.id == chat }?.isPinned == true }
         #expect(await server.signedOut.contains(ana2Device))
-        #expect(await ana2.engine.pendingSignOutIDs().isEmpty)
+        let pending = try await ana2.engine.readPendingSignOutIDs()
+        #expect(pending.isEmpty)
         await stop(ana1, ana2, ben)
     }
 
@@ -1435,6 +1436,30 @@ import Testing
         await ana2.engine.retryPendingSignOut()
         try await eventually("pinned on ana1") { await ana1.probe.conversations.first { $0.id == chat }?.isPinned == true }
         await stop(ana1, ana2, ben)
+    }
+
+    /// Messages waiting to be seeded go up with Sign Out's last flush even after a busy spell stopped history: otherwise Sign Out erases them and a new phone never gets them.
+    @Test func signOutSeedsHistoryAfterHistoryStopped() async throws {
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("seeded words", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["seeded words"] }
+        try await eventually("uploaded") { await server.historyCount("ana") >= 1 }
+        await ana.engine.stopHistoryRetriesForTest()
+        #expect(await ana.engine.historyRetryStoppedForTest())
+        try await eventually("ana's flush settled") { await ana.engine.historyFlushing == false }
+        await server.dropHistory("ana")
+        let keys = try #require(await ana.engine.accountDataKeys())
+        let store = try #require(await ana.engine.store)
+        _ = try await store.write { db in
+            try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
+        }
+        #expect(await logHolds("seeded words", of: "ana", keys: keys) == false)
+        try await ana.engine.signOut()
+        try await eventually("signed out") { await ana.probe.account == .signedOut }
+        try await eventually("Sign Out's last flush seeded it") { await logHolds("seeded words", of: "ana", keys: keys) }
+        await stop(ana, ben)
     }
 
     /// Restored messages count as unread only against the account's read position: while the
@@ -1877,7 +1902,10 @@ import Testing
         try await eventually("signed out") { await ana2.probe.account == .signedOut }
         await running.value
         await ana2.engine.retryPendingSignOut()
-        try await eventually("the sign-out completed") { await ana2.engine.pendingSignOutIDs().isEmpty }
+        try await eventually("the sign-out completed") {
+            let pending = try? await ana2.engine.readPendingSignOutIDs()
+            return pending?.isEmpty == true
+        }
         await stop(ana1, ana2, ben)
     }
 

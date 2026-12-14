@@ -138,7 +138,11 @@ public enum Motion {
     /// The sidebar springing to Hidden, Rail or Expanded (M3): the tab switch's spring, with bounce
     /// only when a flick released it.
     public static func sidebarSettle(flicked: Bool) -> Animation {
-        .spring(duration: 0.35, bounce: flicked ? 0.12 : 0)
+        .spring(sidebarSettleSpring(flicked: flicked))
+    }
+    /// The sidebar and side pane's settle as a `Spring`, for frame-driven and Core Animation springs.
+    public static func sidebarSettleSpring(flicked: Bool) -> Spring {
+        Spring(duration: 0.35, bounce: flicked ? 0.12 : 0)
     }
     /// The sidebar's edge under the finger: tracks 1:1 and hands its velocity to the settle.
     public static let sidebarTrack = Animation.interactiveSpring
@@ -216,6 +220,12 @@ public enum Motion {
             UIView.performWithoutAnimation(changes)
             completion?()
         } else {
+            #if DEBUG
+            // Frame strips and still-finger tests (`-PlainAnimationSpeed`): UIKit steps a SwiftUI
+            // animation on its own clock, which the window layer's speed does not slow (a send's
+            // rise was over 1.5 s after the tap at a tenth of the speed, at 9cefa5801).
+            let animation = SpringDriver.debugTimeScale == 1 ? animation : animation.speed(SpringDriver.debugTimeScale)
+            #endif
             UIView.animate(animation, changes: changes, completion: completion)
         }
     }

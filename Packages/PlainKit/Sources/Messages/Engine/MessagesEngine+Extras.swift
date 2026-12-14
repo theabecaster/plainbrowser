@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import MessagesCore
 import PlainSQLite
+import Synchronization
 import UniformTypeIdentifiers
 
 // Invites, the share-profile checks, reports and card pictures.
@@ -10,46 +11,52 @@ extension MessagesEngine {
     // MARK: Invites (api §11)
 
     func previewInvite(code: String) async throws -> InvitePreview {
-        do {
-            let answer: Wire.InvitePreview = try await api.call(
-                "POST", "/v1/invites/preview", token: nil, body: AuthWire.InviteCode(code: code)
-            )
-            switch answer.state {
-            case .valid: return .valid(inviterHandle: answer.inviterHandle)
-            case .used: return .used
-            case .expired: return .expired
-            }
-        } catch { throw surfaced(error) }
+        try await withSession {
+            do {
+                let answer: Wire.InvitePreview = try await api.call(
+                    "POST", "/v1/invites/preview", token: nil, body: AuthWire.InviteCode(code: code)
+                )
+                switch answer.state {
+                case .valid: return .valid(inviterHandle: answer.inviterHandle)
+                case .used: return .used
+                case .expired: return .expired
+                }
+            } catch { throw surfaced(error) }
+        }
     }
 
     func invites() async throws -> InviteAllowance {
-        do {
-            let answer: Wire.InvitesResponse = try await authed { token throws(APIError) in
-                try await self.api.call("GET", "/v1/invites", token: token)
-            }
-            let valid = answer.invites.filter { $0.state == .valid }
-            // Moderation §8: a member holds at most 3 active codes. The weekly mint limit is the
-            // server's to say; minting over it answers `invite_limit`.
-            let full = valid.count >= 3
-            return InviteAllowance(
-                validCount: valid.count, canMint: !full,
-                nextAt: full ? valid.map(\.expiresAt).min().map { Date(timeIntervalSince1970: Double($0) / 1000) } : nil,
-                reason: full ? .limit : nil
-            )
-        } catch { throw surfaced(error) }
+        try await withSession {
+            do {
+                let answer: Wire.InvitesResponse = try await authed { token throws(APIError) in
+                    try await self.api.call("GET", "/v1/invites", token: token)
+                }
+                let valid = answer.invites.filter { $0.state == .valid }
+                // Moderation §8: a member holds at most 3 active codes. The weekly mint limit is the
+                // server's to say; minting over it answers `invite_limit`.
+                let full = valid.count >= 3
+                return InviteAllowance(
+                    validCount: valid.count, canMint: !full,
+                    nextAt: full ? valid.map(\.expiresAt).min().map { Date(timeIntervalSince1970: Double($0) / 1000) } : nil,
+                    reason: full ? .limit : nil
+                )
+            } catch { throw surfaced(error) }
+        }
     }
 
     func mintInvite() async throws -> Invite {
-        let key = Identifiers.makeClientID(nowMs: nowMs).uuidString
-        do {
-            let answer: Wire.InviteCreateResponse = try await authed { token throws(APIError) in
-                try await self.api.call("POST", "/v1/invites", token: token, body: MessagesAPI.Empty(), idempotencyKey: key)
-            }
-            return Invite(
-                id: Base64URL.encode(answer.id.data), code: answer.code, url: URL(string: answer.url),
-                expiresAt: Date(timeIntervalSince1970: Double(answer.expiresAt) / 1000)
-            )
-        } catch { throw surfaced(error) }
+        try await withSession {
+            let key = Identifiers.makeClientID(nowMs: nowMs).uuidString
+            do {
+                let answer: Wire.InviteCreateResponse = try await authed { token throws(APIError) in
+                    try await self.api.call("POST", "/v1/invites", token: token, body: MessagesAPI.Empty(), idempotencyKey: key)
+                }
+                return Invite(
+                    id: Base64URL.encode(answer.id.data), code: answer.code, url: URL(string: answer.url),
+                    expiresAt: Date(timeIntervalSince1970: Double(answer.expiresAt) / 1000)
+                )
+            } catch { throw surfaced(error) }
+        }
     }
 
     // MARK: Share profile (docs/research/messages-share-profile.md §3 to §5)
@@ -69,6 +76,12 @@ extension MessagesEngine {
     }
 
     func check(handle: String, k: String?, scanned: Bool) async throws -> PersonCheck {
+        try await withSession {
+            try await performCheck(handle: handle, k: k, scanned: scanned)
+        }
+    }
+
+    private func performCheck(handle: String, k: String?, scanned: Bool) async throws -> PersonCheck {
         let found = try await lookUp(handle: handle)
         guard let account = ID16(uuidString: found.id), let own, account != own.account else { throw MessagesError.notFound }
         let token = UUID().uuidString
@@ -124,11 +137,15 @@ extension MessagesEngine {
     }
 
     func add(_ check: PersonCheck, n: String?) async throws -> String {
-        try await add(check, n: n, nearby: false)
+        try await withSession {
+            try await add(check, n: n, nearby: false)
+        }
     }
 
     func addFromNearby(_ check: PersonCheck, meetCode: String) async throws -> String {
-        try await add(check, n: meetCode, nearby: true)
+        try await withSession {
+            try await add(check, n: meetCode, nearby: true)
+        }
     }
 
     /// - Parameter nearby: Add from People Nearby: `n` is the person's meet code, sent as `met`
@@ -228,62 +245,67 @@ extension MessagesEngine {
     }
 
     func makeCodeNonce() async -> String {
-        let n = Base64URL.encode(Crypto.random32().prefix(16))
-        let now = ContinuousClock.now
-        liveCodes.removeAll { now - $0.issued > .seconds(FixedChoices.messagesCodeLife) }
-        liveCodes.append((n, now))
-        if liveCodes.count > FixedChoices.messagesCodesMax { liveCodes.removeFirst(liveCodes.count - FixedChoices.messagesCodesMax) }
-        return n
+        await withSession(orElse: "") {
+            let n = Base64URL.encode(Crypto.random32().prefix(16))
+            let now = ContinuousClock.now
+            liveCodes.removeAll { now - $0.issued > .seconds(FixedChoices.messagesCodeLife) }
+            liveCodes.append((n, now))
+            if liveCodes.count > FixedChoices.messagesCodesMax { liveCodes.removeFirst(liveCodes.count - FixedChoices.messagesCodesMax) }
+            return n
+        }
     }
 
     nonisolated func scans() -> AsyncStream<CodeScan> {
         AsyncStream { continuation in
             let key = UUID()
-            continuation.onTermination = { [weak self] _ in Task { await self?.removeScan(key) } }
-            Task { await self.addScan(key, continuation) }
+            listeners.withLock { $0.scans[key] = continuation }
+            continuation.onTermination = { [weak self] _ in
+                self?.listeners.withLock { $0.scans[key] = nil }
+            }
         }
     }
-
-    private func addScan(_ key: UUID, _ continuation: AsyncStream<CodeScan>.Continuation) { scanContinuations[key] = continuation }
 
     /// The account ids of people who accept this account's requests, as they do.
     nonisolated func accepts() -> AsyncStream<String> {
         AsyncStream { continuation in
             let key = UUID()
-            continuation.onTermination = { [weak self] _ in Task { await self?.setAccept(key, nil) } }
-            Task { await self.setAccept(key, continuation) }
+            listeners.withLock { $0.accepts[key] = continuation }
+            continuation.onTermination = { [weak self] _ in
+                self?.listeners.withLock { $0.accepts[key] = nil }
+            }
         }
     }
-
-    private func setAccept(_ key: UUID, _ continuation: AsyncStream<String>.Continuation?) { acceptContinuations[key] = continuation }
-    private func removeScan(_ key: UUID) { scanContinuations[key] = nil }
 
     /// Whether the person accepted this account's DM, as the server says: true, false (their side
     /// is still a request), or nil (no DM, or no answer). A DM this account started shows as a
     /// friend here before the other side accepts; People Nearby asks so it never says "Friends" early.
     func peerAccepted(accountID: String) async -> Bool? {
-        guard let own, let account = ID16(uuidString: accountID) else { return nil }
-        let conversation = Identifiers.dmConversationID(own.account, account)
-        guard let info: Wire.ConversationResponse = try? await authed({ token throws(APIError) in
-            try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
-        }), let member = info.members.first(where: { $0.accountID == account }) else { return nil }
-        guard member.state == .accepted, info.id == conversation else { return false }
-        // "Accepted" is the server's word: their device's statement, their own create commit or
-        // a message of theirs proves it; the bare state counts only before the cut-over.
-        switch await judgeAccept(member.proof, conversation: conversation, peer: account) {
-        case .proven: return true
-        case .refused: return false
-        case .bare:
-            if await acceptProved(conversation) { return true }
-            return !acceptNeedsProof()
+        await withSession(orElse: nil) {
+            guard let own, let account = ID16(uuidString: accountID) else { return nil }
+            let conversation = Identifiers.dmConversationID(own.account, account)
+            guard let info: Wire.ConversationResponse = try? await authed({ token throws(APIError) in
+                try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
+            }), let member = info.members.first(where: { $0.accountID == account }) else { return nil }
+            guard member.state == .accepted, info.id == conversation else { return false }
+            // "Accepted" is the server's word: their device's statement, their own create commit or
+            // a message of theirs proves it; the bare state counts only before the cut-over.
+            switch await judgeAccept(member.proof, conversation: conversation, peer: account) {
+            case .proven: return true
+            case .refused: return false
+            case .bare:
+                if await acceptProved(conversation) { return true }
+                return !acceptNeedsProof()
+            }
         }
     }
 
     func allowNearbyMeetCode(_ code: String) async {
-        let now = ContinuousClock.now
-        nearbyCodes.removeAll { $0.n == code || now - $0.issued > .seconds(FixedChoices.nearbyCodeLife) }
-        nearbyCodes.append((code, now))
-        if nearbyCodes.count > FixedChoices.messagesCodesMax { nearbyCodes.removeFirst(nearbyCodes.count - FixedChoices.messagesCodesMax) }
+        await withSession(orElse: ()) {
+            let now = ContinuousClock.now
+            nearbyCodes.removeAll { $0.n == code || now - $0.issued > .seconds(FixedChoices.nearbyCodeLife) }
+            nearbyCodes.append((code, now))
+            if nearbyCodes.count > FixedChoices.messagesCodesMax { nearbyCodes.removeFirst(nearbyCodes.count - FixedChoices.messagesCodesMax) }
+        }
     }
 
     /// A `met` arrived: a live code is consumed once and the code view is told; a People Nearby
@@ -316,13 +338,27 @@ extension MessagesEngine {
             }
             isRequest = info?.members.first { $0.accountID == own.account }?.state == .request
         }
+        guard scope != nil else { return }
         let scan = CodeScan(n: n, from: from, requestID: isRequest ? conversation.uuidString : nil, via: via)
-        for c in scanContinuations.values { c.yield(scan) }
+        let targets = listeners.withLock { $0.scans }
+        for c in targets.values { c.yield(scan) }
     }
 
     // MARK: Reports (protocol §12, moderation §5.1, storage `report_outbox`)
 
     func report(
+        conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
+        contextMessageIDs: [String], seenThroughSeq: Int64?
+    ) async throws -> Bool {
+        try await withSession {
+            try await performReport(
+                conversationID: conversationID, category: category, note: note, reportedAccountIDs: reportedAccountIDs,
+                chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq
+            )
+        }
+    }
+
+    private func performReport(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
         contextMessageIDs: [String], seenThroughSeq: Int64?
     ) async throws -> Bool {
@@ -534,14 +570,21 @@ extension MessagesEngine {
     /// bubble, and returns the attachment ref's JSON members for the body. Nil: the card goes
     /// without its picture.
     func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64) async -> Data? {
-        guard let size = Self.pixelSize(jpeg),
-              let up = try? await uploadSealed(jpeg, conversation: conversation, kind: .cardImage, replying: true)
-        else { return nil }
+        guard let s = scope, let startStore = s.store, let token = s.token, let size = Self.pixelSize(jpeg) else { return nil }
+        let key = s.key
+        let up: Uploaded
+        do {
+            up = try await uploadSealed(jpeg, conversation: conversation, kind: .cardImage, replying: true)
+        } catch {
+            handleBestEffortSessionError(error, session: key, token: token)
+            return nil
+        }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
         let file = saveCardImage(jpeg, id: up.id)
         let now = nowMs
         // Lost, this device's own bubble shows the card without its picture; the card that goes
         // carries the ref either way.
-        await store?.attempt("messages.ownCardPicture") { db -> Void in
+        await writeStore.attempt("messages.ownCardPicture") { db -> Void in
             try Self.insertCardImage(up, w: size.w, h: size.h, fileName: file, messageID: messageID, nowMs: now, in: db)
         }
         return up.ref(w: size.w, h: size.h, thumb: Self.thumb(jpeg))
@@ -550,7 +593,7 @@ extension MessagesEngine {
     /// A card picture that is on the server, kept as a file for this device's own bubble. The
     /// file's name, or nil when there is no folder or it could not be written.
     func saveCardImage(_ jpeg: Data, id: ID16) -> String? {
-        guard let directory = attachmentsDirectory() else { return nil }
+        guard scope != nil, let directory = attachmentsDirectory() else { return nil }
         let file = id.uuidString + ".jpg"
         return (try? jpeg.write(to: directory.appending(path: file), options: .atomic)) != nil ? file : nil
     }
@@ -619,7 +662,7 @@ extension MessagesEngine {
     /// DM request this account was asked in is accepted first (`reserveAttachment`). A profile
     /// photo is not a reply and never accepts.
     func uploadSealed(_ plain: Data, conversation: ID16, kind: Wire.AttachmentReserveRequest.Kind, replying: Bool = false) async throws -> Uploaded {
-        guard let token else { throw APIError.transport }
+        guard let token else { throw APIError.noLocalToken }
         let key = Crypto.random32()
         let sealed = try AttachmentCipher.seal(plain, key: key)
         let hash = Crypto.sha256(sealed)
@@ -670,7 +713,8 @@ extension MessagesEngine {
     /// Card pictures a previous run left waiting (it quit, or the network failed): one try each
     /// per run, off the launch path.
     func resumeCardImages() async {
-        guard let store else { return }
+        guard let s = scope, let store = s.store else { return }
+        let key = s.key
         let waiting = (try? await store.read { db in
             try Row.fetchAll(
                 db,
@@ -681,29 +725,32 @@ extension MessagesEngine {
                     """
             ).compactMap { r -> (Int64, ID16)? in ID16(uuidString: r["server_id"] as String).map { (r["message_id"] as Int64, $0) } }
         }) ?? []
+        guard s.live else { return }
         // One at a time, behind whatever this run receives: a backlog never fetches all at once.
-        MessagesEngine.$batchEpoch.withValue(nil) {
-            _ = Task { for (message, conversation) in waiting { await self.downloadCardImage(messageID: message, conversation: conversation) } }
+        _ = Self.$bound.withValue(key) {
+            Task { for (message, conversation) in waiting { await self.downloadCardImage(messageID: message, conversation: conversation) } }
         }
     }
 
     private func downloadCardImage(messageID: Int64, conversation: ID16) async {
-        guard cardImageLoads.insert(messageID).inserted else { return }
-        let fetched = await downloadCardImageOnce(messageID: messageID, conversation: conversation)
-        cardImageLoads.remove(messageID)
-        // A card edit gave the message another picture while this one was on its way: it goes now.
-        guard let fetched, let store else { return }
-        let newer = (try? await store.read { db in
-            try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0 AND server_id != ?", [messageID, fetched])
-        }) ?? nil
-        if newer != nil { await downloadCardImage(messageID: messageID, conversation: conversation) }
+        await withSession(orElse: ()) {
+            guard cardImageLoads.insert(messageID).inserted else { return }
+            let fetched = await downloadCardImageOnce(messageID: messageID, conversation: conversation)
+            cardImageLoads.remove(messageID)
+            // A card edit gave the message another picture while this one was on its way: it goes now.
+            guard let fetched, let store else { return }
+            let newer = (try? await store.read { db in
+                try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0 AND server_id != ?", [messageID, fetched])
+            }) ?? nil
+            if newer != nil { await downloadCardImage(messageID: messageID, conversation: conversation) }
+        }
     }
 
     /// One fetch of the waiting picture; returns the server id it fetched (nil: none waited).
     private func downloadCardImageOnce(messageID: Int64, conversation: ID16) async -> String? {
-        guard let store, let token else { return nil }
+        guard let s = scope, let startStore = s.store, let token = s.token else { return nil }
         struct Pending { let id: String, key: Data, sha256: Data, size: Int64, expiresAt: Int64 }
-        let read = try? await store.read { db -> Pending? in
+        let read = try? await startStore.read { db -> Pending? in
             try Row.fetchOne(
                 db, sql: "SELECT server_id, key, sha256, byte_size, expires_at FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0",
                 arguments: [messageID]
@@ -712,11 +759,12 @@ extension MessagesEngine {
                 return Pending(id: id, key: key, sha256: sha, size: r["byte_size"], expiresAt: r["expires_at"])
             }
         }
-        guard let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return nil }
+        guard s.live, let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return nil }
         let now = nowMs
         func record(state: Int64, file: String?) async {
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             // Lost, the picture is fetched again at the next start (`resumeCardImages`).
-            await store.attempt("messages.cardPicture") { db -> Void in
+            await writeStore.attempt("messages.cardPicture") { db -> Void in
                 // A message unsent or deleted while its picture was on its way keeps none: its
                 // row is gone or no longer waiting.
                 guard try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [messageID, StoredMessageState.unsent.rawValue]) != nil else { return }
@@ -733,35 +781,53 @@ extension MessagesEngine {
             emit(.messagesChanged(conversationID: conversation.uuidString))
             return pending.id
         }
+        let key = s.key
+        // Keep signed object-storage responses separate from authenticated Messages API refusals (C3/A3).
+        enum BucketError: Error {
+            case transient
+            case failed
+        }
         do {
             let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(pending.id)", token: token)
-            guard let url = URL(string: answer.url) else { throw APIError.transport }
+            guard s.live else { return nil }
+            guard let url = URL(string: answer.url) else { throw BucketError.transient }
             // Read no further than the sealed size the card states: a bigger object is refused as
             // it arrives, never downloaded whole first (round 2 security minor).
             let sealed = AttachmentCipher.sealedLength(plaintextLength: Int(pending.size))
             let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: sealed)
-            guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
+            guard s.live else { return nil }
+            guard response.statusCode == 200 else {
+                throw response.statusCode >= 500 || response.statusCode == 429 ? BucketError.transient : BucketError.failed
+            }
             let plain = try AttachmentCipher.open(object, key: pending.key, expectedSize: Int(pending.size), expectedSHA256: sha256)
             // Never trusted as an image until ImageIO reads its size.
-            guard Self.pixelSize(plain) != nil, let directory = attachmentsDirectory() else { throw APIError.transport }
+            guard Self.pixelSize(plain) != nil, let directory = attachmentsDirectory() else { throw BucketError.transient }
             let file = pending.id + ".jpg"
             try plain.write(to: directory.appending(path: file), options: .atomic)
             await record(state: 2, file: file)
             await sweepAttachmentFiles()
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return nil }
             // A request's card shows its picture in the request's row too, which reads the lists.
-            let inRequest = try? await store.read { db in
+            let inRequest = try? await readStore.read { db in
                 try db.int(
                     "SELECT 1 FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.id = ? AND c.state = ?",
                     [messageID, StoredConversationState.request.rawValue]
                 )
             }
             if inRequest != nil { await publishAll() }
+        } catch BucketError.transient {
+            // The stand-in stays and the row keeps waiting: the next run tries again
+            // (`resumeCardImages`).
+        } catch BucketError.failed {
+            await record(state: 3, file: nil)
         } catch let error as APIError where error.isUnknownOutcome {
             // The stand-in stays and the row keeps waiting: the next run tries again
             // (`resumeCardImages`).
         } catch {
+            if handleBestEffortSessionError(error, session: key, token: token) || !s.live { return nil }
             await record(state: 3, file: nil)
         }
+        guard s.live else { return nil }
         emit(.messagesChanged(conversationID: conversation.uuidString))
         return pending.id
     }

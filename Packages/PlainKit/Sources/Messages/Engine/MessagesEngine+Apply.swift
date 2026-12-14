@@ -14,7 +14,7 @@ extension MessagesEngine {
     /// `heldID`: nil for a queue row, a held envelope's id, or -1 for a parked effect applied
     /// again. `history`: a record from the account's history log (no queue, no receipts).
     func applyBody(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil) async throws {
-        guard let store, let own else { return }
+        guard let s = scope, let store = s.store, let own = s.own else { return }
         let now = nowMs
         let header = opened.header
         // On screen only while Plain is active: a message a background send's queue read takes
@@ -848,7 +848,7 @@ extension MessagesEngine {
         if let hook = applyAfterCommit { await hook() }
 
         if let hook = applyAfterWrite { await hook() }
-        if batchIsStale { return }
+        guard s.live else { return }
 
         if result.countdownTouched {
             countdownWorkLive = true
@@ -863,8 +863,8 @@ extension MessagesEngine {
             didAccept(fields.conversationID, by: account)
             kickTransfers()
         }
-        if let name = result.ownName, Self.cleanName(name) != session?.profileName {
-            MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncProfile(force: true) } }
+        if let name = result.ownName, Self.cleanName(name) != s.stored?.profileName {
+            Task { await self.syncProfile(force: true) }
         }
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
         if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
@@ -898,9 +898,9 @@ extension MessagesEngine {
     /// Effects that waited for their message: each is opened again as if it had just come, and
     /// leaves the parked table only once it is applied, so a quit in between loses nothing.
     func applyParked(_ effects: [ParkedEffect], conversation: ID16) async {
-        guard let store else { return }
+        guard let s = scope, let startStore = s.store else { return }
         for parked in effects {
-            guard !batchIsStale else { return }
+            guard s.live else { return }
             let id = parked.id
             if let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
                let h = try? EnvelopeHeader(parsing: headerBytes), let parsed = try? Body.parse(bodyBytes) {
@@ -913,9 +913,9 @@ extension MessagesEngine {
                     )
                 } catch { continue }
             }
-            guard !batchIsStale else { return }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             // Lost, it is applied again at the next start, which sets the same effect again.
-            await store.attempt("messages.parkedDone") { db -> Void in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
+            await writeStore.attempt("messages.parkedDone") { db -> Void in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
         }
     }
 
@@ -982,43 +982,52 @@ extension MessagesEngine {
     /// read of what names a file picks the candidates; each is then checked again and removed
     /// inside one store write (`removeIfUnnamed`).
     func sweepAttachmentFiles() async {
-        guard let store, let directory = attachmentsFolder() else { return }
+        guard let s = scope, let startStore = s.store, let directory = attachmentsFolder() else { return }
         // The files of rows that went (S12.5), at once: unsent words and pictures never wait.
-        if let marked = try? await store.read({ db in try String.fetchAll(db, sql: "SELECT name FROM file_removal") }), !marked.isEmpty,
-           let named = try? await store.read({ db in try Self.namedAttachmentFiles(in: db) }) {
+        if let marked = try? await startStore.read({ db in try String.fetchAll(db, sql: "SELECT name FROM file_removal") }), !marked.isEmpty,
+           s.live, let readStore = s.store, startStore.sameLease(readStore),
+           let named = try? await readStore.read({ db in try Self.namedAttachmentFiles(in: db) }) {
             if let hook = sweepHook { await hook() }
-            // A record goes only once its file is gone and no send's copy can still write it: a
-            // delete or Undo Send during a send's copy keeps it until the copy ends, so a crash
-            // between the copy and its own cleanup still finds the file at the next start; an
-            // unlink that failed is tried again (security round 3, 2026-12-07).
-            let copying = !copyingMessages.isEmpty || copiesStarting > 0
+            guard s.live, startStore.sameLease(s.store) else { return }
+            // A record goes only once its file is gone; an unlink that failed is tried again.
             var done: [String] = []
             // Named again (or still): the file stays, and its mark waits.
             for name in marked where !name.contains("..") && !named.contains(name) {
-                if await removeIfUnnamed(name, in: directory) == true, !copying { done.append(name) }
+                guard s.live else { return }
+                if await removeIfUnnamed(name, in: directory) == true { done.append(name) }
             }
-            if !done.isEmpty, !batchIsStale {
+            if !done.isEmpty, s.live, let writeStore = s.store, startStore.sameLease(writeStore) {
                 let removed = done
                 // Lost, the next sweep finds the files gone and removes the records then.
-                await store.attempt("messages.fileRemovalDone") { db -> Void in
+                await writeStore.attempt("messages.fileRemovalDone") { db -> Void in
                     for name in removed { try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name]) }
                 }
             }
         }
-        guard let names = try? await store.read({ db in try Self.namedAttachmentFiles(in: db) }) else { return }
+        guard s.live, let readStore = s.store, startStore.sameLease(readStore),
+              let names = try? await readStore.read({ db in try Self.namedAttachmentFiles(in: db) }) else { return }
+        guard s.live else { return }
         let fm = FileManager.default
         // Names are relative to `Attachments/` ("Outgoing/<name>" for a file on its way up).
         let files = ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0 != "Outgoing" }
             + ((try? fm.contentsOfDirectory(atPath: directory.appending(path: "Outgoing").path)) ?? []).map { "Outgoing/" + $0 }
         for file in files where !names.contains(file) && !(file as NSString).lastPathComponent.hasPrefix(".") {
+            guard s.live else { return }
             let url = directory.appending(path: file)
             var isDirectory: ObjCBool = false
             guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
             // A file just written may not have its row yet (an upload or download in progress).
-            let written = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-            guard Date().timeIntervalSince(written) > 60 else { continue }
+            guard let written = fileModificationDate(at: url), Date().timeIntervalSince(written) > 60 else { continue }
             _ = await removeIfUnnamed(file, in: directory)
         }
+    }
+
+    private func fileModificationDate(at url: URL) -> Date? {
+        if fileModDateReadFailuresRemaining > 0 {
+            fileModDateReadFailuresRemaining -= 1
+            return nil
+        }
+        return try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
     }
 
     /// A message's key in `history_ref`: conversation, author, client id.

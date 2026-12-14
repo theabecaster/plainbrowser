@@ -1096,7 +1096,7 @@ extension MessagesEngine {
             nextLc = CountdownChoices.initialLc
         }
         return CountdownEngineContext(
-            store: isSignedIn ? store : nil,
+            store: isSignedIn ? store?.base : nil,
             ownAccount: isSignedIn ? own?.account : nil,
             ownDevice: isSignedIn ? own?.device : nil,
             signedInAccountTag: tag,

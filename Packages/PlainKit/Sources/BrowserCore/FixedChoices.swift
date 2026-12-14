@@ -578,6 +578,17 @@ public enum FixedChoices {
     /// scroll or touch, checked at most this many milliseconds apart (and once more after a
     /// burst): a few microseconds of work twice a second at most, back before a line is read.
     public static let darkPagesSheetCheckInterval = 500
+    /// Cached CSS value rewrites kept per page (`scanCache` for plain values and `varScanCache`
+    /// for values with `var()`, cleared when `kindsVersion` advances or the cap is reached). Sites
+    /// repeat the same few hundred colors and tokens across tens of thousands of rules; 20,000
+    /// covers large style sheets without letting dynamic pages grow memory without bound.
+    public static let darkPagesScanCacheLimit = 20_000
+    /// Longest CSS value (UTF-16 code units) and most unknown variable names a `var()` scan cache
+    /// entry may retain. Only outermost `var()` scans under both limits are cached, keeping
+    /// per-entry memory bounded and preventing deeply nested fallbacks from retaining quadratic
+    /// copies.
+    public static let darkPagesVarScanCacheMaxLength = 512
+    public static let darkPagesVarScanCacheMaxUnknowns = 16
 
     // MARK: Page appearance, toward light (docs/research/notes.md, "Page appearance, both ways")
 
@@ -1469,6 +1480,11 @@ public enum FixedChoices {
     /// burst instead of one per load, and time for a Content Security Policy report about the
     /// same load to arrive first (a load the page's own policy refused is not Plain's to count).
     public static let blockedLoadBatchDelay: Duration = .milliseconds(500)
+    /// Compiled path-rule regular expressions kept in memory by `TrackerIndex`. The bundled index
+    /// holds several thousand path rules, while a browsing session hits a small working set; 256
+    /// avoids recompiling hot rules without letting compiled expressions stay resident for every
+    /// rule in the index.
+    public static let trackerRuleRegexCacheLimit = 256
 
     // MARK: Search sheet, find bar and tips
 

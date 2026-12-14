@@ -67,6 +67,8 @@ extension DarkPages {
         const MEDIA_ONE = \(FixedChoices.lightPagesContentShare), MEDIA_POINTS = \(FixedChoices.lightPagesPicturePoints);
         const MEDIA_READ = \(FixedChoices.lightPagesContentRead);
         const AS_MADE = \(FixedChoices.darkPagesAsMadeContrast), GALLERY_GAP = \(FixedChoices.lightPagesGalleryGap);
+        const SCAN_CACHE_MAX = \(FixedChoices.darkPagesScanCacheLimit);
+        const VAR_SCAN_MAX_LEN = \(FixedChoices.darkPagesVarScanCacheMaxLength), VAR_SCAN_MAX_UNKNOWNS = \(FixedChoices.darkPagesVarScanCacheMaxUnknowns);
         """
     }
 
@@ -299,23 +301,32 @@ extension DarkPages {
     // `ctx.unknown` collects variables used here that aren't known colors yet; `ctx.found` is set
     // when the value holds a color at all.
     // Values repeat across a site's rules (the same few colors and tokens thousands of times), so
-    // their rewrites are kept; values containing `var()` are invalidated whenever `kindsVersion`
-    // advances and replay their unknown variable names on cache hit.
+    // their rewrites are kept; outermost values containing `var()` (bounded by length and unknown
+    // count) are invalidated whenever `kindsVersion` advances and replay their unknown variable
+    // names on cache hit.
     const scanCache = new Map();
     const varScanCache = new Map();
     let varScanVersion = 0;
-    const scan = (v, role, ctx) => {
+    const scan = (v, role, ctx, nested) => {
       const hasVar = v.includes('var(') || (v.includes('(') && /var\(/i.test(v));
-      const key = role + v;
       if (hasVar) {
+        if (nested || v.length > VAR_SCAN_MAX_LEN) return scanValue(v, role, ctx);
         if (varScanVersion !== kindsVersion) { varScanCache.clear(); varScanVersion = kindsVersion; }
+        const key = role + v;
         let hit = varScanCache.get(key);
         if (hit === undefined) {
           const unknown = new Set();
           const probe = { found: false, unknown };
-          hit = [scanValue(v, role, probe), probe.found, unknown.size ? Array.from(unknown) : null];
-          if (varScanCache.size > 20000) varScanCache.clear();
-          varScanCache.set(key, hit);
+          const out = scanValue(v, role, probe);
+          if (unknown.size <= VAR_SCAN_MAX_UNKNOWNS) {
+            if (varScanCache.size >= SCAN_CACHE_MAX) varScanCache.clear();
+            varScanCache.set(key, [out, probe.found, unknown.size ? Array.from(unknown) : null]);
+          }
+          if (probe.found && ctx) ctx.found = true;
+          if (unknown.size && ctx && ctx.unknown) {
+            for (const name of unknown) ctx.unknown.add(name);
+          }
+          return out;
         }
         if (hit[1] && ctx) ctx.found = true;
         if (hit[2] && ctx && ctx.unknown) {
@@ -323,11 +334,12 @@ extension DarkPages {
         }
         return hit[0];
       }
+      const key = role + v;
       let hit = scanCache.get(key);
       if (hit === undefined) {
         const probe = { found: false };
         hit = [scanValue(v, role, probe), probe.found];
-        if (scanCache.size > 20000) scanCache.clear();
+        if (scanCache.size >= SCAN_CACHE_MAX) scanCache.clear();
         scanCache.set(key, hit);
       }
       if (hit[1] && ctx) ctx.found = true;
@@ -363,9 +375,9 @@ extension DarkPages {
             else if (COLOR_FUNCTION.test(lower) && !inner.includes('var(')) {
               const mapped = mapColor(role, v.slice(i, end + 1));
               if (mapped !== null && ctx) ctx.found = true;
-              out += mapped === null ? word + '(' + scan(inner, role, ctx) + ')' : mapped;
+              out += mapped === null ? word + '(' + scan(inner, role, ctx, true) + ')' : mapped;
             } else {
-              const fn = word + '(' + scan(inner, role, ctx) + ')';
+              const fn = word + '(' + scan(inner, role, ctx, true) + ')';
               // A softened shadow whose channels come from a variable (rgb(var(--rgb) / .8)):
               // the channels' twin can't carry an alpha, so the whole color is mixed toward
               // clear by the variable's share (`--plain-a-x`: SHADOW for dark channels).
@@ -392,7 +404,7 @@ extension DarkPages {
     const variable = (inner, role, ctx) => {
       const comma = inner.indexOf(',');
       const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
-      const fallback = comma < 0 ? null : scan(inner.slice(comma + 1), role, ctx);
+      const fallback = comma < 0 ? null : scan(inner.slice(comma + 1), role, ctx, true);
       const original = 'var(' + name + (fallback === null ? '' : ',' + fallback) + ')';
       if (!name.startsWith('--')) return original;
       // SVG paints through variables keep the site's value: a logo's colors must not move, and a

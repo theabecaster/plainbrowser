@@ -112,6 +112,36 @@ import Testing
         #expect(match("https://cdn.example/other.gif", page: "other.test") == nil)
     }
 
+    @Test func ruleRegexCacheStaysBoundedAcrossManyPathRules() throws {
+        let count = FixedChoices.trackerRuleRegexCacheLimit + 40
+        var lines = ["# plain-tracker-index 2", "# blocklist-01 0000"]
+        lines.reserveCapacity(count + 2)
+        for i in 0..<count {
+            let host = String(format: "r%04d.example", i)
+            lines.append("\(host)\t\t\\/pixel\\.gif")
+        }
+        let text = lines.joined(separator: "\n") + "\n"
+        let index = try TrackerIndex(trackers: Data(text.utf8), exceptions: Data("[]".utf8))
+        for i in 0..<count {
+            let host = String(format: "r%04d.example", i)
+            let matched = index.tracker(
+                for: BlockedLoad(url: "https://\(host)/pixel.gif", resourceType: "image"),
+                pageHost: "news.test",
+                pageIsSecure: true
+            )?.tracker
+            #expect(matched == host)
+            #expect(index.cachedRuleRegexCount <= FixedChoices.trackerRuleRegexCacheLimit)
+        }
+        // A rule evicted by the cache cap still matches when queried again.
+        let again = index.tracker(
+            for: BlockedLoad(url: "https://r0000.example/pixel.gif", resourceType: "image"),
+            pageHost: "news.test",
+            pageIsSecure: true
+        )?.tracker
+        #expect(again == "r0000.example")
+        #expect(index.cachedRuleRegexCount <= FixedChoices.trackerRuleRegexCacheLimit)
+    }
+
     @Test func addressesPlainCantJudgeAreLeftOut() throws {
         #expect(try tracker("http://ads.example/a.png", secure: true) == nil, "mixed content")
         #expect(try tracker("http://ads.example/a.png", secure: false) == "ads.example")

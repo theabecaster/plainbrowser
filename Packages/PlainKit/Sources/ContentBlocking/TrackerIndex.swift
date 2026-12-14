@@ -262,6 +262,10 @@ public final class TrackerIndex: Sendable {
         }
     }
 
+    var cachedRuleRegexCount: Int {
+        regexCaches.withLock { $0.ruleRegexes.count }
+    }
+
     private func ruleRegex(for rule: Rule, suffix: String) -> NSRegularExpression? {
         if let cached = regexCaches.withLock({ $0.ruleRegexes[rule.lineIndex] }) {
             switch cached {
@@ -278,6 +282,9 @@ public final class TrackerIndex: Sendable {
         let stored = regexCaches.withLock { caches in
             if let existing = caches.ruleRegexes[rule.lineIndex] {
                 return existing
+            }
+            if caches.ruleRegexes.count >= FixedChoices.trackerRuleRegexCacheLimit {
+                caches.ruleRegexes.removeAll(keepingCapacity: true)
             }
             caches.ruleRegexes[rule.lineIndex] = compiled
             return compiled

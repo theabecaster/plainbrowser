@@ -40,26 +40,22 @@ nonisolated struct NetscapeBookmarks {
                 switch Self.tag(bytes, open + 1, close) {
                 case .h3:
                     var toolbar = false
-                    var readingList = false
+                    var readingListNames: [String] = []
                     Self.forEachAttribute(in: bytes, open + 1, close) { name, value in
-                        if Self.asciiEqualsLowercase(bytes, name, "personal_toolbar_folder") {
-                            if Self.asciiEqualsLowercase(bytes, value, "true") {
-                                toolbar = true
-                            } else if Self.find(UInt8(ascii: "&"), in: bytes, from: value.lowerBound, upTo: value.upperBound) != nil {
-                                toolbar = Self.decodeValue(bytes, value).lowercased() == "true"
-                            } else {
-                                toolbar = false
-                            }
+                        if name.equalsLowercaseASCII(bytes, "personal_toolbar_folder") {
+                            toolbar = value.equalsDecodedLowercase(bytes, "true")
                         }
-                        if !readingList {
-                            if Self.equalsExact(bytes, value, "com.apple.ReadingList") {
-                                readingList = true
-                            } else if Self.find(UInt8(ascii: "&"), in: bytes, from: value.lowerBound, upTo: value.upperBound) != nil {
-                                readingList = Self.decodeValue(bytes, value) == "com.apple.ReadingList"
+                        if value.equalsDecodedExact(bytes, "com.apple.ReadingList") {
+                            let lower = name.lowercasedString(bytes)
+                            if !readingListNames.contains(lower) {
+                                readingListNames.append(lower)
                             }
+                        } else if !readingListNames.isEmpty {
+                            let lower = name.lowercasedString(bytes)
+                            readingListNames.removeAll { $0 == lower }
                         }
                     }
-                    pending = (toolbar, readingList)
+                    pending = (toolbar, !readingListNames.isEmpty)
                     index = Self.skipText(until: .closeH3, bytes, from: index)
                 case .dl:
                     let parent = folders.last ?? (false, false)
@@ -69,21 +65,21 @@ nonisolated struct NetscapeBookmarks {
                 case .closeDL:
                     if !folders.isEmpty { folders.removeLast() }
                 case .a:
-                    var hrefRange: Range<Int>?
-                    var addDateRange: Range<Int>?
+                    var hrefSlice: TextSlice?
+                    var addDateSlice: TextSlice?
                     Self.forEachAttribute(in: bytes, open + 1, close) { name, value in
-                        if Self.asciiEqualsLowercase(bytes, name, "href") {
-                            hrefRange = value
-                        } else if Self.asciiEqualsLowercase(bytes, name, "add_date") {
-                            addDateRange = value
+                        if name.equalsLowercaseASCII(bytes, "href") {
+                            hrefSlice = value
+                        } else if name.equalsLowercaseASCII(bytes, "add_date") {
+                            addDateSlice = value
                         }
                     }
                     let (text, end) = Self.text(until: .closeA, bytes, from: index)
                     index = end
-                    guard let hrefRange else { continue }
-                    let href = Self.decodeValue(bytes, hrefRange)
+                    guard let hrefSlice else { continue }
+                    let href = hrefSlice.decoded(bytes)
                     guard let url = ImportURL.page(href) else { continue }
-                    let added = addDateRange.map { Self.decodeValue(bytes, $0) }.flatMap(Double.init).flatMap(ImportDates.seconds)
+                    let added = addDateSlice.map { $0.decoded(bytes) }.flatMap(Double.init).flatMap(ImportDates.seconds)
                     let folder = folders.last ?? (false, false)
                     parsed.append(Link(
                         url: url, title: ImportText.title(text), added: added, inToolbar: folder.toolbar,
@@ -179,22 +175,107 @@ nonisolated struct NetscapeBookmarks {
         }
     }
 
+    private enum TextSlice {
+        case bytes(Range<Int>)
+        case string(String)
+
+        func equalsLowercaseASCII(_ bytes: UnsafeRawBufferPointer, _ lower: StaticString) -> Bool {
+            switch self {
+            case .bytes(let range):
+                return NetscapeBookmarks.asciiEqualsLowercase(bytes, range, lower)
+            case .string(let s):
+                return s.lowercased() == lower.withUTF8Buffer { String(decoding: $0, as: UTF8.self) }
+            }
+        }
+
+        func equalsDecodedLowercase(_ bytes: UnsafeRawBufferPointer, _ lower: StaticString) -> Bool {
+            switch self {
+            case .bytes(let range):
+                if NetscapeBookmarks.asciiEqualsLowercase(bytes, range, lower) { return true }
+                if NetscapeBookmarks.find(UInt8(ascii: "&"), in: bytes, from: range.lowerBound, upTo: range.upperBound) != nil {
+                    return NetscapeBookmarks.decodeValue(bytes, range).lowercased()
+                        == lower.withUTF8Buffer { String(decoding: $0, as: UTF8.self) }
+                }
+                return false
+            case .string(let s):
+                return ImportText.decodeEntities(s).lowercased()
+                    == lower.withUTF8Buffer { String(decoding: $0, as: UTF8.self) }
+            }
+        }
+
+        func equalsDecodedExact(_ bytes: UnsafeRawBufferPointer, _ literal: StaticString) -> Bool {
+            switch self {
+            case .bytes(let range):
+                if NetscapeBookmarks.equalsExact(bytes, range, literal) { return true }
+                if NetscapeBookmarks.find(UInt8(ascii: "&"), in: bytes, from: range.lowerBound, upTo: range.upperBound) != nil {
+                    return NetscapeBookmarks.decodeValue(bytes, range)
+                        == literal.withUTF8Buffer { String(decoding: $0, as: UTF8.self) }
+                }
+                return false
+            case .string(let s):
+                return ImportText.decodeEntities(s)
+                    == literal.withUTF8Buffer { String(decoding: $0, as: UTF8.self) }
+            }
+        }
+
+        func decoded(_ bytes: UnsafeRawBufferPointer) -> String {
+            switch self {
+            case .bytes(let range):
+                return NetscapeBookmarks.decodeValue(bytes, range)
+            case .string(let s):
+                return ImportText.decodeEntities(s)
+            }
+        }
+
+        func lowercasedString(_ bytes: UnsafeRawBufferPointer) -> String {
+            switch self {
+            case .bytes(let range):
+                return String(decoding: bytes[range], as: UTF8.self).lowercased()
+            case .string(let s):
+                return s.lowercased()
+            }
+        }
+    }
+
     /// Scans the tag's attributes at the byte level, yielding raw byte ranges so unused attributes
-    /// (such as multi-KB base64 `ICON` data) are skipped without decoding.
+    /// (such as multi-KB base64 `ICON` data) are skipped without decoding. Falls back to Swift's
+    /// Unicode `Character.isWhitespace` scanner from the current attribute if a non-ASCII byte
+    /// appears outside a quoted value.
     private static func forEachAttribute(
         in bytes: UnsafeRawBufferPointer, _ start: Int, _ end: Int,
-        _ body: (_ name: Range<Int>, _ value: Range<Int>) -> Void
+        _ body: (_ name: TextSlice, _ value: TextSlice) -> Void
     ) {
         var i = start
         // Past the tag name.
-        while i < end, !isASCIIWhitespace(bytes[i]) { i += 1 }
+        while i < end {
+            let b = bytes[i]
+            if b >= 0x80 {
+                scanAttributesUnicode(bytes, from: start, upTo: end, skipTagName: true, body)
+                return
+            }
+            if isASCIIWhitespace(b) { break }
+            i += 1
+        }
         guard i < end else { return }
         while i < end {
-            while i < end, isASCIIWhitespace(bytes[i]) { i += 1 }
+            let attrStart = i
+            while i < end {
+                let b = bytes[i]
+                if b >= 0x80 {
+                    scanAttributesUnicode(bytes, from: attrStart, upTo: end, skipTagName: false, body)
+                    return
+                }
+                if !isASCIIWhitespace(b) { break }
+                i += 1
+            }
             guard i < end else { break }
             let nameStart = i
             while i < end {
                 let b = bytes[i]
+                if b >= 0x80 {
+                    scanAttributesUnicode(bytes, from: attrStart, upTo: end, skipTagName: false, body)
+                    return
+                }
                 if isASCIIWhitespace(b) || b == UInt8(ascii: "=") || b == UInt8(ascii: ">") || b == UInt8(ascii: "/") {
                     break
                 }
@@ -202,12 +283,28 @@ nonisolated struct NetscapeBookmarks {
             }
             let nameEnd = i
             guard nameEnd > nameStart else { i += 1; continue }
-            while i < end, isASCIIWhitespace(bytes[i]) { i += 1 }
+            while i < end {
+                let b = bytes[i]
+                if b >= 0x80 {
+                    scanAttributesUnicode(bytes, from: attrStart, upTo: end, skipTagName: false, body)
+                    return
+                }
+                if !isASCIIWhitespace(b) { break }
+                i += 1
+            }
             var valueStart = i
             var valueEnd = i
             if i < end, bytes[i] == UInt8(ascii: "=") {
                 i += 1
-                while i < end, isASCIIWhitespace(bytes[i]) { i += 1 }
+                while i < end {
+                    let b = bytes[i]
+                    if b >= 0x80 {
+                        scanAttributesUnicode(bytes, from: attrStart, upTo: end, skipTagName: false, body)
+                        return
+                    }
+                    if !isASCIIWhitespace(b) { break }
+                    i += 1
+                }
                 if i < end, bytes[i] == UInt8(ascii: "\"") || bytes[i] == UInt8(ascii: "'") {
                     let quote = bytes[i]
                     valueStart = i + 1
@@ -220,11 +317,52 @@ nonisolated struct NetscapeBookmarks {
                     }
                 } else {
                     valueStart = i
-                    while i < end, !isASCIIWhitespace(bytes[i]) { i += 1 }
+                    while i < end {
+                        let b = bytes[i]
+                        if b >= 0x80 {
+                            scanAttributesUnicode(bytes, from: attrStart, upTo: end, skipTagName: false, body)
+                            return
+                        }
+                        if isASCIIWhitespace(b) { break }
+                        i += 1
+                    }
                     valueEnd = i
                 }
             }
-            body(nameStart..<nameEnd, valueStart..<valueEnd)
+            body(.bytes(nameStart..<nameEnd), .bytes(valueStart..<valueEnd))
+        }
+    }
+
+    private static func scanAttributesUnicode(
+        _ bytes: UnsafeRawBufferPointer, from start: Int, upTo end: Int, skipTagName: Bool,
+        _ body: (_ name: TextSlice, _ value: TextSlice) -> Void
+    ) {
+        let text = String(decoding: bytes[start..<end], as: UTF8.self)
+        var scanner = Substring(text)
+        if skipTagName {
+            if let space = scanner.firstIndex(where: \.isWhitespace) { scanner = scanner[space...] } else { return }
+        }
+        while true {
+            scanner = scanner.drop(while: \.isWhitespace)
+            guard !scanner.isEmpty else { break }
+            let name = scanner.prefix { !$0.isWhitespace && $0 != "=" && $0 != ">" && $0 != "/" }
+            guard !name.isEmpty else { scanner = scanner.dropFirst(); continue }
+            scanner = scanner[name.endIndex...].drop(while: \.isWhitespace)
+            var value = ""
+            if scanner.first == "=" {
+                scanner = scanner.dropFirst().drop(while: \.isWhitespace)
+                if let quote = scanner.first, quote == "\"" || quote == "'" {
+                    let bodySlice = scanner.dropFirst()
+                    let closing = bodySlice.firstIndex(of: quote) ?? bodySlice.endIndex
+                    value = String(bodySlice[..<closing])
+                    scanner = closing < bodySlice.endIndex ? bodySlice[bodySlice.index(after: closing)...] : bodySlice[closing...]
+                } else {
+                    let raw = scanner.prefix { !$0.isWhitespace }
+                    value = String(raw)
+                    scanner = scanner[raw.endIndex...]
+                }
+            }
+            body(.string(String(name)), .string(value))
         }
     }
 

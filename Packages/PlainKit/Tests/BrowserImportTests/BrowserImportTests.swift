@@ -259,6 +259,69 @@ import Testing
         #expect(!parsed.links[2].inToolbar && parsed.links[2].inReadingList)
     }
 
+    @Test func netscapeBookmarksPreservesUnicodeWhitespaceInAttributes() throws {
+        let nbsp = "\u{00A0}"
+        let html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+                <DT><A HREF\(nbsp)="https://example.com/">NBSP Before Equals</A>
+                <DT><A ICON="data:image/png;base64,AAAA" HREF=\(nbsp)"https://after.example/">NBSP After Equals</A>
+                <DT><A \(nbsp)HREF=https://unquoted.example/\(nbsp)ADD_DATE=1700000009>NBSP Unquoted</A>
+                <DT><A TITLE="caf\u{00E9}" HREF="https://quoted.example/">Quoted UTF-8</A>
+            </DL>
+            """
+        let parsed = try NetscapeBookmarks(Data(html.utf8))
+        #expect(parsed.links.count == 4)
+        #expect(parsed.links[0].url.absoluteString == "https://example.com/")
+        #expect(parsed.links[0].title == "NBSP Before Equals")
+        #expect(parsed.links[1].url.absoluteString == "https://after.example/")
+        #expect(parsed.links[2].url.absoluteString == "https://unquoted.example/")
+        #expect(parsed.links[2].added == Date(timeIntervalSince1970: 1_700_000_009))
+        #expect(parsed.links[3].url.absoluteString == "https://quoted.example/")
+    }
+
+    @Test func netscapeBookmarksUsesLastValueForDuplicateAttributes() throws {
+        let html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+                <DT><H3 ID="com.apple.ReadingList" id="ordinary">Overwritten Reading List</H3>
+                <DL><p>
+                    <DT><A HREF="https://not-reading.example/">Not Reading List</A>
+                </DL><p>
+                <DT><H3 id="ordinary" ID="com.apple.&#82;eadingList">Entity Reading List</H3>
+                <DL><p>
+                    <DT><A HREF="https://reading.example/">Is Reading List</A>
+                </DL><p>
+                <DT><H3 ID="com.apple.ReadingList" DATA-ALT="com.apple.ReadingList" id="ordinary">Still Reading List</H3>
+                <DL><p>
+                    <DT><A HREF="https://still-reading.example/">Still Reading</A>
+                </DL><p>
+                <DT><H3 PERSONAL_TOOLBAR_FOLDER="true" personal_toolbar_folder="false">Not Toolbar</H3>
+                <DL><p>
+                    <DT><A HREF="https://not-toolbar.example/">Plain Folder</A>
+                </DL><p>
+                <DT><H3 PERSONAL_TOOLBAR_FOLDER="false" personal_toolbar_folder="&#116;rue">Entity Toolbar</H3>
+                <DL><p>
+                    <DT><A HREF="https://first.example/" href="https://second.example/" ADD_DATE="1700000001" add_date="1700000002">Duplicate Link</A>
+                    <DT><A HREF="https://dropped.example/" href>Cleared Link</A>
+                </DL><p>
+            </DL>
+            """
+        let parsed = try NetscapeBookmarks(Data(html.utf8))
+        #expect(parsed.links.count == 5)
+        #expect(parsed.links[0].url.absoluteString == "https://not-reading.example/")
+        #expect(!parsed.links[0].inReadingList && !parsed.links[0].inToolbar)
+        #expect(parsed.links[1].url.absoluteString == "https://reading.example/")
+        #expect(parsed.links[1].inReadingList && !parsed.links[1].inToolbar)
+        #expect(parsed.links[2].url.absoluteString == "https://still-reading.example/")
+        #expect(parsed.links[2].inReadingList)
+        #expect(parsed.links[3].url.absoluteString == "https://not-toolbar.example/")
+        #expect(!parsed.links[3].inToolbar)
+        #expect(parsed.links[4].url.absoluteString == "https://second.example/")
+        #expect(parsed.links[4].added == Date(timeIntervalSince1970: 1_700_000_002))
+        #expect(parsed.links[4].inToolbar && !parsed.links[4].inReadingList)
+    }
+
     @Test func aHugeExportReadsQuickly() async throws {
         let entries: [[String: Any]] = (0..<50_000).map {
             ["url": "https://site\($0 % 5_000).example/page/\($0)", "title": "Page \($0)",

@@ -2693,6 +2693,16 @@ other indicators."
   geometry.
 - **Not verified:** the region's margins and the portrait region (Device Hub could not be driven
   from the test Macs: no UI scripting there). The logs above settle both.
+- **The width-share rule is gone (2026-12-14, fix-duo-field).** A region was a corner only in the
+  outer quarter of the width; in portrait (669 pt) a status region widened for an incoming call
+  starts near 470, under the 502 bound, so it was dropped and the bar fell back to the assumed
+  144 pt region and the camera's 57 pt reach, and the Messages button beside the open field sat
+  under the clock (owner report, TestFlight, Duo inner portrait). A corner is now any region
+  wholly on one side of the screen's middle; the island and other bands across the middle are
+  still never one. The fixed fallbacks (assumed region, camera reach) apply only when the system
+  has reported no status region yet. The corner is re-read on every layout pass, and UIKit asks
+  for one (`updateViewConstraints`) when the regions change, so the bar follows the region as it
+  grows and shrinks back.
 
 ## The archive clears itself after 30 days (2026-11-27)
 

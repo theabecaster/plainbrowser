@@ -377,9 +377,17 @@ extension MessagesEngine {
 
     /// Once after an upgrade from a build that skipped deletion records (`m10.deleted-for-me`):
     /// the log is read again from the start for kind 4 only, whatever was seen. Resumes where it
-    /// stopped; done when it reaches the head.
+    /// stopped; done when it reaches the head. False when a store read or write failed and a retry
+    /// is scheduled.
     private func rescanDeletions(_ keys: AccountData.Keys, touched: inout Set<ID16>) async -> Bool {
-        guard let s = scope, let startStore = s.store, ((try? await startStore.read { db in try db.engineValue("history.rescan-deletions") }) ?? nil) != nil else { return true }
+        guard let s = scope, let startStore = s.store else { return true }
+        do {
+            let flag = try await startStore.read { db in try db.engineValue("history.rescan-deletions") }
+            guard flag != nil else { return true }
+        } catch {
+            retryHistoryAfterWriteFailure(flush: false, error: error)
+            return false
+        }
         var writeOK = true
         for _ in 0..<10_000 {
             guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return true }
@@ -395,11 +403,13 @@ extension MessagesEngine {
             for stored in page.records {
                 guard case .record(.deleted(let d)) = keys.openRecord(id: stored.id.data, blob: stored.blob.data) else { continue }
                 // Not stored: the rescan stops before this page and starts it again next time.
-                guard let applied = try? await applyDeleted(d, id: stored.id.data) else {
+                do {
+                    if try await applyDeleted(d, id: stored.id.data) { touched.insert(d.conversation) }
+                } catch {
+                    retryHistoryAfterWriteFailure(flush: false, error: error)
                     await publishHistory(touched)
-                    return true
+                    return false
                 }
-                if applied { touched.insert(d.conversation) }
             }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return true }
             let through = page.records.last?.pos ?? cursor

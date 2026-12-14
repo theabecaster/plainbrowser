@@ -106,6 +106,8 @@ public final class MessagesService {
     @ObservationIgnored let backend: any MessagesBackend
     /// Process-wide countdown effects runner attached at app startup (nil for preview/unit fixtures).
     @ObservationIgnored public private(set) var countdownEffects: CountdownEffectsRunner?
+    /// Process-wide countdown intake journal attached at app startup (nil for preview/unit fixtures).
+    @ObservationIgnored public private(set) var countdownIntakeJournal: CountdownIntakeJournal?
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     /// How many times each conversation's messages changed (`messagesCommitted` and
     /// `messagesChanged`), by lowercase id.
@@ -213,6 +215,14 @@ public final class MessagesService {
     public func messageChangeCount(for conversationID: String) -> Int { messageChanges[conversationID.lowercased()] ?? 0 }
 
     // MARK: Lifecycle
+
+    /// Attaches the process-wide `CountdownIntakeJournal` to both the service and its engine.
+    /// Engine installation hops to the engine's actor executor so the main thread takes no lock.
+    public func attachCountdownIntakeJournal(_ journal: CountdownIntakeJournal?) {
+        countdownIntakeJournal = journal
+        guard let engine = backend as? MessagesEngine else { return }
+        Task { await engine.attachCountdownIntakeJournal(journal) }
+    }
 
     /// Attaches the process-wide `CountdownEffectsRunner` to both the service and its engine.
     /// Engine installation hops to the engine's actor executor so the main thread takes no lock.

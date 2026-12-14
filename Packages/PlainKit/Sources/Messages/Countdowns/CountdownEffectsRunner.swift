@@ -118,6 +118,7 @@ public protocol CountdownFactsSource: Sendable {
     ) async
     func setSignOutOpen(for accountTag: String, keepingAccountTag: String?) async throws
     func completeSignOut(for accountTag: String) async throws
+    func completeSignOut(for accountTag: String, keepingAccountTag: String?) async throws
     func recordAnswer(
         _ answer: CountdownAnswer?,
         for key: String,
@@ -142,6 +143,10 @@ public extension CountdownFactsSource {
 
     func setSignOutOpen(for accountTag: String) async throws {
         try await setSignOutOpen(for: accountTag, keepingAccountTag: nil)
+    }
+
+    func completeSignOut(for accountTag: String, keepingAccountTag: String?) async throws {
+        try await completeSignOut(for: accountTag)
     }
 
     func recordAnswer(
@@ -1308,7 +1313,7 @@ public actor CountdownEffectsRunner {
         }
         guard !pendingSignOutRecoveryTags.contains(signOutTag) else { return initial }
         do {
-            try await facts.completeSignOut(for: signOutTag)
+            try await facts.completeSignOut(for: signOutTag, keepingAccountTag: keepTag)
             pendingSignOutRecoveryTags.remove(signOutTag)
         } catch {
             // Keep recovery work queued if durable completion fails (L2 r1 #5).

@@ -234,6 +234,8 @@ extension MessagesEngine {
                     throw error
                 } catch let error as CountdownAccountEffectsStore.PersistenceError {
                     throw error
+                } catch let error as CountdownIntakeJournal.Failure {
+                    throw error
                 } catch {
                     throw MessagesError.server(code: "keychain")
                 }
@@ -1522,6 +1524,8 @@ extension MessagesEngine {
             throw error
         } catch let error as CountdownAccountEffectsStore.PersistenceError {
             throw error
+        } catch let error as CountdownIntakeJournal.Failure {
+            throw error
         } catch is AccountLifecycle.StaleError {
             throw MessagesError.server(code: "superseded")
         } catch {
@@ -1971,6 +1975,8 @@ extension MessagesEngine {
         do {
             try await runLifecycle(.deleteAccount)
         } catch let error as CountdownAccountEffectsStore.PersistenceError {
+            throw error
+        } catch let error as CountdownIntakeJournal.Failure {
             throw error
         } catch {
             throw surfaced(error)
@@ -2761,8 +2767,10 @@ extension MessagesEngine {
         } else {
             signOutTag = CountdownAccountEffectsStore.anyAccountSignOutTag
         }
-        // Durably write and read back the open sign-out intent (erasing prior consumed, goneBoot,
-        // and any legacy file) BEFORE any destructive lifecycle step (L2 r1 #5; L2 r2 F4a; Ruling A).
+        // Mark every pending journal tap for the signing-out account lost BEFORE any destructive
+        // erasure step, then durably write and read back the open sign-out intent (lead ruling Q1,
+        // L2 r1 #5, L2 r2 F4a, Ruling A).
+        try countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag)
         try countdownEffectsStore.openSignOutSync(for: signOutTag)
         // The next account registers its push token afresh (Neon review C #2).
         pushSentKey = nil
@@ -2935,6 +2943,7 @@ extension MessagesEngine {
                     .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
                 let resolved = (computed?.isEmpty == false) ? computed! : CountdownAccountEffectsStore.anyAccountSignOutTag
                 signOutTag = resolved
+                try? countdownIntakeJournal?.markAllTapsLostSync(for: resolved)
                 try? countdownEffectsStore.openSignOutSync(for: resolved)
             } else {
                 signOutTag = nil

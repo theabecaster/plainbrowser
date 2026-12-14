@@ -50,8 +50,25 @@ public final class CountdownEffectLock: @unchecked Sendable {
             releaseInProcess(key: key)
             throw error
         }
+        #if DEBUG
+        let nextLockLevels = CountdownLockOrder.recordAcquire(.effect)
+        #endif
         let result: Result<T, any Error>
-        do { result = .success(try await operation()) } catch { result = .failure(error) }
+        do {
+            #if DEBUG
+            let value = try await CountdownLockOrder.$heldLevels.withValue(nextLockLevels) {
+                try await operation()
+            }
+            result = .success(value)
+            #else
+            result = .success(try await operation())
+            #endif
+        } catch {
+            result = .failure(error)
+        }
+        #if DEBUG
+        CountdownLockOrder.recordRelease(.effect)
+        #endif
         if let fd { await Self.releaseFD(fd, unlock: true) }
         releaseInProcess(key: key)
         return try result.get()

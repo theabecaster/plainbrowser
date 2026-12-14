@@ -40,6 +40,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   once more after the same account signs in again. Option (not a plan step): consumed countdown
   state could follow the account in its synced data so a re-sign-in never rings a consumed reminder
   again.
+- **Countdowns: `CountdownTimeline.overCap` still voids the 5th countdown in an hour (open ruling,
+  2026-12-13):** `CountdownTimeline.overCap` still voids the 5th countdown in an hour
+  (`MessagesEngine+Countdown.swift` ~188–192), but plan §13.1 says no count of earlier countdowns
+  makes a countdown void. Open ruling for the lead; L3b does not change it.
 - **Countdowns model note — sticky `requestDropped` (Part B, minor, no product effect, 2026-12-13):**
   `requestDropped` in `Packages/PlainKit/Tests/CountdownModelTests/Model/Reducer.swift` (~609, 992)
   and `Properties.swift` (~775–777) is sticky across later successful adds and could excuse an

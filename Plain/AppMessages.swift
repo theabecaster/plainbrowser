@@ -30,8 +30,13 @@ extension AppServices {
         var activityKit: SystemActivityKit?
         if !TestIsolation.isActive, !MessagesService.wantsFixtures {
             let clock = SystemCountdownClock()
+            let countdownsDirectory = CountdownIntakeJournal.directoryURL(
+                fromRecordsFileURL: CountdownActivityRecords.fileURL
+            )
+            let intakeJournal = CountdownIntakeJournal(directory: countdownsDirectory)
             if let facts = EngineCountdownFacts(
                 service: service,
+                intakeJournal: intakeJournal,
                 clock: clock,
                 isForeground: { await MainActor.run { UIApplication.shared.applicationState == .active } },
                 openConversationID: { await MainActor.run { service.visibleConversationID } }
@@ -40,9 +45,7 @@ extension AppServices {
                 let notifications = SystemNotificationCenter(clock: clock)
                 let kit = SystemActivityKit(clock: clock, recordStore: recordStore)
                 let lock = CountdownEffectLock(
-                    lockDirectory: CountdownActivityRecords.fileURL?
-                        .deletingLastPathComponent()
-                        .appending(path: "countdowns/locks", directoryHint: .isDirectory)
+                    lockDirectory: countdownsDirectory?.appending(path: "locks", directoryHint: .isDirectory)
                 )
                 let runner = CountdownEffectsRunner(
                     notifications: notifications,
@@ -52,6 +55,7 @@ extension AppServices {
                     lock: lock,
                     facts: facts
                 )
+                service.attachCountdownIntakeJournal(intakeJournal)
                 service.attachCountdownEffects(runner)
                 // Trigger 12 (§5.2): register off the main actor on the runner's executor so the
                 // main thread acquires no lock.

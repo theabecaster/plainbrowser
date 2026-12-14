@@ -58,6 +58,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
 
     private let engine: MessagesEngine
     private let effectsStore: CountdownAccountEffectsStore
+    private let intakeJournal: CountdownIntakeJournal?
     private let clock: any CountdownClockLike
     private let ensureTagSecret: Bool
     private let foregroundProvider: (@Sendable () async -> Bool)?
@@ -79,6 +80,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     init(
         engine: MessagesEngine,
         effectsStore: CountdownAccountEffectsStore? = nil,
+        intakeJournal: CountdownIntakeJournal? = nil,
         clock: any CountdownClockLike = SystemCountdownClock(),
         ensureTagSecret: Bool = true,
         isForeground: (@Sendable () async -> Bool)? = nil,
@@ -86,6 +88,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     ) {
         self.engine = engine
         self.effectsStore = effectsStore ?? engine.countdownEffectsStore
+        self.intakeJournal = intakeJournal
         self.clock = clock
         self.ensureTagSecret = ensureTagSecret
         self.foregroundProvider = isForeground
@@ -98,6 +101,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     public convenience init?(
         service: MessagesService,
         effectsStore: CountdownAccountEffectsStore? = nil,
+        intakeJournal: CountdownIntakeJournal? = nil,
         clock: any CountdownClockLike = SystemCountdownClock(),
         ensureTagSecret: Bool = true,
         isForeground: (@Sendable () async -> Bool)? = nil,
@@ -107,6 +111,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         self.init(
             engine: engine,
             effectsStore: effectsStore,
+            intakeJournal: intakeJournal,
             clock: clock,
             ensureTagSecret: ensureTagSecret,
             isForeground: isForeground,
@@ -231,11 +236,26 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         }
     }
 
+    private func resolvedIntakeJournal() async -> CountdownIntakeJournal? {
+        if let intakeJournal { return intakeJournal }
+        return await engine.countdownIntakeJournal
+    }
+
     public func setSignOutOpen(for accountTag: String, keepingAccountTag: String? = nil) async throws {
+        if let journal = await resolvedIntakeJournal() {
+            try await journal.markAllTapsLost(for: accountTag, keepingAccountTag: keepingAccountTag)
+        }
         try await effectsStore.setSignOutOpen(for: accountTag, keepingAccountTag: keepingAccountTag)
     }
 
     public func completeSignOut(for accountTag: String) async throws {
+        try await completeSignOut(for: accountTag, keepingAccountTag: nil)
+    }
+
+    public func completeSignOut(for accountTag: String, keepingAccountTag: String?) async throws {
+        if let journal = await resolvedIntakeJournal() {
+            try await journal.dropAccountBucket(for: accountTag, keepingAccountTag: keepingAccountTag)
+        }
         try await effectsStore.completeSignOut(for: accountTag)
     }
 

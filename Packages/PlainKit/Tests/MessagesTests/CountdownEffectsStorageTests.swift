@@ -1505,4 +1505,762 @@ import Testing
 
         await runner.stop()
     }
+
+    // MARK: 7. L3b Step 1: CountdownIntakeJournal, Per-Account lc, and record.lock
+
+    @Test func intakeJournalPersistsEntriesTrimAndNextLcAcrossRelaunch() async throws {
+        // Nil App Group directory must fail with `.missingContainerURL`, never falling back silently.
+        let nilJournal = CountdownIntakeJournal(directory: nil)
+        var nilAppendThrew = false
+        do {
+            _ = try await nilJournal.appendTap(
+                accountTag: "acctA",
+                key: "k1",
+                answer: .going,
+                momentServerMs: 1_000,
+                tappedWallMs: 1_100
+            )
+        } catch let err as CountdownIntakeJournal.Failure {
+            nilAppendThrew = (err == .missingContainerURL)
+        }
+        #expect(nilAppendThrew == true)
+
+        var nilReadLcThrew = false
+        do {
+            _ = try await nilJournal.allocateReadLc(accountTag: "acctA")
+        } catch let err as CountdownIntakeJournal.Failure {
+            nilReadLcThrew = (err == .missingContainerURL)
+        }
+        #expect(nilReadLcThrew == true)
+
+        var nilPeekThrew = false
+        do {
+            _ = try await nilJournal.peekNextLc(for: "acctA")
+        } catch let err as CountdownIntakeJournal.Failure {
+            nilPeekThrew = (err == .missingContainerURL)
+        }
+        #expect(nilPeekThrew == true)
+
+        var nilMarkLostThrew = false
+        do {
+            try nilJournal.markAllTapsLostSync(for: "acctA")
+        } catch let err as CountdownIntakeJournal.Failure {
+            nilMarkLostThrew = (err == .missingContainerURL)
+        }
+        #expect(nilMarkLostThrew == true)
+
+        var nilDropThrew = false
+        do {
+            try await nilJournal.dropAccountBucket(for: "acctA")
+        } catch let err as CountdownIntakeJournal.Failure {
+            nilDropThrew = (err == .missingContainerURL)
+        }
+        #expect(nilDropThrew == true)
+
+        // Real directory: append taps, cuts, readLc, relaunch, trim/move-out, verify nextLc monotonic.
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-journal-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let journal1 = CountdownIntakeJournal(directory: dir)
+        let initialPeek = try await journal1.peekNextLc(for: "acctA")
+        #expect(initialPeek == 1)
+        let secondPeek = try await journal1.peekNextLc(for: "acctA")
+        #expect(secondPeek == 1)
+
+        let tap1 = try await journal1.appendTap(
+            accountTag: "acctA",
+            key: "k1",
+            answer: .going,
+            momentServerMs: 10_000,
+            fromRow: false,
+            unread: false,
+            unreadTarget: nil,
+            tappedWallMs: 10_100
+        )
+        let target = CountdownUnreadTarget(
+            conversationServerID: "conv-1",
+            targetClientID: "msg-1",
+            targetSenderAccountID: "sender-1"
+        )
+        let tap2 = try await journal1.appendTap(
+            accountTag: "acctA",
+            key: "k2",
+            answer: .out,
+            momentServerMs: nil,
+            fromRow: true,
+            unread: true,
+            unreadTarget: target,
+            tappedWallMs: 10_200
+        )
+        let cut1 = try await journal1.appendCut(
+            accountTag: "acctA",
+            scope: .chat,
+            key: nil,
+            conversationServerID: "conv-1",
+            senderAccountID: nil,
+            provisionalWallMs: 10_300
+        )
+        let readLc = try await journal1.allocateReadLc(accountTag: "acctA")
+
+        #expect(tap1.lc == 1)
+        #expect(tap2.lc == 2)
+        #expect(cut1.lc == 3)
+        #expect(readLc == 4)
+
+        // Fresh instance on the same directory simulates app relaunch.
+        let journal2 = CountdownIntakeJournal(directory: dir)
+        let snap2 = try await journal2.snapshot(for: "acctA")
+        #expect(snap2.nextLc == 5)
+        #expect(snap2.entries == [tap1, tap2, cut1])
+        let head2 = try await journal2.headEntry(for: "acctA")
+        #expect(head2 == tap1)
+
+        // Trim single entry (idempotent) and move out remaining entries; nextLc never decreases.
+        let removedFirst = try await journal2.removeEntry(accountTag: "acctA", lc: 1)
+        #expect(removedFirst == true)
+        let removedAgain = try await journal2.removeEntry(accountTag: "acctA", lc: 1)
+        #expect(removedAgain == false)
+        let movedOut = try await journal2.removeEntries(accountTag: "acctA", throughLc: 3)
+        #expect(movedOut == [tap2, cut1])
+
+        // Relaunch again: empty entries, nextLc still 5, next append gets 5.
+        let journal3 = CountdownIntakeJournal(directory: dir)
+        let entries3 = try await journal3.entries(for: "acctA")
+        #expect(entries3.isEmpty)
+        let peek3 = try await journal3.peekNextLc(for: "acctA")
+        #expect(peek3 == 5)
+        let tapAfterTrim = try await journal3.appendTap(
+            accountTag: "acctA",
+            key: "k3",
+            answer: .late,
+            momentServerMs: 20_000,
+            tappedWallMs: 20_050
+        )
+        #expect(tapAfterTrim.lc == 5)
+        let peekAfter = try await journal3.peekNextLc(for: "acctA")
+        #expect(peekAfter == 6)
+    }
+
+    @Test func intakeJournalNextLcStrictlyIncreasingAcrossConcurrentInstances() async throws {
+        final class PublishGate: @unchecked Sendable {
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-journal-conc-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Two separate instances on the same directory simulate two processes contending via journal.lock.
+        let instanceA = CountdownIntakeJournal(directory: dir)
+        let instanceB = CountdownIntakeJournal(directory: dir)
+
+        // 1. Deterministic cross-instance flock overlap check: pause instanceA inside journal.lock
+        //    right before publishing lc == 1 while instanceB appends concurrently.
+        let gate = PublishGate()
+        instanceA.setBeforePublishHook {
+            gate.entered.signal()
+            _ = gate.release.wait(timeout: .now() + .seconds(5))
+        }
+        let firstTask = Task {
+            try await instanceA.appendTap(
+                accountTag: "acctA",
+                key: "k-first",
+                answer: .going,
+                momentServerMs: 1_000,
+                tappedWallMs: 1_000
+            )
+        }
+        let entered = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            DispatchQueue.global(qos: .utility).async {
+                let waitResult = gate.entered.wait(timeout: .now() + .seconds(5))
+                cont.resume(returning: waitResult == .success)
+            }
+        }
+        #expect(entered == true)
+        let secondTask = Task {
+            try await instanceB.appendTap(
+                accountTag: "acctA",
+                key: "k-second",
+                answer: .late,
+                momentServerMs: 2_000,
+                tappedWallMs: 2_000
+            )
+        }
+        try await Task.sleep(for: .milliseconds(40))
+        gate.release.signal()
+        let firstEntry = try await firstTask.value
+        let secondEntry = try await secondTask.value
+        instanceA.setBeforePublishHook(nil)
+        #expect(firstEntry.lc == 1)
+        #expect(secondEntry.lc == 2)
+
+        // 2. High-contention concurrent burst across both instances (50 allocations -> lc 3...52).
+        let burstLcs: [Int64] = try await withThrowingTaskGroup(of: [Int64].self) { group in
+            group.addTask {
+                var assigned: [Int64] = []
+                for idx in 0..<25 {
+                    if idx % 5 == 0 {
+                        let lc = try await instanceA.allocateReadLc(accountTag: "acctA")
+                        assigned.append(lc)
+                    } else {
+                        let entry = try await instanceA.appendTap(
+                            accountTag: "acctA",
+                            key: "kA-\(idx)",
+                            answer: .going,
+                            momentServerMs: UInt64(10_000 + idx),
+                            tappedWallMs: UInt64(10_000 + idx)
+                        )
+                        assigned.append(entry.lc)
+                    }
+                }
+                return assigned
+            }
+            group.addTask {
+                var assigned: [Int64] = []
+                for idx in 0..<25 {
+                    if idx % 5 == 0 {
+                        let lc = try await instanceB.allocateReadLc(accountTag: "acctA")
+                        assigned.append(lc)
+                    } else {
+                        let entry = try await instanceB.appendTap(
+                            accountTag: "acctA",
+                            key: "kB-\(idx)",
+                            answer: .late,
+                            momentServerMs: UInt64(20_000 + idx),
+                            tappedWallMs: UInt64(20_000 + idx)
+                        )
+                        assigned.append(entry.lc)
+                    }
+                }
+                return assigned
+            }
+            var combined: [Int64] = []
+            for try await batch in group {
+                combined.append(contentsOf: batch)
+            }
+            return combined
+        }
+
+        let allLcs = [firstEntry.lc, secondEntry.lc] + burstLcs
+        let uniqueCount = Set(allLcs).count
+        let sortedLcs = allLcs.sorted()
+        let expectedRange = Array(Int64(1)...Int64(52))
+        #expect(allLcs.count == 52)
+        #expect(uniqueCount == 52)
+        #expect(sortedLcs == expectedRange)
+
+        // Fresh instance sees all 42 persisted taps in strictly increasing lc order and nextLc == 53.
+        let relaunched = CountdownIntakeJournal(directory: dir)
+        let snap = try await relaunched.snapshot(for: "acctA")
+        #expect(snap.nextLc == 53)
+        #expect(snap.entries.count == 42)
+        let persistedLcs = snap.entries.map { $0.lc }
+        let persistedSorted = persistedLcs.sorted()
+        #expect(persistedLcs == persistedSorted)
+    }
+
+    @Test func intakeJournalMarkLostAndDropBucketAreScopedToAccountAndSurviveRelaunch() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-journal-signout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let journal1 = CountdownIntakeJournal(directory: dir)
+        let aTap1 = try await journal1.appendTap(
+            accountTag: "acctA", key: "k1", answer: .going, momentServerMs: 1_000, tappedWallMs: 1_000
+        )
+        let aCut1 = try await journal1.appendCut(
+            accountTag: "acctA", scope: .chat, conversationServerID: "c1", provisionalWallMs: 1_100
+        )
+        let aTap2 = try await journal1.appendTap(
+            accountTag: "acctA", key: "k2", answer: .out, momentServerMs: 1_200, tappedWallMs: 1_200
+        )
+        let bTap1 = try await journal1.appendTap(
+            accountTag: "acctB", key: "k1", answer: .late, momentServerMs: 2_000, tappedWallMs: 2_000
+        )
+        let bCut1 = try await journal1.appendCut(
+            accountTag: "acctB", scope: .sender, senderAccountID: "s1", provisionalWallMs: 2_100
+        )
+
+        // Mark only acctA's pending taps lost; cuts and acctB must stay untouched across relaunch.
+        try journal1.markAllTapsLostSync(for: "acctA")
+
+        let journal2 = CountdownIntakeJournal(directory: dir)
+        let entriesA = try await journal2.entries(for: "acctA")
+        #expect(entriesA.count == 3)
+        #expect(entriesA[0].lc == aTap1.lc && entriesA[0].lost == true)
+        #expect(entriesA[1].lc == aCut1.lc && entriesA[1].lost == false)
+        #expect(entriesA[2].lc == aTap2.lc && entriesA[2].lost == true)
+
+        let entriesB = try await journal2.entries(for: "acctB")
+        #expect(entriesB == [bTap1, bCut1])
+        #expect(entriesB[0].lost == false)
+        #expect(entriesB[1].lost == false)
+
+        // Drop acctA's bucket; acctB stays intact across relaunch.
+        try await journal2.dropAccountBucket(for: "acctA")
+        let journal3 = CountdownIntakeJournal(directory: dir)
+        let hasA = try await journal3.hasAccountBucket(for: "acctA")
+        let hasB = try await journal3.hasAccountBucket(for: "acctB")
+        #expect(hasA == false)
+        #expect(hasB == true)
+        let entriesAAfterDrop = try await journal3.entries(for: "acctA")
+        #expect(entriesAAfterDrop.isEmpty)
+        let snapBAfterDrop = try await journal3.snapshot(for: "acctB")
+        #expect(snapBAfterDrop.nextLc == 3)
+        #expect(snapBAfterDrop.entries == [bTap1, bCut1])
+
+        // Dropping the last remaining bucket removes journal.json from disk (Ruling A).
+        try await journal3.dropAccountBucket(for: "acctB")
+        let journalFile = try #require(journal3.fileURL)
+        #expect(!FileManager.default.fileExists(atPath: journalFile.path))
+
+        // Wildcard sign-out marks and drops every account except keepingAccountTag.
+        _ = try await journal3.appendTap(
+            accountTag: "acctOld", key: "kOld", answer: .going, momentServerMs: 3_000, tappedWallMs: 3_000
+        )
+        _ = try await journal3.appendTap(
+            accountTag: "acctKeep", key: "kKeep", answer: .late, momentServerMs: 3_100, tappedWallMs: 3_100
+        )
+        try journal3.markAllTapsLostSync(
+            for: CountdownAccountEffectsStore.anyAccountSignOutTag,
+            keepingAccountTag: "acctKeep"
+        )
+        let oldAfterWildcard = try await journal3.entries(for: "acctOld")
+        let keepAfterWildcard = try await journal3.entries(for: "acctKeep")
+        #expect(oldAfterWildcard.count == 1 && oldAfterWildcard[0].lost == true)
+        #expect(keepAfterWildcard.count == 1 && keepAfterWildcard[0].lost == false)
+
+        try await journal3.dropAccountBucket(
+            for: CountdownAccountEffectsStore.anyAccountSignOutTag,
+            keepingAccountTag: "acctKeep"
+        )
+        let hasOldAfterDrop = try await journal3.hasAccountBucket(for: "acctOld")
+        let hasKeepAfterDrop = try await journal3.hasAccountBucket(for: "acctKeep")
+        #expect(hasOldAfterDrop == false)
+        #expect(hasKeepAfterDrop == true)
+    }
+
+    @Test func engineSignOutMarksJournalTapsLostBeforeErasureThenDropsBucketOnFinish() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "plain-cd-signout-journal-\(UUID().uuidString)")
+        let storeDir = base.appending(path: "store")
+        let journalDir = base.appending(path: "countdowns")
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let server = FakeServer()
+        let benPair = try await makePerson("ben", server: server, directory: storeDir)
+        let ben = benPair.device
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        await ben.engine.attachCountdownIntakeJournal(journal)
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, ensuringIn: benPair.secrets))
+
+        _ = try await journal.appendTap(
+            accountTag: benTag, key: "k-ben", answer: .going, momentServerMs: 50_000, tappedWallMs: 50_000
+        )
+        _ = try await journal.appendTap(
+            accountTag: "acctOther", key: "k-other", answer: .late, momentServerMs: 50_100, tappedWallMs: 50_100
+        )
+
+        final class PreEraseCheckBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var sawBenTapLost = false
+            var sawOtherTapUnmarked = false
+            var ran = false
+
+            func record(benLost: Bool, otherUnmarked: Bool) {
+                lock.lock()
+                defer { lock.unlock() }
+                ran = true
+                sawBenTapLost = benLost
+                sawOtherTapUnmarked = otherUnmarked
+            }
+
+            func snapshot() -> (ran: Bool, benLost: Bool, otherUnmarked: Bool) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (ran, sawBenTapLost, sawOtherTapUnmarked)
+            }
+        }
+
+        let checkBox = PreEraseCheckBox()
+        await ben.engine.setBeforeRemoveStoreFiles {
+            let benEntries = (try? journal.snapshotSync(for: benTag).entries) ?? []
+            let otherEntries = (try? journal.snapshotSync(for: "acctOther").entries) ?? []
+            let benLost = benEntries.count == 1 && benEntries[0].lost == true
+            let otherUnmarked = otherEntries.count == 1 && otherEntries[0].lost == false
+            checkBox.record(benLost: benLost, otherUnmarked: otherUnmarked)
+        }
+
+        let nowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let facts = EngineCountdownFacts(
+            engine: ben.engine,
+            intakeJournal: journal,
+            clock: clock,
+            isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        try await ben.engine.signOut()
+        await runner.waitUntilIdle()
+
+        let preErase = checkBox.snapshot()
+        #expect(preErase.ran == true)
+        #expect(preErase.benLost == true)
+        #expect(preErase.otherUnmarked == true)
+
+        let relaunchedJournal = CountdownIntakeJournal(directory: journalDir)
+        let hasBenBucket = try await relaunchedJournal.hasAccountBucket(for: benTag)
+        let hasOtherBucket = try await relaunchedJournal.hasAccountBucket(for: "acctOther")
+        let otherEntriesAfter = try await relaunchedJournal.entries(for: "acctOther")
+        #expect(hasBenBucket == false)
+        #expect(hasOtherBucket == true)
+        #expect(otherEntriesAfter.count == 1 && otherEntriesAfter[0].lost == false)
+
+        await runner.stop()
+        await ben.engine.setActive(false)
+    }
+
+    @Test func intakeJournalReadsDamagedFileStrictlyAndPreservesLcFloor() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-journal-corrupt-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let journal1 = CountdownIntakeJournal(directory: dir)
+        let e1 = try await journal1.appendTap(
+            accountTag: "acctA", key: "k1", answer: .going, momentServerMs: 1_000, tappedWallMs: 1_000
+        )
+        let e2 = try await journal1.appendTap(
+            accountTag: "acctA", key: "k2", answer: .late, momentServerMs: 2_000, tappedWallMs: 2_000
+        )
+        let e3 = try await journal1.appendTap(
+            accountTag: "acctA", key: "k3", answer: .out, momentServerMs: 3_000, tappedWallMs: 3_000
+        )
+        #expect(e1.lc == 1 && e2.lc == 2 && e3.lc == 3)
+        #expect(journal1.knownLcFloor(for: "acctA") == 4)
+
+        // 1. Corrupt journal.json with unparseable bytes: both existing and fresh instances must
+        //    throw `.corruptJournal` and NEVER silently reset nextLc to 1 or overwrite the file.
+        let fileURL = try #require(journal1.fileURL)
+        let garbage = Data("{damaged-journal-bytes".utf8)
+        try garbage.write(to: fileURL, options: .atomic)
+
+        let journal2 = CountdownIntakeJournal(directory: dir)
+        for instance in [journal1, journal2] {
+            var entriesCorrupt = false
+            do {
+                _ = try await instance.entries(for: "acctA")
+            } catch let err as CountdownIntakeJournal.Failure {
+                entriesCorrupt = (err == .corruptJournal)
+            }
+            #expect(entriesCorrupt == true)
+
+            var appendCorrupt = false
+            do {
+                _ = try await instance.appendTap(
+                    accountTag: "acctA", key: "k4", answer: .going, momentServerMs: 4_000, tappedWallMs: 4_000
+                )
+            } catch let err as CountdownIntakeJournal.Failure {
+                appendCorrupt = (err == .corruptJournal)
+            }
+            #expect(appendCorrupt == true)
+
+            var readLcCorrupt = false
+            do {
+                _ = try await instance.allocateReadLc(accountTag: "acctA")
+            } catch let err as CountdownIntakeJournal.Failure {
+                readLcCorrupt = (err == .corruptJournal)
+            }
+            #expect(readLcCorrupt == true)
+
+            var markLostCorrupt = false
+            do {
+                try instance.markAllTapsLostSync(for: "acctA")
+            } catch let err as CountdownIntakeJournal.Failure {
+                markLostCorrupt = (err == .corruptJournal)
+            }
+            #expect(markLostCorrupt == true)
+        }
+        // Damaged file must not be silently replaced with an empty file, and lc floor stays 4.
+        let onDiskAfterDamage = try Data(contentsOf: fileURL)
+        #expect(onDiskAfterDamage == garbage)
+        #expect(journal1.knownLcFloor(for: "acctA") == 4)
+
+        // 2. Structurally damaged JSON (wrong version or nextLc <= entry.lc) also throws `.corruptJournal`.
+        let wrongVersion = Data(#"{"version":99,"accounts":{}}"#.utf8)
+        try wrongVersion.write(to: fileURL, options: .atomic)
+        var versionCorrupt = false
+        do {
+            _ = try await journal2.peekNextLc(for: "acctA")
+        } catch let err as CountdownIntakeJournal.Failure {
+            versionCorrupt = (err == .corruptJournal)
+        }
+        #expect(versionCorrupt == true)
+
+        let badCounter = Data(
+            #"{"version":1,"accounts":{"acctA":{"nextLc":2,"entries":[{"lc":2,"kind":"cut","lost":false,"scope":"chat","provisionalWallMs":100}]}}}"#.utf8
+        )
+        try badCounter.write(to: fileURL, options: .atomic)
+        var counterCorrupt = false
+        do {
+            _ = try await journal2.entries(for: "acctA")
+        } catch let err as CountdownIntakeJournal.Failure {
+            counterCorrupt = (err == .corruptJournal)
+        }
+        #expect(counterCorrupt == true)
+
+        // 3. Even if journal.json is externally reverted to a lower nextLc (1) while journal1 is
+        //    running, journal1 preserves its lc floor (4) and refuses to reuse lc 1..3.
+        let rolledBack = Data(#"{"version":1,"accounts":{"acctA":{"nextLc":1,"entries":[]}}}"#.utf8)
+        try rolledBack.write(to: fileURL, options: .atomic)
+        let nextAfterRollback = try await journal1.allocateReadLc(accountTag: "acctA")
+        #expect(nextAfterRollback == 4)
+        let peekAfterFloor = try await journal2.peekNextLc(for: "acctA")
+        #expect(peekAfterFloor == 5)
+    }
+
+    @Test func countdownLockOrderEnforcesEffectThenRecordThenJournal() async throws {
+        final class LockEventCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var events: [CountdownLockOrder.Event] = []
+
+            func record(_ event: CountdownLockOrder.Event) {
+                lock.lock()
+                defer { lock.unlock() }
+                events.append(event)
+            }
+
+            func clear() {
+                lock.lock()
+                defer { lock.unlock() }
+                events.removeAll()
+            }
+
+            func snapshot() -> [CountdownLockOrder.Event] {
+                lock.lock()
+                defer { lock.unlock() }
+                return events
+            }
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-lockorder-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let recordsURL = dir.appending(path: "countdowns.json")
+        let countdownsDir = CountdownIntakeJournal.directoryURL(fromRecordsFileURL: recordsURL)
+        let locksDir = countdownsDir?.appending(path: "locks", directoryHint: .isDirectory)
+
+        let effectLock = CountdownEffectLock(lockDirectory: locksDir)
+        let recordStore = SystemCountdownRecordStore(url: recordsURL)
+        let journal = CountdownIntakeJournal(directory: countdownsDir)
+
+        let collector = LockEventCollector()
+        CountdownLockOrder.setObserver { event in
+            collector.record(event)
+        }
+        defer { CountdownLockOrder.setObserver(nil) }
+
+        // 1. Valid global hierarchy: effect (1) -> record (2) -> journal (3).
+        let sampleRecord = CountdownRecordContent(
+            rev: 1, accountTag: "acctA", key: "k1", conversationID: "c1", messageID: "m1",
+            words: .full, label: "Squads", senderName: "Ana", startServerMs: 1_000_000,
+            selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+        )
+        try await effectLock.withLock(key: "acctA:k1") {
+            _ = try await recordStore.update { rev, records -> Int64 in
+                rev += 1
+                var updated = sampleRecord
+                updated.rev = rev
+                records["k1"] = updated
+                let snap = try? journal.snapshotSync(for: "acctA")
+                return snap?.nextLc ?? 0
+            }
+        }
+        let validEvents = collector.snapshot()
+        let validExpected: [CountdownLockOrder.Event] = [
+            CountdownLockOrder.Event(level: .effect, kind: .acquire),
+            CountdownLockOrder.Event(level: .record, kind: .acquire),
+            CountdownLockOrder.Event(level: .journal, kind: .acquire),
+            CountdownLockOrder.Event(level: .journal, kind: .release),
+            CountdownLockOrder.Event(level: .record, kind: .release),
+            CountdownLockOrder.Event(level: .effect, kind: .release),
+        ]
+        #expect(validEvents == validExpected)
+
+        // 2. Journal operations are strict leaves: they only ever acquire and release `.journal`,
+        //    never touching `.record` or `.effect` while holding `journal.lock`.
+        collector.clear()
+        let tap = try await journal.appendTap(
+            accountTag: "acctA", key: "k1", answer: .going, momentServerMs: 10_000, tappedWallMs: 10_000
+        )
+        _ = try await journal.appendCut(
+            accountTag: "acctA", scope: .chat, conversationServerID: "c1", provisionalWallMs: 10_100
+        )
+        _ = try await journal.allocateReadLc(accountTag: "acctA")
+        _ = try await journal.removeEntry(accountTag: "acctA", lc: tap.lc)
+        try journal.markAllTapsLostSync(for: "acctA")
+        try await journal.dropAccountBucket(for: "acctA")
+
+        let leafEvents = collector.snapshot()
+        #expect(leafEvents.count == 12)
+        var nonJournalSeen = false
+        var leafViolationSeen = false
+        for event in leafEvents {
+            if event.level != .journal { nonJournalSeen = true }
+            if case .violation = event.kind { leafViolationSeen = true }
+        }
+        #expect(nonJournalSeen == false)
+        #expect(leafViolationSeen == false)
+
+        // 3. Reverse-order acquisition (record while holding journal; effect while holding record)
+        //    must be caught and reported as a lock-order violation.
+        collector.clear()
+        await CountdownLockOrder.$heldLevels.withValue([.journal]) {
+            _ = await recordStore.readAll()
+        }
+        let reverseRecordEvents = collector.snapshot()
+        let expectedReverseRecord = CountdownLockOrder.Event(level: .record, kind: .violation(held: .journal))
+        #expect(reverseRecordEvents.contains(expectedReverseRecord))
+
+        collector.clear()
+        try await CountdownLockOrder.$heldLevels.withValue([.record]) {
+            try await effectLock.withLock(key: "acctA:k2") { () }
+        }
+        let reverseEffectEvents = collector.snapshot()
+        let expectedReverseEffect = CountdownLockOrder.Event(level: .effect, kind: .violation(held: .record))
+        #expect(reverseEffectEvents.contains(expectedReverseEffect))
+    }
+
+    @Test func recordLockSerializesTwoConcurrentWriters() async throws {
+        final class TraceBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var entries: [String] = []
+
+            func append(_ entry: String) {
+                lock.lock()
+                defer { lock.unlock() }
+                entries.append(entry)
+            }
+
+            func snapshot() -> [String] {
+                lock.lock()
+                defer { lock.unlock() }
+                return entries
+            }
+        }
+
+        final class GateBox: @unchecked Sendable {
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-recordlock-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fileURL = dir.appending(path: "countdowns.json")
+        let lockURL = try #require(SystemCountdownRecordStore.defaultLockURL(for: fileURL))
+        let trace = TraceBox()
+        let gate = GateBox()
+
+        let store1 = SystemCountdownRecordStore(
+            url: fileURL,
+            writeFile: { data, url in
+                trace.append("w1.start")
+                gate.entered.signal()
+                _ = gate.release.wait(timeout: .now() + .seconds(5))
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: [.atomic])
+                trace.append("w1.end")
+            }
+        )
+        let store2 = SystemCountdownRecordStore(
+            url: fileURL,
+            readFile: { url in
+                trace.append("w2.read")
+                return try Data(contentsOf: url)
+            },
+            writeFile: { data, url in
+                trace.append("w2.write")
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: [.atomic])
+            }
+        )
+
+        let rec1 = CountdownRecordContent(
+            rev: 1, accountTag: "acctA", key: "k1", conversationID: "c1", messageID: "m1",
+            words: .full, label: "First", senderName: "Ana", startServerMs: 1_700_000_000_000,
+            selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+        )
+        let rec2 = CountdownRecordContent(
+            rev: 1, accountTag: "acctA", key: "k2", conversationID: "c2", messageID: "m2",
+            words: .full, label: "Second", senderName: "Ben", startServerMs: 1_700_000_100_000,
+            selection: .late, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+        )
+
+        let writer1 = Task {
+            try await store1.update { rev, records in
+                rev += 1
+                var stamped = rec1
+                stamped.rev = rev
+                records["k1"] = stamped
+            }
+        }
+
+        // Wait until writer 1 holds record.lock and is paused inside its write hook.
+        let enteredInTime = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            DispatchQueue.global(qos: .utility).async {
+                let result = gate.entered.wait(timeout: .now() + .seconds(5))
+                cont.resume(returning: result == .success)
+            }
+        }
+        #expect(enteredInTime == true)
+
+        // Start writer 2 on a second SystemCountdownRecordStore instance targeting the same file.
+        let writer2 = Task {
+            try await store2.update { rev, records in
+                rev += 1
+                var stamped = rec2
+                stamped.rev = rev
+                records["k2"] = stamped
+            }
+        }
+
+        // While writer 1 holds record.lock, writer 2 must remain blocked before reading or writing.
+        try await Task.sleep(for: .milliseconds(50))
+        let midTrace = trace.snapshot()
+        #expect(midTrace == ["w1.start"])
+
+        // Release writer 1; writer 2 must then acquire record.lock, read k1, and persist both k1 and k2.
+        gate.release.signal()
+        try await writer1.value
+        try await writer2.value
+
+        let finalTrace = trace.snapshot()
+        #expect(finalTrace == ["w1.start", "w1.end", "w2.read", "w2.write"])
+        #expect(FileManager.default.fileExists(atPath: lockURL.path))
+
+        let finalState = await store2.readAll()
+        #expect(finalState.revCounter == 2)
+        #expect(finalState.records["k1"]?.label == "First")
+        #expect(finalState.records["k2"]?.label == "Second")
+    }
 }

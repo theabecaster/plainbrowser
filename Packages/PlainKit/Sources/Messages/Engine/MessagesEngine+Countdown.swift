@@ -1280,4 +1280,11 @@ public enum CountdownChoices {
     /// lifetime plus clock skew and offline reconnects without growing unboundedly (§14.8 R29,
     /// plan G12, l2-design-plan §5.4).
     public static let effectsRecordTTLMs: UInt64 = 2 * MessagesRules.dayMs
+    /// First local order number (`lc`) assigned per account in the countdown intake journal
+    /// (`World.swift` `Phone.nextLc = 1`, §13.2): strictly positive so `0` and `-1` remain
+    /// unambiguous sentinel watermarks (`read_lc = -1`, `full_read_lc = -1`).
+    public static let initialLc: Int64 = 1
+    /// Schema version written into `<appGroup>/countdowns/journal.json` (l3b-design-plan §2.1)
+    /// so unrecognized or incompatible layouts fail closed instead of resetting `nextLc`.
+    public static let intakeJournalSchemaVersion = 1
 }

@@ -43,6 +43,9 @@ struct MessagesEngineConfiguration: Sendable {
     /// Typing's own waits (a signal's gap, a bubble's end): real time, apart from `sleep`, whose
     /// test double jumps the clock. Tests make it a short poll and move the clock themselves.
     var typingWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// Optional App Group countdowns folder backing `CountdownIntakeJournal` (tests/app wiring;
+    /// `nil` leaves no journal attached until `attachCountdownIntakeJournal(_:)` is called).
+    var countdownJournalDirectory: URL? = nil
 }
 
 /// A signed prekey an enrollment sent, kept until the answer is known: when the answer was lost
@@ -163,6 +166,11 @@ actor MessagesEngine: MessagesBackend {
     nonisolated let apiBaseURL: URL
     nonisolated let clientHeader: String
     nonisolated let countdownEffectsStore: CountdownAccountEffectsStore
+    /// Durable App Group intake journal attached by the app (`Plain/AppMessages.swift`) or tests.
+    var countdownIntakeJournal: CountdownIntakeJournal?
+    func attachCountdownIntakeJournal(_ journal: CountdownIntakeJournal?) {
+        countdownIntakeJournal = journal
+    }
 
     var session: StoredSession?
     private var tokenStorage: String?
@@ -721,6 +729,7 @@ actor MessagesEngine: MessagesBackend {
         clientHeader = config.clientHeader
         api = MessagesAPI(baseURL: config.baseURL ?? config.server.apiBaseURL, clientHeader: config.clientHeader, transport: config.transport)
         countdownEffectsStore = CountdownAccountEffectsStore(storeDirectory: config.directory)
+        countdownIntakeJournal = config.countdownJournalDirectory.map { CountdownIntakeJournal(directory: $0) }
     }
 
     var nowMs: UInt64 { config.now() }
@@ -1097,6 +1106,7 @@ actor MessagesEngine: MessagesBackend {
             let computedTag = session.flatMap { ID16(uuidString: $0.accountID) }
                 .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
             let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
+            try? countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag)
             try? countdownEffectsStore.openSignOutSync(for: signOutTag)
             session?.invalid = true
             session?.ended = reason
@@ -1135,6 +1145,7 @@ actor MessagesEngine: MessagesBackend {
             let computedTag = session.flatMap { ID16(uuidString: $0.accountID) }
                 .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
             let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
+            try? countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag)
             try? countdownEffectsStore.openSignOutSync(for: signOutTag)
             session?.banned = true
             saveSession()

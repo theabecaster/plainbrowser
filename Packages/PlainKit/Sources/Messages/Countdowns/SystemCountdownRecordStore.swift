@@ -4,11 +4,12 @@ import MessagesCore
 import PlainShared
 
 // Production `CountdownRecordStoreLike` over the App Group `countdowns.json` file that
-// `CountdownActivityWidget` reads (l2-design-plan §3.2, §5.1; §13.4, §14.8 R17, G9).
-// Runs all disk I/O inside its actor executor (off the main thread), writes atomically, preserves
-// the file's existing name, location, and redaction rules, reports `isUnlocked() == false` when
-// data protection blocks reading an existing file, and degrades any unreadable file to empty
-// (generic view). Zero output calls (V5).
+// `CountdownActivityWidget` reads (l2-design-plan §3.2, §5.1; l3b-design-plan §2.2; §13.4,
+// §14.8 R17, G9). Runs all disk and lock I/O off the main thread, serializes cross-process
+// writers via POSIX `flock` on `<appGroup>/countdowns/record.lock` (while `PlainWidgets` keeps
+// reading `countdowns.json` lock-free per Q9), obeys global lock order `effect -> record ->
+// journal`, reports `isUnlocked() == false` when data protection blocks reading an existing file,
+// and degrades any unreadable file to empty (generic view). Zero output calls (V5).
 
 public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     /// Failures surfaced when sign-out cannot durably delete or verify App Group records (L2 r2 F4b).
@@ -22,42 +23,67 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     /// Failures surfaced when writing or deleting the App Group countdown record file fails (L2 r2 G4, I1 #4).
     public enum WriteError: Error, Equatable, Sendable {
         case missingContainerURL
+        case lockUnavailable
         case encodeFailed
         case writeFailed
         case deleteFailed
     }
 
+    private struct LockError: Error, Sendable {
+        var posixCode: Int32
+    }
+
+    private static let lockQueue = DispatchQueue(
+        label: "plain.countdown.record-lock",
+        qos: .utility,
+        attributes: .concurrent
+    )
+
+    /// Derives `<appGroup>/countdowns/record.lock` beside `countdowns.json` (or `nil` when `fileURL` is `nil`).
+    public static func defaultLockURL(for fileURL: URL?) -> URL? {
+        fileURL?
+            .deletingLastPathComponent()
+            .appending(path: "countdowns", directoryHint: .isDirectory)
+            .appending(path: "record.lock")
+    }
+
     public nonisolated let url: URL?
+    public nonisolated let lockURL: URL?
     #if DEBUG
-    private let readFileHook: @Sendable (URL) throws -> Data
-    private let writeFileHook: @Sendable (Data, URL) throws -> Void
-    private let removeFileHook: @Sendable (URL) throws -> Void
+    private nonisolated let readFileHook: @Sendable (URL) throws -> Data
+    private nonisolated let writeFileHook: @Sendable (Data, URL) throws -> Void
+    private nonisolated let removeFileHook: @Sendable (URL) throws -> Void
     #endif
     private var lastRevCounter: Int = 0
+    private var lockGateHeld = false
+    private var lockGateWaiters: [CheckedContinuation<Void, Never>] = []
 
     #if DEBUG
     public init(
         url: URL? = CountdownActivityRecords.fileURL,
         readFile: (@Sendable (URL) throws -> Data)? = nil,
         writeFile: (@Sendable (Data, URL) throws -> Void)? = nil,
-        removeFile: (@Sendable (URL) throws -> Void)? = nil
+        removeFile: (@Sendable (URL) throws -> Void)? = nil,
+        lockURL: URL? = nil
     ) {
         self.url = url
+        self.lockURL = lockURL ?? Self.defaultLockURL(for: url)
         self.readFileHook = readFile ?? { try SystemCountdownRecordStore.defaultReadFile($0) }
         self.writeFileHook = writeFile ?? { try SystemCountdownRecordStore.defaultWriteFile($0, to: $1) }
         self.removeFileHook = removeFile ?? { try SystemCountdownRecordStore.defaultRemoveFile($0) }
     }
     #else
-    public init(url: URL? = CountdownActivityRecords.fileURL) {
+    public init(url: URL? = CountdownActivityRecords.fileURL, lockURL: URL? = nil) {
         self.url = url
+        self.lockURL = lockURL ?? Self.defaultLockURL(for: url)
     }
     #endif
 
-    private static func defaultReadFile(_ url: URL) throws -> Data {
+    private nonisolated static func defaultReadFile(_ url: URL) throws -> Data {
         try Data(contentsOf: url)
     }
 
-    private static func defaultWriteFile(_ data: Data, to url: URL) throws {
+    private nonisolated static func defaultWriteFile(_ data: Data, to url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         #if os(iOS)
         let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
@@ -67,11 +93,11 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         try data.write(to: url, options: options)
     }
 
-    private static func defaultRemoveFile(_ url: URL) throws {
+    private nonisolated static func defaultRemoveFile(_ url: URL) throws {
         try FileManager.default.removeItem(at: url)
     }
 
-    private func readFile(_ url: URL) throws -> Data {
+    private nonisolated func readFile(_ url: URL) throws -> Data {
         #if DEBUG
         try readFileHook(url)
         #else
@@ -79,7 +105,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         #endif
     }
 
-    private func writeFile(_ data: Data, _ url: URL) throws {
+    private nonisolated func writeFile(_ data: Data, _ url: URL) throws {
         #if DEBUG
         try writeFileHook(data, url)
         #else
@@ -87,7 +113,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         #endif
     }
 
-    private func removeFile(_ url: URL) throws {
+    private nonisolated func removeFile(_ url: URL) throws {
         #if DEBUG
         try removeFileHook(url)
         #else
@@ -95,26 +121,140 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         #endif
     }
 
+    // MARK: In-Actor FIFO Gate & Cross-Process `record.lock`
+
+    private func acquireLockGate() async {
+        if !lockGateHeld {
+            lockGateHeld = true
+            return
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lockGateWaiters.append(continuation)
+        }
+    }
+
+    private func releaseLockGate() {
+        if !lockGateWaiters.isEmpty {
+            let next = lockGateWaiters.removeFirst()
+            next.resume()
+        } else {
+            lockGateHeld = false
+        }
+    }
+
+    private func acquireRecordLockFD(at targetLockURL: URL) async throws -> Int32 {
+        try await withCheckedThrowingContinuation { continuation in
+            Self.lockQueue.async {
+                do {
+                    try FileManager.default.createDirectory(
+                        at: targetLockURL.deletingLastPathComponent(),
+                        withIntermediateDirectories: true
+                    )
+                } catch {
+                    let code = Self.posixErrorCode(from: error) ?? EIO
+                    continuation.resume(throwing: LockError(posixCode: code))
+                    return
+                }
+                let fd = open(targetLockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+                guard fd >= 0 else {
+                    continuation.resume(throwing: LockError(posixCode: errno))
+                    return
+                }
+                #if os(iOS)
+                try? FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: targetLockURL.path
+                )
+                #endif
+                while flock(fd, LOCK_EX) != 0 {
+                    if errno == EINTR { continue }
+                    let code = errno
+                    _ = close(fd)
+                    continuation.resume(throwing: LockError(posixCode: code))
+                    return
+                }
+                continuation.resume(returning: fd)
+            }
+        }
+    }
+
+    private nonisolated static func releaseRecordLockFD(_ fd: Int32) {
+        _ = flock(fd, LOCK_UN)
+        _ = close(fd)
+    }
+
+    private func withRecordLock<T>(
+        _ body: () throws -> T
+    ) async throws -> T {
+        await acquireLockGate()
+        defer { releaseLockGate() }
+        guard let targetLockURL = lockURL else {
+            return try body()
+        }
+        let fd = try await acquireRecordLockFD(at: targetLockURL)
+        defer { Self.releaseRecordLockFD(fd) }
+        #if DEBUG
+        let nextLevels = CountdownLockOrder.recordAcquire(.record)
+        defer { CountdownLockOrder.recordRelease(.record) }
+        return try CountdownLockOrder.$heldLevels.withValue(nextLevels) {
+            try body()
+        }
+        #else
+        return try body()
+        #endif
+    }
+
     public func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) {
-        readAllSync()
+        guard url != nil else { return (lastRevCounter, [:]) }
+        let baseRev = lastRevCounter
+        let result: (revCounter: Int, records: [String: CountdownRecordContent])
+        do {
+            result = try await withRecordLock {
+                self.readAllLocked(baseRev: baseRev)
+            }
+        } catch {
+            return (lastRevCounter, [:])
+        }
+        if result.revCounter > lastRevCounter { lastRevCounter = result.revCounter }
+        return result
     }
 
     public func write(revCounter: Int, records: [String: CountdownRecordContent]) async throws {
-        try writeSync(revCounter: revCounter, records: records)
+        guard url != nil else {
+            throw WriteError.missingContainerURL
+        }
+        do {
+            try await withRecordLock {
+                try self.writeLocked(revCounter: revCounter, records: records)
+            }
+        } catch is LockError {
+            throw WriteError.lockUnavailable
+        }
+        if revCounter > lastRevCounter { lastRevCounter = revCounter }
     }
 
     @discardableResult
     public func update<T: Sendable>(
         _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
     ) async throws -> T {
-        let before = readAllSync()
-        var rev = before.revCounter
-        var records = before.records
-        let result = transform(&rev, &records)
-        if rev != before.revCounter || records != before.records {
-            try writeSync(revCounter: rev, records: records)
+        let baseRev = lastRevCounter
+        let outcome: (value: T, revCounter: Int)
+        do {
+            outcome = try await withRecordLock {
+                let before = self.readAllLocked(baseRev: baseRev)
+                var rev = before.revCounter
+                var records = before.records
+                let value = transform(&rev, &records)
+                if rev != before.revCounter || records != before.records {
+                    try self.writeLocked(revCounter: rev, records: records)
+                }
+                return (value, max(before.revCounter, rev))
+            }
+        } catch is LockError {
+            throw WriteError.lockUnavailable
         }
-        return result
+        if outcome.revCounter > lastRevCounter { lastRevCounter = outcome.revCounter }
+        return outcome.value
     }
 
     public func removeRecordsForSignOut(signOutTag: String, keepingAccountTag: String?) async throws {
@@ -123,9 +263,31 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             lastRevCounter += 1
             return
         }
+        let baseRev = lastRevCounter
+        let newRev: Int
+        do {
+            newRev = try await withRecordLock {
+                try self.removeRecordsForSignOutLocked(
+                    url: url,
+                    signOutTag: signOutTag,
+                    keepingAccountTag: keepingAccountTag,
+                    baseRev: baseRev
+                )
+            }
+        } catch is LockError {
+            throw SignOutDeleteError.readFailed
+        }
+        if newRev > lastRevCounter { lastRevCounter = newRev }
+    }
+
+    private nonisolated func removeRecordsForSignOutLocked(
+        url: URL,
+        signOutTag: String,
+        keepingAccountTag: String?,
+        baseRev: Int
+    ) throws -> Int {
         guard FileManager.default.fileExists(atPath: url.path) else {
-            lastRevCounter += 1
-            return
+            return baseRev + 1
         }
         let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(signOutTag)
         let keepTag = keepingAccountTag.flatMap { $0.isEmpty ? nil : $0 }
@@ -141,8 +303,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             if FileManager.default.fileExists(atPath: url.path) {
                 throw SignOutDeleteError.verificationFailed
             }
-            lastRevCounter += 1
-            return
+            return baseRev + 1
         }
 
         let data: Data
@@ -163,11 +324,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             if FileManager.default.fileExists(atPath: url.path) {
                 throw SignOutDeleteError.verificationFailed
             }
-            lastRevCounter += 1
-            return
+            return baseRev + 1
         }
-        let maxRev = decoded.values.map(\.rev).max() ?? 0
-        if maxRev > lastRevCounter { lastRevCounter = maxRev }
+        let maxRev = max(baseRev, decoded.values.map(\.rev).max() ?? 0)
 
         let filtered = decoded.filter { _, rec in
             !CountdownEffects.matchesSignOutTarget(
@@ -185,8 +344,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             if FileManager.default.fileExists(atPath: url.path) {
                 throw SignOutDeleteError.verificationFailed
             }
-            lastRevCounter += 1
-            return
+            return maxRev + 1
         }
 
         do {
@@ -207,7 +365,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         else {
             throw SignOutDeleteError.verificationFailed
         }
-        lastRevCounter += 1
+        return maxRev + 1
     }
 
     nonisolated static func decodeRecords(from data: Data) -> [String: CountdownRecordContent]? {
@@ -241,19 +399,18 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         return records
     }
 
-    private func readAllSync() -> (revCounter: Int, records: [String: CountdownRecordContent]) {
+    private nonisolated func readAllLocked(baseRev: Int) -> (revCounter: Int, records: [String: CountdownRecordContent]) {
         guard let url,
               let data = try? readFile(url),
               let records = Self.decodeRecords(from: data)
         else {
-            return (lastRevCounter, [:])
+            return (baseRev, [:])
         }
-        let maxRev = records.values.map(\.rev).max() ?? 0
-        if maxRev > lastRevCounter { lastRevCounter = maxRev }
-        return (lastRevCounter, records)
+        let maxRev = max(baseRev, records.values.map(\.rev).max() ?? 0)
+        return (maxRev, records)
     }
 
-    private func writeSync(revCounter: Int, records: [String: CountdownRecordContent]) throws {
+    private nonisolated func writeLocked(revCounter: Int, records: [String: CountdownRecordContent]) throws {
         guard let url else {
             throw WriteError.missingContainerURL
         }
@@ -267,7 +424,6 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                     }
                 }
             }
-            if revCounter > lastRevCounter { lastRevCounter = revCounter }
             return
         }
         var encoded: [String: CountdownActivityRecord] = [:]
@@ -303,23 +459,46 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         } catch {
             throw WriteError.writeFailed
         }
-        if revCounter > lastRevCounter { lastRevCounter = revCounter }
     }
 
     /// Returns `false` when `countdowns.json` exists on disk but cannot be read due to file data
     /// protection / permission denial; `true` when the file is readable or absent.
     public func isUnlocked() async -> Bool {
         guard let url else { return true }
-        guard FileManager.default.fileExists(atPath: url.path) else { return true }
         do {
-            _ = try readFile(url)
-            return true
+            return try await withRecordLock {
+                guard FileManager.default.fileExists(atPath: url.path) else { return true }
+                do {
+                    _ = try self.readFile(url)
+                    return true
+                } catch {
+                    return !Self.isDataProtectionError(error)
+                }
+            }
+        } catch let lockError as LockError {
+            return lockError.posixCode != EPERM && lockError.posixCode != EACCES
         } catch {
             return !Self.isDataProtectionError(error)
         }
     }
 
-    private static func isDataProtectionError(_ error: any Error) -> Bool {
+    private nonisolated static func posixErrorCode(from error: any Error) -> Int32? {
+        var current: NSError? = error as NSError
+        var depth = 0
+        while let nsError = current, depth < 8 {
+            if nsError.domain == NSPOSIXErrorDomain {
+                return Int32(nsError.code)
+            }
+            if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoPermissionError {
+                return EPERM
+            }
+            current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+            depth += 1
+        }
+        return nil
+    }
+
+    private nonisolated static func isDataProtectionError(_ error: any Error) -> Bool {
         var current: NSError? = error as NSError
         var depth = 0
         while let nsError = current, depth < 8 {
@@ -335,7 +514,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         return false
     }
 
-    private static func isFileNotFoundError(_ error: any Error) -> Bool {
+    private nonisolated static func isFileNotFoundError(_ error: any Error) -> Bool {
         var current: NSError? = error as NSError
         var depth = 0
         while let nsError = current, depth < 8 {

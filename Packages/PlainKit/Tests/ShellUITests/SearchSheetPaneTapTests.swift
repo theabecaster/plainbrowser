@@ -104,6 +104,45 @@ struct SearchSheetPaneTapTests {
         #expect(!SidePaneTouchWatcher.isTextInput(nil))
     }
 
+    @Test func mixedTouchBatchIsTreatedAsNonTextAndClosesAtOnce() {
+        let textField = UITextField()
+        let button = UIButton()
+
+        let batches: [[UIView?]] = [[textField, button], [button, textField]]
+        for batch in batches {
+            let watcher = SidePaneTouchWatcher(target: nil, action: nil)
+            watcher.shouldTrack = { true }
+            var textBegins: [UIView] = []
+            var nonTextBegins = 0
+            watcher.onTextInputBegin = { textBegins.append($0) }
+            watcher.onNonTextBegin = { nonTextBegins += 1 }
+
+            #expect(!watcher.began(on: batch))
+            #expect(textBegins.isEmpty)
+            #expect(nonTextBegins == 1)
+            #expect(watcher.trackedTextInput == nil)
+        }
+
+        // A pure text-input batch keeps tracking; a later mixed batch closes at once.
+        let watcher = SidePaneTouchWatcher(target: nil, action: nil)
+        watcher.shouldTrack = { true }
+        var textBegins: [UIView] = []
+        var nonTextBegins = 0
+        watcher.onTextInputBegin = { textBegins.append($0) }
+        watcher.onNonTextBegin = { nonTextBegins += 1 }
+
+        #expect(watcher.began(on: [textField]))
+        #expect(textBegins.count == 1)
+        #expect(textBegins.first === textField)
+        #expect(nonTextBegins == 0)
+        #expect(watcher.trackedTextInput === textField)
+
+        #expect(!watcher.began(on: [textField, button]))
+        #expect(textBegins.count == 1)
+        #expect(nonTextBegins == 1)
+        #expect(watcher.trackedTextInput == nil)
+    }
+
     // MARK: Headless routing (no window or WebKit)
 
     @Test func paneTouchPathDoesNothingWhileNotEditing() throws {

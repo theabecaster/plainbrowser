@@ -280,6 +280,9 @@ final class SidePaneUIState {
     let edgePan = UIScreenEdgePanGestureRecognizer()
     var dragColumn: CGRect?
     var gestures: SidePaneGestures?
+    /// Watches touches on the side pane while the search sheet is open; owned by the pane's view
+    /// as one of its gesture recognizers.
+    weak var touchWatcher: SidePaneTouchWatcher?
     var openInterval: OSSignpostIntervalState?
     var closeInterval: OSSignpostIntervalState?
     /// The state was read from the scene once.
@@ -611,6 +614,7 @@ extension BrowserViewController {
         touchWatcher.onCancel = { [weak self] in self?.paneTouchDidCancel() }
         controller.view.addGestureRecognizer(touchWatcher)
         sidePaneUI.controller = controller
+        sidePaneUI.touchWatcher = touchWatcher
         sidePaneUI.leading = leading
         sidePaneUI.width = width
         sidePaneUI.divider = SidePaneDividerController(browser: self, pane: controller)

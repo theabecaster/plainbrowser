@@ -117,13 +117,14 @@ final class SidePaneSheetTapTests: XCTestCase {
         app.tapMiddle(of: addressPill)
 
         let report = app.descendants(matching: .any)["debug.sheetPaneTap"].firstMatch
-        let reachedRest = waitUntil(timeout: 30) { report.exists && report.label == "rest" }
+        let finished = waitUntil(timeout: 30) { report.exists && (report.label == "rest" || report.label == "timeout") }
         XCTAssertTrue(
-            reachedRest,
-            "debug.sheetPaneTap did not reach rest (exists=\(report.exists), label=\(report.exists ? report.label : "none"), value=\(report.exists ? (report.value as? String ?? "nil") : "nil"))"
+            finished,
+            "debug.sheetPaneTap did not finish (exists=\(report.exists), label=\(report.exists ? report.label : "none"), value=\(report.exists ? (report.value as? String ?? "nil") : "nil"))"
         )
 
         let line = report.value as? String ?? ""
+        XCTAssertEqual(report.label, "rest", "debug.sheetPaneTap did not reach rest: \(line)")
         let parts = line.split(separator: " ")
         func field(_ key: String) -> String? {
             parts.first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }

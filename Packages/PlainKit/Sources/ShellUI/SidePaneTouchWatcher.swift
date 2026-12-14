@@ -44,11 +44,15 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         editableTextInput(for: view) != nil
     }
 
-    private static func editableTextInput(in touches: Set<UITouch>) -> UIView? {
-        for touch in touches {
-            if let input = editableTextInput(for: touch.view) { return input }
+    /// Returns the first editable text input only when every view in `views` is one; a mixed batch
+    /// with any non-text view returns nil so a tapped control can close the sheet and act at once.
+    private static func editableTextInput(in views: [UIView?]) -> UIView? {
+        var firstInput: UIView?
+        for view in views {
+            guard let input = editableTextInput(for: view) else { return nil }
+            if firstInput == nil { firstInput = input }
         }
-        return nil
+        return firstInput
     }
 
     override init(target: Any?, action: Selector?) {
@@ -67,17 +71,17 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        let textInput = Self.editableTextInput(in: touches)
+    /// Handles a touch-down batch on `views`. Returns true while tracking a text-input touch until
+    /// lift; returns false when the gesture should fail (not searching, or a non-text touch closed
+    /// the sheet).
+    @discardableResult
+    func began(on views: [UIView?]) -> Bool {
+        let textInput = Self.editableTextInput(in: views)
         if !isTracking {
-            guard shouldTrack() else {
-                state = .failed
-                return
-            }
+            guard shouldTrack() else { return false }
             guard let textInput else {
                 onNonTextBegin()
-                state = .failed
-                return
+                return false
             }
             isTracking = true
             didRecognize = false
@@ -88,10 +92,16 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
             trackedTextInput = nil
             touchCount = 0
             onNonTextBegin()
-            state = .failed
-            return
+            return false
         }
-        touchCount += touches.count
+        touchCount += views.count
+        return true
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if !began(on: touches.map(\.view)) {
+            state = .failed
+        }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {

@@ -8,8 +8,8 @@ import UIKit
 // running transition at a chosen gap; this script can.
 //
 // The report is a tiny element named `debug.sheetPaneTap` on the root view: label `rest` once
-// motion ends, value one line:
-// `progress=<0.00> hit=<segment|pane|sheet|other> editing=<0|1> laidOutOpen=<0|1> sheetHidden=<0|1> final=<0.00> reopened=<0|1> section=<history|...> dismissal=<reason|none>`.
+// motion ends (or `timeout` if the 10 s settle deadline passes), value one line:
+// `progress=<0.00> hit=<segment|pane|sheet|other|nowatcher> editing=<0|1> laidOutOpen=<0|1> sheetHidden=<0|1> final=<0.00> reopened=<0|1> section=<history|...> dismissal=<reason|none>`.
 private enum SheetPaneTapScript {
     /// `-PlainSheetPaneTapAfter <ms>`, read once from the launch arguments.
     static let delayMs: Double? = BrowserViewController.debugNumber("-PlainSheetPaneTapAfter")
@@ -52,11 +52,13 @@ extension BrowserViewController {
             let progress = sheetUI.driver.value
             let paneView = sidePaneUI.controller?.viewIfLoaded
             let segment = paneView.flatMap { Self.debugView(withIdentifier: "sidePane.section.history", in: $0) }
-            let hit: String
+            var hitView: UIView?
+            var hit: String
             if let window = view.window, let paneView, let segment {
                 let center = CGPoint(x: segment.bounds.midX, y: segment.bounds.midY)
                 let pointInWindow = segment.convert(center, to: window)
-                if let hitView = window.hitTest(pointInWindow, with: nil) {
+                hitView = window.hitTest(pointInWindow, with: nil)
+                if let hitView {
                     if hitView.isDescendant(of: segment) {
                         hit = "segment"
                     } else if hitView.isDescendant(of: paneView) {
@@ -73,11 +75,17 @@ extension BrowserViewController {
                 hit = "other"
             }
 
-            // Route the tap as a finger on the History segment does: watcher begin closes the
-            // sheet at once for a non-text touch, then the segment's primary action runs.
-            paneTouchDidBegin(on: segment)
-            if let control = segment as? UIControl {
-                control.sendActions(for: .primaryActionTriggered)
+            // Route through the pane's installed touch watcher with the hit-tested view, then send
+            // the segment's primary action if the hit reached it.
+            if let watcher = sidePaneUI.touchWatcher, let watcherView = watcher.view, watcherView === paneView {
+                if watcher.isEnabled, let hitView, hitView.isDescendant(of: watcherView) {
+                    _ = watcher.began(on: [hitView])
+                    if let segment, hitView.isDescendant(of: segment), let control = segment as? UIControl {
+                        control.sendActions(for: .primaryActionTriggered)
+                    }
+                }
+            } else {
+                hit = "nowatcher"
             }
 
             let watch = SheetPaneTapWatch()
@@ -116,6 +124,7 @@ extension BrowserViewController {
                 }
                 try? await Task.sleep(for: .milliseconds(16))
             }
+            let settled = settledFrames >= 5
 
             if sheetUI.driver.target >= 1 || isEditingAddress { watch.reopened = true }
             let section = sidePaneUI.isRequested ? sidePaneUI.section.rawValue : "none"
@@ -133,7 +142,7 @@ extension BrowserViewController {
             ].joined(separator: " ")
             view.bringSubviewToFront(report)
             report.accessibilityValue = line
-            report.accessibilityLabel = "rest"
+            report.accessibilityLabel = settled ? "rest" : "timeout"
         }
     }
 

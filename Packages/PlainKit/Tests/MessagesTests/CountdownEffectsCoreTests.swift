@@ -1378,10 +1378,10 @@ import Testing
         #expect(whileUnread == nil)
     }
 
-    /// Step 5 pure pin (`CountdownOrder.shouldDropAtDispatch`, `Reducer.swift:1315`, T24/R11):
-    /// drops held pre-end actions when sampled server time reaches or passes `end` or when the
-    /// countdown is no longer running (cancelled/replaced/unsent); never drops while unsampled,
-    /// while unheld, before end on a running countdown, or for `postEnd` plain reactions.
+    /// Step 5 / F12 pure pin (`CountdownOrder.shouldDropAtDispatch`, `Reducer.swift:1315-1322`, T24/R11):
+    /// drops held pre-end actions ONLY when sampled server time reaches or passes `end`, never
+    /// merely because the fold is terminal (e.g. cancelled before `end`); never drops while unsampled,
+    /// while unheld, before `end`, or for `postEnd` plain reactions.
     @Test func shouldDropAtDispatchCoversEndCancelUnsampledAndPostEnd() {
         let endMs = Self.nowMs + 60_000
         let runningFold = CountdownOrderFold(held: true, state: .running, endServerMs: endMs)
@@ -1399,7 +1399,8 @@ import Testing
         #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: runningFold, sampledServerNowMs: endMs) == true)
         #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: runningFold, sampledServerNowMs: endMs + 5_000) == true)
         #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: runningFold, sampledServerNowMs: nil) == false)
-        #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: cancelledFold, sampledServerNowMs: Self.nowMs) == true)
+        #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: cancelledFold, sampledServerNowMs: Self.nowMs) == false)
+        #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: cancelledFold, sampledServerNowMs: endMs) == true)
         #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: unheldFold, sampledServerNowMs: endMs + 5_000) == false)
         #expect(CountdownOrder.shouldDropAtDispatch(action: postEndAction, fold: runningFold, sampledServerNowMs: endMs + 5_000) == false)
         #expect(CountdownOrder.shouldDropAtDispatch(action: postEndAction, fold: cancelledFold, sampledServerNowMs: endMs + 5_000) == false)

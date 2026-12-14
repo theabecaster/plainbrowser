@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 @testable import MessagesCore
@@ -713,6 +714,192 @@ import UserNotifications
         let matchedWildcard = SystemNotificationCenter.deliveredIdentifiersMatching(accountTag: "*", in: rows)
         #expect(matchedEmpty.isEmpty)
         #expect(matchedWildcard.isEmpty)
+    }
+
+    /// F3 red pin: a cold background launch (fresh `MessagesEngine` on disk, never activated,
+    /// `outboxTask == nil`, unsampled `ServerTime`) answering In via `MessagesNotifications`
+    /// waits for bounded tap intake + drain and then sends under one shared background deadline,
+    /// so the bundle is POSTed to the server BEFORE `delegate.respond(to:)` returns.
+    @Test func f3_coldBackgroundNotificationAnswerPostsBundleBeforeHandlerReturns() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-f3-cold-notif-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let server = FakeServer()
+        let anaDir = tempDir.appending(path: "ana", directoryHint: .isDirectory)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let benJournalDir = tempDir.appending(path: "ben-journal", directoryHint: .isDirectory)
+        let anaSecrets = InMemorySecretStore()
+        let benSecrets = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x",
+            secrets: anaSecrets, directory: anaDir, sleep: fastSleep
+        )
+        let benWarm = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x",
+            secrets: benSecrets, directory: benDir, sleep: fastSleep
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await benWarm.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await benWarm.engine.setActive(true)
+        try await eventually("Ana and warm Ben streams connect") {
+            let a = await ana.probe.connection
+            let b = await benWarm.probe.connection
+            return a == .connected && b == .connected
+        }
+
+        let anaAccountStr = await ana.accountID
+        let benAccountStr = await benWarm.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        _ = try await ana.engine.openConversation(withAccount: benAccountStr)
+        let groupID = try await ana.engine.createGroup(name: "F3 Cold", memberAccountIDs: [benAccountStr])
+        try await eventually("warm Ben receives group") {
+            let convs = await benWarm.probe.conversations
+            return convs.contains { $0.id == groupID }
+        }
+
+        let anaNow = await ana.engine.nowMs
+        let cdID = Identifiers.makeClientID(nowMs: anaNow).uuidString
+        let outgoing = OutgoingCountdown(durationS: 600, words: "10 min", emptyText: "On in 10 min")
+        await ana.engine.send(OutgoingMessage(text: "Cold launch F3", countdown: outgoing), id: cdID, sentAt: Date(), conversationID: groupID)
+        try await eventually("warm Ben receives countdown") {
+            let items = await benWarm.engine.messages(conversationID: groupID, limit: 200).items
+            return items.first { $0.id == cdID }?.countdown?.phase == .running
+        }
+        let warmItems = await benWarm.engine.messages(conversationID: groupID, limit: 200).items
+        let benCdOpt = warmItems.first { $0.id == cdID }?.countdown
+        let benCd = try #require(benCdOpt)
+        let benTagOpt = CountdownAccountTag.make(account: benAccountID, readingFrom: benSecrets)
+        let benTag = try #require(benTagOpt)
+        let baseNowMs = await benWarm.engine.serverNowMs
+
+        // Shut down warm Ben completely so the process below is a true cold launch from disk.
+        try await benWarm.engine.closeForTest()
+        await benWarm.engine.closeStore()
+
+        // Cold background engine: never calls `setActive(true)`, has no outbox loop (`outboxTask == nil`),
+        // and starts with a fresh unsampled `ServerTime`.
+        let coldServerTime = ServerTime()
+        let coldConfig = MessagesEngineConfiguration(
+            server: .dev,
+            baseURL: Pair.base,
+            directory: benDir,
+            clientHeader: "ios/1/1",
+            secrets: benSecrets,
+            transport: server,
+            shared: nil,
+            trustNotification: nil,
+            devAuthSecret: "x",
+            sleep: fastSleep,
+            countdownJournalDirectory: benJournalDir,
+            serverTime: coldServerTime
+        )
+        let coldEngine = MessagesEngine(coldConfig)
+        let coldJournal = CountdownIntakeJournal(directory: benJournalDir)
+        await coldEngine.attachCountdownIntakeJournal(coldJournal)
+
+        let coldClock = SystemCountdownClock(serverTime: coldServerTime)
+        let fakePortClock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let coldRecordStore = FakeRecordStore()
+        let coldFacts = EngineCountdownFacts(
+            engine: coldEngine,
+            intakeJournal: coldJournal,
+            clock: coldClock,
+            tapReadTimeoutSeconds: 10,
+            isForeground: { false }
+        )
+        let coldRunner = CountdownEffectsRunner(
+            notifications: FakeNotificationCenter(clock: fakePortClock),
+            activityKit: FakeActivityKit(clock: fakePortClock, recordStore: coldRecordStore),
+            recordStore: coldRecordStore,
+            clock: coldClock,
+            lock: CountdownEffectLock(),
+            facts: coldFacts,
+            scheduleBoundaryTimer: false
+        )
+        await coldEngine.attachCountdownEffects(coldRunner)
+
+        defer {
+            Task {
+                await coldRunner.stop()
+                await coldEngine.closeStore()
+                await ana.engine.setActive(false)
+            }
+        }
+
+        let activeBefore = await coldEngine.active
+        let outboxBefore = await coldEngine.outboxTask
+        let sampledBefore = coldServerTime.sampledNowMs()
+        #expect(activeBefore == false)
+        #expect(outboxBefore == nil)
+        #expect(sampledBefore == nil)
+
+        let delegate = await MainActor.run {
+            let coldService = MessagesService(backend: coldEngine)
+            return MessagesNotifications(
+                service: coldService,
+                secrets: benSecrets,
+                environment: nil,
+                outbox: nil,
+                registerForRemote: {},
+                keepAlive: { {} },
+                open: { _ in },
+                effectsRunner: coldRunner
+            )
+        }
+
+        let postedBeforeIDs = await server.postedBundleClientIDs
+        let postedBefore = Set(postedBeforeIDs)
+        let response = MessagesNotifications.ReceivedResponse(
+            category: CountdownNotifications.category,
+            conversation: groupID,
+            thread: "",
+            action: CountdownNotifications.answerIn,
+            message: cdID,
+            countdownKey: benCd.key,
+            senderAccountID: anaAccountStr,
+            accountTag: benTag,
+            identifier: "push-cold-in-1"
+        )
+
+        // Tap In on the cold background launch.
+        await delegate.respond(to: response)
+
+        // IMMEDIATELY when the notification handler returns (no foreground, no `setActive(true)`):
+        // the answer's bundle MUST already have been POSTed to the server and settled `.sent`.
+        let postedOnReturnIDs = await server.postedBundleClientIDs
+        let postedOnReturn = Set(postedOnReturnIDs)
+        let coldStoreOpt = await coldEngine.store
+        let coldStore = try #require(coldStoreOpt)
+        let actions = try await CountdownActionStore.readActions(
+            accountTag: benTag,
+            key: benCd.key,
+            from: coldStore
+        )
+        try #require(actions.count == 1)
+        let action = actions[0]
+        #expect(action.value == .going)
+        let sentSeq: UInt64
+        if case .sent(let seq) = action.sentState { sentSeq = seq } else { sentSeq = 0 }
+        #expect(sentSeq > 0)
+        let clientID = try #require(ID16(uuidString: action.clientID))
+        #expect(postedOnReturn.contains(clientID))
+        #expect(!postedBefore.contains(clientID))
+
+        let activeAfter = await coldEngine.active
+        let outboxAfter = await coldEngine.outboxTask
+        #expect(activeAfter == false)
+        #expect(outboxAfter == nil)
+
+        await coldRunner.stop()
+        await coldEngine.closeStore()
+        await ana.engine.setActive(false)
     }
     #endif
 

@@ -4933,6 +4933,147 @@ import Testing
         #expect(passesRun >= 2)
         await env.runner.stop()
     }
+
+    /// F17 red pin: `hasRunnableWork` must count drainable journal work so a backlog larger than
+    /// `maxSteps` drains completely with no external trigger, while separating progress from a
+    /// failed journal removal so a persistent I/O failure cannot spin.
+    @Test func f17_journalBacklogLargerThanStepBudgetDrainsCompletelyAndFailedRemovalDoesNotSpin() async throws {
+        let stepBudget = 3
+        let backlogCount = 10
+        let failBacklogCount = 4
+        let expectedMinBacklogPasses = (backlogCount + stepBudget - 1) / stepBudget
+        let expectedMinHealPasses = (failBacklogCount + stepBudget - 1) / stepBudget
+
+        let config = CountdownEffectsConfig(minPassSteps: stepBudget, passStepsPerKey: 1)
+        let env = Self.makeEnv(config: config, fold: Self.sampleFold(key: "k1"))
+        // Disable reminder and Live Activity authorization so zero non-journal work (no reminder
+        // add, no App Group record write, no Live Activity start/redraw) can exist while draining.
+        // Otherwise draining alternating answers rewrites the App Group record and leaves a pending
+        // `cardRedraw` that makes `hasRunnableWork` return `true` even if `hasDrainableJournalWork`
+        // is disabled.
+        env.notifications.setSettings(CountdownNotificationSettings(authorizationAllowed: false, showPreviewsAlways: true))
+        env.activityKit.setActivitiesEnabled(false)
+
+        // Settle orphan sweep and `seenBoot` reconciliation before measuring backlog passes.
+        let setupDone = try await awaitBounded("F17 setup pass settles") {
+            await env.runner.runPassAndWait()
+        }
+        if setupDone == nil {
+            await env.runner.stop()
+            try #require(setupDone != nil)
+            return
+        }
+        let pendingBeforeBacklog = env.notifications.pendingSnapshot()
+        let cardsBeforeBacklog = env.activityKit.liveSnapshot()
+        let recordBeforeBacklog = env.recordStore.record(for: "k1")
+        #expect(pendingBeforeBacklog.isEmpty)
+        #expect(cardsBeforeBacklog.isEmpty)
+        #expect(recordBeforeBacklog == nil)
+
+        // Enqueue 10 drainable tap entries (> maxSteps == 3) and advance `readLc` past all of them.
+        for idx in 0..<backlogCount {
+            let answer: CountdownJournalAnswer = idx.isMultiple(of: 2) ? .going : .late
+            let appended = await env.facts.appendJournalTap(
+                accountTag: Self.account,
+                key: "k1",
+                answer: answer,
+                momentServerMs: Self.nowMs + UInt64(idx),
+                fromRow: false,
+                postEnd: false,
+                unread: false,
+                unreadTarget: nil,
+                tappedWallMs: Self.nowMs + UInt64(idx),
+                preallocatedLc: nil
+            )
+            try #require(appended != nil)
+        }
+        _ = await env.facts.completeFullQueueDrain()
+
+        // A single `schedulePass()` trigger with NO external follow-up MUST keep scheduling
+        // continuation passes until the entire 10-entry backlog is drained and reach idle only
+        // once the journal is empty.
+        let passesBeforeBacklog = await env.runner.passesRunCount
+        await env.runner.schedulePass()
+        let backlogIdle = try await awaitBounded("F17 journal backlog drains to idle without external trigger") {
+            await env.runner.waitUntilIdle()
+        }
+        if backlogIdle == nil {
+            await env.runner.stop()
+            try #require(backlogIdle != nil)
+            return
+        }
+
+        let headAfterBacklog = await env.facts.headJournalEntry(for: Self.account)
+        let journalAfterBacklog = try await env.facts.journal.entries(for: Self.account)
+        let drainedActions = env.facts.actions(for: "k1")
+        let passesAfterBacklog = await env.runner.passesRunCount
+        let pendingAfterBacklog = env.notifications.pendingSnapshot()
+        let cardsAfterBacklog = env.activityKit.liveSnapshot()
+        let recordAfterBacklog = env.recordStore.record(for: "k1")
+        #expect(headAfterBacklog == nil)
+        #expect(journalAfterBacklog.isEmpty)
+        #expect(drainedActions.count == backlogCount)
+        #expect(passesAfterBacklog - passesBeforeBacklog >= expectedMinBacklogPasses)
+        #expect(pendingAfterBacklog.isEmpty)
+        #expect(cardsAfterBacklog.isEmpty)
+        #expect(recordAfterBacklog == nil)
+
+        // Part 2: persistent journal removal I/O failure MUST NOT spin — pass count stays bounded.
+        env.facts.setFailJournalRemoval(true)
+        for idx in 0..<failBacklogCount {
+            let appended = await env.facts.appendJournalTap(
+                accountTag: Self.account,
+                key: "k1",
+                answer: .going,
+                momentServerMs: Self.nowMs + 100 + UInt64(idx),
+                fromRow: false,
+                postEnd: false,
+                unread: false,
+                unreadTarget: nil,
+                tappedWallMs: Self.nowMs + 100 + UInt64(idx),
+                preallocatedLc: nil
+            )
+            try #require(appended != nil)
+        }
+        _ = await env.facts.completeFullQueueDrain()
+
+        let passesBeforeFail = await env.runner.passesRunCount
+        await env.runner.schedulePass()
+        let failIdle = try await awaitBounded("F17 failed journal removal settles boundedly without spinning") {
+            await env.runner.waitUntilIdle()
+        }
+        if failIdle == nil {
+            await env.runner.stop()
+            try #require(failIdle != nil)
+            return
+        }
+        let passesAfterFail = await env.runner.passesRunCount
+        let headWhileFailing = await env.facts.headJournalEntry(for: Self.account)
+        #expect(passesAfterFail == passesBeforeFail + 1)
+        #expect(headWhileFailing != nil)
+
+        // Once journal I/O recovers, a single trigger drains all remaining entries across
+        // continuation passes without any external nudge.
+        env.facts.setFailJournalRemoval(false)
+        await env.runner.schedulePass()
+        let healIdle = try await awaitBounded("F17 recovered journal backlog drains completely") {
+            await env.runner.waitUntilIdle()
+        }
+        if healIdle == nil {
+            await env.runner.stop()
+            try #require(healIdle != nil)
+            return
+        }
+        let passesAfterHeal = await env.runner.passesRunCount
+        let headAfterHeal = await env.facts.headJournalEntry(for: Self.account)
+        let journalAfterHeal = try await env.facts.journal.entries(for: Self.account)
+        let actionsAfterHeal = env.facts.actions(for: "k1")
+        #expect(headAfterHeal == nil)
+        #expect(journalAfterHeal.isEmpty)
+        #expect(actionsAfterHeal.count == backlogCount + failBacklogCount)
+        #expect(passesAfterHeal - passesAfterFail >= expectedMinHealPasses)
+        await env.runner.stop()
+    }
 }
 
 private final class DeliveredCleanupOneShot: @unchecked Sendable {

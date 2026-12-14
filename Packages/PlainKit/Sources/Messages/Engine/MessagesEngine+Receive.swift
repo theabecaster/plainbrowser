@@ -21,6 +21,8 @@ extension MessagesEngine {
                 }
             }
             wake.yield()
+        } else {
+            wakeOutbox()
         }
         if streamTask == nil {
             streamRun += 1

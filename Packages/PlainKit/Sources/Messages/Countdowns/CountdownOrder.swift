@@ -378,8 +378,9 @@ public enum CountdownOrder {
     }
 
     /// Decides at outbox dispatch whether a queued countdown action must be marked `.dropped` and
-    /// never sent (§14 T24, R11; ports `Reducer.swift:1315`, and also drops when a held countdown
-    /// is no longer running — e.g. cancelled/replaced/unsent).
+    /// never sent (§14 T24, R11; ports `Reducer.swift:1315-1322`).
+    /// Drops only when the sampled server clock has reached or passed `fold.endServerMs` — never
+    /// merely because the fold is terminal (e.g. cancelled before `end`).
     /// Post-end plain reactions (`action.postEnd == true`) are exempt so they still send after zero.
     public static func shouldDropAtDispatch(
         action: CountdownActionRecord,
@@ -387,7 +388,6 @@ public enum CountdownOrder {
         sampledServerNowMs: UInt64?
     ) -> Bool {
         guard fold.held, !action.postEnd else { return false }
-        if fold.state != .running { return true }
         guard let now = sampledServerNowMs else { return false }
         return now >= fold.endServerMs
     }

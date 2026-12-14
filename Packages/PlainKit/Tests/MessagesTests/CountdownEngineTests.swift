@@ -420,6 +420,7 @@ import Testing
         server: FakeServer,
         serverTime: ServerTime,
         now: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1_000)) },
+        sleep: @escaping @Sendable (TimeInterval) async -> Void = CountdownEngineTests.fastSleep,
         directory: URL? = nil,
         journalDirectory: URL? = nil
     ) async throws -> (engine: MessagesEngine, secrets: InMemorySecretStore) {
@@ -435,7 +436,7 @@ import Testing
             trustNotification: nil,
             devAuthSecret: "x",
             now: now,
-            sleep: Self.fastSleep,
+            sleep: sleep,
             countdownJournalDirectory: journalDirectory,
             serverTime: serverTime
         )
@@ -754,9 +755,12 @@ import Testing
         #expect(lc1Idx < lc2Idx)
     }
 
-    /// Step 5 pin (dispatch end check, T24/R11): at dispatch, if the action's countdown has ended
-    /// by the sampled server clock OR was cancelled, mark `countdown_action` `.dropped`, delete the
-    /// outbox row, NEVER post `POST /v1/bundles`, and keep the pre-end action row intact.
+    /// Step 5 / F12 pin (dispatch end check, T24/R11, `Reducer.swift:1315-1322`): at dispatch,
+    /// if the action's countdown has reached `end` by the sampled server clock, mark
+    /// `countdown_action` `.dropped`, delete the outbox row, NEVER post `POST /v1/bundles`, and
+    /// keep the pre-end action row intact. If the fold is merely terminal (cancelled) while sampled
+    /// server time is still before `end`, dispatch STILL posts the action and the fold later
+    /// classifies its landed self-copy as `.droppedLate`.
     @Test func dispatchAfterEndMarksDroppedAndNeverSends() async throws {
         let localServer = FakeServer()
         let anaServerTime = ServerTime()
@@ -815,7 +819,10 @@ import Testing
         let eff1 = CountdownOrder.effective(actions: [states1After[0].action], fold: fold1After)
         #expect(eff1.answer == .going)
 
-        // Case 2: Cancelled before dispatch.
+        // Case 2 (F12, Reducer.swift:1315-1322): Cancelled before original end, before dispatch.
+        // Dispatch drops ONLY when sampled server time reaches `end`, NOT merely because the fold
+        // is terminal: Cy's queued `.late` still dispatches and posts before `end`, and once the
+        // self-copy lands after the cancel its derived outcome is `.droppedLate`.
         await localServer.setSendsDateHeader(true)
         let benServerTime2 = ServerTime()
         let ben2Pair = try await makeIsolatedEngine(name: "cy", server: localServer, serverTime: benServerTime2)
@@ -829,6 +836,8 @@ import Testing
         }
         let key2Opt = await cy.countdownKey(messageID: cd2, conversationID: group2)
         let key2 = try #require(key2Opt)
+        let cyStoreOpt = await cy.store
+        let cyStore = try #require(cyStoreOpt)
 
         try await cy.closeForTest()
         try await cy.answerCountdown(.late, messageID: cd2, conversationID: group2)
@@ -838,7 +847,7 @@ import Testing
         #expect(action2.action.sentState == .queued)
 
         // Ana cancels cd2 while Cy's outbox is paused; Cy drains the queue first (receiving cancel),
-        // then outbox dispatches and MUST drop action2 instead of posting it.
+        // then outbox activates before original `end` and MUST STILL dispatch and post action2.
         try await ana.changeCountdown(messageID: cd2, conversationID: group2, change: .cancel, words: "Cancelled")
         try await eventually("Ana sees cancel") {
             let phase = await countdownOn(ana, cd2, in: group2)?.phase
@@ -850,13 +859,25 @@ import Testing
             return phase == .cancelled
         }
         await cy.setActive(true)
-        try await eventually("cancelled action marked .dropped") {
+        try await eventually("cancelled-before-end action dispatches and settles .sent(seq)") {
             let statesOpt = try? await readStoredActions(on: cy, key: key2)
             guard let states = statesOpt, states.count == 1 else { return false }
-            return states[0].action.sentState == .dropped
+            if case .sent(let seq) = states[0].action.sentState { return seq > 0 }
+            return false
         }
         let postedAfterCancel = await localServer.postedBundleClientIDs
-        #expect(!postedAfterCancel.contains(action2.clientID))
+        #expect(postedAfterCancel.contains(action2.clientID))
+        try await eventually("Cy receives self-copy of posted action on cancelled countdown") {
+            let count = (try? await cyStore.read { db in
+                try db.int("SELECT count(*) FROM countdown_event WHERE client_id = ?", [action2.clientID.bytes]) ?? 0
+            }) ?? 0
+            return count == 1
+        }
+        let fold2After = try await readOrderFold(on: cy, messageID: cd2, conversationID: group2)
+        let states2After = try await readStoredActions(on: cy, key: key2)
+        try #require(states2After.count == 1)
+        let outcome2After = CountdownOrder.outcome(action: states2After[0].action, fold: fold2After)
+        #expect(outcome2After == .droppedLate)
     }
 
     /// Step 5 pin (Q3): an action is `.landed` ONLY when its own self-copy lands in `countdown_event`.
@@ -1376,5 +1397,308 @@ import Testing
         let fold = try await readOrderFold(on: ben, messageID: cdID, conversationID: groupID)
         let eff = CountdownOrder.effective(actions: [droppedCopy], fold: fold)
         #expect(eff.answer == .none)
+    }
+
+    /// Activation hardening pin ("inactive-engine ServerTime question"):
+    /// an inactive engine with a held countdown action MUST NOT dispatch when a `ServerTime` sample
+    /// arrives (even if `onServerTimeSampled` fires while `outboxTask`/`outboxWake` still exist),
+    /// and MUST dispatch when `setActive(true)` runs even though `outboxTask` already exists.
+    @Test func inactiveEngineHoldsOnSampleAndDispatchesOnActivation() async throws {
+        let localServer = FakeServer()
+        let anaServerTime = ServerTime()
+        let benServerTime = ServerTime()
+
+        let anaPair = try await makeIsolatedEngine(name: "ana", server: localServer, serverTime: anaServerTime)
+        let ana = anaPair.engine
+        await localServer.setSendsDateHeader(false)
+        let benPair = try await makeIsolatedEngine(name: "ben", server: localServer, serverTime: benServerTime)
+        let ben = benPair.engine
+        defer {
+            Task {
+                await localServer.release("GET /v1/queue")
+                await ana.setActive(false)
+                await ben.setActive(false)
+            }
+        }
+
+        let groupID = try await makeGroupBetween(ana: ana, ben: ben)
+        let cdID = await sendCountdownOn(ana, "Activation hardening", seconds: 600, in: groupID)
+        try await eventually("Ben has countdown") {
+            let phase = await countdownOn(ben, cdID, in: groupID)?.phase
+            return phase == .running
+        }
+        let cdKeyOpt = await ben.countdownKey(messageID: cdID, conversationID: groupID)
+        let cdKey = try #require(cdKeyOpt)
+        let unsampledBefore = benServerTime.sampledNowMs()
+        #expect(unsampledBefore == nil)
+
+        // Queue a held answer while Ben is active and unsampled so `outboxTask` runs and arms the
+        // ServerTime observer while holding the action.
+        try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
+        let queued = try await readStoredActions(on: ben, key: cdKey)
+        try #require(queued.count == 1)
+        let heldAction = queued[0]
+        try await eventually("Ben arms ServerTime observer for held action") {
+            let observerID = await ben.serverTimeObserverID
+            return observerID != nil
+        }
+
+        // Go inactive (`outboxTask` and `outboxWake` remain alive). Re-arm the observer to exercise
+        // a sample callback racing with `setActive(false)`.
+        await ben.setActive(false)
+        let existingOutboxTask = await ben.outboxTask
+        #expect(existingOutboxTask != nil)
+        await ben.armServerTimeObserverForOutbox()
+
+        // Deliver a ServerTime sample while Ben is inactive: `onServerTimeSampled` must disarm the
+        // observer and NOT wake/dispatch the outbox while inactive.
+        let sampleNow = await localServer.nowMs()
+        benServerTime.observe(serverMs: sampleNow)
+        try await eventually("onServerTimeSampled runs and disarms observer while inactive") {
+            let observerID = await ben.serverTimeObserverID
+            return observerID == nil
+        }
+        try await Task.sleep(for: .milliseconds(120))
+        let postedWhileInactive = await localServer.postedBundleClientIDs
+        #expect(!postedWhileInactive.contains(heldAction.clientID))
+        let statesWhileInactive = try await readStoredActions(on: ben, key: cdKey)
+        try #require(statesWhileInactive.count == 1)
+        #expect(statesWhileInactive[0].action.sentState == .queued)
+
+        // Hold `GET /v1/queue` so `runStream` cannot reach its connected `wakeOutbox()`: activation
+        // itself (`startLoops()` waking an existing `outboxTask`) MUST dispatch the held action.
+        await localServer.hold("GET /v1/queue", of: "ben")
+        await ben.setActive(true)
+        try await eventually("held action dispatches on setActive(true) even with existing outboxTask") {
+            let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
+            guard let states = statesOpt, states.count == 1 else { return false }
+            if case .sent(let seq) = states[0].action.sentState { return seq > 0 }
+            return false
+        }
+        let postedAfterActivate = await localServer.postedBundleClientIDs
+        #expect(postedAfterActivate.contains(heldAction.clientID))
+    }
+
+    /// F16 red pin: `needsCountdownInFlightReset` must only clear after a successful
+    /// `resetInFlightToQueued` write. When the reset write fails twice due to SQLite write failure,
+    /// the obligation stays set and retries with bounded backoff; once storage recovers, the
+    /// `.inFlight` action resets and no longer blocks later dispatch.
+    @Test func f16_failedInFlightResetRetriesAndUnblocksLaterDispatch() async throws {
+        final class ResetProbe: @unchecked Sendable {
+            private let lock = NSLock()
+            private var failureCount = 0
+            private var isHealed = false
+
+            func recordAttempt(succeeded: Bool) {
+                lock.lock(); defer { lock.unlock() }
+                if !succeeded { failureCount += 1 }
+            }
+
+            var failures: Int {
+                lock.lock(); defer { lock.unlock() }
+                return failureCount
+            }
+
+            var healed: Bool {
+                get { lock.lock(); defer { lock.unlock() }; return isHealed }
+                set { lock.lock(); defer { lock.unlock() }; isHealed = newValue }
+            }
+        }
+
+        let probe = ResetProbe()
+        let benSleep: @Sendable (TimeInterval) async -> Void = { _ in
+            try? await Task.sleep(for: .milliseconds(5))
+            let deadline = ContinuousClock.now + .seconds(5)
+            while probe.failures >= 2, !probe.healed, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+
+        let localServer = FakeServer()
+        let anaServerTime = ServerTime()
+        let benServerTime = ServerTime()
+        let anaPair = try await makeIsolatedEngine(name: "ana", server: localServer, serverTime: anaServerTime)
+        let benPair = try await makeIsolatedEngine(
+            name: "ben", server: localServer, serverTime: benServerTime, sleep: benSleep
+        )
+        let ana = anaPair.engine, ben = benPair.engine
+        let benStoreOpt = await ben.store
+        let benStore = try #require(benStoreOpt)
+        defer {
+            probe.healed = true
+            Task {
+                await localServer.release("POST /v1/bundles")
+                _ = try? await benStore.write { db in
+                    try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_f16_countdown_action_update")
+                }
+                await ana.setActive(false)
+                await ben.setActive(false)
+            }
+        }
+
+        let groupID = try await makeGroupBetween(ana: ana, ben: ben)
+        let cdID = await sendCountdownOn(ana, "F16 reset recovery", seconds: 600, in: groupID)
+        try await eventually("Ben has countdown") {
+            let phase = await countdownOn(ben, cdID, in: groupID)?.phase
+            return phase == .running
+        }
+        let cdKeyOpt = await ben.countdownKey(messageID: cdID, conversationID: groupID)
+        let cdKey = try #require(cdKeyOpt)
+
+        await ben.setOnCountdownInFlightResetAttempt { succeeded in
+            probe.recordAttempt(succeeded: succeeded)
+        }
+
+        // Hold the first POST so action 1 enters `.inFlight` while action 2 queues behind it.
+        await localServer.hold("POST /v1/bundles", of: "ben")
+        try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
+        try await ben.answerCountdown(.late, messageID: cdID, conversationID: groupID)
+        try await eventually("action 1 is inFlight and held on wire") {
+            let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
+            guard let states = statesOpt, states.count == 2 else { return false }
+            let waiting = await localServer.waitingCount("POST /v1/bundles")
+            return states[0].action.sentState == .inFlight
+                && states[1].action.sentState == .queued
+                && waiting == 1
+        }
+
+        // Inject SQLite UPDATE failure on `countdown_action` before releasing POST so both
+        // `settle(.sent)` and the immediate/retried `resetInFlightToQueued` writes fail.
+        try await benStore.write { db in
+            try db.execute(
+                sql: """
+                    CREATE TEMP TRIGGER fail_f16_countdown_action_update
+                    BEFORE UPDATE ON main.countdown_action
+                    BEGIN
+                        SELECT RAISE(ABORT, 'injected f16 write failure');
+                    END
+                    """
+            )
+        }
+        await localServer.release("POST /v1/bundles")
+
+        try await eventually("at least two reset writes fail while obligation stays set") {
+            probe.failures >= 2
+        }
+        let needsResetAfterFailures = await ben.needsCountdownInFlightReset
+        #expect(needsResetAfterFailures == true)
+        let blockedStates = try await readStoredActions(on: ben, key: cdKey)
+        try #require(blockedStates.count == 2)
+        #expect(blockedStates[0].action.sentState == .inFlight)
+        #expect(blockedStates[1].action.sentState == .queued)
+
+        // Heal storage and release the bounded-backoff sleep gate: the pending reset must succeed
+        // and unblock both action 1 (re-settled via id_reused) and action 2.
+        try await benStore.write { db in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_f16_countdown_action_update")
+        }
+        probe.healed = true
+
+        try await eventually("recovered reset unblocks action 1 and action 2 to settle .sent") {
+            let needsReset = await ben.needsCountdownInFlightReset
+            let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
+            guard !needsReset, let states = statesOpt, states.count == 2 else { return false }
+            let sent0: Bool
+            if case .sent = states[0].action.sentState { sent0 = true } else { sent0 = false }
+            let sent1: Bool
+            if case .sent = states[1].action.sentState { sent1 = true } else { sent1 = false }
+            return sent0 && sent1
+        }
+        let finalStates = try await readStoredActions(on: ben, key: cdKey)
+        try #require(finalStates.count == 2)
+        let postedAfterRecovery = await localServer.postedBundleClientIDs
+        #expect(postedAfterRecovery.contains(finalStates[0].clientID))
+        #expect(postedAfterRecovery.contains(finalStates[1].clientID))
+    }
+
+    /// F2 red pin: repeated network failures past `FixedChoices.messagesOutboxGiveUpAfter` and
+    /// `FixedChoices.messagesOutboxBackoff.count` MUST NOT strand a countdown action in outbox
+    /// state 3. The head action keeps its identical sealed bundle and retries with bounded backoff;
+    /// when the network returns, it settles `.sent(seq)` and the next queued answer also sends.
+    @Test func f2_countdownAnswerPastGiveUpNeverStrandsAndNextAnswerSends() async throws {
+        final class StepClock: @unchecked Sendable {
+            private let lock = NSLock()
+            private var currentMs: UInt64
+
+            init(_ initialMs: UInt64) { currentMs = initialMs }
+
+            var nowMs: UInt64 {
+                lock.lock(); defer { lock.unlock() }
+                return currentMs
+            }
+
+            func advance(byMs delta: UInt64) {
+                lock.lock(); defer { lock.unlock() }
+                currentMs &+= delta
+            }
+        }
+
+        let startWallMs = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
+        let benClock = StepClock(startWallMs)
+        let benSleep: @Sendable (TimeInterval) async -> Void = { wait in
+            let stepMs = max(UInt64(max(0, wait) * 1_000), 120_000)
+            benClock.advance(byMs: stepMs)
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        let localServer = FakeServer()
+        let anaServerTime = ServerTime()
+        let benServerTime = ServerTime()
+        let anaPair = try await makeIsolatedEngine(name: "ana", server: localServer, serverTime: anaServerTime)
+        let benPair = try await makeIsolatedEngine(
+            name: "ben",
+            server: localServer,
+            serverTime: benServerTime,
+            now: { benClock.nowMs },
+            sleep: benSleep
+        )
+        let ana = anaPair.engine, ben = benPair.engine
+        defer {
+            Task {
+                await ana.setActive(false)
+                await ben.setActive(false)
+            }
+        }
+
+        let groupID = try await makeGroupBetween(ana: ana, ben: ben)
+        let cdID = await sendCountdownOn(ana, "F2 never strand", seconds: 3600, in: groupID)
+        try await eventually("Ben has countdown") {
+            let phase = await countdownOn(ben, cdID, in: groupID)?.phase
+            return phase == .running
+        }
+        let cdKeyOpt = await ben.countdownKey(messageID: cdID, conversationID: groupID)
+        let cdKey = try #require(cdKeyOpt)
+
+        // Fail 8 consecutive POST /v1/bundles attempts on Ben: exceeds both the 6-step standard
+        // backoff count AND the 10-minute `messagesOutboxGiveUpAfter` threshold via `benSleep`.
+        await localServer.fail("/v1/bundles", times: 8, of: "ben")
+        try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
+        try await ben.answerCountdown(.late, messageID: cdID, conversationID: groupID)
+
+        // Both the retried head answer AND the second answer queued behind it must settle `.sent`.
+        try await eventually("head answer past give-up recovers and next answer sends") {
+            let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
+            guard let states = statesOpt, states.count == 2 else { return false }
+            let sent0: Bool
+            if case .sent(let seq0) = states[0].action.sentState { sent0 = seq0 > 0 } else { sent0 = false }
+            let sent1: Bool
+            if case .sent(let seq1) = states[1].action.sentState { sent1 = seq1 > 0 } else { sent1 = false }
+            return sent0 && sent1
+        }
+
+        let finalStates = try await readStoredActions(on: ben, key: cdKey)
+        try #require(finalStates.count == 2)
+        let elapsedMs = benClock.nowMs - startWallMs
+        #expect(elapsedMs >= UInt64(FixedChoices.messagesOutboxGiveUpAfter * 1_000))
+        let benStoreOpt = await ben.store
+        let benStore = try #require(benStoreOpt)
+        let strandedCount = try await benStore.read { db in
+            try db.int("SELECT count(*) FROM outbox WHERE countdown_action_lc IS NOT NULL AND state = 3") ?? 0
+        }
+        #expect(strandedCount == 0)
+        let posted = await localServer.postedBundleClientIDs
+        let idx0 = try #require(posted.firstIndex(of: finalStates[0].clientID))
+        let idx1 = try #require(posted.firstIndex(of: finalStates[1].clientID))
+        #expect(idx0 < idx1)
     }
 }

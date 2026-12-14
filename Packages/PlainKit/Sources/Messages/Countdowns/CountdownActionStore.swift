@@ -154,23 +154,34 @@ public struct CountdownPromotionResult: Equatable, Hashable, Sendable {
     }
 }
 
-/// Counts of rows pruned during a G12 retention sweep.
+/// Counts of rows pruned or refreshed during a G12 retention sweep.
 public struct CountdownRetentionResult: Equatable, Hashable, Sendable {
     public var prunedUnreadActions: Int
     public var prunedHeldActions: Int
     public var prunedCuts: Int
     public var clearedStops: Int
+    public var refreshedProvisionalCuts: Int
+
+    public var didMutate: Bool {
+        prunedUnreadActions > 0
+            || prunedHeldActions > 0
+            || prunedCuts > 0
+            || clearedStops > 0
+            || refreshedProvisionalCuts > 0
+    }
 
     public init(
         prunedUnreadActions: Int = 0,
         prunedHeldActions: Int = 0,
         prunedCuts: Int = 0,
-        clearedStops: Int = 0
+        clearedStops: Int = 0,
+        refreshedProvisionalCuts: Int = 0
     ) {
         self.prunedUnreadActions = prunedUnreadActions
         self.prunedHeldActions = prunedHeldActions
         self.prunedCuts = prunedCuts
         self.clearedStops = clearedStops
+        self.refreshedProvisionalCuts = refreshedProvisionalCuts
     }
 }
 
@@ -1407,6 +1418,133 @@ enum CountdownActionStore {
                 """,
             arguments: [accountTag, key]
         )
+    }
+
+    /// Anchors every provisional cut (`provisional_at_ms IS NOT NULL`) for `accountTag` to sampled
+    /// server time `sampledNowMs` via `raiseProvisionalCutTime` (raising `expires_at_ms` without
+    /// shrinking it or altering `cut_lc`), then clears `provisional_at_ms` so subsequent samples do
+    /// not push the cut's expiry forward indefinitely (F1, G11).
+    @discardableResult
+    nonisolated static func refreshProvisionalCuts(
+        accountTag: String,
+        sampledNowMs: UInt64,
+        in db: Database
+    ) throws -> Int {
+        guard !accountTag.isEmpty else { return 0 }
+        let keys = try String.fetchAll(
+            db,
+            sql: """
+                SELECT key FROM countdown_cut
+                WHERE account_tag = ? AND provisional_at_ms IS NOT NULL
+                """,
+            arguments: [accountTag]
+        )
+        guard !keys.isEmpty else { return 0 }
+        let anchoredExpiresAtMs = unreadAndCutExpiresAtMs(from: sampledNowMs)
+        for key in keys {
+            _ = try raiseProvisionalCutTime(
+                accountTag: accountTag,
+                key: key,
+                provisionalAtMs: sampledNowMs,
+                expiresAtMs: anchoredExpiresAtMs,
+                in: db
+            )
+            try db.execute(
+                sql: "UPDATE countdown_cut SET provisional_at_ms = NULL WHERE account_tag = ? AND key = ?",
+                arguments: [accountTag, key]
+            )
+        }
+        return keys.count
+    }
+
+    /// Cheap indexed check for whether `accountTag` has any provisional cut to anchor or any
+    /// expired action/cut row eligible for G12 retention pruning at sampled server time `nowMs`.
+    nonisolated static func hasDueRetentionWork(
+        accountTag: String,
+        nowMs: UInt64,
+        in db: Database
+    ) throws -> Bool {
+        guard !accountTag.isEmpty else { return false }
+        let cutoff = Int64(clamping: nowMs)
+        if try db.int(
+            "SELECT 1 FROM countdown_cut WHERE account_tag = ? AND provisional_at_ms IS NOT NULL LIMIT 1",
+            [accountTag]
+        ) != nil { return true }
+        if try db.int(
+            "SELECT 1 FROM countdown_action WHERE account_tag = ? AND unread = 1 AND expires_at_ms <= ? LIMIT 1",
+            [accountTag, cutoff]
+        ) != nil { return true }
+        if try db.int(
+            """
+            SELECT 1 FROM countdown_action
+            WHERE account_tag = ?
+              AND unread = 0
+              AND expires_at_ms <= ?
+              AND NOT EXISTS (
+                SELECT 1 FROM countdown_action active
+                WHERE active.account_tag = countdown_action.account_tag
+                  AND active.key = countdown_action.key
+                  AND active.unread = 0
+                  AND active.sent_state IN (0, 1)
+              )
+            LIMIT 1
+            """,
+            [accountTag, cutoff]
+        ) != nil { return true }
+        if try db.int(
+            "SELECT 1 FROM countdown_cut WHERE account_tag = ? AND expires_at_ms <= ? LIMIT 1",
+            [accountTag, cutoff]
+        ) != nil { return true }
+        return false
+    }
+
+    /// Earliest future G12 retention expiry timestamp (`> nowMs`) across unread actions, prunable
+    /// terminal held actions, and suppression cuts for `accountTag` (F1, G12).
+    nonisolated static func nextRetentionBoundaryMs(
+        accountTag: String,
+        after nowMs: UInt64,
+        in db: Database
+    ) throws -> UInt64? {
+        guard !accountTag.isEmpty else { return nil }
+        let cutoff = Int64(clamping: nowMs)
+        let unreadMin = try Int64.fetchOne(
+            db,
+            sql: """
+                SELECT min(expires_at_ms)
+                FROM countdown_action
+                WHERE account_tag = ? AND unread = 1 AND expires_at_ms > ?
+                """,
+            arguments: [accountTag, cutoff]
+        )
+        let heldMin = try Int64.fetchOne(
+            db,
+            sql: """
+                SELECT min(expires_at_ms)
+                FROM countdown_action
+                WHERE account_tag = ?
+                  AND unread = 0
+                  AND expires_at_ms > ?
+                  AND NOT EXISTS (
+                    SELECT 1 FROM countdown_action active
+                    WHERE active.account_tag = countdown_action.account_tag
+                      AND active.key = countdown_action.key
+                      AND active.unread = 0
+                      AND active.sent_state IN (0, 1)
+                  )
+                """,
+            arguments: [accountTag, cutoff]
+        )
+        let cutMin = try Int64.fetchOne(
+            db,
+            sql: """
+                SELECT min(expires_at_ms)
+                FROM countdown_cut
+                WHERE account_tag = ? AND expires_at_ms > ?
+                """,
+            arguments: [accountTag, cutoff]
+        )
+        let candidates = [unreadMin, heldMin, cutMin].compactMap { $0 }.filter { $0 > 0 }.map { UInt64($0) }
+        return candidates.min()
     }
 
     // MARK: G12 Retention Pruning

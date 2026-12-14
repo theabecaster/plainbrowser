@@ -253,7 +253,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             blockedKeys: storeResult.blockedKeys,
             sessionEpoch: engineCtx.sessionEpoch,
             effectsGeneration: effectsGen,
-            accountIdentity: .signedIn(accountTag: accountTag)
+            accountIdentity: .signedIn(accountTag: accountTag),
+            nextRetentionBoundaryMs: storeResult.nextRetentionBoundaryMs
         )
     }
 
@@ -394,10 +395,16 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         return try? await journal.headEntry(for: accountTag)
     }
 
-    public func removeJournalEntry(accountTag: String, lc: Int64) async {
-        guard !accountTag.isEmpty else { return }
+    @discardableResult
+    public func removeJournalEntry(accountTag: String, lc: Int64) async -> Bool {
+        guard !accountTag.isEmpty else { return false }
         let journal = await resolvedIntakeJournal()
-        _ = try? await journal.removeEntry(accountTag: accountTag, lc: lc)
+        do {
+            _ = try await journal.removeEntry(accountTag: accountTag, lc: lc)
+            return true
+        } catch {
+            return false
+        }
     }
 
     public func drainJournalEntry(
@@ -434,6 +441,11 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
 
     public func requestCatchUp() async -> Bool {
         await engine.runCountdownCatchUp()
+    }
+
+    @discardableResult
+    public func runRetentionMaintenance(sampledNowMs: UInt64?) async -> CountdownRetentionResult {
+        await engine.runCountdownRetentionMaintenance(sampledNowMs: sampledNowMs)
     }
 
     public func isFoldHiddenSync(for key: String) -> Bool {
@@ -499,6 +511,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         var dbNextLcFloor: Int64 = CountdownChoices.initialLc
         var hasUnstampedKnown: Bool = false
         var hasExpiredKnown: Bool = false
+        var nextRetentionBoundaryMs: UInt64? = nil
     }
 
     private nonisolated static func readStoreSnapshot(
@@ -519,6 +532,17 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         let localByKey = try CountdownLocalStore.readAll(accountTag: accountTag, in: db)
         let meta = try CountdownActionStore.readMeta(accountTag: accountTag, in: db)
         let dbNextLcFloor = try CountdownActionStore.durableNextLcFloor(accountTag: accountTag, in: db)
+
+        let nextRetentionBoundaryMs: UInt64?
+        if let sampledServerNow {
+            nextRetentionBoundaryMs = try CountdownActionStore.nextRetentionBoundaryMs(
+                accountTag: accountTag,
+                after: sampledServerNow,
+                in: db
+            )
+        } else {
+            nextRetentionBoundaryMs = nil
+        }
 
         // Only compute `countdown_known` retention against sampled server time (ms); when the
         // clock is unsampled (G2), never filter or prune `countdown_known` with the wall clock.
@@ -1028,7 +1052,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             meta: meta,
             dbNextLcFloor: dbNextLcFloor,
             hasUnstampedKnown: hasUnstampedKnown,
-            hasExpiredKnown: hasExpiredKnown
+            hasExpiredKnown: hasExpiredKnown,
+            nextRetentionBoundaryMs: nextRetentionBoundaryMs
         )
     }
 }

@@ -882,6 +882,14 @@ extension MessagesEngine {
         // refresh `countdownWorkLive` before emitting `.ready`.
         let enrolledTag = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
         await refreshCountdownWorkLive(in: store, account: account, accountTag: enrolledTag)
+        if countdownWorkLive || needsCountdownInFlightReset {
+            needsCountdownInFlightReset = true
+            _ = await attemptCountdownInFlightReset(
+                resetBackoff: true,
+                scheduleRetryOnFailure: true,
+                wakeOutboxOnSuccess: false
+            )
+        }
         setSetupStep(.publishing)
         emitAccount()
         emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: head.list.accountKey)))

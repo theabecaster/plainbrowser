@@ -870,7 +870,8 @@ import Testing
             await base.headJournalEntry(for: accountTag)
         }
 
-        func removeJournalEntry(accountTag: String, lc: Int64) async {
+        @discardableResult
+        func removeJournalEntry(accountTag: String, lc: Int64) async -> Bool {
             await base.removeJournalEntry(accountTag: accountTag, lc: lc)
         }
 
@@ -918,6 +919,11 @@ import Testing
         @discardableResult
         func requestCatchUp() async -> Bool {
             await base.requestCatchUp()
+        }
+
+        @discardableResult
+        func runRetentionMaintenance(sampledNowMs: UInt64?) async -> CountdownRetentionResult {
+            await base.runRetentionMaintenance(sampledNowMs: sampledNowMs)
         }
 
         func isFoldHiddenSync(for key: String) -> Bool {
@@ -1130,7 +1136,8 @@ import Testing
             await base.headJournalEntry(for: accountTag)
         }
 
-        func removeJournalEntry(accountTag: String, lc: Int64) async {
+        @discardableResult
+        func removeJournalEntry(accountTag: String, lc: Int64) async -> Bool {
             await base.removeJournalEntry(accountTag: accountTag, lc: lc)
         }
 
@@ -1166,6 +1173,11 @@ import Testing
         @discardableResult
         func requestCatchUp() async -> Bool {
             await base.requestCatchUp()
+        }
+
+        @discardableResult
+        func runRetentionMaintenance(sampledNowMs: UInt64?) async -> CountdownRetentionResult {
+            await base.runRetentionMaintenance(sampledNowMs: sampledNowMs)
         }
 
         func isFoldHiddenSync(for key: String) -> Bool {
@@ -7618,6 +7630,502 @@ import Testing
 
         await benRunner.stop()
         await ben.engine.setActive(false)
+        await ana.engine.setActive(false)
+    }
+
+    /// F1 red pin: retention maintenance (`pruneExpired` and `raiseProvisionalCutTime`) runs at
+    /// launch, on clock sample, and at the scheduled retention expiry boundary; the retention
+    /// deadline uses the original tap time (`tapped_at_ms`) even when drained later; and when an
+    /// unread action whose countdown never arrives expires, maintenance removes the barrier and
+    /// wakes the outbox so a later held answer sends.
+    @Test func f1_unreadActionExpiresAtRetentionDeadlineAndUnblocksLaterAnswer() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-f1-retention-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaDir = tempDir.appending(path: "ana", directoryHint: .isDirectory)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let benJournalDir = tempDir.appending(path: "ben-journal", directoryHint: .isDirectory)
+
+        let anaPair = try await makePerson("ana", server: server, directory: anaDir)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets))
+        let benStoreOpt = await ben.engine.store
+        let benStore = try #require(benStoreOpt)
+
+        let benJournal = CountdownIntakeJournal(directory: benJournalDir)
+        await ben.engine.attachCountdownIntakeJournal(benJournal)
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let benClock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let benNotifications = FakeNotificationCenter(clock: benClock)
+        let benRecordStore = FakeRecordStore()
+        let benActivityKit = FakeActivityKit(clock: benClock, recordStore: benRecordStore)
+        let benFacts = EngineCountdownFacts(
+            engine: ben.engine, intakeJournal: benJournal,
+            clock: benClock, tapReadTimeoutSeconds: 10, isForeground: { true }
+        )
+        let benRunner = CountdownEffectsRunner(
+            notifications: benNotifications, activityKit: benActivityKit, recordStore: benRecordStore,
+            clock: benClock, lock: CountdownEffectLock(), facts: benFacts, scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(benRunner)
+        defer {
+            Task {
+                await benRunner.stop()
+                await ben.engine.setActive(false)
+                await ana.engine.setActive(false)
+            }
+        }
+
+        let group = try await makeGroup(of: ana, with: [ben])
+        let cdID = await sendCountdown(ana, "Held after unread", seconds: 600, in: group)
+        try await eventually("Ben holds Ana's countdown") {
+            let phase = await countdown(ben, cdID, in: group)?.phase
+            return phase == .running
+        }
+        let benCdRaw = await countdown(ben, cdID, in: group)
+        let benCd = try #require(benCdRaw)
+
+        // Original tap happened 28h29m50s ago (10 seconds before its G12 retention deadline) while
+        // the clock was unsampled (`momentServerMs == nil`), for a countdown that never arrives.
+        let leadBeforeExpiryMs: UInt64 = 10_000
+        let originalTapMs = baseNowMs - CountdownChoices.unreadAndCutRetentionMs + leadBeforeExpiryMs
+        let expectedUnreadExpiryMs = originalTapMs + CountdownChoices.unreadAndCutRetentionMs
+        let missingKey = "missing-unread-\(UUID().uuidString)"
+        let provCutKey = "provisional-cut-\(UUID().uuidString)"
+
+        // Seed a provisional cut (created while unsampled) so retention maintenance must anchor it
+        // via `raiseProvisionalCutTime`.
+        _ = try await CountdownActionStore.upsertCut(
+            accountTag: benTag,
+            key: provCutKey,
+            cutLc: 1,
+            provisionalAtMs: originalTapMs,
+            expiresAtMs: expectedUnreadExpiryMs,
+            in: benStore
+        )
+
+        // Append an offline unread tap (`momentServerMs: nil`, `tappedWallMs: originalTapMs`) to
+        // Ben's journal and let the runner drain it while `benClock` is at `baseNowMs`.
+        let appendedUnread = await benFacts.appendJournalTap(
+            accountTag: benTag,
+            key: missingKey,
+            answer: .going,
+            momentServerMs: nil,
+            fromRow: false,
+            postEnd: false,
+            unread: true,
+            unreadTarget: CountdownUnreadTarget(
+                conversationServerID: group,
+                targetClientID: UUID().uuidString,
+                targetSenderAccountID: benAccountStr
+            ),
+            tappedWallMs: originalTapMs,
+            preallocatedLc: nil,
+            plainReaction: nil,
+            expectedOwnership: nil
+        )
+        let unreadEntry = try #require(appendedUnread)
+        _ = try await CountdownActionStore.recordQueueReadCompletion(
+            accountTag: benTag, readLc: unreadEntry.lc + 1, reachedHead: true, in: benStore
+        )
+
+        await benRunner.runPassAndWait()
+
+        // Original tap timestamp (`originalTapMs`) must govern `tapped_at_ms` and `expires_at_ms`
+        // (NOT the drain-time `baseNowMs`), and the provisional cut must have been anchored.
+        let unreadStored = try await benStore.read { db in
+            try CountdownActionStore.readStoredActions(accountTag: benTag, key: missingKey, in: db)
+        }
+        try #require(unreadStored.count == 1)
+        #expect(unreadStored[0].action.unread == true)
+        #expect(unreadStored[0].tappedAtMs == originalTapMs)
+        #expect(unreadStored[0].expiresAtMs == expectedUnreadExpiryMs)
+
+        let refreshedCut = try await CountdownActionStore.readCut(accountTag: benTag, key: provCutKey, from: benStore)
+        #expect(refreshedCut?.provisionalAtMs == nil)
+        #expect(refreshedCut?.expiresAtMs == baseNowMs + CountdownChoices.unreadAndCutRetentionMs)
+
+        // Runner's boundary scheduling must pick up the unread action's retention expiry boundary.
+        let scheduledBeforeExpiry = await benRunner.scheduledBoundaryServerMs
+        #expect(scheduledBeforeExpiry == expectedUnreadExpiryMs)
+
+        // Ben answers the real held countdown (`cdID`) at a higher `lc`: it must stay blocked
+        // behind the unread barrier while before `expectedUnreadExpiryMs`.
+        let acceptedLater = await benRunner.handleAnswer(.going, for: benCd.key, fromRow: false)
+        #expect(acceptedLater == true)
+        await benRunner.waitUntilSettled()
+
+        let heldActionsBlocked = try await benStore.read { db in
+            try CountdownActionStore.readStoredActions(accountTag: benTag, key: benCd.key, in: db)
+        }
+        try #require(heldActionsBlocked.count == 1)
+        let laterAction = heldActionsBlocked[0]
+        #expect(laterAction.action.lc > unreadStored[0].action.lc)
+        #expect(laterAction.action.sentState == .queued)
+        try await Task.sleep(for: .milliseconds(120))
+        let postedWhileBlocked = await server.postedBundleClientIDs
+        #expect(!postedWhileBlocked.contains(laterAction.clientID))
+
+        // Advance sampled server time to the retention expiry boundary and fire `handleBoundary()`:
+        // maintenance prunes the expired unread barrier, wakes the outbox, and the later answer sends.
+        benClock.advanceServer(byMs: leadBeforeExpiryMs)
+        await benRunner.handleBoundary()
+        await benRunner.waitUntilSettled()
+
+        let unreadAfterExpiry = try await benStore.read { db in
+            try CountdownActionStore.readStoredActions(accountTag: benTag, key: missingKey, in: db)
+        }
+        #expect(unreadAfterExpiry.isEmpty)
+
+        try await eventually("later held answer dispatches and lands on Ana after unread barrier expires") {
+            let states = (try? await benStore.read { db in
+                try CountdownActionStore.readStoredActions(accountTag: benTag, key: benCd.key, in: db)
+            }) ?? []
+            guard states.count == 1 else { return false }
+            let sent: Bool
+            if case .sent(let seq) = states[0].action.sentState { sent = seq > 0 } else { sent = false }
+            let anaCd = await countdown(ana, cdID, in: group)
+            let anaHasBenIn = anaCd?.answers.contains { $0.person.accountID == benAccountStr && $0.answer == .going } == true
+            return sent && anaHasBenIn
+        }
+        let postedAfterExpiry = await server.postedBundleClientIDs
+        #expect(postedAfterExpiry.contains(laterAction.clientID))
+
+        await benRunner.stop()
+        await ben.engine.setActive(false)
+        await ana.engine.setActive(false)
+    }
+
+    /// F3 cross-platform pin: a cold background engine that was NEVER active (`active == false`,
+    /// `outboxTask == nil`, fresh unsampled `ServerTime`) answering In via `CountdownEffectsRunner`
+    /// waits for bounded intake + drain (`waitUntilSettled(within:)`) and then sends via
+    /// `sendDueNow(within:)` under `CountdownChoices.notificationAnswerBudgetSeconds`, POSTing the
+    /// bundle before the handler sequence returns.
+    @Test func f3_coldNeverActiveEngineDrainsAndPostsAnswerUnderSharedBudget() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-f3-cold-engine-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaDir = tempDir.appending(path: "ana", directoryHint: .isDirectory)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let benJournalDir = tempDir.appending(path: "ben-journal", directoryHint: .isDirectory)
+
+        let anaPair = try await makePerson("ana", server: server, directory: anaDir)
+        let benWarmPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, benWarm = benWarmPair.device
+
+        let benAccountStr = await benWarm.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benWarmPair.secrets))
+        let group = try await makeGroup(of: ana, with: [benWarm])
+        let cdID = await sendCountdown(ana, "Cold engine F3", seconds: 600, in: group)
+        try await eventually("warm Ben receives countdown") {
+            let phase = await countdown(benWarm, cdID, in: group)?.phase
+            return phase == .running
+        }
+        let benCdRaw = await countdown(benWarm, cdID, in: group)
+        let benCd = try #require(benCdRaw)
+        let baseNowMs = await benWarm.engine.serverNowMs
+
+        try await benWarm.engine.closeForTest()
+        await benWarm.engine.closeStore()
+
+        let coldServerTime = ServerTime()
+        let coldConfig = MessagesEngineConfiguration(
+            server: .dev,
+            baseURL: Pair.base,
+            directory: benDir,
+            clientHeader: "ios/1/1",
+            secrets: benWarmPair.secrets,
+            transport: server,
+            shared: nil,
+            trustNotification: nil,
+            devAuthSecret: "x",
+            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) },
+            countdownJournalDirectory: benJournalDir,
+            serverTime: coldServerTime
+        )
+        let coldEngine = MessagesEngine(coldConfig)
+        let coldJournal = CountdownIntakeJournal(directory: benJournalDir)
+        await coldEngine.attachCountdownIntakeJournal(coldJournal)
+
+        let coldClock = SystemCountdownClock(serverTime: coldServerTime)
+        let fakePortClock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let coldRecordStore = FakeRecordStore()
+        let coldFacts = EngineCountdownFacts(
+            engine: coldEngine,
+            intakeJournal: coldJournal,
+            clock: coldClock,
+            tapReadTimeoutSeconds: 10,
+            isForeground: { false }
+        )
+        let coldRunner = CountdownEffectsRunner(
+            notifications: FakeNotificationCenter(clock: fakePortClock),
+            activityKit: FakeActivityKit(clock: fakePortClock, recordStore: coldRecordStore),
+            recordStore: coldRecordStore,
+            clock: coldClock,
+            lock: CountdownEffectLock(),
+            facts: coldFacts,
+            scheduleBoundaryTimer: false
+        )
+        await coldEngine.attachCountdownEffects(coldRunner)
+        defer {
+            Task {
+                await coldRunner.stop()
+                await coldEngine.closeStore()
+                await ana.engine.setActive(false)
+            }
+        }
+
+        let activeBefore = await coldEngine.active
+        let outboxBefore = await coldEngine.outboxTask
+        #expect(activeBefore == false)
+        #expect(outboxBefore == nil)
+
+        let postedBeforeIDs = await server.postedBundleClientIDs
+        let postedBefore = Set(postedBeforeIDs)
+        let deadline = ContinuousClock.now + .seconds(CountdownChoices.notificationAnswerBudgetSeconds)
+        let accepted = await coldRunner.handleAnswer(
+            .going,
+            for: benCd.key,
+            fromRow: false,
+            expectedAccountTag: benTag,
+            requireAccountTag: true
+        )
+        #expect(accepted == true)
+
+        let drainRemaining = ContinuousClock.now.duration(to: deadline)
+        let (dSec, dAtto) = drainRemaining.components
+        let drainBudget = max(0, TimeInterval(dSec) + TimeInterval(dAtto) / 1_000_000_000_000_000_000)
+        let drained = await coldRunner.waitUntilSettled(within: drainBudget)
+        #expect(drained == true)
+
+        let sendRemaining = ContinuousClock.now.duration(to: deadline)
+        let (sSec, sAtto) = sendRemaining.components
+        let sendBudget = max(0, TimeInterval(sSec) + TimeInterval(sAtto) / 1_000_000_000_000_000_000)
+        let sent = await coldEngine.sendDueNow(within: sendBudget)
+        #expect(sent == true)
+
+        let postedAfterIDs = await server.postedBundleClientIDs
+        let postedAfter = Set(postedAfterIDs)
+        let coldStoreOpt = await coldEngine.store
+        let coldStore = try #require(coldStoreOpt)
+        let actions = try await CountdownActionStore.readActions(
+            accountTag: benTag,
+            key: benCd.key,
+            from: coldStore
+        )
+        try #require(actions.count == 1)
+        let action = actions[0]
+        #expect(action.value == .going)
+        let sentSeq: UInt64
+        if case .sent(let seq) = action.sentState { sentSeq = seq } else { sentSeq = 0 }
+        #expect(sentSeq > 0)
+        let clientID = try #require(ID16(uuidString: action.clientID))
+        #expect(postedAfter.contains(clientID))
+        #expect(!postedBefore.contains(clientID))
+
+        let activeAfter = await coldEngine.active
+        let outboxAfter = await coldEngine.outboxTask
+        #expect(activeAfter == false)
+        #expect(outboxAfter == nil)
+
+        await coldRunner.stop()
+        await coldEngine.closeStore()
+        await ana.engine.setActive(false)
+    }
+
+    /// F3 cold-path fallback pin: a cold, never-active engine (`active == false`, `outboxTask == nil`,
+    /// fresh unsampled `ServerTime`) whose countdown action is already drained and promoted in SQLite
+    /// (`unread == false`, `sentState == .queued`, queued in `outbox`) with `read_lc` already past it
+    /// (so no tap catch-up runs) must sample `ServerTime` via the `drainQueue()` fallback inside
+    /// `sendDueNow(within:)` and POST the answer bundle within the bounded budget while staying
+    /// inactive.
+    /// Mutation: remove the `if sampledServerNowMs == nil` `drainQueue()` fallback in
+    /// `MessagesEngine+Outbox.swift` lines 83-88 so `sendDueNow(within:)` returns with the action
+    /// still held by the clock gate.
+    @Test func f3_coldSendDueNowSamplesClockWhenUnsampledAndSendsQueuedAnswer() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-f3-cold-sendduenow-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaDir = tempDir.appending(path: "ana", directoryHint: .isDirectory)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+
+        let anaPair = try await makePerson("ana", server: server, directory: anaDir)
+        let benWarmPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, benWarm = benWarmPair.device
+
+        let benAccountStr = await benWarm.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benWarmPair.secrets))
+        let group = try await makeGroup(of: ana, with: [benWarm])
+        let cdID = await sendCountdown(ana, "Cold sendDueNow F3", seconds: 600, in: group)
+        try await eventually("warm Ben receives countdown") {
+            let phase = await countdown(benWarm, cdID, in: group)?.phase
+            return phase == .running
+        }
+        let benCdRaw = await countdown(benWarm, cdID, in: group)
+        let benCd = try #require(benCdRaw)
+
+        let warmStoreOpt = await benWarm.engine.store
+        let warmStore = try #require(warmStoreOpt)
+        try await eventually("warm Ben outbox is empty and queue is acknowledged") {
+            let marksOpt = try? await warmStore.read { db -> (outbox: Int64, committed: Int64, acked: Int64)? in
+                let outbox = try db.int("SELECT count(*) FROM outbox") ?? 1
+                guard let row = try Row.fetchOne(db, sql: "SELECT queue_committed, queue_acked FROM account WHERE id = 1") else { return nil }
+                return (outbox, row["queue_committed"], row["queue_acked"])
+            }
+            guard let marks = marksOpt ?? nil else { return false }
+            let queued = await server.queuedEnvelopes("ben")
+            return marks.outbox == 0 && queued == 0 && marks.acked >= marks.committed
+        }
+
+        try await benWarm.engine.closeForTest()
+        await benWarm.engine.closeStore()
+
+        // Stage a drained, promoted countdown answer in Ben's outbox with `read_lc` past it so no
+        // catch-up runs, without posting to the server (`stagingEngine` stays inactive).
+        let stagingConfig = MessagesEngineConfiguration(
+            server: .dev,
+            baseURL: Pair.base,
+            directory: benDir,
+            clientHeader: "ios/1/1",
+            secrets: benWarmPair.secrets,
+            transport: server,
+            shared: nil,
+            trustNotification: nil,
+            devAuthSecret: "x",
+            sleep: CountdownEngineTests.fastSleep,
+            serverTime: ServerTime()
+        )
+        let stagingEngine = MessagesEngine(stagingConfig)
+        let stagedAction: CountdownActionRecord
+        let actionClientID: ID16
+        do {
+            try await stagingEngine.answerCountdown(.going, messageID: cdID, conversationID: group)
+            let stagingStoreOpt = await stagingEngine.store
+            let stagingStore = try #require(stagingStoreOpt)
+            let stagedActions = try await CountdownActionStore.readActions(
+                accountTag: benTag,
+                key: benCd.key,
+                from: stagingStore
+            )
+            try #require(stagedActions.count == 1)
+            stagedAction = stagedActions[0]
+            actionClientID = try #require(ID16(uuidString: stagedAction.clientID))
+            #expect(stagedAction.value == .going)
+            #expect(stagedAction.unread == false)
+            #expect(stagedAction.sentState == .queued)
+
+            _ = try await CountdownActionStore.recordQueueReadCompletion(
+                accountTag: benTag,
+                readLc: stagedAction.lc + 1,
+                reachedHead: true,
+                in: stagingStore
+            )
+            let metaBefore = try await CountdownActionStore.readMeta(accountTag: benTag, from: stagingStore)
+            let outboxCountBefore = try await stagingStore.read { db in
+                try db.int("SELECT count(*) FROM outbox") ?? 0
+            }
+            let countdownOutboxCountBefore = try await stagingStore.read { db in
+                try db.int("SELECT count(*) FROM outbox WHERE countdown_action_lc = ? AND state = 1", [stagedAction.lc]) ?? 0
+            }
+            #expect(metaBefore.readLc > stagedAction.lc)
+            #expect(outboxCountBefore == 1)
+            #expect(countdownOutboxCountBefore == 1)
+            await stagingEngine.closeStore()
+        } catch {
+            await stagingEngine.closeStore()
+            await ana.engine.setActive(false)
+            throw error
+        }
+
+        // Launch the cold, never-active engine with a fresh unsampled `ServerTime`.
+        let coldServerTime = ServerTime()
+        let coldConfig = MessagesEngineConfiguration(
+            server: .dev,
+            baseURL: Pair.base,
+            directory: benDir,
+            clientHeader: "ios/1/1",
+            secrets: benWarmPair.secrets,
+            transport: server,
+            shared: nil,
+            trustNotification: nil,
+            devAuthSecret: "x",
+            sleep: CountdownEngineTests.fastSleep,
+            serverTime: coldServerTime
+        )
+        let coldEngine = MessagesEngine(coldConfig)
+        defer {
+            Task {
+                await coldEngine.closeStore()
+                await ana.engine.setActive(false)
+            }
+        }
+
+        let activeBefore = await coldEngine.active
+        let outboxBefore = await coldEngine.outboxTask
+        let sampledBefore = await coldEngine.sampledServerNowMs
+        let drainsBefore = await coldEngine.queueDrainsCompleted
+        let postedBeforeIDs = await server.postedBundleClientIDs
+        let postedBefore = Set(postedBeforeIDs)
+        let wasPostedBefore = postedBefore.contains(actionClientID)
+        #expect(activeBefore == false)
+        #expect(outboxBefore == nil)
+        #expect(sampledBefore == nil)
+        #expect(drainsBefore == 0)
+        #expect(wasPostedBefore == false)
+
+        let budget: TimeInterval = 5
+        let sent = await coldEngine.sendDueNow(within: budget)
+        #expect(sent == true)
+
+        let sampledAfter = await coldEngine.sampledServerNowMs
+        let drainsAfter = await coldEngine.queueDrainsCompleted
+        let postedAfterIDs = await server.postedBundleClientIDs
+        let postedAfter = Set(postedAfterIDs)
+        let wasPostedAfter = postedAfter.contains(actionClientID)
+        #expect(sampledAfter != nil)
+        #expect(drainsAfter >= 1)
+        #expect(wasPostedAfter == true)
+
+        let coldStoreOpt = await coldEngine.store
+        let coldStore = try #require(coldStoreOpt)
+        let actionsAfter = try await CountdownActionStore.readActions(
+            accountTag: benTag,
+            key: benCd.key,
+            from: coldStore
+        )
+        try #require(actionsAfter.count == 1)
+        let sentAction = actionsAfter[0]
+        #expect(sentAction.value == .going)
+        let sentSeq: UInt64
+        if case .sent(let seq) = sentAction.sentState { sentSeq = seq } else { sentSeq = 0 }
+        #expect(sentSeq > 0)
+        let remainingOutbox = try await coldStore.read { db in
+            try db.int("SELECT count(*) FROM outbox WHERE countdown_action_lc = ?", [stagedAction.lc]) ?? -1
+        }
+        #expect(remainingOutbox == 0)
+
+        let activeAfter = await coldEngine.active
+        let outboxAfter = await coldEngine.outboxTask
+        #expect(activeAfter == false)
+        #expect(outboxAfter == nil)
+
+        await coldEngine.closeStore()
         await ana.engine.setActive(false)
     }
 }

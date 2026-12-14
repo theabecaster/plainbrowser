@@ -266,9 +266,19 @@ actor MessagesEngine: MessagesBackend {
     /// Observer registered on `config.serverTime` only while a queued countdown action waits on an
     /// unsampled clock (§14 G2), waking the outbox off the main thread when the first sample arrives.
     var serverTimeObserverID: UUID?
-    /// Set when a write failure prevented resetting an `.inFlight` countdown action to `.queued`,
-    /// so `endOutboxRest` clears it before waking the outbox again.
+    /// Set when a write failure prevented resetting an `.inFlight` countdown action to `.queued`;
+    /// cleared ONLY after a successful `resetInFlightToQueued` write, retried with bounded backoff
+    /// and again at the next activation or store-ready event (F16).
     var needsCountdownInFlightReset = false
+    /// Number of consecutive failed `.inFlight -> .queued` reset retries since the last trigger.
+    var countdownInFlightResetAttempts = 0
+    /// Bounded-backoff retry task for `needsCountdownInFlightReset`.
+    var countdownInFlightResetTask: Task<Void, Never>?
+    #if DEBUG
+    /// Invoked after each `attemptCountdownInFlightReset` write attempt (`true` = succeeded,
+    /// `false` = failed) for deterministic write-failure recovery tests (F16).
+    var onCountdownInFlightResetAttempt: (@Sendable (Bool) -> Void)?
+    #endif
     /// A run of `flushReports` is under way: a reconnect does not start a second.
     var flushingReports = false
     /// Reports being posted now, by id: the sheet's send and a flush never post the same one.
@@ -974,8 +984,14 @@ actor MessagesEngine: MessagesBackend {
             let tag = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
             await refreshCountdownWorkLive(in: store, account: account, accountTag: tag)
             if countdownWorkLive, let tag, !tag.isEmpty {
-                _ = try? await store.write { db in
-                    try CountdownActionStore.resetInFlightToQueued(accountTag: tag, in: db)
+                needsCountdownInFlightReset = true
+                _ = await attemptCountdownInFlightReset(
+                    resetBackoff: true,
+                    scheduleRetryOnFailure: true,
+                    wakeOutboxOnSuccess: false
+                )
+                if let sampledNow = sampledServerNowMs {
+                    _ = await runCountdownRetentionMaintenance(for: tag, sampledNowMs: sampledNow)
                 }
             }
             writeSessionFile(signedIn: true)
@@ -1048,6 +1064,7 @@ actor MessagesEngine: MessagesBackend {
             visibleTask?.cancel()
             visibleTask = nil
             disarmServerTimeObserverForOutbox()
+            cancelCountdownInFlightResetRetry(clearObligation: false)
             setConnection(.offline)
         }
     }
@@ -1086,6 +1103,13 @@ actor MessagesEngine: MessagesBackend {
         // was away, and a write that failed, are settled (review N9, sync minors). The settings
         // go first: a new phone knows the account's trust before its queue meets a contact.
         syncAccountData()
+        if needsCountdownInFlightReset {
+            _ = await attemptCountdownInFlightReset(
+                resetBackoff: true,
+                scheduleRetryOnFailure: true,
+                wakeOutboxOnSuccess: false
+            )
+        }
         startLoops()
     }
 
@@ -1297,6 +1321,7 @@ actor MessagesEngine: MessagesBackend {
         outboxWake?.finish()
         outboxWake = nil
         disarmServerTimeObserverForOutbox()
+        cancelCountdownInFlightResetRetry(clearObligation: token == nil)
         visibleTask?.cancel()
         visibleTask = nil
         setConnection(.offline)

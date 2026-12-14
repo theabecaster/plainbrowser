@@ -839,6 +839,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         var catchUpRequests = 0, tapCatchUpRequests = 0, signOutCompletions: [String] = []
         var orphanSweeps: [String?] = []
         var failSignOutPersist = false
+        var failJournalRemoval = false
     }
 
     let journal: CountdownIntakeJournal
@@ -1195,9 +1196,21 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         return try? await journal.headEntry(for: accountTag)
     }
 
-    func removeJournalEntry(accountTag: String, lc: Int64) async {
-        guard !accountTag.isEmpty else { return }
-        _ = try? await journal.removeEntry(accountTag: accountTag, lc: lc)
+    func setFailJournalRemoval(_ value: Bool) {
+        state.withLock { $0.failJournalRemoval = value }
+    }
+
+    @discardableResult
+    func removeJournalEntry(accountTag: String, lc: Int64) async -> Bool {
+        guard !accountTag.isEmpty else { return false }
+        let shouldFail = state.withLock { $0.failJournalRemoval }
+        if shouldFail { return false }
+        do {
+            _ = try await journal.removeEntry(accountTag: accountTag, lc: lc)
+            return true
+        } catch {
+            return false
+        }
     }
 
     func drainJournalEntry(

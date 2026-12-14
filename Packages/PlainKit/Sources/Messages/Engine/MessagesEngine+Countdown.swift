@@ -1248,10 +1248,17 @@ extension MessagesEngine {
                             in: db
                         )
                     }
-                    // Q7: `tapped_at_ms` holds `sampledNow ?? wallNow` only for the G12 retention
-                    // deadline; `action.momentServerMs` stays `nil` when unsampled and is never
-                    // filled from `tapped_at_ms`.
-                    let tapTappedAtMs = tap.momentServerMs ?? sampledNow ?? tap.tappedWallMs
+                    // Q7 / F1: the retention deadline uses the original tap time (`tapped_at_ms`),
+                    // never a later drain-time `sampledNow` (while `action.momentServerMs` stays
+                    // `nil` when unsampled and is never filled from `tapped_at_ms`).
+                    let tapTappedAtMs: UInt64
+                    if let momentServerMs = tap.momentServerMs {
+                        tapTappedAtMs = momentServerMs
+                    } else if tap.tappedWallMs > 0 {
+                        tapTappedAtMs = tap.tappedWallMs
+                    } else {
+                        tapTappedAtMs = sampledNow ?? now
+                    }
                     let insertResult = try CountdownActionStore.drainInsert(
                         CountdownDrainInsertRequest(
                             accountTag: accountTag,
@@ -1672,6 +1679,43 @@ extension MessagesEngine {
         return keys ?? []
     }
 
+    /// Runs G12 retention maintenance (`refreshProvisionalCuts` + `pruneExpired`) for the signed-in
+    /// account at sampled server time `sampledNowMs` (F1, G2). Respects `countdownWorkLive` so
+    /// accounts with no countdown work touch nothing, and wakes the outbox whenever pruning removes
+    /// an expired unread dispatch barrier.
+    @discardableResult
+    func runCountdownRetentionMaintenance(
+        for accountTag: String? = nil,
+        sampledNowMs: UInt64? = nil
+    ) async -> CountdownRetentionResult {
+        guard countdownWorkLive, let store else { return CountdownRetentionResult() }
+        let tag = accountTag ?? currentSignedInCountdownAccountTag(ensureSecret: false)
+        guard let tag, !tag.isEmpty else { return CountdownRetentionResult() }
+        guard let sampledNow = sampledNowMs ?? sampledServerNowMs else { return CountdownRetentionResult() }
+        let hasDue = (try? await store.read { db in
+            try CountdownActionStore.hasDueRetentionWork(accountTag: tag, nowMs: sampledNow, in: db)
+        }) ?? false
+        guard hasDue else { return CountdownRetentionResult() }
+        let result = (try? await store.write { db -> CountdownRetentionResult in
+            let refreshed = try CountdownActionStore.refreshProvisionalCuts(
+                accountTag: tag,
+                sampledNowMs: sampledNow,
+                in: db
+            )
+            var pruned = try CountdownActionStore.pruneExpired(
+                accountTag: tag,
+                nowMs: sampledNow,
+                in: db
+            )
+            pruned.refreshedProvisionalCuts = refreshed
+            return pruned
+        }) ?? CountdownRetentionResult()
+        if result.prunedUnreadActions > 0, active, outboxWake != nil {
+            wakeOutbox()
+        }
+        return result
+    }
+
     // MARK: Idle Gate (`countdownWorkLive`)
 
     /// Single cheap indexed SQLite check for whether this account's store holds any countdown row,
@@ -1681,7 +1725,11 @@ extension MessagesEngine {
         if try db.int("SELECT 1 FROM countdown_event LIMIT 1") != nil { return true }
         if let accountTag, !accountTag.isEmpty {
             if try db.int(
-                "SELECT 1 FROM countdown_action WHERE account_tag = ? AND (unread = 1 OR sent_state IN (0, 1)) LIMIT 1",
+                "SELECT 1 FROM countdown_action WHERE account_tag = ? LIMIT 1",
+                [accountTag]
+            ) != nil { return true }
+            if try db.int(
+                "SELECT 1 FROM countdown_cut WHERE account_tag = ? OR account_tag = '' LIMIT 1",
                 [accountTag]
             ) != nil { return true }
             if try db.int(
@@ -1697,7 +1745,8 @@ extension MessagesEngine {
                 [accountTag]
             ) != nil { return true }
         } else {
-            if try db.int("SELECT 1 FROM countdown_action WHERE unread = 1 OR sent_state IN (0, 1) LIMIT 1") != nil { return true }
+            if try db.int("SELECT 1 FROM countdown_action LIMIT 1") != nil { return true }
+            if try db.int("SELECT 1 FROM countdown_cut LIMIT 1") != nil { return true }
             if try db.int("SELECT 1 FROM countdown_local LIMIT 1") != nil { return true }
             if try db.int("SELECT 1 FROM countdown_card_local LIMIT 1") != nil { return true }
             if try db.int("SELECT 1 FROM countdown_chat_cut WHERE leaves_seen > leaves_cut LIMIT 1") != nil { return true }
@@ -2560,6 +2609,26 @@ public enum CountdownChoices {
     /// remove the old account's delivered countdown rows so a stalled system call never blocks
     /// account transitions indefinitely.
     public static let deliveredNotificationCleanupTimeoutSeconds: TimeInterval = 5
+    /// Bounded backoff ladder (seconds) for retrying a failed `.inFlight -> .queued` reset on
+    /// `countdown_action` after a transient SQLite write failure (F16). Once exhausted, the
+    /// obligation stays set and retries again at the next activation or store-ready event.
+    public static let inFlightResetRetryBackoff: [TimeInterval] = [1, 5, 15, 30]
+    /// Bounded backoff ladder (seconds) for countdown action outbox retries when the server outcome
+    /// is unknown (F2, `Reducer.swift:322-325`). Countdown actions never move to outbox state 3
+    /// (`no_answer` give-up) while queued because doing so would strand every later countdown action;
+    /// instead they keep their identical sealed bundle and retry up to a 5-minute ceiling (reset
+    /// immediately on reconnect).
+    public static let countdownOutboxRetryBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15, 30, 60, 120, 300]
+    /// Maximum single sleep duration for `CountdownEffectsRunner`'s boundary timer (F1): caps
+    /// long retention boundary waits (up to `unreadAndCutRetentionMs` = 28 h 30 min) to 6-hour
+    /// chunks so the boundary task never sleeps unboundedly and re-evaluates against fresh server time.
+    public static let maxBoundarySleepMs: UInt64 = 6 * MessagesRules.hourMs
+    /// Shared background budget (seconds) for answering a countdown from a notification button
+    /// (bounded tap intake + journal drain + outbox bundle POST, F3). iOS grants ~30 s to a
+    /// background notification action (`NotificationChoices.replyWait`, `docs/research/notes.md`);
+    /// 20 s covers a cold-launch catch-up read plus outbox send under one shared deadline while
+    /// leaving ~10 s of margin before background suspension.
+    public static let notificationAnswerBudgetSeconds: TimeInterval = 20
 }
 
 /// Result of draining one head entry from `CountdownIntakeJournal` into SQLite.

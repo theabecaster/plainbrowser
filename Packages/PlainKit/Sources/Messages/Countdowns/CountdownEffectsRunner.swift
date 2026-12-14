@@ -46,6 +46,9 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
     public var effectsGeneration: UInt64
     /// Distinguished signed-in / confirmed signed-out / identity-unavailable state (F6).
     public var accountIdentity: CountdownAccountIdentityState
+    /// Earliest future G12 retention expiry boundary (ms, strictly greater than `serverNowMs`) for
+    /// unread actions, prunable terminal held actions, or suppression cuts (F1).
+    public var nextRetentionBoundaryMs: UInt64?
 
     public init(
         signedInAccountTag: String? = nil, signOutOpenForAccountTag: String? = nil,
@@ -56,7 +59,8 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
         deletedConversationIDs: Set<String> = [], blockedKeys: Set<String> = [],
         sessionEpoch: Int = 0,
         effectsGeneration: UInt64 = 0,
-        accountIdentity: CountdownAccountIdentityState? = nil
+        accountIdentity: CountdownAccountIdentityState? = nil,
+        nextRetentionBoundaryMs: UInt64? = nil
     ) {
         self.signedInAccountTag = signedInAccountTag; self.signOutOpenForAccountTag = signOutOpenForAccountTag
         self.isForeground = isForeground; self.readLc = readLc; self.fullReadLc = fullReadLc; self.nextLc = nextLc
@@ -73,6 +77,7 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
         } else {
             self.accountIdentity = .signedOut
         }
+        self.nextRetentionBoundaryMs = nextRetentionBoundaryMs
     }
 }
 
@@ -165,7 +170,10 @@ public protocol CountdownFactsSource: Sendable {
     /// Reads ONLY `accountTag`'s oldest pending journal entry (never another account's bucket).
     func headJournalEntry(for accountTag: String) async -> CountdownJournalEntry?
     /// Removes a drained journal entry by `lc` from `accountTag`'s bucket.
-    func removeJournalEntry(accountTag: String, lc: Int64) async
+    /// Returns `true` when the journal trim succeeded (or the entry was already absent), and
+    /// `false` on I/O failure so the runner can stop instead of spinning (F17).
+    @discardableResult
+    func removeJournalEntry(accountTag: String, lc: Int64) async -> Bool
     /// Executes one atomic drain transaction via `CountdownOrder.drainDecision` and `CountdownActionStore`.
     func drainJournalEntry(
         _ entry: CountdownJournalEntry,
@@ -201,6 +209,10 @@ public protocol CountdownFactsSource: Sendable {
     /// Cheap check for durable on-disk countdown work (an open sign-out intent or an existing
     /// `journal.json` file checked via `stat(2)` without opening the journal).
     func hasDurableCountdownWorkOnDisk() async -> Bool
+    /// Runs G12 retention maintenance (`refreshProvisionalCuts` + `pruneExpired`) at sampled server
+    /// time `sampledNowMs`, waking the outbox if an expired unread dispatch barrier was removed (F1).
+    @discardableResult
+    func runRetentionMaintenance(sampledNowMs: UInt64?) async -> CountdownRetentionResult
 }
 
 public extension CountdownFactsSource {
@@ -252,6 +264,8 @@ public extension CountdownFactsSource {
     func isCountdownWorkLive() async -> Bool { true }
     func markCountdownWorkLive() async {}
     func hasDurableCountdownWorkOnDisk() async -> Bool { false }
+    @discardableResult
+    func runRetentionMaintenance(sampledNowMs: UInt64?) async -> CountdownRetentionResult { CountdownRetentionResult() }
 }
 
 /// Drives the pure `CountdownEffects` decision core against the four effect ports and the per-key
@@ -369,6 +383,8 @@ public actor CountdownEffectsRunner {
         /// Per-key durable `stop_lc` observed when this snapshot began, so stop-intent closes and
         /// reconciliation never touch a newer stop opened concurrently.
         var stopLcByKey: [String: Int64] = [:]
+        /// Earliest future G12 retention expiry boundary (ms) from durable action/cut tables (F1).
+        var nextRetentionBoundaryMs: UInt64? = nil
         var allInputs: [CountdownKeyInput] { keys.compactMap { inputsByKey[$0] } }
         var totalLiveCards: Int { Set(liveCards.map(\.id)).count }
         func input(for key: String) -> CountdownKeyInput { inputsByKey[key] ?? CountdownKeyInput(key: key) }
@@ -580,6 +596,47 @@ public actor CountdownEffectsRunner {
             }
             break
         }
+    }
+
+    /// Awaits the serial pass loop, any in-flight tap-triggered bounded queue catch-up (plus the
+    /// follow-up drain pass it schedules), and any Can't stop tasks, bounded by `seconds` (F3).
+    /// Returns `true` when quiescent before the deadline, or `false` if the deadline elapsed first
+    /// (leaving the runner's underlying tasks running without cancelling them).
+    @discardableResult
+    public func waitUntilSettled(within seconds: TimeInterval) async -> Bool {
+        let clampedSeconds = max(0, seconds)
+        if !hasPendingSettlementWork { return true }
+        guard clampedSeconds > 0 else { return false }
+        let deadline = ContinuousClock.now + .seconds(clampedSeconds)
+        let gate = CountdownBoundedVoidGate()
+        let waiter = Task { [weak self] in
+            await self?.waitUntilSettled()
+            gate.finish(byWork: true)
+        }
+        let timer = Task {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            if remaining > .zero {
+                try? await Task.sleep(for: remaining)
+            }
+            gate.finish(byWork: false)
+        }
+        await withTaskCancellationHandler {
+            await gate.wait()
+        } onCancel: {
+            waiter.cancel()
+            timer.cancel()
+            gate.finish(byWork: false)
+        }
+        waiter.cancel()
+        timer.cancel()
+        return gate.completedByWork
+    }
+
+    private var hasPendingSettlementWork: Bool {
+        loopTask != nil
+            || tapCatchUpTask != nil
+            || !inFlightCantStopTasks.isEmpty
+            || !waitingTaps.isEmpty
     }
 
     // MARK: Trigger Entry Points (plan §5.2 items 1–14)
@@ -1248,6 +1305,14 @@ public actor CountdownEffectsRunner {
         if await sweepOrphansIfNeeded(for: snap.accountIdentity, sessionEpoch: snap.ctx.sessionEpoch) {
             snap = await captureSnapshot()
         }
+        // F1: G12 retention maintenance runs at launch, first clock sample, and expiry boundaries
+        // (gated on sampled server time, G2), anchoring provisional cuts and pruning expired rows.
+        if let sampledNow = snap.ctx.serverNowMs, CountdownEffects.signedIn(snap.ctx) {
+            let retention = await facts.runRetentionMaintenance(sampledNowMs: sampledNow)
+            if retention.didMutate {
+                snap = await captureSnapshot()
+            }
+        }
         #if DEBUG
         if let hook = afterPassCaptureSnapshotHook {
             await hook()
@@ -1288,6 +1353,7 @@ public actor CountdownEffectsRunner {
         // Step 6 (.drain): drain ONLY the signed-in account's journal bucket in lc order
         // (Reducer.swift:159-165). If the head tap waits for read_lc > head.lc, trigger a bounded
         // read without blocking the pass and fall through to .promote and .pass.
+        var journalRemovalFailedThisPass = false
         if let signedInTag = snap.ctx.signedInAccountTag, !signedInTag.isEmpty {
             drainLoop: while stepCount < maxSteps {
                 if shouldAbortPass() { return }
@@ -1320,7 +1386,7 @@ public actor CountdownEffectsRunner {
                     if tapCatchUpExhaustedLc == head.lc {
                         tapCatchUpExhaustedLc = nil
                     }
-                    await facts.removeJournalEntry(accountTag: signedInTag, lc: head.lc)
+                    let removed = await facts.removeJournalEntry(accountTag: signedInTag, lc: head.lc)
                     if let notifID = incomingNotificationIDByLc.removeValue(forKey: head.lc), !answerAccepted {
                         markAndRemoveNotifications(pendingID: nil, deliveredID: notifID)
                     }
@@ -1329,6 +1395,13 @@ public actor CountdownEffectsRunner {
                     }
                     let afterDrain = await captureSnapshot()
                     snap = await reconcileAll(afterDrain)
+                    if !removed {
+                        // Separate progress from a failed journal removal (F17): stop draining this
+                        // pass and do not mark runnable journal work so a persistent I/O failure
+                        // cannot spin; the next trigger retries the idempotent drain + trim.
+                        journalRemovalFailedThisPass = true
+                        break drainLoop
+                    }
                     stepCount += 1
                 case .ownershipMismatch:
                     let latestFacts = await facts.snapshot()
@@ -1394,10 +1467,20 @@ public actor CountdownEffectsRunner {
             snap = await closeSignOutIfClean(snap)
         }
 
-        // If the pass hit its per-pass step limit while non-failed, non-lock-deferred work still
-        // remains runnable, schedule a continuation pass so remaining keys finish; ops that hit
-        // `maxOpFailuresPerPass` or deferred locks wait for the next trigger (L2 r1 #16, L2 r2 G4).
-        if stepCount >= maxSteps, hasRunnableWork(in: snap), !Task.isCancelled, !isStopped {
+        // If the pass hit its per-pass step limit while non-failed, non-lock-deferred work (including
+        // drainable journal entries, F17) still remains runnable, schedule a continuation pass so
+        // remaining work finishes without an external trigger; ops that hit `maxOpFailuresPerPass`,
+        // deferred locks, or a failed journal removal wait for the next trigger (L2 r1 #16, G4, F17).
+        let stillHasRunnableWork: Bool
+        if stepCount >= maxSteps, !Task.isCancelled, !isStopped {
+            stillHasRunnableWork = await hasRunnableWork(
+                in: snap,
+                journalRemovalFailed: journalRemovalFailedThisPass
+            )
+        } else {
+            stillHasRunnableWork = false
+        }
+        if stillHasRunnableWork {
             dirty = true
         } else if !attemptedCatchUpThisPass, !Task.isCancelled, !isStopped {
             // Unmatched pushed cards of the signed-in account (after sighting and after all
@@ -1431,8 +1514,10 @@ public actor CountdownEffectsRunner {
             }
         }
 
-        // Step 6: reschedule single boundary task for the earliest future boundary.
-        rescheduleBoundary(nextServerMs: CountdownEffects.nextBoundaryMs(snap.allInputs, snap.ctx, config), currentServerMs: snap.ctx.serverNowMs)
+        // Step 6: reschedule single boundary task for the earliest future effect or retention boundary (F1).
+        let effectBoundary = CountdownEffects.nextBoundaryMs(snap.allInputs, snap.ctx, config)
+        let nextBoundary = [effectBoundary, snap.nextRetentionBoundaryMs].compactMap { $0 }.min()
+        rescheduleBoundary(nextServerMs: nextBoundary, currentServerMs: snap.ctx.serverNowMs)
     }
 
     private static func outstandingUnmatchedCards(
@@ -1486,7 +1571,37 @@ public actor CountdownEffectsRunner {
         return false
     }
 
-    private func hasRunnableWork(in snap: PassSnapshot) -> Bool {
+    private func hasDrainableJournalWork(
+        in snap: PassSnapshot,
+        journalRemovalFailed: Bool
+    ) async -> Bool {
+        guard !journalRemovalFailed,
+              let signedInTag = snap.ctx.signedInAccountTag, !signedInTag.isEmpty
+        else { return false }
+        guard let head = await facts.headJournalEntry(for: signedInTag) else { return false }
+        if hasUnpublishedEarlierReservation(beforeLc: head.lc, for: snap.ctx) {
+            return false
+        }
+        switch head.kind {
+        case .cut:
+            return true
+        case .tap:
+            if !CountdownEffects.signedIn(snap.ctx) || snap.ctx.readLc > head.lc {
+                return true
+            }
+            // Head tap waits on the post-tap read barrier: kick off bounded catch-up instead of
+            // scheduling an immediate continuation pass that would only see `.blockedWaitingForRead`.
+            startTapCatchUpIfNeeded(throughLc: head.lc)
+            return false
+        }
+    }
+
+    private func hasRunnableWork(
+        in snap: PassSnapshot,
+        journalRemovalFailed: Bool
+    ) async -> Bool {
+        let hasJournal = await hasDrainableJournalWork(in: snap, journalRemovalFailed: journalRemovalFailed)
+        if hasJournal { return true }
         let allInputs = snap.allInputs
         let totalLive = snap.totalLiveCards
         let allowedReminders = CountdownEffects.reminderBudgetAllowedKeys(allInputs, snap.ctx, config)
@@ -1770,7 +1885,8 @@ public actor CountdownEffectsRunner {
         lastDrawnByCardID = lastDrawnByCardID.filter { allLiveIDs.contains($0.key) }
         return PassSnapshot(
             ctx: ctx, accountIdentity: factsSnap.accountIdentity, keys: sortedKeys, inputsByKey: inputsByKey, revCounter: revCounter,
-            records: records, liveCards: liveCards, stopLcByKey: snapStopLcs
+            records: records, liveCards: liveCards, stopLcByKey: snapStopLcs,
+            nextRetentionBoundaryMs: factsSnap.nextRetentionBoundaryMs
         )
     }
 
@@ -1919,7 +2035,7 @@ public actor CountdownEffectsRunner {
         boundaryTask?.cancel(); boundaryTask = nil
         scheduledBoundary = nextServerMs
         guard scheduleBoundaryTimer, let nextServerMs, let currentServerMs, nextServerMs > currentServerMs else { return }
-        let delayMs = nextServerMs - currentServerMs
+        let delayMs = min(nextServerMs - currentServerMs, CountdownChoices.maxBoundarySleepMs)
         boundaryTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(Int64(clamping: delayMs)))
             guard !Task.isCancelled, let self else { return }

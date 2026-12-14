@@ -743,6 +743,15 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         else { return }
         let end = keepAlive()
         defer { end() }
+        // F3: bounded tap intake + journal drain + outbox send all share one background deadline
+        // safely inside the ~30 s window iOS grants a background notification action.
+        let deadline = ContinuousClock.now + .seconds(CountdownChoices.notificationAnswerBudgetSeconds)
+        func remainingBudgetSeconds() -> TimeInterval {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else { return 0 }
+            let (seconds, attoseconds) = remaining.components
+            return TimeInterval(seconds) + TimeInterval(attoseconds) / 1_000_000_000_000_000_000
+        }
         let unreadTarget: CountdownUnreadTarget? = if let conv = response.conversation, !conv.isEmpty,
             let msg = response.message, !msg.isEmpty,
             let sender = response.senderAccountID, !sender.isEmpty
@@ -784,8 +793,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
                     )
                 }
                 guard accepted else { return }
-                _ = await service.sendDueNow(within: TimeInterval(NotificationChoices.replyWait))
-                await runner.waitUntilSettled()
+                let drainBudget = remainingBudgetSeconds()
+                if drainBudget > 0 {
+                    _ = await runner.waitUntilSettled(within: drainBudget)
+                }
+                let sendBudget = remainingBudgetSeconds()
+                if sendBudget > 0 {
+                    _ = await service.sendDueNow(within: sendBudget)
+                }
                 return
             }
         }
@@ -795,7 +810,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "notification")
         do {
             try await service.answerCountdown(answer, messageID: message, conversationID: conversation)
-            _ = await service.sendDueNow(within: TimeInterval(NotificationChoices.replyWait))
+            let sendBudget = remainingBudgetSeconds()
+            if sendBudget > 0 {
+                _ = await service.sendDueNow(within: sendBudget)
+            }
         } catch {
             center.removeDeliveredNotifications(withIdentifiers: [response.identifier])
         }

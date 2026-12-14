@@ -234,6 +234,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return layout
     }()
     private var lastRowMargins: (leading: CGFloat, trailing: CGFloat)?
+    private var lastHeaderText: ChatGalleryHeightCache.HeaderText?
 
     /// What decides the list's sections, apart from the gallery's items.
     nonisolated struct Structure: Equatable, Sendable {
@@ -344,6 +345,18 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         // Read here so a change of members re-runs this (the Members row's faces are SwiftUI's own).
         _ = model.members(of: conversation).count
+        let newHeaderText = Self.headerText(for: summary)
+        let headerTextChanged = lastHeaderText != nil && newHeaderText != lastHeaderText
+        lastHeaderText = newHeaderText
+        if headerTextChanged, collectionView.collectionViewLayout === gridLayout,
+           let headerIndex = dataSource?.index(for: .header),
+           headerIndex < collectionView.numberOfSections,
+           collectionView.numberOfItems(inSection: headerIndex) > 0 {
+            let context = (type(of: gridLayout).invalidationContextClass as! UICollectionViewLayoutInvalidationContext.Type).init()
+            context.invalidateItems(at: [IndexPath(item: 0, section: headerIndex)])
+            gridLayout.invalidateLayout(with: context)
+            view.setNeedsLayout()
+        }
         let newRevision = model.galleryRevision(of: conversation)
         let revisionChanged = newRevision != revision
         revision = newRevision
@@ -354,7 +367,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // visit/model marks or removed since the applied list, before detached decoders enter.
         revokeCoveredTickets()
         #if DEBUG
-        if revisionChanged { changedForTest() }
+        if revisionChanged || headerTextChanged { changedForTest() }
         #endif
         // The other tabs read again when they show (review round 1: they kept what had left).
         if revisionChanged {
@@ -3750,7 +3763,23 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return items
     }
 
-    private func rowHeights(in sectionIndex: Int, count: Int, width: CGFloat, insets: NSDirectionalEdgeInsets) -> [CGFloat] {
+    static func headerText(for summary: ChatSummary?) -> ChatGalleryHeightCache.HeaderText? {
+        guard let summary else { return nil }
+        let subtitle: String? = summary.isGroup ? MessagesWording.memberCount(summary.memberCount) : summary.people.first?.handleLine
+        return ChatGalleryHeightCache.HeaderText(title: summary.title, subtitle: subtitle)
+    }
+
+    private func headerTextNow() -> ChatGalleryHeightCache.HeaderText? {
+        Self.headerText(for: state.summary)
+    }
+
+    private func rowHeights(
+        in sectionIndex: Int,
+        count: Int,
+        width: CGFloat,
+        insets: NSDirectionalEdgeInsets,
+        headerText: ChatGalleryHeightCache.HeaderText? = nil
+    ) -> [CGFloat] {
         let items = rowItems(in: sectionIndex, count: count)
         let itemWidth = max(0, width - insets.leading - insets.trailing)
         let traits = traitCollection
@@ -3759,6 +3788,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             galleryHeights.rowHeight(
                 for: item,
                 compactHeader: compactHeader,
+                headerText: item == .header ? headerText : nil,
                 width: itemWidth,
                 traits: traits,
                 minimumHeight: item == .header ? 1 : Metrics.tapTarget
@@ -5913,6 +5943,7 @@ extension ChatInfoViewController: ChatGalleryGridLayoutDelegate {
     private nonisolated struct RowSectionVersion: Hashable, Sendable {
         var items: [Item]
         var compactHeader: Bool
+        var headerText: ChatGalleryHeightCache.HeaderText?
         var leadingKey: Int
         var trailingKey: Int
     }
@@ -5932,6 +5963,7 @@ extension ChatInfoViewController: ChatGalleryGridLayoutDelegate {
             let version = RowSectionVersion(
                 items: items,
                 compactHeader: section == .header && state.compactHeader,
+                headerText: section == .header ? headerTextNow() : nil,
                 leadingKey: Int((margins.leading * 100).rounded()),
                 trailingKey: Int((margins.trailing * 100).rounded())
             )
@@ -5948,7 +5980,7 @@ extension ChatInfoViewController: ChatGalleryGridLayoutDelegate {
             let margins = rowHorizontalInsets()
             lastRowMargins = margins
             let insets = NSDirectionalEdgeInsets(top: 0, leading: margins.leading, bottom: 0, trailing: margins.trailing)
-            let heights = rowHeights(in: sectionIndex, count: count, width: width, insets: insets)
+            let heights = rowHeights(in: sectionIndex, count: count, width: width, insets: insets, headerText: headerTextNow())
             return .rows(heights: heights, card: false, separators: false, insets: insets)
         case .group, .settings:
             guard count > 0 else { return .empty }
@@ -6300,10 +6332,15 @@ final class ChatGalleryNotice {
 /// so neither layout depends on an estimated solver during gallery landings.
 @MainActor
 final class ChatGalleryHeightCache {
+    nonisolated struct HeaderText: Hashable, Sendable {
+        var title: String
+        var subtitle: String?
+    }
+
     nonisolated enum Kind: Hashable, Sendable {
         case header(String)
         case status(ChatInfoViewController.Item)
-        case row(ChatInfoViewController.Item, compactHeader: Bool)
+        case row(ChatInfoViewController.Item, compactHeader: Bool, headerText: HeaderText?)
     }
 
     nonisolated struct Key: Hashable, Sendable {
@@ -6369,6 +6406,7 @@ final class ChatGalleryHeightCache {
     func rowHeight(
         for item: ChatInfoViewController.Item,
         compactHeader: Bool,
+        headerText: HeaderText? = nil,
         width: CGFloat,
         traits: UITraitCollection,
         minimumHeight: CGFloat = 1,
@@ -6376,7 +6414,11 @@ final class ChatGalleryHeightCache {
     ) -> CGFloat {
         guard width > 0 else { return max(1, minimumHeight) }
         let key = Key(
-            kind: .row(item, compactHeader: item == .header && compactHeader),
+            kind: .row(
+                item,
+                compactHeader: item == .header && compactHeader,
+                headerText: item == .header ? headerText : nil
+            ),
             widthKey: Self.widthKey(width),
             category: traits.preferredContentSizeCategory
         )

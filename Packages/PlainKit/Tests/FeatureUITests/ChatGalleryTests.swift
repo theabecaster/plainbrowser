@@ -1835,6 +1835,85 @@ import UIKit
         }
     }
 
+    /// Renaming a group from a short name to a long wrapping name at AX5 while Info shows Media
+    /// invalidates the height cache and header section version so only the header section is
+    /// re-measured and the header cell is not clipped.
+    @MainActor @Test func theHeaderCellIsNotClippedAfterAGroupRenameAtTheLargestTextSize() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        await model.picturesWritten()
+        let shortName = "Run"
+        let longName = "Saturday Morning Trail Runners and Coastal Ridge Explorers"
+        model.rename(chat, to: shortName)
+
+        let host = StubHost()
+        host.hidesMedia = false
+
+        try await withEmbeddedInfo(model, chat, host: host) { controller, _ in
+            let list = controller.collectionView!
+            let layout = try #require(list.collectionViewLayout as? ChatGalleryGridLayout, "Media tab uses ChatGalleryGridLayout")
+
+            @MainActor func assertFits(_ view: UIView, label: String) -> CGFloat {
+                let width = view.frame.width
+                #expect(width > 0, "\(label): non-zero width")
+                let needed = view.systemLayoutSizeFitting(
+                    CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                    withHorizontalFittingPriority: .required,
+                    verticalFittingPriority: .fittingSizeLevel
+                )
+                #expect(needed.height > 0, "\(label): measured height > 0")
+                #expect(
+                    view.frame.height + 0.5 >= needed.height,
+                    "\(label): frame height \(view.frame.height) < needed \(needed.height) at width \(width)"
+                )
+                return needed.height
+            }
+
+            controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            controller.updateTraitsIfNeeded()
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            CATransaction.flush()
+            await nextMainTurn()
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            #expect(controller.traitCollection.preferredContentSizeCategory == .accessibilityExtraExtraExtraLarge)
+
+            try await until(controller, "media gallery settles before rename", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+            }
+
+            let headerSectionIndex = try #require(controller.sectionIdentifiersForTest.firstIndex(of: .header), "header section present")
+            let headerPath = IndexPath(item: 0, section: headerSectionIndex)
+            let shortHeaderCell = try #require(list.cellForItem(at: headerPath), "header cell visible before rename")
+            let shortNeeded = assertFits(shortHeaderCell, label: "header before rename (AX5)")
+            let shortFrameHeight = shortHeaderCell.frame.height
+
+            let measuredBefore = layout.sectionsMeasuredForTest
+            let passesBefore = controller.wholeListPassesForTest
+
+            model.rename(chat, to: longName)
+            try await until(controller, "header section re-measures after rename", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                layout.sectionsMeasuredForTest > measuredBefore
+            }
+
+            let longHeaderCell = try #require(list.cellForItem(at: headerPath), "header cell visible after rename")
+            let longNeeded = assertFits(longHeaderCell, label: "header after rename (AX5)")
+            #expect(longNeeded > shortNeeded, "long wrapping name (\(longNeeded)) needs more height than short name (\(shortNeeded))")
+            #expect(longHeaderCell.frame.height > shortFrameHeight, "header cell grew after group rename")
+            #expect(layout.sectionsMeasuredForTest - measuredBefore == 1, "rename re-measured only the header section")
+            #expect(controller.wholeListPassesForTest == passesBefore, "rename ran zero whole-list passes")
+        }
+    }
+
     @MainActor @Test func theHeightCacheStaysBounded() {
         let cache = ChatGalleryHeightCache()
         let traits = UITraitCollection(preferredContentSizeCategory: .large)

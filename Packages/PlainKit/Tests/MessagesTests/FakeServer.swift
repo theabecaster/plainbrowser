@@ -199,6 +199,8 @@ actor FakeServer: MessagesTransport {
     private(set) var history: [String: [(pos: UInt64, id: Data, blob: Data)]] = [:]
     /// Bearer token that first stored each history record id on `POST /v1/history/records`.
     private(set) var historyUploader: [Data: String] = [:]
+    /// Record ids from every attempted `POST /v1/history/records`, including refused ones.
+    private(set) var historyUploadAttempts: [Data] = []
     private var historyHeads: [String: UInt64] = [:]
     private var forgotten: [String: Set<Data>] = [:]
     private var historyFloors: [String: UInt64] = [:]
@@ -702,6 +704,16 @@ actor FakeServer: MessagesTransport {
            let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ")
         {
             signOutTokens.append(String(header.dropFirst(7)))
+        }
+        if method == "POST", path == "/v1/history/records",
+           let body = request.httpBody.flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
+           let list = body["records"] as? [[String: Any]]
+        {
+            for r in list {
+                if let id = (r["id"] as? String).flatMap(Base64URL.decode) {
+                    historyUploadAttempts.append(id)
+                }
+            }
         }
         if let raw = rawAnswers[path] {
             return (raw, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)

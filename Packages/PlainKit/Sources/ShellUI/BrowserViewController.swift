@@ -887,6 +887,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         hideDarkPagesSuggestion()
         removeDarkPagesFades()
         dropModeCrossfades()
+        tabsUI.closeCovers.removeAll()
         // The bar is laid out again for the new size: no push for a change the resize makes.
         duo.top.pushReading = nil
         // A new size is laid out with the status items showing: they come back first.

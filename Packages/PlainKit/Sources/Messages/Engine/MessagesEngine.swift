@@ -192,6 +192,20 @@ actor MessagesEngine: MessagesBackend {
         set { unprovenOwnerLeftoversLogBox.hook.withLock { $0 = newValue } }
     }
 
+    private final class SwitchSkippedLeftoversLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let switchSkippedLeftoversLogBox = SwitchSkippedLeftoversLogBox()
+
+    /// Test seam: receives the exact line logged when a confirmed account switch skips capturing
+    /// leftovers because the Keychain `.session` token cannot be proven to match `session.json`.
+    /// Nil in production. // test seam
+    nonisolated static var switchSkippedLeftoversLog: (@Sendable (String) -> Void)? {
+        get { switchSkippedLeftoversLogBox.hook.withLock { $0 } }
+        set { switchSkippedLeftoversLogBox.hook.withLock { $0 = newValue } }
+    }
+
     #if DEBUG
     private final class HistoryRecordSealerOverrideBox: Sendable {
         let hook = Mutex<(@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))?>(nil)
@@ -242,6 +256,14 @@ actor MessagesEngine: MessagesBackend {
         let line = "messages.leftovers unproven owner"
         log.error("messages.leftovers unproven owner")
         unprovenOwnerLeftoversLog?(line)
+    }
+
+    /// Logs one public line when a confirmed account switch skips capturing leftovers because the
+    /// Keychain `.session` token cannot be proven to match `session.json` (no ids, no content).
+    nonisolated static func logSwitchSkippedLeftoversCapture(reason: String) {
+        let line = "messages.leftovers switch skipped capture reason=\(reason)"
+        log.error("messages.leftovers switch skipped capture reason=\(reason, privacy: .public)")
+        switchSkippedLeftoversLog?(line)
     }
 
     /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and

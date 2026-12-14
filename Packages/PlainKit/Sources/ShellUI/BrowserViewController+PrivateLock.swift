@@ -91,6 +91,8 @@ extension BrowserViewController {
         // A mode crossfade's picture may still show a private page just left: gone before the
         // system's snapshot.
         dropModeCrossfades()
+        // A leaving page's close cover may show a private page: gone before the system's snapshot.
+        tabsUI.closeCovers.removeAll()
         privateLockUI.isInactive = true
         updatePrivateShield(animated: false)
     }

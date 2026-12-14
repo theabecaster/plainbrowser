@@ -242,6 +242,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     // MARK: Nothing there: the bump
 
     private func beginBump(vertical: Bool) {
+        browser?.tabsUI.closeCovers.removeAll()
         mode = .bump
         bumpVertical = vertical
         Haptic.nothingThere.prepare(in: browser?.view)
@@ -269,6 +270,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     // MARK: Sideways: tabs
 
     private func beginTabSwipe() {
+        browser?.tabsUI.closeCovers.removeAll()
         mode = .tabs
         if let swipe {
             #if DEBUG

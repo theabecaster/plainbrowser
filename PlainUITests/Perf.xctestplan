@@ -35,6 +35,8 @@
         "PerfTests\/testSignInSheetDragHitches()",
         "PerfTests\/testBarCollapseHitches()",
         "PerfTests\/testLongChatScrollHitches()",
+        "PerfTests\/testTabCloseHitches()",
+        "PerfTests\/testGalleryCardCloseHitches()",
         "PerfTests\/testReferenceLaunch()",
         "PerfTests\/testReferenceLaunchUnfocused()",
         "PerfTests\/testReferenceFocus()",

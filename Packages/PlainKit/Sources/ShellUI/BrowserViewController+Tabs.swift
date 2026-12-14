@@ -160,7 +160,7 @@ extension BrowserViewController {
         var closes: [UIMenuElement] = []
         if rules.menuCloseTab, let tab = currentTab {
             let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
-                self?.closeTab(tab, offer: .toast)
+                Motion.afterDebugCloseDelay { [weak self] in self?.closeTab(tab, offer: .toast) }
             }
             close.accessibilityIdentifier = "menu.closeTab"
             closes.append(close)

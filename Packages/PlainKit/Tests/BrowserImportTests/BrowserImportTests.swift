@@ -220,6 +220,45 @@ import Testing
         #expect(try reader.contents(of: reader.entries[0], limit: 1_000) == body)
     }
 
+    @Test func crc32MatchesStandardVectorsAndSlices() {
+        #expect(CRC32.checksum(Data()) == 0)
+        #expect(CRC32.checksum(Data("123456789".utf8)) == 0xCBF4_3926)
+        let padded = Data("xx123456789yy".utf8)
+        #expect(CRC32.checksum(padded[2..<11]) == 0xCBF4_3926)
+    }
+
+    @Test func netscapeBookmarksSkipsLargeIconsAndHandlesAttributeShapes() throws {
+        let bigIcon = String(repeating: "ABCD1234", count: 1_024)
+        let html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+                <DT><H3 FOLDED PERSONAL_TOOLBAR_FOLDER="TRUE">Bar</H3>
+                <DL><p>
+                    <DT><A ICON="data:image/png;base64,\(bigIcon)" HREF="https://icon.example/?a=1&amp;b=2" ADD_DATE="1700000002">With Icon</A>
+                    <DT><A HREF=https://unquoted.example/ ADD_DATE=1700000005>Unquoted</A>
+                </DL><p>
+                <DT><H3 id="com.apple.ReadingList">Reading</H3>
+                <DL><p>
+                    <DT><A href='https://read.example/item' icon='data:image/png;base64,\(bigIcon)'>Read Me</A>
+                </DL><p>
+            </DL>
+            """
+        let padded = Data(("xxxx" + html + "yyyy").utf8)
+        let slice = padded[4..<(padded.count - 4)]
+        let parsed = try NetscapeBookmarks(slice)
+        #expect(parsed.links.count == 3)
+        #expect(parsed.links[0].url.absoluteString == "https://icon.example/?a=1&b=2")
+        #expect(parsed.links[0].title == "With Icon")
+        #expect(parsed.links[0].added == Date(timeIntervalSince1970: 1_700_000_002))
+        #expect(parsed.links[0].inToolbar && !parsed.links[0].inReadingList)
+        #expect(parsed.links[1].url.absoluteString == "https://unquoted.example/")
+        #expect(parsed.links[1].added == Date(timeIntervalSince1970: 1_700_000_005))
+        #expect(parsed.links[1].inToolbar)
+        #expect(parsed.links[2].url.absoluteString == "https://read.example/item")
+        #expect(parsed.links[2].title == "Read Me")
+        #expect(!parsed.links[2].inToolbar && parsed.links[2].inReadingList)
+    }
+
     @Test func aHugeExportReadsQuickly() async throws {
         let entries: [[String: Any]] = (0..<50_000).map {
             ["url": "https://site\($0 % 5_000).example/page/\($0)", "title": "Page \($0)",

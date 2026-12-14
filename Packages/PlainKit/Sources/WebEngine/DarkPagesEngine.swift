@@ -290,17 +290,39 @@ extension DarkPages {
       return -1;
     };
     const COLOR_FUNCTION = /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)$/;
-    const IDENT_START = /[a-zA-Z_-]/, IDENT = /[\w-]/, HEX = /[0-9a-fA-F]/;
+    const isHex = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+    const isIdentStart = (c) => (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || c === 45;
+    const isIdent = (c) => (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95 || c === 45;
+    const isSpace = (c) => c === 32 || (c >= 9 && c <= 13) || (c >= 160 && /\s/.test(String.fromCharCode(c)));
     // Rewrites every color in a CSS value for `role`: plain colors, colors inside gradients and
     // shadows, and color variables (pointed at the role's twin, the original as fallback).
     // `ctx.unknown` collects variables used here that aren't known colors yet; `ctx.found` is set
     // when the value holds a color at all.
-    // Values without variables repeat across a site's rules (the same few colors thousands of
-    // times), so their rewrites are kept.
+    // Values repeat across a site's rules (the same few colors and tokens thousands of times), so
+    // their rewrites are kept; values containing `var()` are invalidated whenever `kindsVersion`
+    // advances and replay their unknown variable names on cache hit.
     const scanCache = new Map();
+    const varScanCache = new Map();
+    let varScanVersion = 0;
     const scan = (v, role, ctx) => {
-      if (v.includes('var(')) return scanValue(v, role, ctx);
+      const hasVar = v.includes('var(') || (v.includes('(') && /var\(/i.test(v));
       const key = role + v;
+      if (hasVar) {
+        if (varScanVersion !== kindsVersion) { varScanCache.clear(); varScanVersion = kindsVersion; }
+        let hit = varScanCache.get(key);
+        if (hit === undefined) {
+          const unknown = new Set();
+          const probe = { found: false, unknown };
+          hit = [scanValue(v, role, probe), probe.found, unknown.size ? Array.from(unknown) : null];
+          if (varScanCache.size > 20000) varScanCache.clear();
+          varScanCache.set(key, hit);
+        }
+        if (hit[1] && ctx) ctx.found = true;
+        if (hit[2] && ctx && ctx.unknown) {
+          for (let i = 0; i < hit[2].length; i++) ctx.unknown.add(hit[2][i]);
+        }
+        return hit[0];
+      }
       let hit = scanCache.get(key);
       if (hit === undefined) {
         const probe = { found: false };
@@ -316,10 +338,10 @@ extension DarkPages {
       let i = 0;
       const n = v.length;
       while (i < n) {
-        const ch = v[i];
-        if (ch === '#') {
+        const code = v.charCodeAt(i);
+        if (code === 35) {
           let j = i + 1;
-          while (j < n && HEX.test(v[j])) j++;
+          while (j < n && isHex(v.charCodeAt(j))) j++;
           const token = v.slice(i, j);
           const mapped = j - i === 4 || j - i === 5 || j - i === 7 || j - i === 9 ? mapColor(role, token) : null;
           if (mapped !== null && ctx) ctx.found = true;
@@ -327,12 +349,12 @@ extension DarkPages {
           i = j;
           continue;
         }
-        if (IDENT_START.test(ch) && (i === 0 || !IDENT.test(v[i - 1]))) {
+        if (isIdentStart(code) && (i === 0 || !isIdent(v.charCodeAt(i - 1)))) {
           let j = i;
-          while (j < n && IDENT.test(v[j])) j++;
+          while (j < n && isIdent(v.charCodeAt(j))) j++;
           const word = v.slice(i, j);
           const lower = word.toLowerCase();
-          if (v[j] === '(') {
+          if (j < n && v.charCodeAt(j) === 40) {
             const end = closing(v, j);
             if (end < 0) { out += v.slice(i); break; }
             const inner = v.slice(j + 1, end);
@@ -362,7 +384,7 @@ extension DarkPages {
           i = j;
           continue;
         }
-        out += ch;
+        out += v[i];
         i++;
       }
       return out;
@@ -423,9 +445,12 @@ extension DarkPages {
       if (v.includes('gradient(')) return null;
       let maybe = null;
       for (let i = 0; i < v.length;) {
-        while (i < v.length && /\s/.test(v[i])) i++;
+        while (i < v.length && isSpace(v.charCodeAt(i))) i++;
         let j = i, depth = 0;
-        for (; j < v.length && (depth || !/\s/.test(v[j])); j++) { if (v[j] === '(') depth++; else if (v[j] === ')') depth--; }
+        for (; j < v.length && (depth || !isSpace(v.charCodeAt(j))); j++) {
+          const c = v.charCodeAt(j);
+          if (c === 40) depth++; else if (c === 41) depth--;
+        }
         const part = v.slice(i, j);
         i = j;
         if (!part) continue;
@@ -2245,6 +2270,7 @@ extension DarkPages {
       ground = PAGE_BG;
       mapCache.clear();
       scanCache.clear();
+      varScanCache.clear();
       guard.replaceSync(guardText());
       BASE = baseText();
       base.replaceSync(BASE);

@@ -172,6 +172,10 @@ public nonisolated enum SummaryText {
         return found ? String(text) : nil
     }
 
+    private static let citationRegex = try! NSRegularExpression(pattern: #"\[\s*\d+(\s*[,;]\s*\d+)*\s*\]"#)
+    private static let trailingCitationRegex = try! NSRegularExpression(pattern: #"\[[\d,;\s]*$"#)
+    private static let spaceBeforePunctuationRegex = try! NSRegularExpression(pattern: #"\s+([.,;:!?])"#)
+
     /// A point from its raw text: its citations (`[1]`, `[1, 3]`, `[1][3]`) read and removed, an
     /// unfinished one at the end of a streaming answer dropped, bold marks removed.
     /// Only a search's answer cites (`sourceCount` > 0), and only brackets whose every number is a
@@ -179,11 +183,11 @@ public nonisolated enum SummaryText {
     private static func point(_ raw: String, citing sourceCount: Int) -> SummaryDraft.Point {
         var text = raw
         var sources: [Int] = []
-        if sourceCount > 0 {
+        if sourceCount > 0, text.utf8.contains(UInt8(ascii: "[")) {
             var searchFrom = text.startIndex
-            while let range = text.range(
-                of: #"\[\s*\d+(\s*[,;]\s*\d+)*\s*\]"#, options: .regularExpression, range: searchFrom..<text.endIndex
-            ) {
+            while searchFrom < text.endIndex,
+                  let match = citationRegex.firstMatch(in: text, range: NSRange(searchFrom..<text.endIndex, in: text)),
+                  let range = Range(match.range, in: text) {
                 let numbers = text[range].split { !$0.isNumber }.compactMap { Int($0) }
                 guard numbers.allSatisfy({ (1...sourceCount).contains($0) }) else {
                     searchFrom = range.upperBound
@@ -195,9 +199,16 @@ public nonisolated enum SummaryText {
                 searchFrom = lower
             }
             // A citation still being written at the end of a streaming answer.
-            if let range = text.range(of: #"\[[\d,;\s]*$"#, options: .regularExpression) { text.removeSubrange(range) }
+            if text.utf8.contains(UInt8(ascii: "[")),
+               let match = trailingCitationRegex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+               let range = Range(match.range, in: text) {
+                text.removeSubrange(range)
+            }
         }
-        text = stripMarks(text).replacingOccurrences(of: #"\s+([.,;:!?])"#, with: "$1", options: .regularExpression)
+        text = stripMarks(text)
+        text = spaceBeforePunctuationRegex.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1"
+        )
         return SummaryDraft.Point(text: text.trimmingCharacters(in: .whitespaces), sources: sources)
     }
 

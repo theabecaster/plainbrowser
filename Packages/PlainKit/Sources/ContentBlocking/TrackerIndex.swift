@@ -33,11 +33,50 @@ public final class TrackerIndex: Sendable {
         let unlessDomain: [String]?
     }
 
-    /// Compiled once: the regex, or nil where it didn't compile (then the exception is taken to
-    /// apply, so nothing it could cover is counted).
-    private struct CompiledException: @unchecked Sendable {
-        let exception: Exception
-        let regex: NSRegularExpression?
+    /// A pre-lowercased WebKit `if-domain` / `unless-domain` entry.
+    private struct DomainPattern: Sendable {
+        let domain: String
+        /// `".<domain>"` for wildcard entries (`*domain`), `nil` for exact entries (`domain`).
+        let dotDomain: String?
+
+        init(_ raw: String) {
+            let lower = raw.lowercased()
+            if lower.hasPrefix("*") {
+                let suffix = String(lower.dropFirst())
+                domain = suffix
+                dotDomain = "." + suffix
+            } else {
+                domain = lower
+                dotDomain = nil
+            }
+        }
+
+        func matches(_ host: String) -> Bool {
+            if let dotDomain {
+                return host == domain || host.hasSuffix(dotDomain)
+            }
+            return host == domain
+        }
+    }
+
+    /// Prepared exception metadata; its regex is compiled on first use (unless `matchesAll`).
+    private struct PreparedException: Sendable {
+        let id: Int
+        let filter: String
+        let matchesAll: Bool
+        let ifDomain: [DomainPattern]?
+        let unlessDomain: [DomainPattern]
+    }
+
+    /// Compiled once on demand: the regex, or `.invalid` where it didn't compile.
+    private enum CompiledRegex: @unchecked Sendable {
+        case compiled(NSRegularExpression)
+        case invalid
+    }
+
+    private struct RegexCaches: Sendable {
+        var exceptionRegexes: [Int: CompiledRegex] = [:]
+        var ruleRegexes: [Int: CompiledRegex] = [:]
     }
 
     /// The prefix SafariConverterLib writes for `||host`.
@@ -48,8 +87,14 @@ public final class TrackerIndex: Sendable {
     private let lineStarts: [Int32]
     /// Each source list's name and hash, from the header.
     let sourceHashes: [String: String]
-    private let exceptionsByHost: [String: [CompiledException]]
-    private let genericExceptions: [CompiledException]
+    private let exceptionsByHost: [String: [PreparedException]]
+    /// Generic exceptions with no `ifDomain` restriction.
+    private let genericExceptions: [PreparedException]
+    /// Generic exceptions indexed by wildcard `ifDomain` (`*domain`, matching `domain` and subdomains).
+    private let genericByWildcardPageDomain: [String: [PreparedException]]
+    /// Generic exceptions indexed by exact `ifDomain` (`domain`, matching only `domain`).
+    private let genericByExactPageDomain: [String: [PreparedException]]
+    private let regexCaches = OSAllocatedUnfairLock(initialState: RegexCaches())
 
     /// Reads the index and its exceptions. Runs off the main thread: it reads about 2 MB.
     public init(trackers: Data, exceptions: Data) throws {
@@ -80,19 +125,38 @@ public final class TrackerIndex: Sendable {
         lineStarts = starts
         sourceHashes = hashes
 
-        var byHost: [String: [CompiledException]] = [:]
-        var generic: [CompiledException] = []
-        for exception in try JSONDecoder().decode([Exception].self, from: exceptions) {
-            let regex = try? NSRegularExpression(pattern: exception.filter, options: [.caseInsensitive])
-            let compiled = CompiledException(exception: exception, regex: regex)
+        var byHost: [String: [PreparedException]] = [:]
+        var generic: [PreparedException] = []
+        var byWildcardPage: [String: [PreparedException]] = [:]
+        var byExactPage: [String: [PreparedException]] = [:]
+        for (id, exception) in try JSONDecoder().decode([Exception].self, from: exceptions).enumerated() {
+            let ifPatterns = exception.ifDomain?.map(DomainPattern.init)
+            let unlessPatterns = exception.unlessDomain?.map(DomainPattern.init) ?? []
+            let prepared = PreparedException(
+                id: id,
+                filter: exception.filter,
+                matchesAll: exception.filter == ".*",
+                ifDomain: ifPatterns,
+                unlessDomain: unlessPatterns
+            )
             if let host = exception.host {
-                byHost[host, default: []].append(compiled)
+                byHost[host, default: []].append(prepared)
+            } else if let ifPatterns {
+                for pattern in ifPatterns {
+                    if pattern.dotDomain != nil {
+                        byWildcardPage[pattern.domain, default: []].append(prepared)
+                    } else {
+                        byExactPage[pattern.domain, default: []].append(prepared)
+                    }
+                }
             } else {
-                generic.append(compiled)
+                generic.append(prepared)
             }
         }
         exceptionsByHost = byHost
         genericExceptions = generic
+        genericByWildcardPageDomain = byWildcardPage
+        genericByExactPageDomain = byExactPage
     }
 
     /// The index bundled with the app.
@@ -120,9 +184,8 @@ public final class TrackerIndex: Sendable {
                 if rule.rest.isEmpty {
                     name = suffix
                 } else {
-                    let pattern = Self.anchorPrefix + NSRegularExpression.escapedPattern(for: suffix) + rule.rest
                     // A pattern that doesn't compile can't be judged: not counted.
-                    guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
+                    guard let regex = ruleRegex(for: rule, suffix: suffix) else { continue }
                     if regex.firstMatch(in: load.url, range: range) != nil { name = suffix }
                 }
                 if name != nil { break }
@@ -134,20 +197,101 @@ public final class TrackerIndex: Sendable {
     }
 
     private func exceptionCouldApply(url: String, host: String, page: String, range: NSRange) -> Bool {
-        let candidates = Self.suffixes(of: host).flatMap { exceptionsByHost[$0] ?? [] } + genericExceptions
-        for candidate in candidates {
-            let exception = candidate.exception
-            if let domains = exception.ifDomain, !domains.contains(where: { Self.domain($0, matches: page) }) { continue }
-            if let domains = exception.unlessDomain, domains.contains(where: { Self.domain($0, matches: page) }) { continue }
-            guard let regex = candidate.regex else { return true }
-            if regex.firstMatch(in: url, range: range) != nil { return true }
+        for suffix in Self.suffixes(of: host) {
+            if let candidates = exceptionsByHost[suffix] {
+                for candidate in candidates where exceptionApplies(candidate, checkIfDomain: true, url: url, page: page, range: range) {
+                    return true
+                }
+            }
+        }
+        if let candidates = genericByExactPageDomain[page] {
+            for candidate in candidates where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range) {
+                return true
+            }
+        }
+        if !genericByWildcardPageDomain.isEmpty {
+            for suffix in Self.suffixes(of: page) {
+                if let candidates = genericByWildcardPageDomain[suffix] {
+                    for candidate in candidates where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range) {
+                        return true
+                    }
+                }
+            }
+        }
+        for candidate in genericExceptions where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range) {
+            return true
         }
         return false
+    }
+
+    private func exceptionApplies(
+        _ candidate: PreparedException, checkIfDomain: Bool, url: String, page: String, range: NSRange
+    ) -> Bool {
+        if checkIfDomain, let domains = candidate.ifDomain, !domains.contains(where: { $0.matches(page) }) {
+            return false
+        }
+        if !candidate.unlessDomain.isEmpty, candidate.unlessDomain.contains(where: { $0.matches(page) }) {
+            return false
+        }
+        if candidate.matchesAll { return true }
+        switch exceptionRegex(for: candidate) {
+        case .compiled(let regex):
+            return regex.firstMatch(in: url, range: range) != nil
+        case .invalid:
+            // Where a pattern didn't compile, the exception is taken to apply, so nothing it could
+            // cover is counted.
+            return true
+        }
+    }
+
+    private func exceptionRegex(for candidate: PreparedException) -> CompiledRegex {
+        if let cached = regexCaches.withLock({ $0.exceptionRegexes[candidate.id] }) {
+            return cached
+        }
+        let compiled: CompiledRegex = if let regex = try? NSRegularExpression(pattern: candidate.filter, options: [.caseInsensitive]) {
+            .compiled(regex)
+        } else {
+            .invalid
+        }
+        return regexCaches.withLock { caches in
+            if let existing = caches.exceptionRegexes[candidate.id] {
+                return existing
+            }
+            caches.exceptionRegexes[candidate.id] = compiled
+            return compiled
+        }
+    }
+
+    private func ruleRegex(for rule: Rule, suffix: String) -> NSRegularExpression? {
+        if let cached = regexCaches.withLock({ $0.ruleRegexes[rule.lineIndex] }) {
+            switch cached {
+            case .compiled(let regex): return regex
+            case .invalid: return nil
+            }
+        }
+        let pattern = Self.anchorPrefix + NSRegularExpression.escapedPattern(for: suffix) + rule.rest
+        let compiled: CompiledRegex = if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+            .compiled(regex)
+        } else {
+            .invalid
+        }
+        let stored = regexCaches.withLock { caches in
+            if let existing = caches.ruleRegexes[rule.lineIndex] {
+                return existing
+            }
+            caches.ruleRegexes[rule.lineIndex] = compiled
+            return compiled
+        }
+        switch stored {
+        case .compiled(let regex): return regex
+        case .invalid: return nil
+        }
     }
 
     // MARK: Rules
 
     struct Rule {
+        var lineIndex = -1
         var thirdPartyOnly = false
         var resourceTypes: [Substring]?
         /// The url-filter after the anchored host; empty for `||host^` with no condition.
@@ -204,7 +348,7 @@ public final class TrackerIndex: Sendable {
         // "\t<options>\t<rest>"
         let line = String(decoding: bytes[(start + 1)..<end], as: UTF8.self)
         let fields = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
-        var rule = Rule()
+        var rule = Rule(lineIndex: index)
         for option in (fields.first ?? "").split(separator: ";") {
             if option == "3p" {
                 rule.thirdPartyOnly = true

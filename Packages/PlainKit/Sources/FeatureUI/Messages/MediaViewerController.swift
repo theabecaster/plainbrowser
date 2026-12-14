@@ -718,7 +718,81 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         }
     }
 
+    /// Warms up one idle slice of the viewer's first-use UIKit caches
+    /// (`0..<FixedChoices.messagesViewerWarmUpSlices`). Each slice drops all throwaway objects
+    /// before returning and keeps no references.
+    static func warmUp(step: Int) {
+        #if DEBUG
+        _ = warmUp(step: step, returningWeak: true)
+        #else
+        performWarmUp(step: step)
+        #endif
+    }
+
+    private static func performWarmUp(step: Int, track: ((AnyObject) -> Void)? = nil) {
+        autoreleasepool {
+            switch step {
+            case 0:
+                let configuration = ViewerButton.symbolConfiguration
+                _ = UIImage(systemName: Glyph.close.rawValue, withConfiguration: configuration)
+                _ = UIImage(systemName: Glyph.share.rawValue, withConfiguration: configuration)
+                _ = UIImage(systemName: Glyph.save.rawValue, withConfiguration: configuration)
+            case 1:
+                let button = ViewerButton(symbol: Glyph.close.rawValue, label: MessagesWording.close, identifier: "viewer.close")
+                track?(button)
+            case 2:
+                _ = MessagesDesign.font(.subheadline, weight: .semibold)
+                _ = UIFont.preferredFont(forTextStyle: .caption1)
+            case 3:
+                let backdrop = UIView()
+                Paper.apply(to: backdrop)
+                track?(backdrop)
+            case 4:
+                let layout = UICollectionViewFlowLayout()
+                layout.scrollDirection = .horizontal
+                let collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+                collectionView.register(MediaViewerPage.self, forCellWithReuseIdentifier: "page")
+                let page = MediaViewerPage(frame: .zero)
+                track?(layout)
+                track?(collectionView)
+                track?(page)
+            default:
+                break
+            }
+        }
+    }
+
     #if DEBUG
+    final class WeakRefForTest {
+        weak var object: AnyObject?
+        init(_ object: AnyObject) { self.object = object }
+    }
+
+    private static var warmUpWeakRefsForTest: [WeakRefForTest] = []
+
+    /// Throwaway objects created by `warmUp(step:)` that are still alive (must stay 0).
+    static var warmUpLiveObjectsForTest: Int {
+        warmUpWeakRefsForTest.reduce(0) { $0 + ($1.object != nil ? 1 : 0) }
+    }
+
+    static func resetWarmUpTrackingForTest() {
+        warmUpWeakRefsForTest.removeAll()
+    }
+
+    /// Runs warm-up `step` and returns weak references to the throwaway objects it created, so
+    /// tests can verify every throwaway object was released before the slice ended.
+    @discardableResult
+    static func warmUp(step: Int, returningWeak: Bool) -> [WeakRefForTest] {
+        var refs: [WeakRefForTest] = []
+        performWarmUp(step: step) { object in
+            guard returningWeak else { return }
+            let ref = WeakRefForTest(object)
+            refs.append(ref)
+            warmUpWeakRefsForTest.append(ref)
+        }
+        return refs
+    }
+
     /// Pages directly to `mediaID` and lays out its cell so `MediaViewerPage.show` runs.
     @discardableResult
     func pageToForTest(_ mediaID: String) -> Bool {
@@ -1011,11 +1085,13 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
 
 /// A round control on the viewer's chrome: a glass plate, the symbol in ink, 44 pt.
 private final class ViewerButton: UIButton {
+    static let symbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
+
     init(symbol: String, label: String, identifier: String) {
         super.init(frame: .zero)
         var configuration = UIButton.Configuration.plain()
         configuration.image = UIImage(systemName: symbol)
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
+        configuration.preferredSymbolConfigurationForImage = Self.symbolConfiguration
         configuration.baseForegroundColor = Palette.ink
         configuration.background.backgroundColor = Palette.paperCard
         configuration.background.strokeColor = Palette.paperHairline

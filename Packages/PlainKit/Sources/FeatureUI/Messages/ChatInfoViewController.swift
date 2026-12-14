@@ -228,6 +228,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var pageTaskTurn = 0
     private let notice = ChatGalleryNotice()
     private let galleryHeights = ChatGalleryHeightCache()
+    private nonisolated struct HeaderContentKey: Hashable, Sendable {
+        var title: String?
+        var mediaLeading: Bool
+        var category: UIContentSizeCategory
+    }
+    private var headerContentCache: [HeaderContentKey: UIListContentConfiguration] = [:]
+    /// Idle main-run-loop observer warming up `MediaViewerController` one slice per turn, once per Info visit.
+    private nonisolated(unsafe) var warmUpObserver: CFRunLoopObserver?
+    private var warmUpStarted = false
+    private var warmUpNextStep = 0
     private lazy var gridLayout: ChatGalleryGridLayout = {
         let layout = ChatGalleryGridLayout()
         layout.delegate = self
@@ -252,6 +262,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        if let observer = warmUpObserver {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .defaultMode)
+            CFRunLoopObserverInvalidate(observer)
+        }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -294,8 +311,22 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         MessagesObservation.track(self) { [weak self] in self?.update() }
         _ = registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ChatInfoViewController, _) in
             controller.galleryHeights.invalidate()
+            controller.headerContentCache.removeAll()
             controller.gridLayout.invalidateCaches()
             controller.collectionView?.collectionViewLayout.invalidateLayout()
+            if let collectionView = controller.collectionView {
+                for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
+                    if let cell = collectionView.supplementaryView(
+                        forElementKind: UICollectionView.elementKindSectionHeader, at: indexPath
+                    ) as? UICollectionViewListCell,
+                       let section = controller.dataSource?.sectionIdentifier(for: indexPath.section) {
+                        cell.contentConfiguration = controller.cachedHeaderContent(
+                            title: controller.galleryHeights.title(for: section),
+                            mediaLeading: controller.selectedTab == .media
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -1234,6 +1265,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         while let current = ancestor {
             if current.isBeingDismissed || current.isMovingFromParent {
                 closed = true
+                stopViewerWarmUpObserver()
+                headerContentCache.removeAll()
                 noteEpoch += 1
                 noteChain = nil
                 lastScheduledMarks = nil
@@ -1301,6 +1334,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func chatGone() {
         guard !closed else { return }
         closed = true
+        stopViewerWarmUpObserver()
+        headerContentCache.removeAll()
         noteEpoch += 1
         noteChain = nil
         lastScheduledMarks = nil
@@ -3402,6 +3437,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         if needsPageEndCheck {
             measurePhase(.deferred) { checkPageEndIfNeeded() }
         }
+        if !closed, !warmUpStarted, tabs[selectedTab]?.loaded == true {
+            startViewerWarmUpIfNeeded()
+        }
         #if DEBUG
         changedForTest()
         #endif
@@ -3539,6 +3577,107 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let tab = selectedTab
         Signposts.signposter.endInterval(Signposts.messagesGalleryOpen, openInterval, "\(tab.rawValue)")
         self.openInterval = nil
+    }
+
+    // MARK: Idle viewer warm-up
+
+    /// Core Animation commits implicit transactions on `.beforeWaiting` at order 2,000,000;
+    /// placing the observer right after it runs slices only after the frame's commit.
+    private static let warmUpObserverOrder: CFIndex = 2_000_001
+
+    private func startViewerWarmUpIfNeeded() {
+        guard !closed, !warmUpStarted, warmUpObserver == nil else { return }
+        warmUpStarted = true
+        warmUpNextStep = 0
+        #if DEBUG
+        warmUpRunsForTest += 1
+        changedForTest()
+        #endif
+        let observer = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault,
+            CFRunLoopActivity.beforeWaiting.rawValue,
+            true,
+            Self.warmUpObserverOrder
+        ) { [weak self] observer, _ in
+            MainActor.assumeIsolated {
+                guard let self else {
+                    if let observer {
+                        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .defaultMode)
+                        CFRunLoopObserverInvalidate(observer)
+                    }
+                    return
+                }
+                self.runNextViewerWarmUpSlice()
+            }
+        }
+        guard let observer else { return }
+        warmUpObserver = observer
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .defaultMode)
+    }
+
+    private func stopViewerWarmUpObserver() {
+        guard let observer = warmUpObserver else { return }
+        warmUpObserver = nil
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .defaultMode)
+        CFRunLoopObserverInvalidate(observer)
+    }
+
+    private var isTouchInProgress: Bool {
+        if let collectionView, collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating {
+            return true
+        }
+        if menuItem != nil || menuClosing {
+            return true
+        }
+        if let recognizers = viewIfLoaded?.gestureRecognizers,
+           recognizers.contains(where: { $0.state == .began || $0.state == .changed }) {
+            return true
+        }
+        if let recognizers = collectionView?.gestureRecognizers,
+           recognizers.contains(where: { $0.state == .began || $0.state == .changed }) {
+            return true
+        }
+        return false
+    }
+
+    private var canRunViewerWarmUpSlice: Bool {
+        !closed
+            && held.isEmpty
+            && !reading
+            && !inLanding
+            && !applyingSectionSteps
+            && presentedViewController == nil
+            && !lease.isOpen
+            && !lease.presenting
+            && !isTouchInProgress
+    }
+
+    private func runNextViewerWarmUpSlice() {
+        guard !closed, warmUpNextStep < FixedChoices.messagesViewerWarmUpSlices else {
+            stopViewerWarmUpObserver()
+            return
+        }
+        guard canRunViewerWarmUpSlice else { return }
+        let step = warmUpNextStep
+        warmUpNextStep += 1
+        #if DEBUG
+        let startedCPU = Self.threadCPU()
+        #endif
+        MediaViewerController.warmUp(step: step)
+        #if DEBUG
+        let sliceCPU = Self.threadCPU() - startedCPU
+        warmUpSlicesForTest.append(sliceCPU)
+        if sliceCPU > FixedChoices.messagesViewerWarmUpSliceBudget {
+            warmUpOverBudgetSlicesForTest.append((step: step, cpu: sliceCPU))
+        }
+        changedForTest()
+        #endif
+        if warmUpNextStep >= FixedChoices.messagesViewerWarmUpSlices {
+            stopViewerWarmUpObserver()
+        } else {
+            // Wake the next idle turn so remaining slices run one per turn while the screen is still.
+            DispatchQueue.main.async { [weak self] in _ = self }
+        }
     }
 
     private func pick(_ tab: ChatGalleryTab) {
@@ -3774,6 +3913,24 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return content
     }
 
+    private func cachedHeaderContent(title: String?, mediaLeading: Bool) -> UIListContentConfiguration {
+        let key = HeaderContentKey(
+            title: title,
+            mediaLeading: mediaLeading,
+            category: traitCollection.preferredContentSizeCategory
+        )
+        if let cached = headerContentCache[key] { return cached }
+        let content = Self.headerContent(title: title, mediaLeading: mediaLeading)
+        if headerContentCache.count >= FixedChoices.messagesGalleryHeightCacheLimit {
+            headerContentCache.removeAll(keepingCapacity: true)
+        }
+        headerContentCache[key] = content
+        #if DEBUG
+        headerContentBuildsForTest += 1
+        #endif
+        return content
+    }
+
     @ViewBuilder
     private func statusContentView(for item: Item) -> some View {
         switch item {
@@ -3978,7 +4135,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) {
             [weak self] cell, _, indexPath in
             guard let self, let section = self.dataSource.sectionIdentifier(for: indexPath.section) else { return }
-            cell.contentConfiguration = Self.headerContent(title: self.galleryHeights.title(for: section), mediaLeading: self.selectedTab == .media)
+            cell.contentConfiguration = self.cachedHeaderContent(title: self.galleryHeights.title(for: section), mediaLeading: self.selectedTab == .media)
             cell.backgroundConfiguration = .clear()
             cell.accessibilityTraits = .header
         }
@@ -4010,6 +4167,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             return self.measurePhase(.redraw) { dequeueCell() }
         }
         dataSource.supplementaryViewProvider = { [weak self] collectionView, _, indexPath in
+            #if DEBUG
+            self?.headerDequeuesForTest += 1
+            #endif
             guard let self, self.inLanding else {
                 return collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
             }
@@ -6189,6 +6349,18 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var viewerOpensIssuedForTest = 0
     /// Item count of the most recent `MediaViewerController` constructed by `openViewer`.
     private(set) var lastViewerItemCountForTest = 0
+    /// Fresh `UIListContentConfiguration` builds for section headers (misses in `headerContentCache`).
+    private(set) var headerContentBuildsForTest = 0
+    /// Total section header supplementary view dequeues through the data source provider.
+    private(set) var headerDequeuesForTest = 0
+    /// Cached title string for `section` from `galleryHeights`.
+    func headerTitleForTest(for section: Section) -> String? { galleryHeights.title(for: section) }
+    /// Main-thread CPU measured for each idle viewer warm-up slice that ran.
+    private(set) var warmUpSlicesForTest: [Duration] = []
+    /// Number of times the idle viewer warm-up started during this controller's lifetime.
+    private(set) var warmUpRunsForTest = 0
+    /// Warm-up slices that exceeded `FixedChoices.messagesViewerWarmUpSliceBudget`.
+    private(set) var warmUpOverBudgetSlicesForTest: [(step: Int, cpu: Duration)] = []
     /// The tab on show has every page (none left to read, none on its way).
     var tabAtEndForTest: Bool { !planning && (tabs[selectedTab].map { $0.loaded && !$0.loading && $0.next == nil } ?? false) }
     /// Page reads on their way.

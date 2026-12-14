@@ -350,6 +350,29 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     /// A look again at a waiting order is due: a finger resting on the list ends with no scroll
     /// callback, so the wait checks every `FixedChoices.messagesReorderRecheck` until it is gone.
     private var reorderRecheck = false
+    /// Model changes arrived while the list was out of a window: rebuilt once when visible again.
+    private var isStale = false
+
+    #if DEBUG
+    private(set) var fullRefreshesForTest = 0
+    private(set) var incrementalRefreshesForTest = 0
+    private(set) var lastReconfiguredCountForTest = 0
+    var isStaleForTest: Bool {
+        get { isStale }
+        set { isStale = newValue }
+    }
+    var hasDrawnForTest: Bool { hasDrawn }
+    var snapshotItemsForTest: [Item] { dataSource.snapshot().itemIdentifiers }
+    var conversationIDsForTest: [UUID] {
+        dataSource.snapshot().itemIdentifiers.compactMap { item in
+            if case .conversation(let id) = item { id } else { nil }
+        }
+    }
+    func shownRowAccessibilityLabelForTest(_ id: UUID) -> String? {
+        guard let indexPath = dataSource.indexPath(for: .conversation(id)) else { return nil }
+        return collectionView.cellForItem(at: indexPath)?.accessibilityLabel
+    }
+    #endif
 
     nonisolated enum Item: Hashable, Sendable {
         case search
@@ -376,6 +399,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         model.refreshJoins()
+        refreshIfStale()
         header.crossfade(with: transitionCoordinator, appearing: true)
     }
 
@@ -532,7 +556,26 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             controller.dataSource.apply(snapshot, animatingDifferences: false)
             controller.collectionView.collectionViewLayout.invalidateLayout()
         }
-        MessagesObservation.track(self) { [weak self] in self?.refresh(animated: self?.hasDrawn ?? false) }
+        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (controller: ConversationListViewController, _) in
+            if controller.viewIfLoaded?.window != nil {
+                controller.refreshIfStale()
+            }
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(sceneWillEnterForeground(_:)),
+            name: UIScene.willEnterForegroundNotification,
+            object: nil
+        )
+        MessagesObservation.track(self) { [weak self] in
+            guard let self else { return }
+            if self.viewIfLoaded?.window == nil {
+                self.isStale = true
+                self.observeModelWhileStale()
+                return
+            }
+            self.refresh(animated: self.hasDrawn)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -565,6 +608,34 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 
     // MARK: Rows
 
+    /// Reads every `model` property that `refresh(animated:)` and `emptyState.show(...)` read,
+    /// without touching the list, so `withObservationTracking` stays armed for future changes
+    /// while the view is out of a window and marked stale.
+    private func observeModelWhileStale() {
+        _ = model.conversations
+        _ = model.connection
+        _ = model.me
+        _ = model.requestCount
+        _ = model.setup
+        _ = model.joinAvailable
+        _ = model.pendingJoinIsPad
+        _ = model.setupProblemIsOffline
+    }
+
+    private func refreshIfStale() {
+        guard isStale else { return }
+        refresh(animated: false)
+        isStale = false
+    }
+
+    @objc private func sceneWillEnterForeground(_ notification: Notification) {
+        guard let window = viewIfLoaded?.window else { return }
+        if let scene = notification.object as? UIScene, let myScene = window.windowScene, scene !== myScene {
+            return
+        }
+        refreshIfStale()
+    }
+
     private func refresh(animated: Bool) {
         let all = model.conversations
         let connection = model.connection
@@ -586,7 +657,8 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         pinned = grid ? Array(shown.filter(\.isPinned).prefix(FixedChoices.messagesMaxPinned)) : []
         let pinnedIDs = Set(pinned.map(\.id))
         var rows = Self.ordered(shown.filter { !pinnedIDs.contains($0.id) }, engineOrder: all.map(\.id))
-        let before = dataSource.snapshot().itemIdentifiers.compactMap { item -> UUID? in
+        let currentSnapshot = dataSource.snapshot()
+        let before = currentSnapshot.itemIdentifiers.compactMap { item -> UUID? in
             if case .conversation(let id) = item { id } else { nil }
         }
         let moves = Self.moves(rows.map(\.id), from: before)
@@ -598,13 +670,47 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             Signposts.signposter.emitEvent(Signposts.messagesListReorder, "waits")
         }
 
-        var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
-        snapshot.appendSections([0])
         let isEmpty = all.isEmpty && requestCount == 0
         emptyState.isHidden = !isEmpty
         emptyState.showsAction = host?.listCanAddFriend ?? false
         emptyState.show(setup: setup, joinAvailable: joinAvailable, problemIsOffline: model.setupProblemIsOffline, scanIsPad: pendingJoinIsPad)
         collectionView.isHidden = isEmpty
+        isStale = false
+
+        if !isEmpty, !searching, hasDrawn, currentSnapshot.sectionIdentifiers == [0] {
+            var newFixed: [Item] = [.search]
+            if setup != nil { newFixed.append(.setup) }
+            if setup == nil, pendingJoinIsPad != nil { newFixed.append(.joinScan) }
+            if banner != nil { newFixed.append(.banner) }
+            if requestCount > 0 { newFixed.append(.requests) }
+            if !pinned.isEmpty { newFixed.append(.pinned) }
+            let rowIDs = rows.map(\.id)
+            if rowIDs == before {
+                let currentFixed = currentSnapshot.itemIdentifiers.filter {
+                    if case .conversation = $0 { return false }
+                    return true
+                }
+                if currentFixed == newFixed {
+                    var changed: [Item] = rows.filter { old[$0.id] != nil && old[$0.id] != $0 }.map { .conversation($0.id) }
+                    for fixed in [Item.setup, .joinScan, .banner, .requests, .pinned]
+                        where currentSnapshot.indexOfItem(fixed) != nil {
+                        changed.append(fixed)
+                    }
+                    var snapshot = currentSnapshot
+                    if !changed.isEmpty { snapshot.reconfigureItems(changed) }
+                    #if DEBUG
+                    incrementalRefreshesForTest += 1
+                    lastReconfiguredCountForTest = changed.count
+                    #endif
+                    dataSource.apply(snapshot, animatingDifferences: false)
+                    return
+                }
+            }
+        }
+
+        var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
+        snapshot.appendSections([0])
+        var changedCount = 0
         if !isEmpty {
             snapshot.appendItems([.search])
             if setup != nil, !searching { snapshot.appendItems([.setup]) }
@@ -616,9 +722,14 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             if searching, rows.isEmpty { snapshot.appendItems([.noMatches]) }
             var changed: [Item] = rows.filter { old[$0.id] != nil && old[$0.id] != $0 }.map { .conversation($0.id) }
             for fixed in [Item.setup, .joinScan, .banner, .requests, .pinned] where snapshot.indexOfItem(fixed) != nil
-                && dataSource.snapshot().indexOfItem(fixed) != nil { changed.append(fixed) }
+                && currentSnapshot.indexOfItem(fixed) != nil { changed.append(fixed) }
+            changedCount = changed.count
             snapshot.reconfigureItems(changed)
         }
+        #if DEBUG
+        fullRefreshesForTest += 1
+        lastReconfiguredCountForTest = changedCount
+        #endif
         if moves, !reorderWaits, animated, hasDrawn, !searching {
             // A row moving up with new activity: the list's own move, once; under Reduce Motion
             // the rows take their places inside one crossfade.
@@ -667,6 +778,11 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     /// The order that waited for the person's hands takes its place now.
     private func reorderIfWaiting() {
         guard reorderWaits, !isHandsOn else { return }
+        if viewIfLoaded?.window == nil {
+            reorderWaits = false
+            isStale = true
+            return
+        }
         refresh(animated: true)
     }
 

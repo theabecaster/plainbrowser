@@ -748,6 +748,314 @@ import UIKit
             #expect(ownCPU < Duration.microseconds(8_300), "2,400-item viewer own open CPU \(ownCPU) under 8.3 ms")
         }
     }
+
+    #if DEBUG
+    /// After the gallery settles, a pin move landing that re-dequeues an unchanged month header
+    /// builds 0 new header contents while keeping its exact title; changing the preferred content
+    /// size category invalidates the cache and builds fresh header contents.
+    @MainActor @Test func monthHeaderContentIsCachedAcrossPinMoveLandingsAndRebuildsOnContentSizeChange() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = model.addManyMonthsGallery(months: 24)
+        let host = StubHost()
+        host.hidesMedia = false
+        await model.picturesWritten()
+
+        try await withEmbeddedInfo(model, chat, host: host) { controller, _ in
+            let list = controller.collectionView!
+            try await until(controller, "many-months gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0 && controller.listedForTest.count == 24
+            }
+
+            // Pin 5 items from the oldest months so `.pinned(.media)` spans 2 rows in 4 columns.
+            let oldestFive = Array(controller.listedForTest.sorted { $0.date < $1.date }.prefix(5))
+            try #require(oldestFive.count == 5)
+            for item in oldestFive {
+                let movesBefore = controller.pinMovesAppliedForTest
+                controller.pinForTest(item.id, true)
+                try await until(controller, "pin \(item.id) settles", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    !controller.readingForTest && controller.pinMovesAppliedForTest > movesBefore
+                }
+            }
+
+            // Scroll down to populate the header cache across top and mid months.
+            let maxY = max(0, list.contentSize.height - list.bounds.height)
+            for y in stride(from: CGFloat(0), through: min(1_200, maxY), by: 200) {
+                list.contentOffset.y = y
+                list.layoutIfNeeded()
+            }
+
+            let pinnedIDs = Set(oldestFive.map(\.id))
+            var chosen: (section: ChatInfoViewController.Section, index: Int, headerMinY: CGFloat)?
+            for (idx, section) in controller.sectionIdentifiersForTest.enumerated() {
+                guard case .month(.media, _) = section else { continue }
+                let items = controller.itemIdentifiersForTest(in: section)
+                guard !items.isEmpty else { continue }
+                let itemIDs = items.compactMap { item -> String? in
+                    if case .gallery(let intID) = item { controller.galleryIDs.string(for: intID) } else { nil }
+                }
+                guard itemIDs.allSatisfy({ !pinnedIDs.contains($0) }) else { continue }
+                guard let attrs = list.layoutAttributesForSupplementaryElement(
+                    ofKind: UICollectionView.elementKindSectionHeader,
+                    at: IndexPath(item: 0, section: idx)
+                ) else { continue }
+                if attrs.frame.minY > list.bounds.height + 40 {
+                    chosen = (section, idx, attrs.frame.minY)
+                    break
+                }
+            }
+            let target = try #require(chosen, "found an unchanged month below the fold")
+            let expectedTitle = try #require(controller.headerTitleForTest(for: target.section))
+
+            // Bring target month on screen so its header is dequeued and cached.
+            list.contentOffset.y = max(0, target.headerMinY - list.bounds.height / 2)
+            list.layoutIfNeeded()
+            let initialHeader = try #require(
+                list.supplementaryView(
+                    forElementKind: UICollectionView.elementKindSectionHeader,
+                    at: IndexPath(item: 0, section: target.index)
+                ) as? UICollectionViewListCell,
+                "target month header dequeued on screen before unpin"
+            )
+            #expect((initialHeader.contentConfiguration as? UIListContentConfiguration)?.text == expectedTitle)
+
+            // Run the unpin landing, then scroll far away until UIKit recycles the target header
+            // and scroll back so UIKit dequeues it again from the cache.
+            let movesBefore = controller.pinMovesAppliedForTest
+            controller.pinForTest(oldestFive[0].id, false)
+            try await until(controller, "unpin landing settles", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pinMovesAppliedForTest > movesBefore
+            }
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+
+            let targetIndexAfter = try #require(controller.sectionIdentifiersForTest.firstIndex(of: target.section))
+            let targetIndexPath = IndexPath(item: 0, section: targetIndexAfter)
+            let targetAttrsAfter = try #require(
+                list.layoutAttributesForSupplementaryElement(
+                    ofKind: UICollectionView.elementKindSectionHeader,
+                    at: targetIndexPath
+                )
+            )
+            let returnY = max(0, targetAttrsAfter.frame.minY - list.bounds.height / 2)
+            list.contentOffset.y = returnY
+            list.layoutIfNeeded()
+
+            let farY = max(list.contentSize.height, targetAttrsAfter.frame.minY + list.bounds.height * 3)
+            for attempt in 0..<60 {
+                list.contentOffset.y = farY + CGFloat(attempt)
+                list.setNeedsLayout()
+                list.layoutIfNeeded()
+                CATransaction.flush()
+                if list.supplementaryView(
+                    forElementKind: UICollectionView.elementKindSectionHeader,
+                    at: targetIndexPath
+                ) == nil {
+                    break
+                }
+                await waitDisplayFrames(2)
+            }
+            try #require(
+                list.supplementaryView(
+                    forElementKind: UICollectionView.elementKindSectionHeader,
+                    at: targetIndexPath
+                ) == nil,
+                "target month header recycled after scrolling far away"
+            )
+
+            let dequeuesBeforeReturn = controller.headerDequeuesForTest
+            let buildsBeforeReturn = controller.headerContentBuildsForTest
+            list.contentOffset.y = returnY
+            list.setNeedsLayout()
+            list.layoutIfNeeded()
+            CATransaction.flush()
+
+            let redequeuedHeader = try #require(
+                list.supplementaryView(
+                    forElementKind: UICollectionView.elementKindSectionHeader,
+                    at: targetIndexPath
+                ) as? UICollectionViewListCell,
+                "unchanged month header was re-dequeued after scrolling back"
+            )
+            #expect(controller.headerDequeuesForTest > dequeuesBeforeReturn, "unchanged month header was dequeued again")
+            // Red without headerContentCache: re-dequeuing target's header builds a new configuration (> 0).
+            #expect(controller.headerContentBuildsForTest == buildsBeforeReturn, "re-dequeuing unchanged month header built 0 new contents")
+            #expect((redequeuedHeader.contentConfiguration as? UIListContentConfiguration)?.text == expectedTitle)
+
+            // A content size category change clears the cache and builds fresh header contents.
+            let buildsBeforeCategoryChange = controller.headerContentBuildsForTest
+            let nextCategory: UIContentSizeCategory = controller.traitCollection.preferredContentSizeCategory == .accessibilityLarge
+                ? .large : .accessibilityLarge
+            controller.traitOverrides.preferredContentSizeCategory = nextCategory
+            controller.updateTraitsIfNeeded()
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+
+            if let updatedAttrs = list.layoutAttributesForSupplementaryElement(
+                ofKind: UICollectionView.elementKindSectionHeader,
+                at: IndexPath(item: 0, section: targetIndexAfter)
+            ) {
+                list.contentOffset.y = max(0, updatedAttrs.frame.minY - list.bounds.height / 2)
+                list.layoutIfNeeded()
+            }
+            #expect(controller.headerContentBuildsForTest > buildsBeforeCategoryChange, "content size change builds fresh header contents")
+            let updatedHeader = try #require(
+                list.supplementaryView(
+                    forElementKind: UICollectionView.elementKindSectionHeader,
+                    at: IndexPath(item: 0, section: targetIndexAfter)
+                ) as? UICollectionViewListCell
+            )
+            #expect((updatedHeader.contentConfiguration as? UIListContentConfiguration)?.text == expectedTitle)
+        }
+    }
+
+    /// After the first gallery page lands and the run loop idles, all 5 viewer warm-up slices run
+    /// within the 2 ms CPU budget once per Info lifetime, and later page landings do not restart it.
+    @MainActor @Test func viewerWarmUpRunsOnceInIdleSlicesUnderBudgetAndNotOnLaterPages() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        await model.picturesWritten()
+
+        try await withEmbeddedInfo(model, chat, host: host) { controller, _ in
+            let list = controller.collectionView!
+            try await until(controller, "all viewer warm-up slices complete on idle", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices
+            }
+
+            #expect(controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices)
+            #expect(controller.warmUpRunsForTest == 1)
+            let largest = try #require(controller.warmUpSlicesForTest.max())
+            #expect(
+                largest <= FixedChoices.messagesViewerWarmUpSliceBudget,
+                "largest warm-up slice \(largest) exceeds \(FixedChoices.messagesViewerWarmUpSliceBudget)"
+            )
+            #expect(controller.warmUpOverBudgetSlicesForTest.isEmpty, "over-budget warm-up slices: \(controller.warmUpOverBudgetSlicesForTest)")
+
+            // Later page landings must not start warm-up again.
+            for _ in 0..<2 {
+                let before = controller.listedForTest.count
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "later gallery page lands", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    controller.listedForTest.count > before && !controller.readingForTest && controller.pageReadsForTest == 0
+                }
+            }
+            await nextMainTurn()
+            await waitDisplayFrames(2)
+            try await until(controller, "viewer warm-up slices ran", each: {}) {
+                controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices
+            }
+
+            #expect(controller.warmUpRunsForTest == 1)
+            #expect(controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices)
+        }
+    }
+
+    /// No viewer warm-up slice runs while a gate action is held; once released, the remaining
+    /// slices run on idle turns and finish cleanly.
+    @MainActor @Test func viewerWarmUpSkipsIdleTurnsWhileGateActionIsHeld() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        await model.picturesWritten()
+
+        let container = UIViewController()
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
+        try await withWindow(root: container) { _ in
+            defer {
+                model.holdsGalleryRereadsForTest = false
+                model.releaseHeldGalleryItemReadsForTest()
+                removeChild(controller)
+            }
+            embedChild(controller, in: container)
+
+            var saveAnswer: Bool?
+            var heldStarted = false
+            // Hold a gate read synchronously on the same turn the first page lands (before the
+            // run loop reaches `.beforeWaiting`), so warm-up is installed with slices still pending.
+            try await until(controller, "first page lands and gate action is held", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+                guard !heldStarted, !controller.listedForTest.isEmpty, controller.warmUpRunsForTest == 1 else { return }
+                let ready = controller.listedForTest.filter {
+                    !$0.isPinned && $0.media?.state == .ready && $0.media?.file != nil
+                }
+                guard let pinTarget = ready.first,
+                      let saveTarget = ready.dropFirst().first(where: { $0.message != pinTarget.message }) else { return }
+                heldStarted = true
+                model.holdsGalleryRereadsForTest = true
+                model.setGalleryPinned(true, item: pinTarget, in: chat)
+                model.holdsGalleryItemReadsForTest = true
+                controller.saveForTest(saveTarget.id) { saveAnswer = $0 }
+            }) {
+                heldStarted && controller.heldForTest == 1
+            }
+
+            let slicesWhileHeld = controller.warmUpSlicesForTest.count
+            try #require(slicesWhileHeld < FixedChoices.messagesViewerWarmUpSlices, "at least one warm-up slice remains pending while held")
+
+            // Let the reread settle so `!readingForTest` while the gate action stays held.
+            model.holdsGalleryRereadsForTest = false
+            try await until(controller, "reread lands while gate action remains held", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.heldForTest == 1
+            }
+
+            // Idle the main run loop while the action is held: no slice may run.
+            await waitDisplayFrames(8)
+            #expect(controller.heldForTest == 1)
+            #expect(controller.warmUpSlicesForTest.count == slicesWhileHeld, "warm-up ran no slice while gate action was held")
+
+            // Releasing the held gate action lets the remaining warm-up slices finish.
+            model.releaseHeldGalleryItemReadsForTest()
+            try await until(controller, "warm-up finishes after held action releases") {
+                controller.heldForTest == 0
+                    && saveAnswer == true
+                    && controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices
+            }
+            #expect(controller.warmUpRunsForTest == 1)
+            #expect(controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices)
+        }
+    }
+
+    /// Each viewer warm-up slice releases all throwaway objects before returning.
+    @MainActor @Test func viewerWarmUpReleasesAllThrowawayObjects() {
+        MediaViewerController.resetWarmUpTrackingForTest()
+        var refs: [MediaViewerController.WeakRefForTest] = []
+        for step in 0..<FixedChoices.messagesViewerWarmUpSlices {
+            let stepRefs = MediaViewerController.warmUp(step: step, returningWeak: true)
+            for ref in stepRefs {
+                #expect(ref.object == nil, "warm-up slice \(step) released its throwaway object")
+            }
+            refs.append(contentsOf: stepRefs)
+        }
+        #expect(!refs.isEmpty, "warm-up tracked throwaway objects")
+        #expect(refs.allSatisfy { $0.object == nil })
+        #expect(MediaViewerController.warmUpLiveObjectsForTest == 0)
+    }
+    #endif
     #endif
 }
 

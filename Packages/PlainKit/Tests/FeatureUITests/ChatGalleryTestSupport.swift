@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import FeatureUI
 #if os(iOS)
+import QuartzCore
 import UIKit
 #endif
 
@@ -171,6 +172,10 @@ extension ChatGalleryTestSupport {
         }
     }
 
+    @MainActor func waitDisplayFrames(_ count: Int) async {
+        await DisplayFrameWaiter().wait(count)
+    }
+
     @MainActor func tearDownWindow(_ window: UIWindow) async {
         window.isHidden = true
         window.rootViewController = nil
@@ -284,6 +289,35 @@ extension ChatGalleryTestSupport {
             let present = presentsList.indices.contains(index) ? presentsList[index] : .zero
             printViewerPhasesLine("VIEWER-PHASES", phases: phases, present: present)
         }
+    }
+}
+
+@MainActor
+private final class DisplayFrameWaiter: NSObject {
+    private var link: CADisplayLink?
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var remainingFrames = 0
+
+    func wait(_ count: Int) async {
+        guard count > 0 else { return }
+        remainingFrames = count
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            let displayLink = CADisplayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+            self.link = displayLink
+            displayLink.add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func handleDisplayLink(_ sender: CADisplayLink) {
+        guard continuation != nil else { return }
+        remainingFrames -= 1
+        guard remainingFrames <= 0 else { return }
+        let continuation = self.continuation
+        self.link?.invalidate()
+        self.link = nil
+        self.continuation = nil
+        continuation?.resume()
     }
 }
 #endif

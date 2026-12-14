@@ -219,3 +219,29 @@ opacity or hidden flag, against a snapshot taken at the tap.
 
 Pass: the head is below the base and below the 100 ms cap. The head's `messagesGalleryPinTapToMotion`
 interval (tap to the first frame of the move) measured 21, 33 and 49 ms in the green run.
+
+## Gallery cost bounds, 2026-12-14 (logged for the end-of-work perf pass)
+
+Lane `chat-gallery`, `ChatGalleryCostTests` (2,400-item gallery, 1,200 tracked Hide Media items), main-thread
+thread CPU against one frame (8.3 ms). Two runs on this Mac through the queue, each started below 1-minute
+load 6, after three fixes: the conversation list skips its rebuild while off screen and updates only changed
+rows when its order holds; month header contents are cached; the media viewer warms up in idle slices.
+
+| Bound | Run 1 | Run 2 | Before the fixes (test Mac 2, load < 6) |
+|---|---|---|---|
+| Hide Media worst hold | 13.1 ms (miss) | 9.2 ms (miss) | 10.3-13.4 ms |
+| Hide Media worst landing | 6.4 ms | 3.3 ms | 7.3-9.2 ms |
+| Large gallery worst hold, seed 7 / 8 | 8.40 ms (miss) / 6.9 ms | 7.2 / 6.9 ms | 1.7-9.5 ms (viewer first open) |
+| Large gallery worst landing, seed 7 / 8 | 6.5 / 7.7 ms | 3.4 / 3.7 ms | 5.3-11.7 ms |
+| Viewer open, our own code | 3.9-4.0 ms | 2.0-4.3 ms | first open 8.3-9.5 ms |
+
+Open misses, for the perf pass:
+- Hide Media hold: the held Save during an unsend. Before the fixes, about 10 ms of it ran in other
+  observers of the model: the conversation list's refresh (6.3-6.8 ms) and the chat screen's
+  `modelChanged` (2.1-2.4 ms, its `measure` of the history). After the list fix the hold still reaches
+  9.2-13.1 ms, so the list is likely on screen in that test, or the unsend reorders it, and it takes the
+  full refresh path. Next step: measure which path the list takes there, then make the chat screen's
+  unsend update incremental.
+- Large gallery seed 7 hold 8.40 ms in one run: not profiled after the fixes.
+- Seed 8 landings are under the bound in both runs. If they spike again, the next step is applying only
+  the touched sections (`gallery-big-month`), with a frame-strip check of the pin tap.

@@ -32,7 +32,7 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         case empty
     }
 
-    nonisolated struct UpdateHint: Equatable {
+    nonisolated struct UpdateHint: Equatable, Sendable {
         /// Section indices removed (in pre-update numbering).
         var removed: IndexSet = []
         /// Section indices inserted (in post-update numbering).

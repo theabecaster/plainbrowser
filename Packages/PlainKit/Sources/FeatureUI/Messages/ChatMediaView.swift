@@ -674,9 +674,22 @@ final class ChatProgressRing: UIView {
 /// stand-in first), a play plate and the length for a video, and what waits on it (a download to
 /// tap, "No longer available").
 final class ChatMediaTile: UIView {
+    private static let playImage = UIImage(glyph: .play)
+    private static var captionFonts: [UIContentSizeCategory: UIFont] = [:]
+
+    private static func captionFont(for category: UIContentSizeCategory) -> UIFont {
+        if let font = captionFonts[category] { return font }
+        let font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+            for: .monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+            maximumPointSize: 16
+        )
+        captionFonts[category] = font
+        return font
+    }
+
     let imageView = UIImageView()
     private let playPlate = UIView()
-    private let playGlyph = UIImageView(image: UIImage(glyph: .play))
+    private let playGlyph = UIImageView()
     private let duration = PaddedLabel()
     private let badge = PaddedLabel()
     private(set) var item: ChatMedia?
@@ -695,12 +708,14 @@ final class ChatMediaTile: UIView {
         addSubview(imageView)
         playPlate.backgroundColor = UIColor.black.withAlphaComponent(0.38)
         playPlate.isUserInteractionEnabled = false
+        playGlyph.image = Self.playImage
         playGlyph.tintColor = .white
         playGlyph.contentMode = .center
         playPlate.addSubview(playGlyph)
         addSubview(playPlate)
+        let captionFont = Self.captionFont(for: UITraitCollection.current.preferredContentSizeCategory)
         for label in [duration, badge] {
-            label.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(for: .monospacedDigitSystemFont(ofSize: 11, weight: .semibold), maximumPointSize: 16)
+            label.font = captionFont
             label.textColor = .white
             label.backgroundColor = UIColor.black.withAlphaComponent(0.45)
             label.clipsToBounds = true

@@ -470,6 +470,79 @@ import UIKit
         #expect(!ringShows())
     }
 
+    /// A reused tile computes its VoiceOver label from the newly shown item (never a stale label
+    /// from the item shown before `prepareForReuse`), matching the exact `MessagesWording` text.
+    @MainActor @Test func aReusedTileReadsTheNewItemsLabel() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let dateA = try #require(calendar.date(from: DateComponents(year: 2025, month: 5, day: 10, hour: 12)))
+        let dateB = try #require(calendar.date(from: DateComponents(year: 2026, month: 11, day: 22, hour: 12)))
+        let ben = ChatPerson(id: UUID(), name: "Ben", handle: "ben")
+
+        let mediaA = ChatMedia(
+            id: UUID().uuidString, index: 0, kind: .photo, aspect: 1,
+            file: URL(fileURLWithPath: "/tmp/a.jpg"), state: .ready
+        )
+        let itemA = ChatGalleryItem(
+            id: "tile-a", message: UUID(), sender: Self.ana, isOwn: false,
+            date: dateA, content: .media(mediaA)
+        )
+        let mediaB = ChatMedia(
+            id: UUID().uuidString, index: 0, kind: .video, aspect: 1,
+            file: URL(fileURLWithPath: "/tmp/b.mp4"), durationSeconds: 34, state: .ready
+        )
+        let itemB = ChatGalleryItem(
+            id: "tile-b", message: UUID(), sender: ben, isOwn: false,
+            date: dateB, content: .media(mediaB)
+        )
+
+        let cell = ChatGalleryTileCell(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let pictures = ChatMediaPictures()
+
+        cell.show(itemA, media: mediaA, pictures: pictures, hidden: false, transfer: nil)
+        let formattedDateA = DateFormatter.localizedString(from: dateA, dateStyle: .medium, timeStyle: .none)
+        let expectedA = MessagesWording.galleryPhoto(from: Self.ana.name, date: formattedDateA)
+        #expect(cell.accessibilityLabel == expectedA)
+
+        cell.prepareForReuse()
+        #expect(cell.accessibilityLabel == nil)
+
+        cell.show(itemB, media: mediaB, pictures: pictures, hidden: false, transfer: nil)
+        let formattedDateB = DateFormatter.localizedString(from: dateB, dateStyle: .medium, timeStyle: .none)
+        let expectedB = MessagesWording.galleryVideo(
+            from: ben.name,
+            date: formattedDateB,
+            length: mediaB.durationSeconds.map(MessagesWording.duration) ?? ""
+        )
+        let labelB = try #require(cell.accessibilityLabel)
+        #expect(labelB == expectedB)
+        #expect(!labelB.contains(formattedDateA))
+    }
+
+    /// A fresh tile creates neither a pin plate nor a download ring until needed; pinning creates
+    /// and shows the plate, and unpinning hides it.
+    @MainActor @Test func aNewTileCreatesNoPinPlateOrRingUntilNeeded() throws {
+        let cell = ChatGalleryTileCell(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let pictures = ChatMediaPictures()
+        let item = Self.item("fresh", Self.photo(.ready), pinned: false)
+        let media = try #require(item.media)
+
+        cell.show(item, media: media, pictures: pictures, hidden: false, transfer: nil)
+        cell.layoutIfNeeded()
+
+        #expect(!cell.pinPlateVisibleForTest)
+        #expect(cell.contentView.subviews.count == 1 && cell.contentView.subviews.first === cell.tile)
+        #expect(!cell.contentView.subviews.contains { $0 is ChatProgressRing })
+
+        cell.showPinned(true)
+        #expect(cell.pinPlateVisibleForTest)
+        #expect(cell.contentView.subviews.count == 2)
+        #expect(!cell.contentView.subviews.contains { $0 is ChatProgressRing })
+
+        cell.showPinned(false)
+        #expect(!cell.pinPlateVisibleForTest)
+    }
+
     /// The viewer only grows at its end, in the gallery's order: a photo that became ready
     /// earlier in the order stays out (independent review 1).
     @MainActor @Test func theViewerTakesWhatComesAfterItsLast() throws {
@@ -4314,6 +4387,120 @@ import UIKit
             #expect(allBySection, "applied via section steps")
             #expect(controller.wholeListPassesForTest == passesBefore, "zero whole-list passes")
             #expect(controller.listsReleasedOnMainForTest == 0, "first plan released off main via releaseLater")
+        }
+    }
+
+    /// Two racing off-main landings where the older plan finishes after the newer one apply only
+    /// the newer list once: the 2-section landing calls `dataSource.apply` once (not once per
+    /// section step), and the older snapshot is dropped and released off main without overwriting
+    /// the newer list.
+    @MainActor @Test func twoRacingLandingsApplyOnlyTheNewerListOnce() async throws {
+        let model = MessagesFixtureModel(.media)
+        let chat = MessagesFixtureModel.MediaConversation.photos
+        await model.picturesWritten()
+        model.setHidesMedia(false, for: chat)
+        let sampleFile = try #require(model.messages(in: chat).lazy.flatMap(\.media).compactMap(\.file).first)
+        let november = ChatGalleryRules.Month(year: 2026, month: 11)
+        let baseDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 15, hour: 12)))
+
+        var messages = [ChatMessage]()
+        for index in 0..<6 {
+            let id = UUID()
+            var message = ChatMessage(
+                id: id, sender: model.me, isOwn: true, text: "",
+                date: baseDate.addingTimeInterval(Double(index) * 60), canUnsend: true
+            )
+            message.media = [ChatMedia(
+                id: "\(id.uuidString)/0", index: 0, kind: .photo, aspect: 1, file: sampleFile, state: .ready
+            )]
+            messages.append(message)
+        }
+        model.replaceHistory(messages, in: chat)
+
+        let host = StubHost()
+        host.hidesMedia = false
+        try await withOpenInfo(model, chat, host: host, now: { baseDate }) { controller, _ in
+            defer { controller.releaseHeldOffMainPlansForTest() }
+            try await until(controller, "initial gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && !controller.refreshingForTest
+                    && controller.pageReadsForTest == 0
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+                    && controller.listedForTest.count == 6
+            }
+            await nextMainTurn()
+
+            let sorted = controller.listedForTest.sorted { $0.date > $1.date }
+            try #require(sorted.count == 6)
+            let olderPin = sorted[0]
+            let newerPin = sorted[1]
+
+            let snapshotAppliesBefore = controller.snapshotAppliesForTest
+            let listAppliesBefore = controller.listAppliesCountForTest
+            let passesBefore = controller.wholeListPassesForTest
+            let heldBefore = controller.offMainPlanHeldForTest
+            let droppedBefore = controller.offMainPlansDroppedForTest
+            let appliesBefore = controller.listAppliesForTest.count
+
+            // Hold only the first landing's handoff so the second landing races ahead and applies
+            // first, then let the older plan finish after the newer one.
+            controller.holdsNextOffMainPlanForTest = true
+            model.setGalleryPinned(true, item: olderPin, in: chat)
+            try await until(controller, "older landing plan pauses before handoff") {
+                !controller.refreshingForTest && controller.offMainPlanHeldForTest == heldBefore + 1
+            }
+            #expect(controller.snapshotAppliesForTest == snapshotAppliesBefore, "older plan has not applied while held")
+            #expect(controller.listAppliesCountForTest == listAppliesBefore, "older list has not applied while held")
+
+            model.setGalleryPinned(true, item: newerPin, in: chat)
+            try await until(controller, "newer landing applies before older plan finishes", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && !controller.refreshingForTest
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+                    && controller.listedForTest.contains { $0.id == olderPin.id && $0.isPinned }
+                    && controller.listedForTest.contains { $0.id == newerPin.id && $0.isPinned }
+            }
+            #expect(controller.lastPlanStepSectionsForTest == 2, "newer landing touched two sections (month and pinned)")
+            #expect(controller.snapshotAppliesForTest - snapshotAppliesBefore == 1, "2-section landing applied in one snapshot apply")
+
+            controller.releaseHeldOffMainPlansForTest()
+            try await until(controller, "older plan finishes after newer and is dropped") {
+                controller.offMainPlansDroppedForTest == droppedBefore + 1
+            }
+            await nextMainTurn()
+            controller.view.layoutIfNeeded()
+            controller.collectionView.layoutIfNeeded()
+
+            let olderIntID = try #require(controller.galleryIDs.existingID(for: olderPin.id))
+            let newerIntID = try #require(controller.galleryIDs.existingID(for: newerPin.id))
+            let expectedPinned = await model.galleryPinned(.media, in: chat, includeHidden: true)
+            let expectedPage = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)
+            var expectedByID = [String: ChatGalleryItem]()
+            for item in expectedPinned { expectedByID[item.id] = item }
+            for item in expectedPage.items where expectedByID[item.id] == nil { expectedByID[item.id] = item }
+            let listedByID = Dictionary(uniqueKeysWithValues: controller.listedForTest.map { ($0.id, $0) })
+            #expect(listedByID == expectedByID, "shown list equals the newer model list")
+
+            let pinnedItems = controller.itemIdentifiersForTest(in: .pinned(.media))
+            #expect(pinnedItems.contains(.gallery(olderIntID)) && pinnedItems.contains(.gallery(newerIntID)), "both pinned items stay in .pinned")
+            let monthItems = controller.itemIdentifiersForTest(in: .month(.media, november))
+            #expect(!monthItems.contains(.gallery(olderIntID)) && !monthItems.contains(.gallery(newerIntID)), "both pinned items left the month section")
+            #expect(monthItems.count == 4, "remaining four photos stay in the month section")
+
+            #expect(controller.snapshotAppliesForTest - snapshotAppliesBefore == 1, "racing landing pair ran exactly one dataSource.apply")
+            #expect(controller.listAppliesCountForTest - listAppliesBefore == 1, "older snapshot was never applied")
+            #expect(controller.offMainPlansDroppedForTest == droppedBefore + 1, "older plan was dropped")
+            let landed = Array(controller.listAppliesForTest.dropFirst(appliesBefore))
+            let allBySection = landed.count == 1 && landed.allSatisfy(\.bySection)
+            #expect(allBySection, "newer landing applied through the single incremental off-main snapshot path")
+            #expect(controller.wholeListPassesForTest == passesBefore, "zero whole-list passes on main")
+            #expect(controller.listsReleasedOnMainForTest == 0, "dropped older plan and replaced snapshot released off main")
         }
     }
 

@@ -1263,6 +1263,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 pinMovePhasesForTest = [:]
                 releaseNoteHoldsForTest()
                 releasePinMovePlanHoldsForTest()
+                releaseHeldOffMainPlansForTest()
                 #endif
                 refuseHeld()
                 resumeListApplyWaiters()
@@ -1329,6 +1330,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pinMovePhasesForTest = [:]
         releaseNoteHoldsForTest()
         releasePinMovePlanHoldsForTest()
+        releaseHeldOffMainPlansForTest()
         #endif
         openWhenHere = nil
         lease.revoke()
@@ -1768,11 +1770,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var loadingIDs: [String] = []
         /// The incremental change from the list last applied, whenever every kept section keeps
         /// its relative order (a read again, a pin move, an older page, or a new month inserted
-        /// before existing months): new sections are inserted at their positions and changed
-        /// sections apply their items in order, so a landing on a large gallery avoids a
-        /// whole-list pass on the main thread (lead: under a frame). Nil: the whole snapshot is
-        /// applied.
+        /// before existing months): `snapshot` (built off main) applies once on main using
+        /// `updateHint` so layout re-measures only touched sections without a whole-list pass on
+        /// main (lead: under a frame). Nil: the whole snapshot is applied without a layout hint.
         var steps: [SectionStep]?
+        /// Section-level layout delta (`inserted` / `changed` in post-update section numbering)
+        /// computed off main alongside `steps` so `ChatGalleryGridLayout` re-measures only touched
+        /// sections during the single snapshot apply.
+        var updateHint: ChatGalleryGridLayout.UpdateHint?
         /// Items whose content changed, drawn again in place (with `steps`).
         var redrawn: [Item] = []
         /// The apply this plan was worked out from: `steps` hold only on top of it.
@@ -2193,7 +2198,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             plan.viewerIndex = viewerIndex
             plan.viewerMediaIDs = viewerMediaIDs
         }
-        plan.steps = inputs.applied.flatMap { Self.steps(from: $0, to: snapshot) }
+        if let diff = inputs.applied.flatMap({ Self.stepsAndHint(from: $0, to: snapshot) }) {
+            plan.steps = diff.steps
+            plan.updateHint = diff.hint
+        }
         plan.redrawn = changed
         plan.basis = inputs.basis
         let currentData = data.loaded && !(data.stale && !data.loading)
@@ -2214,6 +2222,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     nonisolated static func steps(
         from old: NSDiffableDataSourceSnapshot<Section, Item>, to new: NSDiffableDataSourceSnapshot<Section, Item>
     ) -> [SectionStep]? {
+        stepsAndHint(from: old, to: new)?.steps
+    }
+
+    private nonisolated static func stepsAndHint(
+        from old: NSDiffableDataSourceSnapshot<Section, Item>, to new: NSDiffableDataSourceSnapshot<Section, Item>
+    ) -> (steps: [SectionStep], hint: ChatGalleryGridLayout.UpdateHint)? {
         let oldSections = old.sectionIdentifiers, newSections = new.sectionIdentifiers
         guard newSections.count >= oldSections.count else { return nil }
         var keptPositions = [Int]()
@@ -2226,6 +2240,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         var insertions = [SectionStep]()
         var insertedSections = [Section]()
+        var insertedIndices = IndexSet()
         var prevKept = -1
         for (keptIndex, pos) in keptPositions.enumerated() {
             let anchor = oldSections[keptIndex]
@@ -2234,6 +2249,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     let section = newSections[idx]
                     insertions.append(.insertSection(section, before: anchor))
                     insertedSections.append(section)
+                    insertedIndices.insert(idx)
                 }
             }
             prevKept = pos
@@ -2243,12 +2259,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 let section = newSections[idx]
                 insertions.append(.insertSection(section, before: nil))
                 insertedSections.append(section)
+                insertedIndices.insert(idx)
             }
         }
         var leaving = [SectionStep](), joining = [SectionStep]()
-        for section in oldSections {
+        var changedIndices = IndexSet()
+        for (keptIndex, section) in oldSections.enumerated() {
             let was = old.itemIdentifiers(inSection: section), now = new.itemIdentifiers(inSection: section)
             guard was != now else { continue }
+            changedIndices.insert(keptPositions[keptIndex])
             let had = Set(was)
             let stays = now.filter(had.contains)
             if stays != was { leaving.append(.setItems(section, stays)) }
@@ -2258,7 +2277,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let items = new.itemIdentifiers(inSection: section)
             if !items.isEmpty { joining.append(.setItems(section, items)) }
         }
-        return insertions + leaving + joining
+        let hint = ChatGalleryGridLayout.UpdateHint(inserted: insertedIndices, changed: changedIndices)
+        return (insertions + leaving + joining, hint)
     }
 
     @concurrent
@@ -2778,6 +2798,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         Task { [weak self] in
             let handoff = await planTask.value
             let note = await noteCost.value
+            #if DEBUG
+            await self?.waitIfNextOffMainPlanHeldForTest()
+            #endif
             guard let self else {
                 handoff.releaseLater()
                 pinMove?.cancel(nil, false)
@@ -2787,6 +2810,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 handoff.releaseLater()
                 pinMove?.cancel(self, false)
                 #if DEBUG
+                self.offMainPlansDroppedForTest += 1
                 if pinMove == nil { self.changedForTest() }
                 #endif
                 return
@@ -3024,7 +3048,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
-    private func applyPlan(_ plan: ListPlan, key: ListKey, animated: Bool, openDeferred: Bool = true) {
+    private func applyPlan(
+        _ plan: ListPlan, key: ListKey, animated: Bool, openDeferred: Bool = true
+    ) {
         var previousSnapshot: NSDiffableDataSourceSnapshot<Section, Item>?
         var steps: [SectionStep]?
         var replacedState: (
@@ -3036,12 +3062,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 #if DEBUG
                 Self.releaseLater((
                     replaced.0, replaced.1, replaced.2, replaced.3, replaced.4, replaced.5,
-                    plan.shownIDs, plan.left, plan.steps, plan.redrawn, plan.releaseProbeForTest
+                    plan.shownIDs, plan.left, plan.steps, plan.updateHint, plan.redrawn, plan.releaseProbeForTest
                 ))
                 #else
                 Self.releaseLater((
                     replaced.0, replaced.1, replaced.2, replaced.3, replaced.4, replaced.5,
-                    plan.shownIDs, plan.left, plan.steps, plan.redrawn
+                    plan.shownIDs, plan.left, plan.steps, plan.updateHint, plan.redrawn
                 ))
                 #endif
             }
@@ -3096,6 +3122,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 if collectionView.collectionViewLayout === gridLayout {
                     gridLayout.clearUpdateHint()
                 }
+                #if DEBUG
+                snapshotAppliesForTest += 1
+                #endif
                 dataSource.apply(plan.snapshot, animatingDifferences: false)
             }
             measurePhase(.deferred) {
@@ -3125,111 +3154,44 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             if namedStepSections > 0 {
                 lastPlanStepSectionsForTest = namedStepSections
             }
-            #endif
-            var baseToApply: NSDiffableDataSourceSnapshot<Section, Item>?
-            var sectionSteps: [(section: Section, items: [Item])] = []
-            measurePhase(.steps) {
-                let hasInteriorInsertion = steps.contains {
-                    if case .insertSection(_, before: let anchor) = $0 { anchor != nil } else { false }
-                }
-                #if DEBUG
-                if hasInteriorInsertion, steps.contains(where: {
-                    if case .insertSection(.month, before: let anchor) = $0 { anchor != nil } else { false }
-                }) {
-                    activeLandingForTest?.kind = "month-rollover"
-                }
-                #endif
-                if hasInteriorInsertion, var base = previousSnapshot {
-                    previousSnapshot = nil
-                    // Insert new sections before their kept anchors (`insertSections(_:beforeSection:)`),
-                    // then apply item updates in step order so no item is ever duplicated.
-                    for step in steps {
-                        switch step {
-                        case .insertSection(let section, before: let anchor):
-                            if let anchor, base.indexOfSection(anchor) != nil {
-                                base.insertSections([section], beforeSection: anchor)
-                            } else {
-                                base.appendSections([section])
-                            }
-                        case .setItems(let section, let items):
-                            let existing = base.itemIdentifiers(inSection: section)
-                            if !existing.isEmpty { base.deleteItems(existing) }
-                            if !items.isEmpty { base.appendItems(items, toSection: section) }
-                        }
-                    }
-                    baseToApply = base
-                } else {
-                    Self.releaseLater(previousSnapshot)
-                    previousSnapshot = nil
-                    // Only the sections that changed or appended at the end, each diffed alone.
-                    var trailing: [Section] = []
-                    var trailingSet = Set<Section>()
-                    var trailingItems: [Section: [Item]] = [:]
-                    var existingSteps: [(section: Section, items: [Item])] = []
-                    for step in steps {
-                        switch step {
-                        case .insertSection(let section, before: _):
-                            trailing.append(section)
-                            trailingSet.insert(section)
-                        case .setItems(let section, let items):
-                            if trailingSet.contains(section) {
-                                trailingItems[section] = items
-                            } else {
-                                existingSteps.append((section, items))
-                            }
-                        }
-                    }
-                    sectionSteps = existingSteps + trailing.map { ($0, trailingItems[$0] ?? []) }
-                }
+            if steps.contains(where: {
+                if case .insertSection(.month, before: let anchor) = $0 { anchor != nil } else { false }
+            }) {
+                activeLandingForTest?.kind = "month-rollover"
             }
-            if let base = baseToApply {
-                baseToApply = nil
-                measurePhase(.apply) {
-                    if collectionView.collectionViewLayout === gridLayout {
-                        gridLayout.clearUpdateHint()
-                    }
-                    dataSource.apply(base, animatingDifferences: animated) { [weak self] in self?.listApplied() }
-                }
-                measurePhase(.steps) {
-                    Self.releaseLater(base)
-                }
+            #endif
+            measurePhase(.steps) {
+                Self.releaseLater(previousSnapshot)
+                previousSnapshot = nil
+            }
+            if steps.isEmpty {
+                listApplied()
             } else {
+                let usesGridLayout = collectionView.collectionViewLayout === gridLayout
                 applyingSectionSteps = true
                 deferredListApplied = false
-                let usesGridLayout = collectionView.collectionViewLayout === gridLayout
-                var sectionCountNow = usesGridLayout ? dataSource.numberOfSections(in: collectionView) : 0
-                for (index, step) in sectionSteps.enumerated() {
-                    let items = measurePhase(.steps) {
-                        var snapshot = NSDiffableDataSourceSectionSnapshot<Item>()
-                        snapshot.append(step.items)
-                        return snapshot
-                    }
-                    measurePhase(.apply) {
-                        if usesGridLayout {
-                            if let existingIndex = dataSource.index(for: step.section) {
-                                gridLayout.setUpdateHint(.init(changed: IndexSet(integer: existingIndex)))
-                            } else {
-                                let insertedIndex = sectionCountNow
-                                sectionCountNow += 1
-                                gridLayout.setUpdateHint(.init(inserted: IndexSet(integer: insertedIndex)))
-                            }
-                        }
-                        if index == sectionSteps.count - 1 {
-                            dataSource.apply(items, to: step.section, animatingDifferences: animated) { [weak self] in
-                                guard let self else { return }
-                                if self.applyingSectionSteps {
-                                    self.deferredListApplied = true
-                                } else {
-                                    self.listApplied()
-                                }
-                            }
+                measurePhase(.apply) {
+                    if usesGridLayout {
+                        if let hint = plan.updateHint {
+                            gridLayout.setUpdateHint(hint)
                         } else {
-                            dataSource.apply(items, to: step.section, animatingDifferences: animated)
+                            gridLayout.clearUpdateHint()
+                        }
+                    }
+                    #if DEBUG
+                    snapshotAppliesForTest += 1
+                    #endif
+                    dataSource.apply(plan.snapshot, animatingDifferences: animated) { [weak self] in
+                        guard let self else { return }
+                        if self.applyingSectionSteps {
+                            self.deferredListApplied = true
+                        } else {
+                            self.listApplied()
                         }
                     }
                 }
                 applyingSectionSteps = false
-                if sectionSteps.isEmpty || deferredListApplied {
+                if deferredListApplied {
                     deferredListApplied = false
                     listApplied()
                 }
@@ -3257,6 +3219,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 if collectionView.collectionViewLayout === gridLayout {
                     gridLayout.clearUpdateHint()
                 }
+                #if DEBUG
+                snapshotAppliesForTest += 1
+                #endif
                 dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in self?.listApplied() }
             }
         }
@@ -5785,6 +5750,27 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         heldPinMovePlans = []
         for continuation in waiting { continuation.resume() }
     }
+    /// When true, the next `applyOffMain` plan pauses after planning and noting (auto-clearing to
+    /// false so a racing newer landing can finish first) until `releaseHeldOffMainPlansForTest()`.
+    var holdsNextOffMainPlanForTest = false
+    private var heldOffMainPlans: [CheckedContinuation<Void, Never>] = []
+    private(set) var offMainPlanHeldForTest = 0
+    private(set) var offMainPlansDroppedForTest = 0
+    private func waitIfNextOffMainPlanHeldForTest() async {
+        guard holdsNextOffMainPlanForTest else { return }
+        holdsNextOffMainPlanForTest = false
+        offMainPlanHeldForTest += 1
+        changedForTest()
+        await withCheckedContinuation { heldOffMainPlans.append($0) }
+    }
+    func releaseHeldOffMainPlansForTest() {
+        holdsNextOffMainPlanForTest = false
+        let waiting = heldOffMainPlans
+        heldOffMainPlans = []
+        for continuation in waiting { continuation.resume() }
+    }
+    /// Cumulative count of `dataSource.apply(...)` calls executed by `applyPlan`.
+    private(set) var snapshotAppliesForTest = 0
     /// Scrolls `id`'s cell on screen and lays out the list so UIKit configures and displays it.
     @discardableResult
     func scrollToItemForTest(_ id: String) -> Bool {
@@ -6178,25 +6164,31 @@ final class ChatGalleryTabsBar: UIView {
 /// One photo or video in the grid: the chat's own tile (`ChatMediaTile`, compact), with the
 /// pin's mark on a scrim so it reads on any picture.
 final class ChatGalleryTileCell: UICollectionViewCell {
+    private static let pinImage = UIImage(
+        systemName: "pin.fill",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+    )
+
+    private struct AccessibilityInfo {
+        var date: Date
+        var senderName: String
+        var isOwn: Bool
+        var kind: ChatMedia.Kind
+        var durationSeconds: Double?
+    }
+
     let tile = ChatMediaTile()
-    private let pinPlate = UIView()
-    private let pinGlyph = UIImageView(image: UIImage(systemName: "pin.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)))
+    private var pinPlate: UIView?
+    private var pinGlyph: UIImageView?
     private var media: ChatMedia?
+    private var accessibilityInfo: AccessibilityInfo?
     /// A download under way: the chat's ring over the tile (design §5.2).
-    private let ring = ChatProgressRing()
+    private var ring: ChatProgressRing?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         tile.isCompact = true
         contentView.addSubview(tile)
-        ring.isHidden = true
-        contentView.addSubview(ring)
-        pinPlate.backgroundColor = UIColor.black.withAlphaComponent(0.45)
-        pinPlate.isUserInteractionEnabled = false
-        pinGlyph.tintColor = .white
-        pinGlyph.contentMode = .center
-        pinPlate.addSubview(pinGlyph)
-        contentView.addSubview(pinPlate)
         isAccessibilityElement = true
         accessibilityTraits = [.button, .image]
         accessibilityIdentifier = "chat.gallery.tile"
@@ -6205,24 +6197,48 @@ final class ChatGalleryTileCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override var accessibilityLabel: String? {
+        get {
+            guard let info = accessibilityInfo else { return super.accessibilityLabel }
+            let date = DateFormatter.localizedString(from: info.date, dateStyle: .medium, timeStyle: .none)
+            let sender = info.isOwn ? MessagesWording.youName : info.senderName
+            return info.kind == .video
+                ? MessagesWording.galleryVideo(from: sender, date: date, length: info.durationSeconds.map(MessagesWording.duration) ?? "")
+                : MessagesWording.galleryPhoto(from: sender, date: date)
+        }
+        set {
+            super.accessibilityLabel = newValue
+        }
+    }
+
     func show(_ item: ChatGalleryItem, media: ChatMedia, pictures: ChatMediaPictures, hidden: Bool, transfer: Double?) {
         cancelled = false
         self.media = media
         tile.show(media, pictures: pictures, radius: 0)
         tile.isHidden = hidden
-        ring.isHidden = hidden || media.state != .loading
-        setTransfer(transfer)
-        let date = DateFormatter.localizedString(from: item.date, dateStyle: .medium, timeStyle: .none)
-        let sender = item.isOwn ? MessagesWording.youName : item.sender.name
-        accessibilityLabel = media.kind == .video
-            ? MessagesWording.galleryVideo(from: sender, date: date, length: media.durationSeconds.map(MessagesWording.duration) ?? "")
-            : MessagesWording.galleryPhoto(from: sender, date: date)
+        if !hidden && media.state == .loading {
+            ensureRing().isHidden = false
+            setTransfer(transfer)
+        } else {
+            ring?.isHidden = true
+        }
+        accessibilityInfo = AccessibilityInfo(
+            date: item.date,
+            senderName: item.sender.name,
+            isOwn: item.isOwn,
+            kind: media.kind,
+            durationSeconds: media.durationSeconds
+        )
         showPinned(item.isPinned)
     }
 
     /// Flips the tile's pin badge and accessibility value in place without reconfiguring the tile.
     func showPinned(_ pinned: Bool) {
-        pinPlate.isHidden = !pinned
+        if pinned {
+            ensurePinPlate().isHidden = false
+        } else {
+            pinPlate?.isHidden = true
+        }
         accessibilityValue = [
             pinned ? MessagesWording.pinned : nil,
             media?.state == .remote ? MessagesWording.tapToLoad : media?.state == .unavailable ? MessagesWording.noLongerAvailable : nil,
@@ -6230,7 +6246,7 @@ final class ChatGalleryTileCell: UICollectionViewCell {
     }
 
     #if DEBUG
-    var pinPlateVisibleForTest: Bool { !pinPlate.isHidden }
+    var pinPlateVisibleForTest: Bool { pinPlate.map { !$0.isHidden } ?? false }
     #endif
 
     /// The picture's load was cancelled as the tile left the screen (`cancel`): shown again,
@@ -6244,26 +6260,74 @@ final class ChatGalleryTileCell: UICollectionViewCell {
 
     /// How far the download has come, 0 to 1; nil while it starts (a short arc turns).
     func setTransfer(_ fraction: Double?) {
-        guard !ring.isHidden else { return }
+        guard let ring, !ring.isHidden else { return }
         ring.set(fraction)
+    }
+
+    private func ensurePinPlate() -> UIView {
+        if let pinPlate { return pinPlate }
+        let plate = UIView()
+        plate.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        plate.isUserInteractionEnabled = false
+        let glyph = UIImageView(image: Self.pinImage)
+        glyph.tintColor = .white
+        glyph.contentMode = .center
+        plate.addSubview(glyph)
+        contentView.addSubview(plate)
+        pinPlate = plate
+        pinGlyph = glyph
+        layoutPinPlate()
+        return plate
+    }
+
+    private func ensureRing() -> ChatProgressRing {
+        if let ring { return ring }
+        let ring = ChatProgressRing()
+        ring.isHidden = true
+        if let pinPlate {
+            contentView.insertSubview(ring, belowSubview: pinPlate)
+        } else {
+            contentView.addSubview(ring)
+        }
+        self.ring = ring
+        layoutRing()
+        return ring
+    }
+
+    private func layoutPinPlate() {
+        guard let pinPlate else { return }
+        let side: CGFloat = 20
+        pinPlate.frame = CGRect(x: contentView.bounds.maxX - side - 6, y: 6, width: side, height: side)
+        pinPlate.layer.cornerRadius = side / 2
+        pinGlyph?.frame = pinPlate.bounds
+    }
+
+    private func layoutRing() {
+        guard let ring else { return }
+        // The chat's play plate's size: a third of the tile, 44 pt at most.
+        let ringSide = min(44, contentView.bounds.width * 0.36)
+        ring.frame = CGRect(
+            x: contentView.bounds.midX - ringSide / 2,
+            y: contentView.bounds.midY - ringSide / 2,
+            width: ringSide,
+            height: ringSide
+        )
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         tile.frame = contentView.bounds
-        let side: CGFloat = 20
-        pinPlate.frame = CGRect(x: contentView.bounds.maxX - side - 6, y: 6, width: side, height: side)
-        pinPlate.layer.cornerRadius = side / 2
-        pinGlyph.frame = pinPlate.bounds
-        // The chat's play plate's size: a third of the tile, 44 pt at most.
-        let ringSide = min(44, contentView.bounds.width * 0.36)
-        ring.frame = CGRect(x: contentView.bounds.midX - ringSide / 2, y: contentView.bounds.midY - ringSide / 2, width: ringSide, height: ringSide)
+        layoutPinPlate()
+        layoutRing()
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         tile.isHidden = false
-        ring.isHidden = true
+        ring?.isHidden = true
+        pinPlate?.isHidden = true
+        accessibilityInfo = nil
+        media = nil
         alpha = 1
     }
 }

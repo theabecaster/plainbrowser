@@ -248,10 +248,10 @@ func TestHistoryForgetCap(t *testing.T) {
 	e.gateOff()
 	ana, _, tok := e.signUp("ana")
 	a1 := ana.first(tok)
-	// One id forgotten 100 days ago, and the count at the cap.
+	// One id forgotten 100 days ago (relative to the harness clock), and the count at the cap.
 	old := recordID()
 	e.exec(`INSERT INTO history_logs (account_id, forgotten) VALUES ($1, 200000)`, ana.account)
-	e.exec(`INSERT INTO history_forgotten (account_id, record_id, forgotten_at) VALUES ($1, $2, now() - interval '100 days')`, ana.account, old)
+	e.exec(`INSERT INTO history_forgotten (account_id, record_id, forgotten_at) VALUES ($1, $2, $3)`, ana.account, old, e.clock.Now().Add(-100*24*time.Hour))
 	// A stored record to forget at the cap.
 	kept, gone := recordID(), recordID()
 	e.want(e.call("POST", "/v1/history/records", a1.token, histBody(histRec{kept, historyBlob(45, 1)}, histRec{gone, historyBlob(45, 2)})), 200, "")

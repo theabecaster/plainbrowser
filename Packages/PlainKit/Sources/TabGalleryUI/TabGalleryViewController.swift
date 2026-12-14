@@ -954,26 +954,23 @@ public final class TabGalleryViewController: UIViewController {
     }
 
     /// Tracks one close's `gallery.cardClose` interval until both its reflow and every departing
-    /// card's flight (or Reduce Motion fade) have finished, or an early return ends it at once.
-    private func beginCardClose(state: OSSignpostIntervalState) -> (enter: () -> Void, leave: () -> Void, finishNow: () -> Void) {
+    /// card's flight (or Reduce Motion fade) have finished.
+    private func beginCardClose(state: OSSignpostIntervalState) -> (enter: () -> Void, leave: () -> Void) {
         pendingCardCloses += 1
         var remaining = 1
         var ended = false
-        let finishNow = { [weak self] in
+        let enter = {
+            remaining += 1
+        }
+        let leave = { [weak self] in
             guard !ended else { return }
+            remaining -= 1
+            guard remaining == 0 else { return }
             ended = true
             self?.pendingCardCloses -= 1
             Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
         }
-        let enter = {
-            remaining += 1
-        }
-        let leave = {
-            guard !ended else { return }
-            remaining -= 1
-            if remaining == 0 { finishNow() }
-        }
-        return (enter, leave, finishNow)
+        return (enter, leave)
     }
 
     /// Closes a tab: its card rises away (keeping the swipe's velocity when swiped), the cards
@@ -995,7 +992,7 @@ public final class TabGalleryViewController: UIViewController {
         dataSource.closeTab(id)
         if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
             reloadTabs(animated: false)
-            close.finishNow()
+            close.leave()
             listEmptied(offersReopen: offersReopen)
             return
         }
@@ -1023,7 +1020,7 @@ public final class TabGalleryViewController: UIViewController {
         dataSource.closeSplit(splitID)
         if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
             reloadTabs(animated: false)
-            close.finishNow()
+            close.leave()
             listEmptied(offersReopen: offersReopen)
             return
         }

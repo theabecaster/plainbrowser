@@ -404,7 +404,14 @@ extension BrowserViewController {
         }
         // Into private or out of it: the page area's picture as it is now, crossfading into the
         // other mode once the tab is on screen (`endModeCrossfade`).
-        let modeCover = tab.isPrivate != showsPrivateMode ? beginModeCrossfade() : nil
+        let modeCover: UIView?
+        if tab.isPrivate != showsPrivateMode {
+            // A cover from the other mode must never stay over this one.
+            tabsUI.closeCovers.removeAll()
+            modeCover = beginModeCrossfade()
+        } else {
+            modeCover = nil
+        }
         defer { if let modeCover { endModeCrossfade(modeCover) } }
         // The tab left stays, an empty one too: it is a tab (state rules, principle 7).
         // One window, one mode: a tab of the other kind shows alone and the split stays an entry

@@ -245,6 +245,25 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertEqual(gallery.pendingCardCloses, 0)
     }
 
+    /// Closing the last card empties the list without ending `gallery.cardClose` early: the
+    /// interval stays open until the departing card's flight finishes.
+    func testTheLastCardsCloseIntervalWaitsForItsFlight() throws {
+        let data = TabGalleryDemoData(count: 1, selectedIndex: 0)
+        let gallery = show(data)
+        let only = data.tabs[0].id
+        let card = try XCTUnwrap(gallery.cards[only])
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+
+        gallery.closeTab(only)
+        XCTAssertTrue(data.tabs.isEmpty)
+        XCTAssertTrue(card.isLeaving)
+        XCTAssertEqual(gallery.pendingCardCloses, 1)
+
+        gallery.settleDeparturesForTesting()
+        XCTAssertFalse(card.isLeaving)
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+    }
+
     func testTransitionZoomsTheGalleryAroundTheCard() async {
         let data = TabGalleryDemoData(count: 10, selectedIndex: 6)
         let gallery = show(data)

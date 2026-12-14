@@ -94,6 +94,10 @@ extension FixedChoices {
     /// tries over about 15 minutes instead of one every 15 s for ever (battery). After the last,
     /// history waits until the app comes back to the foreground.
     public static let messagesHistoryRetryBackoff: [TimeInterval] = [15, 30, 60, 120, 240, 480]
+    /// Maximum encoded size of records sent in one history upload (`POST /v1/history/records`).
+    /// The server takes at most 4 MiB per history upload (`historyBodyLimit`), and records are
+    /// base64 in JSON; 3 MiB of encoded records leaves room for the JSON around them.
+    public static let messagesHistoryUploadBodyBytes = 3 << 20
     /// An item the outbox could not deliver for this long shows "Not Delivered" with Retry
     /// instead of "Sending" forever. The server refuses a bundle older than 30 days anyway; a
     /// person wants to know within minutes.

@@ -2,6 +2,9 @@ import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
+#if DEBUG
+import SQLite3
+#endif
 
 // The history log (docs/messages-account-data.md §4, protocol §9C, api §4C): every envelope the
 // account's devices accept, sealed under the account's history key and kept once by the server.
@@ -153,6 +156,12 @@ extension MessagesEngine {
         }
     }
 
+    /// Estimated wire size of one sealed record in a history upload's JSON body: the base64
+    /// lengths of its id and blob plus 32 bytes for the JSON around them.
+    nonisolated static func historyRecordEncodedBytes(id: Data, blob: Data) -> Int {
+        4 * ((id.count + 2) / 3) + 4 * ((blob.count + 2) / 3) + 32
+    }
+
     /// One pass, bound to the session it began under: its store, its keys, and the token of that
     /// session only. A pass that outlives a Sign Out (Sign Out waits for it at most
     /// `messagesSignOutFlushWait`) stops at its next step, so it never seals with one account's
@@ -173,11 +182,15 @@ extension MessagesEngine {
             var upload = [HistoryWire.Record]()
             var uploadedIDs = [Data]()
             var broken = [Data]()
+            var uploadBytes = 0
             for row in rows {
                 guard let record = HistoryRecord.parse(row.plain), let sealed = try? keys.sealRecord(record), sealed.id == row.id else {
                     broken.append(row.id)
                     continue
                 }
+                let cost = Self.historyRecordEncodedBytes(id: sealed.id, blob: sealed.blob)
+                if !upload.isEmpty, uploadBytes + cost > FixedChoices.messagesHistoryUploadBodyBytes { break }
+                uploadBytes += cost
                 upload.append(HistoryWire.Record(id: Wire.B64(sealed.id), blob: Wire.B64(sealed.blob)))
                 uploadedIDs.append(row.id)
             }
@@ -208,11 +221,19 @@ extension MessagesEngine {
         if forgetsOK { scope?.historyRetry.succeeded(.flush) }
     }
 
+    /// True when every forget waiting went up (or none waited); false when a read or write failed
+    /// (a retry is scheduled) or the server did not take a batch (it waits for the next flush).
     private func flushForgets(_ startStore: SessionStore) async -> Bool {
         guard let s = scope else { return true }
         for _ in 0..<100 {
             guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return true }
-            let ids = (try? await readStore.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }) ?? []
+            let ids: [Data]
+            do {
+                ids = try await readStore.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }
+            } catch {
+                retryHistoryAfterWriteFailure(flush: true, error: error)
+                return false
+            }
             guard s.live, !ids.isEmpty else { break }
             do {
                 try await api.run("POST", "/v1/history/forget", token: token, body: HistoryWire.Forget(ids: ids.map { Wire.B64($0) }))
@@ -225,7 +246,7 @@ extension MessagesEngine {
                 // (an unsend's included).
                 let status = error.status ?? 0
                 let refused = error.code == "history_full" || ((400..<500).contains(status) && ![401, 403, 408, 429].contains(status))
-                guard refused else { return true }
+                guard refused else { return false }
                 Self.log.error("history: a forget batch was refused (\(Self.publicCode(error.code), privacy: .public)); dropped")
             }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return true }
@@ -378,9 +399,23 @@ extension MessagesEngine {
 
     /// Once after an upgrade from a build that skipped deletion records (`m10.deleted-for-me`):
     /// the log is read again from the start for kind 4 only, whatever was seen. Resumes where it
-    /// stopped; done when it reaches the head.
+    /// stopped; done when it reaches the head. False when a store read or write failed and a retry
+    /// is scheduled.
     private func rescanDeletions(_ keys: AccountData.Keys, touched: inout Set<ID16>) async -> Bool {
-        guard let s = scope, let startStore = s.store, ((try? await startStore.read { db in try db.engineValue("history.rescan-deletions") }) ?? nil) != nil else { return true }
+        guard let s = scope, let startStore = s.store else { return true }
+        do {
+            #if DEBUG
+            if historyRescanFlagReadFailuresRemaining > 0 {
+                historyRescanFlagReadFailuresRemaining -= 1
+                throw DatabaseError(resultCode: SQLITE_BUSY)
+            }
+            #endif
+            let flag = try await startStore.read { db in try db.engineValue("history.rescan-deletions") }
+            guard flag != nil else { return true }
+        } catch {
+            retryHistoryAfterWriteFailure(flush: false, error: error)
+            return false
+        }
         var writeOK = true
         for _ in 0..<10_000 {
             guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return true }
@@ -396,11 +431,13 @@ extension MessagesEngine {
             for stored in page.records {
                 guard case .record(.deleted(let d)) = keys.openRecord(id: stored.id.data, blob: stored.blob.data) else { continue }
                 // Not stored: the rescan stops before this page and starts it again next time.
-                guard let applied = try? await applyDeleted(d, id: stored.id.data) else {
+                do {
+                    if try await applyDeleted(d, id: stored.id.data) { touched.insert(d.conversation) }
+                } catch {
+                    retryHistoryAfterWriteFailure(flush: false, error: error)
                     await publishHistory(touched)
-                    return true
+                    return false
                 }
-                if applied { touched.insert(d.conversation) }
             }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return true }
             let through = page.records.last?.pos ?? cursor
@@ -578,7 +615,7 @@ extension MessagesEngine {
         }
     }
 
-    /// True when the pass read the log to its head.
+    /// True when the pass read the log to its head and applied what it read.
     private func readHistoryOnce() async -> Bool {
         guard let store, let keys = accountDataKeys() else { return false }
         historyRefreshed = []
@@ -591,7 +628,7 @@ extension MessagesEngine {
         if complete { rescanOK = await rescanDeletions(keys, touched: &touched) }
         await recountRestored(touched)
         if complete && rescanOK { scope?.historyRetry.succeeded(.read) }
-        return complete
+        return complete && rescanOK
     }
 
     /// The parked records first, then the log from the cursor to its head. False when it stopped

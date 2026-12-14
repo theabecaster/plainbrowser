@@ -78,6 +78,13 @@ New items go under "Open" or "New".
   Core Animation trace on that row) and make it settle, or have captures under Reduce Motion run at
   normal speed. Until then the Reduce Motion close (a 0.2 s `Motion.crossfade`) is covered by
   `PageCloseCoversTests` and the strip and sidebar layout tests, not by a strip.
+- **The strip close shows a stray outlined box for about one frame.** In the iPad frame strip,
+  closing the selected tab C beside B: around the midpoint (frame 7 of 11), a second outlined box
+  with a × sits inside B's widening frame. It is not C's: everything C draws (outline, plate,
+  title, ×) lives in its `contentView`, which has already faded by then. It is most likely B's own
+  outline caught mid-relayout while B's width animates. Fix: trace what draws it (an Instruments
+  Core Animation capture of the strip close, or slowed frames with view debugging), then keep B's
+  outline in step with its frame.
 
 ### Matrix tooling on test Mac 2 (2026-12-14, tab-close-motion)
 

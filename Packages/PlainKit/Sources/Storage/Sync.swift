@@ -1308,7 +1308,12 @@ extension AppDatabase {
             }
         }
         if hasHistory {
-            return try await historyRecorder.afterBufferedWrites(run)
+            let applied = Mutex<[SyncAppliedProfile]>([])
+            try await historyRecorder.afterBufferedWrites { writer in
+                let result = try await run(writer)
+                applied.withLock { $0 = result }
+            }
+            return applied.withLock { $0 }
         }
         return try await run(writer)
     }

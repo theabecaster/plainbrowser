@@ -68,6 +68,26 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   no buttons. If this ever needs to end sooner, it is a model change first: a §13.4 row (for
   example `8evicted`), state for "previously held", a reducer action that evicts the fold, and
   explorer and differential coverage.
+- **Countdowns server: durable repairs for unknown channel outcomes (lead, 2026-12-13, blocks the
+  countdowns merge):** the publisher stores no per-channel send intent before an APNs call, and
+  records acceptance only for ends. An update that times out is retried as an ordinary job, with no
+  durable repair (§13.5, publisher step 2). If the old request reaches APNs after a newer update
+  succeeded, the older payload can become the channel's stored message, and no repair is due to fix
+  it. Fix in its own small lane right after L3, before countdowns lands. Persist the per-channel
+  intent (stamp) before the call, record acceptance against that stamp, keep repairs due for
+  unresolved intents, and preserve them through account teardown (row 9). Codex L3a round 1,
+  finding 12.
+- **Countdowns server, minor publisher notes (Codex L3a round 1, 2026-12-13, not stop-rule):**
+  (1) rotating a device's activity token between target discovery and the start fence marks the
+  device ineligible for that countdown; it should use the current token, and restart channel
+  preparation if the environment changed (update the test that expects rejection). (2) A target's
+  message push is made passive at once, with no 10 s disposition hold; a delayed start can still
+  run minutes later. Add the durable hold, and check both deadlines in the start transaction
+  (§13.5). (3) An ordinary retract without countdown metadata never reaches the countdown change
+  handler. Resolve the countdown by conversation, sender and retracted `seq` in the bundle
+  transaction. (4) Admission does not take the specified sender and device advisory locks before
+  counting quotas, so two starts in different chats can both take the last place. Take the ordered
+  locks first, and skip admission when no device qualifies.
 
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the

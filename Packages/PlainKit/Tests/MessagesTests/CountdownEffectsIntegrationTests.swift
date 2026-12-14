@@ -848,6 +848,7 @@ import Testing
             tappedWallMs: UInt64,
             preallocatedLc: Int64?,
             plainReaction: CountdownPlainReactionPayload?,
+            cantReminderRemoval: CountdownCantReminderRemoval?,
             expectedOwnership: CountdownOpOwnership?
         ) async -> CountdownJournalEntry? {
             await base.appendJournalTap(
@@ -862,6 +863,7 @@ import Testing
                 tappedWallMs: tappedWallMs,
                 preallocatedLc: preallocatedLc,
                 plainReaction: plainReaction,
+                cantReminderRemoval: cantReminderRemoval,
                 expectedOwnership: expectedOwnership
             )
         }
@@ -1114,6 +1116,7 @@ import Testing
             tappedWallMs: UInt64,
             preallocatedLc: Int64?,
             plainReaction: CountdownPlainReactionPayload?,
+            cantReminderRemoval: CountdownCantReminderRemoval?,
             expectedOwnership: CountdownOpOwnership?
         ) async -> CountdownJournalEntry? {
             await base.appendJournalTap(
@@ -1128,6 +1131,7 @@ import Testing
                 tappedWallMs: tappedWallMs,
                 preallocatedLc: preallocatedLc,
                 plainReaction: plainReaction,
+                cantReminderRemoval: cantReminderRemoval,
                 expectedOwnership: expectedOwnership
             )
         }
@@ -5556,6 +5560,67 @@ import Testing
         // Release Ben's queue so both countdowns land: promotion runs in one transaction per key
         // in ascending lc order; `key1` sends `.going` then `.late` (final `.late`), while `keyVoid`
         // settles `.ignored` (Q2, never `.refused`) and clears its stop.
+        // F10: capture the committed promotion state at the exact message-arrival SQLite transaction
+        // boundary (via `applyAfterCommit`, BEFORE any runner `.promote` pass or outbox send runs)
+        // to prove BOTH unread actions promoted atomically in ascending `lc` order.
+        final class PromotionCommitBox: @unchecked Sendable {
+            struct Snapshot: Sendable {
+                var actionsUnread: [Bool]
+                var outboxClientIDs: [ID16]
+                var outboxLcs: [Int64]
+            }
+            private let lock = NSLock()
+            private var value: Snapshot?
+            var snapshot: Snapshot? { lock.lock(); defer { lock.unlock() }; return value }
+            func recordIfEmpty(_ snap: Snapshot) {
+                lock.lock(); defer { lock.unlock() }
+                if value == nil { value = snap }
+            }
+        }
+        let commitBox = PromotionCommitBox()
+        let expectedFirstClient = unread1[0].clientID
+        let expectedSecondClient = unread1[1].clientID
+        let expectedFirstLc = unread1[0].action.lc
+        let expectedSecondLc = unread1[1].action.lc
+        await ben.engine.setApplyAfterCommit {
+            guard commitBox.snapshot == nil else { return }
+            let captured: PromotionCommitBox.Snapshot? = try? await benStore.read { db in
+                let hasCountdown = try db.int(
+                    "SELECT 1 FROM countdown WHERE client_id = ? LIMIT 1",
+                    [msgID1.bytes]
+                ) != nil
+                guard hasCountdown else { return nil }
+                let actions = try CountdownActionStore.readStoredActions(accountTag: benTag, key: key1, in: db)
+                let outboxRows = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT client_id, countdown_action_lc
+                        FROM outbox
+                        WHERE kind = 3 AND countdown_action_lc IS NOT NULL
+                        ORDER BY id ASC
+                        """
+                )
+                var outClients: [ID16] = []
+                var outLcs: [Int64] = []
+                for row in outboxRows {
+                    if let cid = ID16(blob: row["client_id"] as Data),
+                       let lc = row["countdown_action_lc"] as Int64?
+                    {
+                        outClients.append(cid)
+                        outLcs.append(lc)
+                    }
+                }
+                return PromotionCommitBox.Snapshot(
+                    actionsUnread: actions.map { $0.action.unread },
+                    outboxClientIDs: outClients,
+                    outboxLcs: outLcs
+                )
+            }
+            if let captured {
+                commitBox.recordIfEmpty(captured)
+            }
+        }
+
         await server.release("GET /v1/queue")
         await ben.engine.setActive(true)
         try await eventually("Ana and Ben settle on Late for key1") {
@@ -5568,6 +5633,49 @@ import Testing
             return actions.first?.unread == false && actions.first?.sentState == .ignored
         }
         await runner.waitUntilSettled()
+        await ben.engine.setApplyAfterCommit(nil)
+
+        // F10 assertions:
+        // 1. Both unread actions promoted atomically inside `id1`'s message-arrival SQLite
+        //    transaction (already `unread == false` and both enqueued in `outbox` in ascending `lc`
+        //    order at `applyAfterCommit`, before any separate runner `.promote` transaction).
+        let commitSnap = try #require(commitBox.snapshot)
+        #expect(commitSnap.actionsUnread == [false, false])
+        #expect(commitSnap.outboxClientIDs == [expectedFirstClient, expectedSecondClient])
+        #expect(commitSnap.outboxLcs == [expectedFirstLc, expectedSecondLc])
+
+        // 2. Both `.going` and `.late` were ACTUALLY posted to `/v1/bundles` in strict `lc` order
+        //    and both landed in `countdown_event` with `seq(going) < seq(late)`.
+        let postedIDs = await server.postedBundleClientIDs
+        let firstPostedIndexOpt = postedIDs.firstIndex(of: expectedFirstClient)
+        let secondPostedIndexOpt = postedIDs.firstIndex(of: expectedSecondClient)
+        let firstPostedIndex = try #require(firstPostedIndexOpt)
+        let secondPostedIndex = try #require(secondPostedIndexOpt)
+        #expect(firstPostedIndex < secondPostedIndex)
+
+        let landedEvents = try await benStore.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT client_id, seq, answer
+                    FROM countdown_event
+                    WHERE account = ? AND target_client = ? AND seq IS NOT NULL
+                    ORDER BY seq ASC
+                    """,
+                arguments: [benAccountStr, msgID1.bytes]
+            ).compactMap { row -> (clientID: ID16, seq: Int64, answer: String?)? in
+                guard let cid = ID16(blob: row["client_id"] as Data),
+                      let seq = row["seq"] as Int64?
+                else { return nil }
+                return (cid, seq, row["answer"] as String?)
+            }
+        }
+        try #require(landedEvents.count == 2)
+        #expect(landedEvents[0].clientID == expectedFirstClient)
+        #expect(landedEvents[0].answer == CountdownAnswer.going.rawValue)
+        #expect(landedEvents[1].clientID == expectedSecondClient)
+        #expect(landedEvents[1].answer == CountdownAnswer.late.rawValue)
+        #expect(landedEvents[0].seq < landedEvents[1].seq)
 
         let promoted1 = try await CountdownActionStore.readActions(accountTag: benTag, key: key1, from: benStore)
         let promotedVoid = try await CountdownActionStore.readActions(accountTag: benTag, key: keyVoid, from: benStore)
@@ -6301,8 +6409,20 @@ import Testing
             try #require(inSettled != nil)
         }
         try await eventually("Ben's In self-copy lands") {
+            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)) ?? []
+            guard let first = actions.first, let clientID = ID16(uuidString: first.clientID) else { return false }
+            let eventLanded = (try? await benStore.read { db in
+                try db.int(
+                    "SELECT 1 FROM countdown_event WHERE account = ? AND client_id = ? AND seq IS NOT NULL AND at IS NOT NULL LIMIT 1",
+                    [benAccountStr, clientID.bytes]
+                ) != nil
+            }) ?? false
+            guard eventLanded else { return false }
+            let snap = await facts.snapshot()
+            guard let fold = snap.foldsByKey[key] else { return false }
+            let outcome = CountdownOrder.outcome(action: first, fold: fold.orderState.fold)
             let item = await countdown(ben, id, in: group)
-            return item?.myAnswer == .going
+            return outcome == .landed && item?.myAnswer == .going
         }
         let pendingBefore = notifications.pendingSnapshot()
         let liveBefore = activityKit.liveSnapshot()
@@ -8126,6 +8246,317 @@ import Testing
         #expect(outboxAfter == nil)
 
         await coldEngine.closeStore()
+        await ana.engine.setActive(false)
+    }
+
+    /// F8 pin: when SQLite commits a drained journal tap and the process crashes before trimming
+    /// the journal entry, replaying `drainCountdownJournalEntry` with the same `(account_tag, lc)`
+    /// MUST check idempotency before mutating `reaction` so `reaction.client_id`, `outbox.client_id`,
+    /// and `countdown_action.client_id` all keep the original client ID.
+    @Test func f8_crashReplayDoesNotOverwriteReactionClientID() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-f8-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        await ben.engine.attachCountdownIntakeJournal(journal)
+
+        let id = await sendCountdown(ana, "Replay idempotency", seconds: 600, in: group)
+        try await eventually("F8 countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdOpt = await countdown(ben, id, in: group)
+        let cd = try #require(cdOpt)
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, ensuringIn: benPair.secrets))
+        let benStoreOpt = await ben.engine.store
+        let benStore = try #require(benStoreOpt)
+
+        // Keep outbox paused so the first drain's reaction and outbox rows stay inspectable.
+        await ben.engine.setActive(false)
+        let nowMs = await ben.engine.serverNowMs
+        let entry = try await journal.appendTap(
+            accountTag: benTag,
+            key: cd.key,
+            answer: .going,
+            momentServerMs: nowMs,
+            tappedWallMs: nowMs
+        )
+        _ = try await CountdownActionStore.recordQueueReadCompletion(
+            accountTag: benTag,
+            readLc: entry.lc + 1,
+            reachedHead: true,
+            in: benStore
+        )
+
+        // 1. First drain commits `countdown_action`, `outbox`, and `reaction` under one client ID.
+        let firstOutcome = await ben.engine.drainCountdownJournalEntry(
+            entry,
+            accountTag: benTag,
+            expectedOwnership: nil,
+            hasOwnDeliveredRow: false
+        )
+        var firstAccepted = false
+        if case .drained(_, let accepted, _, let enqueued) = firstOutcome {
+            firstAccepted = accepted && enqueued
+        }
+        #expect(firstAccepted == true)
+
+        let originalAction = try await benStore.read { db in
+            try CountdownActionStore.readStoredAction(accountTag: benTag, lc: entry.lc, in: db)
+        }
+        let storedAction = try #require(originalAction)
+        let originalClientID = storedAction.clientID
+
+        let reactionClientBefore = try await benStore.read { db -> ID16? in
+            let blob = try Data.fetchOne(
+                db,
+                sql: "SELECT client_id FROM reaction WHERE answer = ? LIMIT 1",
+                arguments: [CountdownAnswer.going.rawValue]
+            )
+            return ID16(blob: blob)
+        }
+        #expect(reactionClientBefore == originalClientID)
+
+        // 2. Crash before journal trim -> replay the exact same journal entry.
+        let replayOutcome = await ben.engine.drainCountdownJournalEntry(
+            entry,
+            accountTag: benTag,
+            expectedOwnership: nil,
+            hasOwnDeliveredRow: false
+        )
+        var replayDrainedWithoutEnqueue = false
+        if case .drained(_, let accepted, _, let enqueued) = replayOutcome {
+            replayDrainedWithoutEnqueue = accepted && !enqueued
+        }
+        #expect(replayDrainedWithoutEnqueue == true)
+
+        let reactionClientAfter = try await benStore.read { db -> ID16? in
+            let blob = try Data.fetchOne(
+                db,
+                sql: "SELECT client_id FROM reaction WHERE answer = ? LIMIT 1",
+                arguments: [CountdownAnswer.going.rawValue]
+            )
+            return ID16(blob: blob)
+        }
+        let outboxClientsAfter = try await benStore.read { db in
+            try Data.fetchAll(db, sql: "SELECT client_id FROM outbox WHERE countdown_action_lc = ?", arguments: [entry.lc])
+                .compactMap(ID16.init(blob:))
+        }
+        let actionCountAfter = try await benStore.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_action WHERE account_tag = ?", arguments: [benTag]) ?? -1
+        }
+        #expect(reactionClientAfter == originalClientID)
+        #expect(outboxClientsAfter == [originalClientID])
+        #expect(actionCountAfter == 1)
+
+        await ana.engine.setActive(false)
+    }
+
+    /// F13 pin: a remote `.block` queue row commits `INSERT INTO block`, `commitQueue`, and the
+    /// sender suppression cut (`countdown_cut`) in ONE atomic SQLite transaction. Capturing the
+    /// database immediately at `applyAfterCommit` (simulating process death right after SQLite
+    /// commits and before post-commit code runs), reopening, and unblocking the sender MUST keep
+    /// the prior `In` suppressed without re-arming a reminder.
+    @Test func f13_committedBlockPreservesSuppressionCutAcrossCrashBeforePostCommit() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-f13-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let crashDir = tempDir.appending(path: "ben-crash", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let anaAccountStr = await ana.accountID
+
+        // Ensure Ana and Ben share both a DM (so `affectedDMs` triggers `applyAfterCommit` on
+        // `.block`) and a group hosting Ana's countdown.
+        let dmID = try await ana.engine.openConversation(withAccount: benAccountStr)
+        let anaNow = await ana.engine.nowMs
+        let dmPingID = Identifiers.makeClientID(nowMs: anaNow).uuidString
+        await ana.engine.send(OutgoingMessage(text: "dm ping"), id: dmPingID, sentAt: Date(), conversationID: dmID)
+        try await eventually("F13 DM arrives on Ben") {
+            let items = await ben.engine.messages(conversationID: dmID, limit: 50).items
+            return !items.isEmpty
+        }
+
+        let group = try await makeGroup(of: ana, with: [ben])
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        await ben.engine.attachCountdownIntakeJournal(journal)
+        let facts = EngineCountdownFacts(
+            engine: ben.engine, intakeJournal: journal, clock: clock, isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts, scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        let id = await sendCountdown(ana, "Block cut atomicity", seconds: 600, in: group)
+        try await eventually("F13 countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdOpt = await countdown(ben, id, in: group)
+        let cd = try #require(cdOpt)
+        let key = cd.key
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, ensuringIn: benPair.secrets))
+        let benStoreOpt = await ben.engine.store
+        let benStore = try #require(benStoreOpt)
+
+        // 1. Ben taps In and its self-copy lands.
+        await runner.handleAnswer(.going, for: key, fromRow: false)
+        await runner.waitUntilSettled()
+        try await eventually("F13 Ben's In self-copy lands") {
+            let actions = (try? await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)) ?? []
+            guard let first = actions.first, let cid = ID16(uuidString: first.clientID) else { return false }
+            let landed = (try? await benStore.read { db in
+                try db.int(
+                    "SELECT 1 FROM countdown_event WHERE account = ? AND client_id = ? AND seq IS NOT NULL LIMIT 1",
+                    [benAccountStr, cid.bytes]
+                ) != nil
+            }) ?? false
+            return landed
+        }
+        let firstActions = try await CountdownActionStore.readActions(accountTag: benTag, key: key, from: benStore)
+        let firstInLc = try #require(firstActions.first?.lc)
+
+        // 2. Install `applyAfterCommit` on `ben.engine` to snapshot the committed SQLite DB via
+        //    `VACUUM INTO` at the EXACT moment `.block` commits (BEFORE `typingEnded` or any
+        //    post-commit work runs), simulating an instant crash right after `store.write`.
+        try FileManager.default.createDirectory(at: crashDir, withIntermediateDirectories: true)
+        let crashDBPath = crashDir.appending(path: "messages.sqlite").path
+        final class CrashSnapBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var captured = false
+            private var cutLcAtCommit: Int64?
+            private var vacuumFailure: String?
+            func claim() -> Bool {
+                lock.lock(); defer { lock.unlock() }
+                if captured { return false }
+                captured = true
+                return true
+            }
+            func setCut(_ lc: Int64?) { lock.lock(); cutLcAtCommit = lc; lock.unlock() }
+            func setVacuumError(_ message: String) { lock.lock(); vacuumFailure = message; lock.unlock() }
+            var cutLc: Int64? { lock.lock(); defer { lock.unlock() }; return cutLcAtCommit }
+            var vacuumError: String? { lock.lock(); defer { lock.unlock() }; return vacuumFailure }
+            var didCapture: Bool { lock.lock(); defer { lock.unlock() }; return captured }
+        }
+        let crashBox = CrashSnapBox()
+        await ben.engine.setApplyAfterCommit {
+            let isBlockedNow: Bool = (try? await benStore.read { db in
+                try db.int("SELECT 1 FROM block WHERE account_id = ? LIMIT 1", [anaAccountStr]) != nil
+            }) ?? false
+            guard isBlockedNow, crashBox.claim() else { return }
+            let cutAtCommit = try? await CountdownActionStore.readCut(accountTag: benTag, key: key, from: benStore)
+            crashBox.setCut(cutAtCommit?.cutLc)
+            do {
+                // `VACUUM INTO` cannot run inside a transaction (`benStore.read` wraps in
+                // `BEGIN DEFERRED`); run on the writer outside any transaction to capture the
+                // exact committed WAL state at `applyAfterCommit`.
+                try await benStore.writer.writeWithoutTransaction { db in
+                    try db.execute(sql: "VACUUM INTO ?", arguments: [crashDBPath])
+                }
+            } catch {
+                crashBox.setVacuumError(String(describing: error))
+            }
+        }
+
+        // 3. Deliver a remote `.block` queue row for Ana to Ben -> commits on Ben.
+        await server.inject(
+            ["kind": "block", "at": baseNowMs, "account_id": anaAccountStr, "blocked": true],
+            to: "ben"
+        )
+        try await eventually("F13 block transaction commits and crash snapshot captured") {
+            crashBox.didCapture
+        }
+        await ben.engine.setApplyAfterCommit(nil)
+        await runner.stop()
+        await ben.engine.setActive(false)
+
+        // Crash snapshot MUST have succeeded on disk, and the cut MUST already be committed in the
+        // exact same transaction as the block.
+        #expect(crashBox.vacuumError == nil)
+        try #require(FileManager.default.fileExists(atPath: crashDBPath))
+        let cutLcAtCommit = try #require(crashBox.cutLc)
+        #expect(cutLcAtCommit > firstInLc)
+
+        // 4. Copy Ben's non-SQLite metadata files beside the crash DB snapshot, reopen a fresh
+        //    engine from `crashDir` (with a fresh empty journal — no post-commit journal cut ever
+        //    ran!), unblock Ana, and verify the old In stays suppressed.
+        let benEntries = (try? FileManager.default.contentsOfDirectory(at: benDir, includingPropertiesForKeys: nil)) ?? []
+        for entry in benEntries where !entry.lastPathComponent.hasPrefix("messages.sqlite") {
+            let dst = crashDir.appending(path: entry.lastPathComponent)
+            if !FileManager.default.fileExists(atPath: dst.path) {
+                try? FileManager.default.copyItem(at: entry, to: dst)
+            }
+        }
+        let benReopened = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: benPair.secrets,
+            directory: crashDir, sleep: CountdownEngineTests.fastSleep
+        )
+        await benReopened.engine.setActive(true)
+        try await eventually("F13 reopened Ben connected") {
+            let conn = await benReopened.probe.connection
+            return conn == .connected
+        }
+
+        // Unblock Ana on the reopened post-crash device (model `Reducer.swift:719-720, 880-907`,
+        // `Derived.swift:115-137`: unblock clears `blocked` without lifting the committed cut).
+        try await benReopened.engine.setBlocked(false, accountID: anaAccountStr)
+        let reopenedStoreOpt = await benReopened.engine.store
+        let reopenedStore = try #require(reopenedStoreOpt)
+        let cutAfterUnblock = try await CountdownActionStore.readCut(accountTag: benTag, key: key, from: reopenedStore)
+        let cutLcAfterUnblock = try #require(cutAfterUnblock?.cutLc)
+        #expect(cutLcAfterUnblock == cutLcAtCommit)
+        #expect(cutLcAfterUnblock > firstInLc)
+
+        let itemAfterUnblock = await countdown(benReopened, id, in: group)
+        let cdAfterUnblock = try #require(itemAfterUnblock)
+        #expect(cdAfterUnblock.myAnswer == nil)
+
+        // Reconciling with a fresh runner after unblock MUST NOT re-arm a reminder for the old In.
+        let postNotifs = FakeNotificationCenter(clock: clock)
+        let postRecords = FakeRecordStore()
+        let postAK = FakeActivityKit(clock: clock, recordStore: postRecords)
+        let postJournalDir = tempDir.appending(path: "journal-post", directoryHint: .isDirectory)
+        let postJournal = CountdownIntakeJournal(directory: postJournalDir)
+        await benReopened.engine.attachCountdownIntakeJournal(postJournal)
+        let postFacts = EngineCountdownFacts(
+            engine: benReopened.engine, intakeJournal: postJournal, clock: clock, isForeground: { true }
+        )
+        let postRunner = CountdownEffectsRunner(
+            notifications: postNotifs, activityKit: postAK, recordStore: postRecords,
+            clock: clock, lock: CountdownEffectLock(), facts: postFacts, scheduleBoundaryTimer: false
+        )
+        await postRunner.runPassAndWait()
+        let pendingAfterUnblock = postNotifs.pendingSnapshot()
+        #expect(pendingAfterUnblock.isEmpty)
+
+        await postRunner.stop()
+        await benReopened.engine.setActive(false)
         await ana.engine.setActive(false)
     }
 }

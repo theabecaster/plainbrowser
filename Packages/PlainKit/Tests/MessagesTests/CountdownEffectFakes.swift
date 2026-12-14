@@ -975,6 +975,12 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
             s.snapshot.nextLc = resolvedNextLc
             var snap = s.snapshot
             snap.nextLc = resolvedNextLc
+            snap.pendingCantRemovals = journalSnap.entries.compactMap { entry in
+                guard !entry.lost, case .tap(let tap) = entry.kind, let removal = tap.cantReminderRemoval else {
+                    return nil
+                }
+                return CountdownPendingCantRemoval(key: tap.key, lc: entry.lc, removal: removal)
+            }
             for (key, var fold) in snap.foldsByKey {
                 fold.orderState.fold.held = fold.held
                 fold.orderState.fold.state = fold.state
@@ -1097,6 +1103,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         tappedWallMs: UInt64,
         preallocatedLc: Int64?,
         plainReaction: CountdownPlainReactionPayload?,
+        cantReminderRemoval: CountdownCantReminderRemoval?,
         expectedOwnership: CountdownOpOwnership?
     ) async -> CountdownJournalEntry? {
         guard !accountTag.isEmpty else { return nil }
@@ -1118,6 +1125,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
             tappedWallMs: tappedWallMs,
             preallocatedLc: preallocatedLc,
             plainReaction: plainReaction,
+            cantReminderRemoval: cantReminderRemoval,
             ownership: fence
         )
         if let entry {

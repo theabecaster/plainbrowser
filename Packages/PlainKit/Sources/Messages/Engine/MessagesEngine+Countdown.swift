@@ -989,6 +989,91 @@ extension MessagesEngine {
         }
     }
 
+    /// Preallocated order state for writing a sender block suppression cut inside the block's own
+    /// SQLite transaction (F13).
+    struct PreparedBlockCut: Sendable {
+        var accountTag: String
+        var cutLc: Int64
+    }
+
+    /// Reserves an ordered `lc` above all prior journal entries when countdown work is live,
+    /// without appending any stray `.cut` entry to `journal.json` before SQLite commits the block
+    /// (idle accounts never touch the journal or Keychain; F13).
+    func prepareBlockCut(for senderAccountID: String) async -> PreparedBlockCut? {
+        guard countdownWorkLive,
+              let store,
+              let accountTag = currentSignedInCountdownAccountTag(ensureSecret: true),
+              !accountTag.isEmpty,
+              !senderAccountID.isEmpty
+        else { return nil }
+        let cutLc = await allocateCountdownLc(for: accountTag, in: store)
+        return PreparedBlockCut(accountTag: accountTag, cutLc: cutLc)
+    }
+
+    /// Applies a sender suppression cut inside the caller's block SQLite transaction so a crash
+    /// immediately after the block commits can never lose the suppression cut (F13).
+    @discardableResult
+    nonisolated static func applyBlockCutInTransaction(
+        accountTag: String,
+        senderAccountID: String,
+        preallocatedCutLc: Int64,
+        nowMs: UInt64,
+        sampledNowMs: UInt64?,
+        in db: Database
+    ) throws -> Int64 {
+        guard !accountTag.isEmpty, !senderAccountID.isEmpty else { return preallocatedCutLc }
+        let dbFloor = try CountdownActionStore.durableNextLcFloor(accountTag: accountTag, in: db)
+        let effectiveCutLc = max(preallocatedCutLc, dbFloor, CountdownChoices.initialLc)
+        let cut = CountdownJournalCut(
+            scope: .sender,
+            senderAccountID: senderAccountID,
+            provisionalWallMs: nowMs
+        )
+        let provisionalAtMs: UInt64? = sampledNowMs == nil ? nowMs : nil
+        let expiresAtMs = CountdownActionStore.unreadAndCutExpiresAtMs(from: sampledNowMs ?? nowMs)
+        _ = try CountdownActionStore.applyCutToKnownCountdowns(
+            accountTag: accountTag,
+            cut: cut,
+            cutLc: effectiveCutLc,
+            provisionalAtMs: provisionalAtMs,
+            expiresAtMs: expiresAtMs,
+            in: db
+        )
+        return effectiveCutLc
+    }
+
+    /// Synchronizes the in-process and journal monotonic `lc` floor after a block transaction
+    /// commits its atomic suppression cut (F13).
+    func finishBlockCutJournalSync(accountTag: String, cutLc: Int64) {
+        let nextFloor = max(cutLc + 1, CountdownChoices.initialLc)
+        countdownNextLcByAccount[accountTag] = max(countdownNextLcByAccount[accountTag] ?? CountdownChoices.initialLc, nextFloor)
+        countdownIntakeJournal?.raiseLcFloor(to: nextFloor, for: accountTag)
+    }
+
+    /// Appends the corresponding `.cut(scope: .sender)` journal entry at `cutLc` after SQLite has
+    /// committed the block + `countdown_cut` transaction so any undrained journal tap also sees it.
+    func appendJournalBlockCutIfNeeded(
+        accountTag: String,
+        senderAccountID: String,
+        cutLc: Int64,
+        nowMs: UInt64
+    ) async {
+        guard countdownWorkLive,
+              let journal = countdownIntakeJournal,
+              !accountTag.isEmpty,
+              !senderAccountID.isEmpty,
+              currentSignedInCountdownAccountTag(ensureSecret: false) == accountTag
+        else { return }
+        _ = try? await journal.appendCut(
+            accountTag: accountTag,
+            scope: .sender,
+            senderAccountID: senderAccountID,
+            provisionalWallMs: nowMs,
+            preallocatedLc: cutLc,
+            ownership: CountdownIntakeJournal.OwnershipFence(accountTag: accountTag, sessionEpoch: currentBatchEpoch)
+        )
+    }
+
     /// Writes `cut_lc` immediately and appends a `.cut(scope: .sender)` journal entry on block (G11).
     func recordBlockCut(senderAccountID: String) async {
         guard countdownWorkLive,
@@ -1174,6 +1259,33 @@ extension MessagesEngine {
                 )
 
             case .tap(let tap):
+                // F8: check idempotency before any mutation so a crash replay between SQLite commit
+                // and journal trim never overwrites `reaction.client_id`, `outbox`, or local state.
+                if let existing = try CountdownActionStore.readStoredAction(
+                    accountTag: accountTag,
+                    lc: entry.lc,
+                    in: db
+                ) {
+                    let markedNothing: Bool
+                    if existing.action.sentState == .ignored && existing.action.fromRow {
+                        markedNothing = ((try Int64.fetchOne(
+                            db,
+                            sql: "SELECT row_answered_nothing FROM countdown_local WHERE (account_tag = ? OR account_tag = '') AND key = ? ORDER BY CASE WHEN account_tag = ? THEN 0 ELSE 1 END LIMIT 1",
+                            arguments: [accountTag, existing.action.key, accountTag]
+                        )) ?? 0) != 0
+                    } else {
+                        markedNothing = false
+                    }
+                    return TxOutcome(
+                        drainOutcome: .drained(
+                            affectedKey: existing.action.key,
+                            answerAccepted: existing.action.sentState != .ignored,
+                            markRowAnsweredNothing: markedNothing,
+                            enqueuedOutbox: false
+                        ),
+                        conversationServerID: nil
+                    )
+                }
                 if meta.readLc <= entry.lc {
                     return TxOutcome(drainOutcome: .blockedWaitingForRead(entryLc: entry.lc), conversationServerID: nil)
                 }
@@ -1725,7 +1837,7 @@ extension MessagesEngine {
         if try db.int("SELECT 1 FROM countdown_event LIMIT 1") != nil { return true }
         if let accountTag, !accountTag.isEmpty {
             if try db.int(
-                "SELECT 1 FROM countdown_action WHERE account_tag = ? LIMIT 1",
+                "SELECT 1 FROM countdown_action WHERE account_tag = ? OR account_tag = '' LIMIT 1",
                 [accountTag]
             ) != nil { return true }
             if try db.int(
@@ -2629,6 +2741,26 @@ public enum CountdownChoices {
     /// 20 s covers a cold-launch catch-up read plus outbox send under one shared deadline while
     /// leaving ~10 s of margin before background suspension.
     public static let notificationAnswerBudgetSeconds: TimeInterval = 20
+    /// Maximum time to wait for a countdown cross-process file lock or storage lock (`journal.lock`,
+    /// `record.lock`, `CountdownAccountEffectsStore`) before failing closed for retry (F9). All
+    /// callers acquire these locks off the main thread on background queues/actors, so 15 s is
+    /// generous enough that a busy device or heavily loaded parallel test run never hits a false
+    /// deadline on uncontended or briefly contended locks, while still failing closed well inside
+    /// iOS's ~30 s background execution window if a suspended cross-process holder wedges the lock.
+    public static let fileLockTimeoutMs: UInt64 = 15_000
+    /// Polling interval between nonblocking `flock(LOCK_EX | LOCK_NB)` attempts so lock waiters
+    /// yield cooperatively instead of pinning a cooperative-pool or GCD thread (F9).
+    public static let fileLockPollIntervalMs: UInt64 = 10
+    /// Maximum time an ordinary runner effect op (`CountdownEffectsRunner.executeWork` `.begin`)
+    /// waits for `CountdownEffectLock` before deferring the key for retry (F9). Ordinary ops run
+    /// off the main thread on the background serial pass loop (urgent user-facing stops and Hide
+    /// use lock-free `.atOnce` removals and `stopFastPathDeadlineMs`), so 15 s avoids false
+    /// timeouts under heavy machine load while still bounding the pass loop against a wedged holder.
+    public static let ordinaryEffectLockDeadlineMs: UInt64 = 15_000
+    /// Bounded backoff ladder (seconds) for `CountdownEffectsRunner` to retry work deferred by a
+    /// lock timeout (`CountdownEffectLock.Failure.timedOut`, `journal.lock`, `record.lock`, or
+    /// effects store lock) once the contending holder releases the lock (F9).
+    public static let lockTimeoutRetryBackoff: [TimeInterval] = [0.1, 0.25, 0.5, 1, 2, 5, 15, 30]
 }
 
 /// Result of draining one head entry from `CountdownIntakeJournal` into SQLite.

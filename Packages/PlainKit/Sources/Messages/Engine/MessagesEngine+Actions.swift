@@ -190,7 +190,7 @@ extension MessagesEngine {
     }
 
     func setBlocked(_ blocked: Bool, accountID: String) async throws {
-        guard let account = ID16(uuidString: accountID), let store else { throw MessagesError.notFound }
+        guard let account = ID16(uuidString: accountID), store != nil else { throw MessagesError.notFound }
         blocksInFlight += 1
         defer {
             blocksInFlight -= 1
@@ -201,20 +201,53 @@ extension MessagesEngine {
                 try await self.api.run(blocked ? "PUT" : "DELETE", "/v1/blocks/\(account.uuidString)", token: token)
             }
         } catch { throw surfaced(error) }
+        let preparedCut: PreparedBlockCut?
+        if blocked {
+            preparedCut = await prepareBlockCut(for: accountID)
+        } else {
+            preparedCut = nil
+        }
+        guard let activeStore = self.store else { throw MessagesError.notFound }
         let now = nowMs
+        let sampledNow = sampledServerNowMs
         // Not stored: the person is told it did not work (the server call repeats harmlessly), so
         // a block never looks made while messages from that person still show.
-        do { try await store.write("messages.setBlocked") { db -> Void in
-            if blocked {
-                try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [accountID, Int64(now)])
-                try Self.dropOwedAccepts(of: account.uuidString, in: db)
-            } else {
-                try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [accountID])
+        let appliedCutLc: Int64?
+        do {
+            appliedCutLc = try await activeStore.write("messages.setBlocked") { db -> Int64? in
+                if blocked {
+                    try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [accountID, Int64(now)])
+                    try Self.dropOwedAccepts(of: account.uuidString, in: db)
+                    if let preparedCut {
+                        return try Self.applyBlockCutInTransaction(
+                            accountTag: preparedCut.accountTag,
+                            senderAccountID: accountID,
+                            preallocatedCutLc: preparedCut.cutLc,
+                            nowMs: now,
+                            sampledNowMs: sampledNow,
+                            in: db
+                        )
+                    }
+                    return nil
+                } else {
+                    try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [accountID])
+                    return nil
+                }
             }
-        } } catch { throw surfaced(error) }
+        } catch { throw surfaced(error) }
+        if let preparedCut, let appliedCutLc {
+            finishBlockCutJournalSync(accountTag: preparedCut.accountTag, cutLc: appliedCutLc)
+        }
         if blocked {
             await typingEnded(byBlocked: account)
-            await recordBlockCut(senderAccountID: accountID)
+            if let preparedCut, let appliedCutLc {
+                await appendJournalBlockCutIfNeeded(
+                    accountTag: preparedCut.accountTag,
+                    senderAccountID: accountID,
+                    cutLc: appliedCutLc,
+                    nowMs: now
+                )
+            }
             notifyCountdownBlock()
         } else {
             notifyCountdownSchedulePass()

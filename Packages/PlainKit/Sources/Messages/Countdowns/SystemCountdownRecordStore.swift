@@ -24,9 +24,17 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     public enum WriteError: Error, Equatable, Sendable {
         case missingContainerURL
         case lockUnavailable
+        case lockTimedOut
         case encodeFailed
         case writeFailed
         case deleteFailed
+    }
+
+    private final class GateWaiter: @unchecked Sendable {
+        let id = UUID()
+        var continuation: CheckedContinuation<Void, any Error>?
+        var timeoutTask: Task<Void, Never>?
+        var resolved = false
     }
 
     private struct LockError: Error, Sendable {
@@ -56,7 +64,10 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     #endif
     private var lastRevCounter: Int = 0
     private var lockGateHeld = false
-    private var lockGateWaiters: [CheckedContinuation<Void, Never>] = []
+    private var lockGateWaiters: [GateWaiter] = []
+    #if DEBUG
+    private var lockTimeoutMs: UInt64 = CountdownChoices.fileLockTimeoutMs
+    #endif
 
     #if DEBUG
     public init(
@@ -121,29 +132,98 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         #endif
     }
 
+    #if DEBUG
+    /// Test-only override for `record.lock` acquisition deadline in milliseconds (F9).
+    public func setLockTimeoutMs(_ ms: UInt64) {
+        lockTimeoutMs = ms
+    }
+    #endif
+
+    private var currentLockTimeoutMs: UInt64 {
+        #if DEBUG
+        lockTimeoutMs
+        #else
+        CountdownChoices.fileLockTimeoutMs
+        #endif
+    }
+
     // MARK: In-Actor FIFO Gate & Cross-Process `record.lock`
 
-    private func acquireLockGate() async {
+    private func acquireLockGate(deadline: ContinuousClock.Instant) async throws {
+        try Task.checkCancellation()
         if !lockGateHeld {
             lockGateHeld = true
             return
         }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            lockGateWaiters.append(continuation)
+        if ContinuousClock.now >= deadline {
+            throw LockError(posixCode: ETIMEDOUT)
         }
+        let waiter = GateWaiter()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if waiter.resolved {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                if !lockGateHeld {
+                    lockGateHeld = true
+                    waiter.resolved = true
+                    continuation.resume()
+                    return
+                }
+                let remaining = ContinuousClock.now.duration(to: deadline)
+                if remaining <= .zero {
+                    waiter.resolved = true
+                    continuation.resume(throwing: LockError(posixCode: ETIMEDOUT))
+                    return
+                }
+                waiter.continuation = continuation
+                lockGateWaiters.append(waiter)
+                waiter.timeoutTask = Task { [weak self] in
+                    try? await Task.sleep(for: remaining)
+                    guard !Task.isCancelled else { return }
+                    await self?.failLockGateWaiter(waiter, error: LockError(posixCode: ETIMEDOUT))
+                }
+            }
+        } onCancel: {
+            Task { [weak self] in
+                await self?.failLockGateWaiter(waiter, error: CancellationError())
+            }
+        }
+    }
+
+    private func failLockGateWaiter(_ waiter: GateWaiter, error: any Error) {
+        guard !waiter.resolved else { return }
+        waiter.resolved = true
+        waiter.timeoutTask?.cancel()
+        waiter.timeoutTask = nil
+        lockGateWaiters.removeAll { $0.id == waiter.id }
+        let cont = waiter.continuation
+        waiter.continuation = nil
+        cont?.resume(throwing: error)
     }
 
     private func releaseLockGate() {
-        if !lockGateWaiters.isEmpty {
+        while !lockGateWaiters.isEmpty {
             let next = lockGateWaiters.removeFirst()
-            next.resume()
-        } else {
-            lockGateHeld = false
+            next.timeoutTask?.cancel()
+            next.timeoutTask = nil
+            if !next.resolved, let cont = next.continuation {
+                next.resolved = true
+                next.continuation = nil
+                cont.resume()
+                return
+            }
         }
+        lockGateHeld = false
     }
 
-    private func acquireRecordLockFD(at targetLockURL: URL) async throws -> Int32 {
-        try await withCheckedThrowingContinuation { continuation in
+    private func acquireRecordLockFD(
+        at targetLockURL: URL,
+        deadline: ContinuousClock.Instant
+    ) async throws -> Int32 {
+        try Task.checkCancellation()
+        let fd: Int32 = try await withCheckedThrowingContinuation { continuation in
             Self.lockQueue.async {
                 do {
                     try FileManager.default.createDirectory(
@@ -155,8 +235,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                     continuation.resume(throwing: LockError(posixCode: code))
                     return
                 }
-                let fd = open(targetLockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-                guard fd >= 0 else {
+                let descriptor = open(targetLockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+                guard descriptor >= 0 else {
                     continuation.resume(throwing: LockError(posixCode: errno))
                     return
                 }
@@ -166,14 +246,42 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                     ofItemAtPath: targetLockURL.path
                 )
                 #endif
-                while flock(fd, LOCK_EX) != 0 {
-                    if errno == EINTR { continue }
-                    let code = errno
-                    _ = close(fd)
-                    continuation.resume(throwing: LockError(posixCode: code))
-                    return
+                continuation.resume(returning: descriptor)
+            }
+        }
+        let pollInterval = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
+        while true {
+            if Task.isCancelled {
+                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                throw CancellationError()
+            }
+            let code: Int32 = await withCheckedContinuation { continuation in
+                Self.lockQueue.async {
+                    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                        continuation.resume(returning: 0)
+                    } else {
+                        continuation.resume(returning: errno)
+                    }
                 }
-                continuation.resume(returning: fd)
+            }
+            if code == 0 {
+                return fd
+            }
+            if code == EINTR { continue }
+            guard code == EWOULDBLOCK || code == EAGAIN else {
+                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                throw LockError(posixCode: code)
+            }
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            if remaining <= .zero {
+                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                throw LockError(posixCode: ETIMEDOUT)
+            }
+            do {
+                try await Task.sleep(for: min(remaining, pollInterval))
+            } catch {
+                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                throw error
             }
         }
     }
@@ -183,15 +291,26 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         _ = close(fd)
     }
 
+    private nonisolated static func releaseRecordLockFDAsync(_ fd: Int32, unlock: Bool) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Self.lockQueue.async {
+                if unlock { _ = flock(fd, LOCK_UN) }
+                _ = close(fd)
+                continuation.resume()
+            }
+        }
+    }
+
     private func withRecordLock<T>(
         _ body: () throws -> T
     ) async throws -> T {
-        await acquireLockGate()
+        let deadline = ContinuousClock.now + .milliseconds(Int64(clamping: currentLockTimeoutMs))
+        try await acquireLockGate(deadline: deadline)
         defer { releaseLockGate() }
         guard let targetLockURL = lockURL else {
             return try body()
         }
-        let fd = try await acquireRecordLockFD(at: targetLockURL)
+        let fd = try await acquireRecordLockFD(at: targetLockURL, deadline: deadline)
         defer { Self.releaseRecordLockFD(fd) }
         #if DEBUG
         let nextLevels = CountdownLockOrder.recordAcquire(.record)
@@ -230,8 +349,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             try await withRecordLock {
                 try self.writeLocked(revCounter: revCounter, records: records)
             }
-        } catch is LockError {
-            throw WriteError.lockUnavailable
+        } catch let lockError as LockError {
+            throw lockError.posixCode == ETIMEDOUT ? WriteError.lockTimedOut : WriteError.lockUnavailable
         }
         if revCounter > lastRevCounter { lastRevCounter = revCounter }
     }
@@ -253,8 +372,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 }
                 return (value, max(before.revCounter, rev))
             }
-        } catch is LockError {
-            throw WriteError.lockUnavailable
+        } catch let lockError as LockError {
+            throw lockError.posixCode == ETIMEDOUT ? WriteError.lockTimedOut : WriteError.lockUnavailable
         }
         if outcome.revCounter > lastRevCounter { lastRevCounter = outcome.revCounter }
         return outcome.value
@@ -479,7 +598,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 }
             }
         } catch let lockError as LockError {
-            return lockError.posixCode != EPERM && lockError.posixCode != EACCES
+            return lockError.posixCode != EPERM && lockError.posixCode != EACCES && lockError.posixCode != ETIMEDOUT
         } catch {
             return !Self.isDataProtectionError(error)
         }

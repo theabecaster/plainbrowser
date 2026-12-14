@@ -92,16 +92,33 @@ enum CountdownActivities {
         else { return }
         let bg = EffectsBackgroundTask(name: "countdown.effects")
         defer { bg.end() }
+        let deadline = ContinuousClock.now + .seconds(CountdownChoices.notificationAnswerBudgetSeconds)
+        let remainingBudgetSeconds: () -> TimeInterval = {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            let (seconds, attoseconds) = remaining.components
+            let total = Double(seconds) + Double(attoseconds) / 1e18
+            return max(0, total)
+        }
         let signedInTag = await service.countdownAccountTag()
         guard CountdownActivityRecord.matchesAccountTag(signedInTag, cardAccountTag: accountTag) else { return }
         let accepted = await runner.handleCardAnswer(answer, for: key, cardAccountTag: accountTag)
         guard accepted else { return }
         Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "activity")
-        await runner.waitUntilSettled()
+        let drainBudget = remainingBudgetSeconds()
+        if drainBudget > 0 {
+            _ = await runner.waitUntilSettled(within: drainBudget)
+        }
         let stillSignedInTag = await service.countdownAccountTag()
         guard CountdownActivityRecord.matchesAccountTag(stillSignedInTag, cardAccountTag: accountTag) else { return }
-        _ = await service.sendDueNow(within: TimeInterval(NotificationChoices.replyWait))
-        await runner.runPassAndWait()
+        let sendBudget = remainingBudgetSeconds()
+        if sendBudget > 0 {
+            _ = await service.sendDueNow(within: sendBudget)
+        }
+        let finishBudget = remainingBudgetSeconds()
+        if finishBudget > 0 {
+            await runner.schedulePass()
+            _ = await runner.waitUntilSettled(within: finishBudget)
+        }
     }
 }
 

@@ -44,7 +44,7 @@ public final class CountdownEffectLock: @unchecked Sendable {
 
     public func withLock<T: Sendable>(
         key: String,
-        deadlineMs: UInt64? = nil,
+        deadlineMs: UInt64? = CountdownChoices.ordinaryEffectLockDeadlineMs,
         operation: @Sendable () async throws -> T
     ) async throws -> T {
         let deadline = deadlineMs.map { ContinuousClock.now + .milliseconds(Int64(clamping: $0)) }
@@ -198,8 +198,9 @@ public final class CountdownEffectLock: @unchecked Sendable {
                 await Self.releaseFD(fd, unlock: false)
                 throw Failure.timedOut
             }
+            let poll = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
             do {
-                try await Task.sleep(for: remaining.map { min($0, .milliseconds(10)) } ?? .milliseconds(10))
+                try await Task.sleep(for: remaining.map { min($0, poll) } ?? poll)
             } catch {
                 await Self.releaseFD(fd, unlock: false)
                 throw error

@@ -80,6 +80,19 @@ public struct CountdownPlainReactionPayload: Codable, Hashable, Sendable {
     }
 }
 
+/// Carries the reminder-removal evidence captured during Can't intake inside the `.tap(.out)`
+/// journal entry so a crash between journal append and local-state persistence replays the exact
+/// removal outcome before ordinary missing-request reconciliation (`Reducer.swift:1196-1200`, F14).
+public struct CountdownCantReminderRemoval: Codable, Hashable, Sendable {
+    public var fired: Bool
+    public var rang: Bool
+
+    public init(fired: Bool = false, rang: Bool = false) {
+        self.fired = fired
+        self.rang = rang
+    }
+}
+
 /// Payload of a `.tap` intake journal entry (model `Entry.Kind.tap`, `World.swift`; §2.1).
 public struct CountdownJournalTap: Codable, Hashable, Sendable {
     public var key: String
@@ -99,6 +112,9 @@ public struct CountdownJournalTap: Codable, Hashable, Sendable {
     /// Optional plain-reaction wire payload when this `.none` tap originated from `react(emoji:...)`
     /// rather than a countdown answer button (F11). `nil` for countdown answers and take-backs.
     public var plainReaction: CountdownPlainReactionPayload?
+    /// Optional reminder-removal evidence persisted atomically with Can't's `.tap(.out)` entry
+    /// so relaunch replays the reminder result idempotently before `reconciled` runs (F14).
+    public var cantReminderRemoval: CountdownCantReminderRemoval?
 
     public init(
         key: String = "",
@@ -109,7 +125,8 @@ public struct CountdownJournalTap: Codable, Hashable, Sendable {
         unread: Bool = false,
         unreadTarget: CountdownUnreadTarget? = nil,
         tappedWallMs: UInt64 = 0,
-        plainReaction: CountdownPlainReactionPayload? = nil
+        plainReaction: CountdownPlainReactionPayload? = nil,
+        cantReminderRemoval: CountdownCantReminderRemoval? = nil
     ) {
         self.key = key
         self.answer = answer
@@ -120,6 +137,7 @@ public struct CountdownJournalTap: Codable, Hashable, Sendable {
         self.unreadTarget = unreadTarget
         self.tappedWallMs = tappedWallMs
         self.plainReaction = plainReaction
+        self.cantReminderRemoval = cantReminderRemoval
     }
 }
 
@@ -184,6 +202,7 @@ public struct CountdownJournalEntry: Codable, Hashable, Sendable {
         case unreadTarget
         case tappedWallMs
         case plainReaction
+        case cantReminderRemoval
         case scope
         case conversationServerID
         case senderAccountID
@@ -206,7 +225,8 @@ public struct CountdownJournalEntry: Codable, Hashable, Sendable {
                 unread: try c.decode(Bool.self, forKey: .unread),
                 unreadTarget: try c.decodeIfPresent(CountdownUnreadTarget.self, forKey: .unreadTarget),
                 tappedWallMs: try c.decode(UInt64.self, forKey: .tappedWallMs),
-                plainReaction: try c.decodeIfPresent(CountdownPlainReactionPayload.self, forKey: .plainReaction)
+                plainReaction: try c.decodeIfPresent(CountdownPlainReactionPayload.self, forKey: .plainReaction),
+                cantReminderRemoval: try c.decodeIfPresent(CountdownCantReminderRemoval.self, forKey: .cantReminderRemoval)
             )
             kind = .tap(tap)
         case "cut":
@@ -245,6 +265,7 @@ public struct CountdownJournalEntry: Codable, Hashable, Sendable {
             try c.encodeIfPresent(tap.unreadTarget, forKey: .unreadTarget)
             try c.encode(tap.tappedWallMs, forKey: .tappedWallMs)
             try c.encodeIfPresent(tap.plainReaction, forKey: .plainReaction)
+            try c.encodeIfPresent(tap.cantReminderRemoval, forKey: .cantReminderRemoval)
         case .cut(let cut):
             try c.encode("cut", forKey: .kind)
             try c.encode(cut.scope, forKey: .scope)
@@ -357,6 +378,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         case invalidAccountTag
         case retiredOwnership
         case lockUnavailable
+        case lockTimedOut
         case readFailed
         case corruptJournal
         case encodeFailed
@@ -420,6 +442,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     private var insideLockHook: (@Sendable () -> Void)?
     private var failMarkAllTapsLostSyncFlag = false
     private var fileAccessCountValue = 0
+    private var lockTimeoutMsValue: UInt64 = CountdownChoices.fileLockTimeoutMs
     #endif
 
     public init(directory: URL?) {
@@ -484,7 +507,24 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         fileAccessCountValue += 1
         hookLock.unlock()
     }
+
+    /// Test-only override for `journal.lock` acquisition deadline in milliseconds (F9).
+    public func setLockTimeoutMs(_ ms: UInt64) {
+        hookLock.lock()
+        lockTimeoutMsValue = ms
+        hookLock.unlock()
+    }
     #endif
+
+    private func currentLockTimeoutMs() -> UInt64 {
+        #if DEBUG
+        hookLock.lock()
+        defer { hookLock.unlock() }
+        return lockTimeoutMsValue
+        #else
+        return CountdownChoices.fileLockTimeoutMs
+        #endif
+    }
 
     /// Cheap `stat(2)` check for whether `journal.json` exists on disk without opening the
     /// journal or lock file.
@@ -518,10 +558,12 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         tappedWallMs: UInt64,
         preallocatedLc: Int64? = nil,
         plainReaction: CountdownPlainReactionPayload? = nil,
+        cantReminderRemoval: CountdownCantReminderRemoval? = nil,
         ownership: OwnershipFence? = nil
     ) async throws -> CountdownJournalEntry {
-        try await runOnIOQueue {
-            try self.appendTapSync(
+        try validateAccountTag(accountTag)
+        return try await withJournalLockAsync { _, dataURL in
+            try self.appendTapLocked(
                 accountTag: accountTag,
                 key: key,
                 answer: answer,
@@ -533,7 +575,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 tappedWallMs: tappedWallMs,
                 preallocatedLc: preallocatedLc,
                 plainReaction: plainReaction,
-                ownership: ownership
+                cantReminderRemoval: cantReminderRemoval,
+                ownership: ownership,
+                dataURL: dataURL
             )
         }
     }
@@ -550,8 +594,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         preallocatedLc: Int64? = nil,
         ownership: OwnershipFence? = nil
     ) async throws -> CountdownJournalEntry {
-        try await runOnIOQueue {
-            try self.appendCutSync(
+        try validateAccountTag(accountTag)
+        return try await withJournalLockAsync { _, dataURL in
+            try self.appendCutLocked(
                 accountTag: accountTag,
                 scope: scope,
                 key: key,
@@ -559,7 +604,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 senderAccountID: senderAccountID,
                 provisionalWallMs: provisionalWallMs,
                 preallocatedLc: preallocatedLc,
-                ownership: ownership
+                ownership: ownership,
+                dataURL: dataURL
             )
         }
     }
@@ -570,8 +616,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         accountTag: String,
         ownership: OwnershipFence? = nil
     ) async throws -> Int64 {
-        try await runOnIOQueue {
-            try self.allocateReadLcSync(accountTag: accountTag, ownership: ownership)
+        try validateAccountTag(accountTag)
+        return try await withJournalLockAsync { _, dataURL in
+            try self.allocateReadLcLocked(accountTag: accountTag, ownership: ownership, dataURL: dataURL)
         }
     }
 
@@ -580,29 +627,24 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     /// Returns the current `nextLc` for `accountTag` without incrementing it (used to stamp
     /// `Card.seenLc`, `Reducer.swift:130`). Throws `.corruptJournal` if the file on disk is damaged.
     public func peekNextLc(for accountTag: String) async throws -> Int64 {
-        try await runOnIOQueue {
-            try self.snapshotSync(for: accountTag).nextLc
-        }
+        try await snapshot(for: accountTag).nextLc
     }
 
     /// Returns all pending journal entries for `accountTag` in ascending `lc` order.
     public func entries(for accountTag: String) async throws -> [CountdownJournalEntry] {
-        try await runOnIOQueue {
-            try self.snapshotSync(for: accountTag).entries
-        }
+        try await snapshot(for: accountTag).entries
     }
 
     /// Returns the oldest pending entry for `accountTag`, or `nil` when empty.
     public func headEntry(for accountTag: String) async throws -> CountdownJournalEntry? {
-        try await runOnIOQueue {
-            try self.snapshotSync(for: accountTag).entries.first
-        }
+        try await snapshot(for: accountTag).entries.first
     }
 
     /// Returns both `nextLc` and pending entries for `accountTag` in one atomic read.
     public func snapshot(for accountTag: String) async throws -> CountdownJournalAccountSnapshot {
-        try await runOnIOQueue {
-            try self.snapshotSync(for: accountTag)
+        try validateAccountTag(accountTag)
+        return try await withJournalLockAsync { _, dataURL in
+            try self.snapshotLocked(for: accountTag, dataURL: dataURL)
         }
     }
 
@@ -610,35 +652,24 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     public func snapshotSync(for accountTag: String) throws -> CountdownJournalAccountSnapshot {
         try validateAccountTag(accountTag)
         return try withJournalLock { _, dataURL in
-            let file = try self.loadStrict(from: dataURL)
-            let floor = self.knownLcFloor(for: accountTag)
-            guard let bucket = file.accounts[accountTag] else {
-                return CountdownJournalAccountSnapshot(nextLc: floor, entries: [])
-            }
-            let effectiveNextLc = max(bucket.nextLc, floor)
-            self.raiseLcFloor(to: effectiveNextLc, for: accountTag)
-            return CountdownJournalAccountSnapshot(nextLc: effectiveNextLc, entries: bucket.entries)
+            try self.snapshotLocked(for: accountTag, dataURL: dataURL)
         }
     }
 
     /// True when `journal.json` currently contains a bucket for `accountTag`.
     public func hasAccountBucket(for accountTag: String) async throws -> Bool {
         try validateAccountTag(accountTag)
-        return try await runOnIOQueue {
-            try self.withJournalLock { _, dataURL in
-                let file = try self.loadStrict(from: dataURL)
-                return file.accounts[accountTag] != nil
-            }
+        return try await withJournalLockAsync { _, dataURL in
+            let file = try self.loadStrict(from: dataURL)
+            return file.accounts[accountTag] != nil
         }
     }
 
     /// Returns every account tag currently holding a bucket in `journal.json`, sorted.
     public func accountTags() async throws -> [String] {
-        try await runOnIOQueue {
-            try self.withJournalLock { _, dataURL in
-                let file = try self.loadStrict(from: dataURL)
-                return file.accounts.keys.sorted()
-            }
+        try await withJournalLockAsync { _, dataURL in
+            let file = try self.loadStrict(from: dataURL)
+            return file.accounts.keys.sorted()
         }
     }
 
@@ -649,8 +680,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     /// an entry was removed.
     @discardableResult
     public func removeEntry(accountTag: String, lc: Int64) async throws -> Bool {
-        try await runOnIOQueue {
-            try self.removeEntrySync(accountTag: accountTag, lc: lc)
+        try validateAccountTag(accountTag)
+        return try await withJournalLockAsync { _, dataURL in
+            try self.removeEntryLocked(accountTag: accountTag, lc: lc, dataURL: dataURL)
         }
     }
 
@@ -658,8 +690,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     /// order, preserving `nextLc` so no `lc` is ever reused.
     @discardableResult
     public func removeEntries(accountTag: String, throughLc maxLc: Int64) async throws -> [CountdownJournalEntry] {
-        try await runOnIOQueue {
-            try self.removeEntriesSync(accountTag: accountTag, throughLc: maxLc)
+        try validateAccountTag(accountTag)
+        return try await withJournalLockAsync { _, dataURL in
+            try self.removeEntriesLocked(accountTag: accountTag, throughLc: maxLc, dataURL: dataURL)
         }
     }
 
@@ -683,31 +716,13 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag)
         let keepTag = normalizedKeepingTag(keepingAccountTag)
         try withJournalLock { _, dataURL in
-            self.recordRetirementUnderLock(
+            try self.markAllTapsLostLocked(
                 accountTag: accountTag,
-                keepingAccountTag: keepTag,
-                retiringEpoch: retiringEpoch
+                isWildcard: isWildcard,
+                keepTag: keepTag,
+                retiringEpoch: retiringEpoch,
+                dataURL: dataURL
             )
-            var file = try self.loadStrict(from: dataURL)
-            guard !file.accounts.isEmpty else { return }
-            var changed = false
-            if isWildcard {
-                for tag in file.accounts.keys.sorted() where tag != keepTag {
-                    guard var bucket = file.accounts[tag] else { continue }
-                    if Self.markBucketTapsLost(&bucket) {
-                        file.accounts[tag] = bucket
-                        changed = true
-                    }
-                }
-            } else if var bucket = file.accounts[accountTag] {
-                if Self.markBucketTapsLost(&bucket) {
-                    file.accounts[accountTag] = bucket
-                    changed = true
-                }
-            }
-            if changed {
-                try self.publish(file, to: dataURL)
-            }
         }
     }
 
@@ -717,11 +732,21 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         keepingAccountTag: String? = nil,
         retiringEpoch: Int? = nil
     ) async throws {
-        try await runOnIOQueue {
-            try self.markAllTapsLostSync(
-                for: accountTag,
-                keepingAccountTag: keepingAccountTag,
-                retiringEpoch: retiringEpoch
+        #if DEBUG
+        if shouldFailMarkAllTapsLostSync() {
+            throw Failure.writeFailed
+        }
+        #endif
+        guard !accountTag.isEmpty else { return }
+        let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag)
+        let keepTag = normalizedKeepingTag(keepingAccountTag)
+        try await withJournalLockAsync { _, dataURL in
+            try self.markAllTapsLostLocked(
+                accountTag: accountTag,
+                isWildcard: isWildcard,
+                keepTag: keepTag,
+                retiringEpoch: retiringEpoch,
+                dataURL: dataURL
             )
         }
     }
@@ -735,11 +760,17 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         keepingAccountTag: String? = nil,
         retiringEpoch: Int? = nil
     ) async throws {
-        try await runOnIOQueue {
-            try self.dropAccountBucketSync(
-                for: accountTag,
-                keepingAccountTag: keepingAccountTag,
-                retiringEpoch: retiringEpoch
+        guard !accountTag.isEmpty else { return }
+        let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag)
+        let keepTag = normalizedKeepingTag(keepingAccountTag)
+        try await withJournalLockAsync { dir, dataURL in
+            try self.dropAccountBucketLocked(
+                accountTag: accountTag,
+                isWildcard: isWildcard,
+                keepTag: keepTag,
+                retiringEpoch: retiringEpoch,
+                dir: dir,
+                dataURL: dataURL
             )
         }
     }
@@ -754,35 +785,14 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag)
         let keepTag = normalizedKeepingTag(keepingAccountTag)
         try withJournalLock { dir, dataURL in
-            self.recordRetirementUnderLock(
+            try self.dropAccountBucketLocked(
                 accountTag: accountTag,
-                keepingAccountTag: keepTag,
-                retiringEpoch: retiringEpoch
+                isWildcard: isWildcard,
+                keepTag: keepTag,
+                retiringEpoch: retiringEpoch,
+                dir: dir,
+                dataURL: dataURL
             )
-            var file = try self.loadStrict(from: dataURL)
-            guard !file.accounts.isEmpty else { return }
-            var changed = false
-            if isWildcard {
-                for tag in Array(file.accounts.keys) where tag != keepTag {
-                    file.accounts.removeValue(forKey: tag)
-                    changed = true
-                }
-            } else if file.accounts.removeValue(forKey: accountTag) != nil {
-                changed = true
-            }
-            guard changed else { return }
-            if file.accounts.isEmpty {
-                do {
-                    try FileManager.default.removeItem(at: dataURL)
-                    try DurableFile.sync(directory: dir)
-                } catch {
-                    if !Self.isFileNotFoundError(error) {
-                        throw Failure.deleteFailed
-                    }
-                }
-            } else {
-                try self.publish(file, to: dataURL)
-            }
         }
     }
 
@@ -795,10 +805,26 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         keepingAccountTag: String?,
         expectedSessionEpoch: Int? = nil
     ) async throws -> Bool {
-        try await runOnIOQueue {
-            try self.dropOrphanBucketsSync(
-                keepingAccountTag: keepingAccountTag,
+        let keepTag = normalizedKeepingTag(keepingAccountTag)
+        guard let dataURL = fileURL else {
+            throw Failure.missingContainerURL
+        }
+        let fastPathResult: Bool? = try await runOnIOQueue {
+            try self.dropOrphanBucketsFastPath(
+                dataURL: dataURL,
+                keepTag: keepTag,
                 expectedSessionEpoch: expectedSessionEpoch
+            )
+        }
+        if let fastPathResult {
+            return fastPathResult
+        }
+        return try await withJournalLockAsync { dir, dataURL in
+            try self.dropOrphanBucketsLocked(
+                keepTag: keepTag,
+                expectedSessionEpoch: expectedSessionEpoch,
+                dir: dir,
+                dataURL: dataURL
             )
         }
     }
@@ -814,64 +840,179 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         guard let dataURL = fileURL else {
             throw Failure.missingContainerURL
         }
-        // When `journal.json` does not exist on disk there are no orphan buckets to drop.
-        // Verify and record `expectedSessionEpoch` in memory under `processLock` without creating
-        // or opening `journal.lock` / `journal.json` so idle accounts never touch the journal file.
-        let fastPathResult: Bool? = {
-            processLock.lock()
-            defer { processLock.unlock() }
-            guard !FileManager.default.fileExists(atPath: dataURL.path) else { return nil }
-            if let expectedSessionEpoch {
-                guard !self.isSweepStaleOrRetiredUnderLock(
-                    keepingAccountTag: keepTag,
-                    sessionEpoch: expectedSessionEpoch
-                ) else {
-                    return false
-                }
-                self.noteObservedEpochUnderLock(expectedSessionEpoch)
-            }
-            return true
-        }()
-        if let fastPathResult {
+        if let fastPathResult = try dropOrphanBucketsFastPath(
+            dataURL: dataURL,
+            keepTag: keepTag,
+            expectedSessionEpoch: expectedSessionEpoch
+        ) {
             return fastPathResult
         }
         return try withJournalLock { dir, dataURL in
-            if let expectedSessionEpoch {
-                guard !self.isSweepStaleOrRetiredUnderLock(
-                    keepingAccountTag: keepTag,
-                    sessionEpoch: expectedSessionEpoch
-                ) else {
-                    return false
+            try self.dropOrphanBucketsLocked(
+                keepTag: keepTag,
+                expectedSessionEpoch: expectedSessionEpoch,
+                dir: dir,
+                dataURL: dataURL
+            )
+        }
+    }
+
+    // MARK: Locked Core Implementations
+
+    private func snapshotLocked(
+        for accountTag: String,
+        dataURL: URL
+    ) throws -> CountdownJournalAccountSnapshot {
+        let file = try loadStrict(from: dataURL)
+        let floor = knownLcFloor(for: accountTag)
+        guard let bucket = file.accounts[accountTag] else {
+            return CountdownJournalAccountSnapshot(nextLc: floor, entries: [])
+        }
+        let effectiveNextLc = max(bucket.nextLc, floor)
+        raiseLcFloor(to: effectiveNextLc, for: accountTag)
+        return CountdownJournalAccountSnapshot(nextLc: effectiveNextLc, entries: bucket.entries)
+    }
+
+    private func markAllTapsLostLocked(
+        accountTag: String,
+        isWildcard: Bool,
+        keepTag: String?,
+        retiringEpoch: Int?,
+        dataURL: URL
+    ) throws {
+        recordRetirementUnderLock(
+            accountTag: accountTag,
+            keepingAccountTag: keepTag,
+            retiringEpoch: retiringEpoch
+        )
+        var file = try loadStrict(from: dataURL)
+        guard !file.accounts.isEmpty else { return }
+        var changed = false
+        if isWildcard {
+            for tag in file.accounts.keys.sorted() where tag != keepTag {
+                guard var bucket = file.accounts[tag] else { continue }
+                if Self.markBucketTapsLost(&bucket) {
+                    file.accounts[tag] = bucket
+                    changed = true
                 }
-                self.noteObservedEpochUnderLock(expectedSessionEpoch)
             }
-            var file = try self.loadStrict(from: dataURL)
-            guard !file.accounts.isEmpty else { return true }
-            var changed = false
+        } else if var bucket = file.accounts[accountTag] {
+            if Self.markBucketTapsLost(&bucket) {
+                file.accounts[accountTag] = bucket
+                changed = true
+            }
+        }
+        if changed {
+            try publish(file, to: dataURL)
+        }
+    }
+
+    private func dropAccountBucketLocked(
+        accountTag: String,
+        isWildcard: Bool,
+        keepTag: String?,
+        retiringEpoch: Int?,
+        dir: URL,
+        dataURL: URL
+    ) throws {
+        recordRetirementUnderLock(
+            accountTag: accountTag,
+            keepingAccountTag: keepTag,
+            retiringEpoch: retiringEpoch
+        )
+        var file = try loadStrict(from: dataURL)
+        guard !file.accounts.isEmpty else { return }
+        var changed = false
+        if isWildcard {
             for tag in Array(file.accounts.keys) where tag != keepTag {
                 file.accounts.removeValue(forKey: tag)
                 changed = true
             }
-            guard changed else { return true }
-            if file.accounts.isEmpty {
-                do {
-                    try FileManager.default.removeItem(at: dataURL)
-                    try DurableFile.sync(directory: dir)
-                } catch {
-                    if !Self.isFileNotFoundError(error) {
-                        throw Failure.deleteFailed
-                    }
+        } else if file.accounts.removeValue(forKey: accountTag) != nil {
+            changed = true
+        }
+        guard changed else { return }
+        if file.accounts.isEmpty {
+            do {
+                try FileManager.default.removeItem(at: dataURL)
+                try DurableFile.sync(directory: dir)
+            } catch {
+                if !Self.isFileNotFoundError(error) {
+                    throw Failure.deleteFailed
                 }
-            } else {
-                try self.publish(file, to: dataURL)
             }
-            return true
+        } else {
+            try publish(file, to: dataURL)
         }
     }
 
-    // MARK: Synchronous Core Implementations
+    private func dropOrphanBucketsFastPath(
+        dataURL: URL,
+        keepTag: String?,
+        expectedSessionEpoch: Int?
+    ) throws -> Bool? {
+        // When `journal.json` does not exist on disk there are no orphan buckets to drop.
+        // Verify and record `expectedSessionEpoch` in memory under `processLock` without creating
+        // or opening `journal.lock` / `journal.json` so idle accounts never touch the journal file.
+        if !processLock.try() {
+            let lockDate = Date(timeIntervalSinceNow: Double(currentLockTimeoutMs()) / 1_000.0)
+            guard processLock.lock(before: lockDate) else {
+                throw Failure.lockTimedOut
+            }
+        }
+        defer { processLock.unlock() }
+        guard !FileManager.default.fileExists(atPath: dataURL.path) else { return nil }
+        if let expectedSessionEpoch {
+            guard !isSweepStaleOrRetiredUnderLock(
+                keepingAccountTag: keepTag,
+                sessionEpoch: expectedSessionEpoch
+            ) else {
+                return false
+            }
+            noteObservedEpochUnderLock(expectedSessionEpoch)
+        }
+        return true
+    }
 
-    private func appendTapSync(
+    private func dropOrphanBucketsLocked(
+        keepTag: String?,
+        expectedSessionEpoch: Int?,
+        dir: URL,
+        dataURL: URL
+    ) throws -> Bool {
+        if let expectedSessionEpoch {
+            guard !isSweepStaleOrRetiredUnderLock(
+                keepingAccountTag: keepTag,
+                sessionEpoch: expectedSessionEpoch
+            ) else {
+                return false
+            }
+            noteObservedEpochUnderLock(expectedSessionEpoch)
+        }
+        var file = try loadStrict(from: dataURL)
+        guard !file.accounts.isEmpty else { return true }
+        var changed = false
+        for tag in Array(file.accounts.keys) where tag != keepTag {
+            file.accounts.removeValue(forKey: tag)
+            changed = true
+        }
+        guard changed else { return true }
+        if file.accounts.isEmpty {
+            do {
+                try FileManager.default.removeItem(at: dataURL)
+                try DurableFile.sync(directory: dir)
+            } catch {
+                if !Self.isFileNotFoundError(error) {
+                    throw Failure.deleteFailed
+                }
+            }
+        } else {
+            try publish(file, to: dataURL)
+        }
+        return true
+    }
+
+    private func appendTapLocked(
         accountTag: String,
         key: String,
         answer: CountdownJournalAnswer,
@@ -883,51 +1024,51 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         tappedWallMs: UInt64,
         preallocatedLc: Int64?,
         plainReaction: CountdownPlainReactionPayload?,
-        ownership: OwnershipFence?
+        cantReminderRemoval: CountdownCantReminderRemoval?,
+        ownership: OwnershipFence?,
+        dataURL: URL
     ) throws -> CountdownJournalEntry {
-        try validateAccountTag(accountTag)
-        return try withJournalLock { _, dataURL in
-            if let ownership {
-                try self.verifyOwnershipUnderLock(ownership, expectedAccountTag: accountTag)
-            }
-            var file = try self.loadStrict(from: dataURL)
-            var bucket = self.bucketWithFloor(for: accountTag, in: file)
-            let lc: Int64
-            if let preallocatedLc, preallocatedLc >= CountdownChoices.initialLc {
-                lc = preallocatedLc
-                if let existing = bucket.entries.first(where: { $0.lc == lc }) {
-                    return existing
-                }
-            } else {
-                lc = bucket.nextLc
-            }
-            let nextLc = max(bucket.nextLc, lc + 1)
-            let entry = CountdownJournalEntry(
-                lc: lc,
-                kind: .tap(CountdownJournalTap(
-                    key: key,
-                    answer: answer,
-                    momentServerMs: momentServerMs,
-                    fromRow: fromRow,
-                    postEnd: postEnd,
-                    unread: unread,
-                    unreadTarget: unreadTarget,
-                    tappedWallMs: tappedWallMs,
-                    plainReaction: plainReaction
-                )),
-                lost: false
-            )
-            bucket.nextLc = nextLc
-            bucket.entries.append(entry)
-            bucket.entries.sort { $0.lc < $1.lc }
-            file.accounts[accountTag] = bucket
-            try self.publish(file, to: dataURL)
-            self.raiseLcFloor(to: nextLc, for: accountTag)
-            return entry
+        if let ownership {
+            try verifyOwnershipUnderLock(ownership, expectedAccountTag: accountTag)
         }
+        var file = try loadStrict(from: dataURL)
+        var bucket = bucketWithFloor(for: accountTag, in: file)
+        let lc: Int64
+        if let preallocatedLc, preallocatedLc >= CountdownChoices.initialLc {
+            lc = preallocatedLc
+            if let existing = bucket.entries.first(where: { $0.lc == lc }) {
+                return existing
+            }
+        } else {
+            lc = bucket.nextLc
+        }
+        let nextLc = max(bucket.nextLc, lc + 1)
+        let entry = CountdownJournalEntry(
+            lc: lc,
+            kind: .tap(CountdownJournalTap(
+                key: key,
+                answer: answer,
+                momentServerMs: momentServerMs,
+                fromRow: fromRow,
+                postEnd: postEnd,
+                unread: unread,
+                unreadTarget: unreadTarget,
+                tappedWallMs: tappedWallMs,
+                plainReaction: plainReaction,
+                cantReminderRemoval: cantReminderRemoval
+            )),
+            lost: false
+        )
+        bucket.nextLc = nextLc
+        bucket.entries.append(entry)
+        bucket.entries.sort { $0.lc < $1.lc }
+        file.accounts[accountTag] = bucket
+        try publish(file, to: dataURL)
+        raiseLcFloor(to: nextLc, for: accountTag)
+        return entry
     }
 
-    private func appendCutSync(
+    private func appendCutLocked(
         accountTag: String,
         scope: CountdownCutScope,
         key: String?,
@@ -935,99 +1076,93 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         senderAccountID: String?,
         provisionalWallMs: UInt64,
         preallocatedLc: Int64?,
-        ownership: OwnershipFence?
+        ownership: OwnershipFence?,
+        dataURL: URL
     ) throws -> CountdownJournalEntry {
-        try validateAccountTag(accountTag)
-        return try withJournalLock { _, dataURL in
-            if let ownership {
-                try self.verifyOwnershipUnderLock(ownership, expectedAccountTag: accountTag)
-            }
-            var file = try self.loadStrict(from: dataURL)
-            var bucket = self.bucketWithFloor(for: accountTag, in: file)
-            let lc: Int64
-            if let preallocatedLc, preallocatedLc >= CountdownChoices.initialLc {
-                lc = preallocatedLc
-                if let existing = bucket.entries.first(where: { $0.lc == lc }) {
-                    return existing
-                }
-            } else {
-                lc = bucket.nextLc
-            }
-            let nextLc = max(bucket.nextLc, lc + 1)
-            let entry = CountdownJournalEntry(
-                lc: lc,
-                kind: .cut(CountdownJournalCut(
-                    scope: scope,
-                    key: key,
-                    conversationServerID: conversationServerID,
-                    senderAccountID: senderAccountID,
-                    provisionalWallMs: provisionalWallMs
-                )),
-                lost: false
-            )
-            bucket.nextLc = nextLc
-            bucket.entries.append(entry)
-            bucket.entries.sort { $0.lc < $1.lc }
-            file.accounts[accountTag] = bucket
-            try self.publish(file, to: dataURL)
-            self.raiseLcFloor(to: nextLc, for: accountTag)
-            return entry
+        if let ownership {
+            try verifyOwnershipUnderLock(ownership, expectedAccountTag: accountTag)
         }
+        var file = try loadStrict(from: dataURL)
+        var bucket = bucketWithFloor(for: accountTag, in: file)
+        let lc: Int64
+        if let preallocatedLc, preallocatedLc >= CountdownChoices.initialLc {
+            lc = preallocatedLc
+            if let existing = bucket.entries.first(where: { $0.lc == lc }) {
+                return existing
+            }
+        } else {
+            lc = bucket.nextLc
+        }
+        let nextLc = max(bucket.nextLc, lc + 1)
+        let entry = CountdownJournalEntry(
+            lc: lc,
+            kind: .cut(CountdownJournalCut(
+                scope: scope,
+                key: key,
+                conversationServerID: conversationServerID,
+                senderAccountID: senderAccountID,
+                provisionalWallMs: provisionalWallMs
+            )),
+            lost: false
+        )
+        bucket.nextLc = nextLc
+        bucket.entries.append(entry)
+        bucket.entries.sort { $0.lc < $1.lc }
+        file.accounts[accountTag] = bucket
+        try publish(file, to: dataURL)
+        raiseLcFloor(to: nextLc, for: accountTag)
+        return entry
     }
 
-    private func allocateReadLcSync(
+    private func allocateReadLcLocked(
         accountTag: String,
-        ownership: OwnershipFence?
+        ownership: OwnershipFence?,
+        dataURL: URL
     ) throws -> Int64 {
-        try validateAccountTag(accountTag)
-        return try withJournalLock { _, dataURL in
-            if let ownership {
-                try self.verifyOwnershipUnderLock(ownership, expectedAccountTag: accountTag)
-            }
-            var file = try self.loadStrict(from: dataURL)
-            var bucket = self.bucketWithFloor(for: accountTag, in: file)
-            let lc = bucket.nextLc
-            let nextLc = lc + 1
-            bucket.nextLc = nextLc
-            file.accounts[accountTag] = bucket
-            try self.publish(file, to: dataURL)
-            self.raiseLcFloor(to: nextLc, for: accountTag)
-            return lc
+        if let ownership {
+            try verifyOwnershipUnderLock(ownership, expectedAccountTag: accountTag)
         }
+        var file = try loadStrict(from: dataURL)
+        var bucket = bucketWithFloor(for: accountTag, in: file)
+        let lc = bucket.nextLc
+        let nextLc = lc + 1
+        bucket.nextLc = nextLc
+        file.accounts[accountTag] = bucket
+        try publish(file, to: dataURL)
+        raiseLcFloor(to: nextLc, for: accountTag)
+        return lc
     }
 
-    private func removeEntrySync(accountTag: String, lc: Int64) throws -> Bool {
-        try validateAccountTag(accountTag)
-        return try withJournalLock { _, dataURL in
-            var file = try self.loadStrict(from: dataURL)
-            guard var bucket = file.accounts[accountTag] else { return false }
-            let beforeCount = bucket.entries.count
-            bucket.entries.removeAll { $0.lc == lc }
-            guard bucket.entries.count != beforeCount else { return false }
-            let floor = self.knownLcFloor(for: accountTag)
-            if bucket.nextLc < floor { bucket.nextLc = floor }
-            file.accounts[accountTag] = bucket
-            try self.publish(file, to: dataURL)
-            self.raiseLcFloor(to: bucket.nextLc, for: accountTag)
-            return true
-        }
+    private func removeEntryLocked(accountTag: String, lc: Int64, dataURL: URL) throws -> Bool {
+        var file = try loadStrict(from: dataURL)
+        guard var bucket = file.accounts[accountTag] else { return false }
+        let beforeCount = bucket.entries.count
+        bucket.entries.removeAll { $0.lc == lc }
+        guard bucket.entries.count != beforeCount else { return false }
+        let floor = knownLcFloor(for: accountTag)
+        if bucket.nextLc < floor { bucket.nextLc = floor }
+        file.accounts[accountTag] = bucket
+        try publish(file, to: dataURL)
+        raiseLcFloor(to: bucket.nextLc, for: accountTag)
+        return true
     }
 
-    private func removeEntriesSync(accountTag: String, throughLc maxLc: Int64) throws -> [CountdownJournalEntry] {
-        try validateAccountTag(accountTag)
-        return try withJournalLock { _, dataURL in
-            var file = try self.loadStrict(from: dataURL)
-            guard var bucket = file.accounts[accountTag] else { return [] }
-            let movedOut = bucket.entries.filter { $0.lc <= maxLc }
-            guard !movedOut.isEmpty else { return [] }
-            bucket.entries.removeAll { $0.lc <= maxLc }
-            let floor = self.knownLcFloor(for: accountTag)
-            if bucket.nextLc < floor { bucket.nextLc = floor }
-            file.accounts[accountTag] = bucket
-            try self.publish(file, to: dataURL)
-            self.raiseLcFloor(to: bucket.nextLc, for: accountTag)
-            return movedOut
-        }
+    private func removeEntriesLocked(
+        accountTag: String,
+        throughLc maxLc: Int64,
+        dataURL: URL
+    ) throws -> [CountdownJournalEntry] {
+        var file = try loadStrict(from: dataURL)
+        guard var bucket = file.accounts[accountTag] else { return [] }
+        let movedOut = bucket.entries.filter { $0.lc <= maxLc }
+        guard !movedOut.isEmpty else { return [] }
+        bucket.entries.removeAll { $0.lc <= maxLc }
+        let floor = knownLcFloor(for: accountTag)
+        if bucket.nextLc < floor { bucket.nextLc = floor }
+        file.accounts[accountTag] = bucket
+        try publish(file, to: dataURL)
+        raiseLcFloor(to: bucket.nextLc, for: accountTag)
+        return movedOut
     }
 
     // MARK: Lock, Ownership Fence, Strict I/O, and Floor Helpers
@@ -1186,23 +1321,15 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    private func withJournalLock<T>(_ body: (_ dir: URL, _ dataURL: URL) throws -> T) throws -> T {
-        guard let dir = directory, let dataURL = fileURL, let lockFileURL = lockURL else {
-            throw Failure.missingContainerURL
-        }
-        processLock.lock()
-        defer { processLock.unlock() }
-
+    private func openLockDescriptor(at dir: URL, lockFileURL: URL) throws -> Int32 {
         #if DEBUG
         recordDebugFileAccess()
         #endif
-
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         } catch {
             throw Failure.lockUnavailable
         }
-
         let fd = open(lockFileURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else {
             throw Failure.lockUnavailable
@@ -1213,17 +1340,24 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             ofItemAtPath: lockFileURL.path
         )
         #endif
+        return fd
+    }
 
-        while flock(fd, LOCK_EX) != 0 {
-            if errno == EINTR { continue }
-            _ = close(fd)
-            throw Failure.lockUnavailable
+    private func closeLockDescriptorAsync(_ fd: Int32, unlock: Bool) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Self.ioQueue.async {
+                if unlock { _ = flock(fd, LOCK_UN) }
+                _ = close(fd)
+                continuation.resume()
+            }
         }
-        defer {
-            _ = flock(fd, LOCK_UN)
-            _ = close(fd)
-        }
+    }
 
+    private func executeInsideJournalLock<T>(
+        dir: URL,
+        dataURL: URL,
+        _ body: (_ dir: URL, _ dataURL: URL) throws -> T
+    ) throws -> T {
         #if DEBUG
         let nextLevels = CountdownLockOrder.recordAcquire(.journal)
         defer { CountdownLockOrder.recordRelease(.journal) }
@@ -1236,6 +1370,169 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         #else
         return try body(dir, dataURL)
         #endif
+    }
+
+    private static func durationSeconds(_ duration: Duration) -> TimeInterval {
+        let (seconds, attoseconds) = duration.components
+        let total = Double(seconds) + Double(attoseconds) / 1e18
+        return max(0, total)
+    }
+
+    private static func durationMilliseconds(_ duration: Duration) -> UInt64 {
+        let (seconds, attoseconds) = duration.components
+        guard seconds >= 0, attoseconds >= 0 else { return 0 }
+        let secMs = UInt64(clamping: seconds).multipliedReportingOverflow(by: 1_000)
+        let attoMs = UInt64(clamping: attoseconds) / 1_000_000_000_000_000
+        if secMs.overflow { return UInt64.max }
+        let total = secMs.partialValue.addingReportingOverflow(attoMs)
+        return total.overflow ? UInt64.max : total.partialValue
+    }
+
+    private enum AsyncLockAttempt<T: Sendable>: Sendable {
+        case completed(T)
+        case contended(Int32)
+    }
+
+    private func runLockedBodyHoldingFlock<T: Sendable>(
+        fd: Int32,
+        dir: URL,
+        dataURL: URL,
+        deadline: ContinuousClock.Instant,
+        _ body: (_ dir: URL, _ dataURL: URL) throws -> T
+    ) throws -> T {
+        defer {
+            _ = flock(fd, LOCK_UN)
+            _ = close(fd)
+        }
+        if !processLock.try() {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero,
+                  processLock.lock(before: Date(timeIntervalSinceNow: Self.durationSeconds(remaining)))
+            else {
+                throw Failure.lockTimedOut
+            }
+        }
+        defer { processLock.unlock() }
+        return try executeInsideJournalLock(dir: dir, dataURL: dataURL, body)
+    }
+
+    private func withJournalLockAsync<T: Sendable>(
+        _ body: @escaping @Sendable (_ dir: URL, _ dataURL: URL) throws -> T
+    ) async throws -> T {
+        guard let dir = directory, let dataURL = fileURL, let lockFileURL = lockURL else {
+            throw Failure.missingContainerURL
+        }
+        try Task.checkCancellation()
+        let timeoutMs = currentLockTimeoutMs()
+        let deadline = ContinuousClock.now + .milliseconds(Int64(clamping: timeoutMs))
+        let initial: AsyncLockAttempt<T> = try await runOnIOQueue {
+            let fd = try self.openLockDescriptor(at: dir, lockFileURL: lockFileURL)
+            while true {
+                if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                    let result = try self.runLockedBodyHoldingFlock(
+                        fd: fd, dir: dir, dataURL: dataURL, deadline: deadline, body
+                    )
+                    return .completed(result)
+                }
+                let code = errno
+                if code == EINTR { continue }
+                if code == EWOULDBLOCK || code == EAGAIN {
+                    return .contended(fd)
+                }
+                _ = close(fd)
+                throw Failure.lockUnavailable
+            }
+        }
+        let fd: Int32
+        switch initial {
+        case .completed(let value):
+            return value
+        case .contended(let descriptor):
+            fd = descriptor
+        }
+        let pollInterval = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
+        while true {
+            if Task.isCancelled {
+                await closeLockDescriptorAsync(fd, unlock: false)
+                throw CancellationError()
+            }
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            if remaining <= .zero {
+                await closeLockDescriptorAsync(fd, unlock: false)
+                throw Failure.lockTimedOut
+            }
+            do {
+                try await Task.sleep(for: min(remaining, pollInterval))
+            } catch {
+                await closeLockDescriptorAsync(fd, unlock: false)
+                throw error
+            }
+            if Task.isCancelled {
+                await closeLockDescriptorAsync(fd, unlock: false)
+                throw CancellationError()
+            }
+            let retry: AsyncLockAttempt<T> = try await runOnIOQueue {
+                while true {
+                    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                        let result = try self.runLockedBodyHoldingFlock(
+                            fd: fd, dir: dir, dataURL: dataURL, deadline: deadline, body
+                        )
+                        return .completed(result)
+                    }
+                    let code = errno
+                    if code == EINTR { continue }
+                    if code == EWOULDBLOCK || code == EAGAIN {
+                        return .contended(fd)
+                    }
+                    _ = close(fd)
+                    throw Failure.lockUnavailable
+                }
+            }
+            if case .completed(let value) = retry {
+                return value
+            }
+        }
+    }
+
+    private func withJournalLock<T>(_ body: (_ dir: URL, _ dataURL: URL) throws -> T) throws -> T {
+        guard let dir = directory, let dataURL = fileURL, let lockFileURL = lockURL else {
+            throw Failure.missingContainerURL
+        }
+        let timeoutMs = currentLockTimeoutMs()
+        let deadline = ContinuousClock.now + .milliseconds(Int64(clamping: timeoutMs))
+        let fd = try openLockDescriptor(at: dir, lockFileURL: lockFileURL)
+        while true {
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                break
+            }
+            let code = errno
+            if code == EINTR { continue }
+            guard code == EWOULDBLOCK || code == EAGAIN else {
+                _ = close(fd)
+                throw Failure.lockUnavailable
+            }
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            if remaining <= .zero {
+                _ = close(fd)
+                throw Failure.lockTimedOut
+            }
+            let sleepMs = min(Self.durationMilliseconds(remaining), CountdownChoices.fileLockPollIntervalMs)
+            usleep(useconds_t(max(1, sleepMs) * 1_000))
+        }
+        defer {
+            _ = flock(fd, LOCK_UN)
+            _ = close(fd)
+        }
+        if !processLock.try() {
+            let remainingForProcess = ContinuousClock.now.duration(to: deadline)
+            guard remainingForProcess > .zero,
+                  processLock.lock(before: Date(timeIntervalSinceNow: Self.durationSeconds(remainingForProcess)))
+            else {
+                throw Failure.lockTimedOut
+            }
+        }
+        defer { processLock.unlock() }
+        return try executeInsideJournalLock(dir: dir, dataURL: dataURL, body)
     }
 
     /// Reads and validates `journal.json` strictly: a missing file (`ENOENT`) yields a fresh empty

@@ -64,6 +64,7 @@ public actor CountdownAccountEffectsStore {
     public enum PersistenceError: Error, Equatable, Sendable {
         case writeFailed
         case readbackMismatch
+        case lockTimedOut
     }
 
     private struct StoreFile: Codable, Equatable, Sendable {
@@ -101,6 +102,10 @@ public actor CountdownAccountEffectsStore {
 
     private final class StorageBox: @unchecked Sendable {
         private let lock = NSLock()
+        #if DEBUG
+        private let configLock = NSLock()
+        private var lockTimeoutMsValue: UInt64 = CountdownChoices.fileLockTimeoutMs
+        #endif
         private var memoryFile = StoreFile()
         #if DEBUG
         private var failWrites = false
@@ -121,8 +126,28 @@ public actor CountdownAccountEffectsStore {
             #endif
         }
 
-        func withLock<R>(_ body: (inout StoreFile, Bool) throws -> R) rethrows -> R {
-            lock.lock()
+        private func lockDeadlineDate() -> Date {
+            #if DEBUG
+            let timeoutMs: UInt64 = {
+                configLock.lock()
+                defer { configLock.unlock() }
+                return lockTimeoutMsValue
+            }()
+            #else
+            let timeoutMs = CountdownChoices.fileLockTimeoutMs
+            #endif
+            return Date(timeIntervalSinceNow: Double(timeoutMs) / 1_000.0)
+        }
+
+        private func acquireLock() -> Bool {
+            if lock.try() { return true }
+            return lock.lock(before: lockDeadlineDate())
+        }
+
+        func withLock<R>(_ body: (inout StoreFile, Bool) throws -> R) throws -> R {
+            guard acquireLock() else {
+                throw CountdownAccountEffectsStore.PersistenceError.lockTimedOut
+            }
             defer { lock.unlock() }
             return try body(&memoryFile, writesForcedToFail)
         }
@@ -134,8 +159,10 @@ public actor CountdownAccountEffectsStore {
                 _ currentGeneration: (String) -> UInt64,
                 _ bumpGeneration: (String, String?, [String]) -> Void
             ) throws -> R
-        ) rethrows -> R {
-            lock.lock()
+        ) throws -> R {
+            guard acquireLock() else {
+                throw CountdownAccountEffectsStore.PersistenceError.lockTimedOut
+            }
             defer { lock.unlock() }
             return try body(
                 &memoryFile,
@@ -166,7 +193,11 @@ public actor CountdownAccountEffectsStore {
         }
 
         func generation(for accountTag: String) -> UInt64 {
-            lock.lock()
+            guard acquireLock() else {
+                // Fail closed so an in-flight record save observes a generation mismatch rather
+                // than hanging or writing stale state while the storage lock is contended (F9).
+                return UInt64.max
+            }
             defer { lock.unlock() }
             if !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) {
                 seenAccountTags.insert(accountTag)
@@ -175,20 +206,34 @@ public actor CountdownAccountEffectsStore {
         }
 
         #if DEBUG
-        func setFailWrites(_ value: Bool) {
+        func setLockTimeoutMs(_ ms: UInt64) {
+            configLock.lock()
+            lockTimeoutMsValue = ms
+            configLock.unlock()
+        }
+
+        func acquireLockForTesting() {
             lock.lock()
+        }
+
+        func releaseLockForTesting() {
+            lock.unlock()
+        }
+
+        func setFailWrites(_ value: Bool) {
+            guard acquireLock() else { return }
             defer { lock.unlock() }
             failWrites = value
         }
 
         func getBeforeRecordWriteHook() -> (@Sendable () async -> Void)? {
-            lock.lock()
+            guard acquireLock() else { return nil }
             defer { lock.unlock() }
             return beforeRecordWriteHook
         }
 
         func setBeforeRecordWriteHook(_ hook: (@Sendable () async -> Void)?) {
-            lock.lock()
+            guard acquireLock() else { return }
             defer { lock.unlock() }
             beforeRecordWriteHook = hook
         }
@@ -234,6 +279,21 @@ public actor CountdownAccountEffectsStore {
     nonisolated func setBeforeRecordWriteHook(_ hook: (@Sendable () async -> Void)?) {
         storage.setBeforeRecordWriteHook(hook)
     }
+
+    /// Test-only override for the effects store lock deadline in milliseconds (F9).
+    public nonisolated func setLockTimeoutMs(_ ms: UInt64) {
+        storage.setLockTimeoutMs(ms)
+    }
+
+    /// Test-only seam to hold the internal storage lock from another holder thread to test
+    /// bounded deadline failure and retry (F9).
+    nonisolated func acquireLockForTesting() {
+        storage.acquireLockForTesting()
+    }
+
+    nonisolated func releaseLockForTesting() {
+        storage.releaseLockForTesting()
+    }
     #endif
 
     /// Current in-memory per-account generation counter, bumped whenever Sign Out opens or
@@ -249,7 +309,7 @@ public actor CountdownAccountEffectsStore {
     /// read legacy -> write new -> read back/verify -> delete legacy (L2 r2 F5).
     public func entry(for accountTag: String, nowMs: UInt64) -> CountdownAccountEffectsEntry {
         guard !accountTag.isEmpty else { return CountdownAccountEffectsEntry() }
-        return storage.withLock { memoryFile, failWrites in
+        return (try? storage.withLock { memoryFile, failWrites in
             var file = Self.loadFileLossy(url: url, memoryFile: memoryFile)
             if let migratedKeys = prepareLegacyMigration(&file, accountTag: accountTag, nowMs: nowMs) {
                 do {
@@ -273,16 +333,16 @@ public actor CountdownAccountEffectsStore {
                 }
             }
             return Self.pruned(file.accounts[accountTag] ?? CountdownAccountEffectsEntry(), nowMs: nowMs)
-        }
+        }) ?? CountdownAccountEffectsEntry()
     }
 
     /// True when the store currently holds any entry (open sign-out, consumed, or goneBoot) for
     /// `accountTag`. Always `false` after `completeSignOut(for:)` finishes (lead ruling 2026-12-13).
     public func hasEntry(for accountTag: String) -> Bool {
         guard !accountTag.isEmpty else { return false }
-        return storage.withLock { memoryFile, _ in
+        return (try? storage.withLock { memoryFile, _ in
             Self.loadFileLossy(url: url, memoryFile: memoryFile).accounts[accountTag] != nil
-        }
+        }) ?? true
     }
 
     /// Marks `key` as consumed for `accountTag` with the 2-day `CountdownChoices.effectsRecordTTLMs`
@@ -301,7 +361,7 @@ public actor CountdownAccountEffectsStore {
             await hook()
         }
         #endif
-        storage.withGenerationLock { memoryFile, failWrites, currentGeneration, _ in
+        try? storage.withGenerationLock { memoryFile, failWrites, currentGeneration, _ in
             guard currentGeneration(accountTag) == readGeneration else { return }
             var file = Self.loadFileLossy(url: url, memoryFile: memoryFile)
             guard file.accounts[accountTag]?.signOutOpen != true else { return }
@@ -355,7 +415,7 @@ public actor CountdownAccountEffectsStore {
             await hook()
         }
         #endif
-        storage.withGenerationLock { memoryFile, failWrites, currentGeneration, _ in
+        try? storage.withGenerationLock { memoryFile, failWrites, currentGeneration, _ in
             guard currentGeneration(accountTag) == readGeneration else { return }
             var file = Self.loadFileLossy(url: url, memoryFile: memoryFile)
             guard file.accounts[accountTag]?.signOutOpen != true else { return }
@@ -485,7 +545,7 @@ public actor CountdownAccountEffectsStore {
     /// Synchronous off-main-thread variant of `openSignOutAccountTag(preferred:)` for actor-isolated
     /// engine attach checks (I1 #2).
     nonisolated func openSignOutAccountTagSync(preferred: String? = nil) -> String? {
-        storage.withLock { memoryFile, _ in
+        (try? storage.withLock { memoryFile, _ in
             let file = Self.loadFileLossy(url: url, memoryFile: memoryFile)
             if let preferred, !preferred.isEmpty, file.accounts[preferred]?.signOutOpen == true {
                 return preferred
@@ -494,16 +554,16 @@ public actor CountdownAccountEffectsStore {
                 return Self.anyAccountSignOutTag
             }
             return file.accounts.filter { $0.value.signOutOpen }.keys.sorted().first
-        }
+        }) ?? nil
     }
 
     /// Synchronously checks whether a sign-out intent is currently open for `accountTag`
     /// (off the main thread, e.g. inside `MessagesEngine` actor ownership checks).
     nonisolated func isSignOutOpenSync(for accountTag: String) -> Bool {
         guard !accountTag.isEmpty else { return false }
-        return storage.withLock { memoryFile, _ in
+        return (try? storage.withLock { memoryFile, _ in
             Self.loadFileLossy(url: url, memoryFile: memoryFile).accounts[accountTag]?.signOutOpen == true
-        }
+        }) ?? true
     }
 
     // MARK: Private Persistence & Legacy Migration

@@ -237,6 +237,9 @@ public struct CountdownEffectsConfig: Hashable, Sendable {
     public var stampMarginSeconds: Int64
     public var endStampOffsetSeconds: Int64
     public var stopFastPathDeadlineMs: UInt64
+    /// Maximum time an ordinary runner effect op waits for `CountdownEffectLock` before deferring
+    /// the key to the next trigger (F9).
+    public var ordinaryEffectLockDeadlineMs: UInt64
     /// Minimum next-moment interval for a late-grace reminder replace (§13.3 step 4; defaults to
     /// `dueWindowMs`, decoupled so whole-tick differential testing can vary tolerance independently).
     public var lateGraceStepMs: UInt64
@@ -256,6 +259,7 @@ public struct CountdownEffectsConfig: Hashable, Sendable {
         stampMarginSeconds: Int64 = CountdownChoices.stampMarginSeconds,
         endStampOffsetSeconds: Int64 = CountdownChoices.endStampOffsetSeconds,
         stopFastPathDeadlineMs: UInt64 = CountdownChoices.stopFastPathDeadlineMs,
+        ordinaryEffectLockDeadlineMs: UInt64 = CountdownChoices.ordinaryEffectLockDeadlineMs,
         lateGraceStepMs: UInt64 = CountdownChoices.dueWindowMs,
         minPassSteps: Int = CountdownChoices.minPassSteps,
         passStepsPerKey: Int = CountdownChoices.passStepsPerKey
@@ -270,6 +274,7 @@ public struct CountdownEffectsConfig: Hashable, Sendable {
         self.stampMarginSeconds = stampMarginSeconds
         self.endStampOffsetSeconds = endStampOffsetSeconds
         self.stopFastPathDeadlineMs = stopFastPathDeadlineMs
+        self.ordinaryEffectLockDeadlineMs = ordinaryEffectLockDeadlineMs
         self.lateGraceStepMs = lateGraceStepMs
         self.minPassSteps = minPassSteps
         self.passStepsPerKey = passStepsPerKey
@@ -769,6 +774,9 @@ public struct CountdownLocalState: Hashable, Sendable {
     public var deliveredEndServerMs: UInt64?
     public var chatOpened: Bool
     public var rowAnsweredNothing: Bool
+    /// Highest Can't tap `lc` whose reminder-removal result has already been applied to `rem`
+    /// (idempotent completion marker for F14 crash replay before `reconciled`).
+    public var cantRemAppliedLc: Int64?
 
     public init(
         rem: CountdownRemState = .none,
@@ -789,7 +797,8 @@ public struct CountdownLocalState: Hashable, Sendable {
         startIntentCardID: String? = nil,
         deliveredEndServerMs: UInt64? = nil,
         chatOpened: Bool = false,
-        rowAnsweredNothing: Bool = false
+        rowAnsweredNothing: Bool = false,
+        cantRemAppliedLc: Int64? = nil
     ) {
         self.rem = rem
         self.remFireServerMs = remFireServerMs
@@ -817,6 +826,21 @@ public struct CountdownLocalState: Hashable, Sendable {
         self.deliveredEndServerMs = deliveredEndServerMs
         self.chatOpened = chatOpened
         self.rowAnsweredNothing = rowAnsweredNothing
+        self.cantRemAppliedLc = cantRemAppliedLc
+    }
+}
+
+/// Pending Can't reminder-removal evidence read from an undrained `.tap(.out)` journal entry,
+/// replayed before ordinary missing-request reconciliation (F14).
+public struct CountdownPendingCantRemoval: Hashable, Sendable {
+    public var key: String
+    public var lc: Int64
+    public var removal: CountdownCantReminderRemoval
+
+    public init(key: String, lc: Int64, removal: CountdownCantReminderRemoval) {
+        self.key = key
+        self.lc = lc
+        self.removal = removal
     }
 }
 

@@ -23,7 +23,8 @@ enum CountdownLocalStore {
             sql: """
                 SELECT account_tag, key, rem_state, rem_fire_ms, rem_arming_fire_ms, rem_redacted,
                   rem_decided_consumed, verification_end_ms, stop_lc, stop_mark, stop_remove_open,
-                  seen_boot, gone_boot, delivered_end_ms, chat_opened, row_answered_nothing, start_intent
+                  seen_boot, gone_boot, delivered_end_ms, chat_opened, row_answered_nothing, start_intent,
+                  cant_rem_applied_lc
                 FROM countdown_local
                 WHERE account_tag = ? OR account_tag = ''
                 ORDER BY CASE WHEN account_tag = '' THEN 0 ELSE 1 END, key
@@ -66,7 +67,8 @@ enum CountdownLocalStore {
                 startIntentCardID: row["start_intent"] as String?,
                 deliveredEndServerMs: (row["delivered_end_ms"] as Int64?).map { UInt64(max(0, $0)) },
                 chatOpened: ((row["chat_opened"] as Int64?) ?? 0) != 0,
-                rowAnsweredNothing: ((row["row_answered_nothing"] as Int64?) ?? 0) != 0
+                rowAnsweredNothing: ((row["row_answered_nothing"] as Int64?) ?? 0) != 0,
+                cantRemAppliedLc: row["cant_rem_applied_lc"] as Int64?
             )
             chosenTagByKey[key] = tag
         }
@@ -159,8 +161,9 @@ enum CountdownLocalStore {
                 INSERT INTO countdown_local (
                   account_tag, key, suppressed, rem_state, rem_fire_ms, rem_arming_fire_ms, rem_redacted,
                   rem_decided_consumed, verification_end_ms, stop_lc, stop_mark, stop_remove_open,
-                  seen_boot, gone_boot, delivered_end_ms, chat_opened, row_answered_nothing, start_intent
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  seen_boot, gone_boot, delivered_end_ms, chat_opened, row_answered_nothing, start_intent,
+                  cant_rem_applied_lc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (account_tag, key) DO UPDATE SET
                   suppressed = max(countdown_local.suppressed, excluded.suppressed),
                   rem_state = excluded.rem_state,
@@ -177,7 +180,8 @@ enum CountdownLocalStore {
                   delivered_end_ms = excluded.delivered_end_ms,
                   chat_opened = excluded.chat_opened,
                   row_answered_nothing = excluded.row_answered_nothing,
-                  start_intent = excluded.start_intent
+                  start_intent = excluded.start_intent,
+                  cant_rem_applied_lc = excluded.cant_rem_applied_lc
                 """,
             arguments: [
                 accountTag,
@@ -198,6 +202,7 @@ enum CountdownLocalStore {
                 state.chatOpened ? 1 : 0,
                 state.rowAnsweredNothing ? 1 : 0,
                 state.startIntentCardID,
+                state.cantRemAppliedLc,
             ]
         )
 

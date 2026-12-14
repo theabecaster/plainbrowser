@@ -612,10 +612,29 @@ extension MessagesEngine {
             return r.conversationID
         case .block(let r):
             blockChanges += 1
-            let affectedDMs = try await store.write { db -> [String] in
+            let preparedCut: PreparedBlockCut?
+            if r.blocked {
+                preparedCut = await prepareBlockCut(for: r.accountID.uuidString)
+            } else {
+                preparedCut = nil
+            }
+            guard !batchIsStale, let activeStore = self.store else { return nil }
+            let sampledNow = sampledServerNowMs
+            let (affectedDMs, appliedCutLc) = try await activeStore.write { db -> ([String], Int64?) in
+                var cutLc: Int64? = nil
                 if r.blocked {
                     try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [r.accountID.uuidString, Int64(now)])
                     try Self.dropOwedAccepts(of: r.accountID.uuidString, in: db)
+                    if let preparedCut {
+                        cutLc = try Self.applyBlockCutInTransaction(
+                            accountTag: preparedCut.accountTag,
+                            senderAccountID: r.accountID.uuidString,
+                            preallocatedCutLc: preparedCut.cutLc,
+                            nowMs: now,
+                            sampledNowMs: sampledNow,
+                            in: db
+                        )
+                    }
                 } else {
                     try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [r.accountID.uuidString])
                 }
@@ -628,7 +647,10 @@ extension MessagesEngine {
                     arguments: [r.accountID.uuidString]
                 )
                 try self.commitQueue(r.q, in: db)
-                return dms
+                return (dms, cutLc)
+            }
+            if let preparedCut, let appliedCutLc {
+                finishBlockCutJournalSync(accountTag: preparedCut.accountTag, cutLc: appliedCutLc)
             }
             if !affectedDMs.isEmpty {
                 // Invalidate the affected DM immediately after the block commits, before any
@@ -641,7 +663,14 @@ extension MessagesEngine {
             // Blocked on another of the account's devices: their bubble leaves here too.
             if r.blocked {
                 await typingEnded(byBlocked: r.accountID)
-                await recordBlockCut(senderAccountID: r.accountID.uuidString)
+                if let preparedCut, let appliedCutLc {
+                    await appendJournalBlockCutIfNeeded(
+                        accountTag: preparedCut.accountTag,
+                        senderAccountID: r.accountID.uuidString,
+                        cutLc: appliedCutLc,
+                        nowMs: now
+                    )
+                }
                 notifyCountdownBlock()
             } else {
                 notifyCountdownDrained()

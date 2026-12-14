@@ -49,6 +49,9 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
     /// Earliest future G12 retention expiry boundary (ms, strictly greater than `serverNowMs`) for
     /// unread actions, prunable terminal held actions, or suppression cuts (F1).
     public var nextRetentionBoundaryMs: UInt64?
+    /// Undrained Can't reminder-removal evidence persisted atomically with `.tap(.out)` journal
+    /// entries, replayed idempotently before `reconciled` on relaunch (F14).
+    public var pendingCantRemovals: [CountdownPendingCantRemoval]
 
     public init(
         signedInAccountTag: String? = nil, signOutOpenForAccountTag: String? = nil,
@@ -60,7 +63,8 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
         sessionEpoch: Int = 0,
         effectsGeneration: UInt64 = 0,
         accountIdentity: CountdownAccountIdentityState? = nil,
-        nextRetentionBoundaryMs: UInt64? = nil
+        nextRetentionBoundaryMs: UInt64? = nil,
+        pendingCantRemovals: [CountdownPendingCantRemoval] = []
     ) {
         self.signedInAccountTag = signedInAccountTag; self.signOutOpenForAccountTag = signOutOpenForAccountTag
         self.isForeground = isForeground; self.readLc = readLc; self.fullReadLc = fullReadLc; self.nextLc = nextLc
@@ -78,6 +82,7 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
             self.accountIdentity = .signedOut
         }
         self.nextRetentionBoundaryMs = nextRetentionBoundaryMs
+        self.pendingCantRemovals = pendingCantRemovals
     }
 }
 
@@ -165,6 +170,7 @@ public protocol CountdownFactsSource: Sendable {
         tappedWallMs: UInt64,
         preallocatedLc: Int64?,
         plainReaction: CountdownPlainReactionPayload?,
+        cantReminderRemoval: CountdownCantReminderRemoval?,
         expectedOwnership: CountdownOpOwnership?
     ) async -> CountdownJournalEntry?
     /// Reads ONLY `accountTag`'s oldest pending journal entry (never another account's bucket).
@@ -256,7 +262,39 @@ public extension CountdownFactsSource {
             tappedWallMs: tappedWallMs,
             preallocatedLc: preallocatedLc,
             plainReaction: nil,
+            cantReminderRemoval: nil,
             expectedOwnership: nil
+        )
+    }
+
+    func appendJournalTap(
+        accountTag: String,
+        key: String,
+        answer: CountdownJournalAnswer,
+        momentServerMs: UInt64?,
+        fromRow: Bool,
+        postEnd: Bool,
+        unread: Bool,
+        unreadTarget: CountdownUnreadTarget?,
+        tappedWallMs: UInt64,
+        preallocatedLc: Int64?,
+        plainReaction: CountdownPlainReactionPayload?,
+        expectedOwnership: CountdownOpOwnership?
+    ) async -> CountdownJournalEntry? {
+        await appendJournalTap(
+            accountTag: accountTag,
+            key: key,
+            answer: answer,
+            momentServerMs: momentServerMs,
+            fromRow: fromRow,
+            postEnd: postEnd,
+            unread: unread,
+            unreadTarget: unreadTarget,
+            tappedWallMs: tappedWallMs,
+            preallocatedLc: preallocatedLc,
+            plainReaction: plainReaction,
+            cantReminderRemoval: nil,
+            expectedOwnership: expectedOwnership
         )
     }
 
@@ -320,6 +358,7 @@ public actor CountdownEffectsRunner {
         case retryRevisionChanged
         case droppedHidden
         case writeFailed
+        case lockTimedOut
     }
 
     /// Pass execution phases: card ends and reminder/row removals run across all keys BEFORE
@@ -385,6 +424,8 @@ public actor CountdownEffectsRunner {
         var stopLcByKey: [String: Int64] = [:]
         /// Earliest future G12 retention expiry boundary (ms) from durable action/cut tables (F1).
         var nextRetentionBoundaryMs: UInt64? = nil
+        /// Pending Can't reminder-removal evidence from undrained `.tap(.out)` entries (F14).
+        var pendingCantRemovals: [CountdownPendingCantRemoval] = []
         var allInputs: [CountdownKeyInput] { keys.compactMap { inputsByKey[$0] } }
         var totalLiveCards: Int { Set(liveCards.map(\.id)).count }
         func input(for key: String) -> CountdownKeyInput { inputsByKey[key] ?? CountdownKeyInput(key: key) }
@@ -424,6 +465,10 @@ public actor CountdownEffectsRunner {
     private var removedPendingIDsThisPass = Set<String>(), removedDeliveredIDsThisPass = Set<String>()
     private var failedOpCountsThisPass: [FailedOpKey: Int] = [:]
     private var lockDeferredKeysThisPass = Set<String>()
+    /// Bounded retry state for operations deferred by a transient lock timeout (F9).
+    private var lockRetryTask: Task<Void, Never>?
+    private var lockRetryAttempt: Int = 0
+    private var deferredLockTimeoutThisPass = false
     private var signOutInterval: OSSignpostIntervalState?
     /// Per-key FIFO async fence serializing durable local-state read-modify-writes (L2 r1 #6).
     private var keyStateFenceHeld = Set<String>()
@@ -457,11 +502,24 @@ public actor CountdownEffectsRunner {
     /// Test-only hook invoked during Can't after durable stop (`stop_lc`/`stop_mark`) write and
     /// immediately before appending `.tap(.out)` to the journal (R1b crash-before-append pin).
     private var beforeCantJournalAppendHook: (@Sendable (String, Int64) async -> Void)?
+    /// Test-only hook invoked during Can't right after appending `.tap(.out)` to the journal and
+    /// immediately before persisting the reminder-removal result to `countdown_local` (F14 crash pin).
+    private var beforeCantReminderResultHook: (@Sendable (String, Int64) async -> Void)?
     /// Test-only hook invoked in `runOnePass()` right after Step 2's `captureSnapshot()` completes
     /// (stale-ownership removal pin).
     private var afterPassCaptureSnapshotHook: (@Sendable () async -> Void)?
+    /// Test-only override for `CountdownEffectLock` ordinary op acquisition deadline in ms (F9).
+    private var ordinaryEffectLockDeadlineMsOverride: UInt64?
     #endif
     private(set) var passesRunCount = 0
+
+    private var currentOrdinaryEffectLockDeadlineMs: UInt64 {
+        #if DEBUG
+        ordinaryEffectLockDeadlineMsOverride ?? config.ordinaryEffectLockDeadlineMs
+        #else
+        config.ordinaryEffectLockDeadlineMs
+        #endif
+    }
 
     private var passesAreHeld: Bool {
         #if DEBUG
@@ -517,9 +575,20 @@ public actor CountdownEffectsRunner {
         beforeCantJournalAppendHook = hook
     }
 
+    /// Test-only hook invoked during Can't right after journal append and before persisting the
+    /// reminder-removal result to SQLite (F14 crash-between-append-and-result pin).
+    func setBeforeCantReminderResultHook(_ hook: (@Sendable (String, Int64) async -> Void)?) {
+        beforeCantReminderResultHook = hook
+    }
+
     /// Test-only hook invoked in `runOnePass()` right after Step 2's `captureSnapshot()` completes.
     func setAfterPassCaptureSnapshotHook(_ hook: (@Sendable () async -> Void)?) {
         afterPassCaptureSnapshotHook = hook
+    }
+
+    /// Test-only override for `CountdownEffectLock` ordinary op deadline in milliseconds (F9).
+    public func setOrdinaryEffectLockDeadlineMs(_ ms: UInt64?) {
+        ordinaryEffectLockDeadlineMsOverride = ms
     }
     #endif
 
@@ -552,6 +621,8 @@ public actor CountdownEffectsRunner {
         tapCatchUpTask?.cancel(); tapCatchUpTask = nil; tapCatchUpTargetLc = nil; tapCatchUpExhaustedLc = nil
         tapCatchUpResetGeneration &+= 1
         loopTask?.cancel(); loopTask = nil
+        cancelLockTimeoutRetry(resetAttempts: true)
+        deferredLockTimeoutThisPass = false
         for stopTask in inFlightCantStopTasks.values {
             stopTask.cancel()
         }
@@ -793,11 +864,9 @@ public actor CountdownEffectsRunner {
             tap.ownership = ownership
             tap.ready = true
         }
-        await allocateWaitingTapLcsInFIFOOrder()
         if wasDeferredAtArrival || localStartInFlightKeys.contains(key) {
             emit(Signposts.messagesCountdownStop, rule: CountdownEffectsRule.tapWaitsForStart)
         }
-        dirty = true
         if !localStartInFlightKeys.contains(key) {
             let spawned = await drainReadyWaitingTaps(awaitCantStopEffects: false)
             if let stopTask = spawned[waitID] ?? inFlightCantStopTasks[waitID] {
@@ -807,8 +876,15 @@ public actor CountdownEffectsRunner {
                     stopTask.cancel()
                 }
             } else if !isStopped {
-                schedulePass()
+                let deferredForLock = deferredLockTimeoutThisPass
+                    && (waitingTaps[key]?.contains(where: { $0.id == waitID }) == true)
+                if !deferredForLock {
+                    schedulePass()
+                }
             }
+        } else {
+            await allocateWaitingTapLcsInFIFOOrder()
+            dirty = true
         }
         return true
     }
@@ -878,11 +954,9 @@ public actor CountdownEffectsRunner {
             tap.ownership = ownership
             tap.ready = true
         }
-        await allocateWaitingTapLcsInFIFOOrder()
         if wasDeferredAtArrival {
             emit(Signposts.messagesCountdownStop, rule: CountdownEffectsRule.tapWaitsForStart)
         }
-        dirty = true
         if !localStartInFlightKeys.contains(key) {
             let spawned = await drainReadyWaitingTaps(awaitCantStopEffects: false)
             if let stopTask = spawned[waitID] ?? inFlightCantStopTasks[waitID] {
@@ -892,8 +966,15 @@ public actor CountdownEffectsRunner {
                     stopTask.cancel()
                 }
             } else if !isStopped {
-                schedulePass()
+                let deferredForLock = deferredLockTimeoutThisPass
+                    && (waitingTaps[key]?.contains(where: { $0.id == waitID }) == true)
+                if !deferredForLock {
+                    schedulePass()
+                }
             }
+        } else {
+            await allocateWaitingTapLcsInFIFOOrder()
+            dirty = true
         }
         return true
     }
@@ -937,11 +1018,9 @@ public actor CountdownEffectsRunner {
             tap.ownership = ownership
             tap.ready = true
         }
-        await allocateWaitingTapLcsInFIFOOrder()
         if wasDeferredAtArrival {
             emit(Signposts.messagesCountdownStop, rule: CountdownEffectsRule.tapWaitsForStart)
         }
-        dirty = true
         if !localStartInFlightKeys.contains(key) {
             let spawned = await drainReadyWaitingTaps(awaitCantStopEffects: false)
             if let stopTask = spawned[waitID] ?? inFlightCantStopTasks[waitID] {
@@ -951,8 +1030,15 @@ public actor CountdownEffectsRunner {
                     stopTask.cancel()
                 }
             } else if !isStopped {
-                schedulePass()
+                let deferredForLock = deferredLockTimeoutThisPass
+                    && (waitingTaps[key]?.contains(where: { $0.id == waitID }) == true)
+                if !deferredForLock {
+                    schedulePass()
+                }
             }
+        } else {
+            await allocateWaitingTapLcsInFIFOOrder()
+            dirty = true
         }
         return true
     }
@@ -1013,6 +1099,10 @@ public actor CountdownEffectsRunner {
         } catch {
             // Persistence failed: keep recovery work queued for retry rather than dropping it (L2 r1 #5).
             pendingSignOutRecoveryTags.insert(targetTag)
+            if Self.isLockTimeoutError(error) {
+                deferredLockTimeoutThisPass = true
+                scheduleLockTimeoutRetry()
+            }
             return
         }
         let afterOpenFacts = await facts.snapshot()
@@ -1258,14 +1348,23 @@ public actor CountdownEffectsRunner {
 
     private func runLoop() async {
         defer {
+            let shouldRetryLock = deferredLockTimeoutThisPass && !isStopped && !passesAreHeld
+            let hasDeferredWork = !waitingTaps.isEmpty || !lockDeferredKeysThisPass.isEmpty
             failedOpCountsThisPass.removeAll()
             lockDeferredKeysThisPass.removeAll()
+            deferredLockTimeoutThisPass = false
             isLoopRunning = false
             loopTask = nil
+            if shouldRetryLock {
+                scheduleLockTimeoutRetry()
+            } else if !hasDeferredWork {
+                cancelLockTimeoutRetry(resetAttempts: true)
+            }
         }
         while dirty && !passesAreHeld {
             if Task.isCancelled || isStopped { break }
             dirty = false
+            deferredLockTimeoutThisPass = false
             passesRunCount += 1
             await runOnePass()
             if dirty && !passesAreHeld && !Task.isCancelled && !isStopped {
@@ -1290,7 +1389,11 @@ public actor CountdownEffectsRunner {
                 do {
                     try await facts.setSignOutOpen(for: tag, keepingAccountTag: keepTag)
                     pendingSignOutRecoveryTags.remove(tag)
-                } catch {}
+                } catch {
+                    if Self.isLockTimeoutError(error) {
+                        deferredLockTimeoutThisPass = true
+                    }
+                }
             }
         }
 
@@ -1834,6 +1937,7 @@ public actor CountdownEffectsRunner {
         keySet.formUnion(factsSnap.localByKey.keys); keySet.formUnion(records.keys)
         keySet.formUnion(portInFlight.keys); keySet.formUnion(inFlightAdds.keys)
         keySet.formUnion(pendingList.map(\.key)); keySet.formUnion(deliveredList.map(\.key)); keySet.formUnion(liveCards.map(\.key))
+        keySet.formUnion(factsSnap.pendingCantRemovals.map(\.key))
 
         let sortedKeys = keySet.sorted()
         let pendingByKey = Dictionary(grouping: pendingList, by: \.key)
@@ -1886,7 +1990,8 @@ public actor CountdownEffectsRunner {
         return PassSnapshot(
             ctx: ctx, accountIdentity: factsSnap.accountIdentity, keys: sortedKeys, inputsByKey: inputsByKey, revCounter: revCounter,
             records: records, liveCards: liveCards, stopLcByKey: snapStopLcs,
-            nextRetentionBoundaryMs: factsSnap.nextRetentionBoundaryMs
+            nextRetentionBoundaryMs: factsSnap.nextRetentionBoundaryMs,
+            pendingCantRemovals: factsSnap.pendingCantRemovals
         )
     }
 
@@ -1901,6 +2006,45 @@ public actor CountdownEffectsRunner {
     private func reconcileAll(_ initial: PassSnapshot) async -> PassSnapshot {
         var snap = initial
         let ownership = OpOwnership(snap.ctx)
+        // F14: replay any pending Can't reminder-removal evidence persisted atomically inside
+        // `.tap(.out)` journal entries BEFORE ordinary missing-request reconciliation runs, using
+        // `cantRemAppliedLc` as an idempotent completion marker.
+        if !snap.pendingCantRemovals.isEmpty, ownership.hasAccount {
+            let sortedPending = snap.pendingCantRemovals.sorted { $0.lc < $1.lc }
+            for pending in sortedPending {
+                let currentApplied = snap.inputsByKey[pending.key]?.local.cantRemAppliedLc ?? Int64.min
+                guard currentApplied < pending.lc else { continue }
+                var updatedLocal: CountdownLocalState?
+                do {
+                    await acquireKeyStateFence(for: pending.key)
+                    defer { releaseKeyStateFence(for: pending.key) }
+                    let latestFacts = await facts.snapshot()
+                    if ownership.matches(latestFacts) {
+                        var local = latestFacts.localByKey[pending.key] ?? CountdownLocalState()
+                        if (local.cantRemAppliedLc ?? Int64.min) < pending.lc {
+                            CountdownEffects.recordResult(
+                                &local,
+                                result: .removed(.fired, fired: pending.removal.fired, rang: pending.removal.rang),
+                                byOp: false
+                            )
+                            local.cantRemAppliedLc = pending.lc
+                            await facts.saveLocalState(
+                                local,
+                                for: pending.key,
+                                accountTag: latestFacts.signedInAccountTag,
+                                expectedGeneration: latestFacts.effectsGeneration
+                            )
+                            updatedLocal = local
+                        }
+                    }
+                }
+                if let updatedLocal {
+                    var updatedInput = snap.inputsByKey[pending.key] ?? CountdownKeyInput(key: pending.key)
+                    updatedInput.local = updatedLocal
+                    snap.inputsByKey[pending.key] = updatedInput
+                }
+            }
+        }
         for key in snap.keys {
             guard !isKeyDeferredForWaitingTap(key, for: snap.ctx), let input = snap.inputsByKey[key] else { continue }
             let preview = CountdownEffects.reconciled(input, snap.ctx)
@@ -2023,6 +2167,9 @@ public actor CountdownEffectsRunner {
         } catch {
             // Keep recovery work queued if durable completion fails (L2 r1 #5).
             pendingSignOutRecoveryTags.insert(signOutTag)
+            if Self.isLockTimeoutError(error) {
+                deferredLockTimeoutThisPass = true
+            }
             return initial
         }
         endSignOutInterval(emitFallback: true)
@@ -2104,8 +2251,10 @@ public actor CountdownEffectsRunner {
     /// Allocates journal `lc` values across ALL waiting taps in strict runner-wide FIFO arrival
     /// order (stopping at the first unready entry) so a later tap can never receive a lower `lc`
     /// than an earlier tap still suspended inside intake (`cantFirstRemoval`; F4, R5,
-    /// `Properties.tapsTakenInOrder`).
-    private func allocateWaitingTapLcsInFIFOOrder() async {
+    /// `Properties.tapsTakenInOrder`). Returns `false` when allocation deferred on a transient
+    /// journal lock timeout while ownership remained valid.
+    @discardableResult
+    private func allocateWaitingTapLcsInFIFOOrder() async -> Bool {
         await acquireLcAllocationFence()
         defer { releaseLcAllocationFence() }
         while !isStopped {
@@ -2118,8 +2267,8 @@ public actor CountdownEffectsRunner {
                     break
                 }
             }
-            guard let target = earliest else { return }
-            guard target.tap.ready else { return }
+            guard let target = earliest else { return true }
+            guard target.tap.ready else { return true }
             switch target.tap.kind {
             case .plainReaction(nil):
                 updateWaitingTap(id: target.tap.id, for: target.key) { tap in
@@ -2131,9 +2280,23 @@ public actor CountdownEffectsRunner {
                    !accountTag.isEmpty
                 {
                     let lc = await facts.allocateTapLc(for: accountTag, expectedOwnership: ownership)
-                    updateWaitingTap(id: target.tap.id, for: target.key) { tap in
-                        tap.preallocatedLc = lc
-                        tap.lcAllocationDone = true
+                    if let lc {
+                        updateWaitingTap(id: target.tap.id, for: target.key) { tap in
+                            tap.preallocatedLc = lc
+                            tap.lcAllocationDone = true
+                        }
+                    } else {
+                        // Fail-closed: if ownership is still valid (e.g. journal.lock timed out),
+                        // keep the waiting tap queued for bounded retry instead of dropping it (F9).
+                        let latestFacts = await facts.snapshot()
+                        if ownership.matchesSignedIn(latestFacts) {
+                            deferredLockTimeoutThisPass = true
+                            scheduleLockTimeoutRetry()
+                            return false
+                        }
+                        updateWaitingTap(id: target.tap.id, for: target.key) { tap in
+                            tap.lcAllocationDone = true
+                        }
                     }
                 } else {
                     updateWaitingTap(id: target.tap.id, for: target.key) { tap in
@@ -2142,22 +2305,43 @@ public actor CountdownEffectsRunner {
                 }
             }
         }
+        return true
+    }
+
+    private enum CantPublishResult {
+        case published(CantPostPublishWork)
+        case dropped
+        case retryLater
+    }
+
+    private enum TapPublishResult {
+        case published
+        case dropped
+        case retryLater
     }
 
     @discardableResult
     private func drainReadyWaitingTaps(awaitCantStopEffects: Bool = false) async -> [Int: Task<Void, Never>] {
         var allSpawnedCantTasks: [Int: Task<Void, Never>] = [:]
+        var deferredKeysThisDrain: Set<String> = []
+        var lcAllocationDeferredThisDrain = false
         while !isStopped {
-            await allocateWaitingTapLcsInFIFOOrder()
+            if !lcAllocationDeferredThisDrain {
+                let allocated = await allocateWaitingTapLcsInFIFOOrder()
+                if !allocated {
+                    lcAllocationDeferredThisDrain = true
+                }
+            }
             let readyKeys = waitingTaps.keys.sorted().filter { key in
-                !localStartInFlightKeys.contains(key)
+                !deferredKeysThisDrain.contains(key)
+                    && !localStartInFlightKeys.contains(key)
                     && !drainingWaitingTapKeys.contains(key)
                     && waitingTaps[key]?.first?.ready == true
                     && waitingTaps[key]?.first?.lcAllocationDone == true
             }
             guard !readyKeys.isEmpty else { return allSpawnedCantTasks }
             for key in readyKeys {
-                guard !isStopped, !localStartInFlightKeys.contains(key), !drainingWaitingTapKeys.contains(key) else { continue }
+                guard !isStopped, !deferredKeysThisDrain.contains(key), !localStartInFlightKeys.contains(key), !drainingWaitingTapKeys.contains(key) else { continue }
                 var pendingFastRedrawOwnership: OpOwnership? = nil
                 var needsPlainReactionRemoveFirst = false
                 var keyCantTasksToAwait: [Task<Void, Never>] = []
@@ -2170,7 +2354,12 @@ public actor CountdownEffectsRunner {
                     // path, record rewrite) run AFTER removing the waiting entry and releasing
                     // `drainingWaitingTapKeys` so a stalled stop effect never blocks a newer Can't.
                     drainKeyLoop: while !isStopped, !localStartInFlightKeys.contains(key) {
-                        await allocateWaitingTapLcsInFIFOOrder()
+                        if !lcAllocationDeferredThisDrain {
+                            let allocated = await allocateWaitingTapLcsInFIFOOrder()
+                            if !allocated {
+                                lcAllocationDeferredThisDrain = true
+                            }
+                        }
                         guard !isStopped, !localStartInFlightKeys.contains(key),
                               let currentTap = waitingTaps[key]?.first,
                               currentTap.ready,
@@ -2181,7 +2370,7 @@ public actor CountdownEffectsRunner {
                             pendingFastRedrawOwnership = nil
                             var postPublishWork: CantPostPublishWork? = nil
                             if let tapLc = currentTap.preallocatedLc {
-                                postPublishWork = await publishCant(
+                                let result = await publishCant(
                                     tapID: currentTap.id,
                                     key: key, fromRow: currentTap.fromRow, notificationID: currentTap.notificationID,
                                     priorFired: currentTap.fired, priorRang: currentTap.rang,
@@ -2191,6 +2380,17 @@ public actor CountdownEffectsRunner {
                                     unreadTarget: currentTap.unreadTarget,
                                     expectedOwnership: currentTap.ownership
                                 )
+                                switch result {
+                                case .published(let work):
+                                    postPublishWork = work
+                                case .dropped:
+                                    postPublishWork = nil
+                                case .retryLater:
+                                    deferredKeysThisDrain.insert(key)
+                                    deferredLockTimeoutThisPass = true
+                                    scheduleLockTimeoutRetry()
+                                    break drainKeyLoop
+                                }
                             }
                             removeWaitingTap(id: currentTap.id, for: key)
                             if let postPublishWork {
@@ -2206,7 +2406,7 @@ public actor CountdownEffectsRunner {
                             }
                         case .answer(let answer):
                             if let tapLc = currentTap.preallocatedLc {
-                                let published = await takeAnswerAppend(
+                                let outcome = await takeAnswerAppend(
                                     answer, for: key, fromRow: currentTap.fromRow, notificationID: currentTap.notificationID,
                                     momentServerMs: currentTap.momentServerMs, tappedWallMs: currentTap.tappedWallMs,
                                     preallocatedLc: tapLc,
@@ -2214,25 +2414,41 @@ public actor CountdownEffectsRunner {
                                     unreadTarget: currentTap.unreadTarget,
                                     expectedOwnership: currentTap.ownership
                                 )
-                                if published {
+                                switch outcome {
+                                case .published:
                                     updateWaitingTap(id: currentTap.id, for: key) { $0.publishedToJournal = true }
                                     pendingFastRedrawOwnership = currentTap.ownership
+                                case .dropped:
+                                    break
+                                case .retryLater:
+                                    deferredKeysThisDrain.insert(key)
+                                    deferredLockTimeoutThisPass = true
+                                    scheduleLockTimeoutRetry()
+                                    break drainKeyLoop
                                 }
                             }
                             removeWaitingTap(id: currentTap.id, for: key)
                         case .plainReaction(let payload):
                             if let payload {
                                 if let tapLc = currentTap.preallocatedLc {
-                                    let published = await takePlainReactionAppend(
+                                    let outcome = await takePlainReactionAppend(
                                         payload, for: key,
                                         momentServerMs: currentTap.momentServerMs, tappedWallMs: currentTap.tappedWallMs,
                                         preallocatedLc: tapLc,
                                         expectedOwnership: currentTap.ownership
                                     )
-                                    if published {
+                                    switch outcome {
+                                    case .published:
                                         updateWaitingTap(id: currentTap.id, for: key) { $0.publishedToJournal = true }
                                         needsPlainReactionRemoveFirst = true
                                         pendingFastRedrawOwnership = currentTap.ownership
+                                    case .dropped:
+                                        break
+                                    case .retryLater:
+                                        deferredKeysThisDrain.insert(key)
+                                        deferredLockTimeoutThisPass = true
+                                        scheduleLockTimeoutRetry()
+                                        break drainKeyLoop
                                     }
                                 }
                                 removeWaitingTap(id: currentTap.id, for: key)
@@ -2356,22 +2572,22 @@ public actor CountdownEffectsRunner {
         expectedAccountTag: String? = nil,
         unreadTarget: CountdownUnreadTarget? = nil,
         expectedOwnership: OpOwnership? = nil
-    ) async -> CantPostPublishWork? {
+    ) async -> CantPublishResult {
         let snap = await captureSnapshot()
         guard CountdownEffects.signedIn(snap.ctx),
               let accountTag = snap.ctx.signedInAccountTag, !accountTag.isEmpty
-        else { return nil }
+        else { return .dropped }
         let ownership = expectedOwnership ?? OpOwnership(snap.ctx)
-        guard ownership.matchesSignedIn(snap.ctx) else { return nil }
+        guard ownership.matchesSignedIn(snap.ctx) else { return .dropped }
         if let expectedAccountTag {
-            guard CountdownActivityRecord.matchesAccountTag(accountTag, cardAccountTag: expectedAccountTag) else { return nil }
+            guard CountdownActivityRecord.matchesAccountTag(accountTag, cardAccountTag: expectedAccountTag) else { return .dropped }
         }
         let input = snap.input(for: key)
         let second = await cantFirstRemoval(for: key, ownership: ownership)
-        guard !isStopped else { return nil }
+        guard !isStopped else { return .dropped }
 
         let freshSnap = await captureSnapshot()
-        guard !isStopped, ownership.matchesSignedIn(freshSnap.ctx) else { return nil }
+        guard !isStopped, ownership.matchesSignedIn(freshSnap.ctx) else { return .dropped }
         let freshInput = freshSnap.inputsByKey[key] ?? input
         let ownCardIDs = CountdownEffects.cardsForSignedInAccount(freshInput, freshSnap.ctx).map(\.id)
         let ownDeliveredRow = freshInput.deliveredRow.map {
@@ -2383,7 +2599,7 @@ public actor CountdownEffectsRunner {
         let rangNow = fromRow || priorRang || second.rang || ownDeliveredRow
 
         let tapLc = preallocatedLc
-        guard !isStopped else { return nil }
+        guard !isStopped else { return .dropped }
 
         // 1. Durably persist stop_lc and stop_mark together BEFORE journal append, leaving
         //    `local.rem` untouched until the journal append succeeds so a crash before append
@@ -2411,24 +2627,26 @@ public actor CountdownEffectsRunner {
                 }
             }
         }
-        guard !isStopped, let persistedLocal else { return nil }
+        guard !isStopped, let persistedLocal else { return .dropped }
 
         #if DEBUG
         if let hook = beforeCantJournalAppendHook {
             await hook(key, tapLc)
         }
-        guard !isStopped else { return nil }
+        guard !isStopped else { return .dropped }
         #endif
 
         // Re-verify ownership right before appending to the journal so a sign-out or account
         // switch during durable stop persistence never recreates the signed-out account's bucket
         // or appends under a stale session epoch (B1, B2, F7).
         let preAppendFacts = await facts.snapshot()
-        guard !isStopped, ownership.matchesSignedIn(preAppendFacts) else { return nil }
+        guard !isStopped, ownership.matchesSignedIn(preAppendFacts) else { return .dropped }
 
-        // 2. Append `.tap(.out)` to the journal at `tapLc` (fenced by `ownership` inside the
-        //    journal lock; F7), then record the reminder removal matching `Reducer.swift:1196-1200`.
+        // 2. Append `.tap(.out)` to the journal at `tapLc` WITH the reminder-removal evidence
+        //    persisted atomically inside the same `journal.lock` publish (`Reducer.swift:1196-1200`,
+        //    F7, F14), then persist the idempotent completion marker + reminder result to SQLite.
         let foldHeld = freshInput.fold?.held == true
+        let removalEvidence = CountdownCantReminderRemoval(fired: firedNow, rang: rangNow)
         guard let appended = await facts.appendJournalTap(
             accountTag: accountTag,
             key: key,
@@ -2441,18 +2659,31 @@ public actor CountdownEffectsRunner {
             tappedWallMs: tappedWallMs,
             preallocatedLc: tapLc,
             plainReaction: nil,
+            cantReminderRemoval: removalEvidence,
             expectedOwnership: ownership
-        ) else { return nil }
+        ) else {
+            let postFailFacts = await facts.snapshot()
+            return (!isStopped && ownership.matchesSignedIn(postFailFacts)) ? .retryLater : .dropped
+        }
         updateWaitingTap(id: tapID, for: key) { $0.publishedToJournal = true }
         if let notificationID, !notificationID.isEmpty {
             incomingNotificationIDByLc[appended.lc] = notificationID
         }
-        guard !isStopped else { return nil }
+        guard !isStopped else { return .dropped }
+
+        #if DEBUG
+        if let hook = beforeCantReminderResultHook {
+            await hook(key, appended.lc)
+        }
+        guard !isStopped else { return .dropped }
+        #endif
 
         await mutateLocalState(for: key, ownership: ownership, onlyIfChanged: true) { current in
+            guard (current.cantRemAppliedLc ?? Int64.min) < appended.lc else { return }
             CountdownEffects.recordResult(&current, result: .removed(.fired, fired: firedNow, rang: rangNow), byOp: false)
+            current.cantRemAppliedLc = appended.lc
         }
-        guard !isStopped else { return nil }
+        guard !isStopped else { return .dropped }
 
         var stoppedInput = freshInput; stoppedInput.local = persistedLocal
         let stopEnds = CountdownEffects.desired(
@@ -2461,13 +2692,13 @@ public actor CountdownEffectsRunner {
         let targets: [CantPostPublishWork.CardEndTarget] = stopEnds.map {
             CantPostPublishWork.CardEndTarget(id: $0.id, stamp: endStamp(for: $0.id, in: freshSnap.liveCards))
         }
-        return CantPostPublishWork(
+        return .published(CantPostPublishWork(
             tapID: tapID,
             key: key,
             stopLc: appended.lc,
             ownership: ownership,
             stopEndTargets: targets
-        )
+        ))
     }
 
     private func takeAnswerAppend(
@@ -2481,14 +2712,14 @@ public actor CountdownEffectsRunner {
         expectedAccountTag: String? = nil,
         unreadTarget: CountdownUnreadTarget? = nil,
         expectedOwnership: OpOwnership? = nil
-    ) async -> Bool {
+    ) async -> TapPublishResult {
         let preSnap = await captureSnapshot()
         let ownership = expectedOwnership ?? OpOwnership(preSnap.ctx)
         guard ownership.matchesSignedIn(preSnap.ctx),
               let accountTag = preSnap.ctx.signedInAccountTag, !accountTag.isEmpty
-        else { return false }
+        else { return .dropped }
         if let expectedAccountTag {
-            guard CountdownActivityRecord.matchesAccountTag(accountTag, cardAccountTag: expectedAccountTag) else { return false }
+            guard CountdownActivityRecord.matchesAccountTag(accountTag, cardAccountTag: expectedAccountTag) else { return .dropped }
         }
         let fromNotification = fromRow || (notificationID != nil)
         emitEvent(Signposts.messagesCountdownAnswer, fromNotification ? "notification" : "app")
@@ -2511,11 +2742,14 @@ public actor CountdownEffectsRunner {
             preallocatedLc: preallocatedLc,
             plainReaction: nil,
             expectedOwnership: ownership
-        ) else { return false }
+        ) else {
+            let postFailFacts = await facts.snapshot()
+            return (!isStopped && ownership.matchesSignedIn(postFailFacts)) ? .retryLater : .dropped
+        }
         if let notificationID, !notificationID.isEmpty {
             incomingNotificationIDByLc[appended.lc] = notificationID
         }
-        return true
+        return .published
     }
 
     private func takePlainReactionAppend(
@@ -2525,12 +2759,12 @@ public actor CountdownEffectsRunner {
         tappedWallMs: UInt64,
         preallocatedLc: Int64,
         expectedOwnership: OpOwnership? = nil
-    ) async -> Bool {
+    ) async -> TapPublishResult {
         let preSnap = await captureSnapshot()
         let ownership = expectedOwnership ?? OpOwnership(preSnap.ctx)
         guard ownership.matchesSignedIn(preSnap.ctx),
               let accountTag = preSnap.ctx.signedInAccountTag, !accountTag.isEmpty
-        else { return false }
+        else { return .dropped }
         let fold = preSnap.inputsByKey[key]?.fold
         let foldHeld = fold?.held == true
         let postEnd = foldHeld
@@ -2550,7 +2784,11 @@ public actor CountdownEffectsRunner {
             plainReaction: payload,
             expectedOwnership: ownership
         )
-        return appended != nil
+        if appended != nil {
+            return .published
+        }
+        let postFailFacts = await facts.snapshot()
+        return (!isStopped && ownership.matchesSignedIn(postFailFacts)) ? .retryLater : .dropped
     }
 
     private func takeLegacyPlainReaction(for key: String, expectedOwnership: OpOwnership? = nil) async {
@@ -2794,6 +3032,8 @@ public actor CountdownEffectsRunner {
                 records[key] = stamped
                 return .wrote
             }
+        } catch SystemCountdownRecordStore.WriteError.lockTimedOut {
+            return .lockTimedOut
         } catch {
             return .writeFailed
         }
@@ -2820,6 +3060,10 @@ public actor CountdownEffectsRunner {
             )
             switch outcome {
             case .wrote, .droppedHidden, .writeFailed: return
+            case .lockTimedOut:
+                deferredLockTimeoutThisPass = true
+                scheduleLockTimeoutRetry()
+                return
             case .retryRevisionChanged: continue
             }
         }
@@ -2891,6 +3135,10 @@ public actor CountdownEffectsRunner {
                     return
                 case .retryRevisionChanged:
                     continue
+                case .lockTimedOut:
+                    deferredLockTimeoutThisPass = true
+                    failedOpCountsThisPass[.writeRecord(recordKey)] = CountdownChoices.maxOpFailuresPerPass
+                    return
                 case .writeFailed:
                     failedWrite = true
                     break
@@ -2912,6 +3160,10 @@ public actor CountdownEffectsRunner {
                     revCounter += 1
                     return true
                 }
+            } catch SystemCountdownRecordStore.WriteError.lockTimedOut {
+                deferredLockTimeoutThisPass = true
+                failedOpCountsThisPass[.deleteRecord(recordKey)] = CountdownChoices.maxOpFailuresPerPass
+                return
             } catch {
                 failedOpCountsThisPass[.deleteRecord(recordKey), default: 0] += 1
                 return
@@ -2927,13 +3179,18 @@ public actor CountdownEffectsRunner {
             let lockKey = CountdownEffectLock.lockKey(accountTag: lockAccount, key: key)
             let snapStopLc = snapshot.stopLcByKey[key]
             do {
-                try await lock.withLock(key: lockKey) {
+                try await lock.withLock(key: lockKey, deadlineMs: currentOrdinaryEffectLockDeadlineMs) {
                     await self.executeOpBodyUnderLock(
                         op, rule: rule, key: key, snapshot: snapshot, ownership: ownership, stopLc: snapStopLc
                     )
                 }
-            } catch CountdownEffectLock.Failure.lockUnavailable, CountdownEffectLock.Failure.timedOut {
-                // Ordinary ops defer when the lock file cannot be opened or acquired (retry next pass; L2 r1 #14).
+            } catch CountdownEffectLock.Failure.timedOut {
+                // Fail closed and defer for bounded automatic retry once the contending holder
+                // releases the lock (F9).
+                lockDeferredKeysThisPass.insert(key)
+                deferredLockTimeoutThisPass = true
+            } catch CountdownEffectLock.Failure.lockUnavailable {
+                // Ordinary ops defer when the lock file cannot be opened (retry next pass; L2 r1 #14).
                 lockDeferredKeysThisPass.insert(key)
             } catch {}
         }
@@ -3545,10 +3802,55 @@ public actor CountdownEffectsRunner {
     private func resetPassGuards() {
         failedOpCountsThisPass.removeAll()
         lockDeferredKeysThisPass.removeAll()
+        deferredLockTimeoutThisPass = false
         removedPendingIDsThisPass.removeAll()
         removedDeliveredIDsThisPass.removeAll()
         tapCatchUpExhaustedLc = nil
         tapCatchUpResetGeneration &+= 1
+        cancelLockTimeoutRetry(resetAttempts: true)
+    }
+
+    private func scheduleLockTimeoutRetry() {
+        guard !isStopped, !passesAreHeld, lockRetryTask == nil else { return }
+        let ladder = CountdownChoices.lockTimeoutRetryBackoff
+        guard lockRetryAttempt < ladder.count else { return }
+        let delay = ladder[lockRetryAttempt]
+        lockRetryAttempt += 1
+        lockRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            await self.fireLockTimeoutRetry()
+        }
+    }
+
+    private func cancelLockTimeoutRetry(resetAttempts: Bool) {
+        lockRetryTask?.cancel()
+        lockRetryTask = nil
+        if resetAttempts {
+            lockRetryAttempt = 0
+        }
+    }
+
+    private func fireLockTimeoutRetry() {
+        lockRetryTask = nil
+        guard !isStopped, !passesAreHeld else { return }
+        schedulePass()
+    }
+
+    private nonisolated static func isLockTimeoutError(_ error: any Error) -> Bool {
+        if let journalError = error as? CountdownIntakeJournal.Failure, journalError == .lockTimedOut {
+            return true
+        }
+        if let effectsError = error as? CountdownAccountEffectsStore.PersistenceError, effectsError == .lockTimedOut {
+            return true
+        }
+        if let recordError = error as? SystemCountdownRecordStore.WriteError, recordError == .lockTimedOut {
+            return true
+        }
+        if let lockError = error as? CountdownEffectLock.Failure, lockError == .timedOut {
+            return true
+        }
+        return false
     }
 
     private static func workKey(for op: CountdownOpKind) -> String {

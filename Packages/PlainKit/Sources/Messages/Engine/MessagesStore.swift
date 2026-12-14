@@ -550,6 +550,7 @@ final class MessagesStore: Sendable {
                 ) WITHOUT ROWID;
 
                 ALTER TABLE countdown_local ADD COLUMN stop_lc INTEGER;
+                ALTER TABLE countdown_local ADD COLUMN cant_rem_applied_lc INTEGER;
                 ALTER TABLE countdown_card_local ADD COLUMN seen_lc INTEGER;
                 ALTER TABLE outbox ADD COLUMN countdown_action_lc INTEGER;
                 ALTER TABLE countdown_event ADD COLUMN author_device TEXT;
@@ -593,6 +594,99 @@ final class MessagesStore: Sendable {
                 DROP TRIGGER IF EXISTS countdown_suppress_blocked;
                 DROP TABLE IF EXISTS countdown_suppressed;
                 """)
+
+            // F15: convert any pre-existing L2 pending countdown reactions in `outbox`
+            // (`state IN (0, 1, 2)`, preserving any sealed `bundle` and `state`) into
+            // `countdown_action` rows with legacy `account_tag = ''` and link
+            // `outbox.countdown_action_lc` so they follow the sampled-clock gate, `lc` ordering,
+            // dispatch expiry check, and selection.
+            let pendingCountdownReactions = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT o.id, o.client_id, o.content, o.created_at,
+                           c.server_id, d.sender_account, d.client_id AS target_client_id, d.duration_s,
+                           m.server_at, m.sent_at
+                    FROM outbox o
+                    JOIN countdown d ON d.message_id = o.message_id
+                    JOIN conversation c ON c.id = d.conversation_id
+                    JOIN message m ON m.id = d.message_id
+                    WHERE o.kind = ? AND o.state IN (?, ?, ?)
+                      AND o.countdown_action_lc IS NULL AND d.void = 0
+                    ORDER BY o.id ASC
+                    """,
+                arguments: [
+                    StoredOutboxKind.reaction.rawValue,
+                    StoredOutboxState.waiting.rawValue,
+                    StoredOutboxState.ready.rawValue,
+                    StoredOutboxState.sealed.rawValue,
+                ]
+            )
+            var nextMigratedLc = CountdownChoices.initialLc
+            var maxMigratedLcByKey: [String: Int64] = [:]
+            for row in pendingCountdownReactions {
+                let outboxID: Int64 = row["id"]
+                guard let clientBlob = row["client_id"] as Data?,
+                      let contentBlob = row["content"] as Data?,
+                      let conversationID = ID16(uuidString: row["server_id"] as String),
+                      let sender = ID16(uuidString: row["sender_account"] as String),
+                      let targetClient = ID16(blob: row["target_client_id"] as Data),
+                      let content = try? JSONDecoder().decode(OutboxContent.self, from: contentBlob),
+                      case .reaction(_, _, let emoji, let remove)? = try? Body.parse(content.body)
+                else { continue }
+                let answer = CountdownBody.answer(inBody: content.body, emoji: emoji, remove: remove)
+                let encodedValue: Int64 = switch answer {
+                case nil: 0
+                case .going: 1
+                case .late: 2
+                case .out: 3
+                }
+                let key = CountdownBody.key(conversation: conversationID, sender: sender, clientID: targetClient)
+                let lc = nextMigratedLc
+                nextMigratedLc += 1
+                let tappedAtMs = UInt64(max(Int64(0), (row["created_at"] as Int64?) ?? 0))
+                let durationS = UInt64(max(Int64(0), (row["duration_s"] as Int64?) ?? 0))
+                let expiresAtMs: UInt64
+                if let startRaw = (row["server_at"] as Int64?) ?? (row["sent_at"] as Int64?), startRaw > 0 {
+                    let startMs = UInt64(startRaw)
+                    let durationMsMul = durationS.multipliedReportingOverflow(by: 1_000)
+                    let endSum = durationMsMul.overflow
+                        ? (partialValue: UInt64.max, overflow: true)
+                        : startMs.addingReportingOverflow(durationMsMul.partialValue)
+                    expiresAtMs = CountdownActionStore.heldExpiresAtMs(endServerMs: endSum.overflow ? UInt64.max : endSum.partialValue)
+                } else {
+                    expiresAtMs = CountdownActionStore.unreadAndCutExpiresAtMs(from: tappedAtMs)
+                }
+                try db.execute(
+                    sql: """
+                        INSERT OR IGNORE INTO countdown_action (
+                          account_tag, lc, key, client_id, value, moment_ms, tapped_at_ms,
+                          sent_state, sent_seq, post_end, unread, from_row, expires_at_ms,
+                          target_conversation_id, target_sender, target_client_id
+                        ) VALUES ('', ?, ?, ?, ?, NULL, ?, 0, NULL, 0, 0, 0, ?, NULL, NULL, NULL)
+                        """,
+                    arguments: [
+                        lc,
+                        key,
+                        clientBlob,
+                        encodedValue,
+                        Int64(clamping: tappedAtMs),
+                        Int64(clamping: expiresAtMs),
+                    ]
+                )
+                if db.changesCount > 0 {
+                    try db.execute(
+                        sql: "UPDATE outbox SET countdown_action_lc = ? WHERE id = ?",
+                        arguments: [lc, outboxID]
+                    )
+                    maxMigratedLcByKey[key] = max(maxMigratedLcByKey[key] ?? lc, lc)
+                }
+            }
+            for (key, maxLc) in maxMigratedLcByKey {
+                try db.execute(
+                    sql: "UPDATE countdown_cut SET cut_lc = max(cut_lc, ?) WHERE account_tag = '' AND key = ?",
+                    arguments: [maxLc, key]
+                )
+            }
         }
         return m
     }

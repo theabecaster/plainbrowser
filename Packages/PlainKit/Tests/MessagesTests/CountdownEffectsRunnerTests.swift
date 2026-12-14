@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -5073,6 +5074,213 @@ import Testing
         #expect(actionsAfterHeal.count == backlogCount + failBacklogCount)
         #expect(passesAfterHeal - passesAfterFail >= expectedMinHealPasses)
         await env.runner.stop()
+    }
+
+    /// F9 pin (ordinary effect lock): when another holder holds `CountdownEffectLock` for a key,
+    /// `CountdownEffectsRunner.executeWork` fails closed at the injected short deadline without
+    /// hanging, defers the key without dropping it, and automatically retries to completion once
+    /// the holder releases the lock.
+    @Test func f9_runnerOrdinaryEffectLockTimesOutAtDeadlineAndRetriesOnNextPass() async throws {
+        let env = Self.makeEnv(fold: Self.sampleFold(key: "k1", answer: .going))
+        env.activityKit.setActivitiesEnabled(false)
+        await env.runner.setOrdinaryEffectLockDeadlineMs(50)
+
+        let lockKey = CountdownEffectLock.lockKey(accountTag: Self.account, key: "k1")
+        let (enteredStream, enteredCont) = AsyncStream<Void>.makeStream()
+        let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+        let holderTask = Task {
+            try? await env.lock.withLock(key: lockKey, deadlineMs: nil) {
+                enteredCont.yield()
+                enteredCont.finish()
+                for await _ in releaseStream { break }
+            }
+        }
+        var released = false
+        defer {
+            if !released {
+                releaseCont.yield()
+                releaseCont.finish()
+                holderTask.cancel()
+            }
+        }
+        let entered = try await awaitBounded("F9 effect lock holder acquires lock", seconds: 15) { () async -> Bool in
+            var iter = enteredStream.makeAsyncIterator()
+            let next = await iter.next()
+            return next != nil
+        }
+        let didEnter = try #require(entered)
+        #expect(didEnter == true)
+
+        // Pass while lock is held MUST finish boundedly at the injected 50 ms deadline without
+        // hanging, leaving the reminder deferred rather than dropped.
+        let deferredPass = try await awaitBounded("F9 pass finishes at injected ordinaryEffectLockDeadlineMs", seconds: 15) {
+            await env.runner.runPassAndWait()
+        }
+        try #require(deferredPass != nil)
+        let pendingWhileHeld = env.notifications.pendingSnapshot()
+        #expect(pendingWhileHeld.isEmpty)
+
+        // Restore default deadline and release the external holder -> the runner's automatic
+        // lock-timeout retry arms the reminder without dropping or needing a manual pass nudge.
+        await env.runner.setOrdinaryEffectLockDeadlineMs(nil)
+        released = true
+        releaseCont.yield()
+        releaseCont.finish()
+        await holderTask.value
+
+        let armedAfterRetry = try await awaitBounded("F9 automatic retry arms reminder after lock release", seconds: 20) {
+            while !Task.isCancelled {
+                let pending = env.notifications.pendingSnapshot()
+                if pending.count == 1 {
+                    return true
+                }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            return false
+        }
+        let didArm = try #require(armedAfterRetry)
+        #expect(didArm == true)
+        let pendingAfterRetry = env.notifications.pendingSnapshot()
+        #expect(pendingAfterRetry.count == 1)
+        await env.runner.stop()
+    }
+
+    /// F9 pin (waiting-tap journal lock timeout): if `journal.lock` is held by another holder when
+    /// a user taps an answer, `handleAnswer` fails closed at the injected short deadline without
+    /// dropping the waiting tap, and once `journal.lock` is released the runner's automatic retry
+    /// publishes and drains it.
+    @Test func f9_runnerWaitingTapDefersOnJournalLockTimeoutAndRetriesWithoutDrop() async throws {
+        let env = Self.makeEnv(fold: Self.sampleFold(key: "k1", answer: nil))
+        env.facts.journal.setLockTimeoutMs(50)
+        let lockURL = try #require(env.facts.journal.lockURL)
+
+        let holderFD: Int32 = try await Task.detached(priority: .utility) {
+            try FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { return Int32(-1) }
+            if flock(fd, LOCK_EX | LOCK_NB) != 0 {
+                _ = close(fd)
+                return Int32(-1)
+            }
+            return fd
+        }.value
+        try #require(holderFD >= 0)
+        var holderOpen = true
+        defer {
+            env.facts.journal.setLockTimeoutMs(CountdownChoices.fileLockTimeoutMs)
+            if holderOpen {
+                _ = flock(holderFD, LOCK_UN)
+                _ = close(holderFD)
+            }
+        }
+
+        let tapReturned = try await awaitBounded("F9 handleAnswer returns boundedly on journal.lock timeout", seconds: 15) {
+            await env.runner.handleAnswer(.going, for: "k1")
+        }
+        let accepted = try #require(tapReturned)
+        #expect(accepted == true)
+        let waitingCount = await env.runner.waitingTapCount(for: "k1")
+        #expect(waitingCount == 1)
+
+        // Restore default lock deadline and release journal.lock -> automatic lock-timeout retry
+        // publishes the deferred waiting tap and drains it cleanly.
+        env.facts.journal.setLockTimeoutMs(CountdownChoices.fileLockTimeoutMs)
+        holderOpen = false
+        await Task.detached(priority: .utility) {
+            _ = flock(holderFD, LOCK_UN)
+            _ = close(holderFD)
+        }.value
+
+        let retriedAndDrained = try await awaitBounded("F9 deferred waiting tap retries automatically and drains", seconds: 20) {
+            while !Task.isCancelled {
+                let waiting = await env.runner.waitingTapCount(for: "k1")
+                let actions = env.facts.actions(for: "k1")
+                if waiting == 0 && actions.count == 1 {
+                    return true
+                }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            return false
+        }
+        let didRetryAndDrain = try #require(retriedAndDrained)
+        #expect(didRetryAndDrain == true)
+        let settled = try await awaitBounded("F9 runner settles after waiting tap retry", seconds: 15) {
+            await env.runner.waitUntilSettled()
+        }
+        try #require(settled != nil)
+        let remainingWaiting = await env.runner.waitingTapCount(for: "k1")
+        let actionsAfter = env.facts.actions(for: "k1")
+        #expect(remainingWaiting == 0)
+        try #require(actionsAfter.count == 1)
+        #expect(actionsAfter[0].value == .going)
+        await env.runner.stop()
+    }
+
+    /// F14 pin: Can't removes an armed unfired reminder, persists `.tap(.out)` WITH its
+    /// `cantReminderRemoval` evidence atomically in `journal.json`, and crashes BEFORE persisting
+    /// the reminder result to `countdown_local`. On relaunch, `reconcileAll` replays the journal's
+    /// removal evidence BEFORE ordinary missing-request reconciliation (`reconciled`), setting
+    /// `rem == .none` (never `.consumed`) with idempotent `cantRemAppliedLc`, so a later `In`
+    /// re-arms the reminder.
+    @Test func f14_cantCrashAfterJournalAppendReplaysReminderRemovalAndAllowsRearm() async throws {
+        let env = Self.makeEnv(fold: Self.sampleFold(key: "k1", answer: .going))
+        env.activityKit.setActivitiesEnabled(false)
+
+        // 1. Arm a reminder that has NOT fired.
+        await env.runner.runPassAndWait()
+        let armedPending = env.notifications.pendingSnapshot()
+        try #require(armedPending.count == 1)
+        #expect(env.facts.localState(for: "k1").rem == .armed)
+        #expect(env.notifications.rings == 0)
+
+        // 2. Crash right AFTER Can't appends `.tap(.out)` to the journal and BEFORE persisting
+        //    the reminder-removal result to `countdown_local`.
+        let runnerRef = env.runner
+        await env.runner.setBeforeCantReminderResultHook { _, _ in
+            await runnerRef.stop()
+        }
+        await env.runner.handleCant(key: "k1")
+
+        // Verify the simulated crash window: pending request is gone, journal holds `.tap(.out)`
+        // with `cantReminderRemoval(fired: false, rang: false)`, and local state STILL says `.armed`
+        // with `cantRemAppliedLc == nil`.
+        let pendingAfterCrash = env.notifications.pendingSnapshot()
+        let entriesAfterCrash = try await env.facts.journal.entries(for: Self.account)
+        let localAfterCrash = env.facts.localState(for: "k1")
+        #expect(pendingAfterCrash.isEmpty)
+        try #require(entriesAfterCrash.count == 1)
+        let cantEntry = entriesAfterCrash[0]
+        var recordedRemoval: CountdownCantReminderRemoval? = nil
+        if case .tap(let tap) = cantEntry.kind {
+            recordedRemoval = tap.cantReminderRemoval
+        }
+        #expect(recordedRemoval == CountdownCantReminderRemoval(fired: false, rang: false))
+        #expect(localAfterCrash.rem == .armed)
+        #expect(localAfterCrash.cantRemAppliedLc == nil)
+
+        // 3. Relaunch: recovery MUST replay `cantReminderRemoval` BEFORE `reconciled`, turning
+        //    `rem` into `.none` (NOT `.consumed`) and recording `cantRemAppliedLc == cantEntry.lc`.
+        let relaunched = await env.simulateProcessRelaunch()
+        await relaunched.handleLaunch()
+        let launchSettled = try await awaitBounded("F14 relaunch settles", seconds: 3) {
+            await relaunched.waitUntilSettled()
+        }
+        try #require(launchSettled != nil)
+        let localAfterRelaunch = env.facts.localState(for: "k1")
+        #expect(localAfterRelaunch.rem == .none)
+        #expect(localAfterRelaunch.cantRemAppliedLc == cantEntry.lc)
+
+        // 4. A later `In` MUST re-arm the reminder (would fail if relaunch had marked `.consumed`).
+        await relaunched.handleAnswer(.going, for: "k1")
+        let rearmSettled = try await awaitBounded("F14 later In re-arms reminder", seconds: 3) {
+            await relaunched.waitUntilSettled()
+        }
+        try #require(rearmSettled != nil)
+        let pendingAfterRearm = env.notifications.pendingSnapshot()
+        let localAfterRearm = env.facts.localState(for: "k1")
+        #expect(pendingAfterRearm.count == 1)
+        #expect(localAfterRearm.rem == .armed)
+        await relaunched.stop()
     }
 }
 

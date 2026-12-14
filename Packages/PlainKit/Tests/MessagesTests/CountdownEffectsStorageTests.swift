@@ -3234,4 +3234,425 @@ import Testing
 
         for d in [ana, ben] { await d.engine.setActive(false) }
     }
+
+    /// F9 pin (journal.lock): when another holder holds `journal.lock` via POSIX `flock`, both
+    /// async and sync callers give up at the configured deadline with `.lockTimedOut` instead of
+    /// hanging, and retry cleanly once the external holder releases the lock.
+    @Test func f9_journalLockTimesOutAtDeadlineAndRetriesAfterRelease() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-f9-journal-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let journal = CountdownIntakeJournal(directory: dir)
+        journal.setLockTimeoutMs(60)
+        let lockURL = try #require(journal.lockURL)
+
+        let holderFD = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        try #require(holderFD >= 0)
+        var holderOpen = true
+        defer {
+            if holderOpen {
+                _ = flock(holderFD, LOCK_UN)
+                _ = close(holderFD)
+            }
+        }
+        let locked = flock(holderFD, LOCK_EX | LOCK_NB) == 0
+        try #require(locked)
+
+        let asyncResultOpt = try await awaitBounded("F9 journal async appendTap times out boundedly", seconds: 3) { () async -> CountdownIntakeJournal.Failure? in
+            do {
+                _ = try await journal.appendTap(
+                    accountTag: "acctA",
+                    key: "k-f9",
+                    answer: .going,
+                    momentServerMs: 10_000_000,
+                    tappedWallMs: 10_000_000
+                )
+                return nil
+            } catch let failure as CountdownIntakeJournal.Failure {
+                return failure
+            } catch {
+                return nil
+            }
+        }
+        let asyncResultInner = try #require(asyncResultOpt)
+        let asyncFailure = try #require(asyncResultInner)
+        #expect(asyncFailure == CountdownIntakeJournal.Failure.lockTimedOut)
+
+        let syncResultOpt = try await awaitBounded("F9 journal sync snapshotSync times out boundedly", seconds: 3) { () async -> CountdownIntakeJournal.Failure? in
+            await Task.detached(priority: .utility) {
+                do {
+                    _ = try journal.snapshotSync(for: "acctA")
+                    return nil
+                } catch let failure as CountdownIntakeJournal.Failure {
+                    return failure
+                } catch {
+                    return nil
+                }
+            }.value
+        }
+        let syncResultInner = try #require(syncResultOpt)
+        let syncFailure = try #require(syncResultInner)
+        #expect(syncFailure == CountdownIntakeJournal.Failure.lockTimedOut)
+
+        // Release external holder and verify retry succeeds cleanly.
+        _ = flock(holderFD, LOCK_UN)
+        _ = close(holderFD)
+        holderOpen = false
+
+        let retried = try await journal.appendTap(
+            accountTag: "acctA",
+            key: "k-f9",
+            answer: .going,
+            momentServerMs: 10_000_000,
+            tappedWallMs: 10_000_000
+        )
+        #expect(retried.lc == CountdownChoices.initialLc)
+        let entries = try await journal.entries(for: "acctA")
+        try #require(entries.count == 1)
+        #expect(entries[0].lc == retried.lc)
+    }
+
+    /// F9 pin (record.lock): when another holder holds `record.lock` via POSIX `flock`,
+    /// `SystemCountdownRecordStore` fails closed with `WriteError.lockTimedOut` (and `isUnlocked() == false`)
+    /// at the deadline instead of hanging, and succeeds on retry once released.
+    @Test func f9_recordLockTimesOutAtDeadlineAndRetriesAfterRelease() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-f9-record-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let recordsURL = dir.appending(path: "countdowns.json")
+        let store = SystemCountdownRecordStore(url: recordsURL)
+        await store.setLockTimeoutMs(60)
+        let lockURL = try #require(store.lockURL)
+        try FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let holderFD = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        try #require(holderFD >= 0)
+        var holderOpen = true
+        defer {
+            if holderOpen {
+                _ = flock(holderFD, LOCK_UN)
+                _ = close(holderFD)
+            }
+        }
+        let locked = flock(holderFD, LOCK_EX | LOCK_NB) == 0
+        try #require(locked)
+
+        let sample = CountdownRecordContent(
+            rev: 1, accountTag: "acctA", key: "k-f9", conversationID: "c1", messageID: "m1",
+            words: .full, label: "Sprint", senderName: "Ana", startServerMs: 10_000_000,
+            selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: ["Ben"], isMine: false
+        )
+        let writeOutcomeOpt = try await awaitBounded("F9 record store write times out boundedly", seconds: 3) { () async -> SystemCountdownRecordStore.WriteError? in
+            do {
+                try await store.write(revCounter: 1, records: ["k-f9": sample])
+                return nil
+            } catch let err as SystemCountdownRecordStore.WriteError {
+                return err
+            } catch {
+                return nil
+            }
+        }
+        let writeOutcomeInner = try #require(writeOutcomeOpt)
+        let writeError = try #require(writeOutcomeInner)
+        #expect(writeError == SystemCountdownRecordStore.WriteError.lockTimedOut)
+
+        let unlockedWhileContended = try await awaitBounded("F9 record store isUnlocked fails closed", seconds: 3) {
+            await store.isUnlocked()
+        }
+        let unlockedFlag = try #require(unlockedWhileContended)
+        #expect(unlockedFlag == false)
+
+        // Release external holder and verify retry writes cleanly.
+        _ = flock(holderFD, LOCK_UN)
+        _ = close(holderFD)
+        holderOpen = false
+
+        try await store.write(revCounter: 1, records: ["k-f9": sample])
+        let (_, recordsAfter) = await store.readAll()
+        #expect(recordsAfter["k-f9"]?.label == "Sprint")
+        let unlockedAfter = await store.isUnlocked()
+        #expect(unlockedAfter == true)
+    }
+
+    /// F9 pin (`CountdownAccountEffectsStore` lock): when another holder holds the effects store's
+    /// lock, waiters fail closed with `PersistenceError.lockTimedOut` (and `isSignOutOpenSync == true`)
+    /// at the deadline instead of hanging, and succeed on retry once released.
+    @Test func f9_effectsStoreLockTimesOutAtDeadlineAndRetriesAfterRelease() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-f9-effects-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = CountdownAccountEffectsStore(url: dir.appending(path: "effects.json"))
+        store.setLockTimeoutMs(60)
+
+        let (acquiredStream, acquiredCont) = AsyncStream<Void>.makeStream()
+        let (doneStream, doneCont) = AsyncStream<Void>.makeStream()
+        let releaseSem = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .utility).async {
+            store.acquireLockForTesting()
+            acquiredCont.yield()
+            acquiredCont.finish()
+            _ = releaseSem.wait(timeout: .now() + .seconds(5))
+            store.releaseLockForTesting()
+            doneCont.yield()
+            doneCont.finish()
+        }
+        var released = false
+        defer {
+            if !released {
+                releaseSem.signal()
+            }
+        }
+        let gotLockOpt = try await awaitBounded("F9 effects store holder acquires lock", seconds: 3) { () async -> Bool in
+            var iter = acquiredStream.makeAsyncIterator()
+            let next = await iter.next()
+            return next != nil
+        }
+        let gotLock = try #require(gotLockOpt)
+        #expect(gotLock == true)
+
+        let signOutOutcomeOpt = try await awaitBounded("F9 effects store openSignOutSync times out boundedly", seconds: 3) { () async -> CountdownAccountEffectsStore.PersistenceError? in
+            await Task.detached(priority: .utility) {
+                do {
+                    try store.openSignOutSync(for: "acctA")
+                    return nil
+                } catch let err as CountdownAccountEffectsStore.PersistenceError {
+                    return err
+                } catch {
+                    return nil
+                }
+            }.value
+        }
+        let signOutOutcomeInner = try #require(signOutOutcomeOpt)
+        let signOutError = try #require(signOutOutcomeInner)
+        #expect(signOutError == CountdownAccountEffectsStore.PersistenceError.lockTimedOut)
+
+        let signOutCheck = await Task.detached(priority: .utility) {
+            store.isSignOutOpenSync(for: "acctA")
+        }.value
+        #expect(signOutCheck == true)
+
+        releaseSem.signal()
+        released = true
+        let holderDoneOpt = try await awaitBounded("F9 effects store holder releases lock", seconds: 3) { () async -> Bool in
+            var iter = doneStream.makeAsyncIterator()
+            let next = await iter.next()
+            return next != nil
+        }
+        let holderDone = try #require(holderDoneOpt)
+        #expect(holderDone == true)
+
+        try await store.setSignOutOpen(for: "acctA")
+        let openTag = await store.openSignOutAccountTag(preferred: "acctA")
+        #expect(openTag == "acctA")
+    }
+
+    /// F15 pin: upgrading an `m19.countdown-effects` database containing both an unsealed pending
+    /// L2 countdown answer (`state = 1`) and a sealed pending L2 countdown answer (`state = 2` with
+    /// stored `bundle` bytes) via the existing `"countdown-journal"` migration converts BOTH into
+    /// `countdown_action` rows, links `outbox.countdown_action_lc`, preserves the sealed bundle,
+    /// leaves non-countdown reactions unlinked, and subjects the migrated answers to the sampled-clock
+    /// gate, `lc` dispatch ordering, selection, and expiry drop.
+    @Test func f15_countdownJournalMigrationConvertsPendingAndSealedL2Answers() throws {
+        let db = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(db, upTo: "m19.countdown-effects")
+
+        let convServerID = ID16.random()
+        let senderAccount = ID16.random()
+        let cdClient = Identifiers.makeClientID(nowMs: 5_000_000)
+        let plainMsgClient = Identifiers.makeClientID(nowMs: 5_000_050)
+        let cdKey = CountdownBody.key(conversation: convServerID, sender: senderAccount, clientID: cdClient)
+
+        let unsealedClient = Identifiers.makeClientID(nowMs: 5_001_000)
+        let sealedClient = Identifiers.makeClientID(nowMs: 5_002_000)
+        let plainReactClient = Identifiers.makeClientID(nowMs: 5_003_000)
+        let sealedBundleBytes = Data([0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03])
+
+        let unsealedContent = try JSONEncoder().encode(OutboxContent(
+            body: BodyEncoder.reaction(
+                target: cdClient, targetAuthor: senderAccount,
+                emoji: CountdownAnswer.going.emoji, remove: false, answer: .going
+            ),
+            envelopeClass: EnvelopeClass.message.rawValue,
+            audience: .everyone,
+            quietAccount: senderAccount.uuidString
+        ))
+        let sealedContent = try JSONEncoder().encode(OutboxContent(
+            body: BodyEncoder.reaction(
+                target: cdClient, targetAuthor: senderAccount,
+                emoji: CountdownAnswer.late.emoji, remove: false, answer: .late
+            ),
+            envelopeClass: EnvelopeClass.message.rawValue,
+            audience: .everyone,
+            quietAccount: senderAccount.uuidString
+        ))
+        let plainReactContent = try JSONEncoder().encode(OutboxContent(
+            body: BodyEncoder.reaction(
+                target: plainMsgClient, targetAuthor: senderAccount,
+                emoji: "❤️", remove: false
+            ),
+            envelopeClass: EnvelopeClass.message.rawValue,
+            audience: .everyone,
+            quietAccount: senderAccount.uuidString
+        ))
+
+        try db.bootstrapWrite { db in
+            let author = try db.contactID(senderAccount, nowMs: 5_000_000)
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 1, 0, 5000000, 5000000)",
+                arguments: [convServerID.uuidString]
+            )
+            let convRow = db.lastInsertedRowID
+
+            // Running countdown message (600 s from 5_000_000 -> ends at 5_600_000).
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                    VALUES (?, ?, ?, 1, 1, 1, 5000000, 5000000, 0, 3, 'Upgrade fixture')
+                    """,
+                arguments: [convRow, author, cdClient.bytes]
+            )
+            let cdMsgRow = db.lastInsertedRowID
+            try db.execute(
+                sql: """
+                    INSERT INTO countdown (message_id, conversation_id, sender_account, client_id, duration_s, line, void)
+                    VALUES (?, ?, ?, ?, 600, NULL, 0)
+                    """,
+                arguments: [cdMsgRow, convRow, senderAccount.uuidString, cdClient.bytes]
+            )
+
+            // Non-countdown message for negative control.
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                    VALUES (?, ?, ?, 2, 2, 1, 5000050, 5000050, 0, 3, 'Plain chat')
+                    """,
+                arguments: [convRow, author, plainMsgClient.bytes]
+            )
+            let plainMsgRow = db.lastInsertedRowID
+
+            // L2 pending outbox row #1: unsealed (state = 1, bundle = NULL) In answer.
+            try db.execute(
+                sql: """
+                    INSERT INTO outbox (client_id, conversation_id, message_id, kind, content, state, created_at, next_attempt_at, bundle)
+                    VALUES (?, ?, ?, 3, ?, 1, 5001000, 5001000, NULL)
+                    """,
+                arguments: [unsealedClient.bytes, convRow, cdMsgRow, unsealedContent]
+            )
+            // L2 pending outbox row #2: sealed (state = 2, bundle = sealedBundleBytes) Late answer.
+            try db.execute(
+                sql: """
+                    INSERT INTO outbox (client_id, conversation_id, message_id, kind, content, state, created_at, next_attempt_at, bundle)
+                    VALUES (?, ?, ?, 3, ?, 2, 5002000, 5002000, ?)
+                    """,
+                arguments: [sealedClient.bytes, convRow, cdMsgRow, sealedContent, sealedBundleBytes]
+            )
+            // Non-countdown reaction outbox row #3: must stay unlinked (`countdown_action_lc IS NULL`).
+            try db.execute(
+                sql: """
+                    INSERT INTO outbox (client_id, conversation_id, message_id, kind, content, state, created_at, next_attempt_at, bundle)
+                    VALUES (?, ?, ?, 3, ?, 1, 5003000, 5003000, NULL)
+                    """,
+                arguments: [plainReactClient.bytes, convRow, plainMsgRow, plainReactContent]
+            )
+        }
+
+        // Run the existing `"countdown-journal"` migration (no new migration registered).
+        try MessagesStore.migrator.migrate(db)
+        let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(applied.last == "countdown-journal")
+
+        // 1. Both L2 pending countdown reactions converted to `countdown_action` in `outbox.id` order.
+        let migratedActions = try db.bootstrapRead { db in
+            try CountdownActionStore.readStoredActions(accountTag: "acctA", key: cdKey, in: db)
+        }
+        try #require(migratedActions.count == 2)
+        #expect(migratedActions[0].action.lc == CountdownChoices.initialLc)
+        #expect(migratedActions[0].clientID == unsealedClient)
+        #expect(migratedActions[0].action.value == .going)
+        #expect(migratedActions[0].action.sentState == .queued)
+        #expect(migratedActions[0].action.momentServerMs == nil)
+        #expect(migratedActions[0].action.unread == false)
+        #expect(migratedActions[0].tappedAtMs == 5_001_000)
+
+        #expect(migratedActions[1].action.lc == CountdownChoices.initialLc + 1)
+        #expect(migratedActions[1].clientID == sealedClient)
+        #expect(migratedActions[1].action.value == .late)
+        #expect(migratedActions[1].action.sentState == .queued)
+        #expect(migratedActions[1].action.momentServerMs == nil)
+        #expect(migratedActions[1].action.unread == false)
+        #expect(migratedActions[1].tappedAtMs == 5_002_000)
+
+        // 2. `outbox.countdown_action_lc` linked for both countdown answers, sealed bundle preserved
+        //    intact, and plain non-countdown reaction left unlinked.
+        let outboxRows = try db.bootstrapRead { db in
+            try Row.fetchAll(
+                db,
+                sql: "SELECT client_id, state, bundle, countdown_action_lc FROM outbox ORDER BY id ASC"
+            ).map { row in
+                (
+                    client: ID16(blob: row["client_id"] as Data),
+                    state: row["state"] as Int64,
+                    bundle: row["bundle"] as Data?,
+                    actionLc: row["countdown_action_lc"] as Int64?
+                )
+            }
+        }
+        try #require(outboxRows.count == 3)
+        #expect(outboxRows[0].client == unsealedClient)
+        #expect(outboxRows[0].state == StoredOutboxState.ready.rawValue)
+        #expect(outboxRows[0].bundle == nil)
+        #expect(outboxRows[0].actionLc == migratedActions[0].action.lc)
+
+        #expect(outboxRows[1].client == sealedClient)
+        #expect(outboxRows[1].state == StoredOutboxState.sealed.rawValue)
+        #expect(outboxRows[1].bundle == sealedBundleBytes)
+        #expect(outboxRows[1].actionLc == migratedActions[1].action.lc)
+
+        #expect(outboxRows[2].client == plainReactClient)
+        #expect(outboxRows[2].actionLc == nil)
+
+        // 3. New delivery rules govern migrated answers: sampled-clock gate blocks unsampled dispatch,
+        //    sampled dispatch picks ascending `lc` order (unsealed lc=1 before sealed lc=2), selection
+        //    reflects latest pending answer (`.late`), and adoption transfers `account_tag = ''` cleanly.
+        let activeForOutbox = try db.bootstrapRead { db in
+            try CountdownActionStore.readActiveActionsForOutbox(accountTag: "acctA", in: db)
+        }
+        try #require(activeForOutbox.count == 2)
+        let unsampledNext = CountdownOrder.nextDispatchableAction(actions: activeForOutbox, sampledServerNowMs: nil)
+        let sampledNext = CountdownOrder.nextDispatchableAction(actions: activeForOutbox, sampledServerNowMs: 5_100_000)
+        #expect(unsampledNext == nil)
+        #expect(sampledNext?.lc == migratedActions[0].action.lc)
+
+        let fold = CountdownOrderFold(held: true, state: .running, endServerMs: 5_600_000)
+        let selected = CountdownOrder.selection(
+            key: cdKey, journal: [], actions: activeForOutbox, cutLc: nil, fold: fold, serverNowMs: 5_100_000
+        )
+        #expect(selected.answer == .late)
+        let pendingAnswer = try #require(activeForOutbox.first)
+        let dropAfterEnd = CountdownOrder.shouldDropAtDispatch(
+            action: pendingAnswer, fold: fold, sampledServerNowMs: 5_600_000
+        )
+        #expect(dropAfterEnd == true)
+
+        let adoptedCount = try db.bootstrapWrite { db in
+            try CountdownActionStore.adoptLegacyActions(to: "acctA", in: db)
+        }
+        #expect(adoptedCount == 2)
+        let remainingLegacy = try db.bootstrapRead { db in
+            try db.int("SELECT count(*) FROM countdown_action WHERE account_tag = ''") ?? -1
+        }
+        #expect(remainingLegacy == 0)
+        let nextFloor = try db.bootstrapRead { db in
+            try CountdownActionStore.durableNextLcFloor(accountTag: "acctA", in: db)
+        }
+        #expect(nextFloor > migratedActions[1].action.lc)
+    }
 }

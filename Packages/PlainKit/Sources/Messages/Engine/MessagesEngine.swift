@@ -984,6 +984,7 @@ actor MessagesEngine: MessagesBackend {
             let tag = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
             await refreshCountdownWorkLive(in: store, account: account, accountTag: tag)
             if countdownWorkLive, let tag, !tag.isEmpty {
+                _ = try? await CountdownActionStore.adoptLegacyActions(to: tag, in: store)
                 needsCountdownInFlightReset = true
                 _ = await attemptCountdownInFlightReset(
                     resetBackoff: true,

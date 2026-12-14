@@ -387,6 +387,39 @@ enum CountdownActionStore {
 
     // MARK: Action Reads & Delivery State Updates
 
+    /// Adopts legacy `account_tag = ''` migrated actions (backfilled during `"countdown-journal"`
+    /// upgrade from L2 pending outbox reactions; F15) onto `accountTag`.
+    @discardableResult
+    nonisolated static func adoptLegacyActions(to accountTag: String, in db: Database) throws -> Int {
+        guard !accountTag.isEmpty else { return 0 }
+        guard try db.int("SELECT 1 FROM countdown_action WHERE account_tag = '' LIMIT 1") != nil else {
+            return 0
+        }
+        try db.execute(
+            sql: """
+                UPDATE OR IGNORE countdown_action
+                SET account_tag = ?
+                WHERE account_tag = ''
+                """,
+            arguments: [accountTag]
+        )
+        let adopted = db.changesCount
+        try db.execute(sql: "DELETE FROM countdown_action WHERE account_tag = ''")
+        return adopted
+    }
+
+    @discardableResult
+    static func adoptLegacyActions(to accountTag: String, in store: MessagesStore) async throws -> Int {
+        guard !accountTag.isEmpty else { return 0 }
+        let hasLegacy = try await store.read { db in
+            try db.int("SELECT 1 FROM countdown_action WHERE account_tag = '' LIMIT 1") != nil
+        }
+        guard hasLegacy else { return 0 }
+        return try await store.write { db in
+            try Self.adoptLegacyActions(to: accountTag, in: db)
+        }
+    }
+
     nonisolated static func readStoredActions(
         accountTag: String,
         key: String,
@@ -400,7 +433,7 @@ enum CountdownActionStore {
                   sent_state, sent_seq, post_end, unread, from_row, expires_at_ms,
                   target_conversation_id, target_sender, target_client_id
                 FROM countdown_action
-                WHERE account_tag = ? AND key = ?
+                WHERE (account_tag = ? OR account_tag = '') AND key = ?
                 ORDER BY lc ASC
                 """,
             arguments: [accountTag, key]
@@ -438,7 +471,7 @@ enum CountdownActionStore {
                   sent_state, sent_seq, post_end, unread, from_row, expires_at_ms,
                   target_conversation_id, target_sender, target_client_id
                 FROM countdown_action
-                WHERE account_tag = ?
+                WHERE account_tag = ? OR account_tag = ''
                 ORDER BY key ASC, lc ASC
                 """,
             arguments: [accountTag]
@@ -472,7 +505,7 @@ enum CountdownActionStore {
             sql: """
                 UPDATE countdown_action
                 SET sent_state = ?, sent_seq = coalesce(?, sent_seq)
-                WHERE account_tag = ? AND lc = ?
+                WHERE (account_tag = ? OR account_tag = '') AND lc = ?
                 """,
             arguments: [encoded.raw, encoded.seq, accountTag, lc]
         )
@@ -501,7 +534,7 @@ enum CountdownActionStore {
                 sql: """
                     UPDATE countdown_action
                     SET sent_state = ?, sent_seq = coalesce(?, sent_seq)
-                    WHERE account_tag = ? AND client_id = ?
+                    WHERE (account_tag = ? OR account_tag = '') AND client_id = ?
                     """,
                 arguments: [encoded.raw, encoded.seq, accountTag, clientID.bytes]
             )
@@ -530,9 +563,11 @@ enum CountdownActionStore {
                   sent_state, sent_seq, post_end, unread, from_row, expires_at_ms,
                   target_conversation_id, target_sender, target_client_id
                 FROM countdown_action
-                WHERE account_tag = ? AND lc = ?
+                WHERE (account_tag = ? OR account_tag = '') AND lc = ?
+                ORDER BY CASE WHEN account_tag = ? THEN 0 ELSE 1 END
+                LIMIT 1
                 """,
-            arguments: [accountTag, lc]
+            arguments: [accountTag, lc, accountTag]
         ) else {
             return nil
         }
@@ -555,7 +590,7 @@ enum CountdownActionStore {
                   ca.sent_state, ca.sent_seq, ca.post_end, ca.unread, ca.from_row, ca.expires_at_ms,
                   ca.target_conversation_id, ca.target_sender, ca.target_client_id
                 FROM countdown_action ca
-                WHERE ca.account_tag = ? AND ca.sent_state IN (0, 1)
+                WHERE (ca.account_tag = ? OR ca.account_tag = '') AND ca.sent_state IN (0, 1)
                   AND (ca.unread = 1 OR ca.sent_state = 1 OR EXISTS (
                     SELECT 1 FROM outbox o
                     WHERE o.countdown_action_lc = ca.lc AND o.client_id = ca.client_id
@@ -580,7 +615,7 @@ enum CountdownActionStore {
             sql: """
                 UPDATE countdown_action
                 SET sent_state = 1
-                WHERE account_tag = ? AND lc = ? AND sent_state = 0 AND unread = 0
+                WHERE (account_tag = ? OR account_tag = '') AND lc = ? AND sent_state = 0 AND unread = 0
                 """,
             arguments: [accountTag, lc]
         )
@@ -601,7 +636,7 @@ enum CountdownActionStore {
                 sql: """
                     UPDATE countdown_action
                     SET sent_state = 0
-                    WHERE account_tag = ? AND lc = ? AND client_id = ? AND sent_state = 1
+                    WHERE (account_tag = ? OR account_tag = '') AND lc = ? AND client_id = ? AND sent_state = 1
                     """,
                 arguments: [accountTag, lc, clientID.bytes]
             )
@@ -643,7 +678,7 @@ enum CountdownActionStore {
     nonisolated static func resetInFlightToQueued(accountTag: String, in db: Database) throws -> Int {
         guard !accountTag.isEmpty else { return 0 }
         try db.execute(
-            sql: "UPDATE countdown_action SET sent_state = 0 WHERE account_tag = ? AND sent_state = 1",
+            sql: "UPDATE countdown_action SET sent_state = 0 WHERE (account_tag = ? OR account_tag = '') AND sent_state = 1",
             arguments: [accountTag]
         )
         return db.changesCount
@@ -662,7 +697,7 @@ enum CountdownActionStore {
             sql: """
                 UPDATE countdown_action
                 SET expires_at_ms = max(expires_at_ms, ?)
-                WHERE account_tag = ? AND key = ? AND unread = 0
+                WHERE (account_tag = ? OR account_tag = '') AND key = ? AND unread = 0
                 """,
             arguments: [deadline, accountTag, key]
         )
@@ -1003,22 +1038,22 @@ enum CountdownActionStore {
         let meta = try readMeta(accountTag: accountTag, in: db)
         let maxActionLc = try Int64.fetchOne(
             db,
-            sql: "SELECT max(lc) FROM countdown_action WHERE account_tag = ?",
+            sql: "SELECT max(lc) FROM countdown_action WHERE account_tag = ? OR account_tag = ''",
             arguments: [accountTag]
         ) ?? 0
         let maxCutLc = try Int64.fetchOne(
             db,
-            sql: "SELECT max(cut_lc) FROM countdown_cut WHERE account_tag = ?",
+            sql: "SELECT max(cut_lc) FROM countdown_cut WHERE account_tag = ? OR account_tag = ''",
             arguments: [accountTag]
         ) ?? 0
         let maxStopLc = try Int64.fetchOne(
             db,
-            sql: "SELECT max(stop_lc) FROM countdown_local WHERE account_tag = ? AND stop_lc IS NOT NULL",
+            sql: "SELECT max(stop_lc) FROM countdown_local WHERE (account_tag = ? OR account_tag = '') AND stop_lc IS NOT NULL",
             arguments: [accountTag]
         ) ?? 0
         let maxSeenLc = try Int64.fetchOne(
             db,
-            sql: "SELECT max(coalesce(seen_lc, seen_drain)) FROM countdown_card_local WHERE account_tag = ?",
+            sql: "SELECT max(coalesce(seen_lc, seen_drain)) FROM countdown_card_local WHERE account_tag = ? OR account_tag = ''",
             arguments: [accountTag]
         ) ?? 0
         let highestUsed = max(meta.readLc, meta.fullReadLc, maxActionLc, maxCutLc, maxStopLc, maxSeenLc, 0)
@@ -1471,13 +1506,13 @@ enum CountdownActionStore {
             [accountTag]
         ) != nil { return true }
         if try db.int(
-            "SELECT 1 FROM countdown_action WHERE account_tag = ? AND unread = 1 AND expires_at_ms <= ? LIMIT 1",
+            "SELECT 1 FROM countdown_action WHERE (account_tag = ? OR account_tag = '') AND unread = 1 AND expires_at_ms <= ? LIMIT 1",
             [accountTag, cutoff]
         ) != nil { return true }
         if try db.int(
             """
             SELECT 1 FROM countdown_action
-            WHERE account_tag = ?
+            WHERE (account_tag = ? OR account_tag = '')
               AND unread = 0
               AND expires_at_ms <= ?
               AND NOT EXISTS (
@@ -1512,7 +1547,7 @@ enum CountdownActionStore {
             sql: """
                 SELECT min(expires_at_ms)
                 FROM countdown_action
-                WHERE account_tag = ? AND unread = 1 AND expires_at_ms > ?
+                WHERE (account_tag = ? OR account_tag = '') AND unread = 1 AND expires_at_ms > ?
                 """,
             arguments: [accountTag, cutoff]
         )
@@ -1521,7 +1556,7 @@ enum CountdownActionStore {
             sql: """
                 SELECT min(expires_at_ms)
                 FROM countdown_action
-                WHERE account_tag = ?
+                WHERE (account_tag = ? OR account_tag = '')
                   AND unread = 0
                   AND expires_at_ms > ?
                   AND NOT EXISTS (
@@ -1611,7 +1646,7 @@ enum CountdownActionStore {
         try db.execute(
             sql: """
                 DELETE FROM countdown_action
-                WHERE account_tag = ?
+                WHERE (account_tag = ? OR account_tag = '')
                   AND unread = 0
                   AND expires_at_ms <= ?
                   AND NOT EXISTS (

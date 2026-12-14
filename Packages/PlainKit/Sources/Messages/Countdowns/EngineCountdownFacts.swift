@@ -237,6 +237,13 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         )
         journal.raiseLcFloor(to: resolvedNextLc, for: accountTag)
 
+        let pendingCantRemovals: [CountdownPendingCantRemoval] = journalEntries.compactMap { entry in
+            guard !entry.lost, case .tap(let tap) = entry.kind, let removal = tap.cantReminderRemoval else {
+                return nil
+            }
+            return CountdownPendingCantRemoval(key: tap.key, lc: entry.lc, removal: removal)
+        }
+
         return CountdownFactsSnapshot(
             signedInAccountTag: accountTag,
             signOutOpenForAccountTag: signOutOpen,
@@ -254,7 +261,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             sessionEpoch: engineCtx.sessionEpoch,
             effectsGeneration: effectsGen,
             accountIdentity: .signedIn(accountTag: accountTag),
-            nextRetentionBoundaryMs: storeResult.nextRetentionBoundaryMs
+            nextRetentionBoundaryMs: storeResult.nextRetentionBoundaryMs,
+            pendingCantRemovals: pendingCantRemovals
         )
     }
 
@@ -358,6 +366,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         tappedWallMs: UInt64,
         preallocatedLc: Int64?,
         plainReaction: CountdownPlainReactionPayload?,
+        cantReminderRemoval: CountdownCantReminderRemoval?,
         expectedOwnership: CountdownOpOwnership?
     ) async -> CountdownJournalEntry? {
         guard !accountTag.isEmpty else { return nil }
@@ -385,6 +394,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             tappedWallMs: tappedWallMs,
             preallocatedLc: preallocatedLc,
             plainReaction: plainReaction,
+            cantReminderRemoval: cantReminderRemoval,
             ownership: fence
         )
     }

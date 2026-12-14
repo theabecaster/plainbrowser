@@ -1212,26 +1212,61 @@ extension MessagesEngine {
         let now = nowMs
         let gone = restored ? [] : local.subtracting(server)
         let missing = server.subtracting(local)
-        guard blocksSettled(since: changes) else { return .again }
+        let sortedMissing = missing.sorted()
+        var preparedCuts: [String: PreparedBlockCut] = [:]
+        if !sortedMissing.isEmpty {
+            for account in sortedMissing {
+                if let prepared = await prepareBlockCut(for: account) {
+                    preparedCuts[account] = prepared
+                }
+            }
+        }
+        let preparedCutsSnapshot = preparedCuts
+        let sampledNow = sampledServerNowMs
+        guard blocksSettled(since: changes), self.token == token, let activeStore = self.store else { return .again }
         // Not stored: the list is read again after a rest, so a block made on another phone is
         // never left out here.
-        guard await store.attempt("messages.syncBlocks", { db -> Void in
-            for account in missing {
+        guard let appliedCutLcs = await activeStore.attempt("messages.syncBlocks", { db -> [String: Int64] in
+            var applied: [String: Int64] = [:]
+            for account in sortedMissing {
                 try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [account, Int64(now)])
                 try Self.dropOwedAccepts(of: account, in: db)
+                if let prepared = preparedCutsSnapshot[account] {
+                    applied[account] = try Self.applyBlockCutInTransaction(
+                        accountTag: prepared.accountTag,
+                        senderAccountID: account,
+                        preallocatedCutLc: prepared.cutLc,
+                        nowMs: now,
+                        sampledNowMs: sampledNow,
+                        in: db
+                    )
+                }
             }
-                for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
+            for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
-        }) != nil else {
+            return applied
+        }) else {
             if self.token == token { retryBlocksSyncLater() }
             return .failed
+        }
+        for account in sortedMissing {
+            if let prepared = preparedCutsSnapshot[account], let cutLc = appliedCutLcs[account] {
+                finishBlockCutJournalSync(accountTag: prepared.accountTag, cutLc: cutLc)
+            }
         }
         if self.token == token { blocksSyncOwed = false }
         for account in missing.compactMap(ID16.init(uuidString:)) { await typingEnded(byBlocked: account) }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
         if !missing.isEmpty {
-            for account in missing.sorted() {
-                await recordBlockCut(senderAccountID: account)
+            for account in sortedMissing {
+                if let prepared = preparedCutsSnapshot[account], let cutLc = appliedCutLcs[account] {
+                    await appendJournalBlockCutIfNeeded(
+                        accountTag: prepared.accountTag,
+                        senderAccountID: account,
+                        cutLc: cutLc,
+                        nowMs: now
+                    )
+                }
             }
             notifyCountdownBlock()
         } else if !gone.isEmpty {

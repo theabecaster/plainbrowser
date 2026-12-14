@@ -771,6 +771,23 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   message" until the lead picks a source (docs/research/messages-notifications.md §8, "Reaction
   quotes"). Meanwhile a removed reaction no longer pushes, and a reaction to someone else's
   message no longer says "your message".
+- **Perf: New Tab to keyboard at rest is 5% over perf-baseline on dev (2026-12-13, for the
+  end-of-work perf loop):** The simulator A/B of the `chat-send-scroll` lane (5521b9e1) against
+  `perf-baseline` (ba3dfd42) found New Tab to keyboard at rest moved from 477.2 to 502.9 ms
+  (+24.0 ms, +5.0%, interval +15.9 to +32.0, margin 24.1). Every other metric was the same.
+  Against the lane's own `dev` base (80414057), the same metric was the same (481.8 vs 474.4 ms).
+  So `dev` itself has drifted on this metric since `perf-baseline`; the lane does not touch the
+  New Tab path. Next: bisect `dev` between ba3dfd42 and 80414057 on `testNewTabToSearchField`.
+- **Messages: a rare jump under a still finger on the Duo inner screen (2026-12-13, follow-up,
+  chat-send-scroll):** `ChatSendScrollTests/testAStillFingerKeepsTheRowAtTheEyeInABusyGroup` failed
+  once in about 24 runs on the Duo inner row: the row at the eye moved up to 248 pt under a still
+  finger. The still report showed one offset move of -65 to -87 pt by the screen's own `setOffset`
+  from `apply`, ending 65 pt past the end of the history while UIKit tracked the touch (flag T), in
+  the frame of a change of rows (`v64`) as someone wrote. With the still-finger clamp cancel
+  (`cancelAutomaticOffsetAnimation`, Codex r6 on `chat-send-scroll`), it passed 3 of 3 runs; without
+  it, 1 of 2 valid runs failed with the same signature. So the cancel helps, but does not cover
+  every case. Next: find why `apply` places the offset past the end under a still finger at that
+  change, and keep the row at the eye pinned there.
 
 
 ## Done

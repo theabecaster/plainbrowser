@@ -440,6 +440,22 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         hooks.isHidden(for: key)
     }
 
+    public func isCountdownWorkLive() async -> Bool {
+        await engine.countdownWorkLive
+    }
+
+    public func markCountdownWorkLive() async {
+        await engine.markCountdownWorkLive()
+    }
+
+    public func hasDurableCountdownWorkOnDisk() async -> Bool {
+        if effectsStore.openSignOutAccountTagSync() != nil {
+            return true
+        }
+        let journal = await resolvedIntakeJournal()
+        return journal.hasJournalFileOnDisk
+    }
+
     /// Builds `CountdownPhoneContext` from `snapshot`, `clock`, and notification/Live Activity
     /// settings (L2 default `unlocked = true` while running).
     public func phoneContext(

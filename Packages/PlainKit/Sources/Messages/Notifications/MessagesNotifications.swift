@@ -370,7 +370,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             if force {
                 await runner.handleTimeChange()
             } else {
-                await runner.schedulePass()
+                await runner.handleReady()
             }
         }
     }

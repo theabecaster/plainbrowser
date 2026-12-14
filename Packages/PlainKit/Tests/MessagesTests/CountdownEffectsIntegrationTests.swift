@@ -923,6 +923,18 @@ import Testing
         func isFoldHiddenSync(for key: String) -> Bool {
             base.isFoldHiddenSync(for: key)
         }
+
+        func isCountdownWorkLive() async -> Bool {
+            await base.isCountdownWorkLive()
+        }
+
+        func markCountdownWorkLive() async {
+            await base.markCountdownWorkLive()
+        }
+
+        func hasDurableCountdownWorkOnDisk() async -> Bool {
+            await base.hasDurableCountdownWorkOnDisk()
+        }
     }
 
     private final class OrderLog: @unchecked Sendable {
@@ -1158,6 +1170,18 @@ import Testing
 
         func isFoldHiddenSync(for key: String) -> Bool {
             base.isFoldHiddenSync(for: key)
+        }
+
+        func isCountdownWorkLive() async -> Bool {
+            await base.isCountdownWorkLive()
+        }
+
+        func markCountdownWorkLive() async {
+            await base.markCountdownWorkLive()
+        }
+
+        func hasDurableCountdownWorkOnDisk() async -> Bool {
+            await base.hasDurableCountdownWorkOnDisk()
         }
     }
 
@@ -1398,6 +1422,7 @@ import Testing
         }
 
         // Buffer two ordered events while detached: hide(k1) then chatOpen(c2).
+        await ben.engine.setCountdownWorkLiveForTesting(true)
         let bufferedInitially = await ben.engine.pendingCountdownEffects
         #expect(bufferedInitially.isEmpty)
         await ben.engine.notifyCountdownHide(key: "k1")
@@ -2349,6 +2374,7 @@ import Testing
                 ]
             )
         }
+        await phone.engine.setCountdownWorkLiveForTesting(true)
         let cyCountdownSeeded = await countdown(phone, id, in: group)
         #expect(cyCountdownSeeded?.phase == .running)
         #expect(cyCountdownSeeded?.key == key)
@@ -2678,6 +2704,7 @@ import Testing
         }
 
         // Buffer ordered events including stops before attaching runner1.
+        await ben.engine.setCountdownWorkLiveForTesting(true)
         await ben.engine.notifyCountdownHide(key: "k1")
         await ben.engine.notifyCountdownChatOpen(conversationID: "c2")
         await ben.engine.notifyCountdownLeave(keys: ["k1"])
@@ -2853,6 +2880,7 @@ import Testing
             transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
             sleep: CountdownEngineTests.fastSleep
         )
+        await chatStopDev.engine.setCountdownWorkLiveForTesting(true)
         let chatStopLimit = await chatStopDev.engine.countdownEffectsBufferLimit
         for _ in 0..<(chatStopLimit / 2 + 20) {
             await chatStopDev.engine.notifyCountdownLeave(keys: ["k-chat-only"])
@@ -2896,6 +2924,7 @@ import Testing
                 transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
                 sleep: CountdownEngineTests.fastSleep
             )
+            await device.engine.setCountdownWorkLiveForTesting(true)
             let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
             let notifications = FakeNotificationCenter(clock: clock)
             let recordStore = FakeRecordStore()
@@ -3663,6 +3692,7 @@ import Testing
             sleep: CountdownEngineTests.fastSleep
         )
         await ben.engine.setCountdownEffectsBufferLimit(4)
+        await ben.engine.setCountdownWorkLiveForTesting(true)
 
         let nowMs: UInt64 = 10_000_000
         let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
@@ -3810,6 +3840,7 @@ import Testing
                 transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
                 sleep: CountdownEngineTests.fastSleep
             )
+            await device.engine.setCountdownWorkLiveForTesting(true)
             let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
             let notifications = FakeNotificationCenter(clock: clock)
             let recordStore = FakeRecordStore()
@@ -5012,6 +5043,7 @@ import Testing
             transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
             directory: devDir, sleep: CountdownEngineTests.fastSleep
         )
+        await dev.engine.setCountdownWorkLiveForTesting(true)
 
         let nowMs: UInt64 = 10_000_000
         let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
@@ -5160,10 +5192,10 @@ import Testing
         let recordStore = FakeRecordStore()
         let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
         let journal = CountdownIntakeJournal(directory: journalDir)
-        let effectsStore = CountdownAccountEffectsStore(storeDirectory: benDir)
+        let effectsStore = ben.engine.countdownEffectsStore
         await ben.engine.attachCountdownIntakeJournal(journal)
         let facts = EngineCountdownFacts(
-            engine: ben.engine, effectsStore: effectsStore, intakeJournal: journal,
+            engine: ben.engine, intakeJournal: journal,
             clock: clock, isForeground: { true }
         )
         let runner = CountdownEffectsRunner(
@@ -6398,7 +6430,8 @@ import Testing
         await phone.engine.setActive(true)
         try await eventually("F6a: Cy signed in") {
             let acc = await phone.probe.account
-            return acc.isReady
+            let conn = await phone.probe.connection
+            return acc.isReady && conn == .connected
         }
         let snapB = await facts.snapshot()
         let tagB = try #require(snapB.signedInAccountTag)
@@ -6415,18 +6448,54 @@ import Testing
         )
         let tapBEntry = try #require(tapB)
 
+        // Hold passes ONLY AFTER A's stale pass has finished `captureSnapshot()` AND
+        // `sweepOrphansIfNeeded(...)` (via `afterPassCaptureSnapshotHook`, which runs right after
+        // the sweep in `runOnePass()`). Exact order:
+        //   1. A's pass stalled inside `captureSnapshot()` AFTER `facts.snapshot()` captured
+        //      `(tagA, epochA)` and BEFORE `sweepOrphansIfNeeded`.
+        //   2. While stalled, the runner was detached, A signed out, B signed up (`tagB`, `epochB`),
+        //      and `tapBEntry` was appended to B's journal bucket (`journal.json` holds `tagB`).
+        //   3. Releasing `releasePass` runs A's `sweepOrphansIfNeeded(for: .signedIn(tagA),
+        //      sessionEpoch: epochA)` unheld:
+        //      - Unmutated: `sweepOrphanCountdownJournalBuckets` rejects the stale epoch/identity
+        //        (and `journal.lock` fences the retired epoch), so B's bucket and `tapBEntry`
+        //        survive and `sweepOrphansIfNeeded` sets `dirty = true`.
+        //      - Under the F6a mutation (both fences disabled): the stale A pass calls
+        //        `dropOrphanBuckets(keepingAccountTag: tagA, expectedSessionEpoch: nil)` with B's
+        //        bucket present and deletes B's bucket and `tapBEntry`.
+        //   4. Immediately after `sweepOrphansIfNeeded`, `afterPassCaptureSnapshotHook` calls
+        //      `runner.setPassesHeld(true)`, so Step 4's `shouldAbortPass()` aborts before Step 6
+        //      (`.drain`) and `runLoop()` exits without starting a fresh pass under B. No
+        //      legitimate B drain or tap catch-up runs before the journal check below.
+        let postSweepHookRan = CompletionFlag()
+        await runner.setAfterPassCaptureSnapshotHook { [weak runner] in
+            postSweepHookRan.markFinished()
+            await runner?.setPassesHeld(true)
+        }
+
         // Resume the stalled old pass of A: its stale orphan sweep MUST be rejected and B's tap
-        // MUST survive intact.
+        // MUST survive intact in the journal.
         releasePass.yield()
         releasePass.finish()
         let oldPassDone = try await awaitBounded("F6a: old pass finishes after release") {
             await oldPassTask.value
         }
-        try #require(oldPassDone != nil)
+        await runner.setAfterPassCaptureSnapshotHook(nil)
+        if oldPassDone == nil {
+            oldPassTask.cancel()
+            await runner.stop()
+            await phone.engine.setActive(false)
+            try #require(oldPassDone != nil)
+            return
+        }
 
+        let didRunPostSweepHook = postSweepHookRan.isFinished()
+        let passesAfterOldPass = await runner.debugPassesRunCount
         let hasBucketB = try await journal.hasAccountBucket(for: tagB)
         let entriesB = try await journal.entries(for: tagB)
         let hasEntryB = entriesB.contains { $0.lc == tapBEntry.lc }
+        #expect(didRunPostSweepHook == true)
+        #expect(passesAfterOldPass == 1)
         #expect(hasBucketB == true)
         #expect(hasEntryB == true)
 
@@ -6944,5 +7013,611 @@ import Testing
 
         await runner.stop()
         await phone.engine.setActive(false)
+    }
+
+    // MARK: Idle-Account Zero-Cost Pins
+
+    /// Pin (a): with `.countdownTagKey` present and no countdown on either account, Ana sends Ben
+    /// 20 ordinary messages through the real engine. Zero runner passes run on Ana or Ben, and
+    /// neither intake journal file is ever opened. Then Ana sends a countdown: Ben's runner runs
+    /// at least one pass and Ben's countdown reminder appears as it does today.
+    /// Mutation: remove the `if !countdownWorkLive, !event.isStopEvent { return }` guard in
+    /// `MessagesEngine.enqueueCountdownEffect(_:)`.
+    @Test func countdownIdleAccountRunsNoPassesForOrdinaryMessages() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-idle-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaDir = tempDir.appending(path: "ana", directoryHint: .isDirectory)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let anaJournalDir = tempDir.appending(path: "ana-journal", directoryHint: .isDirectory)
+        let benJournalDir = tempDir.appending(path: "ben-journal", directoryHint: .isDirectory)
+
+        let anaPair = try await makePerson("ana", server: server, directory: anaDir)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+
+        // Confirm `.countdownTagKey` is already present on both accounts.
+        let anaTagSecret = try anaPair.secrets.read(.countdownTagKey)
+        let benTagSecret = try benPair.secrets.read(.countdownTagKey)
+        #expect(anaTagSecret != nil)
+        #expect(benTagSecret != nil)
+        let anaAccountStr = await ana.accountID
+        let benAccountStr = await ben.accountID
+        let anaAccountID = try #require(ID16(uuidString: anaAccountStr))
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let anaTag = try #require(CountdownAccountTag.make(account: anaAccountID, readingFrom: anaPair.secrets))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets))
+        #expect(!anaTag.isEmpty)
+        #expect(!benTag.isEmpty)
+
+        let anaJournal = CountdownIntakeJournal(directory: anaJournalDir)
+        let benJournal = CountdownIntakeJournal(directory: benJournalDir)
+        await ana.engine.attachCountdownIntakeJournal(anaJournal)
+        await ben.engine.attachCountdownIntakeJournal(benJournal)
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let anaClock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let benClock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let anaNotifications = FakeNotificationCenter(clock: anaClock)
+        let benNotifications = FakeNotificationCenter(clock: benClock)
+        let anaRecordStore = FakeRecordStore()
+        let benRecordStore = FakeRecordStore()
+        let anaActivityKit = FakeActivityKit(clock: anaClock, recordStore: anaRecordStore)
+        let benActivityKit = FakeActivityKit(clock: benClock, recordStore: benRecordStore)
+        let anaFacts = EngineCountdownFacts(
+            engine: ana.engine, intakeJournal: anaJournal,
+            clock: anaClock, isForeground: { true }
+        )
+        let benFacts = EngineCountdownFacts(
+            engine: ben.engine, intakeJournal: benJournal,
+            clock: benClock, isForeground: { true }
+        )
+        let anaRunner = CountdownEffectsRunner(
+            notifications: anaNotifications, activityKit: anaActivityKit, recordStore: anaRecordStore,
+            clock: anaClock, lock: CountdownEffectLock(), facts: anaFacts, scheduleBoundaryTimer: false
+        )
+        let benRunner = CountdownEffectsRunner(
+            notifications: benNotifications, activityKit: benActivityKit, recordStore: benRecordStore,
+            clock: benClock, lock: CountdownEffectLock(), facts: benFacts, scheduleBoundaryTimer: false
+        )
+        await ana.engine.attachCountdownEffects(anaRunner)
+        await ben.engine.attachCountdownEffects(benRunner)
+
+        // Passive lifecycle triggers while idle must also do zero work and never open the journal.
+        await anaRunner.handleLaunch()
+        await benRunner.handleLaunch()
+        await anaRunner.handleForeground()
+        await benRunner.handleForeground()
+        await anaRunner.handleTimeChange()
+        await benRunner.handleTimeChange()
+
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        // Ana sends Ben 20 ordinary messages through the real engine.
+        for i in 1...20 {
+            let msgNow = await ana.engine.nowMs
+            let msgID = Identifiers.makeClientID(nowMs: msgNow + UInt64(i)).uuidString
+            await ana.engine.send(
+                OutgoingMessage(text: "Ordinary message \(i)"),
+                id: msgID,
+                sentAt: Date(),
+                conversationID: group
+            )
+        }
+        try await eventually("all 20 ordinary messages reach Ben") {
+            let items = await ben.engine.messages(conversationID: group, limit: 50).items
+            let count = items.filter { ($0.text ?? "").hasPrefix("Ordinary message ") }.count
+            return count == 20
+        }
+        try await eventually("Ana's outbox finishes sending all 20 ordinary messages") {
+            let storeOpt = await ana.engine.store
+            guard let store = storeOpt else { return false }
+            let pendingOpt = try? await store.read { db in
+                try db.int("SELECT count(*) FROM outbox WHERE kind = 0") ?? 0
+            }
+            let pending = pendingOpt ?? 1
+            return pending == 0
+        }
+
+        let anaDeliveryIdle = await ana.engine.countdownDeliveryTask
+        await anaDeliveryIdle?.value
+        let benDeliveryIdle = await ben.engine.countdownDeliveryTask
+        await benDeliveryIdle?.value
+        await anaRunner.waitUntilSettled()
+        await benRunner.waitUntilSettled()
+
+        let anaPassesIdle = await anaRunner.debugPassesRunCount
+        let benPassesIdle = await benRunner.debugPassesRunCount
+        let anaJournalAccessIdle = anaJournal.debugFileAccessCount
+        let benJournalAccessIdle = benJournal.debugFileAccessCount
+        let anaLiveIdle = await ana.engine.countdownWorkLive
+        let benLiveIdle = await ben.engine.countdownWorkLive
+
+        #expect(anaPassesIdle == 0)
+        #expect(benPassesIdle == 0)
+        #expect(anaJournalAccessIdle == 0)
+        #expect(benJournalAccessIdle == 0)
+        #expect(anaLiveIdle == false)
+        #expect(benLiveIdle == false)
+        #expect(anaJournal.hasJournalFileOnDisk == false)
+        #expect(benJournal.hasJournalFileOnDisk == false)
+
+        // Now Ana sends a countdown message: Ben's runner wakes and runs at least one pass, and
+        // Ben's countdown reminder appears as it does today.
+        let cdID = await sendCountdown(ana, "Dinner", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben and Ben's runner runs a pass") {
+            let item = await countdown(ben, cdID, in: group)
+            let passes = await benRunner.debugPassesRunCount
+            return item?.phase == .running && passes >= 1
+        }
+        let benCdRaw = await countdown(ben, cdID, in: group)
+        let benCd = try #require(benCdRaw)
+        let benLiveAfter = await ben.engine.countdownWorkLive
+        let benPassesAfterArrive = await benRunner.debugPassesRunCount
+        let anaLiveAfter = await ana.engine.countdownWorkLive
+        #expect(benLiveAfter == true)
+        #expect(benPassesAfterArrive >= 1)
+        #expect(anaLiveAfter == true)
+
+        try await eventually("Ana's sender reminder arms") {
+            let pending = anaNotifications.pendingSnapshot()
+            return pending.count == 1
+        }
+
+        await benRunner.handleAnswer(.going, for: benCd.key, fromRow: false)
+        await benRunner.waitUntilSettled()
+
+        let expectedBenRemID = CountdownNotifications.reminderID(accountTag: benTag, key: benCd.key)
+        let benPending = benNotifications.pendingSnapshot()
+        try #require(benPending.count == 1)
+        #expect(benPending[0].id == expectedBenRemID)
+        #expect(benPending[0].accountTag == benTag)
+        #expect(benPending[0].key == benCd.key)
+        #expect(benPending[0].body == "ana: Dinner")
+
+        await anaRunner.stop()
+        await benRunner.stop()
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+    }
+
+    /// Pin (b): signing out while the account is idle (`countdownWorkLive == false`) still runs
+    /// the full countdown sign-out cleanup, removing any stale pending/delivered countdown rows,
+    /// live cards, App Group records, and durable sign-out intent while keeping non-countdown and
+    /// other-account rows intact.
+    /// Mutation: drop stop events too when `!countdownWorkLive` in `enqueueCountdownEffect(_:)`
+    /// (changing `if !countdownWorkLive, !event.isStopEvent { return }` to `if !countdownWorkLive { return }`).
+    @Test func countdownSignOutWhileIdleStillRunsCleanup() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-idle-signout-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "journal", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ben = benPair.device
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets))
+        #expect(!benTag.isEmpty)
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        let effectsStore = ben.engine.countdownEffectsStore
+        await ben.engine.attachCountdownIntakeJournal(journal)
+        let facts = EngineCountdownFacts(
+            engine: ben.engine, intakeJournal: journal,
+            clock: clock, isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts, scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        let liveBefore = await ben.engine.countdownWorkLive
+        let passesBefore = await runner.debugPassesRunCount
+        #expect(liveBefore == false)
+        #expect(passesBefore == 0)
+
+        // Seed stale OS/App Group artifacts for Ben while keeping `countdownWorkLive == false`.
+        let staleKey = "k-idle-signout"
+        let staleRemID = CountdownEffects.reminderID(accountTag: benTag, key: staleKey)
+        try await notifications.add(CountdownReminderPayload(
+            id: staleRemID, key: staleKey, accountTag: benTag,
+            fireServerMs: baseNowMs + 600_000, intervalSeconds: 600, redacted: false,
+            endServerMs: baseNowMs + 600_000, title: "Ana", subtitle: CountdownWords.now,
+            body: "Ana: Stale", isMine: false, conversationID: "c-stale", thread: nil,
+            senderAccountID: "ana", seq: 1
+        ))
+        notifications.seedDeliveredCountdownNotification(id: "cd-ben-idle", accountTag: benTag)
+        notifications.seedDeliveredNotification(id: "non-cd-keep", userInfo: [NotificationChoices.conversationKey: "c1"])
+        notifications.seedDeliveredCountdownNotification(id: "cd-other-keep", accountTag: "otherAccountTag")
+        activityKit.seedCard(CountdownCardSnapshot(
+            id: "card-ben-idle", key: staleKey, accountTag: benTag, isPushed: true,
+            content: CountdownCardContent(endServerMs: baseNowMs + 600_000, zero: false, stamp: 10),
+            appliedStamp: 10, staleWallMs: baseNowMs + 600_000
+        ))
+        try await recordStore.update { rev, records in
+            rev += 1
+            records[staleKey] = CountdownRecordContent(
+                rev: rev, accountTag: benTag, key: staleKey, conversationID: "c-stale", messageID: "m-stale",
+                words: .full, label: "Stale", senderName: "Ana", startServerMs: baseNowMs - 60_000,
+                selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+            )
+        }
+
+        let stillIdleBeforeSignOut = await ben.engine.countdownWorkLive
+        #expect(stillIdleBeforeSignOut == false)
+
+        let signedOut = try await awaitBounded("sign-out while idle runs full countdown cleanup") {
+            try await ben.engine.signOut()
+            let leaving = await ben.engine.leavingTask
+            await leaving?.value
+            await ben.engine.waitForCountdownSignOut()
+            await runner.waitUntilIdle()
+        }
+        if signedOut == nil {
+            await runner.stop()
+            await ben.engine.setActive(false)
+            try #require(signedOut != nil)
+            return
+        }
+
+        let passesAfter = await runner.debugPassesRunCount
+        let pendingAfter = notifications.pendingSnapshot()
+        let liveCardsAfter = activityKit.liveSnapshot()
+        let recordsAfter = recordStore.snapshot().records
+        let remainingDeliveredIDs = notifications.deliveredUserNotificationsSnapshot().map { $0.id }
+        let removedIDs = notifications.removedDeliveredIdentifiers
+        let removedBenRow = removedIDs.contains("cd-ben-idle")
+        let removedNonCd = removedIDs.contains("non-cd-keep")
+        let removedOther = removedIDs.contains("cd-other-keep")
+        let openSignOutAfter = await effectsStore.openSignOutAccountTag(preferred: benTag)
+        let hasBenEntryAfter = await effectsStore.hasEntry(for: benTag)
+
+        #expect(passesAfter >= 1)
+        #expect(pendingAfter.isEmpty)
+        #expect(liveCardsAfter.isEmpty)
+        #expect(recordsAfter.isEmpty)
+        #expect(remainingDeliveredIDs == ["non-cd-keep", "cd-other-keep"])
+        #expect(removedBenRow == true)
+        #expect(removedNonCd == false)
+        #expect(removedOther == false)
+        #expect(openSignOutAfter == nil)
+        #expect(hasBenEntryAfter == false)
+
+        await runner.stop()
+        await ben.engine.setActive(false)
+    }
+
+    /// Pin (c): Ben is idle (`countdownWorkLive == false`), with `.countdownTagKey` present and no
+    /// countdown. One receive batch, through the real engine and `FakeServer`, delivers Ana's
+    /// countdown message and then Cy's In answer reaction to it. Ben's store must keep Cy's answer,
+    /// `countdownWorkLive` must flip to `true`, and at least one runner pass must run.
+    /// Mutation: put back the `countdownLive` guard around `recordCountdownReaction` in
+    /// `MessagesEngine+Apply.swift`.
+    @Test func idleBatchWithCountdownAndItsAnswerKeepsTheAnswer() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-idle-batch-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaDir = tempDir.appending(path: "ana", directoryHint: .isDirectory)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let cyDir = tempDir.appending(path: "cy", directoryHint: .isDirectory)
+        let benJournalDir = tempDir.appending(path: "ben-journal", directoryHint: .isDirectory)
+
+        let anaPair = try await makePerson("ana", server: server, directory: anaDir)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let cyPair = try await makePerson("cy", server: server, directory: cyDir)
+        let ana = anaPair.device, ben = benPair.device, cy = cyPair.device
+
+        // Confirm `.countdownTagKey` is present on Ben and Ben has no countdown yet.
+        let benTagSecret = try benPair.secrets.read(.countdownTagKey)
+        #expect(benTagSecret != nil)
+        let benAccountStr = await ben.accountID
+        let cyAccountStr = await cy.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets))
+        #expect(!benTag.isEmpty)
+
+        let benJournal = CountdownIntakeJournal(directory: benJournalDir)
+        await ben.engine.attachCountdownIntakeJournal(benJournal)
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let benClock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let benNotifications = FakeNotificationCenter(clock: benClock)
+        let benRecordStore = FakeRecordStore()
+        let benActivityKit = FakeActivityKit(clock: benClock, recordStore: benRecordStore)
+        let benFacts = EngineCountdownFacts(
+            engine: ben.engine, intakeJournal: benJournal,
+            clock: benClock, isForeground: { true }
+        )
+        let benRunner = CountdownEffectsRunner(
+            notifications: benNotifications, activityKit: benActivityKit, recordStore: benRecordStore,
+            clock: benClock, lock: CountdownEffectLock(), facts: benFacts, scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(benRunner)
+
+        let group = try await makeGroup(of: ana, with: [ben, cy])
+
+        // Verify Ben is idle before disconnecting.
+        let benLiveIdle = await ben.engine.countdownWorkLive
+        let benPassesIdle = await benRunner.debugPassesRunCount
+        let benJournalAccessIdle = benJournal.debugFileAccessCount
+        #expect(benLiveIdle == false)
+        #expect(benPassesIdle == 0)
+        #expect(benJournalAccessIdle == 0)
+
+        // Take Ben offline so Ana's countdown and Cy's In reaction accumulate in Ben's queue
+        // and arrive in a single receive batch when Ben reconnects.
+        await ben.engine.setActive(false)
+        try await eventually("Ben disconnects before batch") {
+            let conn = await ben.probe.connection
+            return conn == .offline
+        }
+
+        let cdID = await sendCountdown(ana, "Dinner", seconds: 600, in: group)
+        try await eventually("countdown reaches Cy") {
+            let item = await countdown(cy, cdID, in: group)
+            return item?.phase == .running
+        }
+        try await cy.engine.answerCountdown(.going, messageID: cdID, conversationID: group)
+        try await eventually("Cy's In reaches Ana and both envelopes sit in Ben's queue") {
+            let anaCd = await countdown(ana, cdID, in: group)
+            let queued = await server.queuedEnvelopes("ben")
+            let hasCyAnswer = anaCd?.answers.contains { $0.person.accountID == cyAccountStr && $0.answer == .going } == true
+            return hasCyAnswer && queued >= 2
+        }
+
+        // Ben is still completely idle while offline.
+        let benLiveBeforeReconnect = await ben.engine.countdownWorkLive
+        let benPassesBeforeReconnect = await benRunner.debugPassesRunCount
+        let benJournalAccessBeforeReconnect = benJournal.debugFileAccessCount
+        #expect(benLiveBeforeReconnect == false)
+        #expect(benPassesBeforeReconnect == 0)
+        #expect(benJournalAccessBeforeReconnect == 0)
+
+        // Reconnect Ben: one GET /v1/queue batch delivers Ana's countdown then Cy's In reaction.
+        await ben.engine.setActive(true)
+        try await eventually("Ben receives batch with countdown and Cy's answer and runs a pass") {
+            let conn = await ben.probe.connection
+            let benCd = await countdown(ben, cdID, in: group)
+            let passes = await benRunner.debugPassesRunCount
+            let live = await ben.engine.countdownWorkLive
+            let hasCy = benCd?.answers.contains { $0.person.accountID == cyAccountStr && $0.answer == .going } == true
+            return conn == .connected && benCd?.phase == .running && hasCy && live && passes >= 1
+        }
+
+        let settled = try await awaitBounded("Ben's delivery and runner settle after batch") {
+            let delivery = await ben.engine.countdownDeliveryTask
+            await delivery?.value
+            await benRunner.waitUntilSettled()
+        }
+        if settled == nil {
+            await benRunner.stop()
+            await ben.engine.setActive(false)
+            await ana.engine.setActive(false)
+            await cy.engine.setActive(false)
+            try #require(settled != nil)
+            return
+        }
+
+        let benCdRaw = await countdown(ben, cdID, in: group)
+        let benCd = try #require(benCdRaw)
+        let benAnswers = benCd.answers
+        try #require(benAnswers.count == 1)
+        #expect(benAnswers[0].person.accountID == cyAccountStr)
+        #expect(benAnswers[0].answer == .going)
+
+        // Verify SQLite `countdown_event` itself recorded Cy's reaction answer.
+        let benStoreOpt = await ben.engine.store
+        let benStore = try #require(benStoreOpt)
+        let cdClientID = try #require(ID16(uuidString: cdID))
+        let storedCyAnswers: [String?] = try await benStore.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT answer FROM countdown_event
+                    WHERE account = ? AND target_client = ? AND kind = ?
+                    """,
+                arguments: [cyAccountStr, cdClientID.bytes, StoredCountdownEvent.reaction.rawValue]
+            ).map { $0["answer"] as String? }
+        }
+        try #require(storedCyAnswers.count == 1)
+        #expect(storedCyAnswers[0] == CountdownAnswer.going.rawValue)
+
+        let benLiveAfter = await ben.engine.countdownWorkLive
+        let benPassesAfter = await benRunner.debugPassesRunCount
+        #expect(benLiveAfter == true)
+        #expect(benPassesAfter >= 1)
+
+        await benRunner.stop()
+        await ben.engine.setActive(false)
+        await ana.engine.setActive(false)
+        await cy.engine.setActive(false)
+    }
+
+    /// Pin (d): ordinary-to-live tap test. Ben starts idle (`countdownWorkLive == false`, so his
+    /// reconnecting `drainQueue()` skips `allocateCountdownLc` and leaves `read_lc == -1`) and
+    /// receives Ana's countdown in that drain. Ben taps In *within* the drain that made the account
+    /// live. The bounded catch-up read allocates a fresh `read_lc` past the tap and Ben's In answer
+    /// is sent and lands on Ana within the bounded wait.
+    @Test func ordinaryToLiveTapDuringDrainSendsAnswer() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-idle-tap-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaDir = tempDir.appending(path: "ana", directoryHint: .isDirectory)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let benJournalDir = tempDir.appending(path: "ben-journal", directoryHint: .isDirectory)
+
+        let anaPair = try await makePerson("ana", server: server, directory: anaDir)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets))
+        #expect(!benTag.isEmpty)
+
+        let benJournal = CountdownIntakeJournal(directory: benJournalDir)
+        await ben.engine.attachCountdownIntakeJournal(benJournal)
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let benClock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let benNotifications = FakeNotificationCenter(clock: benClock)
+        let benRecordStore = FakeRecordStore()
+        let benActivityKit = FakeActivityKit(clock: benClock, recordStore: benRecordStore)
+        let benFacts = EngineCountdownFacts(
+            engine: ben.engine, intakeJournal: benJournal,
+            clock: benClock, tapReadTimeoutSeconds: 10, isForeground: { true }
+        )
+        let benRunner = CountdownEffectsRunner(
+            notifications: benNotifications, activityKit: benActivityKit, recordStore: benRecordStore,
+            clock: benClock, lock: CountdownEffectLock(), facts: benFacts, scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(benRunner)
+
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let benStoreOpt = await ben.engine.store
+        let benStore = try #require(benStoreOpt)
+        try await eventually("Ben acknowledges setup queue rows") {
+            let marksOpt = try? await benStore.read { db -> (committed: Int64, acked: Int64)? in
+                guard let row = try Row.fetchOne(db, sql: "SELECT queue_committed, queue_acked FROM account WHERE id = 1") else { return nil }
+                return (row["queue_committed"], row["queue_acked"])
+            }
+            guard let marks = marksOpt ?? nil else { return false }
+            let queued = await server.queuedEnvelopes("ben")
+            return queued == 0 && marks.acked >= marks.committed
+        }
+
+        // Confirm Ben starts idle with `read_lc == -1` and zero journal accesses.
+        let benLiveIdle = await ben.engine.countdownWorkLive
+        let benPassesIdle = await benRunner.debugPassesRunCount
+        let benJournalAccessIdle = benJournal.debugFileAccessCount
+        let metaIdle = try await CountdownActionStore.readMeta(accountTag: benTag, from: benStore)
+        #expect(benLiveIdle == false)
+        #expect(benPassesIdle == 0)
+        #expect(benJournalAccessIdle == 0)
+        #expect(metaIdle.readLc == -1)
+        #expect(metaIdle.fullReadLc == -1)
+
+        // Disconnect Ben so Ana's countdown arrives in Ben's next idle `drainQueue()`.
+        await ben.engine.setActive(false)
+        try await eventually("Ben disconnects before countdown") {
+            let conn = await ben.probe.connection
+            return conn == .offline
+        }
+
+        let cdID = await sendCountdown(ana, "Dinner", seconds: 600, in: group)
+        try await eventually("Ana's countdown is queued for Ben") {
+            let anaCd = await countdown(ana, cdID, in: group)
+            let queued = await server.queuedEnvelopes("ben")
+            return anaCd?.phase == .running && queued >= 1
+        }
+
+        // Hold `POST /v1/queue/ack` for Ben so Ben's idle drain commits Ana's countdown and flips
+        // `countdownWorkLive = true` while remaining inside `drainQueue()` (`queueDrains >= 1`).
+        var tapLc: Int64 = -1
+        await server.hold("POST /v1/queue/ack", of: "ben")
+        do {
+            await ben.engine.setActive(true)
+            try await eventually("Ben is mid-drain after countdown flipped account live") {
+                let waitingAck = await server.waitingCount("POST /v1/queue/ack")
+                let activeDrains = await ben.engine.queueDrains
+                let live = await ben.engine.countdownWorkLive
+                let benCd = await countdown(ben, cdID, in: group)
+                return waitingAck >= 1 && activeDrains >= 1 && live && benCd?.phase == .running
+            }
+
+            // The idle drain skipped `allocateCountdownLc`, so `read_lc` is still `-1`.
+            let metaMidDrain = try await CountdownActionStore.readMeta(accountTag: benTag, from: benStore)
+            #expect(metaMidDrain.readLc == -1)
+            let benCdRaw = await countdown(ben, cdID, in: group)
+            let benCd = try #require(benCdRaw)
+
+            // Ben taps In *within* the drain that made the account live.
+            let accepted = await benRunner.handleAnswer(.going, for: benCd.key, fromRow: false)
+            #expect(accepted == true)
+
+            try await eventually("Ben's tap lands in the journal while the initial drain is still open") {
+                let entries = (try? await benJournal.entries(for: benTag)) ?? []
+                let activeDrains = await ben.engine.queueDrains
+                return entries.count == 1 && activeDrains >= 1
+            }
+            let journalWhileMidDrain = try await benJournal.entries(for: benTag)
+            try #require(journalWhileMidDrain.count == 1)
+            tapLc = journalWhileMidDrain[0].lc
+        } catch {
+            await server.release("POST /v1/queue/ack")
+            await benRunner.stop()
+            await ben.engine.setActive(false)
+            await ana.engine.setActive(false)
+            throw error
+        }
+
+        // Release `POST /v1/queue/ack`: the initial idle drain finishes (leaving `read_lc` untouched)
+        // and the tap's bounded catch-up read allocates a fresh `read_lc > tapLc`, drains the tap,
+        // and posts Ben's In answer.
+        await server.release("POST /v1/queue/ack")
+
+        let tapLcFinal = tapLc
+        try await eventually("Ben's In answer is sent via catch-up read and lands on Ana") {
+            let entries = (try? await benJournal.entries(for: benTag)) ?? []
+            let meta = try? await CountdownActionStore.readMeta(accountTag: benTag, from: benStore)
+            let anaCd = await countdown(ana, cdID, in: group)
+            let benCd = await countdown(ben, cdID, in: group)
+            let anaHasBenIn = anaCd?.answers.contains { $0.person.accountID == benAccountStr && $0.answer == .going } == true
+            return entries.isEmpty
+                && (meta?.readLc ?? -1) > tapLcFinal
+                && benCd?.myAnswer == .going
+                && anaHasBenIn
+        }
+
+        let settled = try await awaitBounded("Ben's runner settles after ordinary-to-live tap") {
+            await benRunner.waitUntilSettled()
+        }
+        if settled == nil {
+            await benRunner.stop()
+            await ben.engine.setActive(false)
+            await ana.engine.setActive(false)
+            try #require(settled != nil)
+            return
+        }
+
+        let metaAfter = try await CountdownActionStore.readMeta(accountTag: benTag, from: benStore)
+        let journalAfter = try await benJournal.entries(for: benTag)
+        let anaCdAfterRaw = await countdown(ana, cdID, in: group)
+        let anaCdAfter = try #require(anaCdAfterRaw)
+        let anaAnswers = anaCdAfter.answers
+        let benCdAfter = await countdown(ben, cdID, in: group)
+        let benLiveAfter = await ben.engine.countdownWorkLive
+        let benPassesAfter = await benRunner.debugPassesRunCount
+
+        try #require(anaAnswers.count == 1)
+        #expect(metaAfter.readLc > tapLc)
+        #expect(metaAfter.fullReadLc > tapLc)
+        #expect(journalAfter.isEmpty)
+        #expect(anaAnswers[0].person.accountID == benAccountStr)
+        #expect(anaAnswers[0].answer == .going)
+        #expect(benCdAfter?.myAnswer == .going)
+        #expect(benLiveAfter == true)
+        #expect(benPassesAfter >= 1)
+
+        await benRunner.stop()
+        await ben.engine.setActive(false)
+        await ana.engine.setActive(false)
     }
 }

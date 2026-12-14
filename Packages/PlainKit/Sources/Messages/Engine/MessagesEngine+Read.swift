@@ -357,8 +357,9 @@ extension MessagesEngine {
         let ownDevice = own.device
         let accountTag = CountdownAccountTag.make(account: own.account, readingFrom: config.secrets)
         let journalEntries: [CountdownJournalEntry]
-        if let accountTag, !accountTag.isEmpty, let journal = countdownIntakeJournal {
-            journalEntries = (try? await journal.entries(for: accountTag)) ?? []
+        if countdownWorkLive, let accountTag, !accountTag.isEmpty, let journal = countdownIntakeJournal {
+            let loaded = try? await journal.entries(for: accountTag)
+            journalEntries = loaded ?? []
         } else {
             journalEntries = []
         }

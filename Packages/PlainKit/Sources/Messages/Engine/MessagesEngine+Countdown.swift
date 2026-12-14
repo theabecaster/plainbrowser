@@ -65,12 +65,14 @@ extension MessagesEngine {
 
     /// A text message that carries a `countdown_change`: kept as an event when its reply header
     /// names the target and the change comes from the target's sender (§13.1). `seq`/`at` nil
-    /// for this device's own send until the server accepts it.
+    /// for this device's own send until the server accepts it. Returns `true` when a change event
+    /// was recorded.
+    @discardableResult
     nonisolated static func recordCountdownChange(
         _ body: Data, reply: ReplyTarget?, conversationRow: Int64, sender: ID16, client: ID16, seq: UInt64?, at: UInt64?, in db: Database
-    ) throws {
+    ) throws -> Bool {
         guard let change = CountdownBody.change(inBody: body), let reply, reply.clientID == change.target, reply.senderAccount == sender
-        else { return }
+        else { return false }
         let kind: StoredCountdownEvent = if case .extend = change { .extend } else { .cancel }
         try db.execute(
             sql: """
@@ -82,6 +84,7 @@ extension MessagesEngine {
                 seq.map { Int64($0) }, at.map { Int64($0) },
             ]
         )
+        return true
     }
 
     /// A reaction on a message that carries a countdown: every reaction is an event (an answer,
@@ -112,11 +115,13 @@ extension MessagesEngine {
     }
 
     /// A reaction whose target has not arrived: its event, in case the target is a countdown. The
-    /// fold reads it only for a countdown; the row it adds otherwise is never read.
+    /// fold reads it only for a countdown; the row it adds otherwise is never read. Returns `true`
+    /// when a row was inserted into `countdown_event`.
+    @discardableResult
     nonisolated static func recordReactionEvent(
         _ body: Data, emoji: String, remove: Bool, conversationRow: Int64, targetSender: ID16, targetClient: ID16, reactor: ID16, client: ID16,
         seq: UInt64, at: UInt64, authorDevice: ID16? = nil, in db: Database
-    ) throws {
+    ) throws -> Bool {
         let answer = CountdownBody.answer(inBody: body, emoji: emoji, remove: remove)
         try db.execute(
             sql: """
@@ -128,6 +133,7 @@ extension MessagesEngine {
                 answer?.rawValue, Int64(seq), Int64(at), authorDevice?.uuidString,
             ]
         )
+        return db.changesCount > 0
     }
 
     /// The server accepted one of this device's own sends: a change event takes its `seq`/`at`.
@@ -541,6 +547,7 @@ extension MessagesEngine {
             return (nil, read.key)
         }
         if let error = outcome.error { throw error }
+        countdownWorkLive = true
         emit(.messagesChanged(conversationID: conversationID))
         notifyCountdownDrained(keys: outcome.key.map { [$0] })
         wakeOutbox()
@@ -568,6 +575,7 @@ extension MessagesEngine {
         if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
             throw MessagesError.notSignedIn
         }
+        countdownWorkLive = true
         if let conversation = ID16(uuidString: conversationID), let store,
            (try? await store.read({ db in try Self.messageRef(messageID, conversation: conversation, in: db) })) == nil, token != nil {
             _ = await drainQueue()
@@ -666,6 +674,7 @@ extension MessagesEngine {
             throw MessagesError.notSignedIn
         }
         emit(.messagesChanged(conversationID: conversationID))
+        notifyCountdownSchedulePass()
         wakeOutbox()
     }
 
@@ -714,6 +723,7 @@ extension MessagesEngine {
     func runCountdownCatchUp() async -> Bool {
         await boot()
         guard store != nil, token != nil, session?.enrolled == true, queueDrains == 0 else { return false }
+        countdownWorkLive = true
         if await drainQueue() {
             notifyCountdownDrained()
             return true
@@ -835,7 +845,7 @@ extension MessagesEngine {
         guard currentIdentity != .unavailable,
               currentIdentity == expectedIdentity
         else { return false }
-        let keepTag: String? = switch currentIdentity {
+        let keepTag: String? = switch expectedIdentity {
         case .signedIn(let tag): tag
         case .signedOut: nil
         case .unavailable: nil
@@ -862,6 +872,7 @@ extension MessagesEngine {
               let accountTag = currentSignedInCountdownAccountTag(ensureSecret: true),
               !accountTag.isEmpty
         else { return false }
+        countdownWorkLive = true
         let epoch = currentBatchEpoch
         if let meta = try? await CountdownActionStore.readMeta(accountTag: accountTag, from: startStore),
            meta.readLc > throughLc
@@ -923,7 +934,8 @@ extension MessagesEngine {
     /// Writes `cut_lc` immediately and appends a `.cut(scope: .chat)` journal entry on local leave,
     /// advancing `leaves_cut` to `leaves_seen` in `countdown_chat_cut` (G11).
     func recordImmediateLeaveCut(conversationServerID: String) async {
-        guard let store,
+        guard countdownWorkLive,
+              let store,
               let accountTag = currentSignedInCountdownAccountTag(ensureSecret: true),
               !accountTag.isEmpty,
               !conversationServerID.isEmpty
@@ -979,7 +991,8 @@ extension MessagesEngine {
 
     /// Writes `cut_lc` immediately and appends a `.cut(scope: .sender)` journal entry on block (G11).
     func recordBlockCut(senderAccountID: String) async {
-        guard let store,
+        guard countdownWorkLive,
+              let store,
               let accountTag = currentSignedInCountdownAccountTag(ensureSecret: true),
               !accountTag.isEmpty,
               !senderAccountID.isEmpty
@@ -1109,6 +1122,7 @@ extension MessagesEngine {
         guard let store, let own else { return .ownershipMismatch }
         let currentTag = currentSignedInCountdownAccountTag(ensureSecret: false)
         guard currentTag == accountTag else { return .ownershipMismatch }
+        countdownWorkLive = true
         let isSignedIn = !countdownEffectsStore.isSignOutOpenSync(for: accountTag)
         let now = nowMs
         let sampledNow = sampledServerNowMs
@@ -1658,6 +1672,133 @@ extension MessagesEngine {
         return keys ?? []
     }
 
+    // MARK: Idle Gate (`countdownWorkLive`)
+
+    /// Single cheap indexed SQLite check for whether this account's store holds any countdown row,
+    /// countdown event, non-terminal countdown action, local/card state, or unrepaired leave cut.
+    nonisolated static func hasStoredCountdownWork(accountTag: String?, in db: Database) throws -> Bool {
+        if try db.int("SELECT 1 FROM countdown LIMIT 1") != nil { return true }
+        if try db.int("SELECT 1 FROM countdown_event LIMIT 1") != nil { return true }
+        if let accountTag, !accountTag.isEmpty {
+            if try db.int(
+                "SELECT 1 FROM countdown_action WHERE account_tag = ? AND (unread = 1 OR sent_state IN (0, 1)) LIMIT 1",
+                [accountTag]
+            ) != nil { return true }
+            if try db.int(
+                "SELECT 1 FROM countdown_local WHERE account_tag = ? OR account_tag = '' LIMIT 1",
+                [accountTag]
+            ) != nil { return true }
+            if try db.int(
+                "SELECT 1 FROM countdown_card_local WHERE account_tag = ? OR account_tag = '' LIMIT 1",
+                [accountTag]
+            ) != nil { return true }
+            if try db.int(
+                "SELECT 1 FROM countdown_chat_cut WHERE account_tag = ? AND leaves_seen > leaves_cut LIMIT 1",
+                [accountTag]
+            ) != nil { return true }
+        } else {
+            if try db.int("SELECT 1 FROM countdown_action WHERE unread = 1 OR sent_state IN (0, 1) LIMIT 1") != nil { return true }
+            if try db.int("SELECT 1 FROM countdown_local LIMIT 1") != nil { return true }
+            if try db.int("SELECT 1 FROM countdown_card_local LIMIT 1") != nil { return true }
+            if try db.int("SELECT 1 FROM countdown_chat_cut WHERE leaves_seen > leaves_cut LIMIT 1") != nil { return true }
+        }
+        return false
+    }
+
+    /// Computes `countdownWorkLive` for the current session from one cheap, indexed SQLite read
+    /// off the main thread plus lightweight metadata checks (never opening `journal.json` when
+    /// absent on disk).
+    ///
+    /// Why this check is complete (never leaves `countdownWorkLive == false` while live countdown
+    /// work exists for this account):
+    /// 1. Every countdown message or fold held by this account has a row in `countdown`
+    ///    (`SELECT 1 FROM countdown LIMIT 1`, O(1) B-tree seek on PK `message_id`).
+    /// 2. Every pending or landed countdown change/reaction event has a row in `countdown_event`
+    ///    (`SELECT 1 FROM countdown_event LIMIT 1`, O(1) B-tree seek on PK `(account, client_id)`).
+    /// 3. Every unsent, in-flight, or unread countdown tap (including taps on unheld countdowns)
+    ///    has a non-terminal row in `countdown_action` (`unread = 1 OR sent_state IN (0, 1)`,
+    ///    indexed by PK `(account_tag, lc)` and partial index `countdown_action_unread`).
+    /// 4. Every persisted reminder/card/stop state (including sightings of unmatched pushed cards
+    ///    and stop intents for unheld keys) has a row in `countdown_local` or `countdown_card_local`
+    ///    (both indexed by leading PK column `account_tag`).
+    /// 5. Every unrepaired group-leave cut has `leaves_seen > leaves_cut` in `countdown_chat_cut`
+    ///    (indexed by leading PK column `account_tag`).
+    /// 6. Durable consumed/goneBoot tombstones or open sign-out intents live in
+    ///    `countdownEffectsStore` (checked without touching the intake journal).
+    /// 7. Any cross-process tap or cut from a widget/notification extension writes `journal.json`;
+    ///    when `journal.json` does not exist on disk (`stat(2)` only, never opening the file), no
+    ///    journal bucket exists. When it does exist, we check whether this account holds a bucket
+    ///    (failing safe to `true` on read error).
+    /// 8. External OS artifacts that can exist without store rows (pushed Live Activity cards,
+    ///    pending or delivered countdown reminders, and App Group `countdowns.json` records) are
+    ///    checked by `CountdownEffectsRunner` on launch, foreground, readiness, and activity
+    ///    events, which immediately flip `countdownWorkLive` to `true` if any exist.
+    /// 9. Any future countdown arrival (receive, history, queue drain, parked effect), local send,
+    ///    change, answer tap, push card, or notification action sets `countdownWorkLive = true`
+    ///    immediately before scheduling a pass.
+    func refreshCountdownWorkLive(in targetStore: MessagesStore, account: ID16, accountTag: String? = nil) async {
+        let resolvedTag: String?
+        if let accountTag, !accountTag.isEmpty {
+            resolvedTag = accountTag
+        } else {
+            resolvedTag = CountdownAccountTag.make(account: account, readingFrom: config.secrets)
+        }
+        let tag = (resolvedTag?.isEmpty == false) ? resolvedTag : nil
+
+        let dbHasWorkOpt = try? await targetStore.read { db -> Bool in
+            try Self.hasStoredCountdownWork(accountTag: tag, in: db)
+        }
+        let dbHasWork = dbHasWorkOpt ?? true
+        if dbHasWork {
+            countdownWorkLive = true
+            return
+        }
+
+        if countdownEffectsStore.openSignOutAccountTagSync() != nil {
+            countdownWorkLive = true
+            return
+        }
+        if let tag {
+            let hasEffectsEntry = await countdownEffectsStore.hasEntry(for: tag)
+            if hasEffectsEntry {
+                countdownWorkLive = true
+                return
+            }
+        }
+
+        if let journal = countdownIntakeJournal, journal.hasJournalFileOnDisk {
+            if let tag {
+                let hasBucketOpt = try? await journal.hasAccountBucket(for: tag)
+                let hasBucket = hasBucketOpt ?? true
+                if hasBucket {
+                    countdownWorkLive = true
+                    return
+                }
+            } else {
+                countdownWorkLive = true
+                return
+            }
+        }
+
+        countdownWorkLive = false
+    }
+
+    /// Marks `countdownWorkLive = true` immediately and optionally schedules one runner pass.
+    func markCountdownWorkLive(schedulePass: Bool = false) {
+        countdownWorkLive = true
+        if schedulePass {
+            notifyCountdownSchedulePass()
+        }
+    }
+
+    #if DEBUG
+    /// Test-only seam for tests that seed countdown state directly into fakes or SQLite without
+    /// going through the engine's receive/history/send/tap paths.
+    func setCountdownWorkLiveForTesting(_ live: Bool) {
+        countdownWorkLive = live
+    }
+    #endif
+
     // MARK: Effects runner triggers (l2-design-plan §5.2)
 
     private var hasPendingCountdownSignOut: Bool {
@@ -2004,6 +2145,9 @@ extension MessagesEngine {
     }
 
     private func enqueueCountdownEffect(_ event: PendingCountdownEffect) {
+        if !countdownWorkLive, !event.isStopEvent {
+            return
+        }
         let wasNeedingFullReconcile = needsFullReconcile
         #if DEBUG
         let bufferLimit = countdownEffectsBufferLimit

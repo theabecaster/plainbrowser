@@ -451,6 +451,7 @@ extension MessagesEngine {
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
         if countdownMember != nil {
+            countdownWorkLive = true
             notifyCountdownDrained(keys: [CountdownBody.key(conversation: conversation, sender: own.account, clientID: client)])
         }
 
@@ -613,7 +614,7 @@ extension MessagesEngine {
             let ranges = BodyEncoder.fitting(mentioned.ranges, text: edited) {
                 BodyEncoder.editText(target: ID16(hi: 0, lo: 0), text: edited, ranges: $0)
             }.ranges
-            let editedCountdownKey: String? = try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [ref.rowID]) != nil
+            let editedCountdownKey: String? = (try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [ref.rowID]) != nil)
                 ? CountdownBody.key(conversation: conversation, sender: own.account, clientID: ref.clientID) : nil
             try db.execute(
                 sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, 0)",
@@ -662,7 +663,7 @@ extension MessagesEngine {
             guard Self.canUnsend(age: age, confirmed: ref.seq != nil) || (retracting && age <= MessagesRules.unsendAcceptWindowMs)
             else { return (.tooLate, nil) }
             // Tier B: Undo Send of a countdown ends its Lock Screen cards on the server too.
-            let unsendCountdown: Wire.BundleRequest.CountdownChange? = try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [ref.rowID]) != nil
+            let unsendCountdown: Wire.BundleRequest.CountdownChange? = (try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [ref.rowID]) != nil)
                 ? .init(key: CountdownBody.key(conversation: conversation, sender: own.account, clientID: ref.clientID), unsend: true) : nil
             guard let seq = ref.seq else {
                 // A sealed bundle may have reached the server, or be on its way: kept, so the

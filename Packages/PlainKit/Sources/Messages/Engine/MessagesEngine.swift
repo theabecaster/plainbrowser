@@ -177,6 +177,9 @@ actor MessagesEngine: MessagesBackend {
             for (tag, nextLc) in countdownNextLcByAccount {
                 journal.raiseLcFloor(to: nextLc, for: tag)
             }
+            if !countdownWorkLive, journal.hasJournalFileOnDisk {
+                countdownWorkLive = true
+            }
         }
     }
 
@@ -284,6 +287,17 @@ actor MessagesEngine: MessagesBackend {
     var queueCaughtUpOnce = false
     /// Queue reads that reached the end, counted.
     var queueDrainsCompleted = 0
+    /// True once the signed-in account has any live countdown work (a countdown fold or event row
+    /// in SQLite, a non-terminal `countdown_action`, local countdown/card state, an unrepaired
+    /// leave cut, a durable effects entry, a journal bucket, a live Live Activity card, or a
+    /// pending/delivered countdown reminder). While `false`, only the countdown effects runner
+    /// (ordinary non-stop triggers `.drained`, `.schedulePass`, `.chatOpen`, `.plainReaction` and
+    /// passive runner lifecycle triggers) and intake-journal access (`drainQueue` skipping
+    /// `allocateCountdownLc` / `recordQueueReadCompletion`, `messages` skipping `journal.entries`,
+    /// and leave/block journal cuts) stay idle; SQLite store reads and writes that keep data
+    /// correct always run. Reset on account change and recomputed from one cheap indexed read at
+    /// store open and session adoption.
+    var countdownWorkLive = false
     /// Process-wide countdown effects runner (weakly held on the engine actor — no main-thread lock
     /// and no retain cycle through `EngineCountdownFacts`).
     weak var countdownEffectsRunner: CountdownEffectsRunner?
@@ -957,7 +971,9 @@ actor MessagesEngine: MessagesBackend {
             own = OwnIdentity(account: account, device: device, handle: session.handle)
             // Ensure `.countdownTagKey` exists for already-enrolled installs regardless of Live
             // Activities settings so notification decoration always has a tag once unlocked (F5).
-            if let tag = CountdownAccountTag.make(account: account, ensuringIn: config.secrets), !tag.isEmpty {
+            let tag = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
+            await refreshCountdownWorkLive(in: store, account: account, accountTag: tag)
+            if countdownWorkLive, let tag, !tag.isEmpty {
                 _ = try? await store.write { db in
                     try CountdownActionStore.resetInFlightToQueued(accountTag: tag, in: db)
                 }
@@ -1149,6 +1165,7 @@ actor MessagesEngine: MessagesBackend {
             let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
             try? countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
             try? countdownEffectsStore.openSignOutSync(for: signOutTag)
+            countdownWorkLive = false
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
@@ -1188,6 +1205,7 @@ actor MessagesEngine: MessagesBackend {
             let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
             try? countdownIntakeJournal?.markAllTapsLostSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
             try? countdownEffectsStore.openSignOutSync(for: signOutTag)
+            countdownWorkLive = false
             sessionEpoch += 1
             session?.banned = true
             saveSession()

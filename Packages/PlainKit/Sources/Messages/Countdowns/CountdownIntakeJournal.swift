@@ -419,6 +419,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     private var beforePublishHook: (@Sendable () -> Void)?
     private var insideLockHook: (@Sendable () -> Void)?
     private var failMarkAllTapsLostSyncFlag = false
+    private var fileAccessCountValue = 0
     #endif
 
     public init(directory: URL?) {
@@ -463,7 +464,34 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         defer { hookLock.unlock() }
         return failMarkAllTapsLostSyncFlag
     }
+
+    /// Number of times this journal opened or accessed its lock/data files on disk.
+    public var debugFileAccessCount: Int {
+        hookLock.lock()
+        defer { hookLock.unlock() }
+        return fileAccessCountValue
+    }
+
+    /// Resets the debug file-access counter to zero.
+    public func resetDebugFileAccessCount() {
+        hookLock.lock()
+        defer { hookLock.unlock() }
+        fileAccessCountValue = 0
+    }
+
+    private func recordDebugFileAccess() {
+        hookLock.lock()
+        fileAccessCountValue += 1
+        hookLock.unlock()
+    }
     #endif
+
+    /// Cheap `stat(2)` check for whether `journal.json` exists on disk without opening the
+    /// journal or lock file.
+    public var hasJournalFileOnDisk: Bool {
+        guard let dataURL = fileURL else { return false }
+        return FileManager.default.fileExists(atPath: dataURL.path)
+    }
 
     /// Highest monotonic `nextLc` floor observed by this instance for `accountTag` (at least
     /// `CountdownChoices.initialLc`). Never decreases, even if the file on disk is damaged.
@@ -783,6 +811,30 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         expectedSessionEpoch: Int? = nil
     ) throws -> Bool {
         let keepTag = normalizedKeepingTag(keepingAccountTag)
+        guard let dataURL = fileURL else {
+            throw Failure.missingContainerURL
+        }
+        // When `journal.json` does not exist on disk there are no orphan buckets to drop.
+        // Verify and record `expectedSessionEpoch` in memory under `processLock` without creating
+        // or opening `journal.lock` / `journal.json` so idle accounts never touch the journal file.
+        let fastPathResult: Bool? = {
+            processLock.lock()
+            defer { processLock.unlock() }
+            guard !FileManager.default.fileExists(atPath: dataURL.path) else { return nil }
+            if let expectedSessionEpoch {
+                guard !self.isSweepStaleOrRetiredUnderLock(
+                    keepingAccountTag: keepTag,
+                    sessionEpoch: expectedSessionEpoch
+                ) else {
+                    return false
+                }
+                self.noteObservedEpochUnderLock(expectedSessionEpoch)
+            }
+            return true
+        }()
+        if let fastPathResult {
+            return fastPathResult
+        }
         return try withJournalLock { dir, dataURL in
             if let expectedSessionEpoch {
                 guard !self.isSweepStaleOrRetiredUnderLock(
@@ -1140,6 +1192,10 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
         processLock.lock()
         defer { processLock.unlock() }
+
+        #if DEBUG
+        recordDebugFileAccess()
+        #endif
 
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

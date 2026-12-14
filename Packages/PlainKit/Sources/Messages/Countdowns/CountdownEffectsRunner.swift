@@ -192,6 +192,15 @@ public protocol CountdownFactsSource: Sendable {
     /// disk I/O). Re-read inside atomic `recordStore.update(_:)` transforms so a stale unredacted
     /// write never lands after Hide (L2 r2 F6 / #13).
     func isFoldHiddenSync(for key: String) -> Bool
+    /// Cheap in-memory check for whether the signed-in account currently has live countdown work
+    /// (never snapshots SQLite or opens the intake journal).
+    func isCountdownWorkLive() async -> Bool
+    /// Marks live countdown work active on the engine (called when a tap, card, or external
+    /// artifact wakes an idle session).
+    func markCountdownWorkLive() async
+    /// Cheap check for durable on-disk countdown work (an open sign-out intent or an existing
+    /// `journal.json` file checked via `stat(2)` without opening the journal).
+    func hasDurableCountdownWorkOnDisk() async -> Bool
 }
 
 public extension CountdownFactsSource {
@@ -240,6 +249,9 @@ public extension CountdownFactsSource {
     }
 
     func isFoldHiddenSync(for key: String) -> Bool { false }
+    func isCountdownWorkLive() async -> Bool { true }
+    func markCountdownWorkLive() async {}
+    func hasDurableCountdownWorkOnDisk() async -> Bool { false }
 }
 
 /// Drives the pure `CountdownEffects` decision core against the four effect ports and the per-key
@@ -463,6 +475,8 @@ public actor CountdownEffectsRunner {
     public var scheduledBoundaryServerMs: UInt64? { scheduledBoundary }
     public var isStartRefused: Bool { startRefused }
     #if DEBUG
+    /// Number of serial runner passes started by this runner instance.
+    public var debugPassesRunCount: Int { passesRunCount }
     var pendingSignOutRecoveryCount: Int { pendingSignOutRecoveryTags.count }
 
     /// Test-only gate: holds or resumes scheduled background passes without blocking lock-free
@@ -570,17 +584,65 @@ public actor CountdownEffectsRunner {
 
     // MARK: Trigger Entry Points (plan §5.2 items 1–14)
 
+    /// Checks external countdown artifacts and durable on-disk intents without snapshotting SQLite
+    /// or opening an absent intake journal.
+    private func hasExternalCountdownArtifacts() async -> Bool {
+        if !pendingSignOutRecoveryTags.isEmpty { return true }
+        let durableOnDisk = await facts.hasDurableCountdownWorkOnDisk()
+        if durableOnDisk { return true }
+        let liveCards = await activityKit.liveActivities()
+        if !liveCards.isEmpty { return true }
+        let pending = await notifications.pendingRequests()
+        if !pending.isEmpty { return true }
+        let delivered = await notifications.deliveredNotifications()
+        if !delivered.isEmpty { return true }
+        let (_, records) = await recordStore.readAll()
+        if !records.isEmpty { return true }
+        return false
+    }
+
     public func handleLaunch() async {
+        let liveCards = await activityKit.liveActivities()
+        let workLive = await facts.isCountdownWorkLive()
+        if !workLive, liveCards.isEmpty {
+            let hasExternal = await hasExternalCountdownArtifacts()
+            guard hasExternal else { return }
+        }
+        if !liveCards.isEmpty || !workLive {
+            await facts.markCountdownWorkLive()
+        }
         let launchFacts = await facts.snapshot()
         await sweepOrphansIfNeeded(
             for: launchFacts.accountIdentity,
             sessionEpoch: launchFacts.sessionEpoch,
             force: true
         )
-        for card in await activityKit.liveActivities() { redrawPendingCardIDs.insert(card.id) }
+        for card in liveCards { redrawPendingCardIDs.insert(card.id) }
         triggerPass("launch")
     }
-    public func handleForeground() async { startRefused = false; triggerPass("foreground") }
+
+    public func handleForeground() async {
+        startRefused = false
+        let workLive = await facts.isCountdownWorkLive()
+        if !workLive {
+            let hasExternal = await hasExternalCountdownArtifacts()
+            guard hasExternal else { return }
+            await facts.markCountdownWorkLive()
+        }
+        triggerPass("foreground")
+    }
+
+    /// Passive readiness trigger when the account becomes ready: stays idle when no countdown
+    /// work or external artifacts exist.
+    public func handleReady() async {
+        let workLive = await facts.isCountdownWorkLive()
+        if !workLive {
+            let hasExternal = await hasExternalCountdownArtifacts()
+            guard hasExternal else { return }
+            await facts.markCountdownWorkLive()
+        }
+        schedulePass()
+    }
     public func handleDrained(keys: [String]? = nil) async {
         resetPassGuards(); await removeFirst(keys: keys, reach: .pending)
         emitEvent(Signposts.messagesCountdownPass, "drained"); schedulePass()
@@ -664,6 +726,7 @@ public actor CountdownEffectsRunner {
                 return false
             }
         }
+        await facts.markCountdownWorkLive()
         resetPassGuards()
         // Can't's lock-free first removal stays immediate (F4, §13.7.firstRemoval).
         let first = await cantFirstRemoval(for: key, ownership: ownership, invokeDebugHook: true)
@@ -752,6 +815,7 @@ public actor CountdownEffectsRunner {
                 return false
             }
         }
+        await facts.markCountdownWorkLive()
         resetPassGuards()
         updateWaitingTap(id: waitID, for: key) { tap in
             tap.ownership = ownership
@@ -809,6 +873,7 @@ public actor CountdownEffectsRunner {
                 if hasReadyWaitingTaps() { schedulePass() }
                 return false
             }
+            await facts.markCountdownWorkLive()
         }
         resetPassGuards()
         updateWaitingTap(id: waitID, for: key) { tap in
@@ -1009,7 +1074,11 @@ public actor CountdownEffectsRunner {
     public func handleBlock(keys: [String]? = nil) async { await removeOwnedAndSchedule(keys: keys) }
     public func handleLeave(keys: [String]? = nil) async { await removeOwnedAndSchedule(keys: keys) }
     public func handleDeleteConversation(keys: [String]? = nil) async { await removeOwnedAndSchedule(keys: keys) }
-    public func handleTimeChange() async { triggerPass("timeChange") }
+    public func handleTimeChange() async {
+        let workLive = await facts.isCountdownWorkLive()
+        guard workLive else { return }
+        triggerPass("timeChange")
+    }
 
     /// Runs one full reconcile pass from durable state over every key the phone holds any artifact
     /// for (every live card, pending reminder, delivered reminder row, App Group record, local state
@@ -1077,11 +1146,13 @@ public actor CountdownEffectsRunner {
     public func handleActivityEvent(_ event: CountdownActivityEvent) async {
         switch event {
         case .started(let card):
+            await facts.markCountdownWorkLive()
             resetPassGuards()
             // Sighting is persisted and unconditional ends (8a/stop/8left) run inside the pass
             // BEFORE any unmatched-push catch-up is requested (L2 r1 #7, #8).
             emitEvent(Signposts.messagesCountdownActivityStart, card.isPushed ? "push" : "local")
         case .stateChanged:
+            await facts.markCountdownWorkLive()
             resetPassGuards()
         case .contentUpdated(let card):
             // Ignore echoes of Plain's own update (completed or currently in flight) matching
@@ -1095,11 +1166,18 @@ public actor CountdownEffectsRunner {
             if lastDrawnByCardID[card.id] == eventKey || inFlightRedrawByCardID[card.id] == eventKey {
                 return
             }
+            await facts.markCountdownWorkLive()
             resetPassGuards()
             redrawPendingCardIDs.insert(card.id)
         case .enablementChanged(let enabled):
-            resetPassGuards()
             if enabled { startRefused = false }
+            let workLive = await facts.isCountdownWorkLive()
+            if !workLive {
+                let hasExternal = await hasExternalCountdownArtifacts()
+                guard hasExternal else { return }
+                await facts.markCountdownWorkLive()
+            }
+            resetPassGuards()
         }
         schedulePass()
     }

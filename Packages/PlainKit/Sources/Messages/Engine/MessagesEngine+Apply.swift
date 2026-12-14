@@ -232,17 +232,22 @@ extension MessagesEngine {
                         if let cdKey = try Self.recordCountdown(
                             opened.plaintext.body, messageID: existing["id"], conversationRow: conversationID, sender: fields.senderAccount,
                             client: fields.clientID, in: db
-                        ), let tag = countdownAccountTag, !tag.isEmpty {
-                            if try Self.promoteUnreadCountdownInTransaction(
-                                key: cdKey, accountTag: tag, ownAccount: own.account, nowMs: now, in: db
-                            ) {
+                        ) {
+                            result.countdownTouched = true
+                            if let tag = countdownAccountTag, !tag.isEmpty,
+                               try Self.promoteUnreadCountdownInTransaction(
+                                   key: cdKey, accountTag: tag, ownAccount: own.account, nowMs: now, in: db
+                               )
+                            {
                                 result.wake = true
                             }
                         }
-                        try Self.recordCountdownChange(
+                        if try Self.recordCountdownChange(
                             opened.plaintext.body, reply: header.reply, conversationRow: conversationID, sender: fields.senderAccount,
                             client: fields.clientID, seq: fields.seq, at: fields.at, in: db
-                        )
+                        ) {
+                            result.countdownTouched = true
+                        }
                     }
                     try db.execute(
                         sql: "DELETE FROM receive_failure WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
@@ -354,17 +359,22 @@ extension MessagesEngine {
                     if let cdKey = try Self.recordCountdown(
                         opened.plaintext.body, messageID: messageID, conversationRow: conversationID, sender: fields.senderAccount, client: fields.clientID,
                         in: db
-                    ), let tag = countdownAccountTag, !tag.isEmpty {
-                        if try Self.promoteUnreadCountdownInTransaction(
-                            key: cdKey, accountTag: tag, ownAccount: own.account, nowMs: now, in: db
-                        ) {
+                    ) {
+                        result.countdownTouched = true
+                        if let tag = countdownAccountTag, !tag.isEmpty,
+                           try Self.promoteUnreadCountdownInTransaction(
+                               key: cdKey, accountTag: tag, ownAccount: own.account, nowMs: now, in: db
+                           )
+                        {
                             result.wake = true
                         }
                     }
-                    try Self.recordCountdownChange(
+                    if try Self.recordCountdownChange(
                         opened.plaintext.body, reply: header.reply, conversationRow: conversationID, sender: fields.senderAccount, client: fields.clientID,
                         seq: fields.seq, at: fields.at, in: db
-                    )
+                    ) {
+                        result.countdownTouched = true
+                    }
                 }
                 // An own group message a member's read already covers (their receipt came first,
                 // as the history log can bring it): Read, as it is on the phones that had it when
@@ -411,11 +421,13 @@ extension MessagesEngine {
                 guard let message = try target(targetClient, author: targetAuthor) else {
                     // Its countdown event is kept now, with this row's own server time: the parked
                     // copy is applied later without it (chat-timer-plan §13.2).
-                    try Self.recordReactionEvent(
+                    if try Self.recordReactionEvent(
                         opened.plaintext.body, emoji: emoji, remove: remove, conversationRow: conversationID, targetSender: targetAuthor,
                         targetClient: targetClient, reactor: fields.senderAccount, client: fields.clientID, seq: fields.seq, at: fields.at,
                         authorDevice: fields.senderDevice, in: db
-                    )
+                    ) {
+                        result.countdownTouched = true
+                    }
                     if fromThisDevice, try CountdownActionStore.markSentIfUnsettledByClientID(
                         clientID: fields.clientID,
                         seq: fields.seq,
@@ -433,6 +445,9 @@ extension MessagesEngine {
                     opened.plaintext.body, emoji: emoji, remove: remove, messageID: id, conversationRow: conversationID, reactor: fields.senderAccount,
                     client: fields.clientID, seq: fields.seq, at: fields.at, authorDevice: fields.senderDevice, in: db
                 )
+                if landedCountdownReaction {
+                    result.countdownTouched = true
+                }
                 if fromThisDevice {
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                     if landedCountdownReaction {
@@ -835,6 +850,13 @@ extension MessagesEngine {
         if let hook = applyAfterWrite { await hook() }
         if batchIsStale { return }
 
+        if result.countdownTouched {
+            countdownWorkLive = true
+            if heldID == -1 {
+                notifyCountdownDrained()
+            }
+        }
+
         if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
         if let account = result.acceptedBy {
             noteAccept(fields.conversationID)
@@ -1043,6 +1065,8 @@ extension MessagesEngine {
         var ownName: String?
         /// The DM's other member, whose message ended this account's wait for their accept.
         var acceptedBy: ID16?
+        /// True when this apply stored a `countdown` row or a `countdown_event` row.
+        var countdownTouched = false
     }
 
     /// A conversation's time in the list, and its order there (docs/state-rules.md, "Messages:

@@ -205,7 +205,10 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     public func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) {
-        guard url != nil else { return (lastRevCounter, [:]) }
+        guard let url else { return (lastRevCounter, [:]) }
+        #if !DEBUG
+        guard FileManager.default.fileExists(atPath: url.path) else { return (lastRevCounter, [:]) }
+        #endif
         let baseRev = lastRevCounter
         let result: (revCounter: Int, records: [String: CountdownRecordContent])
         do {

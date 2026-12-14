@@ -266,7 +266,7 @@ extension MessagesEngine {
         if let pre = preallocatedReadLc {
             drainAccountTag = pre.accountTag
             drainReadLc = pre.readLc
-        } else {
+        } else if countdownWorkLive {
             let canTag = session?.enrolled == true && session?.invalid == false && session?.banned == false
             let tag = canTag ? own.flatMap { CountdownAccountTag.make(account: $0.account, ensuringIn: config.secrets) } : nil
             drainAccountTag = tag
@@ -275,6 +275,9 @@ extension MessagesEngine {
             } else {
                 drainReadLc = nil
             }
+        } else {
+            drainAccountTag = nil
+            drainReadLc = nil
         }
         guard currentBatchEpoch == epoch, self.token == token, self.store === startStore else { return false }
         queueDrains += 1

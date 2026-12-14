@@ -241,6 +241,10 @@ extension MessagesEngine {
                 }
             }
         }
+        // Recompute `countdownWorkLive` once a returning session is adopted with its store still open.
+        if let openStore = store, let adoptedAccount = session.flatMap({ ID16(uuidString: $0.accountID) }) {
+            await refreshCountdownWorkLive(in: openStore, account: adoptedAccount)
+        }
         // The profile first: a screen that follows the account finds the name already there.
         emitProfile()
         emitAccount()
@@ -268,6 +272,7 @@ extension MessagesEngine {
             }
         }
         sessionEpoch += 1
+        countdownWorkLive = false
         forgetOwedBlocksSync()
         endSetupWatches()
         endNotice = nil
@@ -872,12 +877,14 @@ extension MessagesEngine {
             let free: Bool = if case .made = held.provenance { setAsideIfUnsynced(held.key, account: account) } else { true }
             if free { try? config.secrets.deleteLocalAccountKey(account) }
         }
+        // Ensure the per-install countdown tag secret exists on enrollment as well (covers
+        // re-enrollment and recovery from a transient Keychain failure at adoption; F5), and
+        // refresh `countdownWorkLive` before emitting `.ready`.
+        let enrolledTag = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
+        await refreshCountdownWorkLive(in: store, account: account, accountTag: enrolledTag)
         setSetupStep(.publishing)
         emitAccount()
         emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: head.list.accountKey)))
-        // Ensure the per-install countdown tag secret exists on enrollment as well (covers
-        // re-enrollment and recovery from a transient Keychain failure at adoption; F5).
-        _ = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
         writeSessionFile(signedIn: true)
         await afterEnrollment()
         await publishAll()
@@ -2801,6 +2808,7 @@ extension MessagesEngine {
         stopLoops()
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         sessionEpoch += 1
+        countdownWorkLive = false
         forgetOwedBlocksSync()
         endSetupWatches()
         groupChangesRefused = []
@@ -2968,6 +2976,7 @@ extension MessagesEngine {
                 signOutTag = resolved
                 try? countdownIntakeJournal?.markAllTapsLostSync(for: resolved, retiringEpoch: currentBatchEpoch)
                 try? countdownEffectsStore.openSignOutSync(for: resolved)
+                countdownWorkLive = false
                 sessionEpoch += 1
             } else {
                 signOutTag = nil

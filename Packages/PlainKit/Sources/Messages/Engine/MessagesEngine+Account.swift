@@ -2105,8 +2105,8 @@ extension MessagesEngine {
             // lifecycle gate so a sign-in overtaking Sign Out never has its new session erased
             // (review rx-adv9, round 25 blocking 1).
             let heldID = held.flatMap(Base64URL.decode).flatMap(AccountLifecycle.tokenID(of:))
-            let signOutLeftovers = heldID.flatMap { id in
-                leftovers.map { LifecycleSignOutLeftovers(id: id, leftovers: $0, joinedKey: joinedKey) }
+            let signOutLeftovers = heldID.map { id in
+                LifecycleSignOutLeftovers(id: id, leftovers: leftovers, joinedKey: joinedKey)
             }
             let driver = LifecycleDriver(
                 engine: self,
@@ -2489,27 +2489,72 @@ extension MessagesEngine {
 
     private func leftoversURL(_ id: ID16) -> URL? { config.directory?.appending(path: "signout-\(id.hex).json") }
 
-    func saveLeftovers(_ left: SignOutLeftovers?, id: ID16) {
+    /// Writes or removes `id`'s leftovers file durably (replace semantics: nil or empty removes).
+    func saveLeftovers(_ left: SignOutLeftovers?, id: ID16) throws {
         if leftoversWriteFailuresRemaining > 0 {
             leftoversWriteFailuresRemaining -= 1
-            // The fix will make this throw instead of silently dropping the write.
-            return
+            // Test seam: fail the leftovers write so callers handle write errors.
+            throw CocoaError(.fileWriteUnknown)
         }
-        guard scope != nil else { return }
-        let data = left.flatMap { $0.isEmpty ? nil : try? JSONEncoder().encode($0) }
-        guard let url = leftoversURL(id), let directory = config.directory else {
+        let data: Data?
+        if let left, !left.isEmpty {
+            data = try JSONEncoder().encode(left)
+        } else {
+            data = nil
+        }
+        guard let url = leftoversURL(id) else {
             memoryLeftovers[id.hex] = data
             return
         }
         guard let data else {
-            try? FileManager.default.removeItem(at: url)
+            try FileRead.removeIfPresent(at: url)
             return
         }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: url, options: [.atomic])
-        #if os(iOS)
-        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
-        #endif
+        try DurableFile.publish(data, at: url)
+    }
+
+    /// Merges a fresh capture with any leftovers already stored for `id` and writes durably
+    /// (or removes the file if nothing remains). Records and forget ids are joined (existing
+    /// first, deduplicated); settings, profile and metadata come from the new capture (or
+    /// settings and profile are cleared when `capture` is nil). Throws if an existing file is
+    /// unreadable or the write fails.
+    func saveLeftovers(merging capture: SignOutLeftovers?, id: ID16) throws {
+        let existing = try readLeftovers(id)
+        let merged: SignOutLeftovers?
+        switch (existing, capture) {
+        case (nil, nil):
+            merged = nil
+        case (nil, let new?):
+            merged = new
+        case (var old?, nil):
+            old.settings = []
+            old.settingsKnown = nil
+            old.profile = nil
+            merged = old
+        case (let old?, let new?):
+            var combined = new
+            var seenRecords = Set<Data>()
+            var records: [SignOutLeftovers.SealedRecord] = []
+            for record in old.records where seenRecords.insert(record.id).inserted {
+                records.append(record)
+            }
+            for record in new.records where seenRecords.insert(record.id).inserted {
+                records.append(record)
+            }
+            combined.records = records
+
+            var seenForget = Set<Data>()
+            var forget: [Data] = []
+            for recordID in old.forget where seenForget.insert(recordID).inserted {
+                forget.append(recordID)
+            }
+            for recordID in new.forget where seenForget.insert(recordID).inserted {
+                forget.append(recordID)
+            }
+            combined.forget = forget
+            merged = combined
+        }
+        try saveLeftovers(merged, id: id)
     }
 
     func readLeftovers(_ id: ID16) throws -> SignOutLeftovers? {
@@ -3509,9 +3554,9 @@ extension MessagesEngine {
             guard let raw = tokenBytes(for: id) else { throw SecretStoreError.notKept }
             let allowCurrent = driver.isSignOut()
             if !allowCurrent, isCurrentSessionToken(raw: raw, id: id) { return }
+            try driver.saveSignOutLeftoversIfNeeded(id: id, engine: self)
             do {
                 _ = try keepPendingSignOut(raw, id: id, allowCurrentSession: allowCurrent)
-                driver.saveSignOutLeftoversIfNeeded(id: id, engine: self)
             } catch {
                 liveTokens.insert(id)
                 throw error
@@ -3539,7 +3584,11 @@ extension MessagesEngine {
             defer { signingOutIDs.remove(id) }
             var firstError: (any Error)?
             do { try config.secrets.delete(.signOutToken(id)) } catch { firstError = error }
-            saveLeftovers(nil, id: id)
+            do {
+                try saveLeftovers(nil, id: id)
+            } catch {
+                Self.logFailure("messages.pendingSignOut", error)
+            }
             do {
                 let remaining = try readPendingSignOutIDs().filter { $0 != id }
                 try savePendingSignOutIDs(remaining)
@@ -3859,7 +3908,11 @@ extension MessagesEngine {
         }
         if var left = loadedLeftovers {
             let sent = await flushLeftovers(&left, token: encoded)
-            saveLeftovers(sent ? nil : left, id: ticket.id)
+            do {
+                try saveLeftovers(sent ? nil : left, id: ticket.id)
+            } catch {
+                Self.logFailure("messages.pendingSignOut", error)
+            }
             guard sent else { return nil }
         }
         switch await finishSignOut(token: encoded) {
@@ -4850,7 +4903,7 @@ struct LifecycleAdoption: Sendable {
 /// Leftovers context carried through Sign Out's `.keepPending` step.
 struct LifecycleSignOutLeftovers: Sendable {
     let id: ID16
-    let leftovers: MessagesEngine.SignOutLeftovers
+    let leftovers: MessagesEngine.SignOutLeftovers?
     let joinedKey: AccountKey?
 }
 
@@ -5076,20 +5129,24 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         runState.withLock { $0.plannedPendingFolderErase }
     }
 
-    func saveSignOutLeftoversIfNeeded(id: ID16, engine: isolated MessagesEngine) {
+    func saveSignOutLeftoversIfNeeded(id: ID16, engine: isolated MessagesEngine) throws {
         guard let context = signOutLeftovers, context.id == id else { return }
+        guard let leftovers = context.leftovers else {
+            try engine.saveLeftovers(merging: nil, id: id)
+            return
+        }
         if context.joinedKey == nil {
-            engine.saveLeftovers(context.leftovers, id: id)
+            try engine.saveLeftovers(merging: leftovers, id: id)
         } else {
-            var sealed = context.leftovers
+            var sealed = leftovers
             sealed.settings = []
             sealed.settingsKnown = nil
-            engine.saveLeftovers(sealed, id: id)
-            var settings = MessagesEngine.SignOutLeftovers(account: context.leftovers.account)
-            settings.settings = context.leftovers.settings
-            settings.settingsKnown = context.leftovers.settingsKnown
-            settings.accountKey = context.leftovers.accountKey
-            settings.listVersion = context.leftovers.listVersion
+            try engine.saveLeftovers(merging: sealed, id: id)
+            var settings = MessagesEngine.SignOutLeftovers(account: leftovers.account)
+            settings.settings = leftovers.settings
+            settings.settingsKnown = leftovers.settingsKnown
+            settings.accountKey = leftovers.accountKey
+            settings.listVersion = leftovers.listVersion
             let unsaved = settings.isEmpty ? nil : settings
             runState.withLock { $0.signOutUnsaved = unsaved }
         }

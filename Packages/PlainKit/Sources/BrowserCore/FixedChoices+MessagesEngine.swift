@@ -267,6 +267,20 @@ extension FixedChoices {
     /// One upload or download may run this long: a 100 MB video over a slow cellular link
     /// (about 2 Mbit/s) takes about 7 minutes; past an hour it is stuck, and its retry starts over.
     public static let messagesTransferTimeout: TimeInterval = 3600
+    /// Minimum time between consecutive download progress callbacks when progress moved by at
+    /// least `messagesDownloadProgressMinDelta` (~8 Hz max): smooth for a progress ring without
+    /// spawning an actor hop per TCP chunk.
+    public static let messagesDownloadProgressMinInterval: Duration = .milliseconds(125)
+    /// Maximum silence between download progress callbacks while bytes are still arriving (4 Hz,
+    /// matching upload polling): keeps a slow cellular transfer visibly moving.
+    public static let messagesDownloadProgressMaxSilence: Duration = .milliseconds(250)
+    /// Minimum fraction change (1%) required to emit a download progress callback before
+    /// `messagesDownloadProgressMaxSilence` elapses; initial and completion updates always emit.
+    public static let messagesDownloadProgressMinDelta: Double = 0.01
+    /// Maximum unread SSE framed lines buffered in memory between `URLSession` and the engine's
+    /// stream loop before failing the connection so the engine reconnects cleanly (never silently
+    /// dropping event lines).
+    public static let messagesStreamMaxBufferedLines = 4096
 }
 
 // Typing indicators (docs/decisions.md, "Messages: typing indicators").

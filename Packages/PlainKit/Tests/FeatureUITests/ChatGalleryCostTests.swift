@@ -769,6 +769,18 @@ import UIKit
                 !controller.readingForTest && controller.pageReadsForTest == 0 && controller.listedForTest.count == 24
             }
 
+            // Warm the header cache across all 24 months while every month section is non-empty,
+            // so restoring an oldest month during the unpin landing below also hits the cache.
+            let initialMaxY = max(0, list.contentSize.height - list.bounds.height)
+            for y in stride(from: CGFloat(0), through: initialMaxY, by: 200) {
+                list.contentOffset.y = y
+                list.layoutIfNeeded()
+            }
+            list.contentOffset.y = initialMaxY
+            list.layoutIfNeeded()
+            list.contentOffset.y = 0
+            list.layoutIfNeeded()
+
             // Pin 5 items from the oldest months so `.pinned(.media)` spans 2 rows in 4 columns.
             let oldestFive = Array(controller.listedForTest.sorted { $0.date < $1.date }.prefix(5))
             try #require(oldestFive.count == 5)
@@ -826,6 +838,7 @@ import UIKit
 
             // Run the unpin landing, then scroll far away until UIKit recycles the target header
             // and scroll back so UIKit dequeues it again from the cache.
+            let buildsBeforeUnpin = controller.headerContentBuildsForTest
             let movesBefore = controller.pinMovesAppliedForTest
             controller.pinForTest(oldestFive[0].id, false)
             try await until(controller, "unpin landing settles", each: {
@@ -886,6 +899,11 @@ import UIKit
                 "unchanged month header was re-dequeued after scrolling back"
             )
             #expect(controller.headerDequeuesForTest > dequeuesBeforeReturn, "unchanged month header was dequeued again")
+            // Red if the pin move landing clears `headerContentCache` or re-dequeuing rebuilds it.
+            #expect(
+                controller.headerContentBuildsForTest == buildsBeforeUnpin,
+                "pin move landing plus re-dequeue built 0 new header contents"
+            )
             // Red without headerContentCache: re-dequeuing target's header builds a new configuration (> 0).
             #expect(controller.headerContentBuildsForTest == buildsBeforeReturn, "re-dequeuing unchanged month header built 0 new contents")
             #expect((redequeuedHeader.contentConfiguration as? UIListContentConfiguration)?.text == expectedTitle)
@@ -939,6 +957,11 @@ import UIKit
             }
 
             #expect(controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices)
+            #expect(controller.warmUpSliceTurnsForTest.count == FixedChoices.messagesViewerWarmUpSlices)
+            #expect(
+                Set(controller.warmUpSliceTurnsForTest).count == FixedChoices.messagesViewerWarmUpSlices,
+                "warm-up slices ran on \(Set(controller.warmUpSliceTurnsForTest).count) distinct turns: \(controller.warmUpSliceTurnsForTest)"
+            )
             #expect(controller.warmUpRunsForTest == 1)
             let largest = try #require(controller.warmUpSlicesForTest.max())
             #expect(
@@ -1037,6 +1060,126 @@ import UIKit
             }
             #expect(controller.warmUpRunsForTest == 1)
             #expect(controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices)
+        }
+    }
+
+    /// No viewer warm-up slice runs while a follow-up page fetch started by `readOnIfNothingShows`
+    /// is outstanding (even when `reading` is false); once the read is released and finishes, all
+    /// warm-up slices run and complete.
+    @MainActor @Test func viewerWarmUpSkipsIdleTurnsWhilePageFetchIsOutstanding() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        await model.picturesWritten()
+        model.setHidesMedia(true, for: chat)
+        let host = StubHost()
+        host.hidesMedia = true
+
+        let container = UIViewController()
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
+        try await withWindow(root: container) { _ in
+            model.holdsGalleryReads = true
+            defer {
+                model.holdsGalleryReads = false
+                removeChild(controller)
+            }
+            embedChild(controller, in: container)
+
+            // Let only the initial pinned + first page reads proceed while keeping `holdsGalleryReads`
+            // enabled so the follow-up page fetch started by `readOnIfNothingShows` stays held.
+            try await untilEachTurn("initial pinned read is held", seconds: 10) {
+                !model.heldGalleryReads.isEmpty
+            }
+            try #require(model.heldGalleryReads.count == 1, "initial pinned read is held")
+            model.heldGalleryReads.removeFirst().resume()
+
+            try await untilEachTurn("initial first page read is held", seconds: 10) {
+                model.galleryReads >= 1 && !model.heldGalleryReads.isEmpty
+            }
+            try #require(model.heldGalleryReads.count == 1, "initial first page read is held")
+            model.heldGalleryReads.removeFirst().resume()
+
+            try await until(controller, "covered first page lands with follow-up page fetch held", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.coverListed
+                    && !controller.readingForTest
+                    && controller.warmUpRunsForTest == 1
+                    && controller.pageReadsForTest == 1
+            }
+
+            // Idle the main run loop while the follow-up page read is outstanding: no slice may run.
+            await waitDisplayFrames(8)
+            #expect(!controller.readingForTest)
+            #expect(controller.pageReadsForTest == 1)
+            #expect(controller.warmUpSlicesForTest.isEmpty, "warm-up ran no slice while a page fetch was outstanding")
+
+            // Releasing the held page read lets remaining covered reads settle and warm-up finish.
+            model.holdsGalleryReads = false
+            try await until(controller, "warm-up finishes after held page read releases", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.pageReadsForTest == 0
+                    && !controller.readingForTest
+                    && controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices
+            }
+            #expect(controller.warmUpRunsForTest == 1)
+            #expect(controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices)
+        }
+    }
+
+    /// No viewer warm-up slice runs while the window-level passive touch observer counts an active
+    /// touch (e.g. a finger on the SwiftUI sheet's Done/More outside the collection view); once the
+    /// touch ends, the remaining slices run and the observer is removed from Info's window.
+    @MainActor @Test func viewerWarmUpSkipsIdleTurnsWhileWindowTouchIsActive() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        await model.picturesWritten()
+
+        let container = UIViewController()
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
+        try await withWindow(root: container) { _ in
+            defer { removeChild(controller) }
+            embedChild(controller, in: container)
+
+            var touchStarted = false
+            try await until(controller, "first page lands and window touch begins", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+                guard !touchStarted, !controller.listedForTest.isEmpty, controller.warmUpRunsForTest == 1 else { return }
+                touchStarted = true
+                controller.simulateWindowTouchForTest(began: true)
+            }) {
+                touchStarted
+            }
+
+            try #require(controller.hasWarmUpTouchObserverForTest, "window touch observer is installed while warm-up is pending")
+            let slicesWhileTouched = controller.warmUpSlicesForTest.count
+            try #require(slicesWhileTouched < FixedChoices.messagesViewerWarmUpSlices, "at least one warm-up slice remains pending while touched")
+
+            try await until(controller, "gallery settles while window touch stays active", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+            }
+
+            // Idle the main run loop while the window touch is active: no slice may run.
+            await waitDisplayFrames(8)
+            #expect(controller.hasWarmUpTouchObserverForTest)
+            #expect(controller.warmUpSlicesForTest.count == slicesWhileTouched, "warm-up ran no slice while a window touch was active")
+
+            // Ending the touch lets the remaining warm-up slices finish and removes the observer.
+            controller.simulateWindowTouchForTest(began: false)
+            try await until(controller, "warm-up finishes after window touch ends") {
+                controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices
+            }
+            #expect(controller.warmUpRunsForTest == 1)
+            #expect(controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices)
+            #expect(!controller.hasWarmUpTouchObserverForTest, "window touch observer is removed once warm-up ends")
         }
     }
 

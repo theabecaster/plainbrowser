@@ -7,6 +7,7 @@ import QuartzCore
 import QuickLook
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// The chat behind Info: its visit to hidden messages, and the gallery's ways back into it
 /// (design §6.2). The visit answers per item, never with one switch for the chat: a tap in the
@@ -236,6 +237,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var headerContentCache: [HeaderContentKey: UIListContentConfiguration] = [:]
     /// Idle main-run-loop observer warming up `MediaViewerController` one slice per turn, once per Info visit.
     private nonisolated(unsafe) var warmUpObserver: CFRunLoopObserver?
+    /// Window-level passive touch observer active while viewer warm-up is pending.
+    private var warmUpTouchObserver: WarmUpTouchObserver?
     private var warmUpStarted = false
     private var warmUpNextStep = 0
     private lazy var gridLayout: ChatGalleryGridLayout = {
@@ -352,6 +355,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 gridLayout.invalidateLayout()
             }
         }
+        if warmUpObserver != nil { syncWarmUpTouchObserver() }
         placeTabs()
         reportFold()
     }
@@ -1247,6 +1251,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if warmUpObserver != nil { syncWarmUpTouchObserver() }
         #if DEBUG
         hasAppearedForTest = true
         changedForTest()
@@ -3589,10 +3594,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard !closed, !warmUpStarted, warmUpObserver == nil else { return }
         warmUpStarted = true
         warmUpNextStep = 0
-        #if DEBUG
-        warmUpRunsForTest += 1
-        changedForTest()
-        #endif
         let observer = CFRunLoopObserverCreateWithHandler(
             kCFAllocatorDefault,
             CFRunLoopActivity.beforeWaiting.rawValue,
@@ -3607,49 +3608,73 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     }
                     return
                 }
+                #if DEBUG
+                self.warmUpTurnForTest += 1
+                #endif
                 self.runNextViewerWarmUpSlice()
             }
         }
         guard let observer else { return }
         warmUpObserver = observer
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .defaultMode)
+        syncWarmUpTouchObserver()
+        #if DEBUG
+        warmUpRunsForTest += 1
+        changedForTest()
+        #endif
     }
 
     private func stopViewerWarmUpObserver() {
+        removeWarmUpTouchObserver()
         guard let observer = warmUpObserver else { return }
         warmUpObserver = nil
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .defaultMode)
         CFRunLoopObserverInvalidate(observer)
     }
 
-    private var isTouchInProgress: Bool {
+    private func syncWarmUpTouchObserver() {
+        guard !closed, warmUpObserver != nil else {
+            removeWarmUpTouchObserver()
+            return
+        }
+        guard let window = viewIfLoaded?.window else { return }
+        if let existing = warmUpTouchObserver {
+            if existing.view !== window {
+                existing.view?.removeGestureRecognizer(existing)
+                window.addGestureRecognizer(existing)
+            }
+        } else {
+            let touchObserver = WarmUpTouchObserver()
+            window.addGestureRecognizer(touchObserver)
+            warmUpTouchObserver = touchObserver
+        }
+    }
+
+    private func removeWarmUpTouchObserver() {
+        guard let touchObserver = warmUpTouchObserver else { return }
+        warmUpTouchObserver = nil
+        touchObserver.view?.removeGestureRecognizer(touchObserver)
+    }
+
+    private var isScrollingOrMenuOpen: Bool {
         if let collectionView, collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating {
             return true
         }
-        if menuItem != nil || menuClosing {
-            return true
-        }
-        if let recognizers = viewIfLoaded?.gestureRecognizers,
-           recognizers.contains(where: { $0.state == .began || $0.state == .changed }) {
-            return true
-        }
-        if let recognizers = collectionView?.gestureRecognizers,
-           recognizers.contains(where: { $0.state == .began || $0.state == .changed }) {
-            return true
-        }
-        return false
+        return menuItem != nil || menuClosing
     }
 
     private var canRunViewerWarmUpSlice: Bool {
         !closed
             && held.isEmpty
             && !reading
+            && pageTasks.isEmpty && !tabs.values.contains(where: \.loading)
             && !inLanding
             && !applyingSectionSteps
             && presentedViewController == nil
             && !lease.isOpen
             && !lease.presenting
-            && !isTouchInProgress
+            && !isScrollingOrMenuOpen
+            && (warmUpTouchObserver?.activeTouches ?? 0) == 0
     }
 
     private func runNextViewerWarmUpSlice() {
@@ -3657,6 +3682,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             stopViewerWarmUpObserver()
             return
         }
+        syncWarmUpTouchObserver()
         guard canRunViewerWarmUpSlice else { return }
         let step = warmUpNextStep
         warmUpNextStep += 1
@@ -3667,10 +3693,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #if DEBUG
         let sliceCPU = Self.threadCPU() - startedCPU
         warmUpSlicesForTest.append(sliceCPU)
+        warmUpSliceTurnsForTest.append(warmUpTurnForTest)
         if sliceCPU > FixedChoices.messagesViewerWarmUpSliceBudget {
             warmUpOverBudgetSlicesForTest.append((step: step, cpu: sliceCPU))
         }
-        changedForTest()
         #endif
         if warmUpNextStep >= FixedChoices.messagesViewerWarmUpSlices {
             stopViewerWarmUpObserver()
@@ -3678,6 +3704,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // Wake the next idle turn so remaining slices run one per turn while the screen is still.
             DispatchQueue.main.async { [weak self] in _ = self }
         }
+        #if DEBUG
+        changedForTest()
+        #endif
     }
 
     private func pick(_ tab: ChatGalleryTab) {
@@ -6359,8 +6388,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var warmUpSlicesForTest: [Duration] = []
     /// Number of times the idle viewer warm-up started during this controller's lifetime.
     private(set) var warmUpRunsForTest = 0
+    /// Number of `.beforeWaiting` observer callbacks fired for the idle viewer warm-up.
+    private(set) var warmUpTurnForTest = 0
+    /// Observer callback turn (`warmUpTurnForTest`) on which each warm-up slice ran.
+    private(set) var warmUpSliceTurnsForTest: [Int] = []
     /// Warm-up slices that exceeded `FixedChoices.messagesViewerWarmUpSliceBudget`.
     private(set) var warmUpOverBudgetSlicesForTest: [(step: Int, cpu: Duration)] = []
+    /// Whether the window-level passive touch observer is currently installed on Info's window.
+    var hasWarmUpTouchObserverForTest: Bool { warmUpTouchObserver?.view != nil }
+    /// Drives the installed window-level warm-up touch observer's `touchesBegan`/`touchesEnded`.
+    func simulateWindowTouchForTest(began: Bool) {
+        syncWarmUpTouchObserver()
+        warmUpTouchObserver?.simulateTouchForTest(began: began)
+    }
     /// The tab on show has every page (none left to read, none on its way).
     var tabAtEndForTest: Bool { !planning && (tabs[selectedTab].map { $0.loaded && !$0.loading && $0.next == nil } ?? false) }
     /// Page reads on their way.
@@ -6466,6 +6506,78 @@ extension ChatInfoViewController: ChatGalleryGridLayoutDelegate {
             return .grid(count: count, side: side, columns: columns, gap: gap, headerHeight: headerHeight, bottomInset: Spacing.s)
         }
     }
+}
+
+/// Window-level passive touch observer active while viewer warm-up is pending: never recognizes
+/// or interferes with any touch or recognizer, and counts active touches in Info's window so
+/// warm-up slices skip while a finger is down anywhere (including sheet chrome).
+@MainActor
+private final class WarmUpTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private(set) var activeTouches = 0
+    private var trackedTouches = Set<ObjectIdentifier>()
+    #if DEBUG
+    private var simulatedTouchesForTest: [UITouch] = []
+    #endif
+
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            trackedTouches.insert(ObjectIdentifier(touch))
+        }
+        activeTouches = trackedTouches.count
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            trackedTouches.remove(ObjectIdentifier(touch))
+        }
+        activeTouches = trackedTouches.count
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            trackedTouches.remove(ObjectIdentifier(touch))
+        }
+        activeTouches = trackedTouches.count
+    }
+
+    override func reset() {
+        super.reset()
+        trackedTouches.removeAll()
+        activeTouches = 0
+        #if DEBUG
+        simulatedTouchesForTest.removeAll()
+        #endif
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    #if DEBUG
+    func simulateTouchForTest(began: Bool) {
+        if began {
+            let touch = UITouch()
+            simulatedTouchesForTest.append(touch)
+            touchesBegan([touch], with: UIEvent())
+        } else if let touch = simulatedTouchesForTest.popLast() {
+            touchesEnded([touch], with: UIEvent())
+        }
+    }
+    #endif
 }
 
 /// Watches a pin-move tile's linear fade-out on every display frame so the spring landing and

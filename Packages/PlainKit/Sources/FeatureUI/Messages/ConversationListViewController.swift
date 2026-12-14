@@ -342,6 +342,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private var setup: ChatSetup?
     private var joinAvailable = false
     private var pendingJoinIsPad: Bool?
+    private var setupProblemIsOffline: Bool?
     private var requestCount = 0
     /// New activity would move rows while the person scrolls or swipes one: the list keeps its
     /// order until their hands are off it, then moves once (docs/state-rules.md, "Messages: list
@@ -357,6 +358,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private(set) var fullRefreshesForTest = 0
     private(set) var incrementalRefreshesForTest = 0
     private(set) var lastReconfiguredCountForTest = 0
+    private(set) var lastReconfiguredItemsForTest: [Item] = []
     var isStaleForTest: Bool {
         get { isStale }
         set { isStale = newValue }
@@ -637,6 +639,13 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     }
 
     private func refresh(animated: Bool) {
+        let oldRequestCount = requestCount
+        let oldBanner = banner
+        let oldSetup = setup
+        let oldJoinAvailable = joinAvailable
+        let oldPendingJoinIsPad = pendingJoinIsPad
+        let oldSetupProblemIsOffline = setupProblemIsOffline
+        let oldPinned = pinned
         let all = model.conversations
         let connection = model.connection
         passportAvatar?.show(model.me)
@@ -646,6 +655,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         setup = model.setup
         joinAvailable = model.joinAvailable
         pendingJoinIsPad = model.pendingJoinIsPad
+        setupProblemIsOffline = model.setupProblemIsOffline
         let old = summaries
         summaries = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let searching = !query.isEmpty
@@ -673,7 +683,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let isEmpty = all.isEmpty && requestCount == 0
         emptyState.isHidden = !isEmpty
         emptyState.showsAction = host?.listCanAddFriend ?? false
-        emptyState.show(setup: setup, joinAvailable: joinAvailable, problemIsOffline: model.setupProblemIsOffline, scanIsPad: pendingJoinIsPad)
+        emptyState.show(setup: setup, joinAvailable: joinAvailable, problemIsOffline: setupProblemIsOffline, scanIsPad: pendingJoinIsPad)
         collectionView.isHidden = isEmpty
         isStale = false
 
@@ -694,13 +704,24 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
                     var changed: [Item] = rows.filter { old[$0.id] != nil && old[$0.id] != $0 }.map { .conversation($0.id) }
                     for fixed in [Item.setup, .joinScan, .banner, .requests, .pinned]
                         where currentSnapshot.indexOfItem(fixed) != nil {
-                        changed.append(fixed)
+                        let contentChanged = fixedRowChanged(
+                            fixed,
+                            oldSetup: oldSetup,
+                            oldPendingJoinIsPad: oldPendingJoinIsPad,
+                            oldJoinAvailable: oldJoinAvailable,
+                            oldSetupProblemIsOffline: oldSetupProblemIsOffline,
+                            oldBanner: oldBanner,
+                            oldRequestCount: oldRequestCount,
+                            oldPinned: oldPinned
+                        )
+                        if contentChanged { changed.append(fixed) }
                     }
                     var snapshot = currentSnapshot
                     if !changed.isEmpty { snapshot.reconfigureItems(changed) }
                     #if DEBUG
                     incrementalRefreshesForTest += 1
                     lastReconfiguredCountForTest = changed.count
+                    lastReconfiguredItemsForTest = changed
                     #endif
                     dataSource.apply(snapshot, animatingDifferences: false)
                     return
@@ -710,7 +731,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 
         var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
         snapshot.appendSections([0])
-        var changedCount = 0
+        var changedItems: [Item] = []
         if !isEmpty {
             snapshot.appendItems([.search])
             if setup != nil, !searching { snapshot.appendItems([.setup]) }
@@ -723,12 +744,13 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             var changed: [Item] = rows.filter { old[$0.id] != nil && old[$0.id] != $0 }.map { .conversation($0.id) }
             for fixed in [Item.setup, .joinScan, .banner, .requests, .pinned] where snapshot.indexOfItem(fixed) != nil
                 && currentSnapshot.indexOfItem(fixed) != nil { changed.append(fixed) }
-            changedCount = changed.count
+            changedItems = changed
             snapshot.reconfigureItems(changed)
         }
         #if DEBUG
         fullRefreshesForTest += 1
-        lastReconfiguredCountForTest = changedCount
+        lastReconfiguredCountForTest = changedItems.count
+        lastReconfiguredItemsForTest = changedItems
         #endif
         if moves, !reorderWaits, animated, hasDrawn, !searching {
             // A row moving up with new activity: the list's own move, once; under Reduce Motion
@@ -742,6 +764,33 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             return
         }
         dataSource.apply(snapshot, animatingDifferences: animated && !Motion.prefersCrossfade)
+    }
+
+    private func fixedRowChanged(
+        _ item: Item,
+        oldSetup: ChatSetup?,
+        oldPendingJoinIsPad: Bool?,
+        oldJoinAvailable: Bool,
+        oldSetupProblemIsOffline: Bool?,
+        oldBanner: String?,
+        oldRequestCount: Int,
+        oldPinned: [ChatSummary]
+    ) -> Bool {
+        switch item {
+        case .setup:
+            setup != oldSetup || pendingJoinIsPad != oldPendingJoinIsPad || joinAvailable != oldJoinAvailable
+                || setupProblemIsOffline != oldSetupProblemIsOffline
+        case .joinScan:
+            setup != oldSetup || pendingJoinIsPad != oldPendingJoinIsPad || joinAvailable != oldJoinAvailable
+        case .banner:
+            banner != oldBanner
+        case .requests:
+            requestCount != oldRequestCount
+        case .pinned:
+            pinned != oldPinned
+        default:
+            false
+        }
     }
 
     /// The list's rows in their order (docs/state-rules.md, "Messages: list order"): pinned

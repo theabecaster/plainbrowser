@@ -308,7 +308,14 @@ import UIKit
     }
 
     @Test func visibleListUpdatesChangedRowIncrementallyAndUsesFullPathOnMove() async {
-        let model = Self.makeModel()
+        let model = MessagesFixtureModel(.standard)
+        model.conversations = [
+            Self.row(10, at: 50, pinned: true),
+            Self.row(11, at: 40, pinned: true),
+            Self.row(1, at: 30),
+            Self.row(2, at: 20),
+            Self.row(3, at: 10),
+        ]
         let host = StubListHost()
         let controller = ConversationListViewController(model: model, host: host)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -320,31 +327,73 @@ import UIKit
         await Self.flushMain()
         if !controller.hasDrawnForTest { controller.viewDidAppear(false) }
 
+        #expect(controller.snapshotItemsForTest.contains(.pinned))
+        #expect(controller.snapshotItemsForTest.contains(.requests))
+
         let fullBefore = controller.fullRefreshesForTest
         let incrementalBefore = controller.incrementalRefreshesForTest
-        let changedID = model.conversations[1].id
+        let changedID = model.conversations[3].id
 
         // Content change without order change takes the incremental path and reconfigures only that row.
-        model.conversations[1].preview = "incremental summary update"
+        model.conversations[3].preview = "incremental summary update"
         await Self.flushMain()
         controller.view.layoutIfNeeded()
 
         #expect(controller.incrementalRefreshesForTest == incrementalBefore + 1)
         #expect(controller.fullRefreshesForTest == fullBefore)
         #expect(controller.lastReconfiguredCountForTest == 1)
+        #expect(controller.lastReconfiguredItemsForTest == [.conversation(changedID)])
+        #expect(!controller.lastReconfiguredItemsForTest.contains(.pinned))
+        #expect(!controller.lastReconfiguredItemsForTest.contains(.requests))
         #expect(controller.shownRowAccessibilityLabelForTest(changedID)?.contains("incremental summary update") == true)
 
         // A change that moves a row still takes the full path.
-        let movedID = model.conversations[2].id
-        model.conversations[2].date = Self.noon.addingTimeInterval(60 * 60)
-        model.conversations[2].preview = "moved to top"
+        let movedID = model.conversations[4].id
+        model.conversations[4].date = Self.noon.addingTimeInterval(60 * 60)
+        model.conversations[4].preview = "moved to top"
         await Self.flushMain()
         controller.view.layoutIfNeeded()
 
         #expect(controller.fullRefreshesForTest == fullBefore + 1)
         #expect(controller.incrementalRefreshesForTest == incrementalBefore + 1)
-        #expect(controller.conversationIDsForTest == [movedID, model.conversations[0].id, changedID])
+        #expect(controller.conversationIDsForTest == [movedID, model.conversations[2].id, changedID])
         #expect(controller.shownRowAccessibilityLabelForTest(movedID)?.contains("moved to top") == true)
+    }
+
+    @Test func visibleListReconfiguresPinnedRowIncrementallyWhenPinnedSummaryChanges() async {
+        let model = MessagesFixtureModel(.standard)
+        model.conversations = [
+            Self.row(10, at: 50, pinned: true),
+            Self.row(11, at: 40, pinned: true),
+            Self.row(1, at: 30),
+            Self.row(2, at: 20),
+        ]
+        let host = StubListHost()
+        let controller = ConversationListViewController(model: model, host: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        defer { Self.tearDownWindow(window) }
+        window.rootViewController = controller
+        window.isHidden = false
+        window.layoutIfNeeded()
+        CATransaction.flush()
+        await Self.flushMain()
+        if !controller.hasDrawnForTest { controller.viewDidAppear(false) }
+
+        #expect(controller.snapshotItemsForTest.contains(.pinned))
+        #expect(controller.snapshotItemsForTest.contains(.requests))
+
+        let fullBefore = controller.fullRefreshesForTest
+        let incrementalBefore = controller.incrementalRefreshesForTest
+
+        model.conversations[0].unreadCount = 3
+        await Self.flushMain()
+        controller.view.layoutIfNeeded()
+
+        #expect(controller.incrementalRefreshesForTest == incrementalBefore + 1)
+        #expect(controller.fullRefreshesForTest == fullBefore)
+        #expect(controller.lastReconfiguredCountForTest == 1)
+        #expect(controller.lastReconfiguredItemsForTest == [.pinned])
+        #expect(!controller.lastReconfiguredItemsForTest.contains(.requests))
     }
     #endif
 }

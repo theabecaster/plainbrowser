@@ -166,6 +166,20 @@ extension ChatGalleryTestSupport {
         throw TimedOut(what: message)
     }
 
+    @MainActor func untilEachTurn(
+        _ what: @autoclosure () -> String, seconds: Double = 10, _ condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while !condition() {
+            if ContinuousClock.now >= deadline {
+                let message = what()
+                Issue.record("timed out: \(message)")
+                throw TimedOut(what: message)
+            }
+            await nextMainTurn()
+        }
+    }
+
     @MainActor func nextMainTurn() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }

@@ -316,6 +316,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self.dismissSearchSheet(.messages)
             self.messagesEntryTapped(source: "search", cause: .user)
         }
+        sheet.passesTouch = { [weak self] point in
+            self?.searchSheetPassesTouchToSidePane(at: point) ?? false
+        }
         installSearchSheetGestures()
         sheet.onEditFavorites = { [weak self] in self?.showFavoritesEditor(editing: true) }
         // A favorite shows its site's icon, from the window's profile's stored ones.

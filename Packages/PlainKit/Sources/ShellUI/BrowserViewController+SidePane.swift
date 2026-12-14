@@ -604,6 +604,11 @@ extension BrowserViewController {
         swipe.direction = sidePaneDirection < 0 ? .left : .right
         swipe.delegate = sidePaneUI.gestures
         controller.view.addGestureRecognizer(swipe)
+        let touchWatcher = SidePaneTouchWatcher(target: self, action: #selector(paneTouchedWhileSearching))
+        touchWatcher.shouldTrack = { [weak self] in self?.isEditingAddress ?? false }
+        touchWatcher.onBegin = { [weak self] in self?.sheetUI.paneTouchPending = true }
+        touchWatcher.onCancel = { [weak self] in self?.sheetUI.paneTouchPending = false }
+        controller.view.addGestureRecognizer(touchWatcher)
         sidePaneUI.controller = controller
         sidePaneUI.leading = leading
         sidePaneUI.width = width

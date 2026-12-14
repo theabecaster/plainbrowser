@@ -46,6 +46,15 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     var releaseVelocity: CGFloat?
     /// Counts Reduce Motion crossfades, so only the newest one finishes a close.
     var crossfades = 0
+    /// A touch began on the visible side pane while the search sheet was open (`SidePaneTouchWatcher`).
+    /// Consumed once when the touch lifts (or by an explicit dismissal first), so the `.messages`
+    /// dismissal signpost emits once even when the pane's field already closed the sheet via
+    /// `textFieldDidEndEditing`.
+    var paneTouchPending = false
+    #if DEBUG
+    /// The last dismissal reason recorded by `recordSearchSheetDismissal(_:)`, for unit tests.
+    var debugLastDismissal: SearchSheet.Dismissal?
+    #endif
 }
 
 // MARK: - The search sheet: the pill grows into it
@@ -88,6 +97,7 @@ extension BrowserViewController {
     func openSearchSheet(animated: Bool) {
         let ui = sheetUI
         ui.releaseVelocity = nil
+        ui.paneTouchPending = false
         sheet.isHidden = false
         sheet.isUserInteractionEnabled = true
         // A toast would sit over the sheet's rows (Reopen over the closed tabs it offers).
@@ -119,6 +129,7 @@ extension BrowserViewController {
     /// zooms into its card as from rest while the keyboard leaves. Ends editing as any other way
     /// out but the user's own close: a New Tab stays, a card.
     func closeFieldForSwitcher() {
+        sheetUI.paneTouchPending = false
         applyEditingLayout(false, animated: false)
         pill.textField.resignFirstResponder()
     }
@@ -380,13 +391,53 @@ extension BrowserViewController {
 
     // MARK: Dismissing
 
+    /// Whether `point` (in `sheet`'s coordinates) lies over the visible side pane, so `sheet`
+    /// lets the touch through to the pane instead of taking it as an outside tap.
+    func searchSheetPassesTouchToSidePane(at point: CGPoint) -> Bool {
+        guard isEditingAddress,
+              let paneView = sidePaneUI.controller?.viewIfLoaded,
+              paneView.window != nil,
+              !paneView.isHidden,
+              paneView.alpha > 0.01 else { return false }
+        let paneFrame = sheet.convert(paneView.bounds, from: paneView)
+        return SearchSheetGeometry.passesToPane(point, paneFrame: paneFrame)
+    }
+
+    /// A touch on the visible side pane ended while the search sheet was open (or just closed by
+    /// the pane's field taking first responder in the same touch). Whichever runs first, the sheet
+    /// closes once (`applyEditingLayout` is guarded by `changed`), and a resign of the address
+    /// field followed by the pane field becoming first responder in the same run loop turn keeps
+    /// the keyboard up.
+    @objc func paneTouchedWhileSearching() {
+        guard sheetUI.paneTouchPending else { return }
+        sheetUI.paneTouchPending = false
+        if isEditingAddress {
+            dismissSearchSheet(.messages)
+        } else {
+            // The pane's field already took first responder (`textFieldDidEndEditing` closed the
+            // sheet without emitting a dismissal signpost): record the `.messages` reason once.
+            recordSearchSheetDismissal(.messages)
+        }
+    }
+
     /// The sheet was asked to close without going anywhere.
     func dismissSearchSheet(_ how: SearchSheet.Dismissal) {
         guard isEditingAddress else { return }
-        Signposts.signposter.emitEvent(Signposts.searchSheetDismiss, "\(how.rawValue, privacy: .public)")
+        // Any explicit dismissal consumes a pending pane touch so its lift cannot emit a second
+        // signpost for the same close.
+        sheetUI.paneTouchPending = false
+        recordSearchSheetDismissal(how)
         // Only the field closes: a New Tab stays on its start screen, untouched or not (owner,
         // 2026-11-30, "It stays"; until then an untouched New Tab went back to its page).
         endEditing()
+    }
+
+    /// Emits the search-sheet dismissal signpost once for `how`.
+    private func recordSearchSheetDismissal(_ how: SearchSheet.Dismissal) {
+        #if DEBUG
+        sheetUI.debugLastDismissal = how
+        #endif
+        Signposts.signposter.emitEvent(Signposts.searchSheetDismiss, "\(how.rawValue, privacy: .public)")
     }
 
     /// A finger on the sheet: the progress follows it down, and the release collapses the sheet

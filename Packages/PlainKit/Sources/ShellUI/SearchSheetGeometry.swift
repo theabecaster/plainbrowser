@@ -84,4 +84,11 @@ enum SearchSheetGeometry {
         }
         return (false, cancelWidth <= limit)
     }
+
+    /// Whether `point` (in the search sheet's coordinates) lands on the visible side pane
+    /// (`paneFrame`, in the same coordinates), so the sheet's background lets the touch through.
+    static func passesToPane(_ point: CGPoint, paneFrame: CGRect?) -> Bool {
+        guard let paneFrame, !paneFrame.isEmpty else { return false }
+        return paneFrame.contains(point)
+    }
 }

@@ -116,6 +116,9 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     var onBrowse: (String) -> Void = { _ in }
     /// Messages beside the field on an empty tab (owner, 2026-12-13).
     var onMessages: () -> Void = {}
+    /// A point (in the sheet's own coordinates) the sheet lets through to what is under it: the
+    /// side pane beside the card on a wide screen.
+    var passesTouch: (CGPoint) -> Bool = { _ in false }
     /// "Edit Favorites" from a long press on the favorites strip.
     var onEditFavorites: () -> Void = {} {
         didSet { favoritesStrip.onEdit = onEditFavorites }
@@ -616,6 +619,12 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         favoritesStrip.show(favorites)
         hasFavorites = !favorites.isEmpty
         scheduleFlush()
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        if hit === self, passesTouch(point) { return nil }
+        return hit
     }
 
     @objc private func backgroundTapped() {

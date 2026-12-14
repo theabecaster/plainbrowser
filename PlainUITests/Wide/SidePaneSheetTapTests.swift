@@ -86,21 +86,12 @@ final class SidePaneSheetTapTests: XCTestCase {
         let composerField = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(composerField.waitFor(timeout: 10), "chat.composer.field did not appear in the side pane")
 
-        // The window must be on an empty New Tab start page with the search sheet up.
-        if app.webViews.firstMatch.exists {
-            app.tapNewTab()
-        }
-
+        // A fresh launch opens on the start screen of an empty tab, usually with searchField focused.
         let searchField = app.textFields["searchField"].firstMatch
         if !(searchField.exists && searchField.hasKeyboardFocus) {
             let pill = app.buttons["addressPill"].firstMatch
             if pill.exists {
                 app.tapMiddle(of: pill)
-            } else {
-                let newTab = app.buttons["newTab"].firstMatch
-                if newTab.exists {
-                    app.tapMiddle(of: newTab)
-                }
             }
         }
 

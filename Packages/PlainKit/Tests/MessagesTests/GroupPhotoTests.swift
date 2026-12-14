@@ -548,7 +548,7 @@ import Testing
             let b = await title(ben, group), c = await title(cy, group)
             return b == "After" && c == "After"
         }
-        var stores: [MessagesStore] = []
+        var stores: [SessionStore] = []
         for d in [ana, ben, cy] { stores.append(try #require(await d.engine.store)) }
         let all = stores
         try await eventually("no photo to fetch anywhere", seconds: 30) {
@@ -1571,7 +1571,8 @@ import Testing
         await ben.engine.wakeOutbox()
         try await eventually("the file of the photo that lost is gone", seconds: 30) { !FileManager.default.fileExists(atPath: file.path) }
         #expect(try await photoSeq(ben, group) == 1_000_000)
-        #expect(await ben.engine.groupPhotoUploads[uploaded.id] == nil)
+        let pendingUpload = await ben.engine.groupPhotoUploads[uploaded.id]
+        #expect(pendingUpload == nil)
         // And any picture file no row and no queued change names goes at a sweep once it is old.
         let stray = folder.appending(path: MessagesEngine.avatarFile(Crypto.sha256(Data([42]))))
         try Data([1]).write(to: stray)

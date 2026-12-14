@@ -4,6 +4,52 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Perf: dev drift since `perf-baseline`, New Tab and search field focus (pane-spring A/B, lead, 2026-12-14; adds to the New Tab drift item from `chat-send-scroll`):** `pane-spring` (60edd41d) against `perf-baseline` (ba3dfd42) on test Mac 2: New Tab to keyboard at rest 473.1 to 502.1 ms (+27.2 ms, +5.7%, worse), and main() to search field focused 318.9 to 332.1 ms (+13.8 ms, interval +10.9 to +16.7, margin 15.9, inconclusive after 8 rounds). On the same Mac `dev` itself (feefa784) measured 502.7 and 331.8 ms, and the lane's A/B against `dev` found every metric the same, so both gaps are `dev`'s drift. Next: bisect `dev` between ba3dfd42 and feefa784 on `testNewTabToSearchField` and `testLaunchToSearchFieldReady`.
+- **Capture harness: the side pane's key-driven frame strips are taken after the motion (pane-spring, lead, 2026-12-13):** in `SidePaneTopCaptureTests.testCaptureSidePaneTop` the strips `8-open`, `9-to-half`, `10-to-narrow` and `11-close` start with an XCUITest key press or tap, and XCUITest waits for the app to go idle before it returns. At `-PlainAnimationSpeed 0.05` the slide is then already over, so every frame shows the pane at rest (duo-inner and ipad-pro-land, 2026-12-13). The shortcut itself works. Fix: start each motion from the app (a Debug launch argument or a delayed Debug action, as `testCaptureSidePaneSlideStrips` does with `-PlainSidePane`), so the shots run while it moves.
+
+- **Duo, first device: a fold change mid-slide waits for the side pane's rest (pane-spring Codex review round 2, minor, 2026-12-13):** while the side pane slides, `viewWillLayoutSubviews` skips `updateDuoLayout()`, and the slide settles only on a bounds change or a column/lane change seen by `slideGeometryChanged`. A fold change that keeps the same bounds (new reserved regions) is not re-checked until the slide rests, so for up to one slide the pane and bar keep the old regions. Fix: re-check the slide's geometry when the fold's reserved regions change (or settle the slide on any fold change), with a hosted test that changes the regions mid-slide. Check first on the Duo.
+
+- **The bar-recovery UI test probes after the script ends (pane-spring Codex review round 2, polish, 2026-12-13):** `testTheBarWorksAtOnceAfterLeavingMidSlide` taps Tabs and Messages after the script's remaining taps and settle delay, not right on the return. A hold that lasts until the slide rests is by design (rule C), so this does not hide the stop-rule bug it guards, but a probe right after the return would be tighter. Fix: probe in the interrupt closure once the app is back and the slide has rested.
+
+- **Side-pane turn-around test lacks a mid-close precondition (pane-spring Codex review round 2, polish, 2026-12-13):** `testAReopenMidCloseGoesOnFromWhereThePaneIs` can reopen after the close has finished or before the pane moved. Fix: assert an active close and a measurable displacement before reopening.
+
+- **Slide lane check derives both endpoints from observed frames (pane-spring Codex review round 2, polish, 2026-12-13):** in `SidePaneSlideTests` the expected lane endpoints come from the observed first and last frames, so a lane that never moves but is narrow enough could pass. Fix: compute the endpoints from the layout (`DuoLayout(...).chromeLane` before and after) and assert the lane travels.
+
+- **Side pane: the edge swipe's catch of a running slide is unreachable (pane-spring Codex review round 1, polish, 2026-12-13):** the gesture delegate rejects an edge swipe while the pane animates, so the `.began` branch that stops a running slide never runs, and the slide-back resets the offset from finger travel. Fix: decide whether a swipe may catch a moving pane; if yes, let the delegate accept it and start from the drawn offset; if no, remove the branch.
+
+- **Side pane: a cancelled edge-swipe slide-back has no signpost (pane-spring Codex review round 1, polish, 2026-12-13):** the slide back after a swipe that does not open has no `PerfSignposts` interval, unlike the open. Fix: add a signposted interval around the slide-back.
+
+- **Engine: a new tab's address does not load on the warm web view (lead, fix-mention-link-blank-tab,
+  2026-12-13):** `newTab(url:)` makes a saved tab whose address is only the restore's fallback.
+  The new tab takes the warm web view, which has loaded an empty page and so reports
+  `about:blank`. `WebViewPool.apply` loads the fallback only when `webView.url == nil`, so it skips
+  the load and the tab stays white. This was the cause of two TestFlight bugs: a chat's link
+  (89fd7c240, 2026-12-09) and a comment mention or link from Messages (owner, 2026-12-13: "the new
+  tab just stays white"). Each was fixed at its caller with `tab.load(url)` before `show`. Proposed
+  fix: in `apply`, treat a web view whose only page is the warm-up page (`about:blank`, no
+  back/forward item) as having no address, so every `newTab(url:)` caller loads. Kept out of the
+  hotfix: it changes every restore, so it needs the perf A/B and the restore tests.
+
+- **Pending-key settlement can still run from an existing forget-local-key entry while the sign-out list is unreadable (account-session-object Codex review round 5, minor, 2026-12-13):** C5: when an account is already present in `forget-local-key` from an earlier interrupted sign-out, `.retryPending` falls back to enumerated Keychain pending items and calls `settleUnresolvedKeys`, which can promote a serving key and delete its pending item while `signouts.json` is unreadable. Fix: require a successful checked `signouts.json` read before destructive key settlement, including for previously recorded waiting accounts, and add a regression test.
+
+- **In-process enrollment wedge after a transient store-open failure (account-session-object Codex review round 5, minor, 2026-12-13):** C6/A7: a transient store-open failure sets `storeOpenUnreadable = true`, and if a later retry reaches a definitive missing device key or store/key mismatch and marks the session unenrolled without clearing the flag, `resume`, `enroll`, and Start Fresh stay blocked until a process restart clears it. Fix: clear `storeOpenUnreadable` once a retry reaches a definitive missing-key or mismatch result before transitioning to ordinary unenrolled recovery, and test both outcomes.
+
+- **Confirmed-deletion planner branch lacks the unreadable-session guard (account-session-object Codex review round 5, minor, 2026-12-13):** C7/A9: the `.answered(.accountDeleted)` planner branch in `AccountLifecycle.plan` lacks the `!state.unreadable.contains(.sessionFile)` guard before planning `.recordPendingDelete`, `.erase`, and `.deleteEverything` (the executor's re-read in `revalidateErase` still protects the local erase). Fix: apply the `.sessionFile` guard before generating deletion steps in `.answered(.accountDeleted)` and add a planner test.
+
+- **Snapshot-key read failure leaves an obsolete trust snapshot usable instead of failing closed (account-session-object Codex review round 5, minor, 2026-12-13):** A6: a `.snapshotKey` read failure in `writeTrustSnapshotOnce` returns without removing the previous authenticated trust snapshot, leaving old visibility or block rules usable once Keychain recovers instead of failing closed. Fix: preserve the existing key, invalidate the stale snapshot via `failClosed(files:own:)`, retry publication, and test publishing changed visibility inputs after recovery.
+
+- **Holder-item and sign-out-list read-failure audit is incomplete (account-session-object Codex review round 5, minor, 2026-12-13):** A8: the holder-item audit is incomplete (`holder(for:)` and `sweepTokens()` still pass `nil` on a failed `.session` read, boot/enrollment still use non-throwing `pendingSignOutIDs()` and default `signOutTokenIDs()` to `[]`, and `signOutPendingTokens()` still uses non-throwing `accountsWaitingForSignOut()`). Fix: propagate unknown/unreadable state consistently through these decisions and defer dependent work until a successful read while preserving malformed sign-out list recovery from durable token items.
+
+- **Ordinary-send exact UUID parse count is a static-review invariant (account-session-object Codex review round 5, minor, 2026-12-13):** C2/A2: the ordinary send's exact UUID parse count is a static-review invariant: the test counts calls through the parse wrappers only, so a new direct `ID16(uuidString:)` in `sendOutcome` would not be caught. Fix: observe the underlying `ID16(uuidString:)` conversion boundary in a test-scoped hook, or keep exact conversion count enforced by static review while the test pins wrapper routing.
+
+- **Sign Out whose folder-erase marker cannot be written reports success while leaving the session usable (account-session-object Codex review round 4, minor, 2026-12-12):** Sign Out whose folder-erase marker cannot be written reports success but leaves the session usable; it should disable the live session and retry, or report the failure. Fix: disable the live session and schedule a retry while retaining durable ownership evidence, or report the local Sign Out failure to the caller.
+
+- **Blocking test gate silently releases on timeout (account-session-object Codex review round 4, adversarial finding 5, pre-existing, 2026-12-12):** `BlockingGate.wait()` in `MediaTests.swift` discards the semaphore timeout result, and `replacingSessionDuringPreparationWritesNothingIntoSuccessorsAttachments` treats an absent post-finalization observation as empty, so a slow host can lose the intended interleaving without failing. Fix: record and assert explicit `BlockingGate` release (failing on timeout), and separately assert that the post-finalization observation executed with the successor directory installed.
+
+- **Send Later shares pending across the update are not sent (lead, account-session-object, 2026-12-12):** a Send Later share pending across the update is not sent: records written by the previous build carry no account or device, so Plain never imports them and they expire. Product follow-up: decide whether to show or recover them.
+
+- **Delete or Undo pressed before a new send reaches the engine is lost (account-session-object Codex review round 3, adversarial finding 6, pre-existing, 2026-12-12):** a Delete or Undo pressed before a new send's save task reaches the engine is lost and the send goes out; the bubble stays visible (no hidden state). Fix: give the service and engine one send ownership token created with the optimistic bubble, or serialize per client id until the engine acknowledges the admission.
+
 - **A message just sent went under the text field, in a group chat (owner, 2026-12-10, TestFlight
   build, production account):** "the message I just sent would go under the text field. I
   cancelled up and left the app and now it's fine. but id like you to look at that and ensure its
@@ -320,6 +366,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     full-target runs on `dev` `6f6635143` on a test Mac. Not yet triaged.
   - **`MessagesTests` `CardBuilderPlatformTests/anInstagramShareLinkBuildsTheReelsCard`:**
     failed once in a full-target run because the card built without its picture. Not yet triaged.
+    Seen again 2026-12-13 in tier 1 (account-session-object), passed alone.
+  - **`MessagesTests` `AccountLifecycleTests/signOutSealFailuresDropOnlyDeterministicRows`:**
+    failed in a full-target `swift test` run (tier 1, lane account-session-object, 2026-12-13) and
+    passed alone. Not yet triaged.
   - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
     hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
   - **UI tests (`SwipeBackTests/testConversationContentSwipePopsOffABubble`, quarantined):**

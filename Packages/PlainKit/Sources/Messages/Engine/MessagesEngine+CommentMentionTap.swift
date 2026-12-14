@@ -9,9 +9,18 @@ extension MessagesEngine {
     /// the chat path).
     func commentMentionCatchUp() async -> Bool {
         await boot()
-        guard let token, session?.enrolled == true, store != nil else { return false }
-        guard await drainQueue(), await syncBlocks(token: token), await syncSettings(), await readHistory() else { return false }
-        // The session that read them is still this one.
-        return self.token == token
+        return await withSession(orElse: false) {
+            guard let s = self.scope, let token = s.token, s.stored?.enrolled == true, let startStore = s.store else { return false }
+            let drained = await self.drainQueue()
+            guard drained else { return false }
+            let blocksSynced = await self.syncBlocks(token: token)
+            guard blocksSynced else { return false }
+            let settingsSynced = await self.syncSettings()
+            guard settingsSynced else { return false }
+            let historyRead = await self.readHistory()
+            guard historyRead else { return false }
+            // The session that read them is still this one.
+            return s.live && s.token == token && startStore.sameLease(s.store)
+        }
     }
 }

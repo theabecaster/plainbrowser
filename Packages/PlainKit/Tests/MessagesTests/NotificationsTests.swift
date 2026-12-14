@@ -341,16 +341,24 @@ import Testing
 
     /// A request push as the server sends it: who asks, sealed to this device.
     static func requestPush(_ w: World, from account: ID16, handle: String, in conversation: ID16, secret: Data? = nil) throws -> [AnyHashable: Any] {
+        try requestPush(pushSecret: w.pushSecret, from: account, handle: handle, in: conversation, secret: secret)
+    }
+
+    static func requestPush(
+        pushSecret: Data, from account: ID16, handle: String, in conversation: ID16, secret: Data? = nil, badge: Int? = nil
+    ) throws -> [AnyHashable: Any] {
         var bytes = ByteWriter()
         bytes.label("plain.pushreq.v1")
-        let key = SymmetricKey(data: Crypto.hmacSHA256(key: secret ?? w.pushSecret, bytes.data).raw)
+        let key = SymmetricKey(data: Crypto.hmacSHA256(key: secret ?? pushSecret, bytes.data).raw)
         let json = #"{"a":""# + account.uuidString.lowercased() + #"","c":""# + conversation.uuidString.lowercased() + #"","h":""# + handle + #""}"#
         guard let sealed = try AES.GCM.seal(Data(json.utf8), using: key, authenticating: Data("plain.pushreq.v1".utf8)).combined else {
             throw CancellationError()
         }
+        var aps: [String: Any] = ["alert": ["body": "New friend request"], "category": "req", "thread-id": "requests", "interruption-level": "passive", "mutable-content": 1]
+        if let badge { aps["badge"] = badge }
         return [
-            "aps": ["alert": ["body": "New friend request"], "category": "req", "thread-id": "requests", "interruption-level": "passive", "mutable-content": 1],
-            "p": ["k": "r", "r": PushRef.ref(pushSecret: w.pushSecret, conversation: conversation), "s": 0, "rs": 0, "h": Base64URL.encode(sealed)],
+            "aps": aps,
+            "p": ["k": "r", "r": PushRef.ref(pushSecret: pushSecret, conversation: conversation), "s": 0, "rs": 0, "h": Base64URL.encode(sealed)],
         ]
     }
 
@@ -571,10 +579,16 @@ import Testing
         let store = HandoffStore(files: w.files)
         // The sharing app's preview picture travels beside the record, never in its JSON.
         let content = HandoffRecord.Content(url: URL(string: "https://example.com/a?b=1"), title: "A page", text: "look", picture: Data([0xFF, 0xD8, 0xFF]))
-        let record = HandoffRecord(clientID: Identifiers.makeClientID(nowMs: Self.now), generation: 3, conversationID: w.dm, content: content, createdAt: Self.now)
+        let record = HandoffRecord(
+            clientID: Identifiers.makeClientID(nowMs: Self.now), generation: 3, accountID: w.me.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        )
         #expect(!String(decoding: record.json, as: UTF8.self).contains("picture"))
         try store.publish(record)
-        try store.publish(HandoffRecord(clientID: .random(), generation: 2, conversationID: w.dm, content: content, createdAt: Self.now))
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 2, accountID: w.me.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
         // A shipped build's Save for Later record (signed out): the app's share-saves import owns it.
         let saved = store.directory.appending(path: "saved-1", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: true)
@@ -586,23 +600,95 @@ import Testing
         // A record another process holds is left alone.
         let held = try #require(HandoffStore.Lock(store.directory.appending(path: record.clientID.uuidString).appending(path: "lock")))
         let seen = Seen()
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 0)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { await seen.add($0); return true } == 0)
         held.release()
         // (The other generation's record was deleted unread in that pass.)
         #expect(store.waitingCount == 1)
 
         // A commit that fails keeps the record; the next pass imports it, once.
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { _ in false } == 0)
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 1)
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 0)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { _ in false } == 0)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { await seen.add($0); return true } == 1)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { await seen.add($0); return true } == 0)
         #expect(await seen.records == [record] && store.waitingCount == 0)
 
         // A record over 30 days old is dropped, not sent.
-        try store.publish(HandoffRecord(clientID: .random(), generation: 3, conversationID: w.dm, content: content, createdAt: Self.now))
-        #expect(await store.importAll(generation: 3, nowMs: Self.now + 31 * MessagesRules.dayMs) { await seen.add($0); return true } == 0)
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 3, accountID: w.me.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now + 31 * MessagesRules.dayMs) { await seen.add($0); return true } == 0)
         #expect(store.waitingCount == 0)
         // The Save for Later record is never this import's, however old: the reading list takes it.
         #expect(FileManager.default.fileExists(atPath: saved.appending(path: "record.json").path))
+    }
+
+    /// C7 (design §13 [r25]): records whose account or device differs at the same generation
+    /// (or carrying explicit JSON null / malformed provenance) are rejected and deleted immediately;
+    /// pre-update legacy records omitting both `account_id` and `device_id` are never imported and
+    /// stay on disk until normal expiry removes them.
+    @Test(.timeLimit(.minutes(2)))
+    func handoffImportRejectsUnknownOrMismatchedProvenance() async throws {
+        let w = try World()
+        let store = HandoffStore(files: w.files)
+        let legacyID = Identifiers.makeClientID(nowMs: Self.now)
+        let legacyJSON = Data(
+            #"{"client_id":"\#(legacyID.uuidString)","conversation_id":"\#(w.dm.uuidString)","created_at":\#(Self.now),"generation":3,"text":"old","v":1}"#.utf8
+        )
+        let parsedLegacy = try #require(HandoffRecord.parse(legacyJSON))
+        #expect(parsedLegacy.accountID == nil && parsedLegacy.deviceID == nil && parsedLegacy.isLegacy && parsedLegacy.generation == 3)
+
+        let nullProvID = Identifiers.makeClientID(nowMs: Self.now)
+        let nullProvJSON = Data(
+            #"{"account_id":null,"client_id":"\#(nullProvID.uuidString)","conversation_id":"\#(w.dm.uuidString)","created_at":\#(Self.now),"device_id":null,"generation":3,"text":"null-prov","v":1}"#.utf8
+        )
+        #expect(HandoffRecord.parse(nullProvJSON) == nil)
+        let nullProvDir = store.directory.appending(path: nullProvID.uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: nullProvDir, withIntermediateDirectories: true)
+        try nullProvJSON.write(to: nullProvDir.appending(path: HandoffStore.recordName))
+        try Data().write(to: nullProvDir.appending(path: HandoffStore.lockName))
+
+        let legacyDir = store.directory.appending(path: legacyID.uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        try legacyJSON.write(to: legacyDir.appending(path: HandoffStore.recordName))
+        try Data().write(to: legacyDir.appending(path: HandoffStore.lockName))
+
+        let content = HandoffRecord.Content(url: nil, text: "foreign")
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 3, accountID: w.ana.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 3, accountID: w.me.id, deviceID: w.ana.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
+        #expect(store.waitingCount == 4)
+
+        let accountID = w.me.id
+        let deviceID = w.me.device
+        let seen = Seen()
+        let imported = try await within("import rejects missing and mismatched provenance") {
+            await store.importAll(generation: 3, accountID: accountID, deviceID: deviceID, nowMs: Self.now) {
+                await seen.add($0)
+                return true
+            }
+        }
+        #expect(imported == 0)
+        #expect(await seen.records.isEmpty)
+        // Known-provenance mismatches and explicit-null provenance are deleted immediately; the legacy record stays until expiry.
+        #expect(store.waitingCount == 1)
+        #expect(FileManager.default.fileExists(atPath: legacyDir.path))
+        #expect(!FileManager.default.fileExists(atPath: nullProvDir.path))
+
+        // Past the 30-day record life, expiry removes the unimported legacy record.
+        let expiredImport = try await within("expired legacy record removed at expiry") {
+            await store.importAll(generation: 3, accountID: accountID, deviceID: deviceID, nowMs: Self.now + 31 * MessagesRules.dayMs) {
+                await seen.add($0)
+                return true
+            }
+        }
+        #expect(expiredImport == 0)
+        #expect(await seen.records.isEmpty)
+        #expect(store.waitingCount == 0)
     }
 
     @Test func shareSessionWritesOneRecordPerRecipientAndStopsWhenSignedOut() async throws {

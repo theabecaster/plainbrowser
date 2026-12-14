@@ -11,6 +11,7 @@ import WebEngine
 // for the page back that long later, as Messages' Done and its pane's close button do; `l<ms>`
 // taps a link in the chat (the address after `-PlainMessagesTapsLink`), as a bubble sends it;
 // `c<ms>` sends that address as a Site Comments link does (`openLink(from: .comments)`: iOS is asked first).
+// `m<ms>` taps a comment mention card in the chat, as `messagesOpenPost` opens one: Site Comments over a new tab on that address (the card's page).
 // `n<ms>` and `b<ms>` open that address from a link's menu, in a new tab or in the background;
 // `s<ms>` swipes Messages away (the pane's divider to the edge; Done over the window).
 // `t<ms>` taps the button once more. `w<ms>` steps the pane's divider one width (wider, or
@@ -187,6 +188,19 @@ extension BrowserViewController {
                         let chat = messagesShowsInPane ? sidePaneUI.controller?.messages : messagesUI.surface
                         if isMessagesOpen { chat?.onOpenLink?(link) }
                         // Over the page it gives the page back; beside it, it stays.
+                        if !messagesShowsInPane { want = false }
+                    } else if step.op == "m", let link {
+                        // A mention card tapped in the chat on screen, as `messagesOpenPost` opens one:
+                        // the page gets its room, then the thread opens over a new tab on the card's page.
+                        // The host is the scripted thread's (`-PlainTestCommentsHost`), else the link's.
+                        if isMessagesOpen {
+                            let arguments = ProcessInfo.processInfo.arguments
+                            let hostIndex = arguments.firstIndex(of: "-PlainTestCommentsHost").map { $0 + 1 }
+                            let host = hostIndex.flatMap { arguments.indices.contains($0) ? arguments[$0] : nil } ?? link.host() ?? ""
+                            let comment = UUID(uuidString: "00000000-0000-7000-8000-0000000000cc")
+                            givePageItsRoom(for: .outside, animated: false, cause: .user)
+                            openSiteComments(host: host, comment: comment, mention: (link, CommentMentionSignpost(source: "card")))
+                        }
                         if !messagesShowsInPane { want = false }
                     } else if step.op == "c", let link {
                         // A link sent as Site Comments sends it: asks iOS first, then opens a tab.

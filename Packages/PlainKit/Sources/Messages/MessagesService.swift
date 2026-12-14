@@ -102,6 +102,9 @@ public final class MessagesService {
     public private(set) var setupProblem: SetupProblem?
     /// This device holds the account key a scan brought: Sign Out says it forgets it.
     public private(set) var holdsJoinedKey = false
+    /// True while a remembered explicit Sign Out intent quarantines the current session: the UI
+    /// shows `.loading` while Sign Out finishes, and notifications/badge treat the account as signed out.
+    public private(set) var isSignOutQuarantined = false
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
@@ -113,6 +116,7 @@ public final class MessagesService {
     /// The change that set each value ahead ("media:" or "mark:" and the id): only it ends it.
     @ObservationIgnored private var aheadTokens: [String: UUID] = [:]
     @ObservationIgnored private var pump: Task<Void, Never>?
+    @ObservationIgnored private var quarantinePump: Task<Void, Never>?
     /// When the engine was last told the person is typing, by conversation.
     @ObservationIgnored private var typingTold: [String: ContinuousClock.Instant] = [:]
 
@@ -125,9 +129,19 @@ public final class MessagesService {
                 self.apply(event)
             }
         }
+        let quarantine = backend.signOutQuarantinedStream()
+        quarantinePump = Task { [weak self] in
+            for await quarantined in quarantine {
+                guard let self else { return }
+                if self.isSignOutQuarantined != quarantined { self.isSignOutQuarantined = quarantined }
+            }
+        }
     }
 
-    isolated deinit { pump?.cancel() }
+    isolated deinit {
+        pump?.cancel()
+        quarantinePump?.cancel()
+    }
 
     func apply(_ event: MessagesBackendEvent) {
         switch event {
@@ -408,27 +422,30 @@ public final class MessagesService {
         case keptAsDraft(conversationID: String?)
         /// Nothing could keep it: the text exists only in this answer.
         case notKept
+        /// The notification came from another account or carried no origin: nothing was sent or kept.
+        case stale
     }
 
     /// An inline reply from a notification (notifications §5), with Plain in the background or
     /// not running at all. The row's conversation id, or the conversation its push ref names,
     /// found once the engine is up (a generic "New message" row carries no id; review N3). The
     /// message is stored, then the outbox runs until it has left or `seconds` pass. A reply that
-    /// cannot be stored is kept as a draft, so nothing typed is lost without notice.
+    /// cannot be stored is kept as a draft, so nothing typed is lost without notice. A reply
+    /// whose notification came from another account (or carries no origin) returns `.stale`.
     public func replyFromNotification(
-        _ text: String, conversationID direct: String?, pushThread: String, within seconds: TimeInterval
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
     ) async -> NotificationReply {
-        let found: String? = if let direct { direct } else { await backend.conversationID(forPushThread: pushThread) }
-        if let found {
-            // The store's own change reloads an open thread: no optimistic bubble that could be
-            // left on "Sending" with nothing behind it.
-            let now = Date()
-            let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
-            if await backend.send(OutgoingMessage(text: text), id: id, sentAt: now, conversationID: found) {
-                return await backend.sendDueNow(within: seconds) ? .sent : .queued
-            }
+        // The store's own change reloads an open thread: no optimistic bubble that could be
+        // left on "Sending" with nothing behind it.
+        switch await backend.replyFromNotification(
+            text, conversationID: direct, pushThread: pushThread, originAccount: originAccount, within: seconds
+        ) {
+        case .sent: .sent
+        case .queued: .queued
+        case .keptAsDraft(let conversationID): .keptAsDraft(conversationID: conversationID)
+        case .notKept: .notKept
+        case .stale: .stale
         }
-        return await backend.keepNotificationReply(text, conversationID: found, pushThread: pushThread) ? .keptAsDraft(conversationID: found) : .notKept
     }
 
     private func showOptimistic(_ message: OutgoingMessage, in conversationID: String) -> (id: String, at: Date) {
@@ -467,10 +484,17 @@ public final class MessagesService {
 
     /// Stores a send. One that could not be stored shows "Not Delivered" and keeps what it
     /// carries, so Retry stores it again (it never sits on "Sending" with nothing behind it).
+    /// A send cancelled during staging removes its optimistic bubble cleanly.
     private func save(_ message: OutgoingMessage, id: String, sentAt: Date, in conversationID: String) {
         Task {
-            guard await !backend.send(message, id: id, sentAt: sentAt, conversationID: conversationID) else { return }
-            threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: sentAt)
+            switch await backend.sendOutcome(message, id: id, sentAt: sentAt, conversationID: conversationID) {
+            case .stored:
+                break
+            case .cancelled:
+                threads[conversationID]?.thread?.dropOptimistic(id)
+            case .failed:
+                threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: sentAt)
+            }
         }
     }
 
@@ -500,7 +524,9 @@ public final class MessagesService {
 
     /// Throws `.tooLate` after 2 minutes (`MessagesRules.unsendWindowMs`).
     public func unsend(_ message: MessageItem) async throws {
-        try await backend.unsend(messageID: message.id, conversationID: message.conversationID)
+        if try await backend.unsendOutcome(messageID: message.id, conversationID: message.conversationID) {
+            threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
+        }
     }
 
     /// Sets this account's reaction on a message; nil removes it. One reaction per person.
@@ -508,12 +534,17 @@ public final class MessagesService {
         try await backend.react(emoji: emoji, messageID: message.id, conversationID: message.conversationID)
     }
 
-    /// Removes a message from this device only.
+    /// Removes a message from this device only. For an in-flight optimistic send, waits for the
+    /// backend to confirm cancellation or durable deletion before removing the bubble (C6).
     public func deleteLocally(_ message: MessageItem) {
         if let thread = threads[message.conversationID]?.thread, thread.takeUnsaved(message.id) != nil {
             return thread.dropOptimistic(message.id)
         }
-        Task { await backend.deleteLocally(messageID: message.id, conversationID: message.conversationID) }
+        Task {
+            if await backend.deleteLocallyOutcome(messageID: message.id, conversationID: message.conversationID) {
+                threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
+            }
+        }
     }
 
     /// Accept on a key change row ("Ana's identity changed."): her new key is trusted, what
@@ -991,8 +1022,8 @@ public final class MessagesThread {
 
     /// A send the store did not take: its bubble says "Not Delivered", and Retry stores it again.
     func markUnsaved(_ id: String, message: OutgoingMessage, sentAt: Date) {
-        unsaved[id] = (message, sentAt)
         guard let i = optimistic.firstIndex(where: { $0.id == id }) else { return }
+        unsaved[id] = (message, sentAt)
         optimistic[i].delivery = .failed
         showOptimistic()
     }
@@ -1009,6 +1040,7 @@ public final class MessagesThread {
     }
 
     func dropOptimistic(_ id: String) {
+        unsaved.removeValue(forKey: id)
         guard optimistic.contains(where: { $0.id == id }) else {
             // The store has it already: out of the window here (a rare Cancel that raced the store).
             if let index = storedMessages.firstIndex(where: { $0.id == id }) {
@@ -1019,6 +1051,11 @@ public final class MessagesThread {
         }
         optimistic.removeAll { $0.id == id }
         showOptimistic()
+    }
+
+    func dropOptimisticIfPending(_ id: String) {
+        guard optimistic.contains(where: { $0.id == id }) else { return }
+        dropOptimistic(id)
     }
 
     /// A reply's quote before the store has it: hidden as its marked target is, so covering the

@@ -2864,6 +2864,335 @@ import Testing
         }
         await stop([ana, friends[0].device])
     }
+
+    /// Sequenced remote for M1: gives each DELETE call its own start/release gates so a test can
+    /// replace the session between call 1 and call 2 and deterministically let call 1 complete
+    /// while call 2 is in flight.
+    actor SequencedDeleteRemote: CommentMentionsRemote {
+        private(set) var deleteCalls = 0
+        let started1 = Gate()
+        let release1 = Gate()
+        let started2 = Gate()
+        let release2 = Gate()
+
+        func one(host: String, id: UUID) async -> CommentLookup { .notFound }
+
+        func delete(_ id: UUID) async -> CommentDeleteResult {
+            deleteCalls += 1
+            let call = deleteCalls
+            if call == 1 {
+                await started1.open()
+                await release1.wait()
+            } else if call == 2 {
+                await started2.open()
+                await release2.wait()
+            }
+            return .deleted
+        }
+
+        func mine(_ id: UUID) async -> Bool? { nil }
+        func removeMention(_ id: UUID) async -> Result<Void, CommentsError> { .success(()) }
+        func names(cursor: String?) async -> Result<CommentNamesPage, CommentsError> {
+            .success(CommentNamesPage(rows: [], count: 0))
+        }
+    }
+
+    /// Transport wrapper for M2 that intercepts `/v1/comments` requests to record their
+    /// `Authorization` headers while forwarding all Messages calls to `FakeServer`.
+    actor RecordingCommentsTransport: MessagesTransport {
+        private let server: FakeServer
+        private(set) var commentAuthorizations: [String?] = []
+
+        init(server: FakeServer) {
+            self.server = server
+        }
+
+        func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let path = request.url?.path ?? ""
+            if path.hasPrefix("/v1/comments") {
+                commentAuthorizations.append(request.value(forHTTPHeaderField: "Authorization"))
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"]
+                )!
+                return (Data("{}".utf8), response)
+            }
+            return try await server.data(for: request)
+        }
+
+        func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+            try await server.stream(for: request)
+        }
+    }
+
+    /// Thread-safe box for capturing an error observed inside a `@Sendable` post closure.
+    actor ErrorBox {
+        private(set) var value: MessagesError?
+        func set(_ error: MessagesError) { value = error }
+    }
+
+    /// Round 6 M1: `deleteComment` must bind coalescing, task creation, and completion cleanup to
+    /// its originating session so a retired delete finishing after session replacement never clears
+    /// the successor session's `commentDeletesInFlight` or `commentDeleteTasks`, and a new delete
+    /// in the successor session still coalesces onto the successor's in-flight delete.
+    @Test(.timeLimit(.minutes(2)))
+    func deleteCommentCompletionAfterSessionReplacementNeverTouchesSuccessorBookkeeping() async throws {
+        let (ana, friends, _) = try await scene()
+        let remote = SequencedDeleteRemote()
+        await ana.engine.setCommentsRemote(remote)
+
+        let id = newComment()
+        let key = MessagesEngine.commentKey(id)
+        let tap = tapped(clock.now)
+
+        // Start delete 1 in session 1 and hold it inside `sendCommentDelete`.
+        let session1Key = await ana.engine.currentSessionKey
+        let delete1 = Task { await ana.engine.deleteComment(id, host: Self.host, tappedAt: tap) }
+        await remote.started1.wait()
+        let inFlight1 = await ana.engine.commentDeletesInFlight
+        let tasks1 = await ana.engine.commentDeleteTasks
+        #expect(inFlight1.contains(key))
+        #expect(tasks1[key] != nil)
+
+        // Replace Ana's session with a fresh session for the same account (same store).
+        try await within("same-account session replacement during in-flight comment delete") {
+            try await ana.engine.signInForDevelopment(name: "ana")
+        }
+        try await eventually("replacement session ready and connected") {
+            let ready = await ana.probe.account.isReady
+            let conn = await ana.probe.connection
+            return ready && conn == .connected
+        }
+        let session2Key = await ana.engine.currentSessionKey
+        #expect(session2Key != session1Key)
+
+        // Start delete 2 for the same comment id in session 2 and hold it in flight.
+        let delete2 = Task { await ana.engine.deleteComment(id, host: Self.host, tappedAt: tap) }
+        await remote.started2.wait()
+        let inFlight2Before = await ana.engine.commentDeletesInFlight
+        let task2Before = await ana.engine.commentDeleteTasks[key]
+        #expect(inFlight2Before.contains(key))
+        #expect(task2Before?.run == 1)
+
+        // Let the retired session 1 delete complete while session 2's delete is still in flight.
+        await remote.release1.open()
+        let outcome1 = await delete1.value
+        #expect(outcome1 == .notDeleted(.notSignedIn))
+
+        // Session 2's bookkeeping for `key` must be completely untouched.
+        let inFlight2After = await ana.engine.commentDeletesInFlight
+        let task2After = await ana.engine.commentDeleteTasks[key]
+        #expect(inFlight2After.contains(key))
+        #expect(task2After?.run == 1)
+
+        // A third tap in session 2 must still coalesce onto delete 2 instead of sending another DELETE.
+        let joinsBefore = await ana.engine.commentDeleteJoins
+        let delete3 = Task { await ana.engine.deleteComment(id, host: Self.host, tappedAt: tap) }
+        try await eventually("delete 3 coalesces onto session 2's in-flight delete") {
+            let joins = await ana.engine.commentDeleteJoins
+            return joins == joinsBefore + 1
+        }
+        let callsWhileCoalesced = await remote.deleteCalls
+        #expect(callsWhileCoalesced == 2)
+
+        // Release delete 2: both session 2 callers finish cleanly and session 2 bookkeeping empties.
+        await remote.release2.open()
+        let outcome2 = await delete2.value
+        let outcome3 = await delete3.value
+        #expect(outcome2 == .deleted)
+        #expect(outcome3 == .deleted)
+        let inFlightFinal = await ana.engine.commentDeletesInFlight
+        let tasksFinal = await ana.engine.commentDeleteTasks
+        #expect(inFlightFinal.isEmpty)
+        #expect(tasksFinal.isEmpty)
+
+        await stop([ana, friends[0].device])
+    }
+
+    /// Round 6 M2: `postComment` must bind its task to the originating session before freezing
+    /// reservations and keep that binding through authorization, delivery, and cleanup (including
+    /// posts with no store). After a same-store session replacement, retired work never uses the
+    /// successor's token and writes nothing under the successor's lease.
+    @Test(.timeLimit(.minutes(2)))
+    func postCommentAfterSameStoreSessionReplacementNeverUsesSuccessorTokenOrLease() async throws {
+        // Part 1: enrolled session with a store and frozen reservations replaced with a new session
+        // sharing the exact same `MessagesStore`.
+        let recorder = RecordingCommentsTransport(server: server)
+        let clock = clock
+        let ana = await TestDevice.make(
+            transport: recorder, baseURL: Pair.base, secret: "x", sleep: MentionsEngineTests.fastSleep, now: { clock.now }
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        await ana.engine.setActive(true)
+        try await eventually("ana stream connected") {
+            let conn = await ana.probe.connection
+            return conn == .connected
+        }
+        await ana.engine.setCommentUpkeepEvery(nil)
+
+        let benDevice = try await person("ben")
+        let benID = await benDevice.accountID
+        let benDM = try await ana.engine.openConversation(withAccount: benID)
+        try await eventually("ben has DM") {
+            let convs = await benDevice.probe.conversations
+            return convs.contains { $0.id == benDM }
+        }
+        let ben = Friend(device: benDevice, id: benID, dm: benDM)
+
+        let anaID = await ana.accountID
+        let oldKey = await ana.engine.currentSessionKey
+        let oldTokenOpt = await ana.engine.token
+        let oldToken = try #require(oldTokenOpt)
+        let oldStoreOpt = await ana.engine.store
+        let oldStore = try #require(oldStoreOpt)
+
+        let id1 = newComment()
+        let id2 = newComment()
+        let key1 = MessagesEngine.commentKey(id1)
+        let key2 = MessagesEngine.commentKey(id2)
+        let stored1 = comment(id1, by: anaID, mentioning: [ben.id])
+        let stored2 = comment(id2, by: anaID, mentioning: [ben.id])
+
+        let entered1 = Gate(), release1 = Gate()
+        let entered2 = Gate(), release2 = Gate()
+        let authError1 = ErrorBox()
+
+        let post1 = Task {
+            await ana.engine.postComment(draft(id1, [ben])) {
+                await entered1.open()
+                await release1.wait()
+                var request = URLRequest(url: Pair.base.appending(path: "/v1/comments"))
+                request.httpMethod = "POST"
+                do {
+                    _ = try await ana.engine.authorizedData(for: request)
+                    return .success(stored1)
+                } catch let error as MessagesError {
+                    await authError1.set(error)
+                    return .failure(.notSignedIn)
+                } catch {
+                    return .failure(.server)
+                }
+            }
+        }
+        let post2 = Task {
+            await ana.engine.postComment(draft(id2, [ben])) {
+                await entered2.open()
+                await release2.wait()
+                return .success(stored2)
+            }
+        }
+        await entered1.wait()
+        await entered2.wait()
+        let postsBefore = await ana.engine.commentPostsInFlight
+        #expect(postsBefore[key1] == 1)
+        #expect(postsBefore[key2] == 1)
+
+        // Replace Ana's session while keeping the exact same `MessagesStore`.
+        try await within("same-store session replacement during in-flight comment posts") {
+            try await ana.engine.signInForDevelopment(name: "ana")
+        }
+        try await eventually("replacement session ready and connected") {
+            let ready = await ana.probe.account.isReady
+            let conn = await ana.probe.connection
+            return ready && conn == .connected
+        }
+        let newKey = await ana.engine.currentSessionKey
+        let newTokenOpt = await ana.engine.token
+        let newToken = try #require(newTokenOpt)
+        let newStoreOpt = await ana.engine.store
+        let newStore = try #require(newStoreOpt)
+        #expect(newKey != oldKey)
+        #expect(newToken != oldToken)
+        #expect(newStore.base === oldStore.base)
+
+        // Release both retired posts: neither may authorize with `newToken` nor deliver/write
+        // under the successor's lease.
+        await release1.open()
+        await release2.open()
+        let result1 = await post1.value
+        _ = await post2.value
+        let observedAuthError1 = await authError1.value
+        let auths1 = await recorder.commentAuthorizations
+        if case .failure(.notSignedIn) = result1 {} else { Issue.record("expected .failure(.notSignedIn), got \(result1)") }
+        #expect(observedAuthError1 == .notSignedIn)
+        #expect(!auths1.contains("Bearer \(newToken)"))
+        #expect(auths1.isEmpty)
+
+        // Delivery and cleanup must not touch the successor's store or bookkeeping.
+        let states2 = await states(ana, id2)
+        let anaCards = await mentionCards(ana, in: ben.dm)
+        let benCards = await mentionCards(ben.device, in: ben.dm)
+        let postsAfter = await ana.engine.commentPostsInFlight
+        #expect(states2 == [ben.id: .waiting])
+        #expect(anaCards.isEmpty)
+        #expect(benCards.isEmpty)
+        #expect(postsAfter.isEmpty)
+
+        await stop([ana, ben.device])
+
+        // Part 2: a post begun under a session with NO store (`store == nil`) must still check its
+        // session key and never authorize with a later enrolled successor's token.
+        let recorder2 = RecordingCommentsTransport(server: server)
+        let storeless = await TestDevice.make(
+            transport: recorder2, baseURL: Pair.base, secret: "x", sleep: MentionsEngineTests.fastSleep, now: { clock.now }
+        )
+        try await storeless.engine.signInForDevelopment(name: "storeless")
+        let storeBefore = await storeless.engine.store
+        let storelessKey = await storeless.engine.currentSessionKey
+        #expect(storeBefore == nil)
+
+        let id3 = newComment()
+        let entered3 = Gate(), release3 = Gate()
+        let authError3 = ErrorBox()
+        let post3 = Task {
+            await storeless.engine.postComment(
+                CommentMentionDraft(commentID: id3, host: Self.host, page: Self.page, recipients: [])
+            ) {
+                await entered3.open()
+                await release3.wait()
+                var request = URLRequest(url: Pair.base.appending(path: "/v1/comments"))
+                request.httpMethod = "POST"
+                do {
+                    _ = try await storeless.engine.authorizedData(for: request)
+                    return .failure(.server)
+                } catch let error as MessagesError {
+                    await authError3.set(error)
+                    return .failure(.notSignedIn)
+                } catch {
+                    return .failure(.server)
+                }
+            }
+        }
+        await entered3.wait()
+
+        // Replace with a new enrolled session that has a live token and store.
+        try await within("replace storeless session and enroll successor") {
+            try await storeless.engine.signInForDevelopment(name: "storeless")
+            try await storeless.engine.setHandle("storeless")
+        }
+        await storeless.engine.setActive(true)
+        try await eventually("enrolled successor ready and connected") {
+            let ready = await storeless.probe.account.isReady
+            let conn = await storeless.probe.connection
+            return ready && conn == .connected
+        }
+        let enrolledKey = await storeless.engine.currentSessionKey
+        let enrolledStore = await storeless.engine.store
+        let enrolledTokenOpt = await storeless.engine.token
+        let enrolledToken = try #require(enrolledTokenOpt)
+        #expect(enrolledKey != storelessKey)
+        #expect(enrolledStore != nil)
+
+        await release3.open()
+        let result3 = await post3.value
+        let observedAuthError3 = await authError3.value
+        let auths3 = await recorder2.commentAuthorizations
+        if case .failure(.notSignedIn) = result3 {} else { Issue.record("expected .failure(.notSignedIn), got \(result3)") }
+        #expect(observedAuthError3 == .notSignedIn)
+        #expect(!auths3.contains("Bearer \(enrolledToken)"))
+        #expect(auths3.isEmpty)
+
+        await stop([storeless])
+    }
 }
 
 extension MessagesEngine {

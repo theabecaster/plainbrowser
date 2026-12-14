@@ -33,6 +33,16 @@ enum MediaPreparer {
     // MARK: Photos
 
     static func preparePhoto(_ source: URL, into directory: URL) throws -> Prepared {
+        try preparePhoto(source, into: directory, beforeCreateDestination: nil, afterCreateDestination: nil)
+    }
+
+    /// Test seam: observes right before creating the destination file (after pixels are decoded
+    /// into memory) and right after finalizing it (before returning to engine cleanup).
+    static func preparePhoto(
+        _ source: URL, into directory: URL,
+        beforeCreateDestination: (@Sendable () -> Void)?,
+        afterCreateDestination: (@Sendable () -> Void)? = nil
+    ) throws -> Prepared { // test seam
         guard let image = CGImageSourceCreateWithURL(source as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetCount(image) > 0,
               let properties = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
@@ -51,6 +61,7 @@ enum MediaPreparer {
         let isPNG = (CGImageSourceGetType(image) as String?) == UTType.png.identifier
         let png = alpha && isPNG
         let out = directory.appending(path: Self.name(png ? "png" : "jpg"))
+        beforeCreateDestination?() // test seam
         guard let destination = CGImageDestinationCreateWithURL(
             out as CFURL, (png ? UTType.png : UTType.jpeg).identifier as CFString, 1, nil
         ) else { throw Failure.unreadable }
@@ -58,6 +69,7 @@ enum MediaPreparer {
             destination, pixels, png ? nil : [kCGImageDestinationLossyCompressionQuality: FixedChoices.messagesPhotoQuality] as CFDictionary
         )
         guard CGImageDestinationFinalize(destination) else { throw Failure.unreadable }
+        afterCreateDestination?() // test seam
         let size = Self.size(of: out)
         guard AttachmentCipher.sealedLength(plaintextLength: size) <= FixedChoices.messagesPhotoMaxBytes else {
             try? FileManager.default.removeItem(at: out)

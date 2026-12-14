@@ -842,6 +842,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         replacingOwnMove = false
     }
 
+    /// Stops UIKit's animated offset clamp when layout makes the content shorter (`_adjustContentOffsetIfNecessary`,
+    /// 2026-12-13 trace): left running, it keeps moving the history after this screen places the offset.
+    /// Runs only when neither the person nor this screen is moving the history.
+    private func cancelAutomaticOffsetAnimation() {
+        guard hold == nil, glide == nil,
+              !collectionView.isDecelerating, !collectionView.isDragging, !collectionView.isTracking else { return }
+        stopScrollAnimation()
+    }
+
     /// After a change: following, the newest message must be at the bottom of the view. When it
     /// is not, the signpost says so (Instruments, the logs) and tests count it.
     private func checkFollow(_ change: String) {
@@ -1667,6 +1676,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             setRowsLayout()
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
+            cancelAutomaticOffsetAnimation()
             setOffset(followOffset())
             updateJump()
             if let openInterval {
@@ -1692,6 +1702,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 // Reduce Motion: Hide covers in one frame, nothing fades (with a show in the
                 // same change too: no crossfade ever draws a covered message).
                 collectionView.layoutIfNeeded()
+                cancelAutomaticOffsetAnimation()
                 settle()
                 reconfigureVisible()
             } else if settles, Motion.prefersCrossfade {
@@ -1701,6 +1712,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     UIView.performWithoutAnimation {
                         self.reconfigureVisible()
                         self.collectionView.layoutIfNeeded()
+                        self.cancelAutomaticOffsetAnimation()
                         settle()
                     }
                 }
@@ -1789,6 +1801,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 reconfigureKept(reshaped)
             } else {
                 collectionView.layoutIfNeeded()
+                cancelAutomaticOffsetAnimation()
                 settle()
                 reconfigureVisible()
             }
@@ -1817,6 +1830,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             setRowsLayout()
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
+            cancelAutomaticOffsetAnimation()
             if follows {
                 setOffset(followOffset())
                 collectionView.layoutIfNeeded()
@@ -1898,6 +1912,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             setRowsLayout()
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
+            cancelAutomaticOffsetAnimation()
             // Older messages came in above, one went away, the window slid as one came in (a long
             // chat's every new message), or the server set the order. Following, the newest message
             // stays over the composer; reading further up (or under the finger), the same message

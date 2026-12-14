@@ -254,6 +254,156 @@ import Testing
         try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.busy_message_deleted") }
         await pair.stop()
     }
+
+    /// If reading the pending forgets fails, the engine must back off and retry instead of
+    /// counting the flush as done; otherwise a message the user unsent or deleted stays on the
+    /// server's copy until an unrelated flush happens to run.
+    @Test func aFailedForgetReadIsRetriedNotCountedAsDone() async throws {
+        let pair = try await Pair.make()
+        let store = try #require(await pair.ben.engine.store)
+
+        _ = await pair.ana.send("one", in: pair.conversation)
+        try await eventually("ben settled", seconds: 30) {
+            let arrived = await pair.ben.texts(in: pair.conversation) == ["one"]
+            let uploaded = await pair.server.historyCount("ben") >= 1
+            let empty = (try? await store.read { db in try db.int("SELECT count(*) FROM history_out") == 0 }) == true
+            let flushing = await pair.ben.engine.historyFlushing
+            let scheduled = await pair.ben.engine.historyFlushScheduled
+            return arrived && uploaded && empty && !flushing && !scheduled
+        }
+
+        let before = await pair.ben.engine.historyRetryDelaysRecorded().count
+        let forgetsBefore = await pair.server.count("POST /v1/history/forget")
+        let forgetID = Crypto.random32()
+        try await store.write { db in
+            try db.execute(sql: "INSERT INTO history_forget (record_id) VALUES (?)", arguments: [forgetID])
+            try db.execute(sql: "ALTER TABLE history_forget RENAME TO history_forget_held")
+        }
+
+        await pair.ben.engine.flushHistory()
+
+        try await eventually("a failed read of the forgets was counted as done and never retried", seconds: 30) {
+            await pair.ben.engine.historyRetryDelaysRecorded().count > before
+        }
+        #expect(!(await pair.ben.engine.historyRetryTerminalForTest()), "a missing table must be retried, not a terminal stop")
+        let delays = await pair.ben.engine.historyRetryDelaysRecorded()
+        #expect(
+            delays.dropFirst(before).first == FixedChoices.messagesHistoryRetryBackoff[0],
+            "a failed read of the forgets was counted as done and never retried"
+        )
+
+        try await store.write { db in
+            try db.execute(sql: "ALTER TABLE history_forget_held RENAME TO history_forget")
+        }
+        // With the 5 ms fake sleep, retries can run the whole backoff ladder and stop before the
+        // table is renamed back. Returning to the foreground ends a non-terminal stop, then we
+        // flush once so the restored forget is posted.
+        if await pair.ben.engine.historyRetryStoppedForTest() {
+            await pair.ben.engine.setActive(false)
+            await pair.ben.engine.setActive(true)
+        }
+        await pair.ben.engine.flushHistory()
+        try await eventually("history_forget is emptied and posted to the server", seconds: 30) {
+            let empty = (try? await store.read { db in try db.int("SELECT count(*) FROM history_forget") == 0 }) == true
+            let posted = await pair.server.count("POST /v1/history/forget")
+            return empty && posted > forgetsBefore
+        }
+
+        await pair.stop()
+    }
+
+    /// If the server cannot take a forget right now, the flush pass is not done and must not
+    /// reset the flush backoff ladder; otherwise a busy database keeps retrying at the shortest
+    /// wait instead of backing off, draining the phone's battery while the forget waits.
+    @Test func aForgetTheServerDidNotTakeNeverResetsTheFlushLadder() async throws {
+        let pair = try await Pair.make()
+        let store = try #require(await pair.ben.engine.store)
+
+        _ = await pair.ana.send("one", in: pair.conversation)
+        try await eventually("ben settled", seconds: 30) {
+            let arrived = await pair.ben.texts(in: pair.conversation) == ["one"]
+            let uploaded = await pair.server.historyCount("ben") >= 1
+            let empty = (try? await store.read { db in try db.int("SELECT count(*) FROM history_out") == 0 }) == true
+            let flushing = await pair.ben.engine.historyFlushing
+            let scheduled = await pair.ben.engine.historyFlushScheduled
+            return arrived && uploaded && empty && !flushing && !scheduled
+        }
+
+        let keys = try #require(await pair.ben.engine.accountDataKeys())
+        let conversation = try #require(ID16(uuidString: pair.conversation))
+        let firstRecord = HistoryRecord.unsent(.init(
+            conversation: conversation,
+            seq: 1,
+            at: pair.clock.now,
+            author: .random(),
+            client: .random()
+        ))
+        let firstID = keys.recordID(of: firstRecord)
+        let firstPlain = try firstRecord.plaintext()
+        let firstAt = Int64(pair.clock.now)
+        let forgetID = Crypto.random32()
+        let calls = Mutex(0)
+
+        await pair.server.refuse("POST /v1/history/forget", times: 1000, status: 503, code: "unavailable")
+        try await store.write { db in
+            db.add(function: DatabaseFunction("plain_test_busy_sent", argumentCount: 0) { _ in
+                let attempt = calls.withLock { count in
+                    count += 1
+                    return count
+                }
+                if attempt == 1 || attempt == 3 { throw DatabaseError(resultCode: SQLITE_BUSY) }
+                return nil
+            })
+            try db.execute(
+                sql: "CREATE TEMP TRIGGER busy_history_sent BEFORE DELETE ON main.history_out BEGIN SELECT plain_test_busy_sent(); END"
+            )
+            try db.execute(sql: "INSERT INTO history_forget (record_id) VALUES (?)", arguments: [forgetID])
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)",
+                arguments: [firstID, firstPlain, firstAt]
+            )
+        }
+
+        // Pass 1 uploads history_out, fails its delete (call 1), and schedules a retry at backoff[0].
+        // Pass 2 (the engine's retry) deletes history_out (call 2) while the forget is refused (503).
+        await pair.ben.engine.flushHistory()
+        try await eventually("pass 2 deletes history_out and finishes", seconds: 30) {
+            let count = calls.withLock { $0 }
+            let empty = (try? await store.read { db in try db.int("SELECT count(*) FROM history_out") == 0 }) == true
+            let flushing = await pair.ben.engine.historyFlushing
+            return count >= 2 && empty && !flushing
+        }
+
+        // Pass 3 uploads another history_out row whose delete fails (call 3): the ladder must climb
+        // to backoff[1] instead of restarting at backoff[0].
+        let secondRecord = HistoryRecord.unsent(.init(
+            conversation: conversation,
+            seq: 2,
+            at: pair.clock.now,
+            author: .random(),
+            client: .random()
+        ))
+        let secondID = keys.recordID(of: secondRecord)
+        let secondPlain = try secondRecord.plaintext()
+        let secondAt = Int64(pair.clock.now)
+        try await store.write { db in
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)",
+                arguments: [secondID, secondPlain, secondAt]
+            )
+        }
+        await pair.ben.engine.flushHistory()
+
+        let delays = await pair.ben.engine.historyRetryDelaysRecorded()
+        #expect(
+            delays == [FixedChoices.messagesHistoryRetryBackoff[0], FixedChoices.messagesHistoryRetryBackoff[1]],
+            "a forget the server did not take reset the flush ladder"
+        )
+
+        await pair.server.refuse("POST /v1/history/forget", times: 0, status: 503, code: "unavailable")
+        try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.busy_history_sent") }
+        await pair.stop()
+    }
 }
 
 /// Pure ladder rules for `HistoryRetry`, without an engine or store.

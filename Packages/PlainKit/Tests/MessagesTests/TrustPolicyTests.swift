@@ -930,8 +930,12 @@ private final class GatedTransportStub: URLProtocol, @unchecked Sendable {
         guard let url = request.url else { return }
         switch request.value(forHTTPHeaderField: "X-Mode") {
         case "non200-no-eof":
-            let response = HTTPURLResponse(url: url, statusCode: 410, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
+            let response = HTTPURLResponse(
+                url: url, statusCode: 410, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/octet-stream", "Content-Length": "10485760"]
+            )!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(repeating: 0x41, count: 4096))
         case "partial-body":
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "65536"])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

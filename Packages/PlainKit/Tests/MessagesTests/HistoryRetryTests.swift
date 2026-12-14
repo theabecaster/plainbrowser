@@ -124,6 +124,10 @@ import Testing
             Array(delays.prefix(3)) == Array(FixedChoices.messagesHistoryRetryBackoff.prefix(3)),
             "a busy store was retried without backing off"
         )
+        #expect(
+            sleptInOrder(Array(FixedChoices.messagesHistoryRetryBackoff.prefix(3)), in: pair.sleeps.all),
+            "the engine never slept the backoff waits"
+        )
 
         try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.busy_history_cursor") }
         await pair.stop()
@@ -158,6 +162,10 @@ import Testing
 
         let delays = await pair.ben.engine.historyRetryDelaysRecorded()
         #expect(Array(delays.prefix(FixedChoices.messagesHistoryRetryBackoff.count)) == FixedChoices.messagesHistoryRetryBackoff)
+        #expect(
+            sleptInOrder(FixedChoices.messagesHistoryRetryBackoff, in: pair.sleeps.all),
+            "the engine never slept the backoff waits"
+        )
 
         busy.withLock { $0 = false }
 
@@ -242,4 +250,13 @@ struct HistoryRetryLadderTests {
         #expect(HistoryRetry.isTerminal(DatabaseError(resultCode: SQLITE_BUSY), fileGone: true))
         #expect(HistoryRetry.isTerminal(nil, fileGone: true))
     }
+}
+
+private func sleptInOrder(_ expected: [TimeInterval], in all: [TimeInterval]) -> Bool {
+    var next = 0
+    for value in all {
+        if next == expected.count { return true }
+        if value == expected[next] { next += 1 }
+    }
+    return next == expected.count
 }

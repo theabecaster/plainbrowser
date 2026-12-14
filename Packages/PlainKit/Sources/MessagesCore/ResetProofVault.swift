@@ -184,16 +184,19 @@ public struct ResetProofVault: Sendable {
     }
 
     /// Deletes every proof and token to ask about but the account's (nil: all of them): another
-    /// account signed in, or Delete Account.
+    /// account signed in, or Delete Account. `preserving` keeps `.toAsk` entries for tokens that
+    /// still need their proven owner (pending sign-out leftovers waiting to upload); ignored when
+    /// `account == nil` (Delete Account leaves nothing).
     /// Returns how many went.
     @discardableResult
-    public func forget(except account: ID16?) throws -> Int {
+    public func forget(except account: ID16?, preserving: Set<ID16> = []) throws -> Int {
         // A token whose account is not known yet stays until the server names it, except on
         // Delete Account (nil), which leaves nothing.
         // Each token by the name `live` keeps for it; all its names go, the hidden ones first.
         var gone = 0
         for names in Dictionary(grouping: try secrets.resetProofNames(), by: \.id).values {
             guard let kept = Self.kept(names), kept.account != account, account == nil || kept.account != Self.unknownAccount else { continue }
+            if account != nil, kept.kind == .toAsk, preserving.contains(kept.id) { continue }
             try remove(names)
             gone += 1
         }

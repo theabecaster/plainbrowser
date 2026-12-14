@@ -29,11 +29,16 @@ final class AutoFillBar: UIView {
     }
 
     var onPick: (Suggestion.Action) -> Void = { _ in }
+    /// Runs once a hide finishes without a newer show interrupting it (so the host releases the
+    /// keyboard-guide ties only after the fade completes).
+    var didHide: (() -> Void)?
     private let glass = Glass.makeView(shape: .capsule, interactive: true)
     private let scroll = UIScrollView()
     private let row = UIStackView()
     private(set) var suggestions: [Suggestion] = []
     private(set) var isShowing = false
+    /// Counts show/hide turns so an older hide animation's completion never fires for a newer one.
+    private var hideToken = 0
     /// While a card waits for Face ID: the suggestions don't take a second tap.
     var isBusy = false {
         didSet {
@@ -159,6 +164,7 @@ final class AutoFillBar: UIView {
     /// from behind the keyboard, so it never passes over what the page moved clear of it.
     func show(rising lift: CGFloat = 0, alongside: (() -> Void)? = nil) {
         guard !isShowing else { return }
+        hideToken &+= 1
         isShowing = true
         isHidden = false
         Signposts.signposter.emitEvent(Signposts.autoFillBar, "show")
@@ -172,12 +178,16 @@ final class AutoFillBar: UIView {
 
     func hide(animated: Bool = true) {
         isBusy = false
-        guard isShowing else { return }
+        guard isShowing || (!animated && !isHidden) else { return }
+        let wasShowing = isShowing
         isShowing = false
-        Signposts.signposter.emitEvent(Signposts.autoFillBar, "hide")
+        hideToken &+= 1
+        let token = hideToken
+        if wasShowing { Signposts.signposter.emitEvent(Signposts.autoFillBar, "hide") }
         let finish = { [weak self] in
-            guard let self, !isShowing else { return }
+            guard let self, !isShowing, self.hideToken == token else { return }
             isHidden = true
+            didHide?()
         }
         guard animated else {
             alpha = 0

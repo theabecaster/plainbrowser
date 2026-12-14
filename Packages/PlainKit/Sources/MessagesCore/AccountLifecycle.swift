@@ -1210,6 +1210,24 @@ public enum AccountLifecycle {
             guard let record = state.pendingDeletes[deleted] else { return false }
             return !isLocallyErased(for: deleted, record: record, in: state)
         }
+        let listed: Set<ID16> = listUnreadable ? [] : Set(state.pendingList)
+        // A confirmed switch from a live old session keeps its token pending (and saves its
+        // leftovers) before `.erase`, so a crash leaves either the old state or an interrupted
+        // Sign Out with leftovers on disk.
+        var keptOldID: ID16?
+        if eraseOldAccount, pendingEraseAccounts.isEmpty, !state.pendingFolderErase,
+           let s = state.session, !s.invalid,
+           let old = state.sessionItemTokenID, old != tokenID
+        {
+            keptOldID = old
+            if state.pendingItems.contains(old) {
+                if !listUnreadable, !listed.contains(old) {
+                    steps.append(PlannedStep(.listOrphan(old), onFailure: .abort))
+                }
+            } else {
+                steps.append(PlannedStep(.keepPending(old), onFailure: .abort))
+            }
+        }
         var epoch = state.sessionEpoch
         // Finish any owed pending-delete folder erase (design §13 [r30, r31]), an account switch's
         // old-account erase, an incomplete non-delete folder erase (C6/A5), or a recognized
@@ -1246,8 +1264,7 @@ public enum AccountLifecycle {
         }
         // Any live unlisted vault token (e.g. an earlier Sign Out whose `.keepPending` failed) is
         // copied to `.signOutToken` before `.forget(except:)` deletes other accounts' vault entries.
-        let listed: Set<ID16> = listUnreadable ? [] : Set(state.pendingList)
-        for id in liveUnlistedTokens(in: state, excluding: listed) where id != tokenID {
+        for id in liveUnlistedTokens(in: state, excluding: listed) where id != tokenID && id != keptOldID {
             if state.pendingItems.contains(id) {
                 if !listUnreadable {
                     steps.append(PlannedStep(.listOrphan(id), onFailure: .continueAndOwe))

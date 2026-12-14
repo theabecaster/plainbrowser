@@ -83,6 +83,41 @@ import Testing
         ])
     }
 
+    @Test func confirmSwitchFromLiveSessionKeepsOldTokenPendingBeforeEraseAndWriteSession() {
+        let state = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t1,
+            checkTokenID: Self.t2,
+            vault: [Self.t3: .init(.proof, Self.a)],
+            sessionEpoch: 2
+        )
+        let expectedErase = AccountLifecycle.EraseExpectation(
+            account: Self.a,
+            sessionItemTokenID: Self.t1,
+            sessionFileTokenID: Self.t1,
+            sessionEpoch: 2
+        )
+        let steps = AccountLifecycle.plan(state, .confirmSwitch(to: Self.b, tokenID: Self.t4))
+        #expect(steps == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.ensureHeld(Self.t1), onFailure: .abort),
+            .init(.ensureHeld(Self.t2), onFailure: .abort),
+            .init(.keepPending(Self.t1), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: expectedErase), onFailure: .abort),
+            .init(.checkJoinedKeyNotes(account: Self.b), onFailure: .abort),
+            .init(.writeSession(account: Self.b, tokenID: Self.t4, expectedEpoch: 3), onFailure: .abort),
+            .init(.releaseCheck(expectedTokenID: Self.t2, expectedEpoch: 4), onFailure: .continueAndOwe),
+            .init(.forget(except: Self.b, expectedEpoch: 4), onFailure: .continueAndOwe),
+        ])
+        let ensureIdx = steps.firstIndex { $0 == .init(.ensureHeld(Self.t1), onFailure: .abort) }!
+        let keepIdx = steps.firstIndex { $0 == .init(.keepPending(Self.t1), onFailure: .abort) }!
+        let eraseIdx = steps.firstIndex { $0 == .init(.erase(deleteAccountKey: false, expected: expectedErase), onFailure: .abort) }!
+        let writeIdx = steps.firstIndex { $0 == .init(.writeSession(account: Self.b, tokenID: Self.t4, expectedEpoch: 3), onFailure: .abort) }!
+        #expect(ensureIdx < keepIdx)
+        #expect(keepIdx < eraseIdx)
+        #expect(eraseIdx < writeIdx)
+    }
+
     @Test func signOutProtectsTokensBeforeKeepPendingEraseAndReleaseCheck() {
         let liveState = AccountLifecycle.State(
             session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true),

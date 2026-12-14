@@ -35,6 +35,9 @@ final class HiddenItemsUIState: Observable {
         }
     }
     lazy var bar = HideItemsBar()
+    /// Tie to the root view's keyboard guide: active only while the bar shows (an active tie to it
+    /// binds the root view's layout to keyboard animations).
+    var keyboardTie: NSLayoutConstraint?
 }
 
 extension BrowserViewController {
@@ -154,7 +157,7 @@ extension BrowserViewController {
         }
     }
 
-    private func leaveHidingItems() {
+    func leaveHidingItems(animated: Bool = true) {
         hiddenItemsUI.session = nil
         hiddenItemsUI.isStarting = false
         hiddenItemsUI.tabID = nil
@@ -162,8 +165,11 @@ extension BrowserViewController {
         hiddenItemsUI.taps = nil
         if let observer = hiddenItemsUI.resignObserver { NotificationCenter.default.removeObserver(observer) }
         hiddenItemsUI.resignObserver = nil
-        hiddenItemsUI.bar.hide()
         hiddenItemsUI.isBarShown = false
+        hiddenItemsUI.bar.hide(animated: animated)
+        if hiddenItemsUI.bar.isHidden {
+            hiddenItemsUI.keyboardTie?.isActive = false
+        }
         setChromeHiddenForFind(false)
         updateButtons()
     }
@@ -183,27 +189,40 @@ extension BrowserViewController {
         if !stays { endHidingItems(keep: true) }
     }
 
-    private func showHideItemsBar() {
+    func showHideItemsBar() {
         let bar = hiddenItemsUI.bar
         if bar.superview == nil {
             bar.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(bar)
+            // Rests at the safe area's bottom while hidden and untied so layout is never ambiguous.
+            let rest = bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.s)
+            rest.priority = .defaultLow
+            // Active only while the bar shows: a tie to the root view's keyboard guide binds the
+            // root view's layout to keyboard animations.
+            hiddenItemsUI.keyboardTie = bar.bottomAnchor.constraint(
+                equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s
+            )
             NSLayoutConstraint.activate([
                 bar.centerXAnchor.constraint(equalTo: chromeRow.centerXAnchor),
                 bar.widthAnchor.constraint(equalTo: chromeRow.widthAnchor),
-                bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s),
+                rest,
                 bar.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.rowHeight),
             ])
             bar.onCancel = { [weak self] in self?.endHidingItems(keep: false) }
             bar.onDone = { [weak self] in self?.endHidingItems(keep: true) }
+            bar.didHide = { [weak self] in
+                guard let self, !self.hiddenItemsUI.isBarShown else { return }
+                self.hiddenItemsUI.keyboardTie?.isActive = false
+            }
         }
+        hiddenItemsUI.keyboardTie?.isActive = true
         view.bringSubviewToFront(bar)
         bar.setPrivate(currentTab?.isPrivate == true)
         bar.setCount(0)
         // The bar stands aside as it does for Find, and the pick bar takes its place.
         setChromeHiddenForFind(true)
-        bar.show()
         hiddenItemsUI.isBarShown = true
+        bar.show()
         updateButtons()
     }
 }
@@ -213,11 +232,16 @@ extension BrowserViewController {
 final class HideItemsBar: UIView {
     var onCancel: () -> Void = {}
     var onDone: () -> Void = {}
+    /// Runs once a hide finishes without a newer show interrupting it (so the host releases the
+    /// keyboard-guide tie only after the fade completes).
+    var didHide: (() -> Void)?
     private let glass = Glass.makeView(shape: .capsule, interactive: true)
     private let label = UILabel()
     private let cancel = UIButton(type: .system)
     private let done = UIButton(type: .system)
     private(set) var isShowing = false
+    /// Counts show/hide turns so an older hide animation's completion never fires for a newer one.
+    private var hideToken = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -336,6 +360,7 @@ final class HideItemsBar: UIView {
     /// under Reduce Motion).
     func show() {
         guard !isShowing else { return }
+        hideToken &+= 1
         isShowing = true
         isHidden = false
         if !Motion.prefersCrossfade { transform = CGAffineTransform(translationX: 0, y: 12) }
@@ -347,16 +372,24 @@ final class HideItemsBar: UIView {
     }
 
     /// Leaves as the toast does: a quick fade, 8 pt down.
-    func hide() {
-        guard isShowing else { return }
+    func hide(animated: Bool = true) {
+        guard isShowing || (!animated && !isHidden) else { return }
         isShowing = false
+        hideToken &+= 1
+        let token = hideToken
+        let finish = { [weak self] in
+            guard let self, !isShowing, self.hideToken == token else { return }
+            isHidden = true
+            didHide?()
+        }
+        guard animated else {
+            alpha = 0
+            return finish()
+        }
         Motion.animate(Motion.quick, changes: {
             self.alpha = 0
             if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }
-        }, completion: { [weak self] in
-            guard let self, !isShowing else { return }
-            isHidden = true
-        })
+        }, completion: finish)
     }
 }
 

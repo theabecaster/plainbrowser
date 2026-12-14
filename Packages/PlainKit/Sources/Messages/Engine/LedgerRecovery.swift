@@ -393,42 +393,77 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: Recovery execution (exact order: flush -> move aside -> worst case -> rewrite -> reset)
+    // MARK: Recovery execution (exact order: flush/capture -> move aside -> save leftovers & worst case -> rewrite -> reset)
+
+    /// Result of step 1's best-effort history flush and leftovers capture before a store erase.
+    enum RecoveryCapture: Sendable {
+        case nothing
+        case captured(SignOutLeftovers?)
+        case storeMismatch
+        case failed
+    }
 
     /// Step 1 of recovery: best-effort flush of unsent `history_out` rows to the server using the
-    /// engine's existing `flushHistory()` path, bounded by `config.signOutFlushWait`. A flush
-    /// failure or no session never blocks recovery.
-    private func flushHistoryBestEffortForLedgerRecovery(file: RecoverableLedgerFile) async {
+    /// engine's existing `flushHistory()` path, bounded by `config.signOutFlushWait`, followed by
+    /// capturing remaining unsent account data into sealed leftovers before closing the store.
+    private func flushHistoryBestEffortForLedgerRecovery(
+        file: RecoverableLedgerFile,
+        captureLeftovers: Bool = true
+    ) async -> RecoveryCapture {
         guard let directory = config.directory,
               let stored = current.stored,
-              stored.enrolled,
               !stored.invalid,
               !stored.banned,
-              let account = ID16(uuidString: stored.accountID),
-              let device = stored.deviceID.flatMap(ID16.init(uuidString:))
+              let account = ID16(uuidString: stored.accountID)
         else {
             Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_no_session")
-            return
+            return .nothing
+        }
+        if !stored.enrolled, !captureLeftovers {
+            Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_not_enrolled")
+            return .nothing
         }
         let rawToken: Data
         switch config.secrets.readThreeWay(.session) {
         case .present(let data):
             rawToken = data
-        case .absent, .unreadable:
+        case .absent:
             Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_no_token")
-            return
+            return .nothing
+        case .unreadable(let error):
+            Self.logFailure("messages.ledgerRecovery", error)
+            Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_no_token")
+            return .failed
+        }
+        guard let tokenID = AccountLifecycle.tokenID(of: rawToken),
+              let expectedTokenID = stored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
+              tokenID == expectedTokenID
+        else {
+            Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_token_mismatch")
+            return .failed
         }
         let deviceKey: DeviceKey
         do {
             guard let loaded = try config.secrets.deviceKey() else {
                 Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_no_device_key")
-                return
+                return .nothing
             }
             deviceKey = loaded
         } catch {
             Self.logFailure("messages.ledgerRecovery", error)
             Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_no_device_key")
-            return
+            return .failed
+        }
+        switch FileRead.stat(at: directory.appending(path: "messages.sqlite")) {
+        case .absent:
+            Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_store_unavailable")
+            return .nothing
+        case .unreadable(let error):
+            Self.logFailure("messages.ledgerRecovery", error)
+            Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_store_unavailable")
+            return .failed
+        case .present:
+            break
         }
         let rawStore: MessagesStore
         do {
@@ -436,24 +471,29 @@ extension MessagesEngine {
         } catch {
             Self.logFailure("messages.ledgerRecovery", error)
             Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_store_unavailable")
-            return
+            return .failed
         }
-        let verified: Bool
+        let verifiedDevice: ID16?
         do {
             let row = try await rawStore.read { db in
-                try Row.fetchOne(db, sql: "SELECT account_id, device_key_hash FROM account WHERE id = 1")
-                    .map { (accountID: $0["account_id"] as String?, keyHash: $0["device_key_hash"] as Data?) }
+                try Row.fetchOne(db, sql: "SELECT account_id, device_id, device_key_hash FROM account WHERE id = 1")
+                    .map { (accountID: $0["account_id"] as String?, deviceID: $0["device_id"] as String?, keyHash: $0["device_key_hash"] as Data?) }
             }
-            verified = row?.accountID == account.uuidString
+            let verified = row?.accountID == account.uuidString
                 && row?.keyHash == Crypto.sha256(deviceKey.publicKey.raw).raw
+            verifiedDevice = verified
+                ? (stored.deviceID.flatMap(ID16.init(uuidString:)) ?? row?.deviceID.flatMap(ID16.init(uuidString:)))
+                : nil
         } catch {
+            rawStore.close()
             Self.logFailure("messages.ledgerRecovery", error)
-            verified = false
+            Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_store_unavailable")
+            return .failed
         }
-        guard verified else {
+        guard let device = verifiedDevice else {
             rawStore.close()
             Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_store_mismatch")
-            return
+            return .storeMismatch
         }
 
         let flushKey = current.key
@@ -464,6 +504,10 @@ extension MessagesEngine {
         let savedDataKeys = current.dataKeys
         let savedAccountKey = current.cachedAccountKey
         let savedPrekeyCache = current.prekeyCache
+        let savedTrust = current.trust
+        let savedLastSettings = current.lastSettings
+        let savedProfilePhoto = current.profilePhoto
+        let savedProfilePhotoLoaded = current.profilePhotoLoaded
         let sessionStore = SessionStore(base: rawStore)
         current.store = sessionStore
         current.token = Base64URL.encode(rawToken)
@@ -472,6 +516,10 @@ extension MessagesEngine {
         current.dataKeys = nil
         current.cachedAccountKey = nil
         current.prekeyCache = [:]
+        current.trust = [:]
+        current.lastSettings = nil
+        current.profilePhoto = nil
+        current.profilePhotoLoaded = false
 
         let retryFlushID = UUID()
         activeSignOutRetryFlushes.insert(retryFlushID)
@@ -487,36 +535,70 @@ extension MessagesEngine {
                 current.dataKeys = savedDataKeys
                 current.cachedAccountKey = savedAccountKey
                 current.prekeyCache = savedPrekeyCache
+                current.trust = savedTrust
+                current.lastSettings = savedLastSettings
+                current.profilePhoto = savedProfilePhoto
+                current.profilePhotoLoaded = savedProfilePhotoLoaded
             }
         }
 
-        let flush = MessagesEngine.$bound.withValue(flushKey) {
-            MessagesEngine.$signOutRetry.withValue(true) {
-                MessagesEngine.$signOutRetryFlushID.withValue(retryFlushID) {
-                    Task { await self.flushHistory(evenIfStopped: true) }
+        if stored.enrolled {
+            _ = await MessagesEngine.$bound.withValue(flushKey) {
+                await self.pin(of: account)
+            }
+
+            let flush = MessagesEngine.$bound.withValue(flushKey) {
+                MessagesEngine.$signOutRetry.withValue(true) {
+                    MessagesEngine.$signOutRetryFlushID.withValue(retryFlushID) {
+                        Task { await self.flushHistory(evenIfStopped: true, flushSessionLeftovers: false) }
+                    }
                 }
             }
-        }
-        let wait = config.signOutFlushWait
-        var deadline: Task<Void, Never>?
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let first = RecoveryFirstToEnd(done)
-            Task { await flush.value; first.end() }
-            deadline = Task {
-                try? await Task.sleep(for: .seconds(wait))
-                first.end()
+            let wait = config.signOutFlushWait
+            var deadline: Task<Void, Never>?
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                let first = RecoveryFirstToEnd(done)
+                Task { await flush.value; first.end() }
+                deadline = Task {
+                    try? await Task.sleep(for: .seconds(wait))
+                    first.end()
+                }
             }
+            deadline?.cancel()
+            Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "done")
+        } else {
+            Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_not_enrolled")
         }
-        deadline?.cancel()
-        Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "done")
+
+        guard captureLeftovers else {
+            return .nothing
+        }
+        guard current.key == flushKey, current.live else {
+            return .nothing
+        }
+        do {
+            let leftovers = try await MessagesEngine.$bound.withValue(flushKey) {
+                if self.current.trust[account] == nil {
+                    _ = await self.pin(of: account)
+                }
+                return try await self.accountDataLeftovers(strict: true)
+            }
+            return .captured(leftovers)
+        } catch {
+            Self.logFailure("messages.ledgerRecovery", error)
+            return .failed
+        }
     }
 
     /// Erases local Messages data (`messages.sqlite`, `-wal`, `-shm`, `Attachments`,
     /// `profile-photo.jpg`, `scratch`, `Transfers`, and shared trust caches) while keeping
-    /// `session.json`, Keychain `.session`, Keychain account keys, and any remembered Sign Out
-    /// intent intact. Resets `stored.enrolled` to `false` (preserving `deviceID`, `tokenID`, and
-    /// join checkpoints) so Messages reloads from the server like a fresh install that is already
-    /// signed in. Returns `true` only when every removal, absence check, and session save succeeds.
+    /// `session.json`, Keychain `.session`, Keychain account keys, sealed leftovers files
+    /// (`signout-*.json`), and any remembered Sign Out intent intact. Callers durably capture
+    /// unsent account data into leftovers before calling this (except when the store cannot be
+    /// attributed to this phone's session and device key). Resets `stored.enrolled` to `false`
+    /// (preserving `deviceID`, `tokenID`, and join checkpoints) so Messages reloads from the
+    /// server like a fresh install that is already signed in. Returns `true` only when every
+    /// removal, absence check, and session save succeeds.
     private func eraseLocalMessagesDataKeepingSession() -> Bool {
         let key = current.key
         let oldStore = current.store
@@ -686,9 +768,11 @@ extension MessagesEngine {
             }
         }
 
+        let capture: RecoveryCapture
         if needsMoveAside {
-            // Step 1: Flush unsent `history_out` rows to the server first, best effort.
-            await flushHistoryBestEffortForLedgerRecovery(file: file)
+            // Step 1: Flush unsent history rows to the server first, best effort, and capture
+            // remaining unsent account data into sealed leftovers.
+            capture = await flushHistoryBestEffortForLedgerRecovery(file: file)
 
             // Persist the content-free recovery-in-progress marker BEFORE step 2's rename so any
             // crash after the rename resumes from `.damaged` instead of treating absence as empty.
@@ -722,18 +806,21 @@ extension MessagesEngine {
             #endif
         } else {
             Self.logLedgerRecovery(file: file.logName, step: "resume", outcome: "from_damaged")
+            capture = await flushHistoryBestEffortForLedgerRecovery(file: file)
             if let hook = ledgerRecoveryBeforeEraseForTest {
                 await hook()
             }
         }
 
-        // Step 3: Apply worst case for unknown entries — erase local Messages DATA while keeping
-        // the signed-in session (`session.json` and Keychain `.session`), so Messages reloads from
-        // the server like a fresh install that is already signed in. Never queue a live session's
-        // token as a pending sign-out.
-        // If a remembered owner-bound Sign Out intent exists, verify its matching `.session` token
-        // is readable and durably retained in `.signOutToken` before erasing; otherwise defer and
-        // keep the intent and recovery marker for the next boot.
+        // Step 3: Apply worst case for unknown entries — durably save any captured unsent account
+        // data into sealed leftovers under the owning token id (remembered Sign Out's token id,
+        // BEFORE writing `.signOutToken`, or the live session's token id), then erase local
+        // Messages DATA while keeping `session.json` and Keychain `.session` so Messages reloads
+        // from the server like a fresh install that is already signed in. Never queue a live
+        // session's token as a pending sign-out.
+        // If capture or saving leftovers fails, defer and keep the recovery marker for the next
+        // boot. A store whose account row does not match this phone's session and device key is
+        // erased without capture (no token this phone holds may send those rows).
         if sessionFileUnreadable || pendingSignOutIntentUnreadable {
             Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_unreadable_state")
             return
@@ -744,9 +831,29 @@ extension MessagesEngine {
             Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
             return
         }
+        let capturedLeftovers: SignOutLeftovers?
+        let hasCaptured: Bool
+        switch capture {
+        case .nothing:
+            capturedLeftovers = nil
+            hasCaptured = false
+        case .captured(let left):
+            capturedLeftovers = left
+            hasCaptured = true
+        case .storeMismatch:
+            // Those rows belong to no token this phone holds (docs/decisions.md,
+            // "Damaged-ledger recovery erases a store it cannot attribute").
+            Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "skipped_store_mismatch")
+            capturedLeftovers = nil
+            hasCaptured = false
+        case .failed:
+            Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_failed")
+            return
+        }
         if signOutQuarantined {
             guard let intent = cachedPendingSignOutIntent,
-                  let intentTokenID = Hex.decode(intent.tokenID).flatMap(ID16.init)
+                  let intentTokenID = Hex.decode(intent.tokenID).flatMap(ID16.init),
+                  let intentAccount = ID16(uuidString: intent.accountID)
             else {
                 Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
                 return
@@ -754,6 +861,22 @@ extension MessagesEngine {
             switch config.secrets.readThreeWay(.session) {
             case .present(let raw):
                 guard let tokenID = AccountLifecycle.tokenID(of: raw), tokenID == intentTokenID else {
+                    Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
+                    return
+                }
+                if hasCaptured {
+                    do {
+                        try saveLeftovers(merging: capturedLeftovers, id: intentTokenID, expectedAccount: intent.accountID)
+                    } catch {
+                        Self.logFailure("messages.ledgerRecovery", error)
+                        Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
+                        return
+                    }
+                }
+                do {
+                    try vault.record(raw, .unknown(intentAccount), nowMs: nowMs)
+                } catch {
+                    Self.logFailure("messages.resetProof", error)
                     Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
                     return
                 }
@@ -765,12 +888,59 @@ extension MessagesEngine {
                     return
                 }
             case .absent:
-                guard case .present = config.secrets.readThreeWay(.signOutToken(intentTokenID)) else {
+                guard case .present(let raw) = config.secrets.readThreeWay(.signOutToken(intentTokenID)) else {
+                    Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
+                    return
+                }
+                if hasCaptured {
+                    do {
+                        try saveLeftovers(merging: capturedLeftovers, id: intentTokenID, expectedAccount: intent.accountID)
+                    } catch {
+                        Self.logFailure("messages.ledgerRecovery", error)
+                        Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
+                        return
+                    }
+                }
+                do {
+                    try vault.record(raw, .unknown(intentAccount), nowMs: nowMs)
+                } catch {
+                    Self.logFailure("messages.resetProof", error)
                     Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
                     return
                 }
             case .unreadable:
                 Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
+                return
+            }
+        } else if hasCaptured {
+            guard let storedAccount = current.stored?.accountID else {
+                Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
+                return
+            }
+            let liveTokenID: ID16
+            switch config.secrets.readThreeWay(.session) {
+            case .present(let raw):
+                guard let tokenID = AccountLifecycle.tokenID(of: raw),
+                      let expectedTokenID = current.stored?.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
+                      tokenID == expectedTokenID
+                else {
+                    Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
+                    return
+                }
+                liveTokenID = tokenID
+            case .absent, .unreadable:
+                Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
+                return
+            }
+            var liveLeftovers = capturedLeftovers
+            if liveLeftovers != nil {
+                liveLeftovers?.liveOwned = true
+            }
+            do {
+                try saveLeftovers(merging: liveLeftovers, id: liveTokenID, expectedAccount: storedAccount)
+            } catch {
+                Self.logFailure("messages.ledgerRecovery", error)
+                Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
                 return
             }
         }
@@ -889,7 +1059,7 @@ extension MessagesEngine {
 
         if needsMoveAside {
             // Step 1: Flush unsent `history_out` rows to the server first, best effort.
-            await flushHistoryBestEffortForLedgerRecovery(file: file)
+            _ = await flushHistoryBestEffortForLedgerRecovery(file: file, captureLeftovers: false)
 
             // Persist the content-free recovery-in-progress marker BEFORE step 2's rename so any
             // crash after the rename resumes from `.damaged` instead of treating absence as empty.

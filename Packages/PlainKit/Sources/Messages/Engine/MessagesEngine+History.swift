@@ -120,13 +120,16 @@ extension MessagesEngine {
     /// there let Sign Out read what is left while that pass was still sending it. A call from a
     /// pass's own work only asks: waiting would wait for itself.
     /// With `evenIfStopped`, Sign Out's last flush runs even after history stopped.
-    func flushHistory(evenIfStopped: Bool = false) async {
+    /// `flushSessionLeftovers` is false during Sign Out and ledger recovery, which take over
+    /// any existing leftovers file by merging instead of uploading it early.
+    func flushHistory(evenIfStopped: Bool = false, flushSessionLeftovers: Bool = true) async {
         guard let s = scope else { return }
         if s.historyRetry.stopped, !evenIfStopped { return }
         let key = s.key
         if s.historyFlushing {
             s.historyFlushAgain = true
             if evenIfStopped { s.historyFlushForceAgain = true }
+            if flushSessionLeftovers { s.historyFlushSessionLeftoversAgain = true }
             if HistoryPass.flushing { return }
             let pass = s.historyFlushPasses &+ 1
             await withCheckedContinuation { s.historyFlushWaiters.append((pass: pass, done: $0)) }
@@ -134,19 +137,26 @@ extension MessagesEngine {
         }
         s.historyFlushing = true
         await Self.$bound.withValue(key) {
+            var runSessionLeftovers = flushSessionLeftovers
             repeat {
                 guard let s = scope else { return }
                 s.historyFlushAgain = false
                 s.historyFlushForceAgain = false
+                s.historyFlushSessionLeftoversAgain = false
                 s.historyFlushPasses &+= 1
-                await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
+                let flushLeftoversThisPass = runSessionLeftovers
+                await HistoryPass.$flushing.withValue(true) {
+                    await flushHistoryOnce(flushSessionLeftovers: flushLeftoversThisPass)
+                }
                 guard let s = scope else { return }
+                runSessionLeftovers = s.historyFlushSessionLeftoversAgain
                 let pass = s.historyFlushPasses
                 let stop = s.historyRetry.stopped && !s.historyFlushForceAgain
                 let ended = stop ? s.historyFlushWaiters : s.historyFlushWaiters.filter { $0.pass <= pass }
                 if stop {
                     s.historyFlushWaiters.removeAll()
                     s.historyFlushAgain = false
+                    s.historyFlushSessionLeftoversAgain = false
                 } else {
                     s.historyFlushWaiters.removeAll { $0.pass <= pass }
                 }
@@ -166,8 +176,12 @@ extension MessagesEngine {
     /// session only. A pass that outlives a Sign Out (Sign Out waits for it at most
     /// `messagesSignOutFlushWait`) stops at its next step, so it never seals with one account's
     /// keys into another's store or log.
-    private func flushHistoryOnce() async {
+    private func flushHistoryOnce(flushSessionLeftovers: Bool) async {
         guard let s = scope, let startStore = s.store, let keys = accountDataKeys() else { return }
+        if flushSessionLeftovers {
+            await flushCurrentSessionLeftovers()
+            guard s.live, startStore.sameLease(s.store) else { return }
+        }
         // Forgetting first, whatever happens to uploads: an unsend must not wait on a full log.
         let forgetsOK = await flushForgets(startStore)
         guard s.live, let seedStore = s.store, startStore.sameLease(seedStore) else { return }
@@ -219,6 +233,88 @@ extension MessagesEngine {
             if !broken.isEmpty { break }
         }
         if forgetsOK { scope?.historyRetry.succeeded(.flush) }
+    }
+
+    /// Sends any leftovers file kept for the current live session's token id (for example,
+    /// unsent history, settings, or profile captured before damaged-ledger recovery erased the
+    /// store). Sends settings and profile only when `liveOwned == true`; otherwise sends records
+    /// and forgets only, leaving any settings/profile in the file untouched for a later Sign Out
+    /// to replace.
+    private func flushCurrentSessionLeftovers() async {
+        guard !flushingSessionLeftovers else { return }
+        guard let s = scope,
+              s.live,
+              !signOutQuarantined,
+              let stored = s.stored,
+              !stored.invalid,
+              !stored.banned,
+              let currentToken = s.token,
+              let rawToken = Base64URL.decode(currentToken),
+              let tokenID = AccountLifecycle.tokenID(of: rawToken)
+        else { return }
+        guard hasLeftovers(tokenID) else { return }
+
+        flushingSessionLeftovers = true
+        defer { flushingSessionLeftovers = false }
+
+        let loaded: SignOutLeftovers
+        do {
+            guard let read = try readLeftovers(tokenID) else { return }
+            loaded = read
+        } catch {
+            Self.logFailure("messages.historyLeftovers", error)
+            return
+        }
+        guard loaded.account == stored.accountID else { return }
+
+        let sendSettingsAndProfile = loaded.liveOwned == true
+        var sending = loaded
+        if !sendSettingsAndProfile {
+            sending.settings = []
+            sending.settingsKnown = nil
+            sending.profile = nil
+        }
+        guard !sending.isEmpty else { return }
+
+        let sent = await flushLeftovers(&sending, token: currentToken)
+
+        // Only update or remove the file if this exact live session still owns it.
+        guard s.live, current.key == s.key, s.token == currentToken, !signOutQuarantined else { return }
+        var remaining = loaded
+        remaining.records = sent ? [] : sending.records
+        remaining.forget = sent ? [] : sending.forget
+        if sendSettingsAndProfile {
+            remaining.settings = sent ? [] : sending.settings
+            remaining.settingsKnown = sent ? nil : sending.settingsKnown
+            remaining.profile = sent ? nil : sending.profile
+            if remaining.settings.isEmpty && remaining.profile == nil {
+                remaining.liveOwned = nil
+            }
+        }
+        if remaining == loaded { return }
+        do {
+            try saveLeftovers(remaining.isEmpty ? nil : remaining, id: tokenID)
+        } catch {
+            Self.logFailure("messages.historyLeftovers", error)
+        }
+        if sendSettingsAndProfile {
+            let key = s.key
+            let sentSettings = !loaded.settings.isEmpty && remaining.settings.isEmpty
+            let sentProfile = loaded.profile != nil && remaining.profile == nil
+            if sentSettings || sentProfile {
+                MessagesEngine.$bound.withValue(nil) {
+                    LifecycleGateContext.$heldEngines.withValue([]) {
+                        _ = Task { [weak self] in
+                            guard let self else { return }
+                            await self.inSession(key) {
+                                if sentSettings { await self.syncSettings() }
+                                if sentProfile { await self.syncProfile(force: true) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// True when every forget waiting went up (or none waited); false when a read or write failed

@@ -459,6 +459,7 @@ final class AccountSession {
     var historyFlushing = false
     var historyFlushAgain = false
     var historyFlushForceAgain = false
+    var historyFlushSessionLeftoversAgain = false
     /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
     var historyFlushPasses: UInt64 = 0
     var historyFlushWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []

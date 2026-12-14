@@ -161,10 +161,15 @@ extension MessagesEngine {
             // Deleted meanwhile, or the picked files were gone: nothing goes, and no copy stays.
             for c in copies { try? FileManager.default.removeItem(at: outgoing.appending(path: c.name)) }
             // Lost, the message stays with its items missing; its upload fails it ("Not Delivered").
-            await store.attempt("messages.dropUncopiedMedia") { db -> Void in
+            let dropped = await store.attempt("messages.dropUncopiedMedia") { db -> Bool in
                 let conversation = try db.int("SELECT conversation_id FROM message WHERE id = ?", [messageRow])
                 try db.execute(sql: "DELETE FROM message WHERE id = ? AND client_id = ?", arguments: [messageRow, client.bytes])
+                let removed = db.changesCount > 0
                 if let conversation { try Self.relist(conversation, in: db) }
+                return removed
+            }
+            if dropped == true {
+                emit(.messagesCommitted(conversationIDs: [conversation.uuidString], removedMessages: Self.removedMessageUUIDs([conversation: [client]])))
             }
             await sweepAttachmentFiles()
             await publishAll()

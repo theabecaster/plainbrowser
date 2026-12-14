@@ -72,7 +72,7 @@ extension MessagesFixtureModel {
     /// messages come or go (the history's length), as a store keeps its index on write; an edit,
     /// a pin or a download changes no place, and a read, found or not, costs the same whatever
     /// the chat holds (review code-15, code-16).
-    private func historyMessage(_ id: UUID, in conversation: UUID) -> ChatMessage? {
+    func historyMessage(_ id: UUID, in conversation: UUID) -> ChatMessage? {
         guard let messages = history[conversation] else { return nil }
         if historyPlaces[conversation]?.count != messages.count {
             historyPlaces[conversation] = (messages.count, Dictionary(messages.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { _, last in last }))
@@ -117,6 +117,40 @@ extension MessagesFixtureModel {
     public func galleryRevision(of conversation: UUID) -> Int {
         // A message more or fewer (a send, an Undo Send) reads again too.
         (galleryRevisions[conversation] ?? 0) &+ (history[conversation]?.count ?? 0) &* 1_000_003
+    }
+
+    /// Maximum number of removal entries retained per conversation in `galleryRemovals`.
+    nonisolated static let galleryRemovalLogLimit = 256
+
+    func recordGalleryRemoval(messages: [UUID] = [], items: [String] = [], in conversation: UUID) {
+        guard !messages.isEmpty || !items.isEmpty else { return }
+        let seq = (galleryRemovalSeq[conversation] ?? 0) + 1
+        galleryRemovalSeq[conversation] = seq
+        var log = galleryRemovals[conversation] ?? []
+        log.append((seq: seq, messages: messages, items: items))
+        if log.count > Self.galleryRemovalLogLimit {
+            log.removeFirst(log.count - Self.galleryRemovalLogLimit)
+        }
+        galleryRemovals[conversation] = log
+    }
+
+    public func galleryRemoved(in conversation: UUID, since cursor: Int?) -> ChatGalleryRemoved {
+        let current = galleryRemovalSeq[conversation] ?? 0
+        guard let cursor, cursor < current else {
+            return ChatGalleryRemoved(cursor: current)
+        }
+        guard let log = galleryRemovals[conversation], let oldest = log.first?.seq else {
+            return ChatGalleryRemoved(cursor: current, overflowed: true)
+        }
+        let overflowed = oldest > cursor + 1
+        var messages = Set<UUID>()
+        var items = Set<String>()
+        for entry in log.reversed() {
+            guard entry.seq > cursor else { break }
+            messages.formUnion(entry.messages)
+            items.formUnion(entry.items)
+        }
+        return ChatGalleryRemoved(cursor: current, messages: messages, items: items, overflowed: overflowed)
     }
 
     public func loadGalleryItem(_ item: ChatGalleryItem, in conversation: UUID) {

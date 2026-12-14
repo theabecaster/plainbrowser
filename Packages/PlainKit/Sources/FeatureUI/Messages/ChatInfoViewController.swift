@@ -98,8 +98,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// once the read again lands, as no new cell may come on screen to ask again.
         var moreAsked = false
         /// The model's `galleryRevision` captured before this tab's loaded items were read (`-1`
-        /// before any load). Any newer live revision means items here may have been unsent.
+        /// before any load).
         var readRevision = -1
+        /// The model's removal-delta cursor captured before this tab's loaded items were read
+        /// (`-1` before any load), used to clear resolved entries from `goneSinceApplied`.
+        var readRemovalCursor = -1
         #if DEBUG
         var releaseProbeForTest: ReleaseProbeForTest?
         #endif
@@ -146,17 +149,41 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
     private var byID: [String: ChatGalleryItem] = [:]
+    /// Each listed message's gallery item ids (`ListPlan.byMessage`), built off main so message
+    /// removals map to gallery item ids in O(ids) on main.
+    private var byMessage: [UUID: [String]] = [:]
     let galleryIDs = ChatGalleryIDs()
     private var revision = -1
     /// The model's `galleryRevision` from which the currently applied `byID` was read (`-1`
     /// before any list is applied or after teardown).
     private var appliedRevision = -1
-    /// Media ids whose active/queued decodes were revoked or skipped while the applied list was
-    /// behind the model's revision, so still-present tiles retry once the replacement plan lands.
-    private var staleDeferredMediaIDs: Set<String> = []
-    /// Link item ids whose pictures were revoked or skipped while the applied list was behind the
-    /// model's revision, so still-present link rows retry once the replacement plan lands.
-    private var stalePlaceholderLinks: Set<String> = []
+    /// Gallery item ids removed or unsent since the currently applied list. O(1) lookup on main;
+    /// cleared when the replacement list at or past the removal lands.
+    private var goneSinceApplied: Set<String> = []
+    /// Model removal-delta cursor last ingested into `goneSinceApplied`.
+    private var removalCursor: Int?
+    /// Last model `galleryRevision` for which `ingestRemovals` ran (distinct from `revision` so
+    /// `update()` still detects revision changes).
+    private var lastIngestedRevision = -1
+    /// Tracks when each pending removal was recorded so an older plan landing does not clear a
+    /// newer removal, and message removals arriving before a page lands still block those items.
+    private enum RemovalMark: Equatable {
+        case model(cursor: Int)
+        case local(revision: Int)
+    }
+    private var goneItemMarks: [String: RemovalMark] = [:]
+    private var goneMessageMarks: [UUID: RemovalMark] = [:]
+    /// Per-tab fail-safe fallback when the model's bounded removal log overflowed past
+    /// `removalCursor`: refuses every decode, download, prefetch and held action for that tab
+    /// until a replacement list read at or past the overflow cursor and for the current revision
+    /// lands.
+    private var goneAllUntilCursor: [ChatGalleryTab: Int] = [:]
+    /// Guards against re-entrant `revokeCoveredTickets()` when `mayStart` calls `isGone`.
+    private var revokingTickets = false
+    /// Set when an overflow fallback clears on apply so still-present visible tiles resume
+    /// decoding and auto-downloading in `listApplied()`.
+    private var needsOverflowReload = false
+    private var isTabOverflowed: Bool { goneAllUntilCursor[selectedTab] != nil }
     /// Tiles decode at their own size, a few at a time while scrolling (design §9).
     let pictures = ChatMediaPictures(
         maxPixels: Int(FixedChoices.messagesGalleryTileMaxWidth * 3), limit: FixedChoices.messagesGalleryDecodes,
@@ -228,12 +255,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         collectionView.addSubview(tabsBar)
         notice.attach(to: view)
         linkPictures.totalCostLimit = 8 * 1024 * 1024
-        // A picture is made only for an item listed, confirmed at the model's current gallery
-        // revision, and not covered by the visit now: the visit may cover it or an unsend may
-        // commit before Info's replacement plan lands (independent review 13).
+        // A picture is made only for a listed item not removed since the applied list and not
+        // covered by the visit now: the visit may cover it or an unsend may commit before Info's
+        // replacement plan lands (independent review 13).
         let mayStart: (String) -> Bool = { [weak self] mediaID in
-            guard let self, self.isListCurrent,
-                  let id = self.byMedia[mediaID], let item = self.byID[id] else { return false }
+            guard let self, !self.closed,
+                  let id = self.byMedia[mediaID],
+                  !self.isGone(id),
+                  let item = self.byID[id] else { return false }
             return !(self.host?.galleryIsCovered(self.liveQuery(item)) ?? false)
         }
         pictures.mayStart = mayStart
@@ -299,14 +328,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             apply(animated: false)
             return
         }
-        // Synchronously invalidate any in-flight decode tickets for items covered by the live
-        // visit or model marks before detached decoders enter.
-        revokeCoveredTickets()
         // Read here so a change of members re-runs this (the Members row's faces are SwiftUI's own).
         _ = model.members(of: conversation).count
         let newRevision = model.galleryRevision(of: conversation)
         let revisionChanged = newRevision != revision
         revision = newRevision
+        // Ingest any gallery items removed or unsent since the applied list before revoking
+        // tickets, so removed items stop synchronously while still-present tiles keep decoding.
+        ingestRemovals(revoke: false)
+        // Synchronously invalidate any in-flight decode tickets for items covered by the live
+        // visit/model marks or removed since the applied list, before detached decoders enter.
+        revokeCoveredTickets()
         #if DEBUG
         if revisionChanged { changedForTest() }
         #endif
@@ -387,6 +419,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         tabs[tab] = data
         let generation = data.generation
         let readRevision = model.galleryRevision(of: conversation)
+        let readRemovalCursor = model.galleryRemoved(in: conversation, since: nil).cursor
+        if removalCursor == nil { removalCursor = readRemovalCursor }
         if openInterval == nil { openInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryOpen) }
         Task { [weak self] in
             guard let self else { return }
@@ -400,7 +434,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #if DEBUG
             var fresh = TabData(
                 pinned: p, items: first.items, next: first.next, loaded: true, generation: generation,
-                offset: self.tabs[tab]?.offset, readRevision: readRevision
+                offset: self.tabs[tab]?.offset, readRevision: readRevision, readRemovalCursor: readRemovalCursor
             )
             if !fresh.items.isEmpty || !fresh.pinned.isEmpty {
                 fresh.releaseProbeForTest = self.makeReleaseProbeForTest()
@@ -408,7 +442,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #else
             let fresh = TabData(
                 pinned: p, items: first.items, next: first.next, loaded: true, generation: generation,
-                offset: self.tabs[tab]?.offset, readRevision: readRevision
+                offset: self.tabs[tab]?.offset, readRevision: readRevision, readRemovalCursor: readRemovalCursor
             )
             #endif
             if let old = self.tabs[tab], !old.items.isEmpty || !old.pinned.isEmpty {
@@ -553,6 +587,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let wanted = data.items.count
         let generation = data.generation + 1
         let readRevision = model.galleryRevision(of: conversation)
+        let readRemovalCursor = model.galleryRemoved(in: conversation, since: nil).cursor
+        if removalCursor == nil { removalCursor = readRemovalCursor }
         tabs[tab]?.generation = generation
         tabs[tab]?.stale = false
         tabs[tab]?.refreshing = true
@@ -615,7 +651,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 let changedMeanwhile = self.tabs[tab]?.stale == true
                 var fresh = TabData(
                     pinned: pinned, items: items, next: next, loaded: true, generation: generation,
-                    offset: self.tabs[tab]?.offset, readRevision: readRevision
+                    offset: self.tabs[tab]?.offset, readRevision: readRevision, readRemovalCursor: readRemovalCursor
                 )
                 #if DEBUG
                 if !fresh.items.isEmpty || !fresh.pinned.isEmpty {
@@ -973,8 +1009,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 for ticket in linkTickets.values { ticket.invalidate() }
                 linkTickets = [:]
                 appliedRevision = -1
-                staleDeferredMediaIDs = []
-                stalePlaceholderLinks = []
+                lastIngestedRevision = -1
+                removalCursor = nil
+                goneSinceApplied = []
+                goneItemMarks = [:]
+                goneMessageMarks = [:]
+                goneAllUntilCursor = [:]
+                needsOverflowReload = false
                 if !handingOff { host?.galleryNote([]) }
                 #if DEBUG
                 changedForTest()
@@ -1027,17 +1068,23 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pageTasks = [:]
         pageTaskTurns = [:]
         // A new generation for every tab: a page that lands now is dropped.
-        Self.releaseLater((tabs, byID, byMedia, appliedSnapshot, viewerItems, viewerIndex, viewerMediaIDs))
+        Self.releaseLater((tabs, byID, byMedia, byMessage, appliedSnapshot, viewerItems, viewerIndex, viewerMediaIDs))
         for (tab, data) in tabs { tabs[tab] = TabData(generation: data.generation + 1) }
         byID = [:]
         byMedia = [:]
+        byMessage = [:]
         loadingIDs = []
         viewerItems = []
         viewerIndex = [:]
         viewerMediaIDs = []
         appliedRevision = -1
-        staleDeferredMediaIDs = []
-        stalePlaceholderLinks = []
+        lastIngestedRevision = -1
+        removalCursor = nil
+        goneSinceApplied = []
+        goneItemMarks = [:]
+        goneMessageMarks = [:]
+        goneAllUntilCursor = [:]
+        needsOverflowReload = false
         refuseHeld()
         if !handingOff { host?.galleryNote([]) }
         #if DEBUG
@@ -1055,29 +1102,159 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return query
     }
 
-    /// Whether the currently applied list (`byID`) matches the model's live gallery revision and
-    /// is not waiting on a refresh of the selected tab. O(1) on the main actor.
-    private var isListCurrent: Bool {
-        guard !closed, appliedRevision == model.galleryRevision(of: conversation) else { return false }
-        if let data = tabs[selectedTab], data.stale || data.refreshing { return false }
-        return true
+    /// Whether `id` has been removed or unsent since the currently applied list (or the tab is
+    /// in fail-safe overflow fallback waiting for the replacement list). O(1) on main.
+    private func isGone(_ id: String) -> Bool {
+        ingestRemovalsIfNeeded()
+        return isTabOverflowed || (!goneSinceApplied.isEmpty && goneSinceApplied.contains(id))
+    }
+
+    /// Ensures `goneSinceApplied` (and overflow fallback state) includes any removal published
+    /// since `update()` last ran without re-entering ticket revocation. O(1) when the revision has
+    /// not moved.
+    private func ingestRemovalsIfNeeded() {
+        guard !closed else { return }
+        let live = model.galleryRevision(of: conversation)
+        if live != lastIngestedRevision {
+            ingestRemovals(revoke: !revokingTickets)
+        }
+    }
+
+    /// Pulls the model's removal delta since `removalCursor` into `goneSinceApplied` in O(delta).
+    /// When the bounded removal log overflowed past `removalCursor`, falls back to blocking the
+    /// whole tab (and refusing held actions / revoking tickets) until the replacement list lands.
+    private func ingestRemovals(revoke: Bool) {
+        guard !closed else { return }
+        lastIngestedRevision = model.galleryRevision(of: conversation)
+        let delta = model.galleryRemoved(in: conversation, since: removalCursor)
+        removalCursor = delta.cursor
+        guard !delta.isEmpty else { return }
+        if delta.overflowed {
+            var tabsToBlock: Set<ChatGalleryTab> = [selectedTab]
+            for (tab, data) in tabs where data.loaded || data.loading {
+                tabsToBlock.insert(tab)
+            }
+            for tab in tabsToBlock {
+                goneAllUntilCursor[tab] = max(goneAllUntilCursor[tab] ?? -1, delta.cursor)
+            }
+            if menuItem != nil {
+                collectionView.contextMenuInteraction?.dismissMenu()
+            }
+            openWhenHere = nil
+            refuseHeld()
+            if !delta.items.isEmpty || !delta.messages.isEmpty {
+                markGone(items: delta.items, messages: delta.messages, mark: .model(cursor: delta.cursor), revoke: false)
+            }
+            if revoke {
+                revokeCoveredTickets()
+            }
+            return
+        }
+        markGone(items: delta.items, messages: delta.messages, mark: .model(cursor: delta.cursor), revoke: revoke)
+    }
+
+    /// Records removed gallery item ids (and maps removed message ids via `byMessage` in O(ids))
+    /// into `goneSinceApplied` and optionally revokes tickets synchronously.
+    private func markGone(
+        items: some Sequence<String>, messages: some Sequence<UUID>, mark: RemovalMark, revoke: Bool = true
+    ) {
+        var added = false
+        for id in items {
+            goneItemMarks[id] = Self.newerMark(goneItemMarks[id], mark)
+            if goneSinceApplied.insert(id).inserted { added = true }
+        }
+        for message in messages {
+            goneMessageMarks[message] = Self.newerMark(goneMessageMarks[message], mark)
+            for id in byMessage[message] ?? [] {
+                goneItemMarks[id] = Self.newerMark(goneItemMarks[id], mark)
+                if goneSinceApplied.insert(id).inserted { added = true }
+            }
+        }
+        guard added else { return }
+        if let menuItem, goneSinceApplied.contains(menuItem) {
+            collectionView.contextMenuInteraction?.dismissMenu()
+        }
+        if let openID = openWhenHere, goneSinceApplied.contains(openID) {
+            openWhenHere = nil
+        }
+        if revoke {
+            revokeCoveredTickets()
+        }
+    }
+
+    private static func newerMark(_ existing: RemovalMark?, _ incoming: RemovalMark) -> RemovalMark {
+        switch (existing, incoming) {
+        case (.model(let a)?, .model(let b)): .model(cursor: max(a, b))
+        case (.local(let a)?, .local(let b)): .local(revision: max(a, b))
+        case (.model(let c)?, .local): .model(cursor: c)
+        case (_, let incoming): incoming
+        }
+    }
+
+    /// Clears `goneSinceApplied` entries (and any fail-safe overflow block on `tab`) superseded by
+    /// `plan` when the replacement list lands, while retaining any newer removal that arrived after
+    /// `plan`'s read began. Returns true when an overflow block on `tab` just cleared.
+    @discardableResult
+    private func reconcileGone(after plan: ListPlan, tab: ChatGalleryTab) -> Bool {
+        let hadOverflow = goneAllUntilCursor[tab] != nil
+        guard hadOverflow || !goneItemMarks.isEmpty || !goneMessageMarks.isEmpty || !goneSinceApplied.isEmpty else {
+            return false
+        }
+        var overflowCleared = false
+        if let untilCursor = goneAllUntilCursor[tab] {
+            let liveRevision = model.galleryRevision(of: conversation)
+            if !plan.empty, plan.readRemovalCursor >= untilCursor, plan.readRevision == liveRevision {
+                goneAllUntilCursor[tab] = nil
+                overflowCleared = true
+            }
+        }
+        let planCursor = plan.readRemovalCursor
+        let planRev = plan.readRevision
+        var keptItems: [String: RemovalMark] = [:]
+        for (id, mark) in goneItemMarks {
+            let resolved: Bool = switch mark {
+            case .model(let cursor): planCursor >= cursor
+            case .local(let rev): plan.byID[id] == nil || planRev > rev
+            }
+            if !resolved { keptItems[id] = mark }
+        }
+        var keptMessages: [UUID: RemovalMark] = [:]
+        for (message, mark) in goneMessageMarks {
+            let stillListed = !(byMessage[message]?.isEmpty ?? true)
+            let resolved: Bool = switch mark {
+            case .model(let cursor): planCursor >= cursor
+            case .local(let rev): !stillListed || planRev > rev
+            }
+            if !resolved { keptMessages[message] = mark }
+        }
+        goneItemMarks = keptItems
+        goneMessageMarks = keptMessages
+        if keptItems.isEmpty && keptMessages.isEmpty {
+            goneSinceApplied.removeAll(keepingCapacity: false)
+        } else {
+            var next = Set<String>()
+            for id in keptItems.keys { next.insert(id) }
+            for message in keptMessages.keys {
+                for id in byMessage[message] ?? [] { next.insert(id) }
+            }
+            goneSinceApplied = next
+        }
+        return overflowCleared
     }
 
     /// Synchronously revokes every outstanding decode ticket (tile stand-ins, tile pictures,
     /// viewer full decodes, and link pictures) whose item is no longer allowed by the live visit,
-    /// no longer listed, or unconfirmed after a gallery revision change (chat-gallery design §6.2).
+    /// no longer listed, or removed/unsent since the applied list (chat-gallery design §6.2).
     private func revokeCoveredTickets() {
-        let current = isListCurrent
-        let revokedTiles = pictures.revokeDisallowedTickets()
-        if !current, !revokedTiles.isEmpty {
-            staleDeferredMediaIDs.formUnion(revokedTiles)
-        }
+        guard !revokingTickets else { return }
+        revokingTickets = true
+        defer { revokingTickets = false }
+        pictures.invalidateDisallowedTickets()
         viewerPictures.invalidateDisallowedTickets()
         for (id, ticket) in Array(linkTickets) {
-            guard current, let item = byID[id], !(host?.galleryIsCovered(liveQuery(item)) ?? false) else {
+            guard !closed, !isGone(id), let item = byID[id], !(host?.galleryIsCovered(liveQuery(item)) ?? false) else {
                 linkTickets.removeValue(forKey: id)
                 ticket.invalidate()
-                if !current { stalePlaceholderLinks.insert(id) }
                 continue
             }
         }
@@ -1128,6 +1305,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     ) {
         var action = Held(id: id, act: act, refused: refused)
         guard !closed, byID[id] != nil else { return finish(action, nil) }
+        ingestRemovalsIfNeeded()
+        guard !isTabOverflowed else { return finish(action, nil) }
         guard reading else { return finish(action, listedNow(id)) }
         action.hold = Signposts.signposter.beginInterval(Signposts.messagesGalleryGateHold)
         action.since = ContinuousClock.now
@@ -1190,9 +1369,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
-    /// The item when Info is open and the visit does not cover it now.
+    /// The item when Info is open, not removed since the applied list, and not covered now.
     private func uncovered(_ item: ChatGalleryItem) -> ChatGalleryItem? {
-        guard !closed, !(host?.galleryIsCovered(liveQuery(item)) ?? false) else { return nil }
+        guard !closed, !isGone(item.id), !(host?.galleryIsCovered(liveQuery(item)) ?? false) else { return nil }
         return item
     }
 
@@ -1223,9 +1402,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #endif
     }
 
-    /// The item listed now and not covered by the visit now.
+    /// The item listed now, not removed since the applied list, and not covered by the visit now.
     private func listedNow(_ id: String) -> ChatGalleryItem? {
-        guard !closed, let now = byID[id], !(host?.galleryIsCovered(liveQuery(now)) ?? false) else { return nil }
+        guard !closed, !isGone(id), let now = byID[id], !(host?.galleryIsCovered(liveQuery(now)) ?? false) else { return nil }
         return now
     }
 
@@ -1267,6 +1446,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var byID: [String: ChatGalleryItem] = [:]
         /// Each listed photo's or video's item, by its media id (the viewer names media).
         var byMedia: [String: String] = [:]
+        /// Each listed message's gallery item ids, built off main for O(ids) removal mapping.
+        var byMessage: [UUID: [String]] = [:]
         /// The Media tab's ready photos and videos for the viewer, in snapshot order, with their
         /// media-id index and id set prepared off the main thread (`openViewer`).
         var viewerOrder: [MediaViewerItem] = []
@@ -1293,6 +1474,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// The model's `galleryRevision` from which this plan's items were read (`-1` when empty
         /// or showing the loading placeholder).
         var readRevision = -1
+        /// The model's removal-delta cursor from which this plan's items were read (`-1` when
+        /// empty or showing the loading placeholder).
+        var readRemovalCursor = -1
     }
 
     /// The cheap facts that decide the list: equal, the list would come out the same.
@@ -1577,7 +1761,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         plan.anyLoading = !plan.loadingIDs.isEmpty
         plan.snapshot = snapshot
         plan.byID = byID
-        for item in byID.values { if let media = item.media { plan.byMedia[media.id] = item.id } }
+        for item in byID.values {
+            if let media = item.media { plan.byMedia[media.id] = item.id }
+            plan.byMessage[item.message, default: []].append(item.id)
+        }
         if tab == .media {
             var viewerOrder = [MediaViewerItem]()
             viewerOrder.reserveCapacity(byID.count)
@@ -1607,7 +1794,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         plan.steps = inputs.applied.flatMap { Self.steps(from: $0, to: snapshot) }
         plan.redrawn = changed
         plan.basis = inputs.basis
-        plan.readRevision = (data.loaded && !(data.stale && !data.loading)) ? data.readRevision : -1
+        let currentData = data.loaded && !(data.stale && !data.loading)
+        plan.readRevision = currentData ? data.readRevision : -1
+        plan.readRemovalCursor = currentData ? data.readRemovalCursor : -1
         return plan
     }
 
@@ -1961,6 +2150,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// whenever `pinMoving` or `planning` turns false without an apply so no deferred open is lost.
     private func openDeferredIfReady() {
         guard !closed else { return }
+        if let id = openWhenHere, isGone(id) {
+            openWhenHere = nil
+            return
+        }
         if let id = openWhenHere, let item = byID[id], item.media?.state == .ready, item.media?.file != nil, presentedViewController == nil {
             openWhenHere = nil
             // Through the gate, as the tap was: a change since this plan's read (an Undo Send, a
@@ -2019,14 +2212,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             appliedKey = key
             pendingRemovedOnlyRule = nil
             if let before = showAllCoverBefore, key.cover != before { showAllCoverBefore = nil }
-            Self.releaseLater((byID, byMedia, viewerItems, viewerIndex, viewerMediaIDs, plan.shownIDs))
+            Self.releaseLater((byID, byMedia, byMessage, viewerItems, viewerIndex, viewerMediaIDs, plan.shownIDs))
             byID = plan.byID
             byMedia = plan.byMedia
+            byMessage = plan.byMessage
             loadingIDs = plan.loadingIDs
             viewerItems = plan.viewerOrder
             viewerIndex = plan.viewerIndex
             viewerMediaIDs = plan.viewerMediaIDs
             appliedRevision = plan.readRevision
+            if reconcileGone(after: plan, tab: key.tab) { needsOverflowReload = true }
             steps = plan.basis == listApplies ? plan.steps : nil
             listApplies += 1
             appliedSnapshot = plan.snapshot
@@ -2037,11 +2232,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 if let media = item.media {
                     pictures.invalidateTickets(for: media.id)
                     viewerPictures.invalidateTickets(for: media.id)
-                    staleDeferredMediaIDs.remove(media.id)
                 }
                 linkTickets.removeValue(forKey: item.id)?.invalidate()
-                stalePlaceholderLinks.remove(item.id)
             }
+            if isTabOverflowed || !goneSinceApplied.isEmpty { revokeCoveredTickets() }
             if !plan.left.isEmpty { collectionView.layer.removeAllAnimations() }
             shownItems = byID
             return true
@@ -2224,19 +2418,18 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             reportFold()
             endOpenInterval()
         }
+        let reloadAfterOverflow = needsOverflowReload
+        needsOverflowReload = false
         measurePhase(.redraw) {
             for indexPath in collectionView.indexPathsForVisibleItems {
                 guard case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
                       let id = galleryIDs.string(for: intID),
                       let item = byID[id] else { continue }
-                if let cell = collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell {
-                    if needsTilePicture(item) {
-                        configureTile(cell, item)
-                    }
+                if reloadAfterOverflow, let cell = collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell {
+                    configureTile(cell, item)
                     autoLoadIfNeeded(item)
                 } else if let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell,
-                          needsLinkPicture(item)
-                              || (isListCurrent && stalePlaceholderLinks.contains(id) && !(host?.galleryIsCovered(liveQuery(item)) ?? false)) {
+                          needsLinkPicture(item) {
                     configureLine(cell, item)
                 }
             }
@@ -2396,6 +2589,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         self.selectedTab = tab
         showAllCoverBefore = nil
         pinMotion = nil
+        needsOverflowReload = false
         #if DEBUG
         pinActionElapsedForTest = nil
         pinMovePhasesForTest = [:]
@@ -3051,10 +3245,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         item.id + "|" + (link.imageFile?.lastPathComponent ?? "thumb")
     }
 
-    /// A visible link row has a picture source, no cached picture yet, no active decode, is
-    /// confirmed at the current gallery revision, and is not covered by the live visit.
+    /// A visible link row has a picture source, no cached picture yet, no active decode, has not
+    /// been removed since the applied list, and is not covered by the live visit.
     private func needsLinkPicture(_ item: ChatGalleryItem) -> Bool {
-        guard isListCurrent, let link = item.link, link.imageFile != nil || link.thumb != nil, linkTickets[item.id] == nil else { return false }
+        guard !closed, !isGone(item.id), let link = item.link, link.imageFile != nil || link.thumb != nil, linkTickets[item.id] == nil else { return false }
         guard linkPictures.object(forKey: Self.linkCacheKey(item, link) as NSString) == nil else { return false }
         return !(host?.galleryIsCovered(liveQuery(item)) ?? false)
     }
@@ -3062,12 +3256,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// A card's picture for its row, decoded off the main thread; nil until then (the row's
     /// symbol stands in, then the row draws again).
     private func linkPicture(_ item: ChatGalleryItem, _ link: ChatGalleryLink) -> UIImage? {
-        guard isListCurrent else {
-            if link.imageFile != nil || link.thumb != nil { stalePlaceholderLinks.insert(item.id) }
-            return nil
-        }
-        guard !(host?.galleryIsCovered(liveQuery(item)) ?? false) else { return nil }
-        stalePlaceholderLinks.remove(item.id)
+        guard !closed, !isGone(item.id), !(host?.galleryIsCovered(liveQuery(item)) ?? false) else { return nil }
         let cacheKey = Self.linkCacheKey(item, link)
         if let image = linkPictures.object(forKey: cacheKey as NSString) { return image }
         // One decode at a time per item: a live ticket. One cancelled (its item left, then came
@@ -3085,12 +3274,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             defer { self?.linkDecodeEndedForTest() }
             if let self, self.holdsLinkDecodesForTest { await withCheckedContinuation { self.heldLinkDecodes.append($0) } }
             #endif
-            // Covered or gone before the decode began, the visit's cover or an unconfirmed
-            // revision change included before Info heard of it (review round 5, independent 13).
-            guard ticket.isValid, self?.isListCurrent == true,
-                  let listed = self?.byID[id], let query = self?.liveQuery(listed),
-                  !(self?.host?.galleryIsCovered(query) ?? false) else {
-                if self?.linkTickets[id] === ticket { self?.linkTickets[id] = nil }
+            if let controller = self {
+                // Covered or gone before the decode began, the visit's cover or a removal included
+                // before Info's replacement plan lands (review round 5, independent 13).
+                guard ticket.isValid, !controller.closed, !controller.isGone(id),
+                      let listed = controller.byID[id],
+                      !(controller.host?.galleryIsCovered(controller.liveQuery(listed)) ?? false) else {
+                    if controller.linkTickets[id] === ticket { controller.linkTickets[id] = nil }
+                    return
+                }
+            } else {
                 return
             }
             let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
@@ -3107,8 +3300,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }.value
             guard let self else { return }
             if self.linkTickets[id] === ticket { self.linkTickets[id] = nil }
-            // Covered or revision changed meanwhile: not kept.
-            guard ticket.isValid, self.isListCurrent, let image, let listed = self.byID[id],
+            // Covered or removed meanwhile: not kept.
+            guard ticket.isValid, !self.closed, !self.isGone(id), let image, let listed = self.byID[id],
                   !(self.host?.galleryIsCovered(self.liveQuery(listed)) ?? false) else { return }
             self.linkPictures.setObject(image, forKey: cacheKey as NSString, cost: Int(image.size.width * image.size.height * 9 * 4))
             if let intID = self.galleryIDs.existingID(for: id) {
@@ -3177,20 +3370,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 pictures.invalidateTickets(for: media.id)
                 viewerPictures.invalidateTickets(for: media.id)
             }
-            if cell.cancelled || disallowed || needsTilePicture(item) {
+            if cell.cancelled || disallowed {
                 configureTile(cell, item)
             }
         }
-        // A link row kept by UIKit whose decode had stopped or skipped while covered asks again.
+        // A link row kept by UIKit whose decode had stopped or skipped while covered asks again,
+        // and one removed since the applied list clears its picture.
         if let cell = cell as? UICollectionViewListCell, let item = dataSource.itemIdentifier(for: indexPath) {
             switch item {
             case .header, .name, .members, .mute, .hideMedia:
                 configureRowBackground(cell, item: item)
             case .gallery(let intID):
                 if let id = galleryIDs.string(for: intID), let galleryItem = byID[id] {
-                    if needsLinkPicture(galleryItem)
-                        || (isListCurrent && stalePlaceholderLinks.contains(id) && !(host?.galleryIsCovered(liveQuery(galleryItem)) ?? false))
-                        || (!isListCurrent && galleryItem.link != nil) {
+                    if needsLinkPicture(galleryItem) || (galleryItem.link != nil && isGone(id)) {
                         configureLine(cell, galleryItem)
                     }
                 }
@@ -3236,13 +3428,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
-    private func needsTilePicture(_ item: ChatGalleryItem) -> Bool {
-        guard let media = item.media, staleDeferredMediaIDs.contains(media.id) else { return false }
-        return pictures.mayStart?(media.id) ?? true
-    }
-
     private func autoLoadIfNeeded(_ item: ChatGalleryItem) {
-        guard isListCurrent,
+        guard !closed, !isGone(item.id),
               let media = item.media, media.kind == .photo, media.state == .remote,
               !(host?.galleryIsCovered(liveQuery(item)) ?? false),
               requested.insert(item.id).inserted else { return }
@@ -3252,11 +3439,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     private func configureTile(_ cell: ChatGalleryTileCell, _ item: ChatGalleryItem) {
         guard let media = item.media else { return }
-        if !isListCurrent {
-            staleDeferredMediaIDs.insert(media.id)
-        } else if pictures.mayStart?(media.id) ?? true {
-            staleDeferredMediaIDs.remove(media.id)
-        }
         cell.show(
             item, media: media, pictures: pictures, hidden: hiddenTile == item.id,
             transfer: media.state == .loading ? fractions[item.id] ?? nil : nil
@@ -3275,11 +3457,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     // MARK: Prefetching
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        // Only what shows and is confirmed at the current revision is prefetched.
-        guard isListCurrent else { return }
+        // Only what shows and has not been removed since the applied list is prefetched.
+        guard !closed else { return }
         for indexPath in indexPaths {
             guard case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
                   let id = galleryIDs.string(for: intID),
+                  !isGone(id),
                   let media = byID[id]?.media, media.file != nil else { continue }
             pictures.load(media) { _ in }
         }
@@ -3312,7 +3495,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func tapped(_ id: String) {
         // Captured synchronously at the person's tap, before `gate(id)` may await a store read,
         // so the shell takes its side-pane ticket at the touch, not after Info closes.
-        let opener = !closed && byID[id]?.link != nil ? host?.galleryTakeOpener() : nil
+        let opener = !closed && !isGone(id) && byID[id]?.link != nil ? host?.galleryTakeOpener() : nil
         gate(id) { controller, item in
             guard let indexPath = controller.indexPath(forGalleryID: id) else { return }
             controller.open(item, at: indexPath, opener: opener)
@@ -3320,6 +3503,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private func open(_ item: ChatGalleryItem, at indexPath: IndexPath, opener: MessagesLateOpener? = nil) {
+        guard !closed, !isGone(item.id) else { return }
         switch item.content {
         case .media(let media):
             switch media.state {
@@ -3504,6 +3688,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard indexPaths.count == 1, let indexPath = indexPaths.first,
               case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
               let id = galleryIDs.string(for: intID),
+              !isGone(id),
               let item = byID[id] else { return nil }
         // A field under Info that still holds the keyboard (the address field, focused after
         // Info opened) would raise it over the menu (captures-6, Duo).
@@ -3598,7 +3783,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             case .undoSend:
                 last.append(UIAction(title: MessagesWording.unsend, image: UIImage(glyph: .unsend), attributes: .destructive, handler: live { controller, item in
                     Signposts.signposter.emitEvent(Signposts.messagesUnsend)
+                    let revisionBefore = controller.model.galleryRevision(of: controller.conversation)
                     controller.model.unsend(item.message, in: controller.conversation)
+                    controller.ingestRemovals(revoke: true)
+                    if !controller.goneSinceApplied.contains(item.id) {
+                        controller.markGone(items: [item.id], messages: [item.message], mark: .local(revision: revisionBefore))
+                    }
                 }))
             }
         }
@@ -3882,7 +4072,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         _ item: ChatGalleryItem,
         execute: @escaping @MainActor (_ file: URL, _ video: Bool, _ allowed: @MainActor @Sendable () async -> Bool) async -> Bool
     ) {
-        guard let media = item.media, let file = media.file else { return }
+        guard !closed, !isGone(item.id), let media = item.media, let file = media.file else { return }
         Signposts.signposter.emitEvent(Signposts.messagesGalleryAction, "save")
         let id = item.id
         // Photos' permission can take a while: covered or gone meanwhile, nothing is saved. The
@@ -3900,7 +4090,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private func copyLink(_ item: ChatGalleryItem) {
-        guard let link = item.link else { return }
+        guard !closed, !isGone(item.id), let link = item.link else { return }
         Signposts.signposter.emitEvent(Signposts.messagesGalleryAction, "copyLink")
         let cleaned = LinkTracking.cleaned(link.url, for: .sharing)
         #if DEBUG
@@ -3916,6 +4106,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private func share(_ item: ChatGalleryItem) {
+        guard !closed, !isGone(item.id) else { return }
         let shared: Any? = switch item.content {
         case .media(let m): m.file
         case .file(let f): f.file

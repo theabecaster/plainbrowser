@@ -528,6 +528,12 @@ extension MessagesEngine {
                 try self.commitQueue(r.q, in: db)
                 return forget
             }
+            if !forget.isEmpty {
+                emit(.messagesCommitted(
+                    conversationIDs: [r.conversationID.uuidString],
+                    removedMessages: Self.removedMessageUUIDs([r.conversationID: forget.map(\.client)])
+                ))
+            }
             guard !batchIsStale else { return nil }
             if !forget.isEmpty { Task { await self.flushHistory() } }
             if state == .deleted {

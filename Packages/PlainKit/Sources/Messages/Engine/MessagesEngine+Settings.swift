@@ -644,7 +644,7 @@ extension MessagesEngine {
         // One transaction with the words' removal from the log and the `read` receipts that may
         // no longer go. Lost, the record applies again at the next settings sync.
         let applied = await store.attempt("messages.applySettings") { db -> (
-            forgot: Bool, hidden: Set<String>, deleted: Set<String>, receipts: Bool, cleared: Bool, trust: Data
+            forgot: Bool, hidden: Set<String>, deleted: Set<String>, removed: [ID16: [ID16]], receipts: Bool, cleared: Bool, trust: Data
         ) in
             // The operations still pending go on top here, in the same transaction. The callers
             // put them on top too, but read them earlier: a change noted since (Hide Media turned
@@ -685,18 +685,28 @@ extension MessagesEngine {
             // The chats a delete reached here (`applyClear` changes nothing at or below the
             // delete already applied).
             var deleted = Set<String>()
+            var removedByConversation: [ID16: [ID16]] = [:]
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
                 if let applied = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [id]), UInt64(applied) < through {
                     deleted.insert(c)
                 }
-                forget += try Self.applyClear(id, server: server, through: through, in: db)
+                let clearedTargets = try Self.applyClear(id, server: server, through: through, in: db)
+                forget += clearedTargets
+                let removed = clearedTargets.filter { $0.seq != nil }.map(\.client)
+                if !removed.isEmpty { removedByConversation[server, default: []] += removed }
             }
             try Self.noteForget(forget, keys: keys, in: db)
             return (
-                !forget.isEmpty, hiddenChanged, deleted, receipts, !cleared.isEmpty,
+                !forget.isEmpty, hiddenChanged, deleted, removedByConversation, receipts, !cleared.isEmpty,
                 Self.settingsData(["trust": record["trust"] ?? [String: Any]()])
             )
+        }
+        if let removed = applied?.removed, !removed.isEmpty {
+            emit(.messagesCommitted(
+                conversationIDs: Array(removed.keys.map(\.uuidString)),
+                removedMessages: Self.removedMessageUUIDs(removed)
+            ))
         }
         let receipts = applied?.receipts ?? ((record["read_receipts"] as? Bool) ?? true)
         if applied?.forgot == true { Task { await self.flushHistory() } }

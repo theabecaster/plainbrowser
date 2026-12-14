@@ -29,10 +29,16 @@ enum MessagesBackendEvent: Sendable {
     case setupStep(MessagesSetupStep)
     /// Why the session ended, when the server said; nil once dismissed or signed in again.
     case sessionEnd(MessagesSessionEnd?)
-    /// Incoming rows committed for these conversations: their change counts move before the
-    /// network acknowledgement so a waiting mention tap sees an unsend right away (Codex round
-    /// 46, item 1).
-    case messagesCommitted(conversationIDs: [String])
+    /// Incoming or local rows committed for these conversations: their change counts and gallery
+    /// revisions move before the network acknowledgement or post-commit cleanup so a waiting
+    /// mention tap or open gallery sees an unsend, delete or link-removing edit right away (Codex
+    /// round 46, item 1). `removedMessages` maps conversation id to the message ids whose gallery
+    /// items may now be gone.
+    case messagesCommitted(conversationIDs: [String], removedMessages: [String: [UUID]])
+
+    static func messagesCommitted(conversationIDs: [String]) -> Self {
+        .messagesCommitted(conversationIDs: conversationIDs, removedMessages: [:])
+    }
     /// Something in this conversation's messages changed: its open thread reads its window again.
     case messagesChanged(conversationID: String)
     /// How far a message's upload or download has come (0 to 1), nil once nothing moves.

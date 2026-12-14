@@ -37,6 +37,11 @@ extension MessagesServiceModel {
         service.galleryRevisions[Self.string(conversation)] ?? 0
     }
 
+    func galleryRemoved(in conversation: UUID, since cursor: Int?) -> ChatGalleryRemoved {
+        let removed = service.galleryRemoved(in: Self.string(conversation), since: cursor)
+        return ChatGalleryRemoved(cursor: removed.cursor, messages: removed.messages, overflowed: removed.overflowed)
+    }
+
     func loadGalleryItem(_ item: ChatGalleryItem, in conversation: UUID) {
         service.loadAttachment(messageID: Self.string(item.message), index: item.index, conversationID: Self.string(conversation))
     }

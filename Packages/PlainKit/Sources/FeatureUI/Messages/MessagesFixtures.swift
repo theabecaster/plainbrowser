@@ -101,6 +101,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// The galleries' pins (oldest first) and their reads (`MessagesFixtures+Gallery.swift`).
     var galleryPins: [UUID: [String]] = [:]
     var galleryRevisions: [UUID: Int] = [:]
+    /// Bounded log of messages and gallery items removed per chat, keyed by a monotonic sequence
+    /// number so open galleries learn what left in O(delta) (`MessagesFixtures+Gallery.swift`).
+    @ObservationIgnored var galleryRemovals: [UUID: [(seq: Int, messages: [UUID], items: [String])]] = [:]
+    @ObservationIgnored var galleryRemovalSeq: [UUID: Int] = [:]
     /// Pages and pins read, for a test: a covered gallery reads none.
     @ObservationIgnored public internal(set) var galleryReads = 0
     /// One-item reads (the gallery's gate), for tests.
@@ -616,6 +620,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func discard(_ message: UUID, in conversation: UUID) {
         transfers[message] = nil
+        recordGalleryRemoval(messages: [message], in: conversation)
         history[conversation]?.removeAll { $0.id == message }
         refreshSummary(conversation)
     }
@@ -642,6 +647,19 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func edit(_ message: UUID, text raw: String, mentions picked: [ChatComposerMention], in conversation: UUID) async -> Bool {
         let (text, mentions) = mentioned(raw, picked, in: conversation)
+        if var existing = historyMessage(message, in: conversation), existing.kind == .message {
+            let before = Set(Self.galleryItems(.links, of: [existing], pins: []).map(\.id))
+            if !before.isEmpty {
+                existing.text = text
+                existing.mentions = mentions
+                existing.isEdited = true
+                let after = Set(Self.galleryItems(.links, of: [existing], pins: []).map(\.id))
+                let removed = Array(before.subtracting(after))
+                if !removed.isEmpty {
+                    recordGalleryRemoval(items: removed, in: conversation)
+                }
+            }
+        }
         change(message, in: conversation) {
             $0.text = text
             $0.mentions = mentions
@@ -652,6 +670,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public func unsend(_ message: UUID, in conversation: UUID) {
+        recordGalleryRemoval(messages: [message], in: conversation)
         // As the service shows it: the message's place keeps one quiet line.
         change(message, in: conversation) {
             $0.kind = .notice
@@ -708,6 +727,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         galleryOnlyPlaces[conversation] = nil
         historyPlaces[conversation] = nil
         galleryPins[conversation] = nil
+        galleryRemovals[conversation] = nil
+        galleryRemovalSeq[conversation] = nil
         galleryRevisions[conversation, default: 0] += 1
     }
 
@@ -844,6 +865,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     /// Tests: a conversation's whole history, as the store would hand it.
     func replaceHistory(_ messages: [ChatMessage], in conversation: UUID) {
+        if let previous = history[conversation], !previous.isEmpty {
+            let kept = Set(messages.lazy.filter { $0.kind == .message }.map(\.id))
+            let removed = previous.compactMap { ($0.kind == .message && !kept.contains($0.id)) ? $0.id : nil }
+            if !removed.isEmpty { recordGalleryRemoval(messages: removed, in: conversation) }
+        }
         history[conversation] = messages
         historyPlaces[conversation] = nil
         refreshSummary(conversation)

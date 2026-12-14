@@ -163,6 +163,28 @@ nonisolated public struct ChatGalleryPage: Hashable, Sendable {
     }
 }
 
+/// Messages and gallery items known to have been removed (unsent, discarded, edited out)
+/// since an earlier removal cursor.
+nonisolated public struct ChatGalleryRemoved: Equatable, Sendable {
+    public var cursor: Int
+    public var messages: Set<UUID>
+    public var items: Set<String>
+    /// True when removals since the caller's cursor went past the bounded removal log so older
+    /// removed ids were evicted before the caller read them.
+    public var overflowed: Bool
+
+    public static let empty = ChatGalleryRemoved()
+
+    public init(cursor: Int = 0, messages: Set<UUID> = [], items: Set<String> = [], overflowed: Bool = false) {
+        self.cursor = cursor
+        self.messages = messages
+        self.items = items
+        self.overflowed = overflowed
+    }
+
+    public var isEmpty: Bool { !overflowed && messages.isEmpty && items.isEmpty }
+}
+
 /// What the screen asks the model for, beside `MessagesUIModel`'s chat. Defaults: no gallery.
 @MainActor
 public protocol ChatGalleryModel: AnyObject {
@@ -177,6 +199,9 @@ public protocol ChatGalleryModel: AnyObject {
     func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID)
     /// Changes whenever the chat's messages or pins change: an open gallery reads again.
     func galleryRevision(of conversation: UUID) -> Int
+    /// Messages and gallery items known to have been removed (unsent, discarded, edited out) in
+    /// `conversation` since `cursor` (`nil` reads only the current cursor). O(delta) on main.
+    func galleryRemoved(in conversation: UUID, since cursor: Int?) -> ChatGalleryRemoved
     /// Loads an item that is not here yet (or tries a failed one again).
     func loadGalleryItem(_ item: ChatGalleryItem, in conversation: UUID)
 }

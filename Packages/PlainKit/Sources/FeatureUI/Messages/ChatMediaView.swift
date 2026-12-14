@@ -244,23 +244,12 @@ final class ChatMediaPictures {
     }
 
     /// Synchronously invalidates every outstanding ticket whose `mediaID` is no longer permitted
-    /// by `mayStart` (called on visit revisions, model hide changes, and gallery revision changes),
-    /// returning the revoked media ids.
-    @discardableResult
-    func revokeDisallowedTickets() -> [String] {
-        guard let mayStart else { return [] }
-        var revoked = [String]()
+    /// by `mayStart` (called on visit revisions, model hide changes, and gallery removals).
+    func invalidateDisallowedTickets() {
+        guard let mayStart else { return }
         for mediaID in Array(outstandingTickets.keys) where !mayStart(mediaID) {
             invalidateTickets(for: mediaID)
-            revoked.append(mediaID)
         }
-        return revoked
-    }
-
-    /// Synchronously invalidates every outstanding ticket whose `mediaID` is no longer permitted
-    /// by `mayStart` (called on visit revisions and model hide changes).
-    func invalidateDisallowedTickets() {
-        _ = revokeDisallowedTickets()
     }
 
     func thumb(_ item: ChatMedia, then done: @escaping (UIImage?) -> Void) {

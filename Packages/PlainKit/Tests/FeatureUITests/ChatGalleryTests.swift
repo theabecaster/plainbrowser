@@ -2724,5 +2724,193 @@ import UIKit
         }
     }
 
+    /// A held read-again (triggered by a pin) does not block still-present tiles from decoding:
+    /// scrolling an undecoded photo tile on screen while `holdsGalleryReads` holds the refresh
+    /// starts and enters its decoder before the refresh is released.
+    @MainActor @Test func aStillPresentTileScrolledInDuringAHeldRefreshDecodes() async throws {
+        let model = MessagesFixtureModel(.media)
+        let chat = MessagesFixtureModel.MediaConversation.photos
+        let host = StubHost()
+        host.hidesMedia = false
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            defer { model.holdsGalleryReads = false }
+            let readyPhotos = controller.listedForTest
+                .filter { $0.media?.kind == .photo && $0.media?.state == .ready && $0.media?.file != nil }
+                .sorted { $0.date > $1.date }
+            let pinCandidate = readyPhotos.first { !$0.isPinned }
+            let pinTarget = try #require(pinCandidate, "found an unpinned ready photo to pin")
+            let undecoded = readyPhotos.filter { item in
+                guard item.id != pinTarget.id, let media = item.media else { return false }
+                return controller.cellForTest(item.id) == nil
+                    && controller.decodesStartedForTest(media.id) == ChatInfoViewController.DecodeCountsForTest()
+                    && !controller.hasCachedPictureForTest(media)
+            }
+            let target = try #require(undecoded.last, "found a still-present undecoded photo below the fold")
+            let targetMedia = try #require(target.media)
+
+            // Hold the read-again triggered by pinning another item.
+            model.holdsGalleryReads = true
+            model.setGalleryPinned(true, item: pinTarget, in: chat)
+            try await until(controller, "gallery refresh starts and is held") {
+                controller.refreshingForTest
+            }
+
+            // Scroll the still-present undecoded tile on screen while the refresh is still held:
+            // its decode starts and enters the load decoder before reads are released.
+            #expect(controller.mayDecodeForTest(targetMedia.id), "still-present tile is allowed to decode during a held refresh")
+            let startedBefore = controller.decodesStartedForTest(targetMedia.id)
+            #expect(controller.scrollToItemForTest(target.id), "still-present photo scrolled on screen")
+            try await until(controller, "still-present tile starts and enters load decoder while refresh is held") {
+                controller.decodesStartedForTest(targetMedia.id).load > startedBefore.load
+                    && controller.decoderEntriesForTest(targetMedia.id).load > 0
+            }
+            #expect(controller.refreshingForTest, "decode ran before the held refresh was released")
+
+            model.holdsGalleryReads = false
+            try await until(controller, "held refresh lands", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && controller.listedForTest.contains { $0.id == pinTarget.id && $0.isPinned }
+            }
+        }
+    }
+
+    /// When more than 256 removals occur while the gallery refresh is held, `galleryRemoved`
+    /// reports `overflowed == true` and Info falls back to refusing every decode, download,
+    /// prefetch and held action for the tab (even for the oldest removed photo whose id was
+    /// evicted from the bounded log) until the replacement list for the current revision lands,
+    /// after which still-present tiles decode again.
+    @MainActor @Test func removalLogOverflowRefusesOldestRemovedPhotoAndActionsUntilRefreshLands() async throws {
+        let model = MessagesFixtureModel(.media)
+        let chat = MessagesFixtureModel.MediaConversation.photos
+        await model.picturesWritten()
+
+        let existing = model.messages(in: chat)
+        let foundFile = existing.lazy.flatMap(\.media).compactMap(\.file).first
+        let sampleFile = try #require(foundFile)
+        let foundThumb = existing.lazy.flatMap(\.media).compactMap(\.thumb).first
+        let sampleThumb = try #require(foundThumb)
+
+        // 330 single-photo messages so page 1 (120 items) holds both undecoded below-fold targets
+        // and 30 photos remain after 300 removals.
+        let baseDate = model.now.addingTimeInterval(-330 * 60)
+        var messages = [ChatMessage]()
+        messages.reserveCapacity(330)
+        for index in 0..<330 {
+            let id = UUID()
+            var message = ChatMessage(
+                id: id, sender: model.me, isOwn: true, text: "",
+                date: baseDate.addingTimeInterval(Double(index) * 60), canUnsend: true
+            )
+            message.media = [ChatMedia(
+                id: "\(id.uuidString)/0", index: 0, kind: .photo, aspect: 1,
+                thumb: sampleThumb, file: sampleFile, state: .ready
+            )]
+            messages.append(message)
+        }
+        model.replaceHistory(messages, in: chat)
+
+        let host = StubHost()
+        host.hidesMedia = false
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            defer { model.holdsGalleryReads = false }
+
+            let readyPhotos = controller.listedForTest
+                .filter { $0.media?.kind == .photo && $0.media?.state == .ready && $0.media?.file != nil }
+                .sorted { $0.date > $1.date }
+            let pinCandidate = readyPhotos.first { !$0.isPinned }
+            let pinTarget = try #require(pinCandidate, "found a photo to trigger a held refresh")
+            let undecoded = readyPhotos.filter { item in
+                guard item.id != pinTarget.id, let media = item.media else { return false }
+                return controller.cellForTest(item.id) == nil
+                    && controller.decodesStartedForTest(media.id) == ChatInfoViewController.DecodeCountsForTest()
+                    && !controller.hasCachedPictureForTest(media)
+            }
+            #expect(undecoded.count >= 2, "found at least two undecoded photos below the initial fold")
+            let oldestRemoved = undecoded[undecoded.count - 1]
+            let oldestMedia = try #require(oldestRemoved.media)
+            let stillPresent = undecoded[undecoded.count - 2]
+            let stillMedia = try #require(stillPresent.media)
+
+            let keptIDs: Set<UUID> = [oldestRemoved.message, stillPresent.message, pinTarget.message]
+            let extraRemovals = messages.map(\.id).filter { !keptIDs.contains($0) }.prefix(299)
+            #expect(extraRemovals.count == 299)
+            let removalOrder = [oldestRemoved.message] + extraRemovals
+
+            // Capture the removal cursor before any removal, hold the gallery refresh with a pin,
+            // and hold a Share action on `oldestRemoved` at the gate before the 300 removals arrive.
+            let cursorBefore = model.galleryRemoved(in: chat, since: nil).cursor
+            model.holdsGalleryReads = true
+            model.setGalleryPinned(true, item: pinTarget, in: chat)
+            try await until(controller, "pin refresh starts and is held") {
+                controller.refreshingForTest
+            }
+
+            var sharePresented = false
+            controller.shareSheetForTest = { _ in
+                sharePresented = true
+                return UIViewController()
+            }
+            let heldTraceBefore = controller.gateTraceForTest.count
+            controller.shareForTest(oldestRemoved.id)
+            #expect(controller.heldForTest == 1, "action for oldest photo is held at the gate before overflow")
+
+            // Perform 300 removals synchronously with `oldestRemoved` FIRST so its entry is evicted
+            // from the 256-entry removal log before Info reads the log.
+            for id in removalOrder {
+                model.unsend(id, in: chat)
+            }
+            let delta = model.galleryRemoved(in: chat, since: cursorBefore)
+            #expect(delta.overflowed, "300 removals overflow the 256-entry fixture removal log")
+            #expect(!delta.messages.contains(oldestRemoved.message), "oldest removed photo was evicted from the bounded log")
+
+            // Info ingests the overflow, refuses the already-held action, and blocks every decode
+            // and subsequent action on the tab while the refresh remains held.
+            try await until(controller, "overflow refuses the held action") {
+                controller.heldForTest == 0
+            }
+            let heldTraceAfter = Array(controller.gateTraceForTest.dropFirst(heldTraceBefore))
+            #expect(heldTraceAfter.contains { $0.id == oldestRemoved.id && !$0.ran }, "held action for oldest removed photo does not run")
+            #expect(!sharePresented, "share sheet never opens for evicted removed photo")
+
+            let postOverflowTraceBefore = controller.gateTraceForTest.count
+            controller.shareForTest(oldestRemoved.id)
+            let postOverflowTraceAfter = Array(controller.gateTraceForTest.dropFirst(postOverflowTraceBefore))
+            #expect(postOverflowTraceAfter.contains { $0.id == oldestRemoved.id && !$0.ran }, "action during overflow is refused immediately")
+            #expect(controller.heldForTest == 0)
+            #expect(!sharePresented)
+
+            #expect(!controller.mayDecodeForTest(oldestMedia.id), "overflow refuses decode for evicted oldest removed photo")
+            #expect(!controller.mayDecodeForTest(stillMedia.id), "overflow fails safe and refuses every decode on the tab")
+            let oldestStartedBefore = controller.decodesStartedForTest(oldestMedia.id)
+            #expect(controller.scrollToItemForTest(oldestRemoved.id))
+            await nextMainTurn()
+            #expect(controller.decodesStartedForTest(oldestMedia.id) == oldestStartedBefore, "evicted removed photo starts no decode")
+            #expect(controller.decoderEntriesForTest(oldestMedia.id).load == 0, "evicted removed photo never enters load decoder")
+            #expect(controller.decoderEntriesForTest(oldestMedia.id).thumb == 0, "evicted removed photo never enters thumb decoder")
+            #expect(!controller.hasCachedPictureForTest(oldestMedia), "evicted removed photo caches no image")
+            #expect(controller.decoderEntriesForTest(stillMedia.id).load == 0, "still-present tile has not decoded before refresh lands")
+
+            // Once the replacement list for the current revision lands, still-present tiles decode again.
+            model.holdsGalleryReads = false
+            try await until(controller, "replacement list lands for current revision", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && !controller.listedForTest.contains { $0.id == oldestRemoved.id }
+                    && controller.listedForTest.contains { $0.id == stillPresent.id }
+            }
+            #expect(!sharePresented, "held action never runs after refresh lands")
+            #expect(controller.mayDecodeForTest(stillMedia.id), "still-present tile is authorized to decode again after refresh lands")
+            #expect(controller.scrollToItemForTest(stillPresent.id), "still-present tile scrolled on screen")
+            try await until(controller, "still-present tile decodes again after replacement list lands") {
+                controller.decoderEntriesForTest(stillMedia.id).load > 0
+            }
+        }
+    }
+
     #endif
 }

@@ -243,8 +243,11 @@ final class SidePaneUIState {
     /// The open and close spring is running: layout passes leave the pane's transform to it.
     var isAnimating = false
     /// Drives the open and close slide frame by frame: its value is the pane's offset from its
-    /// column toward the trailing edge, in points (0 = in place).
-    let slideDriver = SpringDriver(spring: Motion.sidebarSettleSpring(flicked: false))
+    /// column toward the trailing edge, in points (0 = in place). It lands on its rest once it is
+    /// within half a point and moves less than that a frame, as the divider's settle does: the
+    /// spring's sub-point tail would otherwise keep the slide running about 0.4 s after the eye
+    /// sees it stop, and the bar takes only the starting control's taps until the slide ends.
+    let slideDriver = SpringDriver(spring: Motion.sidebarSettleSpring(flicked: false), restDistance: 0.5)
     /// The caller's completion for the running open or close slide, ended early if turned around.
     var slideCompletion: (() -> Void)?
     /// While an opening slides, the pages' trailing constant it keeps so the page stays wide under

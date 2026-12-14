@@ -110,6 +110,20 @@ final class SidePaneSlideTurnTests: XCTestCase {
     }
 
     func testAReopenMidCloseGoesOnFromWhereThePaneIs() async throws {
+        try await checkReopenMidClose(stall: 0, stallAfterTheCall: false, name: "reopen mid-close")
+    }
+
+    /// A main-thread stall just before the reopen (a late frame mid-close) never makes the turn jump.
+    func testAReopenRightAfterALateFrameGoesOnFromWhereThePaneIs() async throws {
+        try await checkReopenMidClose(stall: 0.05, stallAfterTheCall: false, name: "reopen after a stall")
+    }
+
+    /// Work in the same turn as the reopen (a 50 ms stall after the call) never makes the turn jump.
+    func testAReopenWithWorkInItsTurnGoesOnFromWhereThePaneIs() async throws {
+        try await checkReopenMidClose(stall: 0.05, stallAfterTheCall: true, name: "reopen with work in its turn")
+    }
+
+    private func checkReopenMidClose(stall: TimeInterval, stallAfterTheCall: Bool, name: String) async throws {
         let (browser, window) = try makeHostedBrowser()
         defer { Self.cleanUp(browser, window: window) }
         browser.updateTraitsIfNeeded()
@@ -130,37 +144,74 @@ final class SidePaneSlideTurnTests: XCTestCase {
         probe.start()
         defer { probe.stop() }
 
+        @MainActor
+        final class TickLog {
+            struct Entry {
+                let x: CGFloat
+                let springStep: TimeInterval
+                let capped: Bool
+                let first: Bool
+                let afterTurn: Bool
+            }
+            var entries: [Entry] = []
+            var reopened = false
+            var closeTicks = 0
+            var stalled = false
+            var turnX: CGFloat = .nan
+            var closeTravel: CGFloat = .nan
+        }
+        let log = TickLog()
+
+        #if DEBUG
+        SpringDriver.debugOnTick = { [weak browser] driver, tick in
+            guard let browser, driver === browser.sidePaneUI.slideDriver else { return }
+            let x = browser.sidePaneUI.controller?.view.frame.minX ?? .nan
+            if tick.first, !log.reopened, log.closeTravel.isNaN {
+                log.closeTravel = abs(driver.target - tick.value)
+            }
+            log.entries.append(
+                TickLog.Entry(x: x, springStep: tick.springStep, capped: tick.capped, first: tick.first, afterTurn: log.reopened)
+            )
+            print("[slide-turn-tick] \(name) springTime=\(String(format: "%.4f", tick.springTime)) springStep=\(String(format: "%.4f", tick.springStep)) value=\(String(format: "%.1f", Double(tick.value))) previous=\(String(format: "%.1f", Double(tick.previousValue))) capped=\(tick.capped) first=\(tick.first) target=\(String(format: "%.1f", Double(driver.target))) x=\(String(format: "%.1f", Double(x)))")
+            if !stallAfterTheCall, stall > 0, !log.reopened, !tick.first {
+                log.closeTicks += 1
+                if log.closeTicks == 2, !log.stalled {
+                    log.stalled = true
+                    let end = CACurrentMediaTime() + stall
+                    while CACurrentMediaTime() < end {}
+                }
+            }
+        }
+        defer { SpringDriver.debugOnTick = nil }
+        #endif
+
         _ = browser.closeSidePane(animated: true, cause: .user)
         let turnDeadline = CACurrentMediaTime() + 4.0
         while probe.frames.count < 3, browser.sidePaneUI.isAnimating, CACurrentMediaTime() < turnDeadline {
             await Task.yield()
         }
 
+        func busyWait(_ seconds: TimeInterval) {
+            let end = CACurrentMediaTime() + seconds
+            while CACurrentMediaTime() < end {}
+        }
+        print("[slide-turn-tick] \(name) reopen called at offset \(String(format: "%.1f", Double(browser.sidePaneUI.slideDriver.value)))")
+        log.reopened = true
+        log.turnX = browser.sidePaneUI.controller?.view.frame.minX ?? .nan
         _ = browser.openSidePane(.history, cause: .user)
+        if stallAfterTheCall { busyWait(stall) }
         await waitForSlideEnd(browser, probe: probe)
 
         let frames = probe.frames
-        Self.dump(frames, name: "reopen-mid-close")
+        Self.dump(frames, name: name)
 
         XCTAssertTrue(browser.sidePaneUI.isRequested)
         XCTAssertFalse(browser.sidePaneUI.isAnimating)
         XCTAssertGreaterThanOrEqual(
             frames.count,
             8,
-            "reopen mid-close: expected at least 8 frames, got \(frames.count)"
+            "\(name): expected at least 8 frames, got \(frames.count)"
         )
-
-        let maxStep = 0.15 * browser.view.bounds.width
-        for index in 1..<frames.count {
-            let a = frames[index - 1].pane
-            let b = frames[index].pane
-            let step = abs(b - a)
-            XCTAssertLessThanOrEqual(
-                step,
-                maxStep,
-                "reopen mid-close: frame \(index) goes on from where it is drawn without jumping at the turn (a=\(a), b=\(b), step=\(step), limit=\(maxStep))"
-            )
-        }
 
         let restingX = try XCTUnwrap(
             browser.duo.layout?.sidePaneColumn?.minX,
@@ -171,8 +222,43 @@ final class SidePaneSlideTurnTests: XCTestCase {
             lastPane,
             restingX,
             accuracy: 0.5,
-            "reopen mid-close: final pane x (\(lastPane)) equals the resting column's x (\(restingX))"
+            "\(name): final pane x (\(lastPane)) equals the resting column's x (\(restingX))"
         )
+
+        #if DEBUG
+        let width = browser.view.bounds.width
+        let travel = abs(restingX - log.turnX)
+        let cap: TimeInterval = 1.0 / 30.0
+        let frame: TimeInterval = 1.0 / 60.0
+        let entries = log.entries.filter { !$0.x.isNaN }
+        XCTAssertGreaterThanOrEqual(entries.count, 8, "\(name): driver ticks recorded (\(entries.count))")
+        if stall > 0 {
+            XCTAssertTrue(entries.contains { $0.capped }, "\(name): the stall reached the driver as a late frame")
+        }
+        for (index, entry) in entries.enumerated() where !entry.first {
+            XCTAssertLessThanOrEqual(
+                entry.springStep,
+                cap + 1e-3,
+                "\(name): tick \(index) never runs the spring's clock past the cap (springStep=\(entry.springStep))"
+            )
+        }
+        XCTAssertFalse(log.closeTravel.isNaN, "\(name): the close's first tick was seen")
+        // Judged per driver tick, so a probe sample that skips a frame can't fake a step. A late
+        // tick (more than a frame's time, capped at 1/30 s) gets the close test's after-stall
+        // allowance, half the travel of the slide it belongs to (the close before the turn, the
+        // reopen after it); every other tick moves 0.15 of the width or less.
+        for index in 1..<entries.count {
+            let step = abs(entries[index].x - entries[index - 1].x)
+            let late = entries[index].springStep > frame + 1e-3
+            let lateTravel = entries[index].afterTurn ? travel : log.closeTravel
+            let limit = late ? 0.5 * lateTravel : 0.15 * width
+            XCTAssertLessThanOrEqual(
+                step,
+                limit,
+                "\(name): tick \(index) goes on from where the pane is drawn without jumping at the turn (a=\(entries[index - 1].x), b=\(entries[index].x), step=\(step), springStep=\(entries[index].springStep), limit=\(limit))"
+            )
+        }
+        #endif
     }
 
     /// An animated open pauses content-mode checks (`panesWillChange`) when it starts holding the
@@ -324,6 +410,87 @@ final class SidePaneSlideTurnTests: XCTestCase {
                 )
             }
         }
+    }
+
+    /// The pane's slide ends once it moves less than half a point a frame within half a point of its rest, not after the spring's sub-point tail.
+    /// Until the slide ends, the bar takes touches only for the control that started it (rule C), so a tail the eye can't see must not hold the bar.
+    func testASlideEndsWhenItsMotionIsOverSoTheBarTakesTapsAtOnce() async throws {
+        let (browser, window) = try makeHostedBrowser()
+        defer { Self.cleanUp(browser, window: window) }
+        browser.updateTraitsIfNeeded()
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        XCTAssertEqual(browser.duo.layout?.sidePaneAvailable, true)
+
+        _ = browser.makeSidePaneIfNeeded()
+        browser.setSidePane(open: false, flicked: false, animated: false, cause: .user)
+        browser.view.layoutIfNeeded()
+        await waitFrames(5)
+
+        #if DEBUG
+        defer { SpringDriver.debugOnTick = nil }
+
+        @MainActor
+        func measure(
+            _ name: String,
+            _ start: @MainActor () -> Void
+        ) async -> (tailTicks: Int, visualRest: Bool) {
+            @MainActor
+            final class Box {
+                var tailTicks = 0
+                var visuallyDone = false
+            }
+            let box = Box()
+            SpringDriver.debugOnTick = { [weak browser] driver, tick in
+                guard let browser, driver === browser.sidePaneUI.slideDriver, !tick.first else { return }
+                if box.visuallyDone {
+                    box.tailTicks += 1
+                }
+                // Visually over: within half a point of the rest and moving less than that a
+                // frame, or the frame the driver lands on its rest (that frame's step from the
+                // last one can be over half a point, and no frame follows it).
+                let near = abs(tick.value - driver.target) < 0.5 && abs(tick.value - tick.previousValue) < 0.5
+                if near || tick.value == driver.target {
+                    box.visuallyDone = true
+                }
+            }
+            start()
+            let waitDeadline = CACurrentMediaTime() + 4.0
+            while browser.sidePaneUI.isAnimating, CACurrentMediaTime() < waitDeadline {
+                await Task.yield()
+            }
+            await waitFrames(3)
+            SpringDriver.debugOnTick = nil
+
+            XCTAssertFalse(browser.sidePaneUI.isAnimating, "\(name): the slide finished within 4 s")
+            XCTAssertNil(browser.sidePaneUI.slideLane, "\(name): the slide's hold on the bar ended at its rest")
+            XCTAssertFalse(browser.sidePaneUI.slideDriver.isRunning, "\(name): the slide's frame clock stopped at its rest")
+            XCTAssertFalse(browser.barRow.isSliding(), "\(name): the bar takes every control's taps at rest")
+            return (box.tailTicks, box.visuallyDone)
+        }
+
+        let open = await measure("open") {
+            browser.setSidePane(open: true, section: .history, takesOver: false, flicked: false, animated: true, cause: .user)
+        }
+        XCTAssertTrue(open.visualRest, "open: the slide came within half a point of its rest")
+        XCTAssertLessThanOrEqual(
+            open.tailTicks,
+            1,
+            "open: the slide ran \(open.tailTicks) frames after its motion was over; the bar ignored other taps that whole time"
+        )
+
+        let close = await measure("close") {
+            _ = browser.closeSidePane(animated: true, cause: .user)
+        }
+        XCTAssertTrue(close.visualRest, "close: the slide came within half a point of its rest")
+        XCTAssertLessThanOrEqual(
+            close.tailTicks,
+            1,
+            "close: the slide ran \(close.tailTicks) frames after its motion was over; the bar ignored other taps that whole time"
+        )
+        #else
+        throw XCTSkip("needs SpringDriver.debugOnTick (Debug builds)")
+        #endif
     }
 
     // MARK: Probe & frame waiting

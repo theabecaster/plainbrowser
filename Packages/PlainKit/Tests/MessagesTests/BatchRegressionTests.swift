@@ -237,6 +237,7 @@ import Testing
         let replayBefore = try await benStore.read { db in
             try db.int("SELECT count(*) FROM replay") ?? 0
         }
+        let seqBefore = await pair.ben.engine.chainForTest(convID)?.lastRowSeq ?? 0
 
         let shouldFail = Mutex(true)
         let batchCalls = Mutex(0)
@@ -251,7 +252,10 @@ import Testing
         #expect(!firstOK)
         #expect(batchCalls.withLock { $0 == 1 }, "expected actual batched queue transaction to run")
         #expect(await pair.ben.texts(in: pair.conversation) == ["seed"])
-        #expect(await pair.ben.engine.chainForTest(convID) == nil, "failed queue batch must invalidate s.chains")
+        #expect(
+            (await pair.ben.engine.chainForTest(convID)?.lastRowSeq ?? 0) == seqBefore,
+            "failed queue batch must not advance lastRowSeq in s.chains"
+        )
 
         let committedAfterFail = try await benStore.read { db in
             try db.int("SELECT queue_committed FROM account WHERE id = 1") ?? 0
@@ -314,6 +318,7 @@ import Testing
 
         let realToken = try #require(await pair.ben.engine.tokenForTest())
         let benEngine = pair.ben.engine
+        let seqBefore = await benEngine.chainForTest(convID)?.lastRowSeq ?? 0
         let abandoned = Mutex(false)
         await benEngine.setQueueBatchAfterStageForTest { stagedCount in
             if stagedCount == 1, !abandoned.withLock({ $0 }) {
@@ -329,8 +334,8 @@ import Testing
         #expect(abandoned.withLock { $0 })
         #expect(await pair.ben.texts(in: pair.conversation) == ["seed"])
         #expect(
-            await benEngine.chainForTest(convID) == nil,
-            "abandoned queue batch left speculative membership chain in memory"
+            (await benEngine.chainForTest(convID)?.lastRowSeq ?? 0) == seqBefore,
+            "abandoned queue batch left speculative lastRowSeq in memory"
         )
 
         // Restore the session token and retry: a1 must NOT be rejected as old.

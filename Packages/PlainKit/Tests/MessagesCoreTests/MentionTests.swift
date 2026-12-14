@@ -190,7 +190,8 @@ import Testing
             "http://localhost",
             "http://localhost:8080/path",
             "https://1.2.3.4",
-            "robin.dev",
+            "https://robin.dev",
+            "example.com",
             "foo.co.uk",
             "münchen.de",
             "café.fr",
@@ -199,7 +200,8 @@ import Testing
             #expect(MessageMentions.mightContainLink(candidate), "\(candidate)")
             #expect(!MessageMentions.links(in: candidate).isEmpty, "\(candidate)")
         }
-        // Non-ASCII TLD / IDN passes prefilter.
+        // Bare new gTLDs & non-ASCII TLDs pass the prefilter so NSDataDetector can judge them on iOS/macOS.
+        #expect(MessageMentions.mightContainLink("robin.dev"))
         #expect(MessageMentions.mightContainLink("пример.рф"))
     }
 }

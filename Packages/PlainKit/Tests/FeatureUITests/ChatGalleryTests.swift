@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import FeatureUI
 #if os(iOS)
+import QuartzCore
 import UIKit
 #endif
 
@@ -2942,5 +2943,523 @@ import UIKit
         }
     }
 
+    /// On a 2,400-item gallery, a superseded off-main plan (both in `applyOffMain` and in
+    /// `movePinned`) is handed to `releaseLater(_:)` off the main thread rather than dropped on
+    /// main, and a plan whose `ListKey` no longer matches reschedules off main instead of falling
+    /// back to a synchronous whole-list `apply`.
+    @MainActor @Test func supersededAndKeyMismatchedPlansStayOffMainAndNeverRebuildWholeList() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            defer {
+                model.holdsGalleryReads = false
+                controller.holdsNotesForTest = false
+                controller.holdsPinMovePlanForTest = false
+            }
+
+            var pages = 0
+            while !controller.tabAtEndForTest {
+                let before = controller.listedForTest.count
+                let list = controller.collectionView!
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "media page joins", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    controller.listedForTest.count > before || controller.tabAtEndForTest
+                }
+                pages += 1
+                try #require(pages <= 40, "no more pages than the tab has")
+            }
+            controller.collectionView.contentOffset.y = 0
+            controller.view.layoutIfNeeded()
+            controller.collectionView.layoutIfNeeded()
+            try await until(controller, "2,400-item gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            await nextMainTurn()
+            try #require(controller.listedForTest.count >= 2_400, "all 2,400 media items loaded")
+            try #require(controller.listsReleasedOnMainForTest == 0, "no main-thread release during setup")
+
+            var seenMessages = Set<UUID>()
+            var unpinnedReady = [ChatGalleryItem]()
+            for item in controller.listedForTest where !item.isPinned && item.media?.state == .ready && item.media?.file != nil {
+                if seenMessages.insert(item.message).inserted {
+                    unpinnedReady.append(item)
+                    if unpinnedReady.count == 8 { break }
+                }
+            }
+            try #require(unpinnedReady.count == 8, "found 8 distinct unpinned ready photos")
+            let supersededPinA = unpinnedReady[0]
+            let supersededPinB = unpinnedReady[1]
+            let mismatchPin = unpinnedReady[2]
+            let mismatchCover = unpinnedReady[3]
+            let pinMoveSuperseded = unpinnedReady[4]
+            let pinMoveSuperseder = unpinnedReady[5]
+            let pinMoveMismatch = unpinnedReady[6]
+            let pinMoveCover = unpinnedReady[7]
+
+            let passesBefore = controller.wholeListPassesForTest
+            let appliesBefore = controller.listAppliesForTest.count
+
+            // 1. Superseded `applyOffMain` plan while waiting on serialized note delivery.
+            let heldNotesBefore1 = controller.notesHeldForTest
+            let enqueuedBefore1 = controller.notesEnqueuedForTest
+            let readAgainsBefore1 = controller.readAgainAppliesForTest.count
+            controller.holdsNotesForTest = true
+            model.setGalleryPinned(true, item: supersededPinA, in: chat)
+            try await until(controller, "first read-again plan waits for held note delivery") {
+                !controller.refreshingForTest
+                    && controller.notesEnqueuedForTest > enqueuedBefore1
+                    && controller.notesHeldForTest > heldNotesBefore1
+            }
+
+            let supersededTabRelease = ReleaseRecordForTest()
+            try #require(
+                controller.observeSelectedTabReleaseForTest { onMain in
+                    supersededTabRelease.record(onMain: onMain)
+                },
+                "selected tab holds a ReleaseProbeForTest before being superseded"
+            )
+
+            let enqueuedAfterFirst = controller.notesEnqueuedForTest
+            model.setGalleryPinned(true, item: supersededPinB, in: chat)
+            try await until(controller, "second read-again supersedes first plan while note delivery is held") {
+                !controller.refreshingForTest
+                    && controller.notesEnqueuedForTest > enqueuedAfterFirst
+            }
+
+            controller.holdsNotesForTest = false
+            try await until(controller, "superseded plan is discarded and second read-again lands", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && controller.readAgainAppliesForTest.count > readAgainsBefore1
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+                    && controller.listedForTest.contains { $0.id == supersededPinA.id && $0.isPinned }
+                    && controller.listedForTest.contains { $0.id == supersededPinB.id && $0.isPinned }
+            }
+            try await until(controller, "superseded TabData probe deinitializes", seconds: 5) {
+                supersededTabRelease.deinitializedOnMain != nil
+            }
+            #expect(supersededTabRelease.deinitializedOnMain == false, "superseded TabData was released off main")
+            #expect(controller.wholeListPassesForTest == passesBefore, "superseded read-again plan ran zero whole-list passes")
+            #expect(controller.listsReleasedOnMainForTest == 0, "superseded read-again plan caused zero main-thread releases")
+
+            // 2. Key-mismatched `applyOffMain` plan while waiting on serialized note delivery.
+            let heldNotesBefore2 = controller.notesHeldForTest
+            let enqueuedBefore2 = controller.notesEnqueuedForTest
+            let readAgainsBefore2 = controller.readAgainAppliesForTest.count
+            controller.holdsNotesForTest = true
+            model.setGalleryPinned(true, item: mismatchPin, in: chat)
+            try await until(controller, "read-again plan waits for held note before key mismatch") {
+                !controller.refreshingForTest
+                    && controller.notesEnqueuedForTest > enqueuedBefore2
+                    && controller.notesHeldForTest > heldNotesBefore2
+            }
+
+            // Change the live cover rule without firing `host.changed?()` (mirroring a visit
+            // change arriving before its async observation turn) so `planTurn == turn` holds while
+            // `listKey().showsTheSame(as: effectiveKey)` is false.
+            host.covered.insert(mismatchCover.message)
+            controller.holdsNotesForTest = false
+            try await until(controller, "key-mismatched read-again reschedules off main and lands", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && controller.readAgainAppliesForTest.count > readAgainsBefore2
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+                    && controller.listedForTest.contains { $0.id == mismatchPin.id && $0.isPinned }
+                    && !controller.listedForTest.contains { $0.id == mismatchCover.id }
+            }
+            #expect(controller.coverListed, "cover row shows after key-mismatched item becomes covered")
+            #expect(controller.wholeListPassesForTest == passesBefore, "key-mismatched read-again ran zero whole-list passes")
+            #expect(controller.listsReleasedOnMainForTest == 0, "key-mismatched read-again caused zero main-thread releases")
+
+            // 3. Superseded `movePinned` plan while paused at `holdsPinMovePlanForTest`.
+            let heldPinBefore3 = controller.pinMovePlanHeldForTest
+            let discardedBefore3 = controller.pinMovesDiscardedForTest
+            controller.holdsPinMovePlanForTest = true
+            controller.pinForTest(pinMoveSuperseded.id, true)
+            try await until(controller, "pin-move off-main plan pauses at hold") {
+                controller.pinMovePlanHeldForTest > heldPinBefore3
+            }
+
+            let supersededPinMoveTabRelease = ReleaseRecordForTest()
+            try #require(
+                controller.observeSelectedTabReleaseForTest { onMain in
+                    supersededPinMoveTabRelease.record(onMain: onMain)
+                },
+                "selected tab holds a ReleaseProbeForTest before pin move is superseded"
+            )
+
+            let readAgainsBefore3 = controller.readAgainAppliesForTest.count
+            model.setGalleryPinned(true, item: pinMoveSuperseder, in: chat)
+            try await until(controller, "newer read-again supersedes held pin-move plan", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.refreshingForTest
+                    && controller.readAgainAppliesForTest.count > readAgainsBefore3
+                    && controller.listedForTest.contains { $0.id == pinMoveSuperseder.id && $0.isPinned }
+            }
+
+            controller.holdsPinMovePlanForTest = false
+            try await until(controller, "held superseded pin-move plan is discarded") {
+                !controller.readingForTest && controller.pinMovesDiscardedForTest > discardedBefore3
+            }
+            try await until(controller, "superseded pin-move TabData probe deinitializes", seconds: 5) {
+                supersededPinMoveTabRelease.deinitializedOnMain != nil
+            }
+            #expect(supersededPinMoveTabRelease.deinitializedOnMain == false, "superseded pin-move TabData was released off main")
+            #expect(controller.wholeListPassesForTest == passesBefore, "superseded pin-move plan ran zero whole-list passes")
+            #expect(controller.listsReleasedOnMainForTest == 0, "superseded pin-move plan caused zero main-thread releases")
+
+            // 4. Key-mismatched `movePinned` plan while paused at `holdsPinMovePlanForTest`.
+            let heldPinBefore4 = controller.pinMovePlanHeldForTest
+            let readAgainsBefore4 = controller.readAgainAppliesForTest.count
+            controller.holdsPinMovePlanForTest = true
+            controller.pinForTest(pinMoveMismatch.id, true)
+            try await until(controller, "pin-move off-main plan pauses at hold before key mismatch") {
+                controller.pinMovePlanHeldForTest > heldPinBefore4
+            }
+
+            host.covered.insert(pinMoveCover.message)
+            controller.holdsPinMovePlanForTest = false
+            try await until(controller, "key-mismatched pin-move reschedules off main and lands", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && controller.readAgainAppliesForTest.count > readAgainsBefore4
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+                    && controller.listedForTest.contains { $0.id == pinMoveMismatch.id && $0.isPinned }
+                    && !controller.listedForTest.contains { $0.id == pinMoveCover.id }
+            }
+
+            let landed = Array(controller.listAppliesForTest.dropFirst(appliesBefore))
+            let allBySection = !landed.isEmpty && landed.allSatisfy(\.bySection)
+            #expect(allBySection, "every superseded and key-mismatched landing applied section by section")
+            #expect(controller.wholeListPassesForTest == passesBefore, "zero whole-list passes across superseded and key-mismatched plans")
+            #expect(controller.listsReleasedOnMainForTest == 0, "zero main-thread releases across superseded and key-mismatched plans")
+        }
+    }
+
+    /// A pin move whose off-main plan is held while the gallery's live key changes re-plans off
+    /// main and lands through its crossfade motion (never falling back to a bare cut) with the
+    /// moving tile staying visible across every sampled frame.
+    @MainActor @Test func aPinMoveDuringAHeldReloadLandsWithItsCrossfadeAndTheTileNeverBlanks() async throws {
+        try await verifyHeldPinMoveLanding(forceCrossfade: true, expectedMotion: "crossfade")
+    }
+
+    /// The spring form of `aPinMoveDuringAHeldReloadLandsWithItsCrossfadeAndTheTileNeverBlanks`
+    /// (Reduce Motion off): keeps the moving tile at full ink while the plan is held and
+    /// re-planned on key mismatch, then runs `stepFadeOut` into the `Motion.contentSpring` landing
+    /// without leaving the tile blank across sampled frames.
+    @MainActor @Test func aPinMoveDuringAHeldReloadLandsWithItsSpringAndTheTileNeverBlanks() async throws {
+        try await verifyHeldPinMoveLanding(forceCrossfade: false, expectedMotion: "spring")
+    }
+
+    @MainActor private func verifyHeldPinMoveLanding(forceCrossfade: Bool, expectedMotion: String) async throws {
+        if !forceCrossfade {
+            try #require(!UIAccessibility.isReduceMotionEnabled, "spring form requires Reduce Motion off")
+        }
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            defer {
+                controller.holdsPinMovePlanForTest = false
+                controller.forcesPinMoveCrossfadeForTest = false
+            }
+
+            var pages = 0
+            while !controller.tabAtEndForTest {
+                let before = controller.listedForTest.count
+                let list = controller.collectionView!
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "media page joins", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    controller.listedForTest.count > before || controller.tabAtEndForTest
+                }
+                pages += 1
+                try #require(pages <= 40, "no more pages than the tab has")
+            }
+
+            let list = controller.collectionView!
+            list.contentOffset.y = 0
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "2,400-item gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            await nextMainTurn()
+            try #require(controller.listedForTest.count >= 2_400, "all 2,400 media items loaded")
+            try #require(controller.listsReleasedOnMainForTest == 0, "no main-thread release during setup")
+
+            // Position the viewport so both `.pinned(.media)` (destination) and the newest month's
+            // top rows (source) stay on screen before and after `.coverRow` activates.
+            let pinnedSection = try #require(
+                controller.sectionIdentifiersForTest.firstIndex(of: .pinned(.media)),
+                "pinned section exists"
+            )
+            let pinnedAttrs = try #require(
+                list.layoutAttributesForItem(at: IndexPath(item: 0, section: pinnedSection)),
+                "pinned section has a laid-out tile"
+            )
+            let minY = -list.adjustedContentInset.top
+            let maxY = max(minY, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
+            list.contentOffset.y = min(maxY, max(minY, pinnedAttrs.frame.minY - ChatGalleryTabsBar.height - 48))
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "viewport settles before pin", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+
+            let targetCandidate = controller.listedForTest
+                .filter { !$0.isPinned && $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil }
+                .max { $0.date < $1.date }
+            let target = try #require(targetCandidate, "found an on-screen unpinned ready photo")
+            let pinnedMessages = Set(controller.listedForTest.filter(\.isPinned).map(\.message))
+            let coverCandidate = controller.listedForTest
+                .filter {
+                    !$0.isPinned
+                        && $0.message != target.message
+                        && !pinnedMessages.contains($0.message)
+                        && controller.cellForTest($0.id) == nil
+                }
+                .min { $0.date < $1.date }
+            let coverTarget = try #require(coverCandidate, "found an off-screen unpinned photo to cover")
+
+            let passesBefore = controller.wholeListPassesForTest
+            let appliesBefore = controller.listAppliesForTest.count
+            let motionsBefore = controller.pinMoveLandingMotionsForTest.count
+            let heldBefore = controller.pinMovePlanHeldForTest
+            let targetID = target.id
+
+            let sampler = PinMoveFrameSampler(
+                controller: controller,
+                targetID: targetID
+            )
+
+            controller.forcesPinMoveCrossfadeForTest = forceCrossfade
+            controller.holdsPinMovePlanForTest = true
+            sampler.start()
+            defer { sampler.stop() }
+
+            controller.pinForTest(targetID, true)
+            try await until(controller, "pin-move off-main plan pauses at hold") {
+                controller.pinMovePlanHeldForTest > heldBefore
+            }
+            try await bounded("CADisplayLink samples at least 10 frames while pin-move plan is held") { done in
+                sampler.sampleHoldFrames(count: 10, completion: done)
+            }
+            sampler.samplingHold = false
+            #expect(sampler.holdFramesSampled >= 10, "sampled at least 10 frames while pin-move plan was held (got \(sampler.holdFramesSampled))")
+            let holdMinOpacity = sampler.holdMinimumOpacity ?? 0
+            #expect(
+                holdMinOpacity > 0.99,
+                "moving tile stayed at full ink while plan was held (min presentation opacity \(holdMinOpacity))"
+            )
+
+            // Change the live cover rule without firing `host.changed?()` so `planTurn == turn`
+            // holds while `listKey().showsTheSame(as: effectiveKey)` is false.
+            host.covered.insert(coverTarget.message)
+            controller.holdsPinMovePlanForTest = false
+            try await until(controller, "key-mismatched pin-move re-plans off main and lands", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+                    && controller.listedForTest.contains { $0.id == targetID && $0.isPinned }
+                    && !controller.listedForTest.contains { $0.id == coverTarget.id }
+            }
+
+            // Keep sampling across the crossfade (0.2 s) / contentSpring (~0.3 s) settle window.
+            try await sampler.waitForFrames(24, seconds: 5) {
+                guard let cell = controller.cellForTest(targetID), !cell.isHidden else {
+                    return false
+                }
+                let opacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+                return opacity >= 0.99
+            }
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            sampler.stop()
+
+            #expect(sampler.framesSampled > 0, "CADisplayLink sampled frames through pin move and landing")
+            #expect(
+                controller.pinMoveLandingMotionsForTest.count > motionsBefore
+                    && controller.pinMoveLandingMotionsForTest.last == expectedMotion,
+                "key-mismatched pin move landed through \(expectedMotion) motion (got \(controller.pinMoveLandingMotionsForTest))"
+            )
+            #expect(sampler.longestBlankRun <= 1, "moving tile blank run \(sampler.longestBlankRun) exceeds 1 frame")
+            #expect(controller.listedForTest.contains { $0.id == targetID && $0.isPinned }, "item is shown pinned at the end")
+            #expect(!controller.listedForTest.contains { $0.id == coverTarget.id }, "newly covered item is absent after re-plan")
+            let settledCell = try #require(controller.cellForTest(targetID), "pinned tile is visible on screen at the end")
+            #expect(!settledCell.isHidden && settledCell.alpha >= 0.99, "pinned tile is visible with full alpha at the end")
+
+            let landed = Array(controller.listAppliesForTest.dropFirst(appliesBefore))
+            let allBySection = !landed.isEmpty && landed.allSatisfy(\.bySection)
+            #expect(allBySection, "key-mismatched pin move applied section by section")
+            #expect(controller.wholeListPassesForTest == passesBefore, "key-mismatched pin move ran zero whole-list passes")
+            #expect(controller.listsReleasedOnMainForTest == 0, "key-mismatched pin move caused zero main-thread releases")
+        }
+    }
+
     #endif
 }
+
+#if os(iOS)
+@MainActor
+private final class PinMoveFrameSampler: NSObject {
+    private var displayLink: CADisplayLink?
+    private weak var controller: ChatInfoViewController?
+    private let targetID: String
+    private(set) var framesSampled = 0
+    private(set) var currentBlankRun = 0
+    private(set) var longestBlankRun = 0
+    var samplingHold = false
+    private(set) var holdFramesSampled = 0
+    private(set) var holdMinimumOpacity: Float?
+    private struct FrameWait {
+        let token: UInt64
+        let targetFrames: Int
+        let condition: @MainActor () -> Bool
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+    private var holdTargetFrames = 0
+    private var holdCompletion: (@Sendable () -> Void)?
+    private var nextWaitToken: UInt64 = 0
+    private var frameWait: FrameWait?
+
+    init(controller: ChatInfoViewController, targetID: String) {
+        self.controller = controller
+        self.targetID = targetID
+        super.init()
+    }
+
+    func start() {
+        guard displayLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    func stop() {
+        displayLink?.invalidate()
+        displayLink = nil
+        samplingHold = false
+        holdCompletion = nil
+        if let wait = frameWait {
+            frameWait = nil
+            wait.continuation.resume(throwing: CancellationError())
+        }
+    }
+
+    func sampleHoldFrames(count: Int, completion: @escaping @Sendable () -> Void) {
+        samplingHold = true
+        holdTargetFrames = count
+        holdCompletion = completion
+        if holdFramesSampled >= count {
+            holdCompletion = nil
+            completion()
+        }
+    }
+
+    func waitForFrames(
+        _ count: Int,
+        seconds: Double,
+        until condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let targetFrames = framesSampled + count
+        if framesSampled >= targetFrames && condition() { return }
+        nextWaitToken &+= 1
+        let token = nextWaitToken
+        let what = "waiting for \(count) frames"
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            frameWait = FrameWait(
+                token: token,
+                targetFrames: targetFrames,
+                condition: condition,
+                continuation: continuation
+            )
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.timeoutFrameWait(token: token, what: what)
+                }
+            }
+        }
+    }
+
+    private func timeoutFrameWait(token: UInt64, what: String) {
+        guard let wait = frameWait, wait.token == token else { return }
+        frameWait = nil
+        Issue.record("timed out: \(what)")
+        wait.continuation.resume(throwing: ChatGalleryTestSupportTypes.TimedOut(what: what))
+    }
+
+    @objc private func tick() {
+        framesSampled += 1
+        let opacity: Float?
+        if let controller, let cell = controller.cellForTest(targetID), !cell.isHidden {
+            opacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+        } else {
+            opacity = nil
+        }
+        let blank = opacity.map { $0 < 0.01 } ?? true
+        if blank {
+            currentBlankRun += 1
+            if currentBlankRun > longestBlankRun {
+                longestBlankRun = currentBlankRun
+            }
+        } else {
+            currentBlankRun = 0
+        }
+        if samplingHold {
+            holdFramesSampled += 1
+            let sampledOpacity = opacity ?? 0
+            holdMinimumOpacity = holdMinimumOpacity.map { min($0, sampledOpacity) } ?? sampledOpacity
+            if holdFramesSampled >= holdTargetFrames, let done = holdCompletion {
+                holdCompletion = nil
+                done()
+            }
+        }
+        if let wait = frameWait, framesSampled >= wait.targetFrames, wait.condition() {
+            frameWait = nil
+            wait.continuation.resume()
+        }
+    }
+}
+#endif

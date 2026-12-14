@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import os
 import PerfSignposts
+import QuartzCore
 import QuickLook
 import SwiftUI
 import UIKit
@@ -109,8 +110,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     #if DEBUG
-    /// Attached to a non-empty `TabData` stored in `tabs` so dropping it on the main thread
-    /// instead of handing it to `releaseLater(_:)` records a main-thread release immediately.
+    /// Attached to a non-empty `TabData` stored in `tabs` and to non-empty `ListPlan`s so dropping
+    /// them on the main thread instead of handing them to `releaseLater(_:)` records a main-thread
+    /// release immediately.
     nonisolated final class ReleaseProbeForTest: @unchecked Sendable {
         private let onReleaseOnMain: @Sendable () -> Void
         private let lock = NSLock()
@@ -521,16 +523,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             self.collectingPhasesForTest = [:]
             #endif
             let data: TabData? = self.measurePhase(.cover) {
-                Self.releaseLater(self.tabs[tab])
-                self.tabs[tab]?.items = joined
-                self.tabs[tab]?.next = page.next
-                self.tabs[tab]?.loading = false
+                guard var updated = self.tabs[tab] else { return nil }
+                let old = updated
+                updated.items = joined
+                updated.next = page.next
+                updated.loading = false
                 #if DEBUG
                 if !joined.isEmpty {
-                    self.tabs[tab]?.releaseProbeForTest = self.makeReleaseProbeForTest()
+                    updated.releaseProbeForTest = self.makeReleaseProbeForTest()
                 }
                 #endif
-                return self.tabs[tab]
+                self.tabs[tab] = updated
+                Self.releaseLater(old)
+                return updated
             }
             #if DEBUG
             let startPhases = self.collectingPhasesForTest ?? [:]
@@ -852,6 +857,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #endif
         let step = Task { [weak self] () -> (NoteState, NoteDelivery) in
             let prev = await previous?.value ?? NoteState()
+            defer { Self.releaseLater((all, prev)) }
             guard let self, !self.closed, self.noteEpoch == epoch else { return (prev, NoteDelivery()) }
             #if DEBUG
             await self.waitIfNoteHeldForTest()
@@ -868,7 +874,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 )
             }
             let (next, changed, removed) = diff
-            guard !self.closed, self.noteEpoch == epoch else { return (prev, NoteDelivery()) }
+            guard !self.closed, self.noteEpoch == epoch else {
+                Self.releaseLater(next)
+                return (prev, NoteDelivery())
+            }
             let noteInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryLandingNotes)
             let wallStart = ContinuousClock.now
             let cpuStart = Self.threadCPU()
@@ -1004,6 +1013,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 pendingRemovedOnlyRule = nil
                 pinMoveTurn += 1
                 pinMoving = false
+                if let fade = activePinFade {
+                    activePinFade = nil
+                    if let cell = fade.cell { Self.restorePinCellAlpha(cell) }
+                    fade.cancel(true)
+                }
                 moveWaiting = false
                 afterMenuCloses = nil
                 deferredListApplied = false
@@ -1061,6 +1075,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pinMotion = nil
         pinMoveTurn += 1
         pinMoving = false
+        if let fade = activePinFade {
+            activePinFade = nil
+            if let cell = fade.cell { Self.restorePinCellAlpha(cell) }
+            fade.cancel(true)
+        }
         deferredListApplied = false
         needsPageEndCheck = false
         #if DEBUG
@@ -1440,6 +1459,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// The clock time used to reserve the current month section at the top of the months.
         var now: Date = Date()
         var galleryIDs: ChatGalleryIDs
+        #if DEBUG
+        var planReleaseProbeForTest: ReleaseProbeForTest? = nil
+        #endif
     }
 
     /// One incremental step from the last applied snapshot (`ListPlan.steps`): inserting a new
@@ -1489,6 +1511,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// The model's removal-delta cursor from which this plan's items were read (`-1` when
         /// empty or showing the loading placeholder).
         var readRemovalCursor = -1
+        #if DEBUG
+        var releaseProbeForTest: ReleaseProbeForTest?
+        #endif
     }
 
     /// The cheap facts that decide the list: equal, the list would come out the same.
@@ -1560,11 +1585,22 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let hidesMedia = summary?.hidesMedia ?? false
         let marks = summary?.hiddenMessageIDs
         let cover = Cover(rule: host?.galleryCoverRule(), marks: marks, hidesMedia: hidesMedia)
+        let data = tabs[selectedTab] ?? TabData()
+        #if DEBUG
+        let probe = (!data.items.isEmpty || !data.pinned.isEmpty || !byID.isEmpty) ? makeReleaseProbeForTest() : nil
         return ListInputs(
-            structure: structure, tab: selectedTab, data: tabs[selectedTab] ?? TabData(), cover: cover,
+            structure: structure, tab: selectedTab, data: data, cover: cover,
+            hidesMedia: hidesMedia, marks: marks, before: byID, shownItems: shownItems,
+            applied: appliedSnapshot, basis: listApplies, now: currentNow(), galleryIDs: galleryIDs,
+            planReleaseProbeForTest: probe
+        )
+        #else
+        return ListInputs(
+            structure: structure, tab: selectedTab, data: data, cover: cover,
             hidesMedia: hidesMedia, marks: marks, before: byID, shownItems: shownItems,
             applied: appliedSnapshot, basis: listApplies, now: currentNow(), galleryIDs: galleryIDs
         )
+        #endif
     }
 
     private nonisolated static func appendPage(
@@ -1631,6 +1667,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The list from its inputs alone: no UIKit state, no model, no visit; on any thread.
     nonisolated static func plan(_ inputs: ListInputs) -> ListPlan {
         var plan = ListPlan()
+        #if DEBUG
+        plan.releaseProbeForTest = inputs.planReleaseProbeForTest
+        #endif
         let galleryIDs = inputs.galleryIDs
         let data = inputs.data
         let shown = shown(data, cover: inputs.cover)
@@ -1876,6 +1915,46 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         plan(inputs)
     }
 
+    /// Single-owner box for a `ListPlan` handed from off-main planning through motion or fade
+    /// closures: applying takes the plan out (`take()`), and every non-apply path (or `deinit` as
+    /// a safety net) hands it to `releaseLater(_:)` so no animation closure ever retains a plan on
+    /// the main thread past `releaseLater`'s window.
+    private nonisolated final class PlanHandoff: @unchecked Sendable {
+        private var plan: ListPlan?
+
+        init(_ plan: ListPlan) {
+            self.plan = plan
+        }
+
+        @MainActor func take() -> ListPlan? {
+            let plan = self.plan
+            self.plan = nil
+            return plan
+        }
+
+        @MainActor func releaseLater() {
+            if let plan = take() {
+                ChatInfoViewController.releaseLater(plan)
+            }
+        }
+
+        deinit {
+            if let plan {
+                ChatInfoViewController.releaseLater(plan)
+            }
+        }
+    }
+
+    /// Launches `planOffMain(_:)` in a detached task so `inputs` (the tab's list, lookups and
+    /// previous snapshot) is never retained by a `@MainActor` task closure and is freed off main,
+    /// returning the plan in a `PlanHandoff` box so the task handle itself never keeps a second
+    /// copy of the plan after it is taken or discarded.
+    private nonisolated static func startPlanOffMain(_ inputs: ListInputs) -> Task<PlanHandoff, Never> {
+        Task.detached(priority: .userInitiated) {
+            PlanHandoff(await Self.planOffMain(inputs))
+        }
+    }
+
     /// Main-thread phases of a gallery landing, matching `Signposts.messagesGalleryLanding*`.
     private enum LandingPhase: String, CaseIterable {
         case steps, apply, layout, redraw, notes, cover, lease, deferred
@@ -2009,18 +2088,27 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #if DEBUG
         wholeListPassesForTest += 1
         #endif
+        var interruptedFade: ActivePinFade?
         let (inputs, key) = measurePhase(.cover) { () -> (ListInputs, ListKey) in
             planTurn += 1
             planning = false
             if !moveWaiting {
                 pinMoveTurn += 1
                 pinMoving = false
+                if let fade = activePinFade {
+                    interruptedFade = fade
+                    activePinFade = nil
+                }
             }
             // The whole snapshot: tab changes, visit changes and Show All crossfade or replace the
             // list as a whole and drop empty placeholder sections.
             var inputs = listInputs()
             inputs.applied = nil
             return (inputs, listKey())
+        }
+        if let interruptedFade {
+            interruptedFade.cancel(true)
+            if let cell = interruptedFade.cell { fadePinCellBackIn(cell) }
         }
         let plan = measurePhase(.steps) { Self.plan(inputs) }
         applyPlan(plan, key: key, animated: animated, openDeferred: openDeferred)
@@ -2040,7 +2128,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// A page or a read again landing (AGENTS.md, the main thread is for UI only; lead): the
     /// visit's notes and the list's plan, the diff included, are worked out off the main thread;
     /// the main thread then tells the visit and applies the finished snapshot. Anything that
-    /// changed what the list is made of meanwhile applies on the main thread instead.
+    /// changed what the list is made of meanwhile hands the stale plan to `releaseLater` and
+    /// reschedules off the main thread.
     /// `landing`: the main thread's part of a read again so far (`readAgainApply`).
     /// When a read again's landing began on the main thread: its wall time and the main thread's
     /// own CPU time (load on the Mac does not inflate the latter; lead, 2026-12-11).
@@ -2061,8 +2150,211 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return .seconds(time.tv_sec) + .nanoseconds(time.tv_nsec)
     }
 
+    /// A cell currently fading out over `Motion.stepFadeOut` before a matched pin-move plan lands,
+    /// tagged with its `planTurn` so a newer fade on the same cell is never undone by an older one.
+    private struct ActivePinFade {
+        weak var cell: UICollectionViewCell?
+        var turn: Int
+        var cancel: @MainActor (_ notifyPinMove: Bool) -> Void
+    }
+    private var activePinFade: ActivePinFade?
+
+    /// Motion wrapper and cleanup shared by `movePinned`'s initial plan, its bounded off-main
+    /// re-plans, and the `applyOffMain` fallback if keys keep changing past the re-plan bound.
+    private struct PinMoveLanding {
+        var id: String
+        var tab: ChatGalleryTab
+        var moveTurn: Int
+        var crossfade: Bool
+        var land: @MainActor (ChatInfoViewController, UICollectionViewCell?, CFTimeInterval?, @escaping @MainActor () -> Void) -> Void
+        var cancel: @MainActor (ChatInfoViewController?, Bool) -> Void
+    }
+
+    private static let pinMoveMaxReplans = 3
+
+    private static func removeOpacityAnimations(from layer: CALayer) {
+        guard let keys = layer.animationKeys() else { return }
+        for key in keys {
+            let animation = layer.animation(forKey: key)
+            if let property = animation as? CAPropertyAnimation, property.keyPath == "opacity" {
+                layer.removeAnimation(forKey: key)
+            } else if let group = animation as? CAAnimationGroup,
+                      let children = group.animations, !children.isEmpty,
+                      children.allSatisfy({ ($0 as? CAPropertyAnimation)?.keyPath == "opacity" }) {
+                layer.removeAnimation(forKey: key)
+            }
+        }
+    }
+
+    private static func restorePinCellAlpha(_ cell: UICollectionViewCell) {
+        UIView.performWithoutAnimation {
+            removeOpacityAnimations(from: cell.layer)
+            cell.alpha = 1
+        }
+    }
+
+    private static func fadePinCellInLinearly(_ cell: UICollectionViewCell, beginTime: CFTimeInterval) {
+        UIView.performWithoutAnimation {
+            removeOpacityAnimations(from: cell.layer)
+            cell.alpha = 1
+        }
+        guard Motion.suggestionFade > 0, UIView.areAnimationsEnabled else { return }
+        let fadeIn = CABasicAnimation(keyPath: "opacity")
+        fadeIn.fromValue = Float(0)
+        fadeIn.toValue = Float(1)
+        fadeIn.duration = Motion.suggestionFade
+        fadeIn.timingFunction = CAMediaTimingFunction(name: .linear)
+        fadeIn.beginTime = cell.layer.convertTime(beginTime, from: nil)
+        fadeIn.fillMode = .backwards
+        cell.layer.add(fadeIn, forKey: "opacity")
+    }
+
+    private func fadePinCellBackIn(_ cell: UICollectionViewCell) {
+        let currentOpacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+        UIView.performWithoutAnimation {
+            Self.removeOpacityAnimations(from: cell.layer)
+            cell.alpha = 1
+        }
+        guard Motion.suggestionFade > 0, UIView.areAnimationsEnabled, currentOpacity < 0.99 else { return }
+        let fadeIn = CABasicAnimation(keyPath: "opacity")
+        fadeIn.fromValue = currentOpacity
+        fadeIn.toValue = Float(1)
+        fadeIn.duration = Motion.suggestionFade
+        fadeIn.timingFunction = CAMediaTimingFunction(name: .linear)
+        cell.layer.add(fadeIn, forKey: "opacity")
+    }
+
+    /// Fades the moving tile's ink out over `Motion.stepFadeOut` (when on screen and not
+    /// crossfading), then hands `apply` the faded cell on the exact frame the fade reaches 0 if
+    /// the turn and key still match so the spring move and linear `Motion.suggestionFade` fade-in
+    /// begin in the same transaction. If the turn changes during the fade, fades the ink back in
+    /// over `Motion.suggestionFade` and cancels; if the key changes during the fade, fades the ink
+    /// back in over `Motion.suggestionFade` and re-plans off main.
+    private func fadeThenLandPinMove(
+        _ pinMove: PinMoveLanding,
+        handoff: PlanHandoff,
+        effectiveKey: ListKey,
+        turn: Int,
+        replan: @escaping @MainActor () -> Void,
+        apply: @escaping @MainActor (UICollectionViewCell?, CFTimeInterval?) -> Void
+    ) {
+        let cell: UICollectionViewCell? = pinMove.crossfade
+            ? nil
+            : indexPath(forGalleryID: pinMove.id).flatMap(visibleCell(at:)).flatMap { $0.window != nil ? $0 : nil }
+        guard let cell, Motion.stepFadeOut > 0, UIView.areAnimationsEnabled else {
+            apply(nil, nil)
+            return
+        }
+        if let previous = activePinFade {
+            activePinFade = nil
+            previous.cancel(true)
+            if let previousCell = previous.cell, previousCell !== cell {
+                fadePinCellBackIn(previousCell)
+            }
+        }
+        let fadeStart = CACurrentMediaTime()
+        let fadeEnd = fadeStart + Motion.stepFadeOut
+        let currentOpacity = cell.layer.presentation()?.opacity ?? cell.layer.opacity
+        UIView.performWithoutAnimation {
+            Self.removeOpacityAnimations(from: cell.layer)
+            cell.alpha = 0
+        }
+        let fadeOut = CABasicAnimation(keyPath: "opacity")
+        fadeOut.fromValue = currentOpacity
+        fadeOut.toValue = Float(0)
+        fadeOut.duration = Motion.stepFadeOut
+        fadeOut.timingFunction = CAMediaTimingFunction(name: .linear)
+        fadeOut.beginTime = cell.layer.convertTime(fadeStart, from: nil)
+        fadeOut.fillMode = .backwards
+        cell.layer.add(fadeOut, forKey: "opacity")
+
+        var finished = false
+        var watcher: PinFadeWatcher?
+
+        let cancelFade: @MainActor (Bool) -> Void = { [weak self] notifyPinMove in
+            guard !finished else { return }
+            finished = true
+            watcher?.invalidate()
+            watcher = nil
+            handoff.releaseLater()
+            guard notifyPinMove else { return }
+            guard let self else {
+                Self.restorePinCellAlpha(cell)
+                pinMove.cancel(nil, false)
+                return
+            }
+            let clearedPlanning = self.planTurn == turn
+            if clearedPlanning { self.planning = false }
+            pinMove.cancel(self, clearedPlanning)
+            #if DEBUG
+            if self.closed { self.changedForTest() }
+            #endif
+        }
+
+        watcher = PinFadeWatcher { [weak self] link in
+            guard !finished else { return true }
+            guard let self else {
+                finished = true
+                watcher = nil
+                handoff.releaseLater()
+                Self.restorePinCellAlpha(cell)
+                pinMove.cancel(nil, false)
+                return true
+            }
+            guard !self.closed, self.selectedTab == pinMove.tab else {
+                finished = true
+                watcher = nil
+                handoff.releaseLater()
+                if self.activePinFade?.turn == turn { self.activePinFade = nil }
+                if self.activePinFade?.cell !== cell { Self.restorePinCellAlpha(cell) }
+                let clearedPlanning = self.planTurn == turn
+                if clearedPlanning { self.planning = false }
+                pinMove.cancel(self, clearedPlanning)
+                #if DEBUG
+                if self.closed { self.changedForTest() }
+                #endif
+                return true
+            }
+            guard self.planTurn == turn, self.pinMoveTurn == pinMove.moveTurn else {
+                finished = true
+                watcher = nil
+                handoff.releaseLater()
+                if self.activePinFade?.turn == turn {
+                    self.activePinFade = nil
+                    self.fadePinCellBackIn(cell)
+                }
+                pinMove.cancel(self, false)
+                return true
+            }
+            let now = CACurrentMediaTime()
+            let presentationOpacity = cell.layer.presentation()?.opacity
+            let reachedZero = now >= fadeEnd || (now > fadeStart && (presentationOpacity.map { $0 < 0.015 } ?? false))
+            guard reachedZero else { return false }
+            finished = true
+            watcher = nil
+            guard self.listKey().showsTheSame(as: effectiveKey) else {
+                handoff.releaseLater()
+                if self.activePinFade?.turn == turn {
+                    self.activePinFade = nil
+                    self.fadePinCellBackIn(cell)
+                }
+                replan()
+                return true
+            }
+            if self.activePinFade?.turn == turn { self.activePinFade = nil }
+            let rawFrameDuration = link.targetTimestamp - link.timestamp
+            let frameDuration = rawFrameDuration > 0 ? min(0.02, rawFrameDuration) : (1.0 / 60.0)
+            let fadeInStart = max(fadeEnd, now - frameDuration)
+            apply(cell, fadeInStart)
+            return true
+        }
+
+        activePinFade = ActivePinFade(cell: cell, turn: turn, cancel: cancelFade)
+    }
+
     private func applyOffMain(
-        animated: Bool, landing start: LandingStart? = nil, clearPinMotionIfMissing: String? = nil
+        animated: Bool, landing start: LandingStart? = nil, clearPinMotionIfMissing: String? = nil,
+        pinMove: PinMoveLanding? = nil
     ) {
         #if DEBUG
         collectingPhasesForTest = start?.phases ?? [:]
@@ -2087,31 +2379,46 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #endif
         // The landing's first main-thread part ends here, its setup for the plan included.
         let landing = start.map { (wall: ContinuousClock.now - $0.wall, cpu: Self.threadCPU() - $0.cpu, signpost: $0.signpost) }
+        let planTask = Self.startPlanOffMain(inputs)
         Task { [weak self] in
-            let plan = await Self.planOffMain(inputs)
+            let handoff = await planTask.value
             let note = await noteCost.value
-            guard let self else { return }
+            guard let self else {
+                handoff.releaseLater()
+                pinMove?.cancel(nil, false)
+                return
+            }
             guard self.planTurn == turn else {
+                handoff.releaseLater()
+                pinMove?.cancel(self, false)
+                #if DEBUG
+                if pinMove == nil { self.changedForTest() }
+                #endif
+                return
+            }
+            guard !self.closed else {
+                handoff.releaseLater()
+                self.planning = false
+                pinMove?.cancel(self, true)
                 #if DEBUG
                 self.changedForTest()
                 #endif
                 return
             }
-            let interval = landing?.signpost == true ? Signposts.signposter.beginInterval(Signposts.messagesGalleryReadAgainApply) : nil
-            #if DEBUG
-            let started = ContinuousClock.now
-            let startedCPU = Self.threadCPU()
-            self.beginLandingTracking(kind: landingKind, initialPhases: setupPhases, noteCPU: note.cpu)
-            #endif
-            self.inLanding = true
-            defer {
-                #if DEBUG
-                if self.activeLandingForTest != nil { self.finishLandingTracking(totalCPU: nil) }
-                #endif
-                self.inLanding = false
+            if let pinMove {
+                guard self.selectedTab == pinMove.tab, self.pinMoveTurn == pinMove.moveTurn else {
+                    handoff.releaseLater()
+                    self.planning = false
+                    pinMove.cancel(self, true)
+                    return
+                }
             }
+            #if DEBUG
+            let checkWall = ContinuousClock.now
+            let checkCPU = Self.threadCPU()
+            self.collectingPhasesForTest = setupPhases
+            #endif
             let (effectiveKey, matches) = self.measurePhase(.cover) { () -> (ListKey, Bool) in
-                self.planning = false
                 // Only what shows decides (a read starting meanwhile shows nothing new; a newer
                 // landing has its own plan and turn).
                 var effectiveKey = key
@@ -2120,40 +2427,120 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 }
                 return (effectiveKey, self.listKey().showsTheSame(as: effectiveKey))
             }
-            if matches {
-                self.applyPlan(plan, key: effectiveKey, animated: animated)
-            } else {
-                self.apply(animated: animated)
+            #if DEBUG
+            let preApplyPhases = self.collectingPhasesForTest ?? setupPhases
+            self.collectingPhasesForTest = nil
+            let checkWallDelta = ContinuousClock.now - checkWall
+            let checkCPUDelta = Self.threadCPU() - checkCPU
+            #endif
+            let retry: @MainActor () -> Void = { [weak self] in
+                guard let self else { return }
+                let retryStart: LandingStart? = landing.map { prior -> LandingStart in
+                    #if DEBUG
+                    var retry = LandingStart(wall: ContinuousClock.now, cpu: Self.threadCPU(), signpost: prior.signpost)
+                    retry.kind = landingKind
+                    return retry
+                    #else
+                    return LandingStart(wall: ContinuousClock.now, cpu: Self.threadCPU(), signpost: prior.signpost)
+                    #endif
+                }
+                self.applyOffMain(
+                    animated: animated,
+                    landing: retryStart,
+                    clearPinMotionIfMissing: clearPinMotionIfMissing,
+                    pinMove: pinMove
+                )
             }
-            if let moving = clearPinMotionIfMissing {
-                self.measurePhase(.deferred) {
-                    if self.pinMotion == moving, self.byID[moving] == nil {
-                        self.pinMotion = nil
-                        #if DEBUG
-                        self.pinActionElapsedForTest = nil
-                        #endif
+            guard matches else {
+                handoff.releaseLater()
+                retry()
+                return
+            }
+            let applyMatched: @MainActor (UICollectionViewCell?, CFTimeInterval?) -> Void = { [weak self] fadedCell, fadeInStart in
+                guard let self else {
+                    handoff.releaseLater()
+                    if let fadedCell { Self.restorePinCellAlpha(fadedCell) }
+                    pinMove?.cancel(nil, false)
+                    return
+                }
+                let interval = landing?.signpost == true ? Signposts.signposter.beginInterval(Signposts.messagesGalleryReadAgainApply) : nil
+                #if DEBUG
+                let started = ContinuousClock.now
+                let startedCPU = Self.threadCPU()
+                self.beginLandingTracking(kind: landingKind, initialPhases: preApplyPhases, noteCPU: note.cpu)
+                #endif
+                self.inLanding = true
+                defer {
+                    #if DEBUG
+                    if self.activeLandingForTest != nil { self.finishLandingTracking(totalCPU: nil) }
+                    #endif
+                    self.inLanding = false
+                }
+                self.measurePhase(.cover) {
+                    self.planning = false
+                    if let pinMove, self.pinMoveTurn == pinMove.moveTurn { self.pinMoving = false }
+                }
+                if let pinMove {
+                    pinMove.land(self, fadedCell, fadeInStart) {
+                        guard let plan = handoff.take() else { return }
+                        self.applyPlan(plan, key: effectiveKey, animated: animated, openDeferred: false)
+                    }
+                    handoff.releaseLater()
+                    // Outside the Motion animation block and after `dataSource.apply`, layout and
+                    // `lease.check`, so a deferred viewer presentation never runs inside an active
+                    // UIView spring/transition block or against the pre-apply collection view.
+                    self.measurePhase(.deferred) {
+                        self.scheduleDeferredOpen()
+                    }
+                } else if let plan = handoff.take() {
+                    self.applyPlan(plan, key: effectiveKey, animated: animated)
+                }
+                if let moving = clearPinMotionIfMissing {
+                    self.measurePhase(.deferred) {
+                        if self.pinMotion == moving, self.byID[moving] == nil {
+                            self.pinMotion = nil
+                            #if DEBUG
+                            self.pinActionElapsedForTest = nil
+                            #endif
+                        }
                     }
                 }
-            }
-            if let interval { Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, interval) }
-            #if DEBUG
-            if let landing {
-                // The layout pass the apply sets off belongs to the landing's frame: taken now when
-                // a test measures it.
-                if self.measuresLayoutForTest {
-                    self.measurePhase(.layout) { self.collectionView.layoutIfNeeded() }
+                if let interval { Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, interval) }
+                #if DEBUG
+                if let landing {
+                    // The layout pass the apply sets off belongs to the landing's frame: taken now when
+                    // a test measures it (`pinMove.land` already runs it inside the motion block).
+                    if pinMove == nil, self.measuresLayoutForTest {
+                        self.measurePhase(.layout) { self.collectionView.layoutIfNeeded() }
+                    }
+                    let totalCPU = landing.cpu + note.cpu + checkCPUDelta + (Self.threadCPU() - startedCPU)
+                    if pinMove != nil {
+                        self.pinMovesAppliedForTest += 1
+                        self.pinMoveCPUForTest.append(totalCPU)
+                    }
+                    self.readAgainAppliesForTest.append(landing.wall + note.wall + checkWallDelta + (ContinuousClock.now - started))
+                    self.readAgainCPUForTest.append(totalCPU)
+                    self.finishLandingTracking(totalCPU: totalCPU)
+                    self.inLanding = false
+                    self.changedForTest()
+                } else {
+                    self.finishLandingTracking(totalCPU: nil)
+                    self.inLanding = false
                 }
-                let totalCPU = landing.cpu + note.cpu + (Self.threadCPU() - startedCPU)
-                self.readAgainAppliesForTest.append(landing.wall + note.wall + (ContinuousClock.now - started))
-                self.readAgainCPUForTest.append(totalCPU)
-                self.finishLandingTracking(totalCPU: totalCPU)
-                self.inLanding = false
-                self.changedForTest()
-            } else {
-                self.finishLandingTracking(totalCPU: nil)
-                self.inLanding = false
+                #endif
             }
-            #endif
+            if let pinMove {
+                self.fadeThenLandPinMove(
+                    pinMove,
+                    handoff: handoff,
+                    effectiveKey: effectiveKey,
+                    turn: turn,
+                    replan: retry,
+                    apply: applyMatched
+                )
+            } else {
+                applyMatched(nil, nil)
+            }
         }
     }
 
@@ -2215,6 +2602,25 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func applyPlan(_ plan: ListPlan, key: ListKey, animated: Bool, openDeferred: Bool = true) {
         var previousSnapshot: NSDiffableDataSourceSnapshot<Section, Item>?
         var steps: [SectionStep]?
+        var replacedState: (
+            [String: ChatGalleryItem], [String: String], [UUID: [String]],
+            [MediaViewerItem], [String: Int], Set<String>
+        )?
+        defer {
+            if let replaced = replacedState {
+                #if DEBUG
+                Self.releaseLater((
+                    replaced.0, replaced.1, replaced.2, replaced.3, replaced.4, replaced.5,
+                    plan.shownIDs, plan.left, plan.steps, plan.redrawn, plan.releaseProbeForTest
+                ))
+                #else
+                Self.releaseLater((
+                    replaced.0, replaced.1, replaced.2, replaced.3, replaced.4, replaced.5,
+                    plan.shownIDs, plan.left, plan.steps, plan.redrawn
+                ))
+                #endif
+            }
+        }
         let shouldApply = measurePhase(.cover) { () -> Bool in
             // A Pin or Unpin's move waits for the hold menu to close: any other update meanwhile waits
             // with it, so the tile does not move under the closing preview (code-9), unless something
@@ -2224,7 +2630,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             appliedKey = key
             pendingRemovedOnlyRule = nil
             if let before = showAllCoverBefore, key.cover != before { showAllCoverBefore = nil }
-            Self.releaseLater((byID, byMedia, byMessage, viewerItems, viewerIndex, viewerMediaIDs, plan.shownIDs))
+            replacedState = (byID, byMedia, byMessage, viewerItems, viewerIndex, viewerMediaIDs)
             byID = plan.byID
             byMedia = plan.byMedia
             byMessage = plan.byMessage
@@ -2252,7 +2658,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             shownItems = byID
             return true
         }
-        guard shouldApply else { return }
+        guard shouldApply else {
+            Self.releaseLater(plan)
+            return
+        }
         guard !plan.empty else {
             measurePhase(.cover) {
                 Self.releaseLater(previousSnapshot)
@@ -2601,6 +3010,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         self.selectedTab = tab
         showAllCoverBefore = nil
         pinMotion = nil
+        let interruptedFade = activePinFade
+        if let fade = interruptedFade {
+            activePinFade = nil
+            if let cell = fade.cell { Self.restorePinCellAlpha(cell) }
+        }
         needsOverflowReload = false
         #if DEBUG
         pinActionElapsedForTest = nil
@@ -2620,6 +3034,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             self.collectionView.layoutIfNeeded()
             self.restoreOffset()
         }
+        interruptedFade?.cancel(true)
         openDeferredIfReady()
         if tabs[tab]?.loaded != true {
             load(tab)
@@ -3839,11 +4254,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     #endif
 
     /// Pin and Unpin (design §8): the item's ink goes first (`stepFadeOut`), then it takes its
-    /// place in the pinned group (or back in its month) and the gap closes, on `Motion.content`.
+    /// place in the pinned group (or back in its month) and the gap closes, on `Motion.content`,
+    /// with the ink returning over `Motion.suggestionFade`.
     /// Reduce Motion: the list crossfades to its new order, nothing moves.
-    /// The list's plan and the visit's notes are worked out off the main thread; the move applies
-    /// the plan's section steps inside the Motion block (whole apply only when steps are nil).
+    /// The list's plan and the visit's notes are worked out off the main thread first while the
+    /// tile keeps full ink at its old place; once a matching plan arrives, the tile's ink fades
+    /// out (`stepFadeOut`) and the move applies the plan's section steps inside the Motion block
+    /// (whole apply only when steps are nil).
     private func movePinned(_ id: String) {
+        guard !closed else { return }
         #if DEBUG
         let turnWall = ContinuousClock.now
         let turnCPU = Self.threadCPU()
@@ -3873,96 +4292,234 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
             return
         }
-        let (moveTurn, tab, crossfade, cell) = measurePhase(.cover) { () -> (Int, ChatGalleryTab, Bool, UICollectionViewCell?) in
+        let (moveTurn, tab, crossfade) = measurePhase(.cover) { () -> (Int, ChatGalleryTab, Bool) in
             moveWaiting = false
             pinMoveTurn += 1
             let moveTurn = pinMoveTurn
             pinMoving = true
             let tab = selectedTab
+            #if DEBUG
+            let crossfade = Motion.prefersCrossfade || view.window == nil || forcesPinMoveCrossfadeForTest
+            #else
             let crossfade = Motion.prefersCrossfade || view.window == nil
-            let cell: UICollectionViewCell? = crossfade ? nil : indexPath(forGalleryID: id).flatMap(visibleCell(at:))
-            return (moveTurn, tab, crossfade, cell)
+            #endif
+            return (moveTurn, tab, crossfade)
         }
-        let planAndApply: @MainActor () -> Void = { [weak self] in
-            guard let self else { return }
-            #if DEBUG
-            let setupWall = ContinuousClock.now
-            let setupCPU = Self.threadCPU()
-            #endif
-            guard !self.closed, self.pinMoveTurn == moveTurn else {
-                cell?.alpha = 1
-                return
-            }
-            guard self.selectedTab == tab else {
-                self.pinMoving = false
-                cell?.alpha = 1
-                self.openDeferredIfReady()
-                self.noteOffMain()
-                return
-            }
-            #if DEBUG
-            self.collectingPhasesForTest = self.pinMovePhasesForTest
-            #endif
-            let (turn, inputs, key) = self.measurePhase(.cover) { () -> (Int, ListInputs, ListKey) in
-                self.planTurn += 1
-                let turn = self.planTurn
-                self.planning = true
-                return (turn, self.listInputs(), self.listKey())
-            }
-            let noteCost = self.measurePhase(.notes) {
-                let summary = self.model.summary(self.conversation)
-                let marks = summary?.hiddenMessageIDs
-                let hidesMedia = summary?.hidesMedia ?? false
-                let all = Array(self.tabs.values)
-                return self.enqueueNote(tabs: all, marks: marks, hidesMedia: hidesMedia, notify: false)
-            }
-            #if DEBUG
-            let beforeApplyPhases = self.collectingPhasesForTest ?? self.pinMovePhasesForTest
-            self.collectingPhasesForTest = nil
-            let beforeApply = (
-                wall: self.pinMoveElapsedForTest.wall + (ContinuousClock.now - setupWall),
-                cpu: self.pinMoveElapsedForTest.cpu + (Self.threadCPU() - setupCPU)
-            )
-            #endif
-            Task { [weak self] in
-                let plan = await Self.planOffMain(inputs)
-                let note = await noteCost.value
+        // Single landing wrapper shared by the initial plan, any off-main re-plan on key mismatch,
+        // and the `applyOffMain` fallback past `pinMoveMaxReplans` so motion never drifts.
+        @MainActor func land(
+            _ controller: ChatInfoViewController,
+            _ cell: UICollectionViewCell?,
+            fadeInStart: CFTimeInterval?,
+            applyChange: @escaping @MainActor () -> Void
+        ) {
+            if crossfade {
                 #if DEBUG
-                await self?.waitIfPinMovePlanHeldForTest()
+                controller.pinMoveLandingMotionsForTest.append("crossfade")
                 #endif
-                guard let self else { return }
-                guard self.planTurn == turn else {
-                    if self.pinMoveTurn == moveTurn {
-                        self.pinMoving = false
-                        self.openDeferredIfReady()
-                    }
+                Motion.crossfade(controller.collectionView) {
+                    applyChange()
                     #if DEBUG
-                    if !self.closed {
-                        self.pinMovesDiscardedForTest += 1
-                        self.changedForTest()
+                    if controller.measuresLayoutForTest {
+                        controller.measurePhase(.layout) { controller.collectionView.layoutIfNeeded() }
                     }
                     #endif
-                    cell?.alpha = 1
-                    return
                 }
-                guard !self.closed, self.selectedTab == tab else {
-                    self.planning = false
-                    if self.pinMoveTurn == moveTurn { self.pinMoving = false }
-                    self.openDeferredIfReady()
+            } else {
+                #if DEBUG
+                controller.pinMoveLandingMotionsForTest.append("spring")
+                #endif
+                let beginTime = fadeInStart ?? CACurrentMediaTime()
+                Motion.animate(spring: Motion.contentSpring) {
+                    applyChange()
+                    controller.measurePhase(.layout) { controller.collectionView.layoutIfNeeded() }
+                } completion: { [weak controller] in
+                    if let cell, controller?.activePinFade?.cell !== cell {
+                        ChatInfoViewController.restorePinCellAlpha(cell)
+                    }
+                    if let controller, let indexPath = controller.indexPath(forGalleryID: id),
+                       let current = controller.collectionView.cellForItem(at: indexPath),
+                       current !== cell, controller.activePinFade?.cell !== current {
+                        ChatInfoViewController.restorePinCellAlpha(current)
+                    }
+                }
+                controller.measurePhase(.redraw) {
+                    // The same cell moved (or a new one at the new place): bring its ink back with
+                    // a linear `Motion.suggestionFade` fade-in in the same transaction as the spring move.
+                    let landedCell = controller.indexPath(forGalleryID: id).flatMap {
+                        controller.collectionView.cellForItem(at: $0)
+                    }
+                    if let landedCell {
+                        ChatInfoViewController.fadePinCellInLinearly(landedCell, beginTime: beginTime)
+                    } else if let cell {
+                        ChatInfoViewController.fadePinCellInLinearly(cell, beginTime: beginTime)
+                    }
+                }
+            }
+        }
+        let pinMove = PinMoveLanding(
+            id: id,
+            tab: tab,
+            moveTurn: moveTurn,
+            crossfade: crossfade,
+            land: { controller, cell, fadeInStart, applyChange in
+                land(controller, cell, fadeInStart: fadeInStart, applyChange: applyChange)
+            },
+            cancel: { controller, clearedPlanning in
+                if let controller {
+                    let clearedMoving = controller.pinMoveTurn == moveTurn
+                    if clearedMoving {
+                        if let fade = controller.activePinFade {
+                            controller.activePinFade = nil
+                            if let cell = fade.cell { ChatInfoViewController.restorePinCellAlpha(cell) }
+                            fade.cancel(false)
+                        }
+                        controller.pinMoving = false
+                    }
+                    if clearedMoving || clearedPlanning { controller.openDeferredIfReady() }
                     #if DEBUG
-                    if !self.closed {
-                        self.pinMovesDiscardedForTest += 1
-                        self.changedForTest()
+                    if !controller.closed {
+                        controller.pinMovesDiscardedForTest += 1
+                        controller.changedForTest()
                     }
                     #endif
-                    cell?.alpha = 1
+                }
+            }
+        )
+        #if DEBUG
+        addTurnElapsed()
+        #endif
+        planPinMove(pinMove, replan: 0)
+    }
+
+    private func planPinMove(_ pinMove: PinMoveLanding, replan: Int) {
+        #if DEBUG
+        let setupWall = ContinuousClock.now
+        let setupCPU = Self.threadCPU()
+        #endif
+        if replan == 0 {
+            guard !closed, pinMoveTurn == pinMove.moveTurn else {
+                pinMove.cancel(nil, false)
+                return
+            }
+            guard selectedTab == pinMove.tab else {
+                pinMoving = false
+                pinMove.cancel(nil, false)
+                openDeferredIfReady()
+                noteOffMain()
+                return
+            }
+        }
+        #if DEBUG
+        let initialPhases = replan == 0 ? pinMovePhasesForTest : [:]
+        collectingPhasesForTest = initialPhases
+        #endif
+        let (turn, inputs, key) = measurePhase(.cover) { () -> (Int, ListInputs, ListKey) in
+            planTurn += 1
+            let turn = planTurn
+            planning = true
+            return (turn, listInputs(), listKey())
+        }
+        let noteCost = measurePhase(.notes) {
+            let summary = model.summary(conversation)
+            let marks = summary?.hiddenMessageIDs
+            let hidesMedia = summary?.hidesMedia ?? false
+            let all = Array(tabs.values)
+            return enqueueNote(tabs: all, marks: marks, hidesMedia: hidesMedia, notify: false)
+        }
+        #if DEBUG
+        let beforeApplyPhases = collectingPhasesForTest ?? initialPhases
+        collectingPhasesForTest = nil
+        let priorElapsed = replan == 0 ? pinMoveElapsedForTest : (wall: .zero, cpu: .zero)
+        let beforeApply = (
+            wall: priorElapsed.wall + (ContinuousClock.now - setupWall),
+            cpu: priorElapsed.cpu + (Self.threadCPU() - setupCPU)
+        )
+        #endif
+        let planTask = Self.startPlanOffMain(inputs)
+        Task { [weak self] in
+            let handoff = await planTask.value
+            let note = await noteCost.value
+            #if DEBUG
+            await self?.waitIfPinMovePlanHeldForTest()
+            #endif
+            guard let self else {
+                handoff.releaseLater()
+                pinMove.cancel(nil, false)
+                return
+            }
+            guard self.planTurn == turn else {
+                handoff.releaseLater()
+                pinMove.cancel(self, false)
+                return
+            }
+            guard !self.closed, self.selectedTab == pinMove.tab else {
+                handoff.releaseLater()
+                self.planning = false
+                pinMove.cancel(self, true)
+                return
+            }
+            guard self.pinMoveTurn == pinMove.moveTurn else {
+                handoff.releaseLater()
+                self.planning = false
+                pinMove.cancel(self, true)
+                return
+            }
+            #if DEBUG
+            let checkWall = ContinuousClock.now
+            let checkCPU = Self.threadCPU()
+            self.collectingPhasesForTest = beforeApplyPhases
+            #endif
+            let (effectiveKey, matches) = self.measurePhase(.cover) { () -> (ListKey, Bool) in
+                var effectiveKey = key
+                if let transition = note.removedOnlyRule, effectiveKey.cover.rule == transition.before {
+                    effectiveKey.cover.rule = transition.after
+                }
+                return (effectiveKey, self.listKey().showsTheSame(as: effectiveKey))
+            }
+            #if DEBUG
+            let preApplyPhases = self.collectingPhasesForTest ?? beforeApplyPhases
+            self.collectingPhasesForTest = nil
+            let preApplyWall = beforeApply.wall + note.wall + (ContinuousClock.now - checkWall)
+            let preApplyCPU = beforeApply.cpu + note.cpu + (Self.threadCPU() - checkCPU)
+            #endif
+            let reschedule: @MainActor () -> Void = { [weak self] in
+                guard let self else { return }
+                if replan < Self.pinMoveMaxReplans {
+                    self.planPinMove(pinMove, replan: replan + 1)
+                } else {
+                    #if DEBUG
+                    var retryStart = LandingStart(wall: ContinuousClock.now, cpu: Self.threadCPU())
+                    retryStart.kind = "pin-move"
+                    #else
+                    let retryStart = LandingStart(wall: ContinuousClock.now, cpu: Self.threadCPU())
+                    #endif
+                    self.applyOffMain(animated: !pinMove.crossfade, landing: retryStart, pinMove: pinMove)
+                }
+            }
+            guard matches else {
+                handoff.releaseLater()
+                reschedule()
+                return
+            }
+            self.fadeThenLandPinMove(
+                pinMove,
+                handoff: handoff,
+                effectiveKey: effectiveKey,
+                turn: turn,
+                replan: reschedule
+            ) { [weak self] fadedCell, fadeInStart in
+                guard let self else {
+                    handoff.releaseLater()
+                    if let fadedCell { Self.restorePinCellAlpha(fadedCell) }
+                    pinMove.cancel(nil, false)
                     return
                 }
                 let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryReadAgainApply)
                 #if DEBUG
                 let started = ContinuousClock.now
                 let startedCPU = Self.threadCPU()
-                self.beginLandingTracking(kind: "pin-move", initialPhases: beforeApplyPhases, noteCPU: note.cpu)
+                self.beginLandingTracking(kind: "pin-move", initialPhases: preApplyPhases, noteCPU: note.cpu)
                 #endif
                 self.inLanding = true
                 defer {
@@ -3973,46 +4530,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 }
                 self.measurePhase(.cover) {
                     self.planning = false
-                    if self.pinMoveTurn == moveTurn { self.pinMoving = false }
+                    if self.pinMoveTurn == pinMove.moveTurn { self.pinMoving = false }
                 }
-                let applyChange: @MainActor () -> Void = {
-                    let (effectiveKey, matches) = self.measurePhase(.cover) { () -> (ListKey, Bool) in
-                        var effectiveKey = key
-                        if let transition = note.removedOnlyRule, effectiveKey.cover.rule == transition.before {
-                            effectiveKey.cover.rule = transition.after
-                        }
-                        return (effectiveKey, self.listKey().showsTheSame(as: effectiveKey))
-                    }
-                    if matches {
-                        self.applyPlan(plan, key: effectiveKey, animated: !crossfade, openDeferred: false)
-                    } else {
-                        self.apply(animated: !crossfade, openDeferred: false)
-                    }
+                pinMove.land(self, fadedCell, fadeInStart) {
+                    guard let plan = handoff.take() else { return }
+                    self.applyPlan(plan, key: effectiveKey, animated: !pinMove.crossfade, openDeferred: false)
                 }
-                if crossfade {
-                    Motion.crossfade(self.collectionView) {
-                        applyChange()
-                        #if DEBUG
-                        if self.measuresLayoutForTest {
-                            self.measurePhase(.layout) { self.collectionView.layoutIfNeeded() }
-                        }
-                        #endif
-                    }
-                } else {
-                    Motion.animate(spring: Motion.contentSpring) {
-                        applyChange()
-                        self.measurePhase(.layout) { self.collectionView.layoutIfNeeded() }
-                        self.measurePhase(.redraw) {
-                            // The same cell moved (or a new one at the new place): its ink comes back there.
-                            cell?.alpha = 1
-                            if let indexPath = self.indexPath(forGalleryID: id) {
-                                self.collectionView.cellForItem(at: indexPath)?.alpha = 1
-                            }
-                        }
-                    } completion: {
-                        cell?.alpha = 1
-                    }
-                }
+                handoff.releaseLater()
                 // Outside the Motion animation block and after `dataSource.apply`, layout and
                 // `lease.check`, so a deferred viewer presentation never runs inside an active
                 // UIView spring/transition block or against the pre-apply collection view.
@@ -4021,8 +4545,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 }
                 Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, interval)
                 #if DEBUG
-                let totalWall = beforeApply.wall + note.wall + (ContinuousClock.now - started)
-                let totalCPU = beforeApply.cpu + note.cpu + (Self.threadCPU() - startedCPU)
+                let totalWall = preApplyWall + (ContinuousClock.now - started)
+                let totalCPU = preApplyCPU + (Self.threadCPU() - startedCPU)
                 self.pinMovesAppliedForTest += 1
                 self.pinMoveCPUForTest.append(totalCPU)
                 self.readAgainAppliesForTest.append(totalWall)
@@ -4032,18 +4556,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 self.changedForTest()
                 #endif
             }
-        }
-        #if DEBUG
-        addTurnElapsed()
-        #endif
-        guard let cell else {
-            planAndApply()
-            return
-        }
-        UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
-            cell.alpha = 0
-        } completion: { _ in
-            planAndApply()
         }
     }
 
@@ -4449,7 +4961,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var pagesJoinedOnMainForTest = 0
     /// Read-again pages joined off the main thread.
     private(set) var readAgainPagesJoinedOffMainForTest = 0
-    /// Non-empty `TabData` lists dropped on the main thread instead of off main via `releaseLater(_:)`.
+    /// Non-empty `TabData` lists or `ListPlan`s dropped on the main thread instead of off main via
+    /// `releaseLater(_:)`.
     private(set) var listsReleasedOnMainForTest = 0
     private func makeReleaseProbeForTest() -> ReleaseProbeForTest {
         ReleaseProbeForTest { [weak self] in
@@ -4484,6 +4997,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var pinMovesDiscardedForTest = 0
     /// Main-thread CPU time recorded for each applied pin/unpin move (`pinMoveCPUForTest.count == pinMovesAppliedForTest`).
     private(set) var pinMoveCPUForTest: [Duration] = []
+    /// Motion wrapper used each time a pin-move landing applies ("crossfade" or "spring").
+    private(set) var pinMoveLandingMotionsForTest: [String] = []
+    /// While true, `movePinned` takes the crossfade path regardless of Reduce Motion or window state.
+    var forcesPinMoveCrossfadeForTest = false
     /// How long each read again's landing held the main thread, in order.
     private(set) var readAgainAppliesForTest: [Duration] = []
     /// Of each read again's landing, the main thread's own CPU time (its layout pass included
@@ -4666,6 +5183,38 @@ extension ChatInfoViewController: ChatGalleryGridLayoutDelegate {
             let gap = CGFloat(FixedChoices.messagesGalleryTileGap)
             let headerHeight = galleryHeights.headerHeight(for: section, width: width, traits: traitCollection)
             return .grid(count: count, side: side, columns: columns, gap: gap, headerHeight: headerHeight, bottomInset: Spacing.s)
+        }
+    }
+}
+
+/// Watches a pin-move tile's linear fade-out on every display frame so the spring landing and
+/// linear fade-in start in the same transaction on the frame the fade reaches 0.
+@MainActor
+private final class PinFadeWatcher: NSObject {
+    private var displayLink: CADisplayLink?
+    private var onTick: (@MainActor (CADisplayLink) -> Bool)?
+
+    init(onTick: @escaping @MainActor (CADisplayLink) -> Bool) {
+        self.onTick = onTick
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    func invalidate() {
+        displayLink?.invalidate()
+        displayLink = nil
+        onTick = nil
+    }
+
+    @objc private func tick() {
+        guard let link = displayLink, let onTick else {
+            invalidate()
+            return
+        }
+        if onTick(link) {
+            invalidate()
         }
     }
 }

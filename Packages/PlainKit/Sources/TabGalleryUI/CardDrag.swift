@@ -1,6 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
-import DesignSystem
+@_spi(Testing) import DesignSystem
 import PerfSignposts
 import SwiftUI
 import UIKit

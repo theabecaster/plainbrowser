@@ -498,7 +498,8 @@ public enum Signposts {
     public static let galleryShowFirstFrame: StaticString = "gallery.showFirstFrame"
     /// Interval: the same for `gallery.openTab`, from the card's tap to its first moved frame.
     public static let galleryOpenTabFirstFrame: StaticString = "gallery.openTabFirstFrame"
-    /// Interval: a card flicked away (or closed from its button or menu), until the cards reflow.
+    /// Interval: a card flicked away (or closed from its button or menu), until the card has left
+    /// and the cards reflow.
     public static let galleryCardClose: StaticString = "gallery.cardClose"
     /// Interval: one scroll of the gallery, from the finger down until it stops moving.
     public static let galleryScroll: StaticString = "gallery.scroll"

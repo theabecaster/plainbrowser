@@ -91,6 +91,8 @@ public final class TabGalleryViewController: UIViewController {
     private var backgroundSwipe: UIPanGestureRecognizer?
     /// Cards rising away after a close, with where they sit on screen.
     private var departing: [ObjectIdentifier: (card: TabCardView, screenX: CGFloat)] = [:]
+    /// Card closes whose reflow or departing flight has not yet finished (tests).
+    private(set) var pendingCardCloses = 0
 
     private let bottomBar = GalleryBottomBar()
     /// The grid's pages, as dots between the cards and the bar.
@@ -679,17 +681,20 @@ public final class TabGalleryViewController: UIViewController {
 
     /// A card whose tab is gone rises off the screen, then goes back to the pool. While it flies
     /// it keeps its place on screen, even when the scroll offset moves under it.
-    private func depart(_ card: TabCardView, animated: Bool) {
+    private func depart(_ card: TabCardView, animated: Bool, completion: (() -> Void)? = nil) {
         releaseHeldCard(card)
         guard animated else {
             retire(card)
+            completion?()
             return
         }
         departing[ObjectIdentifier(card)] = (card, card.center.x - scrollView.contentOffset.x)
         card.throwAway { [weak self, weak card] in
-            guard let self, let card else { return }
-            departing[ObjectIdentifier(card)] = nil
-            retire(card)
+            if let self, let card {
+                departing[ObjectIdentifier(card)] = nil
+                retire(card)
+            }
+            completion?()
         }
     }
 
@@ -948,16 +953,41 @@ public final class TabGalleryViewController: UIViewController {
         })
     }
 
+    /// Tracks one close's `gallery.cardClose` interval until both its reflow and every departing
+    /// card's flight (or Reduce Motion fade) have finished, or an early return ends it at once.
+    private func beginCardClose(state: OSSignpostIntervalState) -> (enter: () -> Void, leave: () -> Void, finishNow: () -> Void) {
+        pendingCardCloses += 1
+        var remaining = 1
+        var ended = false
+        let finishNow = { [weak self] in
+            guard !ended else { return }
+            ended = true
+            self?.pendingCardCloses -= 1
+            Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
+        }
+        let enter = {
+            remaining += 1
+        }
+        let leave = {
+            guard !ended else { return }
+            remaining -= 1
+            if remaining == 0 { finishNow() }
+        }
+        return (enter, leave, finishNow)
+    }
+
     /// Closes a tab: its card rises away (keeping the swipe's velocity when swiped), the cards
     /// after it slide into the gap, and the Reopen toast shows.
     func closeTab(_ id: UUID) {
         let state = Signposts.signposter.beginInterval(Signposts.galleryCardClose)
+        let close = beginCardClose(state: state)
         Haptic.close.play()
         if let card = cards[id] {
             // The card leaves on its own; the gallery no longer places it.
             cards[id] = nil
             motion.forget(id)
-            depart(card, animated: true)
+            close.enter()
+            depart(card, animated: true, completion: close.leave)
         }
         // Read before the close: private tabs never come back, and an empty tab has nothing to
         // bring back, so neither gets a Reopen offer.
@@ -965,13 +995,11 @@ public final class TabGalleryViewController: UIViewController {
         dataSource.closeTab(id)
         if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
             reloadTabs(animated: false)
-            Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
+            close.finishNow()
             listEmptied(offersReopen: offersReopen)
             return
         }
-        reloadTabs(animated: true) {
-            Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
-        }
+        reloadTabs(animated: true, completion: close.leave)
         archiveNotice.hide(animated: !offersReopen)
         if offersReopen { toast.show(animated: true) } else { toast.hide(animated: true) }
     }
@@ -982,24 +1010,24 @@ public final class TabGalleryViewController: UIViewController {
         let halves = pairs.filter { $0.value.split.id == splitID }.map(\.key)
         guard !halves.isEmpty else { return }
         let state = Signposts.signposter.beginInterval(Signposts.galleryCardClose, "split")
+        let close = beginCardClose(state: state)
         Haptic.close.play()
         for id in halves {
             guard let card = cards[id] else { continue }
             cards[id] = nil
             motion.forget(id)
-            depart(card, animated: true)
+            close.enter()
+            depart(card, animated: true, completion: close.leave)
         }
         let offersReopen = GalleryRules(galleryState).reopenToastAfterClose(cardHasPage: halves.contains { items[$0]?.url != nil })
         dataSource.closeSplit(splitID)
         if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
             reloadTabs(animated: false)
-            Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
+            close.finishNow()
             listEmptied(offersReopen: offersReopen)
             return
         }
-        reloadTabs(animated: true) {
-            Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
-        }
+        reloadTabs(animated: true, completion: close.leave)
         archiveNotice.hide(animated: !offersReopen)
         if offersReopen { toast.show(animated: true) } else { toast.hide(animated: true) }
     }

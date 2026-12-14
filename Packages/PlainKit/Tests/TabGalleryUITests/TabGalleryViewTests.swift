@@ -208,6 +208,43 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertTrue(card6.isHidden, "the departed card retired to the pool")
     }
 
+    /// The `gallery.cardClose` interval stays open until both the reflow and the departing card's
+    /// flight finish, even when closing the trailing card has little or no reflow of its own.
+    func testTheCardCloseIntervalWaitsForTheFlight() throws {
+        let data = TabGalleryDemoData(count: 5, selectedIndex: 4)
+        let gallery = show(data)
+        let trailing = data.tabs[4].id
+        let card = try XCTUnwrap(gallery.cards[trailing])
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+
+        gallery.closeTab(trailing)
+        XCTAssertEqual(gallery.pendingCardCloses, 1)
+
+        gallery.motion.settleForTesting()
+        XCTAssertFalse(gallery.motion.isRunning, "reflow finished")
+        XCTAssertTrue(card.isLeaving, "the departing card is still flying")
+        XCTAssertEqual(gallery.pendingCardCloses, 1, "the close waits for the card's flight")
+
+        gallery.settleDeparturesForTesting()
+        XCTAssertFalse(card.isLeaving)
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+
+        // Closing a trailing card when the scroll offset already fits the shorter list finishes
+        // reflow synchronously (CardMotion has nothing to move), and still waits for the flight.
+        gallery.scrollView.contentOffset.x = gallery.metrics.restingOffset(for: 2)
+        gallery.layoutCards()
+        let nextTrailing = data.tabs[3].id
+        let nextCard = try XCTUnwrap(gallery.cards[nextTrailing])
+        gallery.closeTab(nextTrailing)
+        XCTAssertFalse(gallery.motion.isRunning, "no reflow to run")
+        XCTAssertTrue(nextCard.isLeaving)
+        XCTAssertEqual(gallery.pendingCardCloses, 1)
+
+        gallery.settleDeparturesForTesting()
+        XCTAssertFalse(nextCard.isLeaving)
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+    }
+
     func testTransitionZoomsTheGalleryAroundTheCard() async {
         let data = TabGalleryDemoData(count: 10, selectedIndex: 6)
         let gallery = show(data)

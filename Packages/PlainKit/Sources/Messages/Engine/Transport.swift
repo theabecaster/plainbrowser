@@ -52,9 +52,12 @@ extension MessagesTransport {
 /// the header Messages sets (docs/messages-auth.md §7.1).
 final class URLSessionTransport: MessagesTransport {
     private let session: URLSession
+    private let sessionRouter: SessionRouter
     private let streamSession: URLSession
+    private let streamRouter: SessionRouter
     /// Attachments: one request may run for many minutes on a slow link (a 100 MB video).
     private let transferSession: URLSession
+    private let transferRouter: SessionRouter
 
     /// `protocolClasses`: tests only, a stub in place of the network.
     init(protocolClasses: [AnyClass]? = nil) {
@@ -71,12 +74,18 @@ final class URLSessionTransport: MessagesTransport {
             c.waitsForConnectivity = false
             return c
         }
-        session = URLSession(configuration: configuration(resourceTimeout: FixedChoices.messagesRequestTimeout * 3))
+        let sessionRouter = SessionRouter()
+        self.sessionRouter = sessionRouter
+        session = URLSession(configuration: configuration(resourceTimeout: FixedChoices.messagesRequestTimeout * 3), delegate: sessionRouter, delegateQueue: nil)
         let streaming = configuration(resourceTimeout: FixedChoices.messagesStreamMaxAge)
         // The stream's own silence limit: no byte for this long ends it.
         streaming.timeoutIntervalForRequest = FixedChoices.messagesStreamSilence
-        streamSession = URLSession(configuration: streaming)
-        transferSession = URLSession(configuration: configuration(resourceTimeout: FixedChoices.messagesTransferTimeout))
+        let streamRouter = SessionRouter()
+        self.streamRouter = streamRouter
+        streamSession = URLSession(configuration: streaming, delegate: streamRouter, delegateQueue: nil)
+        let transferRouter = SessionRouter()
+        self.transferRouter = transferRouter
+        transferSession = URLSession(configuration: configuration(resourceTimeout: FixedChoices.messagesTransferTimeout), delegate: transferRouter, delegateQueue: nil)
     }
 
     deinit {
@@ -92,22 +101,14 @@ final class URLSessionTransport: MessagesTransport {
     }
 
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        guard http.expectedContentLength <= Int64(limit) else {
-            bytes.task.cancel()
-            throw URLError(.dataLengthExceedsMaximum)
-        }
-        var data = Data()
-        data.reserveCapacity(http.expectedContentLength > 0 ? Int(http.expectedContentLength) : min(limit, 1 << 16))
-        for try await byte in bytes {
-            guard data.count < limit else {
-                bytes.task.cancel()
-                throw URLError(.dataLengthExceedsMaximum)
+        let handler = BoundedDataHandler(limit: limit)
+        let session = self.session
+        let router = self.sessionRouter
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                handler.start(task: session.dataTask(with: request), router: router, continuation: continuation)
             }
-            data.append(byte)
-        }
-        return (data, http)
+        } onCancel: { handler.cancel() }
     }
 
     func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
@@ -129,45 +130,277 @@ final class URLSessionTransport: MessagesTransport {
     func download(
         _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse {
-        // Streamed through a bounded writer: a byte past `limit` is never written (an answer whose
-        // length header says more is refused before its body), review round, media-send.
+        // Streamed through a bounded writer on the shared transfer session: a byte past `limit`
+        // is never written (an answer whose length header says more is refused before its body).
         let writer = try BoundedWriter(destination: destination, limit: limit, progress: progress)
-        let session = URLSession(configuration: transferSession.configuration, delegate: writer, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+        let session = self.transferSession
+        let router = self.transferRouter
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HTTPURLResponse, any Error>) in
-                writer.start(session.dataTask(with: request), continuation)
+                writer.start(session.dataTask(with: request), router: router, continuation)
             }
         } onCancel: { writer.cancel() }
     }
 
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
-        let (bytes, response) = try await streamSession.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        let chunks = AsyncThrowingStream<Data, any Error> { continuation in
-            let task = Task {
-                do {
-                    // Lines are the stream's own unit; a chunk per line keeps events prompt.
-                    var buffer = Data()
-                    for try await byte in bytes {
-                        buffer.append(byte)
-                        if byte == 0x0A {
-                            continuation.yield(buffer)
-                            buffer = Data()
-                        }
+        let handler = SSEStreamHandler()
+        let session = self.streamSession
+        let router = self.streamRouter
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                handler.start(task: session.dataTask(with: request), router: router, continuation: continuation)
+            }
+        } onCancel: { handler.cancel() }
+    }
+}
+
+/// Task-keyed `URLSessionDataDelegate` router shared across a session's concurrent tasks.
+private protocol TaskHandler: AnyObject, Sendable {
+    func didReceive(response: URLResponse) -> URLSession.ResponseDisposition
+    func didReceive(data: Data, task: URLSessionDataTask)
+    func didComplete(task: URLSessionTask, error: (any Error)?)
+}
+
+private final class SessionRouter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var handlers: [Int: any TaskHandler] = [:]
+
+    func register(_ handler: any TaskHandler, for task: URLSessionTask) {
+        lock.withLock { handlers[task.taskIdentifier] = handler }
+    }
+
+    private func handler(for task: URLSessionTask) -> (any TaskHandler)? {
+        lock.withLock { handlers[task.taskIdentifier] }
+    }
+
+    private func remove(for task: URLSessionTask) -> (any TaskHandler)? {
+        lock.withLock { handlers.removeValue(forKey: task.taskIdentifier) }
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        completionHandler(handler(for: dataTask)?.didReceive(response: response) ?? .allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        handler(for: dataTask)?.didReceive(data: data, task: dataTask)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        remove(for: task)?.didComplete(task: task, error: error)
+    }
+}
+
+/// Chunked in-memory reader with an exact byte cap and cancellation.
+private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var data = Data()
+    private var http: HTTPURLResponse?
+    private var failure: (any Error)?
+    private var task: URLSessionDataTask?
+    private var cancelled = false
+    private var continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>?
+
+    init(limit: Int) { self.limit = limit }
+
+    func start(
+        task: URLSessionDataTask, router: SessionRouter,
+        continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>
+    ) {
+        let go = lock.withLock { () -> Bool in
+            if cancelled { return false }
+            self.task = task
+            self.continuation = continuation
+            return true
+        }
+        guard go else {
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        router.register(self, for: task)
+        task.resume()
+    }
+
+    func cancel() {
+        let task = lock.withLock { () -> URLSessionDataTask? in
+            cancelled = true
+            return self.task
+        }
+        task?.cancel()
+    }
+
+    func didReceive(response: URLResponse) -> URLSession.ResponseDisposition {
+        guard let http = response as? HTTPURLResponse else {
+            lock.withLock { failure = URLError(.badServerResponse) }
+            return .cancel
+        }
+        guard http.expectedContentLength <= Int64(limit) else {
+            lock.withLock { failure = URLError(.dataLengthExceedsMaximum) }
+            return .cancel
+        }
+        lock.withLock {
+            self.http = http
+            let hint = http.expectedContentLength > 0 ? Int(http.expectedContentLength) : min(limit, 1 << 16)
+            data.reserveCapacity(min(limit, hint))
+        }
+        return .allow
+    }
+
+    func didReceive(data chunk: Data, task: URLSessionDataTask) {
+        let over = lock.withLock { () -> Bool in
+            guard failure == nil else { return true }
+            if data.count + chunk.count > limit {
+                failure = URLError(.dataLengthExceedsMaximum)
+                return true
+            }
+            data.append(chunk)
+            return false
+        }
+        if over { task.cancel() }
+    }
+
+    func didComplete(task: URLSessionTask, error: (any Error)?) {
+        let (continuation, failure, data, http) = lock.withLock { () -> (CheckedContinuation<(Data, HTTPURLResponse), any Error>?, (any Error)?, Data, HTTPURLResponse?) in
+            defer { self.continuation = nil }
+            return (self.continuation, self.failure, self.data, self.http)
+        }
+        guard let continuation else { return }
+        if let err = failure ?? error {
+            continuation.resume(throwing: err)
+            return
+        }
+        guard let http = http ?? (task.response as? HTTPURLResponse) else {
+            continuation.resume(throwing: URLError(.badServerResponse))
+            return
+        }
+        continuation.resume(returning: (data, http))
+    }
+}
+
+/// Chunked SSE line framer over `URLSessionDataDelegate`: splits incoming `Data` chunks on `0x0A`
+/// without per-byte async iteration, yielding one chunk per line so events stay prompt.
+private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionDataTask?
+    private var cancelled = false
+    private var responseContinuation: CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>?
+    private var stream: AsyncThrowingStream<Data, any Error>?
+    private var streamContinuation: AsyncThrowingStream<Data, any Error>.Continuation?
+    private var buffer = Data()
+
+    func start(
+        task: URLSessionDataTask, router: SessionRouter,
+        continuation: CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>
+    ) {
+        var streamCont: AsyncThrowingStream<Data, any Error>.Continuation?
+        let stream = AsyncThrowingStream<Data, any Error> { c in
+            streamCont = c
+            c.onTermination = { _ in task.cancel() }
+        }
+        let go = lock.withLock { () -> Bool in
+            if cancelled { return false }
+            self.task = task
+            self.responseContinuation = continuation
+            self.stream = stream
+            self.streamContinuation = streamCont
+            return true
+        }
+        guard go else {
+            streamCont?.finish()
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        router.register(self, for: task)
+        task.resume()
+    }
+
+    func cancel() {
+        let task = lock.withLock { () -> URLSessionDataTask? in
+            cancelled = true
+            return self.task
+        }
+        task?.cancel()
+    }
+
+    func didReceive(response: URLResponse) -> URLSession.ResponseDisposition {
+        let (cont, stream) = lock.withLock { () -> (CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>?, AsyncThrowingStream<Data, any Error>?) in
+            defer {
+                self.responseContinuation = nil
+                self.stream = nil
+            }
+            return (self.responseContinuation, self.stream)
+        }
+        guard let http = response as? HTTPURLResponse, let stream else {
+            cont?.resume(throwing: URLError(.badServerResponse))
+            lock.withLock {
+                let sc = streamContinuation
+                streamContinuation = nil
+                return sc
+            }?.finish()
+            return .cancel
+        }
+        cont?.resume(returning: (http, stream))
+        return .allow
+    }
+
+    func didReceive(data chunk: Data, task: URLSessionDataTask) {
+        guard !chunk.isEmpty else { return }
+        let (lines, streamCont) = lock.withLock { () -> ([Data], AsyncThrowingStream<Data, any Error>.Continuation?) in
+            guard let sc = streamContinuation else { return ([], nil) }
+            var out = [Data]()
+            var start = chunk.startIndex
+            while start < chunk.endIndex {
+                if let nl = chunk[start...].firstIndex(of: 0x0A) {
+                    let end = chunk.index(after: nl)
+                    if buffer.isEmpty {
+                        out.append(Data(chunk[start..<end]))
+                    } else {
+                        buffer.append(chunk[start..<end])
+                        out.append(buffer)
+                        buffer = Data()
                     }
-                    if !buffer.isEmpty { continuation.yield(buffer) }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
+                    start = end
+                } else {
+                    buffer.append(chunk[start...])
+                    break
                 }
             }
-            continuation.onTermination = { _ in
-                task.cancel()
-                bytes.task.cancel()
-            }
+            return (out, sc)
         }
-        return (http, chunks)
+        if let streamCont {
+            for line in lines { streamCont.yield(line) }
+        }
+    }
+
+    func didComplete(task: URLSessionTask, error: (any Error)?) {
+        let (respCont, streamCont, trailing) = lock.withLock {
+            () -> (
+                CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>?,
+                AsyncThrowingStream<Data, any Error>.Continuation?,
+                Data
+            ) in
+            defer {
+                responseContinuation = nil
+                stream = nil
+                streamContinuation = nil
+                buffer = Data()
+            }
+            return (responseContinuation, streamContinuation, buffer)
+        }
+        if let respCont {
+            respCont.resume(throwing: error ?? URLError(.badServerResponse))
+            streamCont?.finish()
+            return
+        }
+        if let error {
+            streamCont?.finish(throwing: error)
+        } else {
+            if !trailing.isEmpty { streamCont?.yield(trailing) }
+            streamCont?.finish()
+        }
     }
 }
 
@@ -219,9 +452,14 @@ private final class TaskBox: @unchecked Sendable {
     deinit { timer?.cancel() }
 }
 
-/// A download's delegate: writes each chunk to the file only while the total stays within the
-/// limit, and stops the task at the first chunk (or length header) that would pass it.
-private final class BoundedWriter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+/// A download's handler: writes each chunk to the file only while the total stays within the
+/// limit, throttles progress updates (~8 Hz / >= 1% delta, always initial & completion), and stops
+/// the task at the first chunk (or length header) that would pass the limit.
+private final class BoundedWriter: TaskHandler, @unchecked Sendable {
+    private static let minProgressInterval: Duration = .milliseconds(125)
+    private static let maxProgressSilence: Duration = .milliseconds(250)
+    private static let minProgressDelta: Double = 0.01
+
     private let lock = NSLock()
     private let handle: FileHandle
     private let destination: URL
@@ -232,6 +470,8 @@ private final class BoundedWriter: NSObject, URLSessionDataDelegate, @unchecked 
     private var task: URLSessionTask?
     private var cancelled = false
     private var continuation: CheckedContinuation<HTTPURLResponse, any Error>?
+    private var lastProgressAt: ContinuousClock.Instant?
+    private var lastProgressValue: Double = -1
 
     init(destination: URL, limit: Int, progress: @escaping @Sendable (Double) -> Void) throws {
         FileManager.default.createFile(atPath: destination.path, contents: nil)
@@ -241,13 +481,21 @@ private final class BoundedWriter: NSObject, URLSessionDataDelegate, @unchecked 
         self.progress = progress
     }
 
-    func start(_ task: URLSessionDataTask, _ continuation: CheckedContinuation<HTTPURLResponse, any Error>) {
+    func start(_ task: URLSessionDataTask, router: SessionRouter, _ continuation: CheckedContinuation<HTTPURLResponse, any Error>) {
         let go = lock.withLock { () -> Bool in
+            if cancelled { return false }
             self.task = task
             self.continuation = continuation
-            return !cancelled
+            return true
         }
-        if go { task.resume() } else { task.cancel() }
+        guard go else {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: destination)
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        router.register(self, for: task)
+        task.resume()
     }
 
     func cancel() {
@@ -258,9 +506,7 @@ private final class BoundedWriter: NSObject, URLSessionDataDelegate, @unchecked 
         task?.cancel()
     }
 
-    func urlSession(
-        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse
-    ) async -> URLSession.ResponseDisposition {
+    func didReceive(response: URLResponse) -> URLSession.ResponseDisposition {
         let http = response as? HTTPURLResponse
         // Only a 200's body is the object; any other answer's body is not kept.
         guard http?.statusCode == 200 else { return .allow }
@@ -271,34 +517,58 @@ private final class BoundedWriter: NSObject, URLSessionDataDelegate, @unchecked 
         return .allow
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard (dataTask.response as? HTTPURLResponse)?.statusCode == 200 else { return }
-        let over = lock.withLock { () -> Bool in
-            guard failure == nil else { return true }
+    func didReceive(data: Data, task: URLSessionDataTask) {
+        guard (task.response as? HTTPURLResponse)?.statusCode == 200 else { return }
+        let now = ContinuousClock.now
+        let (over, emitFraction) = lock.withLock { () -> (Bool, Double?) in
+            guard failure == nil else { return (true, nil) }
             if written + data.count > limit {
                 failure = URLError(.dataLengthExceedsMaximum)
-                return true
+                return (true, nil)
             }
             do {
                 try handle.write(contentsOf: data)
                 written += data.count
             } catch {
                 failure = error
-                return true
+                return (true, nil)
             }
-            return false
+            let fraction = min(1, Double(written) / Double(max(1, limit)))
+            let shouldEmit: Bool
+            if let last = lastProgressAt {
+                let elapsed = now - last
+                shouldEmit = (fraction >= 1 && lastProgressValue < 1)
+                    || (elapsed >= Self.minProgressInterval && fraction - lastProgressValue >= Self.minProgressDelta)
+                    || elapsed >= Self.maxProgressSilence
+            } else {
+                shouldEmit = true
+            }
+            if shouldEmit {
+                lastProgressAt = now
+                lastProgressValue = fraction
+                return (false, fraction)
+            }
+            return (false, nil)
         }
         if over {
-            dataTask.cancel()
+            task.cancel()
             return
         }
-        progress(min(1, Double(lock.withLock { written }) / Double(max(1, limit))))
+        if let emitFraction { progress(emitFraction) }
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        let (continuation, failure) = lock.withLock { () -> (CheckedContinuation<HTTPURLResponse, any Error>?, (any Error)?) in
+    func didComplete(task: URLSessionTask, error: (any Error)?) {
+        let (continuation, failure, finalEmit) = lock.withLock { () -> (CheckedContinuation<HTTPURLResponse, any Error>?, (any Error)?, Double?) in
             defer { self.continuation = nil }
-            return (self.continuation, self.failure)
+            let emit: Double?
+            if self.failure == nil, error == nil, (task.response as? HTTPURLResponse)?.statusCode == 200 {
+                let finalFraction = min(1, Double(written) / Double(max(1, limit)))
+                emit = lastProgressValue < finalFraction ? finalFraction : nil
+                if let emit { lastProgressValue = emit }
+            } else {
+                emit = nil
+            }
+            return (self.continuation, self.failure, emit)
         }
         try? handle.synchronize()
         try? handle.close()
@@ -312,7 +582,11 @@ private final class BoundedWriter: NSObject, URLSessionDataDelegate, @unchecked 
             continuation?.resume(throwing: URLError(.badServerResponse))
             return
         }
-        if http.statusCode != 200 { try? FileManager.default.removeItem(at: destination) }
+        if http.statusCode != 200 {
+            try? FileManager.default.removeItem(at: destination)
+        } else if let finalEmit {
+            progress(finalEmit)
+        }
         continuation?.resume(returning: http)
     }
 }

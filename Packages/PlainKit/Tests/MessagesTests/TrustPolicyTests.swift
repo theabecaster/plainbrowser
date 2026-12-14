@@ -572,6 +572,75 @@ import Testing
         unsized.setValue("1", forHTTPHeaderField: "X-No-Length")
         await #expect(throws: URLError.self) { _ = try await transport.data(for: unsized, limit: 1000) }
     }
+
+    /// Chunked download reuses the shared transfer session, enforces exact byte limits, and
+    /// throttles progress callbacks while always reporting initial and final completion.
+    @Test func downloadReusesSessionThrottlesProgressAndEnforcesLimit() async throws {
+        let transport = URLSessionTransport(protocolClasses: [BigBody.self])
+        let url = try #require(URL(string: "https://fake.invalid/object"))
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-dl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            var values: [Double] = []
+            func append(_ v: Double) { lock.withLock { values.append(v) } }
+            var snapshot: [Double] { lock.withLock { values } }
+        }
+        // Two concurrent downloads on the same transport verify task-keyed routing and throttling.
+        let dest1 = dir.appending(path: "a.bin")
+        let dest2 = dir.appending(path: "b.bin")
+        let p1 = Counter()
+        let p2 = Counter()
+        async let r1 = transport.download(URLRequest(url: url), limit: BigBody.size, to: dest1) { p1.append($0) }
+        async let r2 = transport.download(URLRequest(url: url), limit: BigBody.size, to: dest2) { p2.append($0) }
+        let (h1, h2) = try await (r1, r2)
+        #expect(h1.statusCode == 200 && h2.statusCode == 200)
+        #expect(try Data(contentsOf: dest1).count == BigBody.size)
+        #expect(try Data(contentsOf: dest2).count == BigBody.size)
+        // 16 chunks arrive in immediate succession: throttled to well below 16 callbacks, always ending at 1.0.
+        #expect(!p1.snapshot.isEmpty && p1.snapshot.count < 16 && p1.snapshot.last == 1.0)
+        #expect(!p2.snapshot.isEmpty && p2.snapshot.count < 16 && p2.snapshot.last == 1.0)
+
+        // Over-limit download (without Content-Length) fails and removes partial file.
+        let destOver = dir.appending(path: "over.bin")
+        var unsized = URLRequest(url: url)
+        unsized.setValue("1", forHTTPHeaderField: "X-No-Length")
+        await #expect(throws: URLError.self) {
+            _ = try await transport.download(unsized, limit: 1000, to: destOver) { _ in }
+        }
+        #expect(!FileManager.default.fileExists(atPath: destOver.path))
+    }
+
+    /// Chunked SSE stream splits lines across arbitrary chunk boundaries and flushes trailing bytes.
+    @Test func streamFramesLinesAcrossChunks() async throws {
+        let transport = URLSessionTransport(protocolClasses: [ChunkedSSE.self])
+        let url = try #require(URL(string: "https://fake.invalid/events"))
+        let (http, stream) = try await transport.stream(for: URLRequest(url: url))
+        #expect(http.statusCode == 200)
+        var lines: [String] = []
+        for try await chunk in stream {
+            lines.append(String(decoding: chunk, as: UTF8.self))
+        }
+        #expect(lines == ["event: meta\n", "data: {\"head\":1}\n", "\n", "event: heartbeat\n", "data: {}"])
+    }
+}
+
+private final class ChunkedSSE: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/event-stream"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("event: me".utf8))
+        client?.urlProtocol(self, didLoad: Data("ta\ndata: {\"head\":1}\n\nevent: heart".utf8))
+        client?.urlProtocol(self, didLoad: Data("beat\ndata: {}".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 /// Serves `size` bytes, with a length header unless the request asks for none.

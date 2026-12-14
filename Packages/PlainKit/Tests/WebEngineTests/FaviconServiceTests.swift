@@ -109,6 +109,34 @@ struct FaviconServiceTests {
         #expect(icon.style == .darkGlyph, "a black mark on a clear ground asks for a light plate at night")
     }
 
+    @Test func anOversizedIconIsSkippedForTheNextCandidate() async throws {
+        let oversized = Data(repeating: 0, count: FixedChoices.faviconMaxBytes + 1)
+        let fallback = Self.png(.color)
+        let harness = try await Harness(route: { request in
+            switch request.path {
+            case "/huge-page":
+                return .html("""
+                    <!doctype html><html><head><title>Huge</title>
+                    <link rel="icon" sizes="128x128" href="/huge.png">
+                    </head><body>huge</body></html>
+                    """)
+            case "/huge.png": return .data(oversized, type: "image/png")
+            case "/favicon.ico": return .data(fallback, type: "image/png")
+            default: return .notFound
+            }
+        })
+        defer { harness.cleanUp() }
+        let favicons = harness.pool.favicons
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/huge-page", in: tab)
+        try await waitUntil("fallback icon stored") { favicons.revision(site: Self.site, scope: Self.personal) > 0 }
+        #expect(requests(harness, for: "/huge.png") == 1)
+        #expect(requests(harness, for: "/favicon.ico") == 1)
+        let icon = try #require(await favicons.icon(site: Self.site, scope: Self.personal, pixelSize: 48))
+        #expect(icon.style == .glyph)
+    }
+
     @Test func aSiteWithNoIconIsAskedOnceAndShowsNone() async throws {
         let harness = try await Harness(route: { request in
             if request.path == "/favicon.ico" { return TestServer.Response.notFound }

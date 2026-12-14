@@ -32,6 +32,31 @@ import UniformTypeIdentifiers
         #expect(CardBuilder.thumbnail(Data("not an image".utf8)) == nil)
     }
 
+    @Test func chunkedHeadStopWorksAcrossChunkBoundaries() async {
+        let build = await CardBuilder(protocols: [SplitHeadPages.self]).build(URL(string: "https://example.com/post/split")!)
+        #expect(build.source == "opengraph" && build.failure == nil)
+        #expect(build.card.title == "Split Head Title")
+        #expect(build.card.caption == "Found before split marker")
+    }
+
+    private final class SplitHeadPages: URLProtocol, @unchecked Sendable {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            guard let url = request.url else { return }
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/html"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            // Split `</HEAD>` across chunks and follow with oversized trailing body to verify early stop.
+            client?.urlProtocol(self, didLoad: Data("<html><head><meta property=\"og:title\" content=\"Split Head Title\"><meta property=\"og:description\" content=\"Found before split marker\"></HE".utf8))
+            client?.urlProtocol(self, didLoad: Data("AD><body><meta property=\"og:title\" content=\"Ignored Body\">".utf8))
+            client?.urlProtocol(self, didLoad: Data(repeating: 0x41, count: 64 * 1024))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+
+        override func stopLoading() {}
+    }
+
     private static func png(width: Int, height: Int) throws -> Data {
         let context = try #require(CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

@@ -134,7 +134,7 @@ final class SidePaneSheetTapTests: XCTestCase {
             progress.map { $0 > 0 && $0 < 1 } ?? false,
             "tap did not land mid-open (0 < progress < 1), so the test proves nothing: \(line)"
         )
-        XCTAssertEqual(field("hit"), "pane", "hit-test mid-open did not pass through to the side pane: \(line)")
+        XCTAssertEqual(field("hit"), "segment", "hit-test mid-open did not hit the History segment: \(line)")
         XCTAssertEqual(field("editing"), "0", "search sheet stayed in editing mode: \(line)")
         XCTAssertEqual(field("laidOutOpen"), "0", "search sheet stayed laid out open: \(line)")
         XCTAssertEqual(field("sheetHidden"), "1", "search sheet was not hidden after settling: \(line)")
@@ -158,6 +158,49 @@ final class SidePaneSheetTapTests: XCTestCase {
 
         historySegment.waitForStableFrame()
         shot("pane-tap-3-mid-open")
+    }
+
+    func testOneTapOnFullWidthWithTheSheetUpActs() throws {
+        let (app, searchField, searchRows, _) = try launchWithPaneAndStartPageSearchSheet()
+
+        let pane = app.otherElements["sidePane"].firstMatch
+        XCTAssertTrue(pane.waitFor(timeout: 5), "sidePane was not present before tapping Full Width")
+        let expand = app.buttons["sidePane.expand"].firstMatch
+        XCTAssertTrue(expand.waitFor(timeout: 5), "sidePane.expand did not appear in the side pane header")
+        XCTAssertEqual(expand.label, "Full Width", "sidePane.expand was not in Full Width state before the tap")
+        pane.waitForStableFrame()
+        expand.waitForStableFrame()
+
+        let window = app.windows.firstMatch.frame
+        XCTAssertLessThan(
+            pane.frame.width,
+            window.width - 10,
+            "sidePane was already full width before tapping sidePane.expand (\(pane.frame), window \(window))"
+        )
+
+        // One tap on Full Width must dismiss the search sheet and expand the side pane to full width.
+        app.tapMiddle(of: expand)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "searchField still held keyboard focus after tapping sidePane.expand"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchRows.exists },
+            "search.rows did not disappear after tapping sidePane.expand"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { expand.exists && expand.label == "Show Page" },
+            "sidePane.expand did not switch to Show Page from the single tap (label=\(expand.exists ? expand.label : "missing"))"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { abs(pane.frame.width - window.width) <= 1 && abs(pane.frame.minX - window.minX) <= 1 },
+            "sidePane did not expand to the window's width from the single tap (pane=\(pane.frame), window=\(window))"
+        )
+
+        pane.waitForStableFrame()
+        expand.waitForStableFrame()
+        shot("pane-tap-4-full-width")
     }
 
     private func launchWithPaneAndStartPageSearchSheet() throws -> (

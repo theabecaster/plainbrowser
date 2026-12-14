@@ -9,7 +9,7 @@ import UIKit
 //
 // The report is a tiny element named `debug.sheetPaneTap` on the root view: label `rest` once
 // motion ends, value one line:
-// `progress=<0.00> hit=<pane|sheet|other> editing=<0|1> laidOutOpen=<0|1> sheetHidden=<0|1> final=<0.00> reopened=<0|1> section=<history|...> dismissal=<reason|none>`.
+// `progress=<0.00> hit=<segment|pane|sheet|other> editing=<0|1> laidOutOpen=<0|1> sheetHidden=<0|1> final=<0.00> reopened=<0|1> section=<history|...> dismissal=<reason|none>`.
 private enum SheetPaneTapScript {
     /// `-PlainSheetPaneTapAfter <ms>`, read once from the launch arguments.
     static let delayMs: Double? = BrowserViewController.debugNumber("-PlainSheetPaneTapAfter")
@@ -57,7 +57,9 @@ extension BrowserViewController {
                 let center = CGPoint(x: segment.bounds.midX, y: segment.bounds.midY)
                 let pointInWindow = segment.convert(center, to: window)
                 if let hitView = window.hitTest(pointInWindow, with: nil) {
-                    if hitView.isDescendant(of: paneView) {
+                    if hitView.isDescendant(of: segment) {
+                        hit = "segment"
+                    } else if hitView.isDescendant(of: paneView) {
                         hit = "pane"
                     } else if hitView.isDescendant(of: sheet) {
                         hit = "sheet"
@@ -71,13 +73,12 @@ extension BrowserViewController {
                 hit = "other"
             }
 
-            // Route the tap as a finger on the History segment does: watcher begin, the segment's
-            // primary action, then watcher lift.
-            sheetUI.paneTouchPending = true
+            // Route the tap as a finger on the History segment does: watcher begin closes the
+            // sheet at once for a non-text touch, then the segment's primary action runs.
+            paneTouchDidBegin(on: segment)
             if let control = segment as? UIControl {
                 control.sendActions(for: .primaryActionTriggered)
             }
-            paneTouchedWhileSearching()
 
             let watch = SheetPaneTapWatch()
             if sheetUI.driver.target >= 1 || isEditingAddress { watch.reopened = true }

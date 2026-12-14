@@ -1347,6 +1347,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Closes the search sheet: it shrinks back into the pill while the keyboard leaves.
     func endEditing() {
+        clearPendingPaneTouch()
         applyEditingLayout(false, animated: true)
         pill.textField.resignFirstResponder()
     }

@@ -3,20 +3,53 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
 /// Watches touches on the side pane while the search sheet is open so one tap on the pane closes
-/// the sheet and reaches the pane's control in the same tap. It never prevents, delays or cancels
-/// any touch or gesture in the pane (swipe, divider, list swipes, scrolling, text view taps), and
-/// fails at once in `touchesBegan` when the search sheet is closed.
+/// the sheet and reaches the pane's control in the same tap. Non-text touches close the sheet on
+/// touch-down so pane controls checking editing state can act; touches on an editable text input
+/// wait for lift so that input can take first responder without dropping the keyboard. It never
+/// prevents, delays or cancels any touch or gesture in the pane, and fails at once when the search
+/// sheet is closed.
 final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
-    /// True while the search sheet is open and a pane touch should be tracked.
+    /// True while the search sheet is open and a pane touch should be handled.
     var shouldTrack: () -> Bool = { false }
-    /// Called once when a tracked touch begins on the pane while searching.
-    var onBegin: () -> Void = {}
-    /// Called if a tracked touch cancels or resets without recognizing.
+    /// Called when the first touch begins on an editable text input in the pane while searching.
+    var onTextInputBegin: (UIView) -> Void = { _ in }
+    /// Called when a touch begins on a non-text view in the pane while searching: the shell closes
+    /// the sheet at once and the watcher does not track further.
+    var onNonTextBegin: () -> Void = {}
+    /// Called if a tracked text-input touch cancels or resets without recognizing.
     var onCancel: () -> Void = {}
 
+    /// The editable text input this gesture is currently tracking until lift, if any.
+    private(set) weak var trackedTextInput: UIView?
     private var isTracking = false
     private var didRecognize = false
     private var touchCount = 0
+
+    /// The editable `UITextView` or `UITextField` at or enclosing `view`, if any.
+    static func editableTextInput(for view: UIView?) -> UIView? {
+        var current = view
+        while let candidate = current {
+            if let textView = candidate as? UITextView {
+                if textView.isEditable, textView.isUserInteractionEnabled { return textView }
+            } else if let textField = candidate as? UITextField {
+                if textField.isEnabled, textField.isUserInteractionEnabled { return textField }
+            }
+            current = candidate.superview
+        }
+        return nil
+    }
+
+    /// True when `view` is (or lies inside) an editable `UITextView` or `UITextField`.
+    static func isTextInput(_ view: UIView?) -> Bool {
+        editableTextInput(for: view) != nil
+    }
+
+    private static func editableTextInput(in touches: Set<UITouch>) -> UIView? {
+        for touch in touches {
+            if let input = editableTextInput(for: touch.view) { return input }
+        }
+        return nil
+    }
 
     override init(target: Any?, action: Selector?) {
         super.init(target: target, action: action)
@@ -35,14 +68,28 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        let textInput = Self.editableTextInput(in: touches)
         if !isTracking {
             guard shouldTrack() else {
                 state = .failed
                 return
             }
+            guard let textInput else {
+                onNonTextBegin()
+                state = .failed
+                return
+            }
             isTracking = true
             didRecognize = false
-            onBegin()
+            trackedTextInput = textInput
+            onTextInputBegin(textInput)
+        } else if textInput == nil, shouldTrack() {
+            isTracking = false
+            trackedTextInput = nil
+            touchCount = 0
+            onNonTextBegin()
+            state = .failed
+            return
         }
         touchCount += touches.count
     }
@@ -51,6 +98,7 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         touchCount = max(0, touchCount - touches.count)
         guard isTracking, touchCount == 0 else { return }
         didRecognize = true
+        trackedTextInput = nil
         state = .recognized
     }
 
@@ -59,6 +107,7 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         guard touchCount == 0 else { return }
         if isTracking {
             isTracking = false
+            trackedTextInput = nil
             onCancel()
         }
         // Discrete gesture still in `.possible`: UIKit expects `.failed` there, `.cancelled` only
@@ -72,6 +121,7 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         isTracking = false
         didRecognize = false
         touchCount = 0
+        trackedTextInput = nil
     }
 }
 #endif

@@ -46,11 +46,14 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     var releaseVelocity: CGFloat?
     /// Counts Reduce Motion crossfades, so only the newest one finishes a close.
     var crossfades = 0
-    /// A touch began on the visible side pane while the search sheet was open (`SidePaneTouchWatcher`).
-    /// Consumed once when the touch lifts (or by an explicit dismissal first), so the `.messages`
-    /// dismissal signpost emits once even when the pane's field already closed the sheet via
-    /// `textFieldDidEndEditing`.
+    /// A touch began on an editable text input in the visible side pane while the search sheet was
+    /// open (`SidePaneTouchWatcher`). Consumed once on lift, cancel, reset or another close; lift
+    /// records `.messages` after editing ended only when `pendingPaneTextInput` holds first
+    /// responder.
     var paneTouchPending = false
+    /// The editable text input in the side pane that the pending touch began on, held weakly so
+    /// lift can verify it took focus.
+    weak var pendingPaneTextInput: UIView?
     #if DEBUG
     /// The last dismissal reason recorded by `recordSearchSheetDismissal(_:)`, for unit tests.
     var debugLastDismissal: SearchSheet.Dismissal?
@@ -97,7 +100,7 @@ extension BrowserViewController {
     func openSearchSheet(animated: Bool) {
         let ui = sheetUI
         ui.releaseVelocity = nil
-        ui.paneTouchPending = false
+        clearPendingPaneTouch()
         sheet.isHidden = false
         sheet.isUserInteractionEnabled = true
         // A toast would sit over the sheet's rows (Reopen over the closed tabs it offers).
@@ -132,7 +135,7 @@ extension BrowserViewController {
     /// zooms into its card as from rest while the keyboard leaves. Ends editing as any other way
     /// out but the user's own close: a New Tab stays, a card.
     func closeFieldForSwitcher() {
-        sheetUI.paneTouchPending = false
+        clearPendingPaneTouch()
         applyEditingLayout(false, animated: false)
         pill.textField.resignFirstResponder()
     }
@@ -406,19 +409,41 @@ extension BrowserViewController {
         return SearchSheetGeometry.passesToPane(point, paneFrame: paneFrame)
     }
 
-    /// A touch on the visible side pane ended while the search sheet was open (or just closed by
-    /// the pane's field taking first responder in the same touch). Whichever runs first, the sheet
-    /// closes once (`applyEditingLayout` is guarded by `changed`), and a resign of the address
-    /// field followed by the pane field becoming first responder in the same run loop turn keeps
-    /// the keyboard up.
+    /// Clears any pending side-pane text-input touch state.
+    func clearPendingPaneTouch() {
+        sheetUI.paneTouchPending = false
+        sheetUI.pendingPaneTextInput = nil
+    }
+
+    /// A touch began on `view` inside the visible side pane while the search sheet may be open.
+    /// Non-text touches close the sheet at once so pane controls checking `isEditingAddress` can
+    /// act in the same tap; touches on an editable text input wait for lift so that input can take
+    /// first responder without dropping the keyboard.
+    func paneTouchDidBegin(on view: UIView?) {
+        guard isEditingAddress else { return }
+        if let input = SidePaneTouchWatcher.editableTextInput(for: view) {
+            sheetUI.paneTouchPending = true
+            sheetUI.pendingPaneTextInput = input
+        } else {
+            dismissSearchSheet(.messages)
+        }
+    }
+
+    /// A tracked touch on a side-pane text input cancelled or reset without lifting.
+    func paneTouchDidCancel() {
+        clearPendingPaneTouch()
+    }
+
+    /// A tracked touch on a side-pane text input lifted. If the sheet is still open (the input did
+    /// not take focus), close it now; if editing already ended, record `.messages` only when the
+    /// remembered text input holds first responder.
     @objc func paneTouchedWhileSearching() {
         guard sheetUI.paneTouchPending else { return }
-        sheetUI.paneTouchPending = false
+        let input = sheetUI.pendingPaneTextInput
+        clearPendingPaneTouch()
         if isEditingAddress {
             dismissSearchSheet(.messages)
-        } else {
-            // The pane's field already took first responder (`textFieldDidEndEditing` closed the
-            // sheet without emitting a dismissal signpost): record the `.messages` reason once.
+        } else if input?.isFirstResponder == true {
             recordSearchSheetDismissal(.messages)
         }
     }
@@ -428,7 +453,7 @@ extension BrowserViewController {
         guard isEditingAddress else { return }
         // Any explicit dismissal consumes a pending pane touch so its lift cannot emit a second
         // signpost for the same close.
-        sheetUI.paneTouchPending = false
+        clearPendingPaneTouch()
         recordSearchSheetDismissal(how)
         // Only the field closes: a New Tab stays on its start screen, untouched or not (owner,
         // 2026-11-30, "It stays"; until then an untouched New Tab went back to its page).

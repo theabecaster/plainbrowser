@@ -5,11 +5,11 @@ import Testing
 import UIKit
 
 /// Tapping the visible side pane while the search sheet is open passes through the sheet's
-/// background to the pane and records `.messages` dismissal once, whichever order editing end and
-/// the pane touch watcher's action run in. The mid-open case is covered by
-/// `PlainUITests/SidePaneSheetTapTests/testATapOnThePaneWhileTheSheetOpensClosesItAndActs` through
-/// the `-PlainSheetPaneTapAfter` script, because the package test host gives the spring no display
-/// ticks.
+/// background to the pane: non-text touches close the sheet at once on touch-down so pane controls
+/// checking `isEditingAddress` can act, while touches on an editable text input wait for lift and
+/// record `.messages` after editing ended only when that input holds first responder. The mid-open
+/// case is covered by `PlainUITests/SidePaneSheetTapTests/testATapOnThePaneWhileTheSheetOpensClosesItAndActs`
+/// through `-PlainSheetPaneTapAfter`, because the package test host gives the spring no display ticks.
 @MainActor
 struct SearchSheetPaneTapTests {
     // MARK: Pass-through decision
@@ -70,6 +70,40 @@ struct SearchSheetPaneTapTests {
         #expect(watcher.gestureRecognizer(watcher, shouldRecognizeSimultaneouslyWith: other))
     }
 
+    @Test func textInputClassificationMatchesEditableTextViewsAndFields() {
+        let editableTextView = UITextView()
+        let textViewChild = UIView()
+        editableTextView.addSubview(textViewChild)
+
+        let readOnlyTextView = UITextView()
+        readOnlyTextView.isEditable = false
+        let readOnlyChild = UIView()
+        readOnlyTextView.addSubview(readOnlyChild)
+
+        let enabledTextField = UITextField()
+        let textFieldChild = UIView()
+        enabledTextField.addSubview(textFieldChild)
+
+        let disabledTextField = UITextField()
+        disabledTextField.isEnabled = false
+
+        let button = UIButton()
+
+        #expect(SidePaneTouchWatcher.isTextInput(editableTextView))
+        #expect(SidePaneTouchWatcher.isTextInput(textViewChild))
+        #expect(SidePaneTouchWatcher.editableTextInput(for: textViewChild) === editableTextView)
+        #expect(!SidePaneTouchWatcher.isTextInput(readOnlyTextView))
+        #expect(!SidePaneTouchWatcher.isTextInput(readOnlyChild))
+
+        #expect(SidePaneTouchWatcher.isTextInput(enabledTextField))
+        #expect(SidePaneTouchWatcher.isTextInput(textFieldChild))
+        #expect(SidePaneTouchWatcher.editableTextInput(for: textFieldChild) === enabledTextField)
+        #expect(!SidePaneTouchWatcher.isTextInput(disabledTextField))
+
+        #expect(!SidePaneTouchWatcher.isTextInput(button))
+        #expect(!SidePaneTouchWatcher.isTextInput(nil))
+    }
+
     // MARK: Headless routing (no window or WebKit)
 
     @Test func paneTouchPathDoesNothingWhileNotEditing() throws {
@@ -77,42 +111,82 @@ struct SearchSheetPaneTapTests {
         browser.applyEditingLayout(false, animated: false)
         #expect(!browser.isEditingAddress)
         #expect(!browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput == nil)
 
+        browser.paneTouchDidBegin(on: UIButton())
+        browser.paneTouchDidBegin(on: FakeTextField())
         browser.paneTouchedWhileSearching()
         browser.dismissSearchSheet(.messages)
         #expect(!browser.searchSheetPassesTouchToSidePane(at: CGPoint(x: 860, y: 400)))
         #expect(!browser.isEditingAddress)
+        #expect(!browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput == nil)
         #if DEBUG
         #expect(browser.sheetUI.debugLastDismissal == nil)
         #endif
     }
 
-    @Test func paneTouchRecordsMessagesOnceWhenWatcherRunsBeforeEndEditing() throws {
+    @Test func nonTextPaneTouchBeginClosesSheetAtOnceAndLaterLiftRecordsNothing() throws {
         let browser = try Self.makeBrowser()
         #expect(browser.isEditingAddress)
 
-        browser.sheetUI.paneTouchPending = true
+        // Touch-down on a pane control closes the sheet immediately so controls checking
+        // `isEditingAddress` can act in the same tap.
+        browser.paneTouchDidBegin(on: UIButton())
+
+        #expect(!browser.isEditingAddress)
+        #expect(!browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput == nil)
+        #if DEBUG
+        #expect(browser.sheetUI.debugLastDismissal == .messages)
+        browser.sheetUI.debugLastDismissal = nil
+        browser.textFieldDidEndEditing(browser.pill.textField)
+        browser.paneTouchedWhileSearching()
+        #expect(browser.sheetUI.debugLastDismissal == nil)
+        #endif
+    }
+
+    @Test func textInputTouchClosesSheetOnLiftWhenInputDidNotTakeFocus() throws {
+        let browser = try Self.makeBrowser()
+        #expect(browser.isEditingAddress)
+
+        let input = FakeTextField()
+        browser.paneTouchDidBegin(on: input)
+        #expect(browser.isEditingAddress)
+        #expect(browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput === input)
+
+        // Still editing at lift (the input did not take first responder): close with `.messages`.
         browser.paneTouchedWhileSearching()
         browser.textFieldDidEndEditing(browser.pill.textField)
 
         #expect(!browser.isEditingAddress)
         #expect(!browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput == nil)
         #if DEBUG
         #expect(browser.sheetUI.debugLastDismissal == .messages)
-        // Pending token is consumed, so a repeat callback records nothing.
+        // Pending state is consumed, so a repeat callback records nothing.
         browser.sheetUI.debugLastDismissal = nil
         browser.paneTouchedWhileSearching()
         #expect(browser.sheetUI.debugLastDismissal == nil)
         #endif
     }
 
-    @Test func paneTouchRecordsMessagesOnceWhenEndEditingRunsBeforeWatcher() throws {
+    @Test func textInputTouchRecordsMessagesOnceWhenInputTakesFirstResponderBeforeLift() throws {
         let browser = try Self.makeBrowser()
         #expect(browser.isEditingAddress)
 
-        // Pane's text field takes first responder before touch-up: editing ends first, then the
-        // watcher's lift records `.messages` once from the pending token.
-        browser.sheetUI.paneTouchPending = true
+        let input = FakeTextField()
+        let inner = UIView()
+        input.addSubview(inner)
+        browser.paneTouchDidBegin(on: inner)
+        #expect(browser.isEditingAddress)
+        #expect(browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput === input)
+
+        // Pane's text input takes first responder before lift: editing ends first, then lift
+        // proves the remembered input holds focus and records `.messages` once.
+        input.fakeFirstResponder = true
         browser.textFieldDidEndEditing(browser.pill.textField)
         #expect(!browser.isEditingAddress)
         #expect(browser.sheetUI.paneTouchPending)
@@ -123,11 +197,36 @@ struct SearchSheetPaneTapTests {
         browser.paneTouchedWhileSearching()
         #expect(!browser.isEditingAddress)
         #expect(!browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput == nil)
         #if DEBUG
         #expect(browser.sheetUI.debugLastDismissal == .messages)
-        // Pending token is consumed, so a repeat callback records nothing.
+        // Pending state is consumed, so a repeat callback records nothing.
         browser.sheetUI.debugLastDismissal = nil
         browser.paneTouchedWhileSearching()
+        #expect(browser.sheetUI.debugLastDismissal == nil)
+        #endif
+    }
+
+    @Test func textInputTouchRecordsNothingWhenEditingEndedWithoutInputTakingFocus() throws {
+        let browser = try Self.makeBrowser()
+        #expect(browser.isEditingAddress)
+
+        let input = FakeTextField()
+        browser.paneTouchDidBegin(on: input)
+        #expect(browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput === input)
+
+        // Editing ended some other way (e.g. hardware-keyboard submit) while the finger was held
+        // on the pane's field: the input is not first responder at lift, so `.messages` is not
+        // recorded.
+        browser.textFieldDidEndEditing(browser.pill.textField)
+        #expect(!browser.isEditingAddress)
+        #expect(!input.isFirstResponder)
+
+        browser.paneTouchedWhileSearching()
+        #expect(!browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput == nil)
+        #if DEBUG
         #expect(browser.sheetUI.debugLastDismissal == nil)
         #endif
     }
@@ -136,19 +235,39 @@ struct SearchSheetPaneTapTests {
         let browser = try Self.makeBrowser()
         #expect(browser.isEditingAddress)
 
-        browser.sheetUI.paneTouchPending = true
+        let input = FakeTextField()
+        browser.paneTouchDidBegin(on: input)
         browser.dismissSearchSheet(.escape)
         #expect(!browser.isEditingAddress)
         #expect(!browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput == nil)
 
         // A later lift from that pane touch cannot overwrite the explicit dismissal reason.
+        input.fakeFirstResponder = true
         browser.paneTouchedWhileSearching()
         #if DEBUG
         #expect(browser.sheetUI.debugLastDismissal == .escape)
         #endif
     }
 
+    @Test func paneTouchCancelClearsPendingState() throws {
+        let browser = try Self.makeBrowser()
+        let input = FakeTextField()
+        browser.paneTouchDidBegin(on: input)
+        #expect(browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput === input)
+
+        browser.paneTouchDidCancel()
+        #expect(!browser.sheetUI.paneTouchPending)
+        #expect(browser.sheetUI.pendingPaneTextInput == nil)
+    }
+
     // MARK: Helpers
+
+    private final class FakeTextField: UITextField {
+        var fakeFirstResponder = false
+        override var isFirstResponder: Bool { fakeFirstResponder }
+    }
 
     private static func makeBrowser() throws -> BrowserViewController {
         let database = try AppDatabase.inMemory()

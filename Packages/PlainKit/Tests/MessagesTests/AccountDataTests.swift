@@ -3153,6 +3153,159 @@ import Testing
         await stop(ana1, ana2, ben, cat1)
     }
 
+    /// When `session.json`'s `tokenID` cannot be tied to the Keychain `.session` token during a
+    /// confirmed account switch (inventory row T9), the switch must not be blocked forever: it
+    /// skips capturing leftovers, logs one public line (`reason=unproven_token`), switches cleanly
+    /// to the new account, leaves no `signout-*.json` file for the old token, and never uploads
+    /// the old store's unsent `history_out` row to any account's log.
+    @Test func aSwitchWithAnUnprovenSessionFileGoesOnWithoutCapture() async throws {
+        final class LogCapture: Sendable {
+            private let lines = Mutex<[String]>([])
+            func append(_ line: String) { lines.withLock { $0.append(line) } }
+            func snapshot() -> [String] { lines.withLock { $0 } }
+        }
+        let capturedLogs = LogCapture()
+        MessagesEngine.switchSkippedLeftoversLog = { line in capturedLogs.append(line) }
+        defer { MessagesEngine.switchSkippedLeftoversLog = nil }
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-unproven-switch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let ana = await device(directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("hello", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hello"] }
+        try await eventually("delivered") { await ana.item("hello", in: chat)?.delivery == .delivered }
+        await ben.engine.setActive(false)
+
+        let anaAccountID = await ana.accountID
+        let anaAccount = try #require(ID16(uuidString: anaAccountID))
+        let anaKeys = try #require(await ana.engine.accountDataKeys())
+        let chatID = try #require(ID16(uuidString: chat))
+
+        await ana.engine.flushHistory()
+        try await eventually("initial history settled") {
+            let left = await unsent(ana)
+            let flushing = await ana.engine.historyFlushing
+            return left == 0 && !flushing
+        }
+
+        let cat1 = try await signUp("cat")
+        let catAccountID = await cat1.accountID
+        let catAccount = try #require(ID16(uuidString: catAccountID))
+        let catAccountKey = try #require(try cat1.secrets.accountKey(catAccount))
+        await cat1.engine.setActive(false)
+        try ana.secrets.store(catAccountKey, account: catAccount)
+
+        // Queue an unsent `history_out` row while uploads are refused so it stays local.
+        let outText = "unproven-switch-out"
+        let nowMs = await ana.engine.nowMs
+        let outSnapshot = HistorySnapshot(
+            kind: 0, sentAt: Int64(nowMs), body: outText,
+            cardURL: nil, cardTitle: nil, cardCaption: nil, cardAuthor: nil, cardData: nil,
+            replyClient: nil, replyAuthor: nil, editCount: 0, editedAt: nil, lastEffectSeq: 0,
+            delivered: false, read: false, reactions: [], mentionRanges: nil
+        )
+        let outRecord = HistoryRecord.snapshot(.init(
+            conversation: chatID, seq: 99, at: nowMs,
+            author: anaAccount, client: .random(), json: try JSONEncoder().encode(outSnapshot)
+        ))
+        let outPlain = try outRecord.plaintext()
+        let outID = anaKeys.recordID(of: outRecord)
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        let store = try #require(await ana.engine.store)
+        let queued = try await store.write { db -> Int64 in
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)",
+                arguments: [outID, outPlain, Int64(nowMs)]
+            )
+            return try db.int("SELECT count(*) FROM history_out WHERE record_id = ?", [outID]) ?? 0
+        }
+        #expect(queued == 1)
+        #expect(await logHolds(outText, of: "ana", keys: anaKeys) == false)
+
+        let oldRaw = try #require(try ana.secrets.read(.session))
+        let oldTokenID = try #require(AccountLifecycle.tokenID(of: oldRaw))
+        let oldToken = Base64URL.encode(oldRaw)
+
+        // Close the engine and rewrite `session.json`'s `tokenID` to a random id (as
+        // ResetProofModelTests does for row T9), then relaunch on the same folder and Keychain.
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+        await ana.engine.closeStore()
+
+        let sessionFile = directory.appending(path: "session.json")
+        var sessionJSON = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: sessionFile)) as? [String: Any])
+        let mismatchedTokenID = try #require(PendingSignOuts.id(of: Crypto.random32()))
+        #expect(mismatchedTokenID != oldTokenID)
+        sessionJSON["tokenID"] = mismatchedTokenID.hex
+        try JSONSerialization.data(withJSONObject: sessionJSON).write(to: sessionFile, options: [.atomic])
+
+        let relaunched = await device(ana.secrets, directory: directory)
+        await relaunched.engine.boot()
+        #expect(await relaunched.engine.session?.accountID == anaAccountID)
+        #expect(await relaunched.engine.session?.tokenID == mismatchedTokenID.hex)
+        let relaunchedStore = try #require(await relaunched.engine.store)
+        let stillQueued = try await relaunchedStore.read { db in
+            try db.int("SELECT count(*) FROM history_out WHERE record_id = ?", [outID]) ?? 0
+        }
+        #expect(stillQueued == 1)
+
+        // Sign in to another account and confirm the switch: it must complete without capture.
+        await #expect(throws: MessagesError.differentAccount) {
+            try await relaunched.engine.signInForDevelopment(name: "cat")
+        }
+        try await relaunched.engine.confirmAccountSwitch()
+        try await eventually("relaunched is cat and ready", seconds: 30) {
+            let ready = await relaunched.probe.account.isReady
+            let id = await relaunched.accountID
+            return ready && id == catAccountID
+        }
+        #expect(try await relaunched.engine.readPendingSignOutIDs().isEmpty)
+
+        // Re-enable history uploads and settle any ended-token sign-out and live flush work.
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        await relaunched.engine.checkEndedAccount()
+        await relaunched.engine.retryPendingSignOut()
+        try await eventually("old token signed out cleanly", seconds: 30) {
+            let pendingEmpty = (try? await relaunched.engine.readPendingSignOutIDs())?.isEmpty == true
+            let signedOut = await server.signOutTokens.contains(oldToken)
+            return pendingEmpty && signedOut
+        }
+        await relaunched.engine.flushHistory()
+        try await eventually("cat history flush settled", seconds: 30) {
+            let flushing = await relaunched.engine.historyFlushing
+            let flushingLeftovers = await relaunched.engine.flushingSessionLeftovers
+            return !flushing && !flushingLeftovers
+        }
+
+        let logs = capturedLogs.snapshot()
+        #expect(logs.count == 1)
+        let line = try #require(logs.first)
+        #expect(line.contains("reason=unproven_token"))
+        #expect(!line.contains(anaAccountID))
+        #expect(!line.contains(oldTokenID.hex))
+        #expect(!line.contains(mismatchedTokenID.hex))
+
+        let oldLeftoversURL = directory.appending(path: "signout-\(oldTokenID.hex).json")
+        #expect(!FileManager.default.fileExists(atPath: oldLeftoversURL.path))
+        #expect(try await relaunched.engine.readLeftovers(oldTokenID) == nil)
+        let dirNames = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        #expect(!dirNames.contains { $0.hasPrefix("signout-") && $0.hasSuffix(".json") })
+
+        let allHistory = await server.history
+        #expect(allHistory.values.allSatisfy { records in !records.contains { $0.id == outID } })
+        #expect(await logHolds(outText, of: "ana", keys: anaKeys) == false)
+        let catKeys = try #require(await relaunched.engine.accountDataKeys())
+        #expect(await logHolds(outText, of: "cat", keys: catKeys) == false)
+
+        await stop(relaunched, ben, cat1)
+    }
+
     /// An existing leftovers file belonging to another account under the signing-out session's
     /// token id must be dropped (logging one public line) and its records must never reach any
     /// account's history log.

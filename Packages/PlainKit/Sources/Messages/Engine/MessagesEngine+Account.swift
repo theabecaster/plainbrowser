@@ -341,37 +341,42 @@ extension MessagesEngine {
                         throw MessagesError.server(code: "keychain")
                     }
                     if let oldRaw {
-                        guard let oldTokenID = AccountLifecycle.tokenID(of: oldRaw),
-                              let expectedOldTokenID = oldStored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
-                              oldTokenID == expectedOldTokenID
-                        else {
-                            throw MessagesError.server(code: "keychain")
-                        }
-                        if self.current.store == nil, self.storeFilesExist() {
-                            throw MessagesError.server(code: "keychain")
-                        }
-                        if self.current.store != nil,
-                           let oldAccount = ID16(uuidString: oldStored.accountID),
-                           self.current.trust[oldAccount] == nil
+                        if let oldTokenID = AccountLifecycle.tokenID(of: oldRaw),
+                           let expectedOldTokenID = oldStored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
+                           oldTokenID == expectedOldTokenID
                         {
-                            _ = await self.pin(of: oldAccount)
+                            if self.current.store == nil, self.storeFilesExist() {
+                                throw MessagesError.server(code: "keychain")
+                            }
+                            if self.current.store != nil,
+                               let oldAccount = ID16(uuidString: oldStored.accountID),
+                               self.current.trust[oldAccount] == nil
+                            {
+                                _ = await self.pin(of: oldAccount)
+                            }
+                            let captured: SignOutLeftovers?
+                            do {
+                                captured = try await self.accountDataLeftovers(strict: true)
+                            } catch {
+                                throw MessagesError.server(code: "keychain")
+                            }
+                            guard self.current.key == expectedKey, self.current.live else {
+                                if self.pendingSwitch?.originKey == expectedKey { self.pendingSwitch = nil }
+                                return nil
+                            }
+                            eraseLeftovers = LifecycleSignOutLeftovers(
+                                id: oldTokenID,
+                                account: oldStored.accountID,
+                                leftovers: captured,
+                                joinedKey: nil
+                            )
+                        } else {
+                            // The Keychain token cannot be proven to be `session.json`'s session
+                            // (missing or mismatched `tokenID`, or invalid token bytes — e.g. an
+                            // older build's failed switch file write, row T9): never block the
+                            // switch forever, and never capture rows whose owner cannot be proven.
+                            Self.logSwitchSkippedLeftoversCapture(reason: "unproven_token")
                         }
-                        let captured: SignOutLeftovers?
-                        do {
-                            captured = try await self.accountDataLeftovers(strict: true)
-                        } catch {
-                            throw MessagesError.server(code: "keychain")
-                        }
-                        guard self.current.key == expectedKey, self.current.live else {
-                            if self.pendingSwitch?.originKey == expectedKey { self.pendingSwitch = nil }
-                            return nil
-                        }
-                        eraseLeftovers = LifecycleSignOutLeftovers(
-                            id: oldTokenID,
-                            account: oldStored.accountID,
-                            leftovers: captured,
-                            joinedKey: nil
-                        )
                     }
                 }
                 let adoption = LifecycleAdoption(signedIn: signedIn, raw: raw, method: method, suggestedName: suggestedName)

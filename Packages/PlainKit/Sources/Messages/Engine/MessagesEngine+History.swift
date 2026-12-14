@@ -155,6 +155,12 @@ extension MessagesEngine {
         }
     }
 
+    /// Estimated wire size of one sealed record in a history upload's JSON body: the base64
+    /// lengths of its id and blob plus 32 bytes for the JSON around them.
+    nonisolated static func historyRecordEncodedBytes(id: Data, blob: Data) -> Int {
+        4 * ((id.count + 2) / 3) + 4 * ((blob.count + 2) / 3) + 32
+    }
+
     /// One pass, bound to the session it began under: its store, its keys, and the token of that
     /// session only. A pass that outlives a Sign Out (Sign Out waits for it at most
     /// `messagesSignOutFlushWait`) stops at its next step, so it never seals with one account's
@@ -175,11 +181,15 @@ extension MessagesEngine {
             var upload = [HistoryWire.Record]()
             var uploadedIDs = [Data]()
             var broken = [Data]()
+            var uploadBytes = 0
             for row in rows {
                 guard let record = HistoryRecord.parse(row.plain), let sealed = try? keys.sealRecord(record), sealed.id == row.id else {
                     broken.append(row.id)
                     continue
                 }
+                let cost = Self.historyRecordEncodedBytes(id: sealed.id, blob: sealed.blob)
+                if !upload.isEmpty, uploadBytes + cost > FixedChoices.messagesHistoryUploadBodyBytes { break }
+                uploadBytes += cost
                 upload.append(HistoryWire.Record(id: Wire.B64(sealed.id), blob: Wire.B64(sealed.blob)))
                 uploadedIDs.append(row.id)
             }

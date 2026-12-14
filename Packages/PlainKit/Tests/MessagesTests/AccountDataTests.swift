@@ -2139,6 +2139,7 @@ import Testing
         let pending = try await ana2.engine.readPendingSignOutIDs()
         #expect(!pending.isEmpty)
         let signOutID = try #require(pending.first)
+        let signOutToken = Base64URL.encode(try #require(try ana2.secrets.read(.signOutToken(signOutID))))
         let leftovers = try #require(try await ana2.engine.readLeftovers(signOutID))
         #expect(leftovers.records.count >= 1)
 
@@ -2148,6 +2149,7 @@ import Testing
         try await ana2.engine.signInForDevelopment(name: "ana")
         try await eventually("ana2 ready again") { await ana2.probe.account.isReady }
         try await online(ana2)
+        let newSessionToken = try #require(await ana2.engine.token)
 
         await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
         await ana2.engine.retryPendingSignOut()
@@ -2158,6 +2160,13 @@ import Testing
 
         try await eventually("ana's log holds unseeded once") {
             await logCount("unseeded", of: "ana", keys: keys) == 1
+        }
+        let recordIDs = await logRecordIDs("unseeded", of: "ana", keys: keys)
+        #expect(!recordIDs.isEmpty)
+        let uploaders = await server.historyUploader
+        for id in recordIDs {
+            #expect(uploaders[id] == signOutToken)
+            #expect(uploaders[id] != newSessionToken)
         }
         await ana2.engine.readHistory()
         try await eventually("ana2 shows unseeded in the chat again") {
@@ -2265,6 +2274,45 @@ import Testing
             (try? await ana2.engine.readPendingSignOutIDs())?.isEmpty == true
         }
         await stop(ana1, ana2, ben)
+    }
+
+    /// Sign-out leftovers with 100 largest-bucket history records exceed the server's 4 MiB upload
+    /// body limit if sent in one request; `flushLeftovers` splits them into batches the server
+    /// accepts so none are dropped.
+    @Test func largeLeftoversGoUpInBatchesTheServerTakes() async throws {
+        let ana = try await signUp("ana")
+        let account = try #require(ID16(uuidString: await ana.accountID))
+        let accountKey = try #require(try ana.secrets.accountKey(account))
+        let token = try #require(await ana.engine.token)
+        let keys = try #require(await ana.engine.accountDataKeys())
+
+        let conversation = ID16.random()
+        let largeJSON = Data(("{\"body\":\"" + String(repeating: "x", count: 20_000) + "\"}").utf8)
+        var left = MessagesEngine.SignOutLeftovers(account: account.uuidString)
+        left.accountKey = accountKey.publicKey.raw
+        var expectedIDs = Set<Data>()
+        for i in 0..<100 {
+            let record = HistoryRecord.snapshot(.init(
+                conversation: conversation, seq: UInt64(i + 1), at: 1_796_000_000_000,
+                author: account, client: .random(), json: largeJSON
+            ))
+            let sealed = try keys.sealRecord(record)
+            #expect(sealed.blob.count == AccountData.historyMaxBlobBytes)
+            left.records.append(.init(id: sealed.id, blob: sealed.blob))
+            expectedIDs.insert(sealed.id)
+        }
+        #expect(expectedIDs.count == 100)
+
+        let postsBefore = await server.count("POST /v1/history/records")
+        let sent = await ana.engine.flushLeftovers(&left, token: token)
+        let postsAfter = await server.count("POST /v1/history/records")
+
+        #expect(sent)
+        #expect(left.records.isEmpty)
+        let storedIDs = Set((await server.history["ana"] ?? []).map { $0.id })
+        #expect(expectedIDs.isSubset(of: storedIDs))
+        #expect(postsAfter - postsBefore >= 2)
+        await stop(ana)
     }
 
     /// A phone that read the log with a build before deletion records skipped them as an unknown

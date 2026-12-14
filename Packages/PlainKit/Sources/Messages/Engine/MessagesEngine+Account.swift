@@ -2605,7 +2605,16 @@ extension MessagesEngine {
             }
         }
         while !left.records.isEmpty {
-            let chunk = Array(left.records.prefix(100))
+            var count = 0
+            var bytes = 0
+            for record in left.records {
+                if count >= 100 { break }
+                let cost = Self.historyRecordEncodedBytes(id: record.id, blob: record.blob)
+                if count > 0, bytes + cost > FixedChoices.messagesHistoryUploadBodyBytes { break }
+                bytes += cost
+                count += 1
+            }
+            let chunk = Array(left.records.prefix(count))
             do {
                 let _: HistoryWire.Uploaded = try await api.call(
                     "POST", "/v1/history/records", token: token,

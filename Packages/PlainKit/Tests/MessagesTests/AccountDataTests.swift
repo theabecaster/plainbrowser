@@ -1544,6 +1544,28 @@ import Testing
         }
     }
 
+    /// The ids of records in the server's copy of `name`'s log whose opened envelope text is
+    /// `words` or whose opened snapshot contains `words`.
+    private func logRecordIDs(_ words: String, of name: String, keys: AccountData.Keys) async -> [Data] {
+        (await server.history[name] ?? []).compactMap { r in
+            switch keys.openRecord(id: r.id, blob: r.blob) {
+            case .record(.envelope(let e)):
+                guard case .text(let t, _)? = try? Body.parse(e.body), t == words else { return nil }
+                return r.id
+            case .record(.snapshot(let s)):
+                return String(decoding: s.json, as: UTF8.self).contains(words) ? r.id : nil
+            default:
+                return nil
+            }
+        }
+    }
+
+    /// How many records in the server's copy of `name`'s log open to `words` (as an envelope's
+    /// text or inside a snapshot).
+    private func logCount(_ words: String, of name: String, keys: AccountData.Keys) async -> Int {
+        await logRecordIDs(words, of: name, keys: keys).count
+    }
+
     /// The deletion records (kind 4) in the server's copy of the log.
     private func deletions(of name: String, keys: AccountData.Keys) async -> Int {
         (await server.history[name] ?? []).filter { r in
@@ -1911,11 +1933,28 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// A message stored before the history log existed must not be lost if seeding it fails during
-    /// Sign Out: if Sign Out erases local messages after `seedHistory` fails quietly and
-    /// `accountDataLeftovers` skips `history_seed`, those messages never reach the log and vanish
-    /// on every new phone.
-    @Test func aFailedSeedWriteAtSignOutNeverLosesUnseededMessages() async throws {
+    private final class SeedFailureCounter: Sendable {
+        private let count = Mutex(0)
+        var value: Int { count.withLock { $0 } }
+        func increment() { count.withLock { $0 += 1 } }
+    }
+
+    private struct UnseededSignOutSetup: Sendable {
+        let ana1: TestDevice
+        let ben: TestDevice
+        let ana2: TestDevice
+        let chat: String
+        let keys: AccountData.Keys
+        let account: ID16
+        let accountKey: AccountKey
+        let directory: URL
+        let seedFailures: SeedFailureCounter
+    }
+
+    /// Sets up `ana1`, `ben`, their DM, and `ana2` on a persistent temp folder with `"unseeded"`
+    /// present only on `ana2` (ana's server log dropped, the row queued in `history_seed`, and a
+    /// temp SQLite trigger failing every `DELETE` on `history_seed`).
+    private func makeUnseededSignOutSetup() async throws -> UnseededSignOutSetup {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
         let chat = try await dm(ana1, with: "ben")
@@ -1926,7 +1965,8 @@ import Testing
         let accountKey = try #require(try ana1.secrets.accountKey(account))
 
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-seed-signout-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        var keepDirectory = false
+        defer { if !keepDirectory { try? FileManager.default.removeItem(at: directory) } }
         let secrets = InMemorySecretStore()
         try secrets.store(accountKey, account: account)
         let ana2 = await device(secrets, directory: directory)
@@ -1952,10 +1992,10 @@ import Testing
         // Queue the message for seeding and fail its seed delete atomically, so no flush can seed
         // it before Sign Out runs.
         let store = try #require(await ana2.engine.store)
-        let seedFailures = Mutex(0)
+        let seedFailures = SeedFailureCounter()
         let seeded = try await store.write { db -> Int64 in
             db.add(function: DatabaseFunction("plain_test_seed_fails", argumentCount: 0) { _ -> (any DatabaseValueConvertible)? in
-                seedFailures.withLock { $0 += 1 }
+                seedFailures.increment()
                 throw DatabaseError(resultCode: SQLITE_ABORT)
             })
             try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
@@ -1969,9 +2009,26 @@ import Testing
         }
         #expect(seeded == 1)
 
+        keepDirectory = true
+        return UnseededSignOutSetup(
+            ana1: ana1, ben: ben, ana2: ana2, chat: chat, keys: keys,
+            account: account, accountKey: accountKey, directory: directory, seedFailures: seedFailures
+        )
+    }
+
+    /// A message stored before the history log existed must not be lost if seeding it fails during
+    /// Sign Out: if Sign Out erases local messages after `seedHistory` fails quietly and
+    /// `accountDataLeftovers` skips `history_seed`, those messages never reach the log and vanish
+    /// on every new phone.
+    @Test func aFailedSeedWriteAtSignOutNeverLosesUnseededMessages() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let chat = setup.chat, keys = setup.keys, account = setup.account, accountKey = setup.accountKey
+
         var signOutError: (any Error)?
         do { try await ana2.engine.signOut() } catch { signOutError = error }
-        #expect(seedFailures.withLock { $0 } >= 1, "the injected seed failure never fired: this run proves nothing")
+        #expect(setup.seedFailures.value >= 1, "the injected seed failure never fired: this run proves nothing")
         if let openStore = await ana2.engine.store {
             try? await openStore.write { db in
                 try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
@@ -2008,6 +2065,205 @@ import Testing
         }
 
         #expect(await logHolds("unseeded", of: "ana", keys: keys), "an unseeded message was lost at Sign Out")
+        await stop(ana1, ana2, ben)
+    }
+
+    /// Unseeded rows kept in a sign-out's leftovers stay bound to the account that signed out:
+    /// when another account signs in on the same phone before uploads work again, the pending
+    /// sign-out sends those sealed rows only to the first account's log and never to the new
+    /// account's log.
+    @Test func keptSeedRowsNeverReachAnotherAccountOnThePhone() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        try await ana2.engine.signOut()
+        #expect(setup.seedFailures.value >= 1, "the injected seed failure never fired: this run proves nothing")
+        try await eventually("signed out") { await ana2.probe.account == .signedOut }
+        if let openStore = await ana2.engine.store {
+            try? await openStore.write { db in
+                try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            }
+        }
+
+        let pending = try await ana2.engine.readPendingSignOutIDs()
+        #expect(!pending.isEmpty)
+        let signOutID = try #require(pending.first)
+        let leftovers = try #require(try await ana2.engine.readLeftovers(signOutID))
+        #expect(leftovers.records.count >= 1)
+
+        try await ana2.signUp(name: "cat", handle: "cat")
+        try await online(ana2)
+
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        let catChat = try await dm(ana2, with: "ben")
+        _ = await ana2.send("from cat", in: catChat)
+        try await eventually("cat's log has its own message") { await server.historyCount("cat") >= 1 }
+        await ana2.engine.retryPendingSignOut()
+        try await eventually("pending sign-out completed") {
+            (try? await ana2.engine.readPendingSignOutIDs())?.isEmpty == true
+        }
+
+        #expect(await logHolds("unseeded", of: "ana", keys: keys))
+        let anaRecordIDs = Set(await logRecordIDs("unseeded", of: "ana", keys: keys))
+        #expect(!anaRecordIDs.isEmpty)
+        let catRecords = await server.history["cat"] ?? []
+        #expect(!catRecords.isEmpty)
+        #expect(catRecords.allSatisfy { !anaRecordIDs.contains($0.id) })
+        let catKeys = try #require(await ana2.engine.accountDataKeys())
+        #expect(await logHolds("unseeded", of: "cat", keys: catKeys) == false)
+        await stop(ana1, ana2, ben)
+    }
+
+    /// When an account signs back in on the same phone after Sign Out kept unseeded rows as
+    /// leftovers, the pending sign-out uploads the unseeded message to the account's log exactly
+    /// once and the returning phone restores it in the chat.
+    @Test func keptSeedRowsGoUpOnceWhenTheAccountSignsBackIn() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let chat = setup.chat, keys = setup.keys, account = setup.account, accountKey = setup.accountKey
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        try await ana2.engine.signOut()
+        #expect(setup.seedFailures.value >= 1, "the injected seed failure never fired: this run proves nothing")
+        try await eventually("signed out") { await ana2.probe.account == .signedOut }
+        if let openStore = await ana2.engine.store {
+            try? await openStore.write { db in
+                try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            }
+        }
+
+        let pending = try await ana2.engine.readPendingSignOutIDs()
+        #expect(!pending.isEmpty)
+        let signOutID = try #require(pending.first)
+        let leftovers = try #require(try await ana2.engine.readLeftovers(signOutID))
+        #expect(leftovers.records.count >= 1)
+
+        if (try? ana2.secrets.accountKey(account)) == nil {
+            try ana2.secrets.store(accountKey, account: account)
+        }
+        try await ana2.engine.signInForDevelopment(name: "ana")
+        try await eventually("ana2 ready again") { await ana2.probe.account.isReady }
+        try await online(ana2)
+
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        await ana2.engine.retryPendingSignOut()
+        try await eventually("pending sign-out completed") {
+            (try? await ana2.engine.readPendingSignOutIDs())?.isEmpty == true
+        }
+        await ana2.engine.flushHistory()
+
+        try await eventually("ana's log holds unseeded once") {
+            await logCount("unseeded", of: "ana", keys: keys) == 1
+        }
+        await ana2.engine.readHistory()
+        try await eventually("ana2 shows unseeded in the chat again") {
+            await ana2.texts(in: chat) == ["unseeded"]
+        }
+        await stop(ana1, ana2, ben)
+    }
+
+    /// When the account is deleted from another phone before a pending sign-out can upload its
+    /// kept `history_seed` leftovers, retrying the pending sign-out clears the pending entry and
+    /// removes its leftover file on disk, and the deleted account's server log never gets the
+    /// unseeded message back.
+    @Test func deletingTheAccountRemovesKeptSeedRows() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys
+        let directory = setup.directory
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        try await ana2.engine.signOut()
+        #expect(setup.seedFailures.value >= 1, "the injected seed failure never fired: this run proves nothing")
+        try await eventually("signed out") { await ana2.probe.account == .signedOut }
+        let leaving = await ana2.engine.leavingTask
+        await leaving?.value
+
+        let pending = try await ana2.engine.readPendingSignOutIDs()
+        #expect(!pending.isEmpty)
+        let signOutID = try #require(pending.first)
+        let leftovers = try #require(try await ana2.engine.readLeftovers(signOutID))
+        #expect(leftovers.records.count >= 1)
+
+        // Bring ana1 back online (the setup deactivated it) and delete the account from there.
+        try await online(ana1)
+        try await ana1.engine.deleteAccount()
+
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        await ana2.engine.retryPendingSignOut()
+
+        try await eventually("pending sign-out list and leftover files are cleared") {
+            let pendingEmpty = (try? await ana2.engine.readPendingSignOutIDs())?.isEmpty == true
+            let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
+            let noLeftoverFiles = names.map { list in
+                !list.contains { $0.hasPrefix("signout-") && $0.hasSuffix(".json") }
+            } ?? !FileManager.default.fileExists(atPath: directory.path)
+            return pendingEmpty && noLeftoverFiles
+        }
+        #expect(await logHolds("unseeded", of: "ana", keys: keys) == false)
+        await stop(ana1, ana2, ben)
+    }
+
+    /// When reading `history_seed` fails during Sign Out, Sign Out defers instead of erasing:
+    /// the local store stays intact with the unseeded message and the phone stays quarantined in
+    /// `.loading` rather than `.signedOut`. Once `history_seed` is readable again, foreground
+    /// activation retries the deferred Sign Out, finishes signing out, and uploads the unseeded
+    /// message to the account's log.
+    @Test func aFailedSeedReadAtSignOutDefersAndKeepsTheRows() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys
+
+        // Drop the delete trigger and rename `history_seed` in one write so both `seedHistory`
+        // and `accountDataLeftovers` fail when reading `history_seed`.
+        let store = try #require(await ana2.engine.store)
+        try await store.write { db in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            try db.execute(sql: "ALTER TABLE history_seed RENAME TO history_seed_held")
+        }
+
+        var signOutError: (any Error)?
+        do { try await ana2.engine.signOut() } catch { signOutError = error }
+
+        #expect(signOutError == nil, "deferred Sign Out threw an unexpected error: \(String(describing: signOutError))")
+        let openStore = try #require(await ana2.engine.store)
+        let kept = try await openStore.read { db in
+            try db.int("SELECT count(*) FROM message WHERE body = ?", ["unseeded"]) ?? 0
+        }
+        #expect(kept == 1)
+        #expect(await ana2.engine.signOutQuarantined == true)
+        #expect(await ana2.engine.accountState == .loading)
+        try await eventually("ana2 shows loading while Sign Out is deferred") {
+            await ana2.probe.account == .loading
+        }
+        #expect(await ana2.probe.account != .signedOut)
+
+        try await openStore.write { db in
+            try db.execute(sql: "ALTER TABLE history_seed_held RENAME TO history_seed")
+        }
+        // Foreground activation (`setActive(true)`) reconciles with `finishPendingSignOut: true`
+        // and retries the remembered deferred explicit Sign Out via `finishPendingSignOutIntent()`.
+        await ana2.engine.setActive(true)
+
+        try await eventually("ana2 shows signed out") {
+            let engineState = await ana2.engine.accountState
+            let probeState = await ana2.probe.account
+            return engineState == .signedOut && probeState == .signedOut
+        }
+        try await eventually("ana's log holds unseeded") {
+            await logHolds("unseeded", of: "ana", keys: keys)
+        }
+        let leaving = await ana2.engine.leavingTask
+        await leaving?.value
+        try await eventually("pending sign-out completed") {
+            (try? await ana2.engine.readPendingSignOutIDs())?.isEmpty == true
+        }
         await stop(ana1, ana2, ben)
     }
 

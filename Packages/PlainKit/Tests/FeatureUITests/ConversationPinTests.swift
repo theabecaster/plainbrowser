@@ -2420,11 +2420,9 @@ import UIKit
         try await settle(screen) { $0.controller.layout.footer == 0 }
         let afterHide = list.contentOffset.y
         #expect(abs(afterHide - resting) <= 0.5, "the offset moved at the hide: \(describe(screen))")
+        // Watch the history for 0.6 s after the hide for any drift.
         let pumpDeadline = ContinuousClock.now + .milliseconds(600)
-        while ContinuousClock.now < pumpDeadline {
-            try await Task.sleep(for: .milliseconds(10))
-            screen.controller.view.layoutIfNeeded()
-        }
+        try await settle(screen) { _ in ContinuousClock.now >= pumpDeadline }
         let shift = try moved(screen, eye)
         #expect(
             abs(list.contentOffset.y - afterHide) <= 0.5,

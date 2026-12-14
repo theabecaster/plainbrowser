@@ -3,6 +3,9 @@ import BrowserCore
 import Foundation
 import Messages
 import MessagesCore
+#if os(iOS)
+import SwiftUI
+#endif
 import Testing
 
 /// Comment mentions' pure rules (docs/research/comment-mentions-design.md §1.6, §2.1, §6): who
@@ -244,4 +247,26 @@ import Testing
         #expect(leo.shown(in: body) == "@leo", "no name: the handle")
         #expect(SiteCommentMentions.text(body, mentions: [robin, leo]) == "Robin García see https://nytimes.com/@leo and @leo")
     }
+
+    #if os(iOS)
+    @Test func preParsedCommentTextMatchesConvenienceOverloads() {
+        let body = "@robin see https://nytimes.com/a/story-one and https://nytimes.com/b/story-two with https://nytimes.com/@leo and @leo"
+        let robin = SiteCommentMention(accountID: Self.robinID, handle: "robin", start: 0, length: 6, name: "Robin García")
+        let inLink = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: 104, length: 4, name: "Leo")
+        let leo = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: 113, length: 4, name: nil)
+        let mentions = [leo, inLink, robin]
+        let parsed = SiteCommentText.parse(body, mentions: mentions)
+
+        #expect(parsed.mentions == [robin, leo])
+        #expect(parsed.links.count == 3)
+        #expect(
+            SiteCommentText.attributed(body, parsed: parsed, prefix: "ana", accent: .blue, quiet: .secondary, tappable: true)
+                == SiteCommentText.attributed(body, prefix: "ana", accent: .blue, quiet: .secondary, mentions: mentions, tappable: true)
+        )
+        #expect(
+            SiteCommentText.spoken(body, parsed: parsed, prefix: "ana")
+                == SiteCommentText.spoken(body, prefix: "ana", mentions: mentions)
+        )
+    }
+    #endif
 }

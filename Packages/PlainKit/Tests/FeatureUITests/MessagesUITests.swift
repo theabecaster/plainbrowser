@@ -239,6 +239,44 @@ import Testing
         #expect(MessagesDates.day(now.addingTimeInterval(-30 * 86400), now: now, calendar: calendar).rangeOfCharacter(from: .decimalDigits) != nil)
     }
 
+    @Test func minuteCachedTimesMatchDateFormatterAcrossDaysAndConcurrency() async {
+        MessagesDates.resetTimeCache()
+        let reference = DateFormatter()
+        reference.dateStyle = .none
+        reference.timeStyle = .short
+
+        // Check every minute of a winter day, a summer day (across DST), sub-second truncation,
+        // and pre-2001 negative timestamps.
+        let bases = [
+            Date(timeIntervalSince1970: 1_768_435_200), // 2026-01-15 00:00:00 UTC (winter)
+            Date(timeIntervalSince1970: 1_784_073_600), // 2026-07-15 00:00:00 UTC (summer)
+            Date(timeIntervalSinceReferenceDate: -86_400.1), // pre-2001 negative timestamp
+        ]
+        var samples: [(Date, String)] = []
+        for minute in stride(from: 0, to: 1440, by: 7) {
+            for base in bases {
+                let date = base.addingTimeInterval(Double(minute) * 60 + 42.9)
+                samples.append((date, reference.string(from: date)))
+            }
+        }
+        for (date, expected) in samples {
+            #expect(MessagesDates.time(date) == expected)
+        }
+        // Second pass hits the warm cache concurrently from multiple tasks.
+        let immutableSamples = samples
+        let allMatched = await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    immutableSamples.allSatisfy { MessagesDates.time($0.0) == $0.1 }
+                }
+            }
+            var ok = true
+            for await matched in group { ok = ok && matched }
+            return ok
+        }
+        #expect(allMatched)
+    }
+
     @Test func theFixtureWorldHasEveryState() {
         let model = MessagesFixtureModel(.standard)
         let conversations = model.conversations

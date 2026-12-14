@@ -356,4 +356,48 @@ import Testing
         failed.fulfill(nil)
         #expect(failed.isDone && failed.take() == nil)
     }
+
+    // MARK: Disk cache
+
+    private static func bitmapsMatch(_ a: SplashBitmap, _ b: SplashBitmap) -> Bool {
+        guard a.width == b.width, a.height == b.height, let ab = a.bytes, let bb = b.bytes else { return false }
+        let rowBytes = a.width * 4
+        for y in 0..<a.height {
+            if memcmp(ab.advanced(by: y * a.bytesPerRow), bb.advanced(by: y * b.bytesPerRow), rowBytes) != 0 {
+                return false
+            }
+        }
+        return true
+    }
+
+    @Test func splashBitmapDiskCacheRoundTripsExactPixelsAndRecoversFromCorruption() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "PlainSplashCacheTest-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let freshArt = try #require(SplashArt.draw(theme: .dawn, scale: 2))
+        let coldArt = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+        let filesAfterArt = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        #expect(filesAfterArt.count == 1)
+
+        let warmArt = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+        #expect(Self.bitmapsMatch(freshArt.field, coldArt.field) && Self.bitmapsMatch(freshArt.field, warmArt.field))
+        #expect(Self.bitmapsMatch(freshArt.mark, coldArt.mark) && Self.bitmapsMatch(freshArt.mark, warmArt.mark))
+        #expect(Self.bitmapsMatch(freshArt.view, coldArt.view) && Self.bitmapsMatch(freshArt.view, warmArt.view))
+
+        // Fold art disk cache round-trip.
+        let freshFold = try #require(SplashFoldArt.draw(theme: .night, scale: 2))
+        _ = try #require(SplashFoldArt.draw(theme: .night, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+        let warmFold = try #require(SplashFoldArt.draw(theme: .night, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+        #expect(Self.bitmapsMatch(freshFold.base, warmFold.base))
+        #expect(Self.bitmapsMatch(freshFold.shadow, warmFold.shadow))
+        #expect(Self.bitmapsMatch(freshFold.front, warmFold.front))
+        #expect(Self.bitmapsMatch(freshFold.back, warmFold.back))
+
+        // Corrupt the cached art file: draw falls back to Core Graphics and restores exact pixels.
+        try Data("corrupted".utf8).write(to: filesAfterArt[0], options: .atomic)
+        let recovered = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+        #expect(Self.bitmapsMatch(freshArt.field, recovered.field))
+        #expect(Self.bitmapsMatch(freshArt.mark, recovered.mark))
+        #expect(Self.bitmapsMatch(freshArt.view, recovered.view))
+    }
 }

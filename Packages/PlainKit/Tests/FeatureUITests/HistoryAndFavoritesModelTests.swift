@@ -18,6 +18,7 @@ actor FakeHistory {
 
     func failNextCall() { failNext = true }
     func failNextReadCall() { failNextRead = true }
+    func prepend(_ visit: HistoryVisit) { visits.insert(visit, at: 0) }
 
     func visits(matching query: String, limit: Int) async throws -> [HistoryVisit] {
         queries.append(query)
@@ -289,6 +290,73 @@ actor GatedHistory: HistoryStoring {
         model.rowAppeared(model.days.last!.rows.last!)
         try await Task.sleep(for: .milliseconds(100))
         #expect(model.days.flatMap(\.rows).count == many.count)
+    }
+
+    @Test func incrementalPaginationMatchesFullGroupingAcrossDaysAndPrefixShifts() async throws {
+        // Span multiple days with the first page boundary landing mid-day so page 2 merges into
+        // the last existing day and also appends subsequent days.
+        let page = FixedChoices.historyPageSize
+        let total = page * 2 + 15
+        let many = (0..<total).map { i in
+            Self.visit(Int64(i + 1), "p\(i).example", i % 5 == 0 ? nil : "Page \(i)", hoursAgo: Double(i) * 0.4)
+        }
+        let store = FakeHistory(many)
+        let model = makeModel(store)
+        await model.load()
+        #expect(model.days.flatMap(\.rows).count == page)
+
+        // Page 2 (incremental append)
+        model.rowAppeared(model.days.last!.rows.last!)
+        await model.searchSettled()
+        #expect(model.days.flatMap(\.rows).count == page * 2)
+        let expectedTwoPages = await HistoryModel.group(
+            Array(many.prefix(page * 2)), now: Self.now, calendar: Self.calendar, locale: Locale(identifier: "en_US")
+        )
+        #expect(model.days == expectedTwoPages)
+
+        // Page 3 (incremental append to end)
+        model.rowAppeared(model.days.last!.rows.last!)
+        await model.searchSettled()
+        let expectedAll = await HistoryModel.group(
+            many, now: Self.now, calendar: Self.calendar, locale: Locale(identifier: "en_US")
+        )
+        #expect(model.days == expectedAll)
+
+        // Prefix shift: a brand-new visit arrives at the top before page 2 loads -> falls back cleanly.
+        let shifted = Array(many.prefix(page + 10))
+        let shiftStore = FakeHistory(shifted)
+        let shiftModel = makeModel(shiftStore)
+        await shiftModel.load()
+        let newest = Self.visit(9999, "fresh.example", "Fresh", hoursAgo: 0)
+        await shiftStore.prepend(newest)
+        shiftModel.rowAppeared(shiftModel.days.last!.rows.last!)
+        await shiftModel.searchSettled()
+        let expectedShifted = await HistoryModel.group(
+            [newest] + shifted, now: Self.now, calendar: Self.calendar, locale: Locale(identifier: "en_US")
+        )
+        #expect(shiftModel.days == expectedShifted)
+    }
+
+    @Test func groupsVisitsAcrossDSTBoundaries() async throws {
+        // New York fall-back (2026-11-01, 25-hour day) and spring-forward (2026-03-08, 23-hour day).
+        let cal = Self.calendar
+        let nov2 = try #require(cal.date(from: DateComponents(year: 2026, month: 11, day: 2, hour: 12)))
+        func makeVisit(_ id: Int64, _ host: String, _ title: String, _ date: Date) -> HistoryVisit {
+            var v = HistoryVisit(url: URL(string: "https://\(host)")!, title: title, visitedAt: date)
+            v.id = id
+            return v
+        }
+        let visits: [HistoryVisit] = [
+            makeVisit(1, "a.example", "Nov 2", nov2),
+            makeVisit(2, "b.example", "Nov 1 late", try #require(cal.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 23, minute: 30)))),
+            makeVisit(3, "c.example", "Nov 1 early", try #require(cal.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 0, minute: 30)))),
+            makeVisit(4, "d.example", "Oct 31", try #require(cal.date(from: DateComponents(year: 2026, month: 10, day: 31, hour: 23, minute: 59)))),
+            makeVisit(5, "e.example", "Mar 8 late", try #require(cal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 23, minute: 30)))),
+            makeVisit(6, "f.example", "Mar 8 early", try #require(cal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 0, minute: 30)))),
+            makeVisit(7, "g.example", "Mar 7", try #require(cal.date(from: DateComponents(year: 2026, month: 3, day: 7, hour: 23, minute: 59)))),
+        ]
+        let grouped = await HistoryModel.group(visits, now: nov2, calendar: cal, locale: Locale(identifier: "en_US"))
+        #expect(grouped.map { $0.rows.map(\.id) } == [[1], [2, 3], [4], [5, 6], [7]])
     }
 }
 

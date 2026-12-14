@@ -84,8 +84,13 @@ struct SiteCommentRow: View {
                     .accessibilityLabel(SiteCommentsWording.deleted)
                     .accessibilityFocused($isFocusTarget)
             } else {
+                let parsed = SiteCommentText.parse(comment.body, mentions: comment.mentions)
+                let drawableMentions = parsed.mentions
                 meta
-                Text(text)
+                Text(SiteCommentText.attributed(
+                    comment.body, parsed: parsed, prefix: comment.replyTo, accent: Style.accent, quiet: Style.inkSecondary,
+                    tappable: true
+                ))
                     .font(.body)
                     .foregroundStyle(Style.ink)
                     .tint(Style.accent)
@@ -93,7 +98,7 @@ struct SiteCommentRow: View {
                     .environment(\.openURL, OpenURLAction { url in
                         // A mention opens its person; any other address is a link.
                         if let account = SiteCommentText.mentionAccount(url) {
-                            if let mention = mentions.first(where: { $0.accountID == account }) { model.openMention(mention, in: comment) }
+                            if let mention = drawableMentions.first(where: { $0.accountID == account }) { model.openMention(mention, in: comment) }
                         } else {
                             model.openLink(url, in: comment)
                         }
@@ -101,9 +106,9 @@ struct SiteCommentRow: View {
                     })
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(spokenLabel)
-                    .accessibilityActions { textActions }
-                    .overlay { mentionElements }
+                    .accessibilityLabel(spokenLabel(parsed: parsed))
+                    .accessibilityActions { textActions(links: parsed.links) }
+                    .overlay { mentionElements(mentions: parsed.mentions) }
                     .contentTransition(.opacity)
             }
         }
@@ -111,25 +116,12 @@ struct SiteCommentRow: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// The mentions this row can draw (design §1.5): inside the body, on its `@handle` words.
-    private var mentions: [SiteCommentMention] { SiteCommentMentions.drawable(comment.mentions, in: comment.body) }
-
-    /// The text: links in the accent, each mention by its name, semibold in the accent, the
-    /// reader's own the same, with no wash. A mention is a button where a tap opens the person.
-    private var text: AttributedString {
-        SiteCommentText.attributed(
-            comment.body, prefix: comment.replyTo, accent: Style.accent, quiet: Style.inkSecondary, mentions: mentions,
-            tappable: true
-        )
-    }
-
     /// Each mention, its own VoiceOver element after the text (design §5): its name, a button
     /// where a tap opens the person. The elements share one frame, the text's, so the frame
     /// gives them no order: each takes a sort priority by its place in the text, inside a
     /// container of their own.
-    private var mentionElements: some View {
-        let list = mentions
-        return ZStack {
+    private func mentionElements(mentions list: [SiteCommentMention]) -> some View {
+        ZStack {
             ForEach(Array(list.enumerated()), id: \.offset) { index, mention in
                 let name = mention.shown(in: comment.body)
                 let opens = model.mentionTap(mention, in: comment) != .none
@@ -148,8 +140,7 @@ struct SiteCommentRow: View {
 
     /// Each link, by where it goes ("Open nytimes.com"; two to one site by more than that), then
     /// the menu's items.
-    @ViewBuilder private var textActions: some View {
-        let links = CommentLinks.links(in: comment.body)
+    @ViewBuilder private func textActions(links: [CommentLinks.Link]) -> some View {
         ForEach(Array(zip(links, SiteCommentText.spokenNames(links)).enumerated()), id: \.offset) { _, item in
             Button(String(localized: "Open \(item.1)")) { model.openLink(item.0.url, in: comment) }
         }
@@ -197,10 +188,10 @@ struct SiteCommentRow: View {
         }
     }
 
-    private var spokenLabel: String {
+    private func spokenLabel(parsed: SiteCommentText.Parsed) -> String {
         var parts: [String] = []
         parts.append(comment.isPending ? String(localized: "Sending") : SiteCommentsWording.spokenAge(of: comment.created, now: model.currentDate))
-        parts.append(SiteCommentText.spoken(comment.body, prefix: comment.replyTo, mentions: mentions))
+        parts.append(SiteCommentText.spoken(comment.body, parsed: parsed, prefix: comment.replyTo))
         if comment.likeCount > 0 { parts.append(SiteCommentsWording.likes(comment.likeCount)) }
         if comment.replyCount > 0 { parts.append(SiteCommentsWording.spokenReplies(comment.replyCount)) }
         return parts.joined(separator: ", ")

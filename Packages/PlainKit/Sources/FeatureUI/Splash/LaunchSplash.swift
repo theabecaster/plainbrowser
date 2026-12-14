@@ -301,12 +301,12 @@ public final class LaunchSplash {
         plan = SplashPlan(firstRun: firstRun, reduceMotion: Motion.prefersCrossfade)
         let art = art, kit = kit, foldArt = foldArt
         DispatchQueue.global(qos: .userInitiated).async {
-            art.fulfill(SplashArt.draw(theme: theme, scale: scale))
+            art.fulfill(SplashArt.draw(theme: theme, scale: scale, cacheDirectory: SplashDiskCache.directory()))
         }
         // Beside the splash's own pictures, on another thread, so they never delay those.
         if plan.folds {
             DispatchQueue.global(qos: .userInitiated).async {
-                foldArt.fulfill(SplashFoldArt.draw(theme: theme, scale: scale))
+                foldArt.fulfill(SplashFoldArt.draw(theme: theme, scale: scale, cacheDirectory: SplashDiskCache.directory()))
             }
         }
         // Reduce Motion fades; it needs no renderer.
@@ -318,7 +318,10 @@ public final class LaunchSplash {
         let folds = plan.folds, foldWanted = foldInRenderer
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let built = try SplashKit(art: { art.wait() }, fold: folds ? { foldArt.wait() } : nil, wantsFold: { foldWanted.isSet })
+                let built = try SplashKit(
+                    art: { art.wait() }, fold: folds ? { foldArt.wait() } : nil, wantsFold: { foldWanted.isSet },
+                    cacheDirectory: SplashDiskCache.directory()
+                )
                 Self.log.debug("""
                     splash kit: library+pipelines \(built.compileTime * 1000, format: .fixed(precision: 1)) ms, \
                     whole kit \(built.buildTime * 1000, format: .fixed(precision: 1)) ms, \

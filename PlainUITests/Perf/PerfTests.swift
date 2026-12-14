@@ -13,6 +13,8 @@ final class PerfTests: XCTestCase {
     /// Long enough for the gallery's zoom (`Motion.galleryZoom`, 0.3 s; Core Animation settles it
     /// near 1 s) to bring the gallery's bar in, with a margin for a loaded simulator.
     private static let galleryZoomWait: TimeInterval = 1.5
+    /// The 0.32 s cover spring plus a loaded simulator's margin.
+    private static let closeMotionWait: TimeInterval = 1
 
     /// Long enough for the keyboard's rise (about 0.3–0.5 s) to finish, so `keyboardDidShow` ends
     /// the focus and new tab intervals inside the measured block, with a margin for a loaded
@@ -676,6 +678,98 @@ final class PerfTests: XCTestCase {
 
     /// The bar's return after a flick up: the page's coast and the 0.25 s snap, on a loaded Mac.
     private static let barRevealWait: TimeInterval = 1.5
+
+    /// Closing a tab from the tabs menu (the leaving page's cover, `tab.closeMotion`), from the
+    /// tab strip on a wide window (`tab.closeMotion`), and from a gallery card's close button
+    /// (`gallery.cardClose`), with hitches over those motions. Each iteration opens tabs outside
+    /// the measured window so closing never empties the list and the gallery always reflows.
+    func testTabCloseHitches() throws {
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = try launchWithTwoTabs(server)
+        let metrics: [any XCTMetric] = [
+            XCTHitchMetric(application: app),
+            XCTOSSignpostMetric(
+                subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.tabCloseMotion)
+            ),
+            XCTOSSignpostMetric(
+                subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.galleryCardClose)
+            ),
+        ]
+        let options = self.options
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        let tabs = app.buttons["tabs"]
+        let field = app.textFields["searchField"]
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        let gallery = app.scrollViews["tabGallery"]
+        let done = app.buttons["galleryDone"]
+        let strip = app.otherElements["tabStrip"]
+        // The strip exists only on wide windows (iPad, the Duo's inner screen); launchWithTwoTabs
+        // leaves two page tabs open, so the strip is already present when the window is wide.
+        let hasStrip = strip.exists
+        // Always enter the measured span with 3 tabs on a phone (2 closes leave 1 tab) or 4 on a
+        // wide window (3 closes leave 1 tab), so the gallery always reflows to a remaining card
+        // and Done stays on screen.
+        let neededTabs = hasStrip ? 4 : 3
+        let pages = [("/b", "Page B"), ("/c", "Page C"), ("/article", "The Quiet Page"), ("/footer", "Footer Page")]
+        var openTabs = 2
+        var pageIndex = 0
+        measure(metrics: metrics, options: options) {
+            while openTabs < neededTabs {
+                let page = pages[pageIndex % pages.count]
+                pageIndex += 1
+                XCTAssertTrue(tabs.waitForExistence(timeout: 3), "the tabs button did not appear")
+                tabs.press(forDuration: 1)
+                let newTab = app.buttons["menu.newTab"]
+                XCTAssertTrue(newTab.waitForExistence(timeout: 3), "New Tab did not appear in the tabs menu")
+                newTab.tap()
+                XCTAssertTrue(field.waitForExistence(timeout: 3), "the search field did not appear for the new tab")
+                let typing = XCTNSPredicateExpectation(predicate: focused, object: field)
+                XCTAssertEqual(fastWait(for: [typing], timeout: 5), .completed, "the new tab's field is not focused")
+                field.typeText(server.address(page.0) + "\n")
+                XCTAssertTrue(
+                    app.webViews.staticTexts[page.1].firstMatch.waitForExistence(timeout: 10),
+                    "page \"\(page.1)\" did not show"
+                )
+                openTabs += 1
+            }
+            XCTAssertTrue(tabs.waitForExistence(timeout: 3), "the tabs button did not stay on screen")
+
+            startMeasuring()
+            tabs.press(forDuration: 1)
+            let closeMenuItem = app.buttons["menu.closeTab"]
+            XCTAssertTrue(closeMenuItem.waitForExistence(timeout: 3), "Close Tab did not appear in the tabs menu")
+            closeMenuItem.tap()
+            openTabs -= 1
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "page close settles")], timeout: Self.closeMotionWait)
+
+            if hasStrip {
+                let stripClose = strip.descendants(matching: .any).matching(identifier: "stripTab").buttons["Close Tab"].firstMatch
+                XCTAssertTrue(stripClose.waitForExistence(timeout: 3), "Close Tab did not appear on the strip tab")
+                stripClose.tap()
+                openTabs -= 1
+                _ = XCTWaiter.wait(for: [XCTestExpectation(description: "strip close settles")], timeout: Self.closeMotionWait)
+            }
+
+            tabs.tap()
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.galleryZoomWait)
+            XCTAssertTrue(done.waitForExistence(timeout: 3), "the gallery did not open")
+            let closeButtons = app.buttons.matching(identifier: "closeTab")
+            if let closeCard = closeButtons.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                closeCard.tap()
+                openTabs -= 1
+                _ = XCTWaiter.wait(for: [XCTestExpectation(description: "card close settles")], timeout: Self.closeMotionWait)
+            } else {
+                XCTFail("no hittable closeTab button appeared in the gallery")
+            }
+            stopMeasuring()
+
+            XCTAssertTrue(done.waitForExistence(timeout: 3), "the gallery's Done button did not appear")
+            done.tap()
+            XCTAssertTrue(gallery.waitForNonExistence(timeout: 3), "the gallery did not close")
+        }
+    }
 
     /// The element's frame once it stops moving (a zoom or scroll can outlast a fixed wait on a
     /// loaded machine), checked every 0.15 s for up to 3 s.

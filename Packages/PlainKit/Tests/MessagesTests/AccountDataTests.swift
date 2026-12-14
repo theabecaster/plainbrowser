@@ -2601,11 +2601,8 @@ import Testing
             let damagedExists = FileManager.default.fileExists(atPath: damagedURL.path)
             let signOuts = await server.exact("POST /v1/auth/sign-out")
             if !quarantined || !hasSession || !storeStillPresent || !intentStillPresent || signOuts > 0 {
-                Issue.record(
-                    "deferred Sign Out finished by itself before damaged-ledger recovery ran (boot \(attempt)): "
-                        + "quarantined=\(quarantined) hasSession=\(hasSession) store=\(storeStillPresent) "
-                        + "intent=\(intentStillPresent) signOuts=\(signOuts)"
-                )
+                let message: String = "deferred Sign Out finished by itself before damaged-ledger recovery ran (boot \(attempt)): quarantined=\(quarantined) hasSession=\(hasSession) store=\(storeStillPresent) intent=\(intentStillPresent) signOuts=\(signOuts)"
+                Issue.record(Comment(rawValue: message))
             }
             #expect(unreadable == true)
             #expect(!damagedExists)
@@ -2633,10 +2630,8 @@ import Testing
 
         let preErase = preEraseBox.withLock { $0 }
         if !preErase.called || !preErase.storeExists || !preErase.intentExists {
-            Issue.record(
-                "deferred Sign Out finished before damaged-ledger recovery erased the store: "
-                    + "hookCalled=\(preErase.called) storeExists=\(preErase.storeExists) intentExists=\(preErase.intentExists)"
-            )
+            let message: String = "deferred Sign Out finished before damaged-ledger recovery erased the store: hookCalled=\(preErase.called) storeExists=\(preErase.storeExists) intentExists=\(preErase.intentExists)"
+            Issue.record(Comment(rawValue: message))
         }
         #expect(preErase.damagedExists == true)
         #expect(preErase.historyCount == 0)

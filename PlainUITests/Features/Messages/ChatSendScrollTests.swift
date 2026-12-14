@@ -19,7 +19,7 @@ final class ChatSendScrollTests: XCTestCase {
 
     func testSendsWhileReadingAboveShowAboveTheField() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "scrollQuietAfterSend", "-PlainMessagesOpen", "conversation:0"]
+        app.launchArguments += ["-PlainMessagesDesign", "scrollQuietAfterSend", "-PlainMessagesOpen", "conversation:0", "-PlainReportSendRise"]
         app.launch()
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
@@ -48,7 +48,7 @@ final class ChatSendScrollTests: XCTestCase {
             } else {
                 XCTFail("\(text): the sent bubble never settled")
             }
-            pause(0.8)
+            assertSendWatch(number: number, in: text, history: history)
             shot("send-scroll-\(number)", app)
         }
     }
@@ -179,28 +179,7 @@ final class ChatSendScrollTests: XCTestCase {
             }
         }
         // Wait for the app's per-frame send watch (2 s after the send) to publish its report.
-        let watchDeadline = Date().addingTimeInterval(4)
-        var value = (history.value as? String) ?? ""
-        while !value.contains("sendFrames="), Date() < watchDeadline {
-            pause(0.15)
-            value = (history.value as? String) ?? ""
-        }
-        print("STATE send-watch: \(value)")
-        let sendFields = Dictionary(value.split(separator: " ").compactMap { field -> (String, Double)? in
-            let parts = field.split(separator: "=")
-            guard parts.count == 2, let number = Double(parts[1]) else { return nil }
-            return (String(parts[0]), number)
-        }, uniquingKeysWith: { $1 })
-        let sendLateBelow = sendFields["sendLateBelow"] ?? .infinity
-        let sendLateMissing = sendFields["sendLateMissing"] ?? 0
-        let sendSeen = sendFields["sendSeen"] ?? 0
-        let sendMissing = sendFields["sendMissing"] ?? 0
-        XCTAssertGreaterThanOrEqual(
-            sendSeen, 1,
-            "the sent bubble was never on screen in the second after the send (missing=\(Int(sendMissing))): \(value)"
-        )
-        XCTAssertLessThanOrEqual(sendLateBelow, 0.5, "after it rose in, the sent bubble went under the composer: \(value)")
-        XCTAssertEqual(sendLateMissing, 0, "after it rose in, the sent bubble left the screen: \(value)")
+        assertSendWatch(number: 1, in: text, history: history)
     }
 
     /// A still finger stops the rows where the eye sees them (Codex reviews on 120de01ff and
@@ -377,6 +356,66 @@ final class ChatSendScrollTests: XCTestCase {
             XCTAssertTrue(bubble.waitFor(timeout: 5), "\(text): its bubble is there")
             pause(0.8)
         }
+    }
+
+    /// Waits up to 4 s for send watch `number` to publish its 2 s per-frame report on `history`
+    /// (`-PlainReportSendRise`), prints it, and asserts the sent bubble finished rising in and
+    /// stayed on screen above the composer through the rest of the watch.
+    private func assertSendWatch(
+        number: Int, in label: String, history: XCUIElement,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        func parseFields(_ report: String) -> [String: Double] {
+            Dictionary(report.split(separator: " ").compactMap { field -> (String, Double)? in
+                let parts = field.split(separator: "=")
+                guard parts.count == 2, let number = Double(parts[1]) else { return nil }
+                return (String(parts[0]), number)
+            }, uniquingKeysWith: { $1 })
+        }
+        let watchDeadline = Date().addingTimeInterval(4)
+        var value = (history.value as? String) ?? ""
+        var sendFields = parseFields(value)
+        while !(sendFields["sendWatchNumber"] == Double(number) && sendFields["sendFrames"] != nil), Date() < watchDeadline {
+            pause(0.15)
+            value = (history.value as? String) ?? ""
+            sendFields = parseFields(value)
+        }
+        print("STATE send-watch: \(value)")
+        guard sendFields["sendWatchNumber"] == Double(number), sendFields["sendFrames"] != nil else {
+            XCTFail("\(label): send watch \(number) never published its report: \(value)", file: file, line: line)
+            return
+        }
+        guard let sendLateBelow = sendFields["sendLateBelow"],
+              let sendLateMissing = sendFields["sendLateMissing"],
+              let sendLateFrames = sendFields["sendLateFrames"] else {
+            XCTFail(
+                "\(label): send watch report missing sendLateBelow/sendLateMissing/sendLateFrames: \(value)",
+                file: file, line: line
+            )
+            return
+        }
+        let sendSeen = sendFields["sendSeen"] ?? 0
+        let sendMissing = sendFields["sendMissing"] ?? 0
+        XCTAssertGreaterThanOrEqual(
+            sendSeen, 1,
+            "\(label): the sent bubble was never on screen in the second after the send (missing=\(Int(sendMissing))): \(value)",
+            file: file, line: line
+        )
+        XCTAssertGreaterThanOrEqual(
+            sendLateFrames, 30,
+            "\(label): the sent bubble never finished rising in: \(value)",
+            file: file, line: line
+        )
+        XCTAssertLessThanOrEqual(
+            sendLateBelow, 0.5,
+            "\(label): after it rose in, the sent bubble went under the composer: \(value)",
+            file: file, line: line
+        )
+        XCTAssertEqual(
+            sendLateMissing, 0,
+            "\(label): after it rose in, the sent bubble left the screen: \(value)",
+            file: file, line: line
+        )
     }
 
     /// A just-sent bubble must sit wholly on screen above the composer: at or above both the

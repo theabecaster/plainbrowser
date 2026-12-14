@@ -2402,6 +2402,39 @@ import UIKit
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }
 
+    /// A still finger holds the history at its very end (the bottom limit) while someone types, and
+    /// their bubble leaves with no message: UIKit's animated clamp for the shorter content is
+    /// cancelled, so neither the offset nor the row at the eye drifts over the following 0.6 s.
+    @Test func theTypingBubbleLeavingUnderAStillFingerAtTheEndMovesNothing() async throws {
+        let screen = try await open(history(60))
+        screen.controller.animationsOffForTests = true
+        screen.model.setTypingForTests([sam], in: conversation)
+        try await settle(screen) { $0.controller.layout.footer > 0 && abs($0.distanceFromEnd) < 0.5 }
+        let list = screen.list
+        let bottomLimit = max(0, screen.controller.layout.contentHeight - list.bounds.height)
+        try #require(abs(list.contentOffset.y - bottomLimit) < 0.5, "not at the bottom limit: \(describe(screen))")
+        screen.controller.fingerDown()
+        let eye = try rowUnderTheEye(screen)
+        let resting = list.contentOffset.y
+        screen.model.setTypingForTests([], in: conversation)
+        try await settle(screen) { $0.controller.layout.footer == 0 }
+        let afterHide = list.contentOffset.y
+        #expect(abs(afterHide - resting) <= 0.5, "the offset moved at the hide: \(describe(screen))")
+        let pumpDeadline = ContinuousClock.now + .milliseconds(600)
+        while ContinuousClock.now < pumpDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+            screen.controller.view.layoutIfNeeded()
+        }
+        let shift = try moved(screen, eye)
+        #expect(
+            abs(list.contentOffset.y - afterHide) <= 0.5,
+            "the offset drifted by \(list.contentOffset.y - afterHide) pt under the still finger: \(describe(screen))"
+        )
+        #expect(abs(shift) < 0.5, "the row at the eye moved \(shift) pt under the still finger: \(describe(screen))")
+        screen.controller.fingerUp()
+        landGlide(screen)
+    }
+
     /// The finger pulls the history past its top (a rubber band) and a message comes in: the
     /// offset stays where the finger holds it (Codex review, round 9: it was clamped to the top).
     @Test func anArrivalDuringARubberBandMovesNothing() async throws {

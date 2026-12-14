@@ -844,10 +844,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// Stops UIKit's animated offset clamp when layout makes the content shorter (`_adjustContentOffsetIfNecessary`,
     /// 2026-12-13 trace): left running, it keeps moving the history after this screen places the offset.
-    /// Runs only when neither the person nor this screen is moving the history.
+    /// Runs only with no glide under way, when idle or under a still finger, and only when the current offset
+    /// still sits past the scrollable range (UIKit only starts the clamp then and has not moved it yet, so
+    /// in-range layouts skip `stopScrollAnimation()` in O(1)).
     private func cancelAutomaticOffsetAnimation() {
-        guard hold == nil, glide == nil,
-              !collectionView.isDecelerating, !collectionView.isDragging, !collectionView.isTracking else { return }
+        guard glide == nil else { return }
+        let stillFinger = hold.map { !$0.dragging && !$0.coasting && fingerOn } ?? false
+        let idle = hold == nil && !collectionView.isDecelerating && !collectionView.isDragging && !collectionView.isTracking
+        guard idle || stillFinger else { return }
+        let insets = collectionView.adjustedContentInset
+        let minOffset = -insets.top
+        let maxOffset = max(minOffset, collectionView.contentSize.height + insets.bottom - collectionView.bounds.height)
+        let y = collectionView.contentOffset.y
+        guard y < minOffset - 0.5 || y > maxOffset + 0.5 else { return }
         stopScrollAnimation()
     }
 
@@ -2103,6 +2112,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if self.userScrolls || self.glidesToMessage {
                 self.layout.footer = 0
                 self.collectionView.layoutIfNeeded()
+                self.cancelAutomaticOffsetAnimation()
                 // UIKit pulls the offset into the shorter content: under the person's hold it goes
                 // back, past the end if need be (Codex review on 9819fc7a6).
                 if self.userScrolls { self.setOffset(before) }
@@ -2126,6 +2136,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if target != before { self.collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: false) }
             self.layout.footer = 0
             self.collectionView.layoutIfNeeded()
+            self.cancelAutomaticOffsetAnimation()
             if pausedInBounds != nil { self.startGlide(.inBounds) }
             if jumpCut { self.runWaiting() }
             self.endSendIntervalIfShown()
@@ -2404,6 +2415,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) var sendLateBelow: CGFloat = 0
     private(set) var sendLateAt = 0
     private(set) var sendLateMissing = 0
+    private(set) var sendLateFrames = 0
     private(set) var sendFrames = 0
     private(set) var sendSeen = 0
     private(set) var sendHidden = 0
@@ -2425,6 +2437,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var sendWatch: CADisplayLink?
     private var sendWatchMessage: UUID?
     private var sendWatchStart: ContinuousClock.Instant?
+    private var sendWatchNumber = 0
     private var sendEntered = false
     private var sendLateSeen = false
     private var lastSendTrail: SendTrailSample?
@@ -2474,6 +2487,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func startSendWatch(for id: UUID) {
         guard Self.reportsSendRise else { return }
         if sendWatch != nil { stopSendWatch(publish: true) }
+        sendWatchNumber += 1
         sendBelow = 0
         sendAt = 0
         sendRawBelow = 0
@@ -2481,6 +2495,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendLateBelow = 0
         sendLateAt = 0
         sendLateMissing = 0
+        sendLateFrames = 0
         sendFrames = 0
         sendSeen = 0
         sendHidden = 0
@@ -2546,6 +2561,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 sendEntered = true
             }
             if sendEntered {
+                sendLateFrames += 1
                 let late = cellFrame.maxY - min(historyBottom, fieldTop)
                 if !sendLateSeen || late > sendLateBelow {
                     sendLateBelow = late
@@ -2560,6 +2576,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         } else {
             sendMissing += 1
             if sendEntered {
+                sendLateFrames += 1
                 sendLateMissing += 1
             }
             trailSample = SendTrailSample(
@@ -2596,8 +2613,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let trail = sendTrail.isEmpty ? "none" : sendTrail.joined(separator: ",")
         let moves = sendMoves.isEmpty ? "none" : sendMoves.joined(separator: ",")
         publishedSendReport =
-            "sendBelow=\(String(format: "%.1f", below)) sendAt=\(sendAt)"
+            "sendWatchNumber=\(sendWatchNumber)"
+            + " sendBelow=\(String(format: "%.1f", below)) sendAt=\(sendAt)"
             + " sendRawBelow=\(String(format: "%.1f", rawBelow)) sendRawAt=\(sendRawAt)"
+            + " sendEntered=\(sendEntered ? 1 : 0) sendLateFrames=\(sendLateFrames)"
             + " sendLateBelow=\(String(format: "%.1f", lateBelow)) sendLateAt=\(sendLateAt) sendLateMissing=\(sendLateMissing)"
             + " sendFrames=\(sendFrames) sendSeen=\(sendSeen) sendHidden=\(sendHidden) sendMissing=\(sendMissing)"
             + " sendTrail=\(trail) sendMoves=\(moves)"

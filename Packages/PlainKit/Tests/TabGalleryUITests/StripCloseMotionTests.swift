@@ -133,8 +133,11 @@ final class StripCloseMotionTests: XCTestCase {
         XCTAssertEqual(strip.heldItemWidth, heldWidth, "closing the focused tab by × holds the tabs' width")
         await fulfillment(of: [holdClosed], timeout: 5)
 
-        strip.releaseHold(animated: true)
-        try await Task.sleep(for: .milliseconds(450))
+        let released = expectation(description: "animated hold release completed")
+        strip.releaseHold(animated: true) {
+            released.fulfill()
+        }
+        await fulfillment(of: [released], timeout: 5)
         strip.view.layoutIfNeeded()
         strip.collectionView.layoutIfNeeded()
 

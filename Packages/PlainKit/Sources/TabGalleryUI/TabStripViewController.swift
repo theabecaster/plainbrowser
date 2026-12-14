@@ -616,18 +616,23 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         outsideTouch = watch
     }
 
-    /// The tabs share the row again, in one spring (`Motion.quick`) when `animated`.
-    func releaseHold(animated: Bool) {
+    /// The tabs share the row again, in one spring (`Motion.quick`) when `animated`. `completion`,
+    /// when given, runs once the spring finishes (or at once if no animation runs).
+    func releaseHold(animated: Bool, completion: (() -> Void)? = nil) {
         holdRelease?.cancel()
         holdRelease = nil
         if let outsideTouch {
             outsideTouch.view?.removeGestureRecognizer(outsideTouch)
             self.outsideTouch = nil
         }
-        guard heldItemWidth != nil else { return }
+        guard heldItemWidth != nil else {
+            completion?()
+            return
+        }
         heldItemWidth = nil
         guard animated, view.window != nil else {
             view.setNeedsLayout()
+            completion?()
             return
         }
         Motion.animate(Motion.quick, crossfading: fade, changes: { [weak self] in
@@ -638,6 +643,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         }, completion: { [weak self] in
             self?.updateFade(force: false)
             self?.updateOverflowCue()
+            completion?()
         })
     }
 

@@ -66,6 +66,10 @@ New items go under "Open" or "New".
   (docs/ui-motion.md §3). Fix: give the collapse the cover's rise, shrink and fade over the
   remaining page, transform and opacity only, with a crossfade under Reduce Motion. Found by Codex
   review round 1.
+- **The "Tab closed / Reopen" toast wraps "Tab closed" onto two lines on the iPhone SE at Large
+  text.** Seen in the tab-close frame strips on `se` after a close; it predates this lane, which
+  does not touch `ShellToast` or its strings. Fix: fit the label on one line, by a tighter layout
+  or a shorter string, without truncating Reopen.
 
 ### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
 

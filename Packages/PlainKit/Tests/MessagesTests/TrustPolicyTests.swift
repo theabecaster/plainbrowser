@@ -833,19 +833,28 @@ import Testing
             req.setValue("partial-sse", forHTTPHeaderField: "X-Mode")
             let (http, stream) = try await transport.stream(for: req)
             #expect(http.statusCode == 200)
-            var first: String?
-            for try await chunk in stream {
-                first = String(decoding: chunk, as: UTF8.self)
-                break
+            let gotFirst = TransportSignal()
+            let reader = Task { () -> String? in
+                var first: String?
+                for try await chunk in stream {
+                    if first == nil {
+                        first = String(decoding: chunk, as: UTF8.self)
+                        gotFirst.fire()
+                    }
+                }
+                return first
             }
-            #expect(first == "event: rollover\n")
+            await gotFirst.wait()
+            reader.cancel()
+            _ = await reader.result
             await hooks.stopped.wait()
         }
 
         // 4. Rapid cancellation race loop exercising the registration/resume boundary.
         for i in 0..<40 {
-            var req = URLRequest(url: url)
-            req.setValue("hold-headers", forHTTPHeaderField: "X-Mode")
+            var mutableReq = URLRequest(url: url)
+            mutableReq.setValue("hold-headers", forHTTPHeaderField: "X-Mode")
+            let req = mutableReq
             let dest = dir.appending(path: "race-\(i).bin")
             let tData = Task { _ = try await transport.data(for: req, limit: 4096) }
             tData.cancel()

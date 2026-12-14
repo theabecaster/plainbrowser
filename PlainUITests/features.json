@@ -120,7 +120,8 @@
         "DuoStatusCornerTests",
         "StickyHeaderTests",
         "LargeContentViewerTests",
-        "BarScrollMotionTests"
+        "BarScrollMotionTests",
+        "NoticesTests/testRemovalToastShowsAboveTheKeyboardUnderATopBar"
       ]
     },
     "tabs": {

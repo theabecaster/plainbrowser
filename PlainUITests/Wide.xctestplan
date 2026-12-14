@@ -53,6 +53,7 @@
         "GestureTests/testPinchInASplitSummarizesTheFocusedPane()",
         "GestureTests/testPinchAcrossASplitsPanesDoesNothing()",
         "KeyCommandTests/testOptionCommandWClosesOtherTabsAndCommandZBringsThemBack()",
+        "NoticesTests/testRemovalToastShowsAboveTheKeyboardUnderATopBar()",
         "PrivateLockTests/testRelaunchKeepsAPrivateSplit()",
         "TabCloseTests/testCloseOtherTabsFromAStripTab()",
         "TabCloseTests/testCloseOtherTabsFromASidebarRow()",

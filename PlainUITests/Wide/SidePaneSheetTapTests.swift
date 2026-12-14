@@ -71,6 +71,95 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-tap-2-control")
     }
 
+    func testATapOnThePaneWhileTheSheetOpensClosesItAndActs() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainMessagesDesign", "standard",
+            "-PlainMessagesOpen", "conversation:0",
+            "-PlainSheetPaneTapAfter", "60",
+            "-PlainAnimationSpeed", "0.25",
+        ]
+        app.launch()
+
+        let messages = app.descendants(matching: .any)["chat.messages"].firstMatch
+        XCTAssertTrue(messages.waitFor(timeout: 30), "chat.messages did not open on launch")
+
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
+        guard picker.waitFor(timeout: 5) else {
+            app.terminate()
+            throw XCTSkip("no side pane on this screen")
+        }
+
+        let historySegment = app.buttons["sidePane.section.history"].firstMatch
+        XCTAssertTrue(historySegment.waitFor(timeout: 5), "sidePane.section.history did not appear in the picker")
+        XCTAssertFalse(historySegment.isSelected, "sidePane.section.history was already selected before the tap")
+        historySegment.waitForStableFrame()
+
+        // Close the launch search sheet first so tapping addressPill drives an animated open.
+        let searchField = app.textFields["searchField"].firstMatch
+        let searchRows = app.descendants(matching: .any)["search.rows"].firstMatch
+        if (searchField.exists && searchField.hasKeyboardFocus) || searchRows.exists {
+            let cancel = app.buttons["search.cancel"].firstMatch
+            if cancel.exists && app.showsInWindow(cancel) {
+                app.tapMiddle(of: cancel)
+            } else {
+                app.closeSearchSheet()
+            }
+        }
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { (!searchField.exists || !searchField.hasKeyboardFocus) && !searchRows.exists },
+            "the launch search sheet did not close before tapping addressPill"
+        )
+
+        let addressPill = app.buttons["addressPill"].firstMatch
+        XCTAssertTrue(addressPill.waitFor(timeout: 5), "addressPill did not appear after closing the launch sheet")
+        addressPill.waitForStableFrame()
+        app.tapMiddle(of: addressPill)
+
+        let report = app.descendants(matching: .any)["debug.sheetPaneTap"].firstMatch
+        let reachedRest = waitUntil(timeout: 30) { report.exists && report.label == "rest" }
+        XCTAssertTrue(
+            reachedRest,
+            "debug.sheetPaneTap did not reach rest (exists=\(report.exists), label=\(report.exists ? report.label : "none"), value=\(report.exists ? (report.value as? String ?? "nil") : "nil"))"
+        )
+
+        let line = report.value as? String ?? ""
+        let parts = line.split(separator: " ")
+        func field(_ key: String) -> String? {
+            parts.first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+        }
+
+        let progress = field("progress").flatMap(Double.init)
+        XCTAssertTrue(
+            progress.map { $0 > 0 && $0 < 1 } ?? false,
+            "tap did not land mid-open (0 < progress < 1), so the test proves nothing: \(line)"
+        )
+        XCTAssertEqual(field("hit"), "pane", "hit-test mid-open did not pass through to the side pane: \(line)")
+        XCTAssertEqual(field("editing"), "0", "search sheet stayed in editing mode: \(line)")
+        XCTAssertEqual(field("laidOutOpen"), "0", "search sheet stayed laid out open: \(line)")
+        XCTAssertEqual(field("sheetHidden"), "1", "search sheet was not hidden after settling: \(line)")
+        XCTAssertEqual(field("final"), "0.00", "search sheet driver did not settle at 0.00: \(line)")
+        XCTAssertEqual(field("reopened"), "0", "search sheet reopened after the mid-open pane tap: \(line)")
+        XCTAssertEqual(field("section"), "history", "side pane did not switch to history: \(line)")
+        XCTAssertEqual(field("dismissal"), "messages", "dismissal reason was not messages: \(line)")
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchRows.exists },
+            "search.rows did not disappear after the mid-open pane tap"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { historySegment.isSelected },
+            "sidePane.section.history did not become selected from the mid-open tap"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "searchField still held keyboard focus after the mid-open pane tap"
+        )
+
+        historySegment.waitForStableFrame()
+        shot("pane-tap-3-mid-open")
+    }
+
     private func launchWithPaneAndStartPageSearchSheet() throws -> (
         app: XCUIApplication,
         searchField: XCUIElement,

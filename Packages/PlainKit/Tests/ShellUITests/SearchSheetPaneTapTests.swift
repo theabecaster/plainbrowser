@@ -6,7 +6,10 @@ import UIKit
 
 /// Tapping the visible side pane while the search sheet is open passes through the sheet's
 /// background to the pane and records `.messages` dismissal once, whichever order editing end and
-/// the pane touch watcher's action run in.
+/// the pane touch watcher's action run in. The mid-open case is covered by
+/// `PlainUITests/SidePaneSheetTapTests/testATapOnThePaneWhileTheSheetOpensClosesItAndActs` through
+/// the `-PlainSheetPaneTapAfter` script, because the package test host gives the spring no display
+/// ticks.
 @MainActor
 struct SearchSheetPaneTapTests {
     // MARK: Pass-through decision

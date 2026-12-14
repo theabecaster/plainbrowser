@@ -122,6 +122,9 @@ extension BrowserViewController {
             }
         }
         driveSearchSheet(to: 1, animated: animated && ui.rest != nil)
+        #if DEBUG
+        debugSheetPaneTapOnOpen(animated: animated && ui.rest != nil)
+        #endif
     }
 
     /// The switcher opens over the open field (⌘⇧\, or Tabs beside a wide top bar's field): the

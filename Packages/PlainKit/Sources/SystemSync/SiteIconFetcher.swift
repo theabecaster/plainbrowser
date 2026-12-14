@@ -36,6 +36,7 @@ public struct LiveSiteIconFetcher: SiteIconFetching {
         root.host = host
         root.port = page.port
         for path in ["/apple-touch-icon.png", "/favicon.ico"] {
+            if Task.isCancelled { return nil }
             root.path = path
             guard let url = root.url else { continue }
             var request = URLRequest(url: url)
@@ -176,11 +177,11 @@ private final class BoundedIconDownload: NSObject, URLSessionDataDelegate, @unch
             return
         }
         task.resume()
-        let cancelNow = lock.withLock { () -> Bool in
+        let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
             resumed = true
-            return cancelled
+            return cancelled ? self.task : nil
         }
-        if cancelNow { task.cancel() }
+        taskToCancel?.cancel()
     }
 
     func cancel() {
@@ -235,7 +236,6 @@ private final class BoundedIconDownload: NSObject, URLSessionDataDelegate, @unch
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        task.delegate = nil
         let result = lock.withLock { () -> (CheckedContinuation<Data?, Never>?, Data?) in
             let cont = continuation
             continuation = nil

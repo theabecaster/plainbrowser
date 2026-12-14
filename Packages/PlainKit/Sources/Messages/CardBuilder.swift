@@ -51,7 +51,7 @@ extension MessageCard {
 
 /// Builds a card for a pasted or shared link (§6, step 2 and 3): one fetch on an ephemeral
 /// session (no cookies, no cache), then the image. Runs off the main thread throughout.
-public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+public final class CardBuilder: Sendable {
     private let session: URLSession
     private let fetchDelegate: FetchDelegate
     /// Instagram serves Open Graph to a phone browser logged out.
@@ -78,7 +78,6 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
         let delegate = FetchDelegate()
         fetchDelegate = delegate
         session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-        super.init()
     }
 
     deinit { session.invalidateAndCancel() }
@@ -294,7 +293,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             return FacebookCheck(status: 0, ms: 0, hasHTML: false, error: "bad url")
         }
         do {
-            let (data, response) = try await session.data(from: endpoint, delegate: self)
+            let (data, response) = try await session.data(from: endpoint, delegate: RedirectGuard())
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let error = (json?["error"] as? [String: Any])?["message"] as? String
@@ -363,29 +362,33 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
         return (out as Data, Double(image.width) / Double(image.height))
     }
 
-    // MARK: URLSessionTaskDelegate
+    // MARK: Redirects and chunked fetching
 
-    /// Each redirect is re-checked; the sixth is refused.
-    public func urlSession(
-        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest
-    ) async -> URLRequest? {
-        guard let url = request.url, LinkFetchRules.isAllowed(url), redirectCount(for: task) < LinkFetchRules.maxRedirects else {
-            return nil
+    /// Shared redirect policy for both chunked card fetches and `facebookOEmbed`: each redirect is
+    /// re-checked against `LinkFetchRules.isAllowed`, and the sixth is refused.
+    private struct RedirectCounter: Sendable {
+        private var count = 0
+
+        mutating func allow(_ request: URLRequest) -> URLRequest? {
+            guard let url = request.url, LinkFetchRules.isAllowed(url), count < LinkFetchRules.maxRedirects else {
+                return nil
+            }
+            count += 1
+            return request
         }
-        noteRedirect(for: task)
-        return request
     }
 
-    private let redirectLock = NSLock()
-    private var redirects: [Int: Int] = [:]
+    /// Per-call redirect delegate for `session.data(from:delegate:)` in `facebookOEmbed`: owns its
+    /// own `RedirectCounter` and is released when the call finishes, leaking no task IDs.
+    private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+        private let counter = OSAllocatedUnfairLock(initialState: RedirectCounter())
 
-    private func redirectCount(for task: URLSessionTask) -> Int {
-        redirectLock.withLock { redirects[task.taskIdentifier] ?? 0 }
-    }
-
-    private func noteRedirect(for task: URLSessionTask) {
-        redirectLock.withLock { redirects[task.taskIdentifier, default: 0] += 1 }
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest
+        ) async -> URLRequest? {
+            counter.withLock { $0.allow(request) }
+        }
     }
 
     /// Task-keyed chunked `URLSessionDataDelegate` for `CardBuilder.fetch`: checks redirects,
@@ -412,7 +415,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
         ) {
             guard let handler = handler(for: task) else {
-                completionHandler(request)
+                completionHandler(nil)
                 return
             }
             completionHandler(handler.redirect(request))
@@ -446,7 +449,8 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
         private var task: URLSessionDataTask?
         private var continuation: CheckedContinuation<(data: Data, final: URL?), any Error>?
         private var cancelled = false
-        private var redirectCount = 0
+        private var resumed = false
+        private var redirects = RedirectCounter()
         private var finalURL: URL?
         private var data = Data()
         private var matched = 0
@@ -473,24 +477,23 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             }
             delegate.register(self, for: task)
             task.resume()
+            let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
+                resumed = true
+                return cancelled ? self.task : nil
+            }
+            taskToCancel?.cancel()
         }
 
         func cancel() {
-            let task = lock.withLock { () -> URLSessionDataTask? in
+            let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
                 cancelled = true
-                return self.task
+                return resumed ? self.task : nil
             }
-            task?.cancel()
+            taskToCancel?.cancel()
         }
 
         func redirect(_ request: URLRequest) -> URLRequest? {
-            guard let url = request.url, LinkFetchRules.isAllowed(url) else { return nil }
-            let allowed = lock.withLock { () -> Bool in
-                guard redirectCount < LinkFetchRules.maxRedirects else { return false }
-                redirectCount += 1
-                return true
-            }
-            return allowed ? request : nil
+            lock.withLock { redirects.allow(request) }
         }
 
         func didReceive(response: URLResponse) -> URLSession.ResponseDisposition {
@@ -585,7 +588,10 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
 
         func didComplete(error: (any Error)?) {
             let (c, result, url, err) = lock.withLock { () -> (CheckedContinuation<(data: Data, final: URL?), any Error>?, Data, URL?, (any Error)?) in
-                defer { continuation = nil }
+                defer {
+                    continuation = nil
+                    self.task = nil
+                }
                 return (continuation, data, finalURL, failure ?? error)
             }
             guard let c else { return }

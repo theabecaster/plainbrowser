@@ -573,8 +573,9 @@ import Testing
         await #expect(throws: URLError.self) { _ = try await transport.data(for: unsized, limit: 1000) }
     }
 
-    /// Chunked download reuses the shared transfer session, enforces exact byte limits, and
-    /// throttles progress callbacks while always reporting initial and final completion.
+    /// Chunked download reuses the shared transfer session, enforces exact byte limits, cancels
+    /// non-200 bodies promptly while preserving status, and throttles progress callbacks while
+    /// always reporting initial and final completion.
     @Test func downloadReusesSessionThrottlesProgressAndEnforcesLimit() async throws {
         let transport = URLSessionTransport(protocolClasses: [BigBody.self])
         let url = try #require(URL(string: "https://fake.invalid/object"))
@@ -588,20 +589,36 @@ import Testing
             func append(_ v: Double) { lock.withLock { values.append(v) } }
             var snapshot: [Double] { lock.withLock { values } }
         }
-        // Two concurrent downloads on the same transport verify task-keyed routing and throttling.
+        // Two concurrent downloads with distinct payloads verify task-keyed routing and throttling.
         let dest1 = dir.appending(path: "a.bin")
         let dest2 = dir.appending(path: "b.bin")
+        var req1 = URLRequest(url: url)
+        req1.setValue("17", forHTTPHeaderField: "X-Fill-Byte")
+        var req2 = URLRequest(url: url)
+        req2.setValue("34", forHTTPHeaderField: "X-Fill-Byte")
         let p1 = Counter()
         let p2 = Counter()
-        async let r1 = transport.download(URLRequest(url: url), limit: BigBody.size, to: dest1) { p1.append($0) }
-        async let r2 = transport.download(URLRequest(url: url), limit: BigBody.size, to: dest2) { p2.append($0) }
+        async let r1 = transport.download(req1, limit: BigBody.size, to: dest1) { p1.append($0) }
+        async let r2 = transport.download(req2, limit: BigBody.size, to: dest2) { p2.append($0) }
         let (h1, h2) = try await (r1, r2)
         #expect(h1.statusCode == 200 && h2.statusCode == 200)
-        #expect(try Data(contentsOf: dest1).count == BigBody.size)
-        #expect(try Data(contentsOf: dest2).count == BigBody.size)
+        #expect(try Data(contentsOf: dest1) == Data(repeating: 17, count: BigBody.size))
+        #expect(try Data(contentsOf: dest2) == Data(repeating: 34, count: BigBody.size))
         // 16 chunks arrive in immediate succession: throttled to well below 16 callbacks, always ending at 1.0.
         #expect(!p1.snapshot.isEmpty && p1.snapshot.count < 16 && p1.snapshot.last == 1.0)
         #expect(!p2.snapshot.isEmpty && p2.snapshot.count < 16 && p2.snapshot.last == 1.0)
+
+        // A shorter-than-limit unknown-length 200 download still reports 1.0 on completion.
+        let destShort = dir.appending(path: "short.bin")
+        var shortReq = URLRequest(url: url)
+        shortReq.setValue("1", forHTTPHeaderField: "X-No-Length")
+        shortReq.setValue("16384", forHTTPHeaderField: "X-Size")
+        shortReq.setValue("51", forHTTPHeaderField: "X-Fill-Byte")
+        let pShort = Counter()
+        let hShort = try await transport.download(shortReq, limit: BigBody.size, to: destShort) { pShort.append($0) }
+        #expect(hShort.statusCode == 200)
+        #expect(try Data(contentsOf: destShort) == Data(repeating: 51, count: 16384))
+        #expect(pShort.snapshot.last == 1.0)
 
         // Over-limit download (without Content-Length) fails and removes partial file.
         let destOver = dir.appending(path: "over.bin")
@@ -611,6 +628,21 @@ import Testing
             _ = try await transport.download(unsized, limit: 1000, to: destOver) { _ in }
         }
         #expect(!FileManager.default.fileExists(atPath: destOver.path))
+
+        // Non-200 download cancels body immediately (stub withholds EOF), preserves status, and cleans file.
+        let non200Transport = URLSessionTransport(protocolClasses: [GatedTransportStub.self])
+        let gateID = UUID().uuidString
+        let hooks = GatedTransportStub.Hooks()
+        GatedTransportStub.register(id: gateID, hooks: hooks)
+        defer { GatedTransportStub.unregister(id: gateID) }
+        let dest410 = dir.appending(path: "gone.bin")
+        var req410 = URLRequest(url: url)
+        req410.setValue(gateID, forHTTPHeaderField: "X-Gate-ID")
+        req410.setValue("non200-no-eof", forHTTPHeaderField: "X-Mode")
+        let h410 = try await non200Transport.download(req410, limit: BigBody.size, to: dest410) { _ in }
+        #expect(h410.statusCode == 410)
+        #expect(!FileManager.default.fileExists(atPath: dest410.path))
+        await hooks.stopped.wait()
     }
 
     /// Chunked SSE stream splits lines across arbitrary chunk boundaries and flushes trailing bytes.
@@ -624,6 +656,340 @@ import Testing
             lines.append(String(decoding: chunk, as: UTF8.self))
         }
         #expect(lines == ["event: meta\n", "data: {\"head\":1}\n", "\n", "event: heartbeat\n", "data: {}"])
+    }
+
+    /// SSE framing matches `Wire.EventStreamParser` on CR, CRLF, split CRLF, and LF, preserves
+    /// non-200 error bodies verbatim, and rejects unterminated lines past the 1 MiB byte cap.
+    @Test func streamHandlesCRCRLFNon200AndEnforcesLineCap() async throws {
+        let transport = URLSessionTransport(protocolClasses: [SSEVariantStub.self])
+        let url = try #require(URL(string: "https://fake.invalid/events"))
+
+        // 1. CR, CRLF, split CRLF followed by blank LF, and bare CR blank line parse identically.
+        var crReq = URLRequest(url: url)
+        crReq.setValue("cr-crlf", forHTTPHeaderField: "X-Mode")
+        let (crHTTP, crStream) = try await transport.stream(for: crReq)
+        #expect(crHTTP.statusCode == 200)
+        var parser = Wire.EventStreamParser()
+        var events: [Wire.Event] = []
+        var framed: [String] = []
+        for try await chunk in crStream {
+            framed.append(String(decoding: chunk, as: UTF8.self))
+            events.append(contentsOf: parser.feed(chunk))
+        }
+        #expect(framed == [": hb\n", "event: rollover\n", "data: {}\n", "\n", "event: revoked\n", "data: {}\n", "\n"])
+        #expect(events == [.heartbeat, .rollover, .revoked])
+        #expect(!parser.failed)
+
+        // 2. Non-200 error body is delivered verbatim (no newline rewriting or loss).
+        var errReq = URLRequest(url: url)
+        errReq.setValue("non200", forHTTPHeaderField: "X-Mode")
+        let (errHTTP, errStream) = try await transport.stream(for: errReq)
+        #expect(errHTTP.statusCode == 401)
+        var errBody = Data()
+        for try await chunk in errStream { errBody.append(chunk) }
+        #expect(errBody == Data("{\"error\":\"invalid_token\"}\r\n".utf8))
+
+        // 3. Unterminated line past `maxBufferedBytes` fails promptly and cancels the task.
+        let gateID = UUID().uuidString
+        let stopped = TransportSignal()
+        SSEVariantStub.register(id: gateID, stopped: stopped)
+        defer { SSEVariantStub.unregister(id: gateID) }
+        var overReq = URLRequest(url: url)
+        overReq.setValue("over-limit", forHTTPHeaderField: "X-Mode")
+        overReq.setValue(gateID, forHTTPHeaderField: "X-Gate-ID")
+        let (overHTTP, overStream) = try await transport.stream(for: overReq)
+        #expect(overHTTP.statusCode == 200)
+        do {
+            for try await _ in overStream {}
+            Issue.record("expected over-limit SSE line to throw")
+        } catch let err as URLError {
+            #expect(err.code == .dataLengthExceedsMaximum)
+        }
+        await stopped.wait()
+    }
+
+    /// Deterministic cancellation and race coverage for bounded data, downloads, and SSE:
+    /// pre-registration cancellation, awaiting headers, mid-body delivery, and rapid cancel races
+    /// all complete promptly and remove partial download files.
+    @Test func transportCancellationAndRacesNeverStrandContinuations() async throws {
+        let transport = URLSessionTransport(protocolClasses: [GatedTransportStub.self])
+        let url = try #require(URL(string: "https://fake.invalid/gated"))
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cancel-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. Cancellation BEFORE registration / start (already-cancelled task enters transport).
+        let preDataGate = TransportSignal()
+        let preDataTask = Task {
+            await preDataGate.wait()
+            _ = try await transport.data(for: URLRequest(url: url), limit: 4096)
+        }
+        preDataTask.cancel()
+        preDataGate.fire()
+        await #expect(throws: CancellationError.self) { try await preDataTask.value }
+
+        let preDlDest = dir.appending(path: "pre-cancel.bin")
+        let preDlGate = TransportSignal()
+        let preDlTask = Task {
+            await preDlGate.wait()
+            _ = try await transport.download(URLRequest(url: url), limit: 4096, to: preDlDest) { _ in }
+        }
+        preDlTask.cancel()
+        preDlGate.fire()
+        await #expect(throws: CancellationError.self) { try await preDlTask.value }
+        #expect(!FileManager.default.fileExists(atPath: preDlDest.path))
+
+        let preStreamGate = TransportSignal()
+        let preStreamTask = Task {
+            await preStreamGate.wait()
+            _ = try await transport.stream(for: URLRequest(url: url))
+        }
+        preStreamTask.cancel()
+        preStreamGate.fire()
+        await #expect(throws: CancellationError.self) { try await preStreamTask.value }
+
+        // 2. Cancellation immediately after resume / while awaiting headers (data, download, SSE).
+        for kind in ["data", "download", "stream"] {
+            let gateID = UUID().uuidString
+            let hooks = GatedTransportStub.Hooks()
+            GatedTransportStub.register(id: gateID, hooks: hooks)
+            defer { GatedTransportStub.unregister(id: gateID) }
+            var req = URLRequest(url: url)
+            req.setValue(gateID, forHTTPHeaderField: "X-Gate-ID")
+            req.setValue("hold-headers", forHTTPHeaderField: "X-Mode")
+            let dest = dir.appending(path: "headers-\(kind).bin")
+            let task = Task<Void, any Error> {
+                switch kind {
+                case "data": _ = try await transport.data(for: req, limit: 4096)
+                case "download": _ = try await transport.download(req, limit: 4096, to: dest) { _ in }
+                default: _ = try await transport.stream(for: req)
+                }
+            }
+            await hooks.started.wait()
+            task.cancel()
+            switch await task.result {
+            case .success: Issue.record("expected cancellation for \(kind) while awaiting headers")
+            case .failure: break
+            }
+            await hooks.stopped.wait()
+            if kind == "download" {
+                #expect(!FileManager.default.fileExists(atPath: dest.path))
+            }
+        }
+
+        // 3a. Cancellation during download body delivery (after bytes were written to disk).
+        do {
+            let gateID = UUID().uuidString
+            let hooks = GatedTransportStub.Hooks()
+            GatedTransportStub.register(id: gateID, hooks: hooks)
+            defer { GatedTransportStub.unregister(id: gateID) }
+            var req = URLRequest(url: url)
+            req.setValue(gateID, forHTTPHeaderField: "X-Gate-ID")
+            req.setValue("partial-body", forHTTPHeaderField: "X-Mode")
+            let dest = dir.appending(path: "mid-body.bin")
+            let wroteChunk = TransportSignal()
+            let task = Task {
+                _ = try await transport.download(req, limit: 65536, to: dest) { fraction in
+                    if fraction > 0 { wroteChunk.fire() }
+                }
+            }
+            await wroteChunk.wait()
+            task.cancel()
+            switch await task.result {
+            case .success: Issue.record("expected cancellation mid-download")
+            case .failure: break
+            }
+            await hooks.stopped.wait()
+            #expect(!FileManager.default.fileExists(atPath: dest.path))
+        }
+
+        // 3b. Cancellation during bounded data body delivery.
+        do {
+            let gateID = UUID().uuidString
+            let hooks = GatedTransportStub.Hooks()
+            GatedTransportStub.register(id: gateID, hooks: hooks)
+            defer { GatedTransportStub.unregister(id: gateID) }
+            var req = URLRequest(url: url)
+            req.setValue(gateID, forHTTPHeaderField: "X-Gate-ID")
+            req.setValue("partial-body", forHTTPHeaderField: "X-Mode")
+            let task = Task { _ = try await transport.data(for: req, limit: 65536) }
+            await hooks.chunkLoaded.wait()
+            task.cancel()
+            switch await task.result {
+            case .success: Issue.record("expected cancellation mid-data")
+            case .failure: break
+            }
+            await hooks.stopped.wait()
+        }
+
+        // 3c. Terminating SSE stream mid-delivery cancels the underlying task.
+        do {
+            let gateID = UUID().uuidString
+            let hooks = GatedTransportStub.Hooks()
+            GatedTransportStub.register(id: gateID, hooks: hooks)
+            defer { GatedTransportStub.unregister(id: gateID) }
+            var req = URLRequest(url: url)
+            req.setValue(gateID, forHTTPHeaderField: "X-Gate-ID")
+            req.setValue("partial-sse", forHTTPHeaderField: "X-Mode")
+            let (http, stream) = try await transport.stream(for: req)
+            #expect(http.statusCode == 200)
+            var first: String?
+            for try await chunk in stream {
+                first = String(decoding: chunk, as: UTF8.self)
+                break
+            }
+            #expect(first == "event: rollover\n")
+            await hooks.stopped.wait()
+        }
+
+        // 4. Rapid cancellation race loop exercising the registration/resume boundary.
+        for i in 0..<40 {
+            var req = URLRequest(url: url)
+            req.setValue("hold-headers", forHTTPHeaderField: "X-Mode")
+            let dest = dir.appending(path: "race-\(i).bin")
+            let tData = Task { _ = try await transport.data(for: req, limit: 4096) }
+            tData.cancel()
+            let tDl = Task { _ = try await transport.download(req, limit: 4096, to: dest) { _ in } }
+            tDl.cancel()
+            let tStream = Task { _ = try await transport.stream(for: req) }
+            tStream.cancel()
+            _ = await tData.result
+            _ = await tDl.result
+            _ = await tStream.result
+            #expect(!FileManager.default.fileExists(atPath: dest.path))
+        }
+    }
+}
+
+private final class TransportSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func fire() {
+        let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            guard !fired else { return [] }
+            fired = true
+            let w = waiters
+            waiters = []
+            return w
+        }
+        for c in pending { c.resume() }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { c in
+            let resumeNow = lock.withLock { () -> Bool in
+                if fired { return true }
+                waiters.append(c)
+                return false
+            }
+            if resumeNow { c.resume() }
+        }
+    }
+}
+
+private final class GatedTransportStub: URLProtocol, @unchecked Sendable {
+    final class Hooks: Sendable {
+        let started = TransportSignal()
+        let chunkLoaded = TransportSignal()
+        let stopped = TransportSignal()
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var table: [String: Hooks] = [:]
+
+    static func register(id: String, hooks: Hooks) {
+        lock.withLock { table[id] = hooks }
+    }
+
+    static func unregister(id: String) {
+        lock.withLock { _ = table.removeValue(forKey: id) }
+    }
+
+    private func hooks() -> Hooks? {
+        guard let id = request.value(forHTTPHeaderField: "X-Gate-ID") else { return nil }
+        return Self.lock.withLock { Self.table[id] }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let h = hooks()
+        h?.started.fire()
+        guard let url = request.url else { return }
+        switch request.value(forHTTPHeaderField: "X-Mode") {
+        case "non200-no-eof":
+            let response = HTTPURLResponse(url: url, statusCode: 410, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        case "partial-body":
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": "65536"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(repeating: 0x5A, count: 4096))
+            h?.chunkLoaded.fire()
+        case "partial-sse":
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/event-stream"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data("event: rollover\n".utf8))
+            h?.chunkLoaded.fire()
+        default:
+            // "hold-headers": intentionally send neither response nor EOF until cancelled.
+            break
+        }
+    }
+
+    override func stopLoading() {
+        hooks()?.stopped.fire()
+    }
+}
+
+private final class SSEVariantStub: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var stoppedHooks: [String: TransportSignal] = [:]
+
+    static func register(id: String, stopped: TransportSignal) {
+        lock.withLock { stoppedHooks[id] = stopped }
+    }
+
+    static func unregister(id: String) {
+        lock.withLock { _ = stoppedHooks.removeValue(forKey: id) }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        switch request.value(forHTTPHeaderField: "X-Mode") {
+        case "cr-crlf":
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/event-stream"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(": hb\r\nevent: rollover\r\ndata: {}\r".utf8))
+            client?.urlProtocol(self, didLoad: Data("\n\nevent: revoked\rdata: {}\r\r".utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        case "non200":
+            let response = HTTPURLResponse(url: url, statusCode: 401, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data("{\"error\":\"inval".utf8))
+            client?.urlProtocol(self, didLoad: Data("id_token\"}\r\n".utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        case "over-limit":
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/event-stream"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            let chunk = Data(repeating: UInt8(ascii: "x"), count: 64 * 1024)
+            let count = (Wire.EventStreamParser.maxBufferedBytes / chunk.count) + 1
+            for _ in 0..<count {
+                client?.urlProtocol(self, didLoad: chunk)
+            }
+        default:
+            break
+        }
+    }
+
+    override func stopLoading() {
+        guard let id = request.value(forHTTPHeaderField: "X-Gate-ID") else { return }
+        Self.lock.withLock { Self.stoppedHooks[id] }?.fire()
     }
 }
 
@@ -643,7 +1009,8 @@ private final class ChunkedSSE: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-/// Serves `size` bytes, with a length header unless the request asks for none.
+/// Serves `size` bytes (or `X-Size`), with a length header unless `X-No-Length` is set, filled with
+/// `X-Fill-Byte` (default 7).
 private final class BigBody: URLProtocol, @unchecked Sendable {
     static let size = 64 * 1024
 
@@ -651,11 +1018,18 @@ private final class BigBody: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        let total = request.value(forHTTPHeaderField: "X-Size").flatMap(Int.init) ?? Self.size
+        let fill = request.value(forHTTPHeaderField: "X-Fill-Byte").flatMap(UInt8.init) ?? 7
         var headers = ["Content-Type": "application/octet-stream"]
-        if request.value(forHTTPHeaderField: "X-No-Length") == nil { headers["Content-Length"] = String(Self.size) }
+        if request.value(forHTTPHeaderField: "X-No-Length") == nil { headers["Content-Length"] = String(total) }
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        for _ in 0..<(Self.size / 4096) { client?.urlProtocol(self, didLoad: Data(repeating: 7, count: 4096)) }
+        var remaining = total
+        while remaining > 0 {
+            let n = min(4096, remaining)
+            client?.urlProtocol(self, didLoad: Data(repeating: fill, count: n))
+            remaining -= n
+        }
         client?.urlProtocolDidFinishLoading(self)
     }
 

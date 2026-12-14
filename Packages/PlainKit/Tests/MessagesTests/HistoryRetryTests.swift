@@ -186,6 +186,74 @@ import Testing
         try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.busy_always_history_cursor") }
         await pair.stop()
     }
+
+    /// If a busy database stops an upgraded phone from saving a deleted message during its
+    /// deletion rescan, the engine must back off and retry instead of counting the pass as done;
+    /// otherwise messages deleted on another device could linger on screen until an unrelated sync.
+    @Test func aFailedDeletionWriteInTheRescanIsRetriedNotCountedAsDone() async throws {
+        let pair = try await Pair.make()
+        let store = try #require(await pair.ben.engine.store)
+
+        _ = await pair.ana.send("gone", in: pair.conversation)
+        try await eventually("ben has gone", seconds: 30) {
+            await pair.ben.texts(in: pair.conversation) == ["gone"]
+        }
+        let messageID = try #require(await pair.ben.item("gone", in: pair.conversation)?.id)
+        await pair.ben.engine.deleteLocally(messageID: messageID, conversationID: pair.conversation)
+
+        let keys = try #require(await pair.ben.engine.accountDataKeys())
+        try await eventually("ben's log holds the deletion record", seconds: 30) {
+            (await pair.server.history["ben"] ?? []).contains { record in
+                if case .record(.deleted) = keys.openRecord(id: record.id, blob: record.blob) { return true }
+                return false
+            }
+        }
+        try await eventually("ben's history cursor is stored", seconds: 30) {
+            guard await pair.ben.engine.readHistory() else { return false }
+            return ((try? await store.read { db in try db.engineValue("history.cursor") }) ?? nil) != nil
+        }
+
+        // As an upgraded phone that skipped the deletion before, with a busy store when the rescan writes it.
+        let busy = Mutex(true)
+        try await store.write { db in
+            try db.execute(sql: "DELETE FROM message_deleted")
+            try db.setEngineValue("history.rescan-deletions", Data([1]))
+            try db.setEngineValue("history.rescan-cursor", nil)
+            db.add(function: DatabaseFunction("plain_test_busy_deleted", argumentCount: 0) { _ in
+                if busy.withLock({ $0 }) { throw DatabaseError(resultCode: SQLITE_BUSY) }
+                return nil
+            })
+            try db.execute(
+                sql: "CREATE TEMP TRIGGER busy_message_deleted BEFORE INSERT ON main.message_deleted BEGIN SELECT plain_test_busy_deleted(); END"
+            )
+        }
+        let before = await pair.ben.engine.historyRetryDelaysRecorded().count
+
+        _ = await pair.ben.engine.readHistory()
+
+        try await eventually("a failed deletion write in the rescan was counted as done and never retried", seconds: 30) {
+            await pair.ben.engine.historyRetryDelaysRecorded().count > before
+        }
+        let delays = await pair.ben.engine.historyRetryDelaysRecorded()
+        #expect(
+            delays.dropFirst(before).first == FixedChoices.messagesHistoryRetryBackoff[0],
+            "a failed deletion write in the rescan was counted as done and never retried"
+        )
+        let rescanFlag = try await store.read { db in try db.engineValue("history.rescan-deletions") }
+        #expect(rescanFlag != nil)
+
+        busy.withLock { $0 = false }
+        try await eventually("the retry applies the deletion and clears the rescan flag", seconds: 30) {
+            (try? await store.read { db in
+                let count = try db.int("SELECT count(*) FROM message_deleted") ?? 0
+                let flag = try db.engineValue("history.rescan-deletions")
+                return count > 0 && flag == nil
+            }) == true
+        }
+
+        try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.busy_message_deleted") }
+        await pair.stop()
+    }
 }
 
 /// Pure ladder rules for `HistoryRetry`, without an engine or store.

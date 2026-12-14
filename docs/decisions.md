@@ -16821,8 +16821,11 @@ Before damaged-ledger recovery erases `messages.sqlite`, it captures any unsent 
 data into sealed leftovers (`signout-<token-id>.json`) durably on disk, to be sent with the token
 that owns them (the remembered pending sign-out's token, or the live session's own token on its
 next history flush). A store whose `account` row does not match this phone's signed-in session and
-device key is erased without capture, because no token this phone holds may send those rows. Pinned
-by `aStoreOfAnotherAccountIsErasedWithoutLeftovers`.
+device key is erased without capture, because no token this phone holds may send those rows. A
+confirmed account switch whose session file cannot be tied to the Keychain token erases without
+capture for the same reason, so the switch is never blocked forever. Pinned by
+`aStoreOfAnotherAccountIsErasedWithoutLeftovers` and
+`aSwitchWithAnUnprovenSessionFileGoesOnWithoutCapture`.
 
 ## An erase never runs before unsent history is saved; a missing key never blocks forever (owner, 2026-12-14, signout-leftovers-lifecycle)
 

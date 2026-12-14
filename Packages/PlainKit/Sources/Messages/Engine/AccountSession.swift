@@ -367,6 +367,11 @@ final class AccountSession {
     var countdownHoldRetryTask: Task<Void, Never>?
     var countdownHoldRetryAttempts = 0
     var countdownHoldRetryRun = 0
+    /// True once a write-failure hold occurs until the countdown action leaves `.queued` (marked
+    /// `.inFlight`, dropped, or confirmed absent on a clean non-skipped drain) or the session
+    /// retires. Prevents losing a retry when `active`, `outboxWake`, `outboxResting`,
+    /// `skipCountdownActions`, or dispatch gates momentarily prevent dispatch.
+    var countdownHoldRetryOwed = false
     /// The push token and environment the server last confirmed; nil until it does, so a failed
     /// upload is tried again on the next connect.
     var pushSentKey: String?
@@ -612,6 +617,7 @@ final class AccountSession {
         countdownHoldRetryTask?.cancel()
         countdownHoldRetryTask = nil
         countdownHoldRetryAttempts = 0
+        countdownHoldRetryOwed = false
         visibleTask?.cancel()
         visibleTask = nil
         enrollRetry?.cancel()

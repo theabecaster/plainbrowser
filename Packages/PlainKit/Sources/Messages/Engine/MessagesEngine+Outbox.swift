@@ -141,14 +141,20 @@ extension MessagesEngine {
 
     private func drainDue() async {
         var skipCountdownActions = false
+        defer {
+            if let s = scope, s.live, s.countdownHoldRetryOwed, !s.drainAgain {
+                armCountdownHoldRetryIfNeeded(in: s)
+            }
+        }
         while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
             let now = nowMs
             let sampledNow = sampledServerNowMs
             let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false)
             let skipCountdown = skipCountdownActions
-            let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?, waitingForClockSample: Bool) in
+            let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?, waitingForClockSample: Bool, hasPendingCountdown: Bool) in
                 let allowedCountdownLc: Int64?
                 let waitingForClockSample: Bool
+                let hasPendingCountdown: Bool
                 if let accountTag, !accountTag.isEmpty {
                     let activeActions = try CountdownActionStore.readActiveActionsForOutbox(accountTag: accountTag, in: db)
                     if skipCountdown {
@@ -162,9 +168,13 @@ extension MessagesEngine {
                     waitingForClockSample = sampledNow == nil && activeActions.contains {
                         $0.sentState == .queued
                     }
+                    hasPendingCountdown = activeActions.contains {
+                        !$0.unread && ($0.sentState == .queued || $0.sentState == .inFlight)
+                    }
                 } else {
                     allowedCountdownLc = nil
                     waitingForClockSample = false
+                    hasPendingCountdown = true
                 }
                 let row = try Row.fetchOne(
                     db,
@@ -201,7 +211,7 @@ extension MessagesEngine {
                 )
                 guard let row, let client = ID16(blob: row["client_id"] as Data), let conversation = ID16(uuidString: row["server_id"]),
                       let content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
-                else { return (nil, next, waitingForClockSample) }
+                else { return (nil, next, waitingForClockSample, hasPendingCountdown) }
                 return (
                     OutboxItem(
                         id: row["id"], clientID: client, conversation: conversation, conversationRow: row["conversation_id"],
@@ -211,7 +221,8 @@ extension MessagesEngine {
                         countdownActionLc: row["countdown_action_lc"], messageClient: row["message_client"]
                     ),
                     next,
-                    waitingForClockSample
+                    waitingForClockSample,
+                    hasPendingCountdown
                 )
             }
             guard let due, let item = due.item else {
@@ -224,6 +235,26 @@ extension MessagesEngine {
                     }
                 } else {
                     disarmServerTimeObserverForOutbox()
+                }
+                if let s = scope, s.live, s.countdownHoldRetryOwed {
+                    if !skipCountdownActions, let due, !due.hasPendingCountdown, !needsCountdownInFlightReset {
+                        cancelCountdownHoldRetry(resetAttempts: true, clearObligation: true)
+                    } else if !s.drainAgain {
+                        if needsCountdownInFlightReset, countdownInFlightResetTask == nil {
+                            let resetOK = await attemptCountdownInFlightReset(
+                                resetBackoff: false,
+                                scheduleRetryOnFailure: true,
+                                wakeOutboxOnSuccess: false
+                            )
+                            if resetOK, !Task.isCancelled, s.live {
+                                skipCountdownActions = false
+                                continue
+                            }
+                        }
+                        if s.live, s.countdownHoldRetryOwed, !s.drainAgain {
+                            armCountdownHoldRetryIfNeeded(in: s)
+                        }
+                    }
                 }
                 // Nothing due now: come back when the earliest wait ends.
                 // Only the active loop is woken; a background send waits in `sendDueNow`.
@@ -245,7 +276,7 @@ extension MessagesEngine {
             if case .stop = outcome { return }
             if case .hold(let writeFailure) = outcome {
                 if item.countdownActionLc != nil {
-                    if writeFailure {
+                    if writeFailure || scope?.countdownHoldRetryOwed == true {
                         scheduleCountdownHoldRetry()
                     }
                     skipCountdownActions = true
@@ -305,6 +336,7 @@ extension MessagesEngine {
 
     private func endOutboxRest() {
         outboxResting = false
+        let key = Self.bound ?? current.key
         if needsCountdownInFlightReset {
             MessagesEngine.$bound.withValue(nil) {
                 _ = Task { [weak self] in
@@ -314,8 +346,12 @@ extension MessagesEngine {
                         scheduleRetryOnFailure: true,
                         wakeOutboxOnSuccess: false
                     )
-                    if ok {
-                        await self.wakeOutboxIfActive()
+                    await self.inSession(key) {
+                        if ok {
+                            await self.wakeOutboxIfActive()
+                        } else {
+                            await self.armCountdownHoldRetryIfOwed()
+                        }
                     }
                 }
             }
@@ -330,6 +366,13 @@ extension MessagesEngine {
     }
 
     #if DEBUG
+    var hasCountdownHoldRetryTask: Bool { scope?.countdownHoldRetryTask != nil }
+    var countdownHoldRetryOwed: Bool { scope?.countdownHoldRetryOwed ?? false }
+
+    func cancelCountdownHoldRetryTaskDirectlyForTest() {
+        scope?.countdownHoldRetryTask?.cancel()
+    }
+
     func setOnCountdownInFlightResetAttempt(_ hook: (@Sendable (Bool) -> Void)?) {
         onCountdownInFlightResetAttempt = hook
     }
@@ -431,43 +474,94 @@ extension MessagesEngine {
         }
     }
 
-    /// Schedules one bounded-backoff outbox wake after a transient store write failure held a
-    /// countdown action (`checkCountdownDispatch` / `markCountdownActionInFlight`), using
-    /// `CountdownChoices.countdownOutboxRetryBackoff` and `config.sleep`.
+    /// Marks a write-failure hold retry as owed and schedules one bounded-backoff outbox wake
+    /// after a transient store write failure held a countdown action (`checkCountdownDispatch` /
+    /// `markCountdownActionInFlight`), using `CountdownChoices.countdownOutboxRetryBackoff` and
+    /// `config.sleep`.
     func scheduleCountdownHoldRetry() {
-        guard let s = scope, active, s.outboxWake != nil, s.countdownHoldRetryTask == nil else { return }
+        guard let s = scope, s.live else { return }
+        s.countdownHoldRetryOwed = true
+        armCountdownHoldRetryIfNeeded(in: s)
+    }
+
+    func armCountdownHoldRetryIfOwed() {
+        guard let s = scope, s.live, s.countdownHoldRetryOwed else { return }
+        armCountdownHoldRetryIfNeeded(in: s)
+    }
+
+    /// Schedules the single backoff timer for an owed countdown hold retry when the active outbox
+    /// loop can receive wakes (not inactive, `outboxWake != nil`, not resting, no task running).
+    func armCountdownHoldRetryIfNeeded(in s: AccountSession) {
+        guard s.live, s.countdownHoldRetryOwed, active, s.outboxWake != nil, !s.outboxResting,
+              s.countdownHoldRetryTask == nil
+        else { return }
         let ladder = CountdownChoices.countdownOutboxRetryBackoff
         let nextAttempt = min(s.countdownHoldRetryAttempts + 1, ladder.count)
         let delay = Self.countdownOutboxDelay(attempts: nextAttempt)
         s.countdownHoldRetryAttempts = nextAttempt
         s.countdownHoldRetryRun &+= 1
         let run = s.countdownHoldRetryRun
-        let key = Self.bound ?? current.key
+        let key = s.key
         let sleep = config.sleep
         s.countdownHoldRetryTask = MessagesEngine.$bound.withValue(nil) {
-            Task { [weak self] in
-                await sleep(delay)
-                guard !Task.isCancelled, let self else { return }
-                await self.inSession(key) {
-                    await self.runScheduledCountdownHoldRetry(run: run)
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task { [weak self] in
+                    await sleep(delay)
+                    guard let self else { return }
+                    await self.finishScheduledCountdownHoldRetry(key: key, run: run, cancelled: Task.isCancelled)
                 }
             }
         }
     }
 
-    private func runScheduledCountdownHoldRetry(run: Int) async {
-        guard !Task.isCancelled, let s = scope, s.countdownHoldRetryRun == run else { return }
-        s.countdownHoldRetryTask = nil
-        guard active, s.outboxWake != nil else { return }
-        wakeOutbox()
+    private func finishScheduledCountdownHoldRetry(key: SessionKey, run: Int, cancelled: Bool) {
+        // Always clear the task handle for the matching live `(key, run)` — including on
+        // cancellation or sign-out quarantine — so a finished or cancelled task can never leave a
+        // stale non-nil `countdownHoldRetryTask` blocking future retries. A stale run or retired
+        // session leaves any successor task untouched.
+        guard current.key == key, current.live, current.countdownHoldRetryRun == run else { return }
+        current.countdownHoldRetryTask = nil
+        guard !refusesAuthenticatedRequest() else { return }
+        if cancelled || Task.isCancelled {
+            if current.countdownHoldRetryOwed {
+                Self.$bound.withValue(key) {
+                    self.armCountdownHoldRetryIfNeeded(in: self.current)
+                }
+            }
+            return
+        }
+        Self.$bound.withValue(key) {
+            self.runScheduledCountdownHoldRetry(run: run)
+        }
     }
 
-    func cancelCountdownHoldRetry(resetAttempts: Bool = true) {
+    private func runScheduledCountdownHoldRetry(run: Int) {
+        guard let s = scope, s.live, s.countdownHoldRetryRun == run else { return }
+        guard s.countdownHoldRetryOwed else { return }
+        guard active, s.outboxWake != nil, !s.outboxResting else {
+            // Keep `countdownHoldRetryOwed == true` so `startLoops`, `endOutboxRest`, or the next
+            // active drain wakes or re-arms instead of dropping the retry.
+            return
+        }
+        if s.draining {
+            // A drain is already running (e.g. inside `drainDue` with `skipCountdownActions == true`
+            // or driven by `sendDueNow`): request a fresh drain pass without buffering a duplicate
+            // outbox wake that would bypass the next backoff delay on repeated failure.
+            s.drainAgain = true
+        } else {
+            wakeOutbox()
+        }
+    }
+
+    func cancelCountdownHoldRetry(resetAttempts: Bool = true, clearObligation: Bool? = nil) {
         scope?.countdownHoldRetryRun &+= 1
         scope?.countdownHoldRetryTask?.cancel()
         scope?.countdownHoldRetryTask = nil
         if resetAttempts {
             scope?.countdownHoldRetryAttempts = 0
+        }
+        if clearObligation ?? resetAttempts {
+            scope?.countdownHoldRetryOwed = false
         }
     }
 
@@ -1189,9 +1283,9 @@ extension MessagesEngine {
                 await self.sendOwedAccepts()
             }
         }
-        let hadHoldRetry = s.countdownHoldRetryTask != nil
+        let hadHoldRetry = s.countdownHoldRetryTask != nil || s.countdownHoldRetryOwed
         if hadHoldRetry {
-            cancelCountdownHoldRetry(resetAttempts: true)
+            cancelCountdownHoldRetry(resetAttempts: true, clearObligation: false)
         }
         guard moved > 0 || hadHoldRetry else { return }
         if moved > 0 {
@@ -1200,6 +1294,9 @@ extension MessagesEngine {
             for conversation in (try? await readStore.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
                 emit(.messagesChanged(conversationID: conversation))
             }
+        }
+        if hadHoldRetry, s.draining {
+            s.drainAgain = true
         }
         wakeOutbox()
     }

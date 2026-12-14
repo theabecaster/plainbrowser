@@ -1727,6 +1727,21 @@ import Testing
             }
         }
 
+        final class DiagnosticBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = "<none>"
+
+            func set(_ text: String) {
+                lock.lock(); defer { lock.unlock() }
+                value = text
+            }
+
+            func get() -> String {
+                lock.lock(); defer { lock.unlock() }
+                return value
+            }
+        }
+
         let sleepRecorder = SleepRecorder()
         let benSleep: @Sendable (TimeInterval) async -> Void = { wait in
             sleepRecorder.record(wait)
@@ -1771,7 +1786,9 @@ import Testing
                 try db.int("SELECT count(*) FROM outbox") ?? 1
             }) ?? 1
             let conn = await ben.connection
-            return count == 0 && conn == .connected
+            let isDraining = await ben.draining
+            let connects = await ben.connectWorks
+            return count == 0 && conn == .connected && !isDraining && connects == 0
         }
         let sampledNow = benServerTime.sampledNowMs()
         try #require(sampledNow != nil)
@@ -1780,16 +1797,67 @@ import Testing
         await ben.setCountdownMarkInFlightFailuresRemaining(1)
         try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
 
+        let describeState: @Sendable ([CountdownStoredAction]?, CountdownAnswer?) async -> String = { states, anaAnswer in
+            let actionsDesc: String
+            if let states {
+                actionsDesc = states.map {
+                    "lc=\($0.action.lc),state=\($0.action.sentState),unread=\($0.action.unread)"
+                }.joined(separator: ";")
+            } else {
+                actionsDesc = "<read-failed>"
+            }
+            let needsReset = await ben.needsCountdownInFlightReset
+            let remaining = await ben.countdownMarkInFlightFailuresRemaining
+            let delays = sleepRecorder.snapshot()
+            let conn = await ben.connection
+            let isDraining = await ben.draining
+            let isResting = await ben.outboxResting
+            let holdOwed = await ben.countdownHoldRetryOwed
+            let hasHoldTask = await ben.hasCountdownHoldRetryTask
+            let outboxRows = (try? await benStore.read { db -> [String] in
+                let rows = try Row.fetchAll(
+                    db,
+                    sql: "SELECT id, kind, state, attempts, next_attempt_at, countdown_action_lc, last_error FROM outbox ORDER BY id"
+                )
+                return rows.map { row in
+                    let id: Int64 = row["id"]
+                    let kind: Int64 = row["kind"]
+                    let state: Int64 = row["state"]
+                    let attempts: Int64 = row["attempts"]
+                    let nextAt: Int64 = row["next_attempt_at"]
+                    let lc: Int64? = row["countdown_action_lc"]
+                    let err: String? = row["last_error"]
+                    return "id=\(id),kind=\(kind),state=\(state),attempts=\(attempts),next=\(nextAt),lc=\(lc.map(String.init) ?? "nil"),err=\(err ?? "nil")"
+                }
+            }) ?? ["<read-failed>"]
+            return "actions=[\(actionsDesc)] needsCountdownInFlightReset=\(needsReset) countdownMarkInFlightFailuresRemaining=\(remaining) sleepDelays=\(delays) connection=\(conn) draining=\(isDraining) outboxResting=\(isResting) holdRetryOwed=\(holdOwed) hasHoldRetryTask=\(hasHoldTask) anaAnswer=\(String(describing: anaAnswer)) outboxRows=[\(outboxRows.joined(separator: "; "))]"
+        }
+        let lastObserved = DiagnosticBox()
+
         // With no reconnect, no activation change, and no other outbox wake, the scheduled retry
         // must automatically deliver Ben's answer within a bounded wait.
-        try await eventually("held countdown answer retries via backoff and settles sent") {
-            let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
-            guard let states = statesOpt, states.count == 1 else { return false }
-            let sent: Bool
-            if case .sent(let seq) = states[0].action.sentState { sent = seq > 0 } else { sent = false }
-            guard sent else { return false }
-            let anaAnswer = await countdownOn(ana, cdID, in: groupID)?.answers.first?.answer
-            return anaAnswer == .going
+        do {
+            try await eventually("held countdown answer retries via backoff and settles sent") {
+                let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
+                let anaAnswer = await countdownOn(ana, cdID, in: groupID)?.answers.first?.answer
+                if let states = statesOpt, states.count == 1 {
+                    let sent: Bool
+                    if case .sent(let seq) = states[0].action.sentState { sent = seq > 0 } else { sent = false }
+                    if sent && anaAnswer == .going {
+                        return true
+                    }
+                }
+                let snapshot = await describeState(statesOpt, anaAnswer)
+                lastObserved.set(snapshot)
+                return false
+            }
+        } catch {
+            let finalStatesOpt = try? await readStoredActions(on: ben, key: cdKey)
+            let finalAnaAnswer = await countdownOn(ana, cdID, in: groupID)?.answers.first?.answer
+            let atTimeout = await describeState(finalStatesOpt, finalAnaAnswer)
+            let last = lastObserved.get()
+            Issue.record("held countdown answer retry timed out (\(error)); lastObserved={\(last)} atTimeout={\(atTimeout)}")
+            throw error
         }
 
         let remainingFailures = await ben.countdownMarkInFlightFailuresRemaining
@@ -1805,5 +1873,316 @@ import Testing
         #expect(needsReset == false)
         #expect(wasPosted == true)
         #expect(usedCountdownBackoff == true)
+    }
+
+    /// Regression pin: cancelling the scheduled hold-retry task directly (without bumping the run
+    /// via `cancelCountdownHoldRetry`) must still clear `countdownHoldRetryTask` so a stale task
+    /// never blocks subsequent retries; the owed retry re-arms with backoff and settles sent.
+    @Test func countdownHoldRetryClearsStaleCancelledTaskAndRetriesToSent() async throws {
+        final class SleepGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var entered = 0
+            private var releasedThrough = 0
+            private var delays: [TimeInterval] = []
+
+            func recordAndWait(_ delay: TimeInterval) async {
+                let index: Int = {
+                    lock.lock(); defer { lock.unlock() }
+                    entered += 1
+                    delays.append(delay)
+                    return entered
+                }()
+                let deadline = ContinuousClock.now + .seconds(10)
+                while ContinuousClock.now < deadline {
+                    let canProceed: Bool = {
+                        lock.lock(); defer { lock.unlock() }
+                        return releasedThrough >= index
+                    }()
+                    if canProceed || Task.isCancelled { break }
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+
+            func release(through count: Int) {
+                lock.lock(); defer { lock.unlock() }
+                releasedThrough = max(releasedThrough, count)
+            }
+
+            func reset() {
+                lock.lock(); defer { lock.unlock() }
+                entered = 0
+                releasedThrough = 0
+                delays.removeAll()
+            }
+
+            var enteredCount: Int {
+                lock.lock(); defer { lock.unlock() }
+                return entered
+            }
+
+            func recordedDelays() -> [TimeInterval] {
+                lock.lock(); defer { lock.unlock() }
+                return delays
+            }
+        }
+
+        let gate = SleepGate()
+        gate.release(through: Int.max)
+        let benSleep: @Sendable (TimeInterval) async -> Void = { wait in
+            await gate.recordAndWait(wait)
+        }
+
+        let localServer = FakeServer()
+        let anaServerTime = ServerTime()
+        let benServerTime = ServerTime()
+        let anaPair = try await makeIsolatedEngine(name: "ana", server: localServer, serverTime: anaServerTime)
+        let benPair = try await makeIsolatedEngine(
+            name: "ben",
+            server: localServer,
+            serverTime: benServerTime,
+            sleep: benSleep
+        )
+        let ana = anaPair.engine, ben = benPair.engine
+        defer {
+            gate.release(through: Int.max)
+            Task {
+                await ben.setCountdownMarkInFlightFailuresRemaining(0)
+                await ana.setActive(false)
+                await ben.setActive(false)
+            }
+        }
+
+        let groupID = try await makeGroupBetween(ana: ana, ben: ben)
+        let cdID = await sendCountdownOn(ana, "Stale retry task", seconds: 600, in: groupID)
+        try await eventually("Ben has running countdown with sampled clock") {
+            let phase = await countdownOn(ben, cdID, in: groupID)?.phase
+            let sampled = benServerTime.sampledNowMs()
+            return phase == .running && sampled != nil
+        }
+        let cdKeyOpt = await ben.countdownKey(messageID: cdID, conversationID: groupID)
+        let cdKey = try #require(cdKeyOpt)
+        let benStoreOpt = await ben.store
+        let benStore = try #require(benStoreOpt)
+
+        try await eventually("Ben outbox is idle before stale-task test") {
+            let count = (try? await benStore.read { db in
+                try db.int("SELECT count(*) FROM outbox") ?? 1
+            }) ?? 1
+            let conn = await ben.connection
+            let isDraining = await ben.draining
+            let connects = await ben.connectWorks
+            return count == 0 && conn == .connected && !isDraining && connects == 0
+        }
+
+        gate.reset()
+        await ben.setCountdownMarkInFlightFailuresRemaining(2)
+        try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
+
+        try await eventually("first hold retry task is armed and waiting in sleep") {
+            let hasTask = await ben.hasCountdownHoldRetryTask
+            return gate.enteredCount >= 1 && hasTask
+        }
+
+        // Cancel the task directly without clearing `countdownHoldRetryTask` externally, then
+        // release all sleeps. The task's exit handler must clear the stale task handle and re-arm
+        // the owed retry so both remaining failures recover and deliver automatically.
+        await ben.cancelCountdownHoldRetryTaskDirectlyForTest()
+        gate.release(through: Int.max)
+
+        try await eventually("re-armed hold retry recovers after direct cancellation and settles sent") {
+            let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
+            guard let states = statesOpt, states.count == 1 else { return false }
+            let sent: Bool
+            if case .sent(let seq) = states[0].action.sentState { sent = seq > 0 } else { sent = false }
+            guard sent else { return false }
+            let anaAnswer = await countdownOn(ana, cdID, in: groupID)?.answers.first?.answer
+            return anaAnswer == .going
+        }
+
+        let remainingFailures = await ben.countdownMarkInFlightFailuresRemaining
+        let holdOwedAfter = await ben.countdownHoldRetryOwed
+        let hasTaskAfter = await ben.hasCountdownHoldRetryTask
+        let delays = gate.recordedDelays()
+        #expect(remainingFailures == 0)
+        #expect(holdOwedAfter == false)
+        #expect(hasTaskAfter == false)
+        #expect(delays.count >= 2)
+    }
+
+    /// Regression pin: when a scheduled countdown hold retry wakes the outbox and `drainDue` finds
+    /// the action temporarily not dispatchable (e.g. blocked by an `.inFlight` action), `drainDue`
+    /// must schedule another backoff retry rather than dropping the hold-retry chain.
+    @Test func countdownHoldRetryReschedulesWhenWakeFindsActionBlockedByInFlight() async throws {
+        final class SleepGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var entered = 0
+            private var releasedThrough = 0
+            private var delays: [TimeInterval] = []
+
+            func recordAndWait(_ delay: TimeInterval) async {
+                let index: Int = {
+                    lock.lock(); defer { lock.unlock() }
+                    entered += 1
+                    delays.append(delay)
+                    return entered
+                }()
+                let deadline = ContinuousClock.now + .seconds(10)
+                while ContinuousClock.now < deadline {
+                    let canProceed: Bool = {
+                        lock.lock(); defer { lock.unlock() }
+                        return releasedThrough >= index
+                    }()
+                    if canProceed || Task.isCancelled { break }
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+
+            func release(through count: Int) {
+                lock.lock(); defer { lock.unlock() }
+                releasedThrough = max(releasedThrough, count)
+            }
+
+            func reset() {
+                lock.lock(); defer { lock.unlock() }
+                entered = 0
+                releasedThrough = 0
+                delays.removeAll()
+            }
+
+            var enteredCount: Int {
+                lock.lock(); defer { lock.unlock() }
+                return entered
+            }
+
+            func recordedDelays() -> [TimeInterval] {
+                lock.lock(); defer { lock.unlock() }
+                return delays
+            }
+        }
+
+        let gate = SleepGate()
+        gate.release(through: Int.max)
+        let benSleep: @Sendable (TimeInterval) async -> Void = { wait in
+            await gate.recordAndWait(wait)
+        }
+
+        let localServer = FakeServer()
+        let anaServerTime = ServerTime()
+        let benServerTime = ServerTime()
+        let anaPair = try await makeIsolatedEngine(name: "ana", server: localServer, serverTime: anaServerTime)
+        let benPair = try await makeIsolatedEngine(
+            name: "ben",
+            server: localServer,
+            serverTime: benServerTime,
+            sleep: benSleep
+        )
+        let ana = anaPair.engine, ben = benPair.engine
+        defer {
+            gate.release(through: Int.max)
+            Task {
+                await ben.setCountdownMarkInFlightFailuresRemaining(0)
+                await ana.setActive(false)
+                await ben.setActive(false)
+            }
+        }
+
+        let groupID = try await makeGroupBetween(ana: ana, ben: ben)
+        let cdID = await sendCountdownOn(ana, "Blocked wake retry", seconds: 600, in: groupID)
+        try await eventually("Ben has running countdown with sampled clock") {
+            let phase = await countdownOn(ben, cdID, in: groupID)?.phase
+            let sampled = benServerTime.sampledNowMs()
+            return phase == .running && sampled != nil
+        }
+        let cdKeyOpt = await ben.countdownKey(messageID: cdID, conversationID: groupID)
+        let cdKey = try #require(cdKeyOpt)
+        let benStoreOpt = await ben.store
+        let benStore = try #require(benStoreOpt)
+        let benTagOpt = await ben.countdownAccountTag()
+        let benTag = try #require(benTagOpt)
+        let sampledNowOpt = benServerTime.sampledNowMs()
+        let sampledNow = try #require(sampledNowOpt)
+
+        try await eventually("Ben outbox is idle before blocked-wake test") {
+            let count = (try? await benStore.read { db in
+                try db.int("SELECT count(*) FROM outbox") ?? 1
+            }) ?? 1
+            let conn = await ben.connection
+            let isDraining = await ben.draining
+            let connects = await ben.connectWorks
+            return count == 0 && conn == .connected && !isDraining && connects == 0
+        }
+
+        gate.reset()
+        await ben.setCountdownMarkInFlightFailuresRemaining(1)
+        try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
+
+        try await eventually("first hold retry is armed after markInFlight write failure") {
+            gate.enteredCount >= 1
+        }
+        let queuedStates = try await readStoredActions(on: ben, key: cdKey)
+        try #require(queuedStates.count == 1)
+        let actionLc = queuedStates[0].action.lc
+
+        // Insert a temporary `.inFlight` blocker so the first retry wake finds the queued action
+        // not dispatchable (`CountdownOrder.nextDispatchableAction` returns nil).
+        let blockerKey = "blocker-\(UUID().uuidString)"
+        let blockerClient = Identifiers.makeClientID(nowMs: sampledNow)
+        let blockerAction = CountdownActionRecord(
+            lc: actionLc + 100,
+            key: blockerKey,
+            clientID: blockerClient.uuidString,
+            value: .going,
+            momentServerMs: sampledNow,
+            sentState: .inFlight,
+            postEnd: false,
+            unread: false
+        )
+        _ = try await CountdownActionStore.drainInsert(
+            CountdownDrainInsertRequest(
+                accountTag: benTag,
+                action: blockerAction,
+                clientID: blockerClient,
+                tappedAtMs: sampledNow,
+                heldEndServerMs: nil,
+                outbox: nil
+            ),
+            in: benStore.base
+        )
+
+        // Release only the first backoff sleep: the wake runs `drainDue`, sees the action blocked,
+        // and MUST schedule a second backoff retry instead of stalling.
+        gate.release(through: 1)
+        try await eventually("blocked wake schedules a follow-up backoff retry") {
+            gate.enteredCount >= 2
+        }
+
+        // Remove the blocker directly from SQLite with NO manual `wakeOutbox()`, then release the
+        // second retry sleep: the rescheduled retry must deliver Ben's answer automatically.
+        try await benStore.write { db in
+            try db.execute(
+                sql: "DELETE FROM countdown_action WHERE account_tag = ? AND key = ?",
+                arguments: [benTag, blockerKey]
+            )
+        }
+        gate.release(through: Int.max)
+
+        try await eventually("rescheduled hold retry delivers after blocker clears") {
+            let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
+            guard let states = statesOpt, states.count == 1 else { return false }
+            let sent: Bool
+            if case .sent(let seq) = states[0].action.sentState { sent = seq > 0 } else { sent = false }
+            guard sent else { return false }
+            let anaAnswer = await countdownOn(ana, cdID, in: groupID)?.answers.first?.answer
+            return anaAnswer == .going
+        }
+
+        let remainingFailures = await ben.countdownMarkInFlightFailuresRemaining
+        let holdOwedAfter = await ben.countdownHoldRetryOwed
+        let delays = gate.recordedDelays()
+        #expect(remainingFailures == 0)
+        #expect(holdOwedAfter == false)
+        #expect(delays.count >= 2)
     }
 }

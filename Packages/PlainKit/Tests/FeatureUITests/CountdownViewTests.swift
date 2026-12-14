@@ -214,6 +214,11 @@ private final class CountingCountdownModel: MessagesUIModel {
     func setVisible(_ visible: Bool, conversation: UUID) { base.setVisible(visible, conversation: conversation) }
     func hasEarlier(in conversation: UUID) -> Bool { base.hasEarlier(in: conversation) }
     func loadEarlier(in conversation: UUID) async { await base.loadEarlier(in: conversation) }
+    func dropEarlier(in conversation: UUID, screen: UUID) { base.dropEarlier(in: conversation, screen: screen) }
+    func setLease(in conversation: UUID, screen: UUID, anchors: [UUID]) {
+        base.setLease(in: conversation, screen: screen, anchors: anchors)
+    }
+    func endLease(in conversation: UUID, screen: UUID) { base.endLease(in: conversation, screen: screen) }
 
     func messages(in conversation: UUID) -> [ChatMessage] {
         messagesReadCounts[conversation, default: 0] += 1

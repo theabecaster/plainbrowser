@@ -26,6 +26,9 @@ extension MessagesEngine {
             }
             wake.yield()
         } else {
+            if s.draining, s.countdownHoldRetryOwed {
+                s.drainAgain = true
+            }
             wakeOutbox()
         }
         if streamTask == nil {

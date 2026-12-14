@@ -5,6 +5,7 @@ import XCTest
 /// the sheet and acts on the tapped control in the same tap (focusing a text field or activating a
 /// button), instead of only closing the sheet. Wide screens only (the Duo's inner screen, an iPad);
 /// elsewhere it skips.
+/// Captures: scripts/matrix.sh --rows duo-inner,ipad-pro-land -only-testing:PlainUITests/SidePaneSheetTapTests
 @MainActor
 final class SidePaneSheetTapTests: XCTestCase {
     override func setUp() async throws {
@@ -29,6 +30,9 @@ final class SidePaneSheetTapTests: XCTestCase {
             waitUntil(timeout: 5) { !searchRows.exists },
             "search.rows did not disappear after tapping chat.composer.field"
         )
+
+        composerField.waitForStableFrame()
+        shot("pane-tap-1-field")
     }
 
     func testOneTapOnAPaneControlClosesTheSheetAndActs() throws {
@@ -62,6 +66,9 @@ final class SidePaneSheetTapTests: XCTestCase {
             waitUntil(timeout: 5) { historyEmpty.exists || historySearch.exists },
             "History content did not appear in the side pane from the single tap"
         )
+
+        historySegment.waitForStableFrame()
+        shot("pane-tap-2-control")
     }
 
     private func launchWithPaneAndStartPageSearchSheet() throws -> (
@@ -107,7 +114,20 @@ final class SidePaneSheetTapTests: XCTestCase {
 
         searchField.waitForStableFrame()
         composerField.waitForStableFrame()
+        shot("pane-tap-0-sheet-up")
         return (app, searchField, searchRows, composerField)
+    }
+
+    private func shot(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 }
 #endif

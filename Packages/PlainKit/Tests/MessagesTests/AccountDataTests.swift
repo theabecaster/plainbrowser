@@ -3266,6 +3266,7 @@ import Testing
             return ready && id == catAccountID
         }
         #expect(try await relaunched.engine.readPendingSignOutIDs().isEmpty)
+        #expect(await server.historyUploadAttempts.contains(outID) == false)
 
         // Re-enable history uploads and settle any ended-token sign-out and live flush work.
         await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
@@ -3297,6 +3298,7 @@ import Testing
         let dirNames = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         #expect(!dirNames.contains { $0.hasPrefix("signout-") && $0.hasSuffix(".json") })
 
+        #expect(await server.historyUploadAttempts.contains(outID) == false)
         let allHistory = await server.history
         #expect(allHistory.values.allSatisfy { records in !records.contains { $0.id == outID } })
         #expect(await logHolds(outText, of: "ana", keys: anaKeys) == false)

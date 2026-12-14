@@ -245,7 +245,7 @@ extension MessagesEngine {
     /// fetched or answered for a signal (protocol §8, §9 `typing`).
     func handleTyping(_ event: Wire.TypingEvent) async {
         guard let own, event.senderAccount != own.account,
-              let prekeyID = try? event.prekeyID.id16(), let prekey = try? config.secrets.prekey(prekeyID),
+              let prekeyID = try? event.prekeyID.id16(), let prekey = cachedPrekey(prekeyID),
               let sealed = try? event.sealed(),
               let plaintext = try? Envelope.open(sealed, prekey: prekey, recipientAccount: own.account, recipientDevice: own.device)
         else { return }

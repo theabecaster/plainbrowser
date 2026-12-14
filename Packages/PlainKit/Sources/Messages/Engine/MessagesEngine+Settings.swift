@@ -41,14 +41,39 @@ extension MessagesEngine {
         struct Written: Decodable, Sendable { let revision: UInt64 }
     }
 
+    /// Clears cached account key / data keys (called on key change, join, replace, revoke, or pin change).
+    func invalidateAccountKeyCache() {
+        current.cachedAccountKey = nil
+        current.dataKeys = nil
+    }
+
+    /// Reads an active private prekey from the session cache, falling back to Keychain once per id.
+    func cachedPrekey(_ id: ID16) -> PrekeyPrivate? {
+        guard let s = scope else { return nil }
+        if let hit = s.prekeyCache[id] { return hit }
+        guard let loaded = try? config.secrets.prekey(id) else { return nil }
+        s.prekeyCache[id] = loaded
+        return loaded
+    }
+
     /// The keys this device opens and seals the account's data with: its account key, while it is
     /// the key of the account's list as this device pinned it.
     func accountDataKeys() -> AccountData.Keys? {
-        guard let own, let key = ownAccountKey(own.account) else { return nil }
-        if let pinned = trust[own.account]?.head.list.accountKey, pinned != key.publicKey { return nil }
-        if let cached = dataKeys, cached.account == own.account, cached.keyID == AccountData.keyID(accountKey: key.publicKey) { return cached }
+        guard let s = scope, let own = s.own else { return nil }
+        let pinned = s.trust[own.account]?.head.list.accountKey
+        // Fast path: cached keys already match this account and its current pinned key (no Keychain XPC).
+        if let cached = s.dataKeys, cached.account == own.account {
+            if let pinned {
+                if cached.keyID == AccountData.keyID(accountKey: pinned) { return cached }
+            } else if let cachedKey = s.cachedAccountKey, cachedKey.account == own.account,
+                      cached.keyID == AccountData.keyID(accountKey: cachedKey.key.publicKey) {
+                return cached
+            }
+        }
+        guard let key = ownAccountKey(own.account) else { return nil }
+        if let pinned, pinned != key.publicKey { return nil }
         let keys = AccountData.Keys(key, account: own.account)
-        dataKeys = keys
+        s.dataKeys = keys
         return keys
     }
 

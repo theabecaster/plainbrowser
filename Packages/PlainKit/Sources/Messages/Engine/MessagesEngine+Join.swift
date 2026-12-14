@@ -362,6 +362,7 @@ extension MessagesEngine {
             }
             try keepAsideBeforeReplacing(account, with: key)
             try config.secrets.storeJoined(key, account: account)
+            invalidateAccountKeyCache()
         } catch let error as APIError where error.isUnknownOutcome || error.status == 429 || (error.status ?? 0) >= 500 {
             return nil
         } catch {
@@ -806,6 +807,7 @@ extension MessagesEngine {
     /// `saveSession()` write (`joinRevoked` + drop checkpoint), falls back to immediate deletion or
     /// a forget note if that write fails, and then tries physical deletion via `forgetJoinedKey`.
     func revokeJoinedKey(reason: MessagesSessionEnd? = nil) {
+        invalidateAccountKeyCache()
         guard let s = scope, let stored = s.stored else { return }
         let account = ID16(uuidString: stored.accountID)
         let hasCheckpoint = stored.joinCheckpointVersion != nil || stored.joinCheckpointHash != nil || stored.joinCheckpointKey != nil
@@ -1214,7 +1216,18 @@ extension MessagesEngine {
     /// This device's account key: the one that signs the list it pinned, from iCloud Keychain or
     /// its own copy (joined or made); without a pin, iCloud Keychain's, else its own.
     func ownAccountKey(_ account: ID16) -> AccountKey? {
-        (try? readOwnAccountKey(account)) ?? nil
+        if let s = scope, let cached = s.cachedAccountKey, cached.account == account {
+            let pinned = s.trust[account]?.head.list.accountKey
+            if pinned == nil || pinned == cached.key.publicKey { return cached.key }
+        }
+        guard let key = (try? readOwnAccountKey(account)) ?? nil else { return nil }
+        if let s = scope, s.own?.account == account {
+            let pinned = s.trust[account]?.head.list.accountKey
+            if pinned == nil || pinned == key.publicKey {
+                s.cachedAccountKey = (account, key)
+            }
+        }
+        return key
     }
 
     /// This device's account key that signs `wanted`: the iCloud Keychain copy or this device's

@@ -356,6 +356,9 @@ final class MessagesStore: Sendable {
                 CREATE INDEX comment_mention_on_recipient ON comment_mention(recipient_account, created_at);
                 """)
         }
+        m.registerMigration("perf_message_indexes") { db in
+            try db.execute(sql: MessagesSchema.perfMessageIndexes)
+        }
         return m
     }
 

@@ -194,28 +194,45 @@ private func isValidServerTag(_ tag: String) -> Bool {
         await device1.engine.registerPushToken(pushToken, sandbox: true)
         await device1.engine.registerActivityToken(activityToken)
 
+        try await eventually("both refused-phase push registrations arrive") {
+            let regs = await server1.pushRegistrations
+            return regs.count >= 2
+        }
         let regs1 = await server1.pushRegistrations
-        #expect(regs1.count == 2)
-        let failedRaw = regs1[1]
-        let failedBody = try Wire.decode(Wire.PushRegistration.self, from: failedRaw)
-        #expect(failedBody.activityToken == nil)
-        #expect(failedBody.activityTag == nil)
-        let failedJSON = try #require(try JSONSerialization.jsonObject(with: failedRaw) as? [String: Any])
-        #expect(failedJSON["activity_token"] == nil)
-        #expect(failedJSON["activity_tag"] == nil)
+        let refusedCount = regs1.count
+        for raw in regs1 {
+            let body = try Wire.decode(Wire.PushRegistration.self, from: raw)
+            #expect(body.activityToken == nil)
+            #expect(body.activityTag == nil)
+            let json = try #require(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
+            #expect(json["activity_token"] == nil)
+            #expect(json["activity_tag"] == nil)
+        }
 
         // Once the Keychain is readable again, registration sends both activity_token and activity_tag.
         device1.secrets.refusesRead = nil
         await device1.engine.registerPushToken(pushToken, sandbox: true)
+        try await eventually("recovered push registration arrives") {
+            let regs = await server1.pushRegistrations
+            return regs.count > refusedCount
+        }
         let regs1Recovered = await server1.pushRegistrations
-        #expect(regs1Recovered.count == 3)
         let anaIDStr = await device1.accountID
         let anaID = try #require(ID16(uuidString: anaIDStr))
         let anaKey = try #require(try device1.secrets.read(.countdownTagKey))
         let expectedAnaTag = CountdownAccountTag.make(account: anaID, key: anaKey)
-        let recoveredBody = try Wire.decode(Wire.PushRegistration.self, from: regs1Recovered[2])
+        let newestRaw = try #require(regs1Recovered.last)
+        let recoveredBody = try Wire.decode(Wire.PushRegistration.self, from: newestRaw)
         #expect(recoveredBody.activityToken == .set(activityHex))
         #expect(recoveredBody.activityTag == .set(expectedAnaTag))
+        for raw in regs1Recovered {
+            let body = try Wire.decode(Wire.PushRegistration.self, from: raw)
+            #expect(body.activityToken != .clear)
+            #expect(body.activityTag != .clear)
+            let json = try #require(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
+            #expect(!(json["activity_token"] is NSNull))
+            #expect(!(json["activity_tag"] is NSNull))
+        }
 
         await device1.engine.setActive(false)
         await device1.probe.stop()

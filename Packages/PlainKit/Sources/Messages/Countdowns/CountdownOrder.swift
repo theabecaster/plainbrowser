@@ -356,4 +356,39 @@ public enum CountdownOrder {
             clearStop: clearStop
         )
     }
+
+    /// Picks the single countdown action eligible to dispatch next for an account, or `nil` when
+    /// countdown dispatch must wait:
+    /// - Sampled-clock gate (G2): returns `nil` while `sampledServerNowMs == nil`.
+    /// - One at a time: returns `nil` while any action for the account is `.inFlight`.
+    /// - Strict `lc` order: examines the lowest-`lc` action with `sentState == .queued`.
+    /// - Unread hold barrier: returns `nil` when that lowest-`lc` queued action has `unread == true`,
+    ///   holding both it and every higher-`lc` action until promotion.
+    /// Port of `.dispatch` guard (`Reducer.swift:322-325`).
+    public static func nextDispatchableAction(
+        actions: [CountdownActionRecord],
+        sampledServerNowMs: UInt64?
+    ) -> CountdownActionRecord? {
+        guard sampledServerNowMs != nil else { return nil }
+        guard !actions.contains(where: { $0.sentState == .inFlight }) else { return nil }
+        let ordered = actions.sorted { $0.lc < $1.lc }
+        guard let next = ordered.first(where: { $0.sentState == .queued }) else { return nil }
+        guard !next.unread else { return nil }
+        return next
+    }
+
+    /// Decides at outbox dispatch whether a queued countdown action must be marked `.dropped` and
+    /// never sent (§14 T24, R11; ports `Reducer.swift:1315`, and also drops when a held countdown
+    /// is no longer running — e.g. cancelled/replaced/unsent).
+    /// Post-end plain reactions (`action.postEnd == true`) are exempt so they still send after zero.
+    public static func shouldDropAtDispatch(
+        action: CountdownActionRecord,
+        fold: CountdownOrderFold,
+        sampledServerNowMs: UInt64?
+    ) -> Bool {
+        guard fold.held, !action.postEnd else { return false }
+        if fold.state != .running { return true }
+        guard let now = sampledServerNowMs else { return false }
+        return now >= fold.endServerMs
+    }
 }

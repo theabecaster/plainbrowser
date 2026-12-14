@@ -256,6 +256,23 @@ actor FakeServer: MessagesTransport {
     /// The countdown members bundles carried (countdowns tier B), in order: "start:<key>:<s>",
     /// "add:<key>:<s>", "cancel:<key>", "unsend:<key>".
     private(set) var countdownMembers: [String] = []
+    /// Client IDs of every `POST /v1/bundles` request in arrival order (recorded before holds).
+    private(set) var postedBundleClientIDs: [ID16] = []
+    /// Whether HTTP responses include an IMF-fixdate `Date` header from `nowMs()`.
+    var sendsDateHeader = true
+    func setSendsDateHeader(_ on: Bool) { sendsDateHeader = on }
+    /// Accounts whose own-device self-copy envelopes from `POST /v1/bundles` are buffered until
+    /// `flushHeldSelfCopies()` is called (Q3 tests).
+    private var holdSelfCopiesForAccounts: Set<String> = []
+    private var heldSelfCopyRows: [(device: ID16, row: [String: Any])] = []
+    func setHoldSelfCopies(of name: String, _ hold: Bool) {
+        if hold { holdSelfCopiesForAccounts.insert(name) } else { holdSelfCopiesForAccounts.remove(name) }
+    }
+    func flushHeldSelfCopies() {
+        let rows = heldSelfCopyRows
+        heldSelfCopyRows.removeAll()
+        for item in rows { enqueue(item.row, to: item.device) }
+    }
     private var dedupHashes: [String: Data] = [:]
     /// Every sealed envelope's bytes, to show no plaintext leaves a device.
     private(set) var ciphertexts: [Data] = []
@@ -305,6 +322,13 @@ actor FakeServer: MessagesTransport {
     private var heldPaths: [String: String?] = [:]
     private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
     func hold(_ path: String, of name: String? = nil) { heldPaths[path] = name }
+    /// Resumes one held request waiting on `path` while keeping the hold active for future ones.
+    func releaseOne(_ path: String) {
+        guard var list = waiting[path], !list.isEmpty else { return }
+        let first = list.removeFirst()
+        waiting[path] = list
+        first.resume()
+    }
     func release(_ path: String) {
         heldPaths[path] = nil
         for c in waiting.removeValue(forKey: path) ?? [] { c.resume() }
@@ -682,6 +706,10 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if method == "POST", path == "/v1/bundles", let body = request.httpBody,
+           let bundle = try? Wire.decode(Wire.BundleRequest.self, from: body) {
+            postedBundleClientIDs.append(bundle.clientID)
+        }
         if let raw = rawAnswers[path] {
             return (raw, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
         }
@@ -752,9 +780,18 @@ actor FakeServer: MessagesTransport {
         return respond(request, status, body)
     }
 
+    private func dateHeaderFields() -> [String: String]? {
+        guard sendsDateHeader else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return ["Date": formatter.string(from: Date(timeIntervalSince1970: Double(nowMs()) / 1000.0))]
+    }
+
     private func respond(_ request: URLRequest, _ status: Int, _ body: Any?) -> (Data, HTTPURLResponse) {
         let data = (body as? Data) ?? body.flatMap { try? JSONSerialization.data(withJSONObject: $0) } ?? Data()
-        return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!)
+        return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: dateHeaderFields())!)
     }
 
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
@@ -788,7 +825,7 @@ actor FakeServer: MessagesTransport {
         for row in queues[device] ?? [] where (row["q"] as? UInt64 ?? 0) > after {
             continuation.yield(event("row", row, id: row["q"] as? UInt64))
         }
-        return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!, stream)
+        return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: dateHeaderFields())!, stream)
     }
 
     private func event(_ name: String, _ data: [String: Any], id: UInt64?) -> Data {
@@ -1292,12 +1329,17 @@ actor FakeServer: MessagesTransport {
             let at = nowMs()
             for e in bundle.envelopes {
                 ciphertexts.append(e.ct.data)
-                enqueue([
+                let envelopeRow: [String: Any] = [
                     "kind": "envelope", "seq": conversation.seq, "at": at, "conversation_id": bundle.conversationID.uuidString,
                     "sender_account": me.id.uuidString, "sender_device": device.uuidString, "client_id": bundle.clientID.uuidString,
                     "class": e.envelopeClass.wireName, "notify": e.notify.wireName, "retract_seq": bundle.retractSeq as Any? ?? NSNull(),
                     "prekey_id": Base64URL.encode(e.prekeyID.data), "enc": Base64URL.encode(e.enc.data), "ct": Base64URL.encode(e.ct.data),
-                ], to: e.deviceID)
+                ]
+                if e.deviceID == device, holdSelfCopiesForAccounts.contains(session.name) {
+                    heldSelfCopyRows.append((device: e.deviceID, row: envelopeRow))
+                } else {
+                    enqueue(envelopeRow, to: e.deviceID)
+                }
             }
             let answer: [String: Any] = ["seq": conversation.seq, "accepted_at": at, "duplicate": false]
             dedup[key] = answer

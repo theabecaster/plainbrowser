@@ -16,7 +16,11 @@ enum StoredCountdownEvent: Int64 {
 
 extension MessagesEngine {
     /// Server now, ms (chat-timer-plan §14 G2): the engine's clock until the server's `Date` came.
-    var serverNowMs: UInt64 { ServerTime.shared.now(wallMs: nowMs) }
+    var serverNowMs: UInt64 { config.serverTime.now(wallMs: nowMs) }
+
+    /// Sampled monotonic server now, ms, or `nil` before the first server sample in this boot
+    /// session (§14 G2: never substitutes wall clock).
+    var sampledServerNowMs: UInt64? { config.serverTime.sampledNowMs(wallMs: nowMs) }
 
     // MARK: Storing (inside the apply or send transaction)
 
@@ -335,35 +339,100 @@ extension MessagesEngine {
         return out
     }
 
-    /// Drops `item` when it is a countdown answer whose countdown stopped before it could leave:
-    /// the outbox row and its local reaction go (code review B2 #3), and any matching
-    /// `countdown_action` row is marked `.dropped`. True when dropped.
-    func dropExpiredAnswer(_ item: OutboxItem) async -> Bool {
-        guard item.kind == .reaction, let store, let me = own?.account.uuidString,
-              case .reaction(_, _, let emoji, let remove)? = try? Body.parse(item.content.body),
-              CountdownBody.answer(inBody: item.content.body, emoji: emoji, remove: remove) != nil
-        else { return false }
-        let now = serverNowMs
-        let dropped = try? await store.write { db -> Bool in
-            guard let message = try item.message(in: db),
-                  let read = try Self.readCountdowns([message], conversationRow: item.conversationRow, me: me, in: db)[message],
-                  let state = read.state, !state.isRunning(now: now)
-            else { return false }
-            try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
-            try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
-            try CountdownActionStore.updateSentStateByClientID(clientID: item.clientID, sentState: .dropped, in: db)
-            return true
+    enum CountdownDispatchCheck: Sendable {
+        case proceed
+        case dropped
+        case hold
+    }
+
+    /// Runs the dispatch end/cancel check for an unsealed countdown action (`CountdownOrder.shouldDropAtDispatch`).
+    /// When dropped, transitions `countdown_action.sent_state` to `.dropped` via `CountdownActionStore`
+    /// and removes the outbox row (leaving `countdown_action` intact so pre-end `moment < end` stands).
+    func checkCountdownDispatch(_ item: OutboxItem, actionLc: Int64) async -> CountdownDispatchCheck {
+        guard let store, let own else { return .hold }
+        guard let sampledNow = sampledServerNowMs else { return .hold }
+        guard let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false), !accountTag.isEmpty else {
+            return .hold
         }
-        guard dropped == true else { return false }
-        emit(.messagesChanged(conversationID: item.conversation.uuidString))
-        notifyCountdownDrained()
-        return true
+        let ownAccount = own.account
+        let ownDevice = own.device
+        let result = try? await store.write { db -> CountdownDispatchCheck in
+            guard let stored = try CountdownActionStore.readStoredAction(
+                accountTag: accountTag,
+                lc: actionLc,
+                in: db
+            ) else {
+                return .proceed
+            }
+            guard !stored.action.unread, stored.action.sentState == .queued else {
+                return .hold
+            }
+            if let lookup = try Self.lookupCountdownForOrder(
+                key: stored.action.key,
+                ownAccount: ownAccount,
+                ownDevice: ownDevice,
+                accountTag: accountTag,
+                sampledNow: sampledNow,
+                in: db
+            ),
+               CountdownOrder.shouldDropAtDispatch(
+                   action: stored.action,
+                   fold: lookup.orderFold,
+                   sampledServerNowMs: sampledNow
+               )
+            {
+                try CountdownActionStore.updateSentState(
+                    accountTag: accountTag,
+                    lc: actionLc,
+                    sentState: .dropped,
+                    in: db
+                )
+                try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
+                return .dropped
+            }
+            return .proceed
+        }
+        guard let result else { return .hold }
+        if result == .dropped {
+            emit(.messagesChanged(conversationID: item.conversation.uuidString))
+            notifyCountdownDrained()
+        }
+        return result
+    }
+
+    /// Transitions a queued held countdown action to `.inFlight` right before sealing/posting.
+    func markCountdownActionInFlight(_ item: OutboxItem, actionLc: Int64) async -> Bool {
+        guard let store,
+              let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false),
+              !accountTag.isEmpty
+        else { return false }
+        let marked = try? await store.write { db -> Bool in
+            try CountdownActionStore.markInFlight(accountTag: accountTag, lc: actionLc, in: db)
+        }
+        return marked == true
+    }
+
+    /// Moves an `.inFlight` countdown action back to `.queued` when a send attempt stops or fails
+    /// without a permanent refusal. Returns true when the store write succeeded (or no store exists).
+    @discardableResult
+    func resetCountdownActionInFlight(_ item: OutboxItem, actionLc: Int64) async -> Bool {
+        guard let store else { return true }
+        let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false)
+        return (try? await store.write { db -> Bool in
+            try CountdownActionStore.resetActionInFlightToQueued(
+                accountTag: accountTag,
+                lc: actionLc,
+                clientID: item.clientID,
+                in: db
+            )
+        }) != nil
     }
 
     /// The conversation's view of a countdown (`MessageCountdown`), at server time `now`.
     nonisolated static func countdownItem(
-        _ read: CountdownRead, me: String, now: UInt64, wall: (UInt64) -> UInt64, people: [String: MessageItem.Sender],
-        members: Set<String>
+        _ read: CountdownRead, me: String, now: UInt64, sampledNow: UInt64? = nil, wall: (UInt64) -> UInt64,
+        people: [String: MessageItem.Sender], members: Set<String>
     ) -> MessageCountdown? {
         let isMine = read.sender.uuidString == me
         // Own and on its way: provisional, from the tap (§14 P1).
@@ -412,7 +481,7 @@ extension MessagesEngine {
                 actions: read.actions,
                 cutLc: read.cutLc,
                 fold: orderFold,
-                serverNowMs: now
+                serverNowMs: sampledNow
             ).answer.countdownAnswer
         } else if let meID = ID16(uuidString: me) {
             mine = phase == .running ? read.myAnswer : state.answers[meID]
@@ -523,17 +592,27 @@ extension MessagesEngine {
             throw MessagesError.notSignedIn
         }
         let now = nowMs
-        let serverNow = serverNowMs
-        let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
+        let sampledNow = sampledServerNowMs
         let tappedAtMs = sampledNow ?? now
         let client = Identifiers.makeClientID(nowMs: now)
         let me = own.account
+        let ownDevice = own.device
         let accountTag = initialAccountTag
         let outcome = try await store.write { db -> MessagesError? in
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db), ref.author != me, ref.state != .unsent
             else { return .notAllowed }
-            guard let read = try Self.readCountdowns([ref.rowID], conversationRow: ref.conversationRow, me: me.uuidString, in: db)[ref.rowID],
-                  let state = read.state, state.isRunning(now: serverNow)
+            guard let read = try Self.readCountdowns(
+                [ref.rowID],
+                conversationRow: ref.conversationRow,
+                me: me.uuidString,
+                ownDevice: ownDevice,
+                accountTag: accountTag,
+                serverNowMs: sampledNow,
+                in: db
+            )[ref.rowID],
+                  let state = read.state,
+                  let orderFold = read.orderFold,
+                  CountdownOrder.notEnded(fold: orderFold, serverNowMs: sampledNow)
             else { return .notAllowed }
             let reactor = try db.contactID(me, nowMs: now)
             let existing = try Row.fetchOne(db, sql: "SELECT emoji, seq FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [ref.rowID, reactor])
@@ -797,7 +876,7 @@ extension MessagesEngine {
               !conversationServerID.isEmpty
         else { return }
         let now = nowMs
-        let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
+        let sampledNow = sampledServerNowMs
         let provisionalAtMs: UInt64? = sampledNow == nil ? now : nil
         let expiresAtMs = CountdownActionStore.unreadAndCutExpiresAtMs(from: sampledNow ?? now)
         let cut = CountdownJournalCut(
@@ -852,7 +931,7 @@ extension MessagesEngine {
               !senderAccountID.isEmpty
         else { return }
         let now = nowMs
-        let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
+        let sampledNow = sampledServerNowMs
         let provisionalAtMs: UInt64? = sampledNow == nil ? now : nil
         let expiresAtMs = CountdownActionStore.unreadAndCutExpiresAtMs(from: sampledNow ?? now)
         let cut = CountdownJournalCut(
@@ -912,7 +991,7 @@ extension MessagesEngine {
                     nextLc: nextLc
                 ) else { break }
                 let now = nowMs
-                let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
+                let sampledNow = sampledServerNowMs
                 let provisionalAtMs: UInt64? = sampledNow == nil ? now : nil
                 let expiresAtMs = CountdownActionStore.unreadAndCutExpiresAtMs(from: sampledNow ?? now)
                 let cut = CountdownJournalCut(
@@ -976,8 +1055,7 @@ extension MessagesEngine {
         guard currentTag == accountTag else { return .ownershipMismatch }
         let isSignedIn = !countdownEffectsStore.isSignOutOpenSync(for: accountTag)
         let now = nowMs
-        let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
-        let tappedAtMs = sampledNow ?? now
+        let sampledNow = sampledServerNowMs
         let ownAccount = own.account
         let ownDevice = own.device
         let actionClientID = Identifiers.makeClientID(nowMs: now)
@@ -1076,12 +1154,16 @@ extension MessagesEngine {
                             in: db
                         )
                     }
+                    // Q7: `tapped_at_ms` holds `sampledNow ?? wallNow` only for the G12 retention
+                    // deadline; `action.momentServerMs` stays `nil` when unsampled and is never
+                    // filled from `tapped_at_ms`.
+                    let tapTappedAtMs = tap.momentServerMs ?? sampledNow ?? tap.tappedWallMs
                     let insertResult = try CountdownActionStore.drainInsert(
                         CountdownDrainInsertRequest(
                             accountTag: accountTag,
                             action: action,
                             clientID: actionClientID,
-                            tappedAtMs: tappedAtMs,
+                            tappedAtMs: tapTappedAtMs,
                             heldEndServerMs: lookup?.heldEndServerMs,
                             outbox: outboxPayload,
                             clearStop: clearStop,
@@ -1970,12 +2052,13 @@ extension MessagesEngine {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return [] }
         let me = own.account.uuidString
         let now = serverNowMs
+        let sampledNow = sampledServerNowMs
         return (try? await store.read { db -> [String] in
             guard let row = try db.conversationRowID(conversation) else { return [] }
             let ids = try Int64.fetchAll(db, sql: "SELECT message_id FROM countdown WHERE conversation_id = ? AND void = 0", arguments: [row])
             guard let read = try Self.readCountdowns(ids, conversationRow: row, me: me, in: db).values.first(where: { $0.key == key }) else { return [] }
             let (people, members) = try Self.countdownPeople(conversationRow: row, me: me, in: db)
-            return Self.countdownItem(read, me: me, now: now, wall: { $0 }, people: people, members: members)?.nudgeHandles ?? []
+            return Self.countdownItem(read, me: me, now: now, sampledNow: sampledNow, wall: { $0 }, people: people, members: members)?.nudgeHandles ?? []
         }) ?? []
     }
 

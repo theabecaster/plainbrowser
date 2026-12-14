@@ -27,6 +27,7 @@ public final class ServerTime: @unchecked Sendable {
     private var highWaterMarkMs: UInt64 = 0
     private var highWaterBoot: Int64?
     private var onSampleHandler: (@Sendable () -> Void)?
+    private var sampleObservers: [UUID: @Sendable () -> Void] = [:]
 
     /// The continuous clock, ns: it runs through sleep and never jumps with the wall clock.
     public static var continuousNs: UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC) }
@@ -63,6 +64,21 @@ public final class ServerTime: @unchecked Sendable {
         set { lock.withLock { onSampleHandler = newValue } }
     }
 
+    /// Registers an additional sample observer invoked outside `ServerTime`'s lock whenever a
+    /// valid server time sample is observed. Register off the main thread so the main actor never
+    /// acquires `ServerTime`'s lock.
+    @discardableResult
+    public func addSampleObserver(_ handler: @escaping @Sendable () -> Void) -> UUID {
+        let id = UUID()
+        lock.withLock { sampleObservers[id] = handler }
+        return id
+    }
+
+    /// Removes a sample observer previously registered via `addSampleObserver(_:)`.
+    public func removeSampleObserver(_ id: UUID) {
+        lock.withLock { _ = sampleObservers.removeValue(forKey: id) }
+    }
+
     /// Takes the server's `Date` header of a response, if it has one.
     public func observe(_ response: HTTPURLResponse) {
         guard let value = response.value(forHTTPHeaderField: "Date"),
@@ -76,7 +92,7 @@ public final class ServerTime: @unchecked Sendable {
     public func observe(serverMs: UInt64) {
         let nowNs = continuousSource()
         let boot = bootSource()
-        let callback: (@Sendable () -> Void)? = lock.withLock {
+        let (callback, observers): ((@Sendable () -> Void)?, [@Sendable () -> Void]) = lock.withLock {
             clock.observe(ServerClock.Sample(serverMs: serverMs, continuousNs: nowNs, boot: UInt64(max(0, boot))))
             if highWaterBoot != boot {
                 sample = nil
@@ -93,9 +109,12 @@ public final class ServerTime: @unchecked Sendable {
             if serverMs > highWaterMarkMs {
                 highWaterMarkMs = serverMs
             }
-            return onSampleHandler
+            return (onSampleHandler, Array(sampleObservers.values))
         }
         callback?()
+        for observer in observers {
+            observer()
+        }
     }
 
     /// Monotonic server time in milliseconds for the current boot session, or `nil` before the

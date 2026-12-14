@@ -371,7 +371,7 @@ extension MessagesEngine {
         }
 
         enum Stored { case unknownConversation, declined, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
-        let sampledServerNow = ServerTime.shared.sampledNowMs()
+        let sampledServerNow = sampledServerNowMs
         // The bubble and its outbox row commit together, so a quit can neither lose the send nor
         // leave a bubble that never goes.
         // Not stored: false, and the caller keeps the words (the composer, a notification's
@@ -713,7 +713,7 @@ extension MessagesEngine {
     func react(emoji: String?, messageID: String, conversationID: String) async throws {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
-        let sampledNow = ServerTime.shared.sampledNowMs(wallMs: now)
+        let sampledNow = sampledServerNowMs
         let tappedAtMs = sampledNow ?? now
         let client = Identifiers.makeClientID(nowMs: now)
         let one = emoji.flatMap { $0.first.map(String.init) }

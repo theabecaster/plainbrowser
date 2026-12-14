@@ -46,6 +46,9 @@ struct MessagesEngineConfiguration: Sendable {
     /// Optional App Group countdowns folder backing `CountdownIntakeJournal` (tests/app wiring;
     /// `nil` leaves no journal attached until `attachCountdownIntakeJournal(_:)` is called).
     var countdownJournalDirectory: URL? = nil
+    /// Server-time sampler used by this engine (tests inject an isolated instance so unsampled
+    /// clock tests never race with `ServerTime.shared`).
+    var serverTime: ServerTime = .shared
 }
 
 /// A signed prekey an enrollment sent, kept until the answer is known: when the answer was lost
@@ -257,6 +260,12 @@ actor MessagesEngine: MessagesBackend {
     var streamRun = 0
     var outboxTask: Task<Void, Never>?
     var outboxWake: AsyncStream<Void>.Continuation?
+    /// Observer registered on `config.serverTime` only while a queued countdown action waits on an
+    /// unsampled clock (§14 G2), waking the outbox off the main thread when the first sample arrives.
+    var serverTimeObserverID: UUID?
+    /// Set when a write failure prevented resetting an `.inFlight` countdown action to `.queued`,
+    /// so `endOutboxRest` clears it before waking the outbox again.
+    var needsCountdownInFlightReset = false
     /// A run of `flushReports` is under way: a reconnect does not start a second.
     var flushingReports = false
     /// Reports being posted now, by id: the sheet's send and a flush never post the same one.
@@ -716,6 +725,9 @@ actor MessagesEngine: MessagesBackend {
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 
     deinit {
+        if let observerID = serverTimeObserverID {
+            config.serverTime.removeSampleObserver(observerID)
+        }
         // A listener never holds the engine; the engine ends its listeners.
         for c in continuations.values { c.finish() }
         for c in scanContinuations.values { c.finish() }
@@ -729,7 +741,12 @@ actor MessagesEngine: MessagesBackend {
         self.config = config
         apiBaseURL = config.baseURL ?? config.server.apiBaseURL
         clientHeader = config.clientHeader
-        api = MessagesAPI(baseURL: config.baseURL ?? config.server.apiBaseURL, clientHeader: config.clientHeader, transport: config.transport)
+        api = MessagesAPI(
+            baseURL: config.baseURL ?? config.server.apiBaseURL,
+            clientHeader: config.clientHeader,
+            transport: config.transport,
+            serverTime: config.serverTime
+        )
         countdownEffectsStore = CountdownAccountEffectsStore(storeDirectory: config.directory)
         countdownIntakeJournal = config.countdownJournalDirectory.map { CountdownIntakeJournal(directory: $0) }
     }
@@ -1002,6 +1019,7 @@ actor MessagesEngine: MessagesBackend {
             streamTask = nil
             visibleTask?.cancel()
             visibleTask = nil
+            disarmServerTimeObserverForOutbox()
             setConnection(.offline)
         }
     }
@@ -1247,6 +1265,7 @@ actor MessagesEngine: MessagesBackend {
         outboxTask = nil
         outboxWake?.finish()
         outboxWake = nil
+        disarmServerTimeObserverForOutbox()
         visibleTask?.cancel()
         visibleTask = nil
         setConnection(.offline)

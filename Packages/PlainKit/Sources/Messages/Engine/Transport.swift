@@ -147,6 +147,7 @@ final class URLSessionTransport: MessagesTransport {
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
         let (bytes, response) = try await streamSession.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        ServerTime.shared.observe(http)
         let chunks = AsyncThrowingStream<Data, any Error> { continuation in
             let task = Task {
                 do {

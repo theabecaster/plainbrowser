@@ -365,8 +365,19 @@ extension MessagesEngine {
         let now = nowMs
         // Countdowns read against server time, shown on this phone's clock (chat-timer-plan §14 G2).
         let serverNow = serverNowMs
+        let sampledNow = sampledServerNowMs
         let wallNow = now
-        let wall: @Sendable (UInt64) -> UInt64 = { ServerTime.shared.wallTime(ofServer: $0, wallMs: wallNow) }
+        // HTTP `Date` headers have whole-second resolution, so an in-sync clock naturally differs by
+        // up to ~1 s between responses. Apply the wall-clock shift only when server and wall clocks
+        // genuinely diverge (beyond `CountdownChoices.dueWindowMs`, §13.4's 2 s tolerance) so a
+        // countdown's displayed end never jitters on every response.
+        let skewMs: UInt64 = serverNow >= wallNow ? serverNow - wallNow : wallNow - serverNow
+        let shift: Bool = skewMs > CountdownChoices.dueWindowMs
+        let wall: @Sendable (UInt64) -> UInt64 = { serverMs in
+            guard shift else { return serverMs }
+            if serverMs >= serverNow { return wallNow + (serverMs - serverNow) }
+            return wallNow - min(wallNow, serverNow - serverMs)
+        }
         let attachments = attachmentsFolder()
         let waits = waitsSQL()
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
@@ -462,7 +473,7 @@ extension MessagesEngine {
                 ownDevice: ownDevice,
                 accountTag: accountTag,
                 journalEntries: journalEntries,
-                serverNowMs: serverNow,
+                serverNowMs: sampledNow,
                 in: db
             )
             // Change messages (+5, cancel) on this page: drawn as a line only when their countdown's
@@ -655,7 +666,7 @@ extension MessagesEngine {
                 if state != .unsent { items[items.count - 1].countdownChange = changes[rowID] }
                 if state != .unsent, let read = countdowns[rowID] {
                     items[items.count - 1].countdown = Self.countdownItem(
-                        read, me: me, now: serverNow, wall: wall, people: countdownPeople, members: countdownMembers
+                        read, me: me, now: serverNow, sampledNow: sampledNow, wall: wall, people: countdownPeople, members: countdownMembers
                     )
                 }
                 if state != .unsent, r["mentions"] as String? != nil {

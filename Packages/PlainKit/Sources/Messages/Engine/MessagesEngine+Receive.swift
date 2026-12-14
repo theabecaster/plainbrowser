@@ -89,6 +89,9 @@ extension MessagesEngine {
             var statusChecked = false
             do {
                 let (response, chunks) = try await config.transport.stream(for: request)
+                if config.serverTime !== ServerTime.shared {
+                    config.serverTime.observe(response)
+                }
                 if response.statusCode == 200 {
                     openedAt = nowMs
                     // Subscribed, then read again: a history upload announced after the read above

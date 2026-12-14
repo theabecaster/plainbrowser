@@ -211,7 +211,7 @@ enum CountdownActionStore {
         switch state {
         case .queued: (0, nil)
         case .inFlight: (1, nil)
-        case .sent(let seq): (2, Int64(clamping: seq))
+        case .sent(let seq): (2, seq > 0 ? Int64(clamping: seq) : nil)
         case .refused: (3, nil)
         case .dropped: (4, nil)
         case .ignored: (5, nil)
@@ -504,6 +504,127 @@ enum CountdownActionStore {
                 arguments: [encoded.raw, encoded.seq, clientID.bytes]
             )
         }
+    }
+
+    nonisolated static func readStoredAction(
+        accountTag: String,
+        lc: Int64,
+        in db: Database
+    ) throws -> CountdownStoredAction? {
+        guard !accountTag.isEmpty else { return nil }
+        guard let row = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT lc, key, client_id, value, moment_ms, tapped_at_ms,
+                  sent_state, sent_seq, post_end, unread, from_row, expires_at_ms,
+                  target_conversation_id, target_sender, target_client_id
+                FROM countdown_action
+                WHERE account_tag = ? AND lc = ?
+                """,
+            arguments: [accountTag, lc]
+        ) else {
+            return nil
+        }
+        return decodeStoredAction(from: row)
+    }
+
+    /// Reads every active countdown action (`sent_state IN (0, 1)`) for `accountTag` in ascending
+    /// `lc` order for outbox dispatch gating (`CountdownOrder.nextDispatchableAction`): includes
+    /// every `unread = 1` hold-barrier row, every `inFlight` row, and every held `queued` row that
+    /// still has a matching row in `outbox`.
+    nonisolated static func readActiveActionsForOutbox(
+        accountTag: String,
+        in db: Database
+    ) throws -> [CountdownActionRecord] {
+        guard !accountTag.isEmpty else { return [] }
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT ca.lc, ca.key, ca.client_id, ca.value, ca.moment_ms, ca.tapped_at_ms,
+                  ca.sent_state, ca.sent_seq, ca.post_end, ca.unread, ca.from_row, ca.expires_at_ms,
+                  ca.target_conversation_id, ca.target_sender, ca.target_client_id
+                FROM countdown_action ca
+                WHERE ca.account_tag = ? AND ca.sent_state IN (0, 1)
+                  AND (ca.unread = 1 OR ca.sent_state = 1 OR EXISTS (
+                    SELECT 1 FROM outbox o
+                    WHERE o.countdown_action_lc = ca.lc AND o.client_id = ca.client_id
+                  ))
+                ORDER BY ca.lc ASC
+                """,
+            arguments: [accountTag]
+        )
+        return rows.compactMap(decodeStoredAction(from:)).map(\.action)
+    }
+
+    /// Moves a held `queued` action to `inFlight` right before posting. Returns `true` when the
+    /// row transitioned from `queued` (`0`) to `inFlight` (`1`).
+    @discardableResult
+    nonisolated static func markInFlight(
+        accountTag: String,
+        lc: Int64,
+        in db: Database
+    ) throws -> Bool {
+        guard !accountTag.isEmpty else { return false }
+        try db.execute(
+            sql: """
+                UPDATE countdown_action
+                SET sent_state = 1
+                WHERE account_tag = ? AND lc = ? AND sent_state = 0 AND unread = 0
+                """,
+            arguments: [accountTag, lc]
+        )
+        return db.changesCount > 0
+    }
+
+    /// Moves a single `inFlight` action back to `queued` on a retryable or unknown-outcome failure
+    /// (never overwriting `.sent`, `.refused`, `.dropped`, or `.ignored`).
+    @discardableResult
+    nonisolated static func resetActionInFlightToQueued(
+        accountTag: String? = nil,
+        lc: Int64,
+        clientID: ID16,
+        in db: Database
+    ) throws -> Bool {
+        if let accountTag, !accountTag.isEmpty {
+            try db.execute(
+                sql: """
+                    UPDATE countdown_action
+                    SET sent_state = 0
+                    WHERE account_tag = ? AND lc = ? AND client_id = ? AND sent_state = 1
+                    """,
+                arguments: [accountTag, lc, clientID.bytes]
+            )
+        } else {
+            try db.execute(
+                sql: """
+                    UPDATE countdown_action
+                    SET sent_state = 0
+                    WHERE lc = ? AND client_id = ? AND sent_state = 1
+                    """,
+                arguments: [lc, clientID.bytes]
+            )
+        }
+        return db.changesCount > 0
+    }
+
+    /// Records `.sent(seq)` when a self-copy lands in `countdown_event` before HTTP 200 settled
+    /// the action row (e.g. lost HTTP 200 reply), so the earlier `lc` stops holding later actions
+    /// and becomes eligible for G12 retention once settled.
+    @discardableResult
+    nonisolated static func markSentIfUnsettledByClientID(
+        clientID: ID16,
+        seq: UInt64,
+        in db: Database
+    ) throws -> Bool {
+        try db.execute(
+            sql: """
+                UPDATE countdown_action
+                SET sent_state = 2, sent_seq = coalesce(sent_seq, ?)
+                WHERE client_id = ? AND sent_state IN (0, 1)
+                """,
+            arguments: [seq > 0 ? Int64(clamping: seq) : nil, clientID.bytes]
+        )
+        return db.changesCount > 0
     }
 
     /// Resets any `inFlight` actions back to `queued` on startup so crash-interrupted sends retry.

@@ -83,7 +83,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         engine: MessagesEngine,
         effectsStore: CountdownAccountEffectsStore? = nil,
         intakeJournal: CountdownIntakeJournal? = nil,
-        clock: any CountdownClockLike = SystemCountdownClock(),
+        clock: (any CountdownClockLike)? = nil,
         ensureTagSecret: Bool = true,
         tapReadTimeoutSeconds: TimeInterval = CountdownChoices.tapReadTimeoutSeconds,
         isForeground: (@Sendable () async -> Bool)? = nil,
@@ -96,7 +96,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             ?? engine.config.directory?.appending(path: "countdowns", directoryHint: .isDirectory)
             ?? FileManager.default.temporaryDirectory.appending(path: "plain-cd-journal-\(UUID().uuidString)", directoryHint: .isDirectory)
         self.fallbackJournal = CountdownIntakeJournal(directory: defaultDir)
-        self.clock = clock
+        self.clock = clock ?? SystemCountdownClock(serverTime: engine.config.serverTime)
         self.ensureTagSecret = ensureTagSecret
         self.tapReadTimeoutSeconds = tapReadTimeoutSeconds
         self.foregroundProvider = isForeground
@@ -110,7 +110,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         service: MessagesService,
         effectsStore: CountdownAccountEffectsStore? = nil,
         intakeJournal: CountdownIntakeJournal? = nil,
-        clock: any CountdownClockLike = SystemCountdownClock(),
+        clock: (any CountdownClockLike)? = nil,
         ensureTagSecret: Bool = true,
         tapReadTimeoutSeconds: TimeInterval = CountdownChoices.tapReadTimeoutSeconds,
         isForeground: (@Sendable () async -> Bool)? = nil,

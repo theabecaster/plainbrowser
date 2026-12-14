@@ -416,6 +416,13 @@ extension MessagesEngine {
                         targetClient: targetClient, reactor: fields.senderAccount, client: fields.clientID, seq: fields.seq, at: fields.at,
                         authorDevice: fields.senderDevice, in: db
                     )
+                    if fromThisDevice, try CountdownActionStore.markSentIfUnsettledByClientID(
+                        clientID: fields.clientID,
+                        seq: fields.seq,
+                        in: db
+                    ) {
+                        result.wake = true
+                    }
                     try park(targetClient, author: targetAuthor)
                     return result
                 }
@@ -429,6 +436,13 @@ extension MessagesEngine {
                 if fromThisDevice {
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                     if landedCountdownReaction {
+                        if try CountdownActionStore.markSentIfUnsettledByClientID(
+                            clientID: fields.clientID,
+                            seq: fields.seq,
+                            in: db
+                        ) {
+                            result.wake = true
+                        }
                         result.changed = true
                     }
                     let shown = try Row.fetchOne(db, sql: "SELECT client_id FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [id, author])

@@ -1335,4 +1335,73 @@ import Testing
             Issue.record("expected .tap(.ignored) when account is not signed in")
         }
     }
+
+    /// Step 5 pure pin (`CountdownOrder.nextDispatchableAction`, `Reducer.swift:322-325`):
+    /// unsampled clock blocks dispatch (G2); any in-flight action blocks all others (one at a time);
+    /// lowest `lc` wins regardless of array order; an earlier `unread = true` action blocks both
+    /// itself and every higher-`lc` held action until promoted.
+    @Test func nextDispatchableActionEnforcesClockGateOneAtATimeLcOrderAndUnreadBarrier() {
+        let nowMs = Self.nowMs
+        let a1 = CountdownActionRecord(
+            lc: 1, key: "k1", clientID: "c1", value: .going, momentServerMs: nowMs, sentState: .queued
+        )
+        let a2 = CountdownActionRecord(
+            lc: 2, key: "k2", clientID: "c2", value: .late, momentServerMs: nowMs, sentState: .queued
+        )
+
+        // G2: unsampled clock holds every countdown action.
+        let whileUnsampled = CountdownOrder.nextDispatchableAction(actions: [a2, a1], sampledServerNowMs: nil)
+        #expect(whileUnsampled == nil)
+
+        // Strict ascending lc order even when input array is unsorted.
+        let firstDue = CountdownOrder.nextDispatchableAction(actions: [a2, a1], sampledServerNowMs: nowMs)
+        #expect(firstDue?.lc == 1)
+
+        // One at a time: any inFlight action blocks every queued action.
+        var inFlightA1 = a1
+        inFlightA1.sentState = .inFlight
+        let whileInFlight = CountdownOrder.nextDispatchableAction(actions: [inFlightA1, a2], sampledServerNowMs: nowMs)
+        #expect(whileInFlight == nil)
+
+        // Settled states (.sent, .refused, .dropped, .ignored) do not block later queued lc.
+        for settledState in [CountdownActionSentState.sent(seq: 7), .refused, .dropped, .ignored] {
+            var settledA1 = a1
+            settledA1.sentState = settledState
+            let nextAfterSettled = CountdownOrder.nextDispatchableAction(actions: [settledA1, a2], sampledServerNowMs: nowMs)
+            #expect(nextAfterSettled?.lc == 2)
+        }
+
+        // Unread hold barrier: an earlier unread action blocks itself AND every higher-lc held action.
+        var unreadA1 = a1
+        unreadA1.unread = true
+        let whileUnread = CountdownOrder.nextDispatchableAction(actions: [a2, unreadA1], sampledServerNowMs: nowMs)
+        #expect(whileUnread == nil)
+    }
+
+    /// Step 5 pure pin (`CountdownOrder.shouldDropAtDispatch`, `Reducer.swift:1315`, T24/R11):
+    /// drops held pre-end actions when sampled server time reaches or passes `end` or when the
+    /// countdown is no longer running (cancelled/replaced/unsent); never drops while unsampled,
+    /// while unheld, before end on a running countdown, or for `postEnd` plain reactions.
+    @Test func shouldDropAtDispatchCoversEndCancelUnsampledAndPostEnd() {
+        let endMs = Self.nowMs + 60_000
+        let runningFold = CountdownOrderFold(held: true, state: .running, endServerMs: endMs)
+        let cancelledFold = CountdownOrderFold(held: true, state: .cancelled, endServerMs: endMs)
+        let unheldFold = CountdownOrderFold(held: false, state: .running, endServerMs: endMs)
+        let answerAction = CountdownActionRecord(
+            lc: 1, key: "k1", clientID: "c1", value: .going, momentServerMs: Self.nowMs, sentState: .queued
+        )
+        let postEndAction = CountdownActionRecord(
+            lc: 2, key: "k1", clientID: "c2", value: .none, momentServerMs: endMs + 1_000,
+            sentState: .queued, postEnd: true
+        )
+
+        #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: runningFold, sampledServerNowMs: endMs - 1) == false)
+        #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: runningFold, sampledServerNowMs: endMs) == true)
+        #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: runningFold, sampledServerNowMs: endMs + 5_000) == true)
+        #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: runningFold, sampledServerNowMs: nil) == false)
+        #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: cancelledFold, sampledServerNowMs: Self.nowMs) == true)
+        #expect(CountdownOrder.shouldDropAtDispatch(action: answerAction, fold: unheldFold, sampledServerNowMs: endMs + 5_000) == false)
+        #expect(CountdownOrder.shouldDropAtDispatch(action: postEndAction, fold: runningFold, sampledServerNowMs: endMs + 5_000) == false)
+        #expect(CountdownOrder.shouldDropAtDispatch(action: postEndAction, fold: cancelledFold, sampledServerNowMs: endMs + 5_000) == false)
+    }
 }

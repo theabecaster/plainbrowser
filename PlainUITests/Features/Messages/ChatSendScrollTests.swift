@@ -48,7 +48,8 @@ final class ChatSendScrollTests: XCTestCase {
             } else {
                 XCTFail("\(text): the sent bubble never settled")
             }
-            assertSendWatch(number: number, in: text, history: history)
+            // Only the first send drops earlier pages; the second and third run after they already went.
+            assertSendWatch(number: number, in: text, history: history, expectsDrop: number == 1)
             shot("send-scroll-\(number)", app)
         }
     }
@@ -179,7 +180,7 @@ final class ChatSendScrollTests: XCTestCase {
             }
         }
         // Wait for the app's per-frame send watch (2 s after the send) to publish its report.
-        assertSendWatch(number: 1, in: text, history: history)
+        assertSendWatch(number: 1, in: text, history: history, expectsDrop: true)
     }
 
     /// A still finger stops the rows where the eye sees them (Codex reviews on 120de01ff and
@@ -362,7 +363,7 @@ final class ChatSendScrollTests: XCTestCase {
     /// (`-PlainReportSendRise`), prints it, and asserts the sent bubble finished rising in and
     /// stayed on screen above the composer through the rest of the watch.
     private func assertSendWatch(
-        number: Int, in label: String, history: XCUIElement,
+        number: Int, in label: String, history: XCUIElement, expectsDrop: Bool,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         func parseFields(_ report: String) -> [String: Double] {
@@ -385,11 +386,13 @@ final class ChatSendScrollTests: XCTestCase {
             XCTFail("\(label): send watch \(number) never published its report: \(value)", file: file, line: line)
             return
         }
-        guard let sendLateBelow = sendFields["sendLateBelow"],
-              let sendLateMissing = sendFields["sendLateMissing"],
-              let sendLateFrames = sendFields["sendLateFrames"] else {
+        guard let sendEntered = sendFields["sendEntered"],
+              let sendCoveredMs = sendFields["sendCoveredMs"],
+              let sendSawDrop = sendFields["sendSawDrop"],
+              let sendLateBelow = sendFields["sendLateBelow"],
+              let sendLateMissing = sendFields["sendLateMissing"] else {
             XCTFail(
-                "\(label): send watch report missing sendLateBelow/sendLateMissing/sendLateFrames: \(value)",
+                "\(label): send watch report missing sendEntered/sendCoveredMs/sendSawDrop/sendLateBelow/sendLateMissing: \(value)",
                 file: file, line: line
             )
             return
@@ -401,11 +404,23 @@ final class ChatSendScrollTests: XCTestCase {
             "\(label): the sent bubble was never on screen in the second after the send (missing=\(Int(sendMissing))): \(value)",
             file: file, line: line
         )
-        XCTAssertGreaterThanOrEqual(
-            sendLateFrames, 30,
-            "\(label): the sent bubble never finished rising in: \(value)",
+        XCTAssertEqual(
+            sendEntered, 1,
+            "\(label): the sent bubble never finished rising in (sendEntered=\(Int(sendEntered)), sendCoveredMs=\(Int(sendCoveredMs))): \(value)",
             file: file, line: line
         )
+        XCTAssertGreaterThanOrEqual(
+            sendCoveredMs, 1000,
+            "\(label): the watch covered only \(Int(sendCoveredMs)) ms after the send: \(value)",
+            file: file, line: line
+        )
+        if expectsDrop {
+            XCTAssertEqual(
+                sendSawDrop, 1,
+                "\(label): the earlier pages never dropped while the send was watched, so the watch did not see the moment the bug happens: \(value)",
+                file: file, line: line
+            )
+        }
         XCTAssertLessThanOrEqual(
             sendLateBelow, 0.5,
             "\(label): after it rose in, the sent bubble went under the composer: \(value)",

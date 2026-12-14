@@ -1528,6 +1528,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             rowsAfterMenuMessages = 0
         }
         let oldFirstRow = rows.first?.id
+        #if DEBUG
+        let oldRowCount = rows.count
+        #endif
         // Covers that move with this layout (Hide, Show): only a change in place animates them.
         let moves = coverMoves
         coverMoves = [:]
@@ -1651,6 +1654,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             rowsVersion += 1
         }
+        #if DEBUG
+        if sendWatch != nil, let oldFirstRow, rows.first?.id != oldFirstRow, rows.count < oldRowCount {
+            sendSawDrop = true
+        }
+        #endif
         // The rows' places before this change serve only this change's own move.
         defer { layout.forgetBefore() }
         watchVisibleTransfers()
@@ -2408,6 +2416,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// `sendLateAt` ms), or the cell gone (`sendLateMissing`), is the bug (2026-12-13, Pro Max:
     /// hidden near 1 s after the send). `sendTrail` holds up to 60 frames where a tracked value
     /// changed by more than 0.5 pt, the cell appeared or disappeared, or `rows.count` changed.
+    /// A late missing sample counts only if followed by a miss, >= 8 ms later, or the watch ends.
+    /// `sendCoveredMs` is the ms since the send of the last sample taken after `sendEntered`
+    /// (0 if none); `sendSawDrop` is true when `apply` removed rows from the start of the history
+    /// during the watch (earlier pages dropping).
     private(set) var sendBelow: CGFloat = 0
     private(set) var sendAt = 0
     private(set) var sendRawBelow: CGFloat = 0
@@ -2416,6 +2428,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) var sendLateAt = 0
     private(set) var sendLateMissing = 0
     private(set) var sendLateFrames = 0
+    private(set) var sendCoveredMs = 0
+    private(set) var sendSawDrop = false
     private(set) var sendFrames = 0
     private(set) var sendSeen = 0
     private(set) var sendHidden = 0
@@ -2440,6 +2454,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var sendWatchNumber = 0
     private var sendEntered = false
     private var sendLateSeen = false
+    private var sendLatePendingMissAt: CFTimeInterval?
     private var lastSendTrail: SendTrailSample?
     private var publishedSendReport: String?
 
@@ -2496,6 +2511,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendLateAt = 0
         sendLateMissing = 0
         sendLateFrames = 0
+        sendCoveredMs = 0
+        sendSawDrop = false
         sendFrames = 0
         sendSeen = 0
         sendHidden = 0
@@ -2504,12 +2521,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendMoves = []
         sendEntered = false
         sendLateSeen = false
+        sendLatePendingMissAt = nil
         lastSendTrail = nil
         sendWatchMessage = id
         sendWatchStart = .now
         Self.watchAnimatedScrolls()
         Self.sendScreen = self
-        let watch = CADisplayLink(target: self, selector: #selector(lookSend))
+        let watch = CADisplayLink(target: self, selector: #selector(lookSend(_:)))
         watch.add(to: .main, forMode: .common)
         sendWatch = watch
     }
@@ -2526,7 +2544,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         return false
     }
 
-    @objc private func lookSend() {
+    @objc private func lookSend(_ link: CADisplayLink) {
         guard let start = sendWatchStart else { return stopSendWatch(publish: false) }
         let elapsed = ContinuousClock.now - start
         let elapsedMs = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
@@ -2561,7 +2579,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 sendEntered = true
             }
             if sendEntered {
+                if let pendingAt = sendLatePendingMissAt {
+                    if link.timestamp - pendingAt >= 0.008 {
+                        sendLateMissing += 1
+                    }
+                    sendLatePendingMissAt = nil
+                }
                 sendLateFrames += 1
+                sendCoveredMs = elapsedMs
                 let late = cellFrame.maxY - min(historyBottom, fieldTop)
                 if !sendLateSeen || late > sendLateBelow {
                     sendLateBelow = late
@@ -2577,7 +2602,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             sendMissing += 1
             if sendEntered {
                 sendLateFrames += 1
-                sendLateMissing += 1
+                sendCoveredMs = elapsedMs
+                if sendLatePendingMissAt != nil {
+                    sendLateMissing += 1
+                }
+                sendLatePendingMissAt = link.timestamp
             }
             trailSample = SendTrailSample(
                 cellMaxY: nil, offsetY: offsetY, contentHeight: contentHeight,
@@ -2606,6 +2635,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendWatchMessage = nil
         sendWatchStart = nil
         if Self.sendScreen === self { Self.sendScreen = nil }
+        if wasRunning, sendLatePendingMissAt != nil {
+            sendLateMissing += 1
+        }
+        sendLatePendingMissAt = nil
         guard publish, wasRunning else { return }
         let below = abs(sendBelow) < 0.05 ? 0 : Double(sendBelow)
         let rawBelow = abs(sendRawBelow) < 0.05 ? 0 : Double(sendRawBelow)
@@ -2617,6 +2650,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             + " sendBelow=\(String(format: "%.1f", below)) sendAt=\(sendAt)"
             + " sendRawBelow=\(String(format: "%.1f", rawBelow)) sendRawAt=\(sendRawAt)"
             + " sendEntered=\(sendEntered ? 1 : 0) sendLateFrames=\(sendLateFrames)"
+            + " sendCoveredMs=\(sendCoveredMs) sendSawDrop=\(sendSawDrop ? 1 : 0)"
             + " sendLateBelow=\(String(format: "%.1f", lateBelow)) sendLateAt=\(sendLateAt) sendLateMissing=\(sendLateMissing)"
             + " sendFrames=\(sendFrames) sendSeen=\(sendSeen) sendHidden=\(sendHidden) sendMissing=\(sendMissing)"
             + " sendTrail=\(trail) sendMoves=\(moves)"

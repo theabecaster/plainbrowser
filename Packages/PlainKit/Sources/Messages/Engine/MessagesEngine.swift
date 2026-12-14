@@ -1642,6 +1642,11 @@ actor MessagesEngine: MessagesBackend {
     }
 
     nonisolated let listeners = Mutex(Listeners())
+    private nonisolated let latestProfile = Mutex(MessagesProfile())
+
+    nonisolated var publishedProfile: MessagesProfile {
+        latestProfile.withLock { $0 }
+    }
 
     deinit {
         // A listener never holds the engine; the engine ends its listeners.
@@ -1751,7 +1756,9 @@ actor MessagesEngine: MessagesBackend {
             continuation.yield(.sessionAccountID(session?.accountID))
             continuation.yield(.connection(connection))
             continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
-            continuation.yield(.profile(currentProfile))
+            let profile = currentProfile
+            latestProfile.withLock { $0 = profile }
+            continuation.yield(.profile(profile))
             continuation.yield(.bannedRule(session?.bannedRule))
             continuation.yield(.setupStep(setupStep))
             continuation.yield(.sessionEnd(endNotice))
@@ -1764,6 +1771,7 @@ actor MessagesEngine: MessagesBackend {
             continuation.yield(.sessionAccountID(nil))
             continuation.yield(.connection(.offline))
             continuation.yield(.signInMethod(nil))
+            latestProfile.withLock { $0 = MessagesProfile() }
             continuation.yield(.profile(MessagesProfile()))
             continuation.yield(.bannedRule(nil))
             continuation.yield(.setupStep(.publishing))
@@ -1781,6 +1789,9 @@ actor MessagesEngine: MessagesBackend {
 
     func emit(_ event: MessagesBackendEvent) {
         guard scope != nil else { return }
+        if case .profile(let value) = event {
+            latestProfile.withLock { $0 = value }
+        }
         if profileEventsHeldForTest, case .profile = event { // test seam
             heldProfileEventsForTest.append(event) // test seam
             return // test seam

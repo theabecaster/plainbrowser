@@ -4748,7 +4748,7 @@ import UserNotifications
         #expect(await phone.engine.hasPendingFolderErase() == true)
         #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
         #expect(FileManager.default.fileExists(atPath: pendingEraseFile.path))
-        #expect(await phone.probe.profile.photoJPEG == nil)
+        #expect(phone.engine.publishedProfile.photoJPEG == nil)
 
         await #expect(throws: MessagesError.server(code: "keychain")) {
             _ = try await phone.engine.openStore()
@@ -4757,7 +4757,7 @@ import UserNotifications
             try await phone.engine.signInForDevelopment(name: "ben")
         }
         #expect(await phone.engine.session == nil)
-        #expect(await phone.probe.profile.photoJPEG == nil)
+        #expect(phone.engine.publishedProfile.photoJPEG == nil)
         try await phone.engine.closeForTest()
         await phone.probe.stop()
 
@@ -4780,7 +4780,7 @@ import UserNotifications
             try await blocked.engine.signInForDevelopment(name: "ben")
         }
         #expect(await blocked.engine.session == nil)
-        #expect(await blocked.probe.profile.photoJPEG == nil)
+        #expect(blocked.engine.publishedProfile.photoJPEG == nil)
         try await blocked.engine.closeForTest()
         await blocked.probe.stop()
 
@@ -4800,7 +4800,7 @@ import UserNotifications
         #expect(!FileManager.default.fileExists(atPath: profilePhotoFile.path))
         #expect(!FileManager.default.fileExists(atPath: pendingEraseFile.path))
         #expect(await recovered.engine.ownPhoto() == nil)
-        #expect(await recovered.probe.profile.photoJPEG == nil)
+        #expect(recovered.engine.publishedProfile.photoJPEG == nil)
         let readyPhoto = await recovered.probe.profileWhenReady?.photoJPEG
         #expect(readyPhoto == nil)
 

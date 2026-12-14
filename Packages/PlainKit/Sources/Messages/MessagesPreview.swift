@@ -1,5 +1,6 @@
 import Foundation
 import MessagesCore
+import Synchronization
 
 extension MessagesService {
     /// A working in-memory Messages with fixed people and conversations, for UI work and UI tests
@@ -34,6 +35,7 @@ actor PreviewBackend: MessagesBackend {
     private var groupPhotos: [String: ProfilePhotoFile] = [:]
     private var method: SignInMethod?
     private var profile = MessagesProfile()
+    private nonisolated let latestProfile = Mutex(MessagesProfile())
     private var minted: [Invite] = []
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
     private let directory: [String: Friend]
@@ -185,6 +187,9 @@ actor PreviewBackend: MessagesBackend {
     private func remove(_ key: UUID) { continuations[key] = nil }
 
     private func emit(_ event: MessagesBackendEvent) {
+        if case .profile(let value) = event {
+            latestProfile.withLock { $0 = value }
+        }
         for c in continuations.values { c.yield(event) }
     }
 
@@ -314,6 +319,7 @@ actor PreviewBackend: MessagesBackend {
 
     nonisolated var apiBaseURL: URL { URL(string: "https://api.dev.plainbrowser.com")! }
     nonisolated var clientHeader: String { "ios/0/\(MessagesRules.protocolVersion)" }
+    nonisolated var publishedProfile: MessagesProfile { latestProfile.withLock { $0 } }
 
     /// The fixtures have no server: every request is offline.
     func authorizedData(for request: URLRequest) throws -> (Data, HTTPURLResponse) {

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"sync"
@@ -472,6 +473,7 @@ func lockPushRows(ctx context.Context, tx pgx.Tx, jobs []pushJob) (map[pushRowKe
 		FROM unnest($1::uuid[], $2::uuid[], $3::text[]) AS u(device_id, conversation_id, row)
 		WHERE EXISTS (SELECT 1 FROM devices d WHERE d.device_id = u.device_id AND d.in_list AND d.signed_out_at IS NULL)
 		  AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = u.conversation_id)
+		ORDER BY u.device_id, u.conversation_id, u.row
 		ON CONFLICT (device_id, conversation_id, row) DO NOTHING`, devs, convs, rowKinds); err != nil {
 		return nil, err
 	}
@@ -896,14 +898,7 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *
 			rk := pushRowKey{device: j.Device, conv: conv, row: row}
 			pr, locked := batch.pushRows[rk]
 			if !locked {
-				if _, err := tx.Exec(ctx, `INSERT INTO push_rows (device_id, conversation_id, row, seq, at) VALUES ($1, $2, $3, 0, 'epoch')
-					ON CONFLICT (device_id, conversation_id, row) DO NOTHING`, j.Device, conv, row); err != nil {
-					return nil, "", err
-				}
-				if err := tx.QueryRow(ctx, `SELECT seq, at FROM push_rows WHERE device_id = $1 AND conversation_id = $2 AND row = $3 FOR UPDATE`,
-					j.Device, conv, row).Scan(&pr.seq, &pr.at); err != nil {
-					return nil, "", err
-				}
+				return nil, "", fmt.Errorf("push: missing prelocked sound gate for device=%s conv=%s row=%s", j.Device, conv, row)
 			}
 			switch {
 			case pr.seq == 0:

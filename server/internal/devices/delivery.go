@@ -188,9 +188,19 @@ func (d *delivery) apply(ctx context.Context, tx pgx.Tx, c *conversation, b *bun
 			return err
 		}
 	}
-	for acct, ping := range d.counts {
-		if _, err := tx.Exec(ctx, `INSERT INTO unread_items (account_id, conversation_id, seq, ping, sender, at) VALUES ($1, $2, $3, $4, $5, $6)`,
-			acct, c.ID, seq, ping, sender, now); err != nil {
+	if len(d.counts) > 0 {
+		accts := make([]ids.ID, 0, len(d.counts))
+		for acct := range d.counts {
+			accts = append(accts, acct)
+		}
+		sortIDs(accts)
+		pings := make([]bool, len(accts))
+		for i, acct := range accts {
+			pings[i] = d.counts[acct]
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO unread_items (account_id, conversation_id, seq, ping, sender, at)
+			SELECT u.account_id, $3, $4, u.ping, $5, $6
+			FROM unnest($1::uuid[], $2::boolean[]) AS u(account_id, ping)`, accts, pings, c.ID, seq, sender, now); err != nil {
 			return err
 		}
 	}

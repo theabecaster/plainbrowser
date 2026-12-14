@@ -7444,9 +7444,11 @@ docs/research/import.md.
   data arriving through the system opens the same screen with its summary; nothing is written
   before Import. Plain registers import only, never export.
 - **Files by content, not name.** Safari's file names are localized. A zip is read by hand with
-  Apple's Compression (raw deflate), with ZIP64 sizes, a CRC check and size caps (256 MB a file,
-  512 MB a pick, 64 files): no new dependency. Encrypted or damaged files say "Plain can't read
-  this file." The picker hands Plain copies (`asCopy`), deleted once read.
+  Apple's Compression (raw deflate), with ZIP64 sizes, a CRC-32 check via the system's `zlib`
+  (the OS-provided C library, avoiding a byte-at-a-time Swift loop on multi-MB exports), and size
+  caps (256 MB a file, 512 MB a pick, 64 files): no third-party dependency. Encrypted or damaged
+  files say "Plain can't read this file." The picker hands Plain copies (`asCopy`), deleted once
+  read.
 - **Mapping** (`FixedChoices`, import section): bookmarks become favorites, flattened, the
   toolbar's first (no folders, decision 1 of docs/research/bookmarks.md); Safari's Reading List
   folder goes to the reading list as links; history keeps its dates, and a Safari page stands for

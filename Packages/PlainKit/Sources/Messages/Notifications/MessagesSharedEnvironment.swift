@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import MessagesCore
+import Synchronization
 
 /// What the app and its two extensions agree on (docs/research/messages.md §8, "The app"): the
 /// Keychain groups, the App Group folder and the server. Every value comes from the process's own
@@ -90,13 +91,21 @@ public struct MessagesSharedFiles: Sendable {
     public var signOutMark: URL { root.appending(path: "sign-out") }
     public var handoff: URL { root.appending(path: "Handoff", directoryHint: .isDirectory) }
 
+    private static let sharedSnapshotCache = SnapshotCache(reuseKeyWithinInstance: false)
+
     /// The snapshot, verified against the Keychain's snapshot key and the ids the session token
-    /// carries; nil fails closed (protocol §14).
+    /// carries; nil fails closed (protocol §14). Cached by POSIX file `stat` `(dev, ino, mtime, size)`,
+    /// session identity, and snapshot key so repeated checks on an unchanged file skip re-reading,
+    /// re-HMACing, and re-parsing the snapshot.
     public func snapshot(secrets: any SecretStore, session: MessagesSessionFile) -> TrustSnapshot? {
-        guard session.signedIn, !session.isGenerationExhausted, let account = session.accountID, let device = session.deviceID,
-              let key = try? secrets.read(.snapshotKey), let file = try? Data(contentsOf: trustSnapshot)
-        else { return nil }
-        return TrustSnapshot.read(file: file, key: key, account: account, device: device)
+        snapshot(secrets: secrets, session: session, cache: nil)
+    }
+
+    func snapshot(secrets: any SecretStore, session: MessagesSessionFile, cache: SnapshotCache?) -> TrustSnapshot? {
+        if let cache {
+            return cache.snapshot(at: trustSnapshot, secrets: secrets, session: session, fallback: Self.sharedSnapshotCache)
+        }
+        return Self.sharedSnapshotCache.snapshot(at: trustSnapshot, secrets: secrets, session: session)
     }
 
     /// An avatar's bytes, only when the file's name is the SHA-256 of its bytes (protocol §14).
@@ -105,6 +114,115 @@ public struct MessagesSharedFiles: Sendable {
               TrustSnapshot.isValidAvatar(name: name, bytes: bytes)
         else { return nil }
         return bytes
+    }
+}
+
+/// POSIX file metadata identity for fail-closed snapshot caching.
+struct SnapshotFileStat: Equatable, Sendable {
+    let dev: dev_t
+    let ino: ino_t
+    let mtimeSec: Int
+    let mtimeNsec: Int
+    let size: off_t
+
+    static func read(at url: URL) -> SnapshotFileStat? {
+        var st = stat()
+        guard stat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+        return SnapshotFileStat(
+            dev: st.st_dev,
+            ino: st.st_ino,
+            mtimeSec: st.st_mtimespec.tv_sec,
+            mtimeNsec: st.st_mtimespec.tv_nsec,
+            size: st.st_size
+        )
+    }
+}
+
+/// Thread-safe cache of verified `TrustSnapshot` instances keyed by file `stat`
+/// `(dev, ino, mtime, size)` and `MessagesSessionFile`. Fails closed whenever `stat` fails, the
+/// file is missing, any `stat` field changed, or the snapshot key is unavailable.
+public final class SnapshotCache: Sendable {
+    private struct Entry: Sendable {
+        let path: String
+        let stat: SnapshotFileStat
+        let session: MessagesSessionFile
+        let key: Data
+        let snapshot: TrustSnapshot
+    }
+
+    private let reuseKey: Bool
+    private let state = Mutex<[String: Entry]>([:])
+
+    /// `reuseKeyWithinInstance`: true for a single-push cache in the NSE so repeated checks during
+    /// one push skip redundant `.snapshotKey` Keychain XPC calls while still re-checking `stat` and
+    /// `session` on every call. False for process-wide caches so `.snapshotKey` is verified live.
+    public init(reuseKeyWithinInstance: Bool = false) {
+        self.reuseKey = reuseKeyWithinInstance
+    }
+
+    public func snapshot(
+        at url: URL, secrets: any SecretStore, session: MessagesSessionFile, fallback: SnapshotCache? = nil
+    ) -> TrustSnapshot? {
+        guard session.signedIn, !session.isGenerationExhausted,
+              let account = session.accountID, let device = session.deviceID
+        else { return nil }
+        let path = url.path
+        guard let fileStat = SnapshotFileStat.read(at: url) else {
+            evict(path: path)
+            fallback?.evict(path: path)
+            return nil
+        }
+        if reuseKey, let hit = state.withLock({ entries -> TrustSnapshot? in
+            guard let e = entries[path], e.stat == fileStat, e.session == session else { return nil }
+            return e.snapshot
+        }) {
+            return hit
+        }
+        guard let key = try? secrets.read(.snapshotKey) else {
+            evict(path: path)
+            fallback?.evict(path: path)
+            return nil
+        }
+        if let hit = lookup(path: path, stat: fileStat, session: session, key: key) {
+            return hit
+        }
+        if let fallback, let hit = fallback.lookup(path: path, stat: fileStat, session: session, key: key) {
+            store(Entry(path: path, stat: fileStat, session: session, key: key, snapshot: hit))
+            return hit
+        }
+        guard let file = try? Data(contentsOf: url),
+              let parsed = TrustSnapshot.read(file: file, key: key, account: account, device: device)
+        else {
+            evict(path: path)
+            fallback?.evict(path: path)
+            return nil
+        }
+        if SnapshotFileStat.read(at: url) == fileStat {
+            let entry = Entry(path: path, stat: fileStat, session: session, key: key, snapshot: parsed)
+            store(entry)
+            fallback?.store(entry)
+        }
+        return parsed
+    }
+
+    private func lookup(path: String, stat: SnapshotFileStat, session: MessagesSessionFile, key: Data) -> TrustSnapshot? {
+        state.withLock { entries in
+            guard let e = entries[path], e.stat == stat, e.session == session, e.key == key else { return nil }
+            return e.snapshot
+        }
+    }
+
+    private func store(_ entry: Entry) {
+        state.withLock { entries in
+            if entries.count >= FixedChoices.messagesSnapshotCacheCapacity, entries[entry.path] == nil {
+                entries.removeAll(keepingCapacity: true)
+            }
+            entries[entry.path] = entry
+        }
+    }
+
+    private func evict(path: String) {
+        state.withLock { _ = $0.removeValue(forKey: path) }
     }
 }
 

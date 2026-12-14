@@ -46,15 +46,18 @@ public struct NotificationProcessor: Sendable {
     let files: MessagesSharedFiles
     let fetch: Fetch
     let nowMs: @Sendable () -> UInt64
+    let snapshotCache: SnapshotCache?
 
     public init(
         secrets: any SecretStore, files: MessagesSharedFiles, fetch: @escaping Fetch,
-        nowMs: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+        nowMs: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) },
+        snapshotCache: SnapshotCache? = nil
     ) {
         self.secrets = secrets
         self.files = files
         self.fetch = fetch
         self.nowMs = nowMs
+        self.snapshotCache = snapshotCache
     }
 
     /// `p` of the payload (wire §13), or nil when the push carries none or it does not parse.
@@ -176,7 +179,7 @@ public struct NotificationProcessor: Sendable {
         case .active(let active):
             session = active
         }
-        guard let snapshot = files.snapshot(secrets: secrets, session: session),
+        guard let snapshot = files.snapshot(secrets: secrets, session: session, cache: snapshotCache),
               let pushSecret = try? secrets.read(.pushSecret)
         else { return failure }
 
@@ -221,7 +224,7 @@ extension NotificationProcessor {
         guard let sealed = info.h?.data, let pushSecret = try? secrets.read(.pushSecret),
               let opened = RequestPushSeal.open(sealed, pushSecret: pushSecret)
         else { return .untouched }
-        let snapshot = MessagesSessionFile.read(files.session).flatMap { files.snapshot(secrets: secrets, session: $0) }
+        let snapshot = MessagesSessionFile.read(files.session).flatMap { files.snapshot(secrets: secrets, session: $0, cache: snapshotCache) }
         let contact = snapshot?.contact(opened.account)
         if contact?.blocked == true { return .nothing }
         return .request(RequestRow(
@@ -251,7 +254,7 @@ extension NotificationProcessor {
     public func stillShows(_ plan: NotificationPlan, session before: MessagesSessionFile?) -> Bool {
         guard let conversation = plan.conversation, let sender = plan.sender,
               case .active(let session) = activeSessionGate(),
-              let before, session == before, let snapshot = files.snapshot(secrets: secrets, session: session),
+              let before, session == before, let snapshot = files.snapshot(secrets: secrets, session: session, cache: snapshotCache),
               let chat = snapshot.conversation(conversation), let contact = snapshot.contact(sender.accountID), !contact.blocked
         else { return false }
         // Hide Media turned on meanwhile, this message hidden meanwhile, or a rebuilt row whose

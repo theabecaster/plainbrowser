@@ -438,6 +438,14 @@ struct AutoFillAddressTests {
         #expect(AutoFillAddress(country: "Deutschland").values(for: .country).contains("DE"))
         #expect(AutoFillAddress(country: "Narnia").values(for: .country) == ["Narnia"])
         #expect(AutoFillAddress(state: "Bavaria").values(for: .state) == ["Bavaria"])
+        #expect(Regions.countryCode(for: "  us  ") == "US")
+        #expect(Regions.countryCode(for: "espana") == "ES")
+        #expect(Regions.countryCode(for: "ESPAÑA") == "ES")
+        #expect(Regions.countryCode(for: "osterreich") == "AT")
+        #expect(Regions.countryCode(for: "mexico") == "MX")
+        #expect(Regions.countryCode(for: "united kingdom") == "GB")
+        #expect(Regions.countryCode(for: "  ") == nil)
+        #expect(Regions.countryCode(for: "__") == nil)
     }
 
     @Test func theSameAddressSentAgainIsNotNew() {

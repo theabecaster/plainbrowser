@@ -967,6 +967,29 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in `applyBody` right after its committing write returns.
     var applyAfterWrite: (@Sendable () async -> Void)?
     func setApplyAfterWrite(_ hook: (@Sendable () async -> Void)?) { applyAfterWrite = hook }
+    #if DEBUG
+    /// Tests only: called inside a batched `store.write` transaction in `MessagesEngine+History`
+    /// right before writing `history.cursor` (throwing rolls back the batch transaction).
+    /// Unlike `applyAfterCommit` and `applyAfterWrite`, this does not disable batching.
+    var historyBatchBeforeCommitForTest: (@Sendable () throws -> Void)?
+    func setHistoryBatchBeforeCommitForTest(_ hook: (@Sendable () throws -> Void)?) {
+        historyBatchBeforeCommitForTest = hook
+    }
+    /// Tests only: called inside a batched `store.write` transaction in `MessagesEngine+Receive`
+    /// right before returning (throwing rolls back the batch transaction).
+    /// Unlike `queueRowBeforeHandle`, `applyAfterCommit` and `applyAfterWrite`, this does not
+    /// disable batching.
+    var queueBatchBeforeCommitForTest: (@Sendable () throws -> Void)?
+    func setQueueBatchBeforeCommitForTest(_ hook: (@Sendable () throws -> Void)?) {
+        queueBatchBeforeCommitForTest = hook
+    }
+    /// Tests only: called in `MessagesEngine+Receive` after staging a row into a batch, so tests
+    /// can exercise early-exit / abandonment paths without disabling batching.
+    var queueBatchAfterStageForTest: (@Sendable (Int) async -> Void)?
+    func setQueueBatchAfterStageForTest(_ hook: (@Sendable (Int) async -> Void)?) {
+        queueBatchAfterStageForTest = hook
+    }
+    #endif
     /// Tests only: called in `enroll` right after its first store write commits, before the live check.
     var enrollAfterStoreWrite: (@Sendable () async -> Void)?
     func setEnrollAfterStoreWrite(_ hook: (@Sendable () async -> Void)?) { enrollAfterStoreWrite = hook }

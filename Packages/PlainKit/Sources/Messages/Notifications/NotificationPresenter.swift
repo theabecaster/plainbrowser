@@ -32,11 +32,15 @@ public enum NotificationPresenter {
         // The session the push is judged under; the picture's wait is checked against it.
         let rawSession = MessagesSessionFile.read(environment.files.session)
         let session = rawSession?.isGenerationExhausted == true ? nil : rawSession
+        // Per-push snapshot cache keyed by file `stat` + `session`, so `removeRevealing`, `decide`,
+        // and `stillShows` rechecks don't re-read, re-HMAC, or re-parse `trust.snapshot` 4–5 times.
+        let snapshotCache = SnapshotCache(reuseKeyWithinInstance: true)
         // Rows an earlier push left that show what their chat hides now (a Hide or Hide Media
         // from any device, here or synced): judged on every run, before this push's own work.
-        await removeRevealing(files: environment.files, secrets: secrets, session: session)
+        await removeRevealing(files: environment.files, secrets: secrets, session: session, cache: snapshotCache)
         let processor = NotificationProcessor(
-            secrets: secrets, files: environment.files, fetch: QueueRowFetch.live(api: environment.api, secrets: secrets)
+            secrets: secrets, files: environment.files, fetch: QueueRowFetch.live(api: environment.api, secrets: secrets),
+            snapshotCache: snapshotCache
         )
         let decision = await processor.decide(
             userInfo: original.userInfo,
@@ -248,9 +252,11 @@ public enum NotificationPresenter {
     /// leaves out. Signed in with no snapshot to read (the app took it away when it could not
     /// write one, or it was never written): every row that shows a message goes, as nothing says
     /// what may be hidden now; this push then shows "New message" (`decide` fails closed).
-    static func removeRevealing(files: MessagesSharedFiles, secrets: any SecretStore, session: MessagesSessionFile?) async {
+    static func removeRevealing(
+        files: MessagesSharedFiles, secrets: any SecretStore, session: MessagesSessionFile?, cache: SnapshotCache? = nil
+    ) async {
         guard let session, session.signedIn else { return }
-        let chats = NotificationRows.chats(in: files.snapshot(secrets: secrets, session: session))
+        let chats = NotificationRows.chats(in: files.snapshot(secrets: secrets, session: session, cache: cache))
         let center = UNUserNotificationCenter.current()
         let gone = NotificationRows.revealing(await center.deliveredNotifications().compactMap(shown), chats: chats, complete: true)
         if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }

@@ -1,5 +1,6 @@
 import Compression
 import Foundation
+import zlib
 
 /// A minimal ZIP reader for browser exports (docs/decisions.md, "Import from another browser")
 /// and Wallet pass bundles (`.pkpasses`, "Wallet passes"): the central directory, stored and
@@ -171,18 +172,21 @@ nonisolated package struct ZipReader {
 
 /// CRC-32 (IEEE), as zip stores it.
 nonisolated package enum CRC32 {
-    private static let table: [UInt32] = (0..<256).map { index in
-        var value = UInt32(index)
-        for _ in 0..<8 { value = value & 1 == 1 ? 0xEDB8_8320 ^ (value >> 1) : value >> 1 }
-        return value
-    }
-
     package static func checksum(_ data: Data) -> UInt32 {
-        var crc: UInt32 = 0xFFFF_FFFF
+        var crc = zlib.crc32(0, nil, 0)
+        guard !data.isEmpty else { return UInt32(truncatingIfNeeded: crc) }
         data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
-            for byte in bytes { crc = table[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8) }
+            guard let base = bytes.bindMemory(to: Bytef.self).baseAddress else { return }
+            var offset = 0
+            let total = bytes.count
+            let maxChunk = Int(uInt.max)
+            while offset < total {
+                let length = min(total - offset, maxChunk)
+                crc = zlib.crc32(crc, base.advanced(by: offset), uInt(length))
+                offset += length
+            }
         }
-        return crc ^ 0xFFFF_FFFF
+        return UInt32(truncatingIfNeeded: crc)
     }
 }
 

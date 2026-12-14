@@ -412,6 +412,9 @@ public struct SiteCommentPerson: Identifiable {
     /// Bumped when a window re-read replaces the sheet's rows so the view anchors its scroll
     /// position on the first visible row (window re-read, lead decision).
     public private(set) var windowVersion = 0
+    /// Thread IDs immediately before the last window replacement so the view can check whether
+    /// rows above the leading visible thread changed without scanning or allocating while scrolling.
+    @ObservationIgnored private(set) var previousWindowThreadIDs: [UUID] = []
     /// Completed window re-reads applied to the sheet, for tests to synchronize without sleeps.
     @ObservationIgnored private(set) var windowReadsForTesting = 0
     /// Single generation counter: newest load or window re-read wins (window re-read, lead decision).
@@ -2030,6 +2033,7 @@ public struct SiteCommentPerson: Identifiable {
         let (mentionsChanged, readOnlyChanged) = (built.mentionsOn != mentionsOn, built.isReadOnly != isReadOnly)
         if mentionsChanged { mentionsOn = built.mentionsOn }
         let changed = built.changed || updated != threads || wasLoading
+        let previousIDs = changed ? threads.map(\.id) : nil
         withAnimation(wasLoading ? SiteCommentsMotion.arrive : SiteCommentsMotion.quick) {
             if wasLoading { replacesPreviousState = false }
             (showsSpinner, phase, hasMore, nextCursor, loadedTopPages) = (false, .thread, built.topNext != nil, built.topNext, built.topPages)
@@ -2040,7 +2044,10 @@ public struct SiteCommentPerson: Identifiable {
             }
             if let target = replyTarget, !threads.contains(where: { $0.id == target.thread }) { replyTarget = nil }
         }
-        if changed { windowVersion += 1 }
+        if let previousIDs {
+            previousWindowThreadIDs = previousIDs
+            windowVersion += 1
+        }
         loadedReplyPages = built.replyPages.filter { id, _ in threads.contains { $0.id == id } }
         (cardPin, snapshotParentIDs) = (built.cardPin, snapshots)
         windowReadsForTesting += 1
@@ -2052,6 +2059,26 @@ public struct SiteCommentPerson: Identifiable {
         if wasLoading || mentionsChanged || readOnlyChanged { friendsChanged() }
         if let shown = onFirstShown { onFirstShown = nil; shown() }
         if (threads.isEmpty || (!built.lastTopPageHadVisible && !built.exhaustedEmptyBudget)), hasMore { loadMore() }
+    }
+
+    /// Returns the thread ID to anchor at the top after a window replacement when rows above the
+    /// first visible thread changed (or the first visible thread was removed), or nil when no
+    /// scroll adjustment is needed.
+    nonisolated static func windowScrollAnchor(
+        previous: [UUID],
+        current: [SiteCommentThread],
+        visible: Set<UUID>
+    ) -> UUID? {
+        guard !visible.isEmpty,
+              let oldIndex = previous.firstIndex(where: { visible.contains($0) })
+        else { return nil }
+        let anchorID = previous[oldIndex]
+        if let newIndex = current.firstIndex(where: { $0.id == anchorID }) {
+            let prefixChanged = oldIndex != newIndex
+                || !zip(previous.prefix(oldIndex), current.prefix(newIndex)).allSatisfy { $0 == $1.id }
+            return prefixChanged ? anchorID : nil
+        }
+        return current.first(where: { visible.contains($0.id) })?.id
     }
 
     /// Reconciles a failed Post when a window or page read finds its id stored on the server:

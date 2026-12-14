@@ -231,24 +231,36 @@ public enum OpenTabSearch {
     static func words(of text: String) -> [String] {
         guard !text.isEmpty else { return [] }
         var words: [String] = []
-        var current = String.UnicodeScalarView()
+        var buffer: [UInt8] = []
+        buffer.reserveCapacity(32)
         func flush() {
-            if !current.isEmpty {
-                words.append(String(current))
-                current = String.UnicodeScalarView()
+            if !buffer.isEmpty {
+                words.append(String(decoding: buffer, as: UTF8.self))
+                buffer.removeAll(keepingCapacity: true)
             }
         }
         // Scalars as written, as SQLite reads them: a precomposed Latin letter loses its accent,
         // a separate combining mark is dropped, a precomposed non-Latin letter stays itself.
         for scalar in text.unicodeScalars {
+            let value = scalar.value
+            if value < 0x80 {
+                if (value >= 0x61 && value <= 0x7A) || (value >= 0x30 && value <= 0x39) {
+                    buffer.append(UInt8(value))
+                } else if value >= 0x41 && value <= 0x5A {
+                    buffer.append(UInt8(value | 0x20))
+                } else {
+                    flush()
+                }
+                continue
+            }
             switch scalar.properties.generalCategory {
             case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
                  .decimalNumber, .letterNumber, .otherNumber, .privateUse:
                 let lower = String(scalar).lowercased()
                 if isLatin(scalar) {
-                    current.append(contentsOf: lower.folding(options: .diacriticInsensitive, locale: nil).unicodeScalars)
+                    buffer.append(contentsOf: lower.folding(options: .diacriticInsensitive, locale: nil).utf8)
                 } else {
-                    current.append(contentsOf: lower.unicodeScalars)
+                    buffer.append(contentsOf: lower.utf8)
                 }
             case .nonspacingMark, .spacingMark, .enclosingMark:
                 // A combining mark: FTS5 drops it inside a word.

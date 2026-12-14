@@ -356,4 +356,139 @@ import Testing
         failed.fulfill(nil)
         #expect(failed.isDone && failed.take() == nil)
     }
+
+    // MARK: Disk cache
+
+    private static func bitmapsMatch(_ a: SplashBitmap, _ b: SplashBitmap) -> Bool {
+        guard a.width == b.width, a.height == b.height, let ab = a.bytes, let bb = b.bytes else { return false }
+        let rowBytes = a.width * 4
+        for y in 0..<a.height {
+            if memcmp(ab.advanced(by: y * a.bytesPerRow), bb.advanced(by: y * b.bytesPerRow), rowBytes) != 0 {
+                return false
+            }
+        }
+        return true
+    }
+
+    @Test func splashBitmapDiskCacheRoundTripsExactPixelsAndRecoversFromCorruption() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "PlainSplashCacheTest-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let freshArt = try #require(SplashArt.draw(theme: .dawn, scale: 2))
+        let coldArt = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+        let filesAfterArt = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        #expect(filesAfterArt.count == 1)
+
+        let warmArt = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+        #expect(Self.bitmapsMatch(freshArt.field, coldArt.field) && Self.bitmapsMatch(freshArt.field, warmArt.field))
+        #expect(Self.bitmapsMatch(freshArt.mark, coldArt.mark) && Self.bitmapsMatch(freshArt.mark, warmArt.mark))
+        #expect(Self.bitmapsMatch(freshArt.view, coldArt.view) && Self.bitmapsMatch(freshArt.view, warmArt.view))
+
+        // Fold art disk cache round-trip.
+        let freshFold = try #require(SplashFoldArt.draw(theme: .night, scale: 2))
+        _ = try #require(SplashFoldArt.draw(theme: .night, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+        let warmFold = try #require(SplashFoldArt.draw(theme: .night, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+        #expect(Self.bitmapsMatch(freshFold.base, warmFold.base))
+        #expect(Self.bitmapsMatch(freshFold.shadow, warmFold.shadow))
+        #expect(Self.bitmapsMatch(freshFold.front, warmFold.front))
+        #expect(Self.bitmapsMatch(freshFold.back, warmFold.back))
+
+        // Same-size 1-byte pixel corruption (header and file length identical) must fail checksum
+        // verification, fall back to Core Graphics, and repair the cached file.
+        let cachedURL = filesAfterArt[0]
+        let originalData = try Data(contentsOf: cachedURL)
+        var flippedData = originalData
+        let flipOffset = max(SplashDiskCache.bitmapHeaderBytes + 16, flippedData.count / 2)
+        flippedData[flipOffset] ^= 0x01
+        #expect(flippedData.count == originalData.count)
+        #expect(flippedData.prefix(SplashDiskCache.bitmapHeaderBytes) == originalData.prefix(SplashDiskCache.bitmapHeaderBytes))
+        let expectedSizes = [
+            (freshArt.field.width, freshArt.field.height),
+            (freshArt.mark.width, freshArt.mark.height),
+            (freshArt.view.width, freshArt.view.height),
+        ]
+        #expect(SplashDiskCache.decodeBitmaps(flippedData, expectedSizes: expectedSizes) == nil)
+        // High-bit pair flip at offsets 39 and 47 (which collided under linear FNV lanes) must also fail.
+        var pairFlipped = originalData
+        pairFlipped[39] ^= 0x80
+        pairFlipped[47] ^= 0x80
+        #expect(SplashDiskCache.decodeBitmaps(pairFlipped, expectedSizes: expectedSizes) == nil)
+        try flippedData.write(to: cachedURL, options: .atomic)
+        let recoveredFromBitFlip = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+        #expect(Self.bitmapsMatch(freshArt.field, recoveredFromBitFlip.field))
+        #expect(Self.bitmapsMatch(freshArt.mark, recoveredFromBitFlip.mark))
+        #expect(Self.bitmapsMatch(freshArt.view, recoveredFromBitFlip.view))
+        // The repaired cache file on disk now decodes cleanly again.
+        let repairedData = try Data(contentsOf: cachedURL)
+        #expect(SplashDiskCache.decodeBitmaps(repairedData, expectedSizes: expectedSizes) != nil)
+
+        // Truncated/garbage corruption also falls back to Core Graphics and restores exact pixels.
+        try Data("corrupted".utf8).write(to: cachedURL, options: .atomic)
+        let recovered = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+        #expect(Self.bitmapsMatch(freshArt.field, recovered.field))
+        #expect(Self.bitmapsMatch(freshArt.mark, recovered.mark))
+        #expect(Self.bitmapsMatch(freshArt.view, recovered.view))
+
+        // First-run path (`readCache: false`) skips reading even a valid cache file while still persisting.
+        let nightArt = try #require(SplashArt.draw(theme: .night, scale: 2))
+        let validNightPayload = try #require(SplashDiskCache.encodeBitmaps([nightArt.field, nightArt.mark, nightArt.view]))
+        try validNightPayload.write(to: cachedURL, options: .atomic)
+        #expect(!Self.bitmapsMatch(freshArt.field, nightArt.field))
+        let firstRunArt = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, readCache: false, writeSynchronously: true))
+        #expect(Self.bitmapsMatch(freshArt.field, firstRunArt.field))
+        #expect(Self.bitmapsMatch(freshArt.mark, firstRunArt.mark))
+        #expect(SplashDiskCache.decodeBitmaps(try Data(contentsOf: cachedURL), expectedSizes: expectedSizes) != nil)
+    }
+
+    @Test func splashBitmapDiskCachePrunesOldRecipesAndBoundsEntries() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "PlainSplashPruneTest-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        // Superseded recipe version file must be pruned immediately.
+        let oldRecipe = dir.appending(path: "art-v0-s200-0000000000000001.bin")
+        try Data("old".utf8).write(to: oldRecipe)
+
+        // Unrelated kinds (fold bitmap, Metal binary archive) must never be removed by art pruning.
+        let unrelatedFold = dir.appending(path: "fold-v\(SplashFoldArt.cacheRecipeVersion)-s200-aaaaaaaaaaaaaaaa.bin")
+        let unrelatedArchive = dir.appending(path: "splash-dive-v1-bbbbbbbbbbbbbbbb.metallib")
+        try Data("fold".utf8).write(to: unrelatedFold)
+        try Data("metal".utf8).write(to: unrelatedArchive)
+
+        // Seed more than `maxBitmapEntriesPerKind` current-recipe art files with staggered timestamps.
+        let version = SplashArt.cacheRecipeVersion
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+        var seeded: [URL] = []
+        for i in 0..<(SplashDiskCache.maxBitmapEntriesPerKind + 3) {
+            let file = dir.appending(path: String(format: "art-v%u-s200-%016x.bin", version, i + 1))
+            try Data("entry-\(i)".utf8).write(to: file)
+            try fm.setAttributes([.modificationDate: baseDate.addingTimeInterval(Double(i) * 60)], ofItemAtPath: file.path)
+            seeded.append(file)
+        }
+
+        _ = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, writeSynchronously: true))
+
+        let remaining = Set(try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).map(\.lastPathComponent))
+        #expect(!remaining.contains(oldRecipe.lastPathComponent), "older recipe version is pruned")
+        #expect(remaining.contains(unrelatedFold.lastPathComponent), "fold cache entries are untouched")
+        #expect(remaining.contains(unrelatedArchive.lastPathComponent), "Metal archives are untouched")
+
+        let artFiles = remaining.filter { $0.hasPrefix("art-") && $0.hasSuffix(".bin") }
+        #expect(artFiles.count == SplashDiskCache.maxBitmapEntriesPerKind)
+        // The oldest 4 seeded entries were evicted (keeping the 7 newest seeded + 1 newly written).
+        for evicted in seeded.prefix(4) {
+            #expect(!artFiles.contains(evicted.lastPathComponent))
+        }
+        for kept in seeded.suffix(SplashDiskCache.maxBitmapEntriesPerKind - 1) {
+            #expect(artFiles.contains(kept.lastPathComponent))
+        }
+    }
+
+    @Test func splashDiskCacheDisabledDuringResetStoreLaunches() {
+        #expect(SplashDiskCache.isEnabled(arguments: []))
+        #expect(SplashDiskCache.isEnabled(arguments: ["-PlainTestStore", SplashGate.argument]))
+        #expect(!SplashDiskCache.isEnabled(arguments: ["-PlainTestStore", TestIsolation.resetArgument, SplashGate.argument]))
+        #expect(!SplashDiskCache.isEnabled(arguments: [TestIsolation.resetArgument]))
+    }
 }

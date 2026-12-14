@@ -17,7 +17,7 @@ struct ReceivedMentions: Sendable {
     var ownHandle: String?
 
     init(_ opened: OpenedEnvelope, own: OwnIdentity, ownName: String?) {
-        supplied = MessageMentions.ranges(inBody: opened.plaintext.body)
+        supplied = opened.mentionRanges
         if case .text(_, let mentions) = opened.body { listed = mentions } else { listed = [] }
         ownAccount = own.account
         self.ownName = ownName

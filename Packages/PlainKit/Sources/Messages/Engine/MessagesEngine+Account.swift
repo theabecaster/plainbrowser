@@ -1437,6 +1437,7 @@ extension MessagesEngine {
     /// the older builds' item moves off it, and its own item leaves iCloud Keychain.
     func promoteAccountKey(_ key: AccountKey, account: ID16, retiring: Bytes32? = nil) throws {
         try config.secrets.store(key, account: account, retiring: retiring)
+        invalidateAccountKeyCache()
         // In iCloud Keychain now: no copy kept apart is needed.
         try? config.secrets.delete(.keptAccountKey(account, key.publicKey))
         if let retiring, retiring != key.publicKey { try? config.secrets.forgetRetiredAccountKey(retiring, account: account) }
@@ -1705,6 +1706,7 @@ extension MessagesEngine {
             let known = Set(rows.compactMap { ID16($0.id) })
             if s.live, s.enrollTask == nil, s.stored?.enrolled == true, startStore.sameLease(s.store) {
                 for id in (try? config.secrets.prekeyIDs()) ?? [] where !known.contains(id) {
+                    s.prekeyCache.removeValue(forKey: id)
                     try? config.secrets.delete(.prekey(id))
                 }
             }
@@ -1745,7 +1747,10 @@ extension MessagesEngine {
             guard s.live, let activeStore = s.store, startStore.sameLease(activeStore) else { return }
             let deletable = PrekeyRules.deletable(held: held, retired: retired, queueCommitted: UInt64(committed), nowMs: now)
             if !deletable.isEmpty {
-                for id in deletable { try? config.secrets.delete(.prekey(id)) }
+                for id in deletable {
+                    s.prekeyCache.removeValue(forKey: id)
+                    try? config.secrets.delete(.prekey(id))
+                }
                 try await activeStore.write { db in
                     for id in deletable { try db.execute(sql: "UPDATE own_prekey SET state = 2 WHERE prekey_id = ?", arguments: [id.bytes]) }
                 }
@@ -1756,7 +1761,10 @@ extension MessagesEngine {
             guard !upload.isEmpty else { return }
             // A sign-in or erase meanwhile: these keys belong to a device that is gone.
             guard s.live, s.token == token, s.stored != nil, let prekeyStore = s.store, startStore.sameLease(prekeyStore) else {
-                for p in fresh { try? config.secrets.delete(.prekey(p.prekey.prekeyID)) }
+                for p in fresh {
+                    s.prekeyCache.removeValue(forKey: p.prekey.prekeyID)
+                    try? config.secrets.delete(.prekey(p.prekey.prekeyID))
+                }
                 return
             }
             if !fresh.isEmpty {
@@ -1787,7 +1795,10 @@ extension MessagesEngine {
                 // server took them.
                 guard s.live, let dropStore = s.store, startStore.sameLease(dropStore) else { throw error }
                 let dropped = fresh.filter { p in upload.contains { $0.prekey.prekeyID == p.prekey.prekeyID } }
-                for p in dropped { try? config.secrets.delete(.prekey(p.prekey.prekeyID)) }
+                for p in dropped {
+                    s.prekeyCache.removeValue(forKey: p.prekey.prekeyID)
+                    try? config.secrets.delete(.prekey(p.prekey.prekeyID))
+                }
                 try await dropStore.write { db in
                     for p in dropped { try db.execute(sql: "DELETE FROM own_prekey WHERE prekey_id = ? AND state = ?", arguments: [p.prekey.prekeyID.bytes, Self.prekeyPending]) }
                 }

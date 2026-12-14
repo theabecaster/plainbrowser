@@ -502,6 +502,8 @@ extension MessagesEngine {
         let savedDeviceKey = current.deviceKey
         let savedOwn = current.own
         let savedDataKeys = current.dataKeys
+        let savedAccountKey = current.cachedAccountKey
+        let savedPrekeyCache = current.prekeyCache
         let savedTrust = current.trust
         let savedLastSettings = current.lastSettings
         let savedProfilePhoto = current.profilePhoto
@@ -512,6 +514,8 @@ extension MessagesEngine {
         current.deviceKey = deviceKey
         current.own = OwnIdentity(account: account, device: device, handle: stored.handle)
         current.dataKeys = nil
+        current.cachedAccountKey = nil
+        current.prekeyCache = [:]
         current.trust = [:]
         current.lastSettings = nil
         current.profilePhoto = nil
@@ -529,6 +533,8 @@ extension MessagesEngine {
                 current.deviceKey = savedDeviceKey
                 current.own = savedOwn
                 current.dataKeys = savedDataKeys
+                current.cachedAccountKey = savedAccountKey
+                current.prekeyCache = savedPrekeyCache
                 current.trust = savedTrust
                 current.lastSettings = savedLastSettings
                 current.profilePhoto = savedProfilePhoto
@@ -658,6 +664,8 @@ extension MessagesEngine {
         current.chains = [:]
         current.offered = [:]
         current.dataKeys = nil
+        current.cachedAccountKey = nil
+        current.prekeyCache = [:]
         current.lastSettings = nil
         current.trustReconciled = []
         current.profilePhoto = nil

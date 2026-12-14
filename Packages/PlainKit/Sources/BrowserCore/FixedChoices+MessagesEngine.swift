@@ -267,6 +267,20 @@ extension FixedChoices {
     /// One upload or download may run this long: a 100 MB video over a slow cellular link
     /// (about 2 Mbit/s) takes about 7 minutes; past an hour it is stuck, and its retry starts over.
     public static let messagesTransferTimeout: TimeInterval = 3600
+    /// Minimum time between consecutive download progress callbacks when progress moved by at
+    /// least `messagesDownloadProgressMinDelta` (~8 Hz max): smooth for a progress ring without
+    /// spawning an actor hop per TCP chunk.
+    public static let messagesDownloadProgressMinInterval: Duration = .milliseconds(125)
+    /// Maximum silence between download progress callbacks while bytes are still arriving (4 Hz,
+    /// matching upload polling): keeps a slow cellular transfer visibly moving.
+    public static let messagesDownloadProgressMaxSilence: Duration = .milliseconds(250)
+    /// Minimum fraction change (1%) required to emit a download progress callback before
+    /// `messagesDownloadProgressMaxSilence` elapses; initial and completion updates always emit.
+    public static let messagesDownloadProgressMinDelta: Double = 0.01
+    /// Maximum unread SSE framed lines buffered in memory between `URLSession` and the engine's
+    /// stream loop before failing the connection so the engine reconnects cleanly (never silently
+    /// dropping event lines).
+    public static let messagesStreamMaxBufferedLines = 4096
 }
 
 // Typing indicators (docs/decisions.md, "Messages: typing indicators").
@@ -284,4 +298,22 @@ extension FixedChoices {
     /// per 3 s per device per conversation (api §10); half a second more covers two requests
     /// that arrive closer together than they left. A "stopped" inside the gap waits for its end.
     public static let messagesTypingMinGap: TimeInterval = 3.5
+}
+
+// Batching, caching and cleanup bounds (Messages performance).
+extension FixedChoices {
+    /// Simultaneous `/v1/accounts/{id}/devices` fetches allowed when sealing to a group in the
+    /// app or Share extension: 6 matches URLSession's per-host comfort zone, cutting a 30-member
+    /// group from 30 sequential round trips to about 5 without spiking rate limits or memory in
+    /// an extension.
+    public static let messagesDeviceFetchConcurrency = 6
+    /// Maximum verified `TrustSnapshot` entries kept in `SnapshotCache` keyed by path and POSIX
+    /// `stat`: normal operation holds one App Group snapshot file, and 4 leaves room for tests or
+    /// container transitions without unbounded memory growth.
+    public static let messagesSnapshotCacheCapacity = 4
+    /// Maximum attachment file removals performed inside a single SQLite write transaction during
+    /// `sweepAttachmentFiles`: small cleanups finish in one transaction, while clearing a large
+    /// media conversation yields the writer lock between chunks so incoming messages and sends
+    /// never stall behind thousands of unlinks.
+    public static let messagesAttachmentSweepChunkSize = 64
 }

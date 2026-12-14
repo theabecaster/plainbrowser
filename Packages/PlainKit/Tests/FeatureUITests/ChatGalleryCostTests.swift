@@ -351,12 +351,18 @@ import UIKit
             let worstHold = holds.max() ?? .zero
             let worstApply = applies.max() ?? .zero
             var worstHoldCPU = holdsCPU.max() ?? .zero
-            if let deferredOpenCPU = controller.deferredOpenCPUForTest {
+            if let deferredOpenCPU = controller.deferredOpenOwnCPUForTest {
                 worstHoldCPU = max(worstHoldCPU, deferredOpenCPU)
             }
             let worstApplyCPU = appliesCPU.max() ?? .zero
             print("gallery 3000 list (seed \(seed)): \(bySection.count) section-by-section applies, worst \(bySection.max() ?? .zero); whole-list applies \(listApplies.filter { !$0.bySection }.map(\.cost))")
             print("gallery 3000 gate (seed \(seed)): \(holds.count) held actions, worst hold CPU \(worstHoldCPU) (wall \(worstHold)); \(applies.count) landings (\(controller.pinMovesAppliedForTest) pin moves) over \(listed.count) items, worst landing CPU \(worstApplyCPU) (wall \(worstApply))")
+            if let own = controller.deferredOpenOwnCPUForTest,
+               let present = controller.deferredOpenPresentCPUForTest,
+               let total = controller.deferredOpenTurnCPUForTest {
+                print("viewer open: own \(own) present \(present) total \(total)")
+            }
+            printViewerPhases(controller)
             printLandingPhases(controller, from: listAppliesStart)
             // Under one frame at 120 Hz (< 8.3 ms), in the main thread's own CPU time, its layout pass included.
             #expect(worstHoldCPU < frame, "worst hold CPU \(worstHoldCPU)")
@@ -614,15 +620,143 @@ import UIKit
             #expect(controller.pinMovesDiscardedForTest == 0)
             #expect(!holdsCPU.isEmpty && !appliesCPU.isEmpty)
             var worstHoldCPU = holdsCPU.max() ?? .zero
-            if let deferredOpenCPU = controller.deferredOpenCPUForTest {
+            if let deferredOpenCPU = controller.deferredOpenOwnCPUForTest {
                 worstHoldCPU = max(worstHoldCPU, deferredOpenCPU)
             }
             let worstApplyCPU = appliesCPU.max() ?? .zero
             print("gallery 3000 hide-media bridge: \(holdsCPU.count) holds (worst CPU \(worstHoldCPU)); \(appliesCPU.count) landings (worst CPU \(worstApplyCPU)) over \(conversation.hiddenVisit.mediaElsewhere.count) tracked media")
+            if let own = controller.deferredOpenOwnCPUForTest,
+               let present = controller.deferredOpenPresentCPUForTest,
+               let total = controller.deferredOpenTurnCPUForTest {
+                print("viewer open: own \(own) present \(present) total \(total)")
+            }
+            printViewerPhases(controller)
             printLandingPhases(controller, from: listAppliesStart)
             #expect(worstHoldCPU < frame, "Hide Media worst hold CPU \(worstHoldCPU)")
             #expect(worstApplyCPU < frame, "Hide Media worst landing CPU \(worstApplyCPU)")
         }
     }
+
+    /// A deferred viewer open splits our own main-thread CPU (pre-lease setup, viewer init,
+    /// `viewDidLoad`, `viewWillAppear`, first `viewDidLayoutSubviews`, and first cell
+    /// configuration) from UIKit's presentation/commit CPU without double-counting nested phases
+    /// or doing O(items) work on main.
+    @MainActor @Test func deferredViewerOpenMeasuresOwnAndPresentCPUWithoutPerItemWork() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        await model.picturesWritten()
+        let photoFile = try #require(model.galleryPhotoFiles.first)
+
+        try await withEmbeddedInfo(model, chat, host: host, now: { Date() }) { controller, _ in
+            controller.measuresLayoutForTest = true
+            try await until(controller, "initial gallery page settles", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.listedForTest.isEmpty && !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+            }
+            let listed = controller.listedForTest
+            let pinItem = try #require(listed.first { !$0.isPinned && $0.media?.state != .unavailable })
+            let tapTarget = try #require(listed.first {
+                $0.id != pinItem.id && $0.media?.state == .ready && $0.media?.file != nil
+            })
+            let passesBefore = controller.wholeListPassesForTest
+            let movesBefore = controller.pinMovesAppliedForTest
+            let opensBefore = controller.viewerOpensIssuedForTest
+
+            controller.pinForTest(pinItem.id, true)
+            #expect(controller.readingForTest)
+            controller.tapForTest(tapTarget.id)
+            #expect(controller.heldForTest == 1)
+            try await until(controller, "deferred viewer open completes", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+                controller.viewerForTest?.view.layoutIfNeeded()
+            }) {
+                controller.viewerOpensIssuedForTest > opensBefore
+                    && !controller.readingForTest && controller.heldForTest == 0
+                    && controller.pinMovesAppliedForTest > movesBefore
+                    && controller.deferredOpenCPUForTest != nil
+                    && controller.deferredOpenOwnCPUForTest != nil
+            }
+            let own = try #require(controller.deferredOpenOwnCPUForTest)
+            let present = try #require(controller.deferredOpenPresentCPUForTest)
+            let total = try #require(controller.deferredOpenTurnCPUForTest)
+            #expect(own > .zero, "deferred open own CPU is positive")
+            #expect(present >= .zero, "deferred open present CPU is non-negative")
+            #expect(total >= present, "deferred open total CPU covers present CPU")
+            #expect(own < Duration.microseconds(8_300), "deferred open own CPU \(own) under 8.3 ms")
+            #expect(controller.wholeListPassesForTest == passesBefore, "deferred viewer open ran no whole-list pass on main")
+        }
+
+        let count = 2_400
+        let now = Date()
+        var items: [MediaViewerItem] = []
+        items.reserveCapacity(count)
+        var mediaIDs = Set<String>()
+        mediaIDs.reserveCapacity(count)
+        for _ in 0..<count {
+            let messageID = UUID()
+            let mediaID = "\(messageID.uuidString)/0"
+            let media = ChatMedia(id: mediaID, index: 0, kind: .photo, aspect: 1, file: photoFile, state: .ready)
+            items.append(MediaViewerItem(media: media, message: messageID, sender: "Alex", date: now))
+            mediaIDs.insert(mediaID)
+        }
+        let source = StubViewerSource()
+        let pictures = ChatMediaPictures()
+        let root = UIViewController()
+        try await withWindow(root: root) { window in
+            defer { pictures.cancelAll() }
+            var phases: [(phase: String, cpu: Duration)] = []
+            let startCPU = ChatInfoViewController.threadCPU()
+            let viewer = MediaViewerController(items: items, index: count / 2, source: source, pictures: pictures, mediaIDs: mediaIDs)
+            let initCPU = ChatInfoViewController.threadCPU() - startCPU
+            phases.append(("init", initCPU))
+            viewer.onOpenPhaseCPUForTest = { phase, cpu in
+                phases.append((phase, cpu))
+            }
+            viewer.loadViewIfNeeded()
+            viewer.view.frame = window.bounds
+            window.addSubview(viewer.view)
+            defer { viewer.view.removeFromSuperview() }
+            viewer.viewWillAppear(false)
+            viewer.view.setNeedsLayout()
+            viewer.view.layoutIfNeeded()
+            let totalCPU = ChatInfoViewController.threadCPU() - startCPU
+            // A subsequent layout pass must not re-report first layout or first cell.
+            viewer.view.setNeedsLayout()
+            viewer.view.layoutIfNeeded()
+
+            let names = phases.map(\.phase)
+            #expect(names.filter { $0 == "viewDidLoad" }.count == 1)
+            #expect(names.filter { $0 == "viewWillAppear" }.count == 1)
+            #expect(names.filter { $0 == "viewDidLayoutSubviews" }.count == 1)
+            #expect(names.filter { $0 == "cellForItemAt" }.count == 1)
+            let sumCPU = phases.reduce(Duration.zero) { $0 + $1.cpu }
+            var phaseMap: [String: Duration] = [:]
+            for (phase, cpu) in phases { phaseMap[phase, default: .zero] += cpu }
+            let ownCPU = ["init", "viewDidLoad", "viewWillAppear", "viewDidLayoutSubviews", "cellForItemAt"]
+                .reduce(Duration.zero) { $0 + (phaseMap[$1] ?? .zero) }
+            let presentCPU = totalCPU > ownCPU ? totalCPU - ownCPU : .zero
+            printViewerPhasesLine("VIEWER-PHASES-2400", phases: phaseMap, present: presentCPU)
+            print("VIEWER-2400 total=\(formatMs(totalCPU)) own=\(formatMs(ownCPU)) present=\(formatMs(presentCPU))")
+            #expect(sumCPU > .zero, "viewer open phases recorded positive CPU")
+            #expect(sumCPU <= totalCPU, "viewer open phases (\(sumCPU)) do not double-count against total (\(totalCPU))")
+            #expect(ownCPU < Duration.microseconds(8_300), "2,400-item viewer own open CPU \(ownCPU) under 8.3 ms")
+        }
+    }
     #endif
 }
+
+#if os(iOS)
+@MainActor
+private final class StubViewerSource: MediaViewerSource {
+    func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? { nil }
+    func viewerHide(_ item: MediaViewerItem?) {}
+    func viewerSay(_ text: String) {}
+    func viewerSetChrome(visible: Bool) {}
+}
+#endif

@@ -95,7 +95,50 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     override var prefersStatusBarHidden: Bool { chromeHidden }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 
+    #if DEBUG
+    /// Reports exclusive main-thread CPU spent in each opening phase of the viewer
+    /// (`viewDidLoad`, `viewWillAppear`, first `viewDidLayoutSubviews`, first
+    /// `collectionView(_:cellForItemAt:)`). Nested phases pause the enclosing phase so summing
+    /// reported durations never double-counts.
+    var onOpenPhaseCPUForTest: (@MainActor (_ phase: String, _ cpu: Duration) -> Void)?
+    private var openPhaseStackForTest: [(phase: String, started: Duration, accumulated: Duration)] = []
+    private var measuredViewWillAppearForTest = false
+    private var measuredFirstLayoutForTest = false
+    private var measuredFirstCellForTest = false
+
+    private nonisolated static func threadCPUForTest() -> Duration {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return .seconds(time.tv_sec) + .nanoseconds(time.tv_nsec)
+    }
+
+    private func beginOpenPhaseForTest(_ phase: String) -> Bool {
+        guard onOpenPhaseCPUForTest != nil else { return false }
+        let now = Self.threadCPUForTest()
+        if !openPhaseStackForTest.isEmpty {
+            let last = openPhaseStackForTest.count - 1
+            openPhaseStackForTest[last].accumulated += now - openPhaseStackForTest[last].started
+        }
+        openPhaseStackForTest.append((phase: phase, started: now, accumulated: .zero))
+        return true
+    }
+
+    private func endOpenPhaseForTest(_ active: Bool) {
+        guard active, let finished = openPhaseStackForTest.popLast() else { return }
+        let now = Self.threadCPUForTest()
+        let elapsed = finished.accumulated + (now - finished.started)
+        if !openPhaseStackForTest.isEmpty {
+            openPhaseStackForTest[openPhaseStackForTest.count - 1].started = now
+        }
+        onOpenPhaseCPUForTest?(finished.phase, elapsed)
+    }
+    #endif
+
     override func viewDidLoad() {
+        #if DEBUG
+        let openPhaseActive = beginOpenPhaseForTest("viewDidLoad")
+        defer { endOpenPhaseForTest(openPhaseActive) }
+        #endif
         super.viewDidLoad()
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "viewer"
@@ -169,7 +212,23 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         updateTitle()
     }
 
+    #if DEBUG
+    override func viewWillAppear(_ animated: Bool) {
+        let shouldMeasure = !measuredViewWillAppearForTest
+        if shouldMeasure { measuredViewWillAppearForTest = true }
+        let openPhaseActive = shouldMeasure ? beginOpenPhaseForTest("viewWillAppear") : false
+        defer { endOpenPhaseForTest(openPhaseActive) }
+        super.viewWillAppear(animated)
+    }
+    #endif
+
     override func viewDidLayoutSubviews() {
+        #if DEBUG
+        let shouldMeasure = !measuredFirstLayoutForTest && view.bounds.width > 0 && view.bounds.height > 0
+        if shouldMeasure { measuredFirstLayoutForTest = true }
+        let openPhaseActive = shouldMeasure ? beginOpenPhaseForTest("viewDidLayoutSubviews") : false
+        defer { endOpenPhaseForTest(openPhaseActive) }
+        #endif
         super.viewDidLayoutSubviews()
         backdrop.frame = view.bounds
         // Pages a gap apart: the scroll view is the gap wider than the screen.
@@ -383,6 +442,12 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        #if DEBUG
+        let shouldMeasure = !measuredFirstCellForTest
+        if shouldMeasure { measuredFirstCellForTest = true }
+        let openPhaseActive = shouldMeasure ? beginOpenPhaseForTest("cellForItemAt") : false
+        defer { endOpenPhaseForTest(openPhaseActive) }
+        #endif
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "page", for: indexPath)
         if let page = cell as? MediaViewerPage {
             let item = items[indexPath.item]

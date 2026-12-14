@@ -246,13 +246,14 @@ extension ChatGalleryTestSupport {
         }
     }
 
+    @MainActor func formatMs(_ duration: Duration?) -> String {
+        let (seconds, attoseconds) = (duration ?? .zero).components
+        return String(format: "%.3f", Double(seconds) * 1_000.0 + Double(attoseconds) / 1e15)
+    }
+
     @MainActor func printLandingPhases(_ controller: ChatInfoViewController, from start: Int) {
-        func ms(_ duration: Duration?) -> String {
-            let (seconds, attoseconds) = (duration ?? .zero).components
-            return String(format: "%.3f", Double(seconds) * 1_000.0 + Double(attoseconds) / 1e15)
-        }
         func line(_ prefix: String, kind: String, total: Duration, phases: [String: Duration]) -> String {
-            "\(prefix) kind=\(kind) total=\(ms(total)) steps=\(ms(phases["steps"])) apply=\(ms(phases["apply"])) layout=\(ms(phases["layout"])) redraw=\(ms(phases["redraw"])) notes=\(ms(phases["notes"])) cover=\(ms(phases["cover"])) lease=\(ms(phases["lease"])) deferred=\(ms(phases["deferred"]))"
+            "\(prefix) kind=\(kind) total=\(formatMs(total)) steps=\(formatMs(phases["steps"])) apply=\(formatMs(phases["apply"])) layout=\(formatMs(phases["layout"])) redraw=\(formatMs(phases["redraw"])) notes=\(formatMs(phases["notes"])) cover=\(formatMs(phases["cover"])) lease=\(formatMs(phases["lease"])) deferred=\(formatMs(phases["deferred"]))"
         }
         let phasesList = Array(controller.landingPhasesForTest.dropFirst(start))
         let details = Array(controller.landingDetailsForTest.dropFirst(start))
@@ -262,6 +263,26 @@ extension ChatGalleryTestSupport {
         }
         if let worst = entries.max(by: { $0.0.total < $1.0.total }) {
             print(line("LANDING-PHASES-WORST", kind: worst.0.kind, total: worst.0.total, phases: worst.1))
+        }
+    }
+
+    @MainActor func printViewerPhasesLine(_ prefix: String, phases: [String: Duration], present: Duration) {
+        let preLease = phases["preLease"] ?? .zero
+        let initCPU = phases["init"] ?? .zero
+        let viewDidLoad = phases["viewDidLoad"] ?? .zero
+        let viewWillAppear = phases["viewWillAppear"] ?? .zero
+        let layout = phases["viewDidLayoutSubviews"] ?? .zero
+        let cell = phases["cellForItemAt"] ?? .zero
+        let own = preLease + initCPU + viewDidLoad + viewWillAppear + layout + cell
+        print("\(prefix) own=\(formatMs(own)) preLease=\(formatMs(preLease)) init=\(formatMs(initCPU)) viewDidLoad=\(formatMs(viewDidLoad)) viewWillAppear=\(formatMs(viewWillAppear)) layout=\(formatMs(layout)) cell=\(formatMs(cell)) present=\(formatMs(present))")
+    }
+
+    @MainActor func printViewerPhases(_ controller: ChatInfoViewController, from start: Int = 0) {
+        let phasesList = Array(controller.deferredOpenPhasesForTest.dropFirst(start))
+        let presentsList = Array(controller.deferredOpenPresentsForTest.dropFirst(start))
+        for (index, phases) in phasesList.enumerated() {
+            let present = presentsList.indices.contains(index) ? presentsList[index] : .zero
+            printViewerPhasesLine("VIEWER-PHASES", phases: phases, present: present)
         }
     }
 }

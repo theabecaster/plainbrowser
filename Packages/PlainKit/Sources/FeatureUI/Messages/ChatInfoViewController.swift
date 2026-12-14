@@ -1261,6 +1261,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 #if DEBUG
                 pinActionElapsedForTest = nil
                 pinMovePhasesForTest = [:]
+                pendingDeferredOpenForTest = nil
                 releaseNoteHoldsForTest()
                 releasePinMovePlanHoldsForTest()
                 releaseHeldOffMainPlansForTest()
@@ -1329,6 +1330,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #if DEBUG
         pinActionElapsedForTest = nil
         pinMovePhasesForTest = [:]
+        pendingDeferredOpenForTest = nil
         releaseNoteHoldsForTest()
         releasePinMovePlanHoldsForTest()
         releaseHeldOffMainPlansForTest()
@@ -1418,6 +1420,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 collectionView.contextMenuInteraction?.dismissMenu()
             }
             openWhenHere = nil
+            #if DEBUG
+            pendingDeferredOpenForTest = nil
+            #endif
             refuseHeld()
             if !delta.items.isEmpty || !delta.messages.isEmpty {
                 markGone(items: delta.items, messages: delta.messages, mark: .model(cursor: delta.cursor), revoke: false)
@@ -1453,6 +1458,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         if let openID = openWhenHere, goneSinceApplied.contains(openID) {
             openWhenHere = nil
+            #if DEBUG
+            if pendingDeferredOpenForTest?.itemID == openID { pendingDeferredOpenForTest = nil }
+            #endif
         }
         if revoke {
             revokeCoveredTickets()
@@ -3076,19 +3084,49 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard !closed else { return }
         if let id = openWhenHere, isGone(id) {
             openWhenHere = nil
+            #if DEBUG
+            if pendingDeferredOpenForTest?.itemID == id { pendingDeferredOpenForTest = nil }
+            #endif
             return
         }
         if let id = openWhenHere, let item = byID[id], item.media?.state == .ready, item.media?.file != nil, presentedViewController == nil {
             openWhenHere = nil
             // Through the gate, as the tap was: a change since this plan's read (an Undo Send, a
             // delete) is read before the viewer opens (review code-12).
+            #if DEBUG
+            let trace: DeferredOpenTraceForTest
+            if let existing = pendingDeferredOpenForTest, existing.itemID == id {
+                trace = existing
+            } else {
+                trace = DeferredOpenTraceForTest(itemID: id)
+                pendingDeferredOpenForTest = trace
+            }
+            gate(id, refused: { [weak self, trace] in
+                if self?.pendingDeferredOpenForTest === trace {
+                    self?.pendingDeferredOpenForTest = nil
+                }
+            }) { controller, now in
+                guard now.media?.state == .ready, now.media?.file != nil, controller.presentedViewController == nil else {
+                    if controller.pendingDeferredOpenForTest === trace {
+                        controller.pendingDeferredOpenForTest = nil
+                    }
+                    return
+                }
+                // Still behind the model: opens at the next landing, on a current list.
+                if controller.reading { controller.openWhenHere = now.id } else { controller.openViewer(at: now) }
+            }
+            #else
             gate(id) { controller, now in
                 guard now.media?.state == .ready, now.media?.file != nil, controller.presentedViewController == nil else { return }
                 // Still behind the model: opens at the next landing, on a current list.
                 if controller.reading { controller.openWhenHere = now.id } else { controller.openViewer(at: now) }
             }
+            #endif
         } else if let id = openWhenHere, byID[id] == nil {
             openWhenHere = nil
+            #if DEBUG
+            if pendingDeferredOpenForTest?.itemID == id { pendingDeferredOpenForTest = nil }
+            #endif
         }
     }
 
@@ -3102,22 +3140,41 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             #if DEBUG
-            let readyToOpen: Bool
+            let readyID: String?
             if !self.closed, self.presentedViewController == nil,
-               let id = self.openWhenHere, let media = self.byID[id]?.media {
-                readyToOpen = media.state == .ready && media.file != nil
+               let id = self.openWhenHere, let media = self.byID[id]?.media,
+               media.state == .ready, media.file != nil {
+                readyID = id
             } else {
-                readyToOpen = false
+                readyID = nil
             }
             let lag = ContinuousClock.now - scheduled
+            let trace: DeferredOpenTraceForTest?
+            if let readyID {
+                let fresh = DeferredOpenTraceForTest(itemID: readyID)
+                fresh.inScheduleTurn = true
+                self.pendingDeferredOpenForTest = fresh
+                trace = fresh
+            } else {
+                trace = nil
+            }
             let cpuStart = Self.threadCPU()
             #endif
             self.openDeferredIfReady()
             #if DEBUG
-            if readyToOpen {
-                self.deferredOpenLagForTest = lag
+            if let trace {
                 let cpu = Self.threadCPU() - cpuStart
+                trace.inScheduleTurn = false
+                self.deferredOpenLagForTest = lag
                 self.deferredOpenCPUForTest = self.deferredOpenCPUForTest.map { max($0, cpu) } ?? cpu
+                if trace.openedViewer {
+                    let present = cpu > trace.ownInTurnCPU ? cpu - trace.ownInTurnCPU : .zero
+                    let turnCPU = trace.ownInTurnCPU + present
+                    if let index = trace.recordIndex, self.deferredOpenPresentsForTest.indices.contains(index) {
+                        self.deferredOpenPresentsForTest[index] = present
+                    }
+                    self.recordDeferredOpenCPUForTest(own: trace.ownCPU, present: present, turn: turnCPU)
+                }
             }
             self.changedForTest()
             #endif
@@ -4506,6 +4563,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The viewer over Info, paging through the gallery's photos and videos in its order (pinned,
     /// then newest first), reading pages as it nears the end.
     private func openViewer(at item: ChatGalleryItem) {
+        #if DEBUG
+        let openStartCPU = Self.threadCPU()
+        #endif
         let items = viewerOrder()
         guard let mediaID = item.media?.id, let start = viewerIndex[mediaID], items.indices.contains(start) else {
             // Ready in the model (the gate read it) and not yet in the list, whose read again
@@ -4513,10 +4573,32 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             openWhenHere = item.id
             return
         }
-        guard lease.canOpen else { return }
+        guard lease.canOpen else {
+            #if DEBUG
+            if pendingDeferredOpenForTest?.itemID == item.id {
+                pendingDeferredOpenForTest = nil
+            }
+            #endif
+            return
+        }
+        #if DEBUG
+        let deferredTrace: DeferredOpenTraceForTest?
+        if let pending = pendingDeferredOpenForTest, pending.itemID == item.id {
+            pendingDeferredOpenForTest = nil
+            deferredTrace = pending
+        } else {
+            deferredTrace = nil
+        }
+        #endif
         Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "viewer")
         viewerPictures.cancelAll()
+        #if DEBUG
+        let initStartCPU = Self.threadCPU()
+        #endif
         let viewer = MediaViewerController(items: items, index: start, source: self, pictures: viewerPictures, mediaIDs: viewerMediaIDs)
+        #if DEBUG
+        let initCPU = Self.threadCPU() - initStartCPU
+        #endif
         // Save and Share go through the gallery's gate, as every action on an item does.
         viewer.gate = { [weak self] shown in
             guard let self, let id = self.byMedia[shown.media.id] else { return false }
@@ -4558,12 +4640,54 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         // The viewer names its own photo: any of the tab's may show there.
         #if DEBUG
+        if let deferredTrace {
+            deferredTrace.openedViewer = true
+            deferredTrace.inOpenTurn = true
+            let preLeaseTotalCPU = Self.threadCPU() - openStartCPU
+            let preLeaseCPU = preLeaseTotalCPU > initCPU ? preLeaseTotalCPU - initCPU : .zero
+            deferredTrace.phases["preLease", default: .zero] += preLeaseCPU
+            deferredTrace.phases["init", default: .zero] += initCPU
+            deferredTrace.ownCPU += preLeaseCPU + initCPU
+            deferredTrace.ownInTurnCPU += preLeaseCPU + initCPU
+            let recordIndex = deferredOpenPhasesForTest.count
+            deferredTrace.recordIndex = recordIndex
+            deferredOpenPhasesForTest.append(deferredTrace.phases)
+            deferredOpenPresentsForTest.append(.zero)
+            viewer.onOpenPhaseCPUForTest = { [weak self, deferredTrace] phase, phaseCPU in
+                deferredTrace.phases[phase, default: .zero] += phaseCPU
+                deferredTrace.ownCPU += phaseCPU
+                if let self, let index = deferredTrace.recordIndex, self.deferredOpenPhasesForTest.indices.contains(index) {
+                    self.deferredOpenPhasesForTest[index] = deferredTrace.phases
+                }
+                if deferredTrace.inOpenTurn || deferredTrace.inScheduleTurn {
+                    deferredTrace.ownInTurnCPU += phaseCPU
+                } else if let self {
+                    self.recordDeferredOpenCPUForTest(own: deferredTrace.ownCPU, present: nil, turn: nil)
+                    self.changedForTest()
+                }
+            }
+        }
         viewerOpensIssuedForTest += 1
         lastViewerItemCountForTest = viewer.collectionViewItemCount
         onViewerPresentForTest?(UIView.inheritedAnimationDuration > 0)
         changedForTest()
         #endif
         lease.open(viewer, holding: .viewer, from: selectedTab, animated: false)
+        #if DEBUG
+        if let deferredTrace {
+            let openTurnCPU = Self.threadCPU() - openStartCPU
+            deferredTrace.inOpenTurn = false
+            if !deferredTrace.inScheduleTurn {
+                let present = openTurnCPU > deferredTrace.ownInTurnCPU ? openTurnCPU - deferredTrace.ownInTurnCPU : .zero
+                let turnCPU = deferredTrace.ownInTurnCPU + present
+                if let index = deferredTrace.recordIndex, deferredOpenPresentsForTest.indices.contains(index) {
+                    deferredOpenPresentsForTest[index] = present
+                }
+                recordDeferredOpenCPUForTest(own: deferredTrace.ownCPU, present: present, turn: turnCPU)
+                changedForTest()
+            }
+        }
+        #endif
     }
 
     /// What joins the viewer's end: the items after the last one it was given, in the gallery's
@@ -5949,6 +6073,52 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var deferredOpenLagForTest: Duration?
     /// Main-thread CPU time spent running the deferred viewer open on that later main-queue turn.
     private(set) var deferredOpenCPUForTest: Duration?
+    /// Main-thread CPU time spent in our own code for the deferred viewer open (`openViewer(at:)`
+    /// before `lease.open(...)`, `MediaViewerController.init`, `viewDidLoad`, `viewWillAppear`,
+    /// first `viewDidLayoutSubviews`, and the viewer's first `collectionView(_:cellForItemAt:)`).
+    private(set) var deferredOpenOwnCPUForTest: Duration?
+    /// The remaining main-thread CPU time of the turn in which the deferred viewer opened (UIKit
+    /// presentation/commit: that turn's main-thread CPU minus our own in-turn CPU).
+    private(set) var deferredOpenPresentCPUForTest: Duration?
+    /// Main-thread CPU time of the turn in which the deferred viewer opened (own in-turn plus
+    /// present).
+    private(set) var deferredOpenTurnCPUForTest: Duration?
+    /// Per-phase own main-thread CPU (`preLease`, `init`, `viewDidLoad`, `viewWillAppear`,
+    /// `viewDidLayoutSubviews`, `cellForItemAt`), one dictionary per deferred viewer open.
+    private(set) var deferredOpenPhasesForTest: [[String: Duration]] = []
+    /// UIKit presentation/commit main-thread CPU matching each entry in `deferredOpenPhasesForTest`.
+    private(set) var deferredOpenPresentsForTest: [Duration] = []
+    private final class DeferredOpenTraceForTest {
+        let itemID: String
+        var ownCPU: Duration = .zero
+        var ownInTurnCPU: Duration = .zero
+        var phases: [String: Duration] = [
+            "preLease": .zero,
+            "init": .zero,
+            "viewDidLoad": .zero,
+            "viewWillAppear": .zero,
+            "viewDidLayoutSubviews": .zero,
+            "cellForItemAt": .zero,
+        ]
+        var recordIndex: Int?
+        var inScheduleTurn = false
+        var inOpenTurn = false
+        var openedViewer = false
+
+        init(itemID: String) {
+            self.itemID = itemID
+        }
+    }
+    private var pendingDeferredOpenForTest: DeferredOpenTraceForTest?
+    private func recordDeferredOpenCPUForTest(own: Duration, present: Duration?, turn: Duration?) {
+        deferredOpenOwnCPUForTest = deferredOpenOwnCPUForTest.map { max($0, own) } ?? own
+        if let present {
+            deferredOpenPresentCPUForTest = deferredOpenPresentCPUForTest.map { max($0, present) } ?? present
+        }
+        if let turn {
+            deferredOpenTurnCPUForTest = deferredOpenTurnCPUForTest.map { max($0, turn) } ?? turn
+        }
+    }
     /// Main-thread CPU breakdown per landing phase (`CLOCK_THREAD_CPUTIME_ID`), one dictionary
     /// per apply, appended alongside `listAppliesForTest`.
     private(set) var landingPhasesForTest: [[String: Duration]] = []

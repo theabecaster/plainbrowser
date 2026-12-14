@@ -56,7 +56,11 @@ the state of the app."
    `others`, it is a card in the switcher (a calm "New Tab" card: its start screen in miniature, in
    its mode's look, with the same page-to-card motion as a page), a row in the strip and the
    sidebar, and a neighbour for the bar swipe. New Tab always adds a tab, from an empty tab too.
-   Leaving an empty tab keeps it; it is restored at launch like any regular tab. Two things set it
+   Leaving an empty tab keeps it; it is restored at launch like any regular tab. One exception:
+   picking Switch to Tab from an empty tab's field closes that empty tab with no trace (no
+   Reopen), as Safari does, because the tab was only the way to the open one (owner report,
+   2026-12-14; docs/decisions.md, "Switch to Tab closes the empty tab it started from"); a split's
+   empty half stays with its split. Two things set it
    apart, both because it has nothing in it: its close offers no Reopen (nothing to bring back),
    and a New Tab whose field closes with nothing typed simply stays, on its start screen (owner,
    2026-11-30: "It stays"). From 2026-11-28 to 2026-11-30 that close cancelled the New Tab: the

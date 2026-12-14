@@ -896,7 +896,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         windowWillResize(to: size, with: coordinator)
     }
 
-    /// UIKit re-runs this when the fold's reserved regions change (book pose on and off).
+    /// UIKit re-runs this when any reserved region changes (the fold's, and the status items'
+    /// occlusion region, which grows for a call or a Live Activity and shrinks back), and the
+    /// layout pass it asks for re-reads the status corner (`readStatusCorner`).
     override public func updateViewConstraints() {
         super.updateViewConstraints()
         view.setNeedsLayout()

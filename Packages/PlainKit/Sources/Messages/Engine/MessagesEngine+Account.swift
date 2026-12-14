@@ -2327,6 +2327,9 @@ extension MessagesEngine {
         /// The settings record as this phone last applied it (JSON): its `gen`, and the record a
         /// change goes on top of when the server's cannot be read.
         var settingsKnown: Data?
+        /// History records that never went up (from `history_out` and rows still waiting in
+        /// `history_seed`), sealed under the account's key and sent only with that account's own
+        /// sign-out token, so no other account reads or sends them.
         var records: [SealedRecord] = []
         var forget: [Data] = []
         /// A saved name and photo, sealed: written on top of the account's (protocol §9A).
@@ -2348,8 +2351,12 @@ extension MessagesEngine {
     }
 
     /// The leftovers of this phone's account data, sealed; nil when everything went up.
-    /// Throws on any unreadable photo, Keychain key, or SQLite settings/history read so Sign Out
-    /// aborts before erasing local data instead of dropping unsynced account data.
+    /// History that never went up includes rows still waiting to be seeded (`history_seed`) as
+    /// well as `history_out`; those records are sealed under the account's key and only go with
+    /// that account's own sign-out token, so no other account reads or sends them.
+    /// Throws on any unreadable photo, Keychain key, or SQLite settings/history read (including
+    /// `history_seed`) so Sign Out defers or aborts before erasing local data instead of dropping
+    /// unsynced account data.
     func accountDataLeftovers() async throws -> SignOutLeftovers? {
         if storeOpenUnreadable || deviceKeyUnreadable {
             throw MessagesError.server(code: "keychain")
@@ -2373,10 +2380,18 @@ extension MessagesEngine {
             left.settingsKnown = try JSONSerialization.data(withJSONObject: known, options: [.sortedKeys, .withoutEscapingSlashes])
         }
         let waiting = try await store.read { db -> ([(id: Data, plain: Data)], [Data]) in
-            let out: [(id: Data, plain: Data)]
+            var out: [(id: Data, plain: Data)]
             do {
                 out = try Row.fetchAll(db, sql: "SELECT record_id, record FROM history_out ORDER BY created_at, record_id")
                     .map { (id: $0["record_id"] as Data, plain: $0["record"] as Data) }
+                var seen = Set(out.map { $0.id })
+                for id in try Int64.fetchAll(db, sql: "SELECT message_id FROM history_seed ORDER BY message_id") {
+                    guard let record = try Self.seedRecord(of: id, in: db), let plain = try? record.plaintext() else { continue }
+                    let recordID = keys.recordID(of: record)
+                    if seen.insert(recordID).inserted {
+                        out.append((id: recordID, plain: plain))
+                    }
+                }
             } catch {
                 throw SignOutLeftoversError.historyOutReadFailed
             }
@@ -2590,7 +2605,16 @@ extension MessagesEngine {
             }
         }
         while !left.records.isEmpty {
-            let chunk = Array(left.records.prefix(100))
+            var count = 0
+            var bytes = 0
+            for record in left.records {
+                if count >= 100 { break }
+                let cost = Self.historyRecordEncodedBytes(id: record.id, blob: record.blob)
+                if count > 0, bytes + cost > FixedChoices.messagesHistoryUploadBodyBytes { break }
+                bytes += cost
+                count += 1
+            }
+            let chunk = Array(left.records.prefix(count))
             do {
                 let _: HistoryWire.Uploaded = try await api.call(
                     "POST", "/v1/history/records", token: token,

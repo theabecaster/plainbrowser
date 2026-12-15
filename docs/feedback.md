@@ -17,6 +17,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   countdown, so never the list), the list row shows a running countdown, the card shows the
   message (shortened on the device past 32 characters), and the restyle with the narrow-island
   time and the press feedback.
+- **Owed captures for the countdown Live Activity (lane `countdown-activity-v2`, 2026-12-15):** the
+  Duo outer screen in light appearance is partly captured (the light shots test hung once on the
+  Duo simulator; the dark run is complete), and the matrix's `duo-inner` row was not run (Device Hub
+  could not be driven on test Mac 1). Capture both on the next run that can drive Device Hub.
 
 - **Queue self-test: normal teardown signals unchecked pids (lane `engine-followups`, Codex round 2, 2026-12-15, pre-existing):** `stop_all` in `scripts/lib/plain-remote-test.zsh` kills every pid in `$T/pid.*` and `pids` without checking the process is still the test's own; a job that ended long before can have its pid reused by another process. The new SIGKILL watcher checks each pid's command line names the run's folder before it signals; `stop_all` could do the same. Also: `NotificationPictureTests.aSlowFetchLeavesTheRowAsTextOnTime` still waits on `loading.value` without a bound if the loader itself loses a continuation (the time limit then reports, but the test task only ends when the gates open).
 

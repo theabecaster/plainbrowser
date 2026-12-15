@@ -12,7 +12,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   its body the bare message (`EngineCountdownFacts.swift`, the fold title; `CountdownEffects.reminderBody`),
   so it read as a message from himself. Fix (lane fix-countdown-self-notify): in a one-to-one chat
   the sender's reminder is titled with the other person, and the sender's body reads "You: …".
-  It still fires once at zero; tests pin that. Each of the sender's signed-in installs (Plain Dev
+  It still fires once at zero (tests pin it; the accepted R1 race, plan §13.9, is unchanged). Each of the sender's signed-in installs (Plain Dev
   and TestFlight Plain on one phone count as two) arms its own reminder, by design (plan P1).
 
 

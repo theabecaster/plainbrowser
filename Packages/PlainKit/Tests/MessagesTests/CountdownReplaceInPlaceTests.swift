@@ -217,7 +217,7 @@ import Testing
         #expect(records[secondKey]?.buttons == true)
         #expect(records[firstKey] == nil)
         // An answer from the card goes to the key it shows: the second countdown.
-        let answered = await ben.runner.handleAnswer(.in, for: secondKey, expectedAccountTag: benTag, requireAccountTag: true)
+        let answered = await ben.runner.handleAnswer(.going, for: secondKey, expectedAccountTag: benTag, requireAccountTag: true)
         #expect(answered)
         await settle(ben)
         #expect(ben.notifications.pendingSnapshot().map(\.key) == [secondKey])
@@ -226,8 +226,6 @@ import Testing
         clock.advanceServer(byMs: (firstEnd - baseNowMs) + 16 * 60_000)
         await settle(ben)
         #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
-        // A local card Plain may have started before the push came is gone (row 3); count from here.
-        let requestsBefore = ben.activityKit.startAttempts
         #expect(ben.activityKit.liveSnapshot().map(\.key) == [secondKey])
         #expect(ben.activityKit.startAttempts == requestsBefore)
         #expect(ben.notifications.pendingSnapshot().map(\.key) == [secondKey])

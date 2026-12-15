@@ -252,7 +252,7 @@ final class AppLinkTests: XCTestCase {
         app.waitForPage("Page B", timeout: 10)
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(
-            waitUntil(timeout: 5) { (pill.value as? String) == self.page("/b") },
+            waitUntil(timeout: 5) { pill.addressShown == self.page("/b") },
             "final URL is Page B (got \(pill.value as? String ?? "nil"))"
         )
         expectTabCount(app, 2)
@@ -292,7 +292,7 @@ final class AppLinkTests: XCTestCase {
         app.waitForPage("Page B", timeout: 10)
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(
-            waitUntil(timeout: 5) { (pill.value as? String) == self.page("/b") },
+            waitUntil(timeout: 5) { pill.addressShown == self.page("/b") },
             "final URL is Page B (got \(pill.value as? String ?? "nil"))"
         )
         expectTabCount(app, 2)

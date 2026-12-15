@@ -119,7 +119,7 @@ final class EngineTests: XCTestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         let restoredPill = app.buttons["addressPill"]
         XCTAssertTrue(restoredPill.waitFor(timeout: 2))
-        XCTAssertEqual(restoredPill.value as? String, "http://" + server.address("/b"))
+        XCTAssertEqual(restoredPill.addressShown, "http://" + server.address("/b"))
         // History came back with it.
         let back = app.buttons["back"]
         XCTAssertTrue(back.isEnabled)

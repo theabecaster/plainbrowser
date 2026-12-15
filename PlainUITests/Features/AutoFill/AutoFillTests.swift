@@ -402,18 +402,19 @@ final class AutoFillTests: XCTestCase {
             // Hide can shrink the keyboard to its shortcut bar with the field still focused, and
             // UIKit then brings the whole keyboard back by itself (no call from Plain or WebKit;
             // traced in lane fix-autofill-private-keyboard, 2026-12-14). A tap on the page's text
-            // does not blur the field. So Hide is tapped again when the keyboard comes back.
+            // does not blur the field. So Hide is tapped again, up to three times, until the
+            // keyboard stays down.
             let keyboard = app.keyboards.firstMatch
             let hide = app.keyboards.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'hide' OR label BEGINSWITH[c] 'dismiss'")).firstMatch
             for _ in 0..<3 {
-                XCTAssertTrue(hide.waitFor(timeout: 5), "no key puts the keyboard away: \(app.keyboards.buttons.allElementsBoundByIndex.map(\.label))", file: file, line: line)
+                guard hide.waitFor(timeout: 5) else { break }
                 hide.tap()
-                // What stays is at most the keyboard's thin bar at the bottom, clear of the fields.
-                XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists || keyboard.frame.height < 120 }, "the keyboard stayed up: \(keyboard.frame)", file: file, line: line)
+                // What stays is at most the keyboard's thin bar at the bottom, clear of the fields. A bar shown only for a moment may be missed: then Hide is tapped again.
+                guard waitUntil(timeout: 5, { !keyboard.exists || keyboard.frame.height < 120 }) else { continue }
                 // A check that nothing happens: the keyboard does not come back. A slow Mac only makes it pass.
                 if !waitUntil(timeout: 3, { keyboard.exists && keyboard.frame.height >= 120 }) { return }
             }
-            XCTFail("the keyboard came back after each of three Hide taps: \(keyboard.frame)", file: file, line: line)
+            XCTFail("the keyboard stayed up after three Hide taps: \(keyboard.frame), keys \(app.keyboards.buttons.allElementsBoundByIndex.map(\.label).prefix(8))", file: file, line: line)
             return
         }
         let done = app.buttons["Done"].firstMatch

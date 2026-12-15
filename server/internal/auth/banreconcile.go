@@ -120,6 +120,15 @@ func decideBan(st banState, o banObjectState) banAction {
 	}
 }
 
+// tombstoneTags is the account's tombstone tags, in tag order.
+func tombstoneTags(ctx context.Context, q db.Querier, id ids.ID) ([][]byte, error) {
+	rows, err := q.Query(ctx, `SELECT tag FROM tombstones WHERE account_id = $1 ORDER BY tag`, id)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[[]byte])
+}
+
 // unionTags is a and b without repeats, in a's order then b's.
 func unionTags(a, b [][]byte) []B64 {
 	out := []B64{}

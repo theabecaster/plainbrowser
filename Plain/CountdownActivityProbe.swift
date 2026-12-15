@@ -76,12 +76,30 @@ enum CountdownActivityProbe {
         }
     }
 
-    /// The records file: empty when there is none, nil when it exists and cannot be read (the
-    /// probe then writes nothing, so a real card's record is never lost).
-    private static func readRecords(_ file: URL) -> [String: CountdownActivityRecord]? {
-        guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
-        guard let data = try? Data(contentsOf: file) else { return nil }
-        return try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data)
+    /// Changes the records file under the app's record lock (`SystemCountdownRecordStore`'s
+    /// `record.lock`, which every app writer takes). A file that exists and cannot be read is
+    /// left alone (false), so a real card's record is never lost.
+    private static func updateRecords(_ file: URL, _ change: (inout [String: CountdownActivityRecord]) -> Void) -> Bool {
+        guard let lockURL = SystemCountdownRecordStore.defaultLockURL(for: file) else { return false }
+        try? FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o644)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { return false }
+        defer { _ = flock(fd, LOCK_UN) }
+        var records: [String: CountdownActivityRecord] = [:]
+        if FileManager.default.fileExists(atPath: file.path) {
+            guard let data = try? Data(contentsOf: file),
+                  let decoded = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data) else { return false }
+            records = decoded
+        }
+        change(&records)
+        if records.isEmpty {
+            try? FileManager.default.removeItem(at: file)
+            return true
+        }
+        guard let data = try? JSONEncoder().encode(records) else { return false }
+        return (try? data.write(to: file, options: .atomic)) != nil
     }
 
     private static func argumentValue(_ name: String) -> String? {
@@ -116,23 +134,21 @@ enum CountdownActivityProbe {
         // The widget extension reads the group's real folder (an isolated run's app does not), so
         // the probe writes there, next to whatever real cards' records are there: it adds its
         // own, never replaces.
-        guard let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json"),
-              var records = readRecords(file)
-        else { return "phase=show style=\(style) error=unreadableRecords done" }
+        guard let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") else {
+            return "phase=show style=\(style) error=noAppGroup done"
+        }
         var started = 0
         for (index, card) in cards.enumerated() {
             let key = "probe-\(index)-\(UUID().uuidString)"
             let endMs = CountdownActivityMapping.milliseconds(fromUnixSeconds: now + card.seconds)
-            records[key] = CountdownActivityRecord(
+            let record = CountdownActivityRecord(
                 key: key, conversationID: UUID().uuidString, messageID: UUID().uuidString, label: card.label, sender: card.sender,
                 start: now - 120, canAnswer: !card.mine, answer: card.answer, rev: 1, offset: 0, accountTag: accountTag,
                 goingNames: card.going, isMine: card.mine, shortLabel: card.short
             )
-            // Merged again right before the write, so a real card's record written meanwhile stays.
-            guard let current = readRecords(file), let data = try? JSONEncoder().encode(current.merging(records) { _, probe in probe }) else {
-                return "phase=show style=\(style) error=unreadableRecords done"
-            }
-            do { try data.write(to: file, options: .atomic) } catch { return "phase=show style=\(style) error=recordWrite done" }
+            // Only the probe's own entry changes, under the app's record lock, so a real card's
+            // record is never lost or brought back.
+            guard updateRecords(file, { $0[key] = record }) else { return "phase=show style=\(style) error=recordWrite done" }
             let stamp = Int64(ceil(now)) + 60
             let request = CountdownActivityStartRequest(
                 accountTag: accountTag, key: key, endServerMs: endMs, staleWallMs: endMs + 900_000,
@@ -163,9 +179,8 @@ enum CountdownActivityProbe {
             try? await kit.end(cardID: card.id, timestampSeconds: endStamp)
         }
         // The probe's records go with its cards (a real record never has the probe's tag).
-        if let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json"), let all = readRecords(file) {
-            let kept = all.filter { $0.value.accountTag != accountTag }
-            if kept.isEmpty { try? FileManager.default.removeItem(at: file) } else if let out = try? JSONEncoder().encode(kept) { try? out.write(to: file, options: .atomic) }
+        if let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") {
+            _ = updateRecords(file) { records in records = records.filter { $0.value.accountTag != accountTag } }
         }
         let deadline = ContinuousClock.now + .seconds(5)
         var live = await probeLiveCount(in: kit)

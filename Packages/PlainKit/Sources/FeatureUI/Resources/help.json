@@ -3800,11 +3800,11 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).",
+    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own. You may see Setting up Messages or Looking for your messages for a moment.",
     "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y iCloud Keychain, tus mensajes llegan solos. Si no, toca Use Another Device: el nuevo muestra un código; en el viejo toca Scan Code for New iPhone, escanéalo y toca Allow. Start Fresh empieza sin los mensajes anteriores."
    },
    "body": {
-    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).\n\nIf they don't, tap Use Another Device. The new iPhone shows a code (Scan This Code). On your old device, in Messages or Passport, tap Scan Code for New iPhone, scan it, then tap Allow. Allow only if you're holding the new one.\n\nStart Fresh, the quiet choice under it, sets up without your earlier messages: your other devices are signed out of Messages, and friends see that your key changed. Plain asks first.\n\nIf you see Messages is on too many devices, sign out of Messages on one you don't use, then tap Try Again.",
+    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own. You may see Setting up Messages or Looking for your messages for a moment.\n\nIf they don't, tap Use Another Device. The new iPhone shows a code (Scan This Code). On your old device, in Messages or Passport, tap Scan Code for New iPhone, scan it, then tap Allow. Allow only if you're holding the new one.\n\nStart Fresh, the quiet choice under it, sets up without your earlier messages: your other devices are signed out of Messages, and friends see that your key changed. Plain asks first.\n\nIf you see Messages is on too many devices, sign out of Messages on one you don't use, then tap Try Again.",
     "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y iCloud Keychain, tus mensajes llegan solos. Si no, toca Use Another Device: el nuevo muestra un código; en el viejo toca Scan Code for New iPhone, escanéalo y toca Allow. Start Fresh empieza sin los mensajes anteriores."
    },
    "changed": []

@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).
+Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own. You may see Setting up Messages or Looking for your messages for a moment.
 
 If they don't, tap Use Another Device. The new iPhone shows a code (Scan This Code). On your old device, in Messages or Passport, tap Scan Code for New iPhone, scan it, then tap Allow. Allow only if you're holding the new one.
 

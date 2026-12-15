@@ -17323,16 +17323,20 @@ running with the new values".
   every runner rule read `k ?? c`, so a moved card behaves as the new countdown's card everywhere.
   `k` of the wrong shape or empty is ignored (the card shows its own countdown).
 - **Phone (sender and recipient).** When A is `replaced` by B (same sender, same account; the fold's
-  `replacedByKey`), A's card is not ended: B takes it with one update of the SAME activity
-  (`cardRetarget`, rule `13.4.retarget`) to B's end, zero off and `k = B`, written after B's record;
-  then the card's tracking (seen, verified) moves from A to B. A pushed card goes first (the server
-  moves its channel too), else a verified local one. B never starts a card while it inherits one,
-  and the core's start-reuse matches the shown key, so a replace never asks the system for a card.
-  A local card takes a fresh verification stamp; a pushed card its applied stamp + 1, below the
-  server's own update for the move.
+  `replacedByKey`, followed to the last of several replaces read at once), A's card is not ended.
+  A local card (the sender's, or a recipient's started in the foreground): Plain moves it with one
+  update of the SAME activity (`cardRetarget`, rule `13.4.retarget`) to B's end, zero off and
+  `k = B`, written after B's record, with a fresh verification stamp; then the card's tracking (seen,
+  verified) moves from A to B. A pushed card: Plain keeps it and writes B's record, and the server
+  moves it (one update naming B) or ends it (its fallback); Plain never writes a pushed card's
+  stamp, so no phone stamp can rise above the server's, and a fallback end is never read as the
+  person swiping B's card away. B never starts a card while it inherits one, and the core's
+  start-reuse matches the shown key, so a replace never asks the system for a card.
 - **Server.** A start that replaces the sender's own running A hands A's channels to B (rows' key,
-  A's sent targets, A's stamp floor), drops A's zero and end jobs, and queues one `update` for B
-  with `"k"`; B's later pushes carry `"k"` too (`countdowns.inherits`). Moved devices are not
+  A's targets that may hold the card, A's stamp floor + 1, so a chain of replaces stays above every
+  stamp the card took), drops A's zero and end jobs, and queues one `update` for B with `"k"`; B's
+  later pushes carry `"k"` too (`countdowns.inherits`). It does so only while no publisher of A is
+  in flight (A's publish lock, taken without waiting). Moved devices are not
   started again nor counted by `DeviceStartsPerHour`; a replace loop moves one card, it never starts
   one (a flow test counts the requests: ten replaces, one push-to-start).
 - **Fallbacks (today's end + start):**
@@ -17343,9 +17347,11 @@ running with the new values".
     muted, not blocking, accepted). Otherwise A ends and B starts, for everyone in that chat. Kept
     the column because no server-side signal tells an old build from a new one.
   - **A's card start not finished, or a channel not made yet or already ended:** end + start.
-  - **This phone's own move, when the server falls back:** the phone has already moved its pushed
-    card; B's own pushed card comes, the runner keeps the card started for B and ends the moved one
-    (A's end push ends it too). There can be two cards for a moment, never two after a pass.
+  - **A's start push had no answer** (APNs may have delivered it): that phone counts as holding
+    the card, so it must have registered `activity_in_place` too; it is moved, never started again.
+  - **A publisher of A is mid-call** (a +5 being sent): end + start.
+  - **The server falls back while a phone keeps A's pushed card:** A's end push ends it and B's
+    push-to-start brings B's own card; the end is not the person's swipe, so B's card stays.
   - **A phone offline during the replace:** its pushed card gets B's update (or A's end) when it is
     back; its app moves or ends the card at its next run, by the same rules.
   - **A recipient whose Plain has not run since B came:** the moved card has no record for B yet,

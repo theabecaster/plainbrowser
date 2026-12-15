@@ -1116,13 +1116,14 @@ it as a number, never a `Date` (the system decodes with a default `JSONDecoder`)
 decoding only `{c}` and `{e, z?}` ignore the extra keys `a`, `o`, and `w`.
 
 **A replace moves the card in place** (owner, 2026-12-15). When a sender's new countdown B replaces
-their own running A, the server hands A's channels to B (the channel rows' key, A's sent targets,
-A's stamp floor), drops A's zero and end jobs, and queues one `update` for B: the cards started for
+their own running A, the server hands A's channels to B (the channel rows' key, A's targets that
+may hold the card, A's stamp floor + 1), drops A's zero and end jobs, and queues one `update` for B: the cards started for
 A change to B's end and name it in `"k"` (B's key). Every later push of B (`+5`, zero, end) carries
 `"k"` too. The app resolves a card's countdown as `k ?? c` (widget record, tap, answers, its own
 rules). The hand-off happens only when A's start job is done, every A channel exists at APNs and has
-not ended, and every device A's start reached registered `activity_in_place` and is in B's fan-out
-(accepted, not muted, not blocking); else A ends and B starts its own cards, as before. A device
+not ended, no publisher of A is mid-call, and every device A's start may have reached (sent, or no
+answer) registered `activity_in_place` and is in B's fan-out (accepted, not muted, not blocking);
+else A ends and B starts its own cards, as before. A device
 whose card moved is not started again and not counted by `DeviceStartsPerHour`.
 
 ## 14. Errors

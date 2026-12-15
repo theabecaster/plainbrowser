@@ -18,8 +18,9 @@ extension ConversationViewController {
     var hidesMedia: Bool { summary?.hidesMedia ?? false }
 
     /// The model moved: the visit catches up (a Hide or Unhide arrived, the last hidden message
-    /// went), Hide Again follows, and the history to show comes back.
-    func hiddenModelChanged() -> [ChatMessage] {
+    /// went), Hide Again follows, and the history to show comes back: the model's own, and how
+    /// its rows that show otherwise show (`HiddenPatch`, applied where the rows are made: `measure`).
+    func hiddenModelChanged() -> (messages: [ChatMessage], patches: [UUID: HiddenPatch]) {
         galleryHistoryCache = nil
         let raw = model.messages(in: conversationID)
         // Nothing hidden here, nothing shown or covered before (most chats): as it is.
@@ -33,7 +34,7 @@ extension ConversationViewController {
             // hidden is not walked on each arrival (after the merge of dev at cabc7917e it was).
             updateHiddenHeader(lookedAt)
             hiddenIndexStale = true
-            return raw
+            return (raw, [:])
         }
         // The visit catches up and the rows to show come back from the index, which judges only
         // the rows the change touched (a message coming in, an edit, a mark from another device),
@@ -56,7 +57,7 @@ extension ConversationViewController {
         if !outcome.newlyCovered.isEmpty || !outcome.newlyCoveredQuotes.isEmpty {
             revoke(outcome.newlyCovered, quoting: outcome.newlyCoveredQuotes, animated: true)
         }
-        return outcome.shown
+        return (raw, outcome.patches)
     }
 
     /// What is open of `ids`, and what shows of them on screen, goes now: their reply or edit,

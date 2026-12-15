@@ -127,7 +127,7 @@ import Testing
                 lastCoveredQuotes: indexCoveredQuotes, whole: stale
             )
             stale = false
-            #expect(Array(got.shown) == expected.shown, "step \(steps): the index shows what the whole passes show")
+            #expect(got.shown(raw) == expected.shown, "step \(steps): the index shows what the whole passes show")
             #expect(got.untouched == expected.untouched && got.header == expected.header, "step \(steps): the same state and word")
             #expect(got.newlyCovered == expected.newlyCovered, "step \(steps): the same new covers")
             #expect(got.newlyCoveredQuotes == expected.newlyQuoted, "step \(steps): the same new covered quotes")
@@ -339,7 +339,7 @@ import Testing
                 let took = ContinuousClock.now - start
                 times.append(Double(took.components.attoseconds) / 1e15 + Double(took.components.seconds) * 1000)
                 take(outcome)
-                #expect(outcome.shown.count == count)
+                #expect(outcome.shown(next).count == count)
             }
             return times
         }

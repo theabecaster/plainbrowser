@@ -79,6 +79,31 @@ nonisolated struct HiddenCoverRule: Equatable, Sendable {
     }
 }
 
+/// How one message shows otherwise than the model has it in a visit (`HiddenVisit.patch`): as its
+/// cover, with this visit's own Hide or Unhide, or with its quote reading "Hidden message". A
+/// small value, so a history's patches cost little to keep and hand on: the conversation applies
+/// them where its rows are made (`ConversationViewController.measure`), off the main thread for a
+/// long history.
+nonisolated struct HiddenPatch: Equatable, Sendable {
+    var covered = false
+    /// This visit's own Hide (true) or Unhide (false), before the model says so.
+    var mark: Bool?
+    var coversQuote = false
+
+    func apply(to message: ChatMessage) -> ChatMessage {
+        if covered { return HiddenMessages.covered(message) }
+        var message = message
+        if let mark { message.isHidden = mark }
+        if coversQuote, let quote = message.quote { message.quote = HiddenMessages.coveredQuote(quote) }
+        return message
+    }
+
+    /// `messages` as they show with `patches` (by message).
+    static func apply(_ patches: [UUID: HiddenPatch], to messages: some Collection<ChatMessage>) -> [ChatMessage] {
+        patches.isEmpty ? Array(messages) : messages.map { patches[$0.id]?.apply(to: $0) ?? $0 }
+    }
+}
+
 /// One visit to one chat screen (docs/decisions.md, "Hidden messages"): what the user showed, and
 /// whether the device's owner was confirmed. It ends, and everything covers again, when the
 /// screen leaves, its window goes to the background, or at Hide Again.
@@ -155,19 +180,24 @@ nonisolated struct HiddenVisit: Equatable {
 
     /// One message of `apply`'s history. `covered`: whether it is covered (`isCovered`);
     /// `coveredHere`: a message loaded here that is covered; `loaded`: a message loaded here.
-    /// `HiddenIndex` asks it for the rows a change touched, `apply` for every row.
+    /// `HiddenIndex` asks `patch` for the rows a change touched, `apply` this for every row.
     func shows(_ message: ChatMessage, hidesMedia: Bool, covered: Bool, coveredHere: (UUID) -> Bool, loaded: (UUID) -> Bool) -> ChatMessage {
-        if covered { return HiddenMessages.covered(message) }
-        var message = message
-        if let mark = marks[message.id] { message.isHidden = mark }
+        patch(message, hidesMedia: hidesMedia, covered: covered, coveredHere: coveredHere, loaded: loaded)?.apply(to: message) ?? message
+    }
+
+    /// How `message` shows otherwise than the model has it (`shows`), or nil when it shows as it is.
+    func patch(_ message: ChatMessage, hidesMedia: Bool, covered: Bool, coveredHere: (UUID) -> Bool, loaded: (UUID) -> Bool) -> HiddenPatch? {
+        if covered { return HiddenPatch(covered: true) }
+        let mark = marks[message.id]
+        var coversQuote = false
         if let quote = message.quote, !shown.contains(quote.messageID), !sentHere.contains(quote.messageID),
            quote.isHidden || marks[quote.messageID] == true || coveredHere(quote.messageID)
             || (marks[quote.messageID] != false
                 && (markedElsewhere.contains(quote.messageID) || (hidesMedia && mediaElsewhere.contains(quote.messageID)))
                 && !loaded(quote.messageID)) {
-            message.quote = HiddenMessages.coveredQuote(quote)
+            coversQuote = true
         }
-        return message
+        return mark == nil && !coversQuote ? nil : HiddenPatch(mark: mark, coversQuote: coversQuote)
     }
 
     /// Whether anything of hiding applies to `messages` at all: one pass, no copy. False for

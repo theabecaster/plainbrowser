@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
@@ -1271,5 +1273,105 @@ func TestBanKeepsStandingTombstones(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, ana.account) != 2 {
 		t.Fatal("a tombstone went")
+	}
+}
+
+// Two banned accounts whose addresses share one canonical form share its
+// tombstone tag, and each ban owns its own row of it: lifting one ban, before
+// or after a restore step, leaves the other's block standing, and the shared
+// address still cannot sign up (feedback.md, "one tombstone tag shared by two
+// banned accounts").
+func TestSharedTombstoneTag(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ctx := context.Background()
+	shared := tagFor(tombstoneKey, "email", []byte("analee@gmail.com"))
+	owners := func() []ids.ID {
+		t.Helper()
+		rows, err := e.app.Pool.Query(ctx, `SELECT account_id FROM tombstones WHERE tag = $1 ORDER BY account_id`, shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list
+	}
+	objectHolds := func(id ids.ID) bool {
+		t.Helper()
+		raw, err := e.bucket.Get(ctx, "banned/"+id.String()+".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var o struct {
+			Tags []string `json:"tags"`
+		}
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(o.Tags, b(shared))
+	}
+	// Two accounts, each made before either ban, by addresses with one
+	// canonical form; banned one after the other.
+	pair := func(n int) (first, second ids.ID) {
+		t.Helper()
+		e.clock.Advance(time.Minute)
+		a := e.emailSignIn(fmt.Sprintf("ana.lee+%d@gmail.com", n), 201)
+		e.setHandle(a, fmt.Sprintf("ana%d", n))
+		c := e.emailSignIn(fmt.Sprintf("analee+%d0@gmail.com", n), 201)
+		e.setHandle(c, fmt.Sprintf("lee%d", n))
+		first, second = e.accountID(a), e.accountID(c)
+		e.mustOps("ban", first.String(), "--rule", "3", "--reason", "account")
+		e.mustOps("ban", second.String(), "--rule", "3", "--reason", "account")
+		if got := owners(); len(got) != 2 || !objectHolds(first) || !objectHolds(second) {
+			t.Fatalf("after both bans the shared tag's rows %v; both objects hold it: %v %v", got, objectHolds(first), objectHolds(second))
+		}
+		return first, second
+	}
+	refused := func(when string) {
+		t.Helper()
+		e.clock.Advance(time.Minute)
+		e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "analee@gmail.com"}), 204, "")
+		t.Log(when)
+		e.want(e.call("POST", "/v1/auth/email/finish", "", map[string]any{"email": "analee@gmail.com", "code": e.lastCode("analee@gmail.com")}), 403, "account_banned")
+	}
+
+	// 1. No restore: lifting the first ban leaves the second's row.
+	first, second := pair(1)
+	e.mustOps("unban", first.String())
+	if got := owners(); len(got) != 1 || got[0] != second {
+		t.Fatalf("after the first unban the shared tag's rows %v, want the second ban's %v", got, second)
+	}
+	refused("one ban lifted")
+	e.mustOps("unban", second.String())
+	if got := owners(); len(got) != 0 {
+		t.Fatalf("after both unbans the shared tag's rows %v", got)
+	}
+
+	// 2. A restore step rebuilds both bans' rows from their objects; lifting
+	// either then leaves the other's.
+	first, second = pair(2)
+	e.restart(func(c *config.Config) { c.RestoreID = ids.NewV4().String() })
+	if r := e.call("GET", "/readyz", "", nil); r.Status != 200 {
+		t.Fatalf("readyz after the restore step: %d %v", r.Status, r.Body)
+	}
+	if got := owners(); len(got) != 2 {
+		t.Fatalf("after the restore the shared tag's rows %v, want both bans'", got)
+	}
+	for _, lift := range []ids.ID{first, second} {
+		stays := first
+		if lift == first {
+			stays = second
+		}
+		e.mustOps("unban", lift.String())
+		if got := owners(); len(got) != 1 || got[0] != stays {
+			t.Fatalf("after the unban of %v the shared tag's rows %v, want %v's", lift, got, stays)
+		}
+		refused("one ban lifted after the restore")
+		e.mustOps("ban", lift.String(), "--rule", "3", "--reason", "account")
+		if got := owners(); len(got) != 2 {
+			t.Fatalf("banned again: the shared tag's rows %v", got)
+		}
 	}
 }

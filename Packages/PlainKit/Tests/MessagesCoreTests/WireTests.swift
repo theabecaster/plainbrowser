@@ -344,6 +344,65 @@ let wireFixtureNames: [String] = {
         }
     }
 
+    @Test func pushRegistrationActivityTagTriState() throws {
+        let secret = Data(repeating: 9, count: 32)
+        let pushTok = String(repeating: "ab", count: 32)
+        let actTok = String(repeating: "cd", count: 32)
+        let tag = "acctTag_0123456789abcd"
+
+        // Absent: neither activity_token nor activity_tag is encoded, and both decode as nil.
+        let absent = Wire.PushRegistration(token: pushTok, environment: .production, pushSecret: secret, filtering: false)
+        let absentData = try Wire.encode(absent)
+        let absentJSON = try StrictJSON.parse(absentData)
+        #expect(absentJSON.member("activity_token") == nil)
+        #expect(absentJSON.member("activity_tag") == nil)
+        let absentDecoded = try Wire.decode(Wire.PushRegistration.self, from: absentData)
+        #expect(absentDecoded == absent)
+        #expect(absentDecoded.activityToken == nil)
+        #expect(absentDecoded.activityTag == nil)
+
+        // Null (.clear): both encode as explicit JSON null and decode back as .clear.
+        let cleared = Wire.PushRegistration(
+            token: pushTok, environment: .sandbox, pushSecret: secret, filtering: false,
+            activityToken: .clear, activityTag: .clear
+        )
+        let clearedData = try Wire.encode(cleared)
+        let clearedJSON = try StrictJSON.parse(clearedData)
+        #expect(clearedJSON.member("activity_token") == .null)
+        #expect(clearedJSON.member("activity_tag") == .null)
+        let clearedDecoded = try Wire.decode(Wire.PushRegistration.self, from: clearedData)
+        #expect(clearedDecoded == cleared)
+        #expect(clearedDecoded.activityToken == .clear)
+        #expect(clearedDecoded.activityTag == .clear)
+
+        // Set (.set): both encode as strings and round-trip identically.
+        let set = Wire.PushRegistration(
+            token: pushTok, environment: .production, pushSecret: secret, filtering: true,
+            activityToken: .set(actTok), activityTag: .set(tag)
+        )
+        let setData = try Wire.encode(set)
+        let setJSON = try StrictJSON.parse(setData)
+        #expect(setJSON.member("activity_token") == .string(actTok))
+        #expect(setJSON.member("activity_tag") == .string(tag))
+        let setDecoded = try Wire.decode(Wire.PushRegistration.self, from: setData)
+        #expect(setDecoded == set)
+        #expect(setDecoded.activityToken == .set(actTok))
+        #expect(setDecoded.activityTag == .set(tag))
+
+        // Mixed states: absent activity_tag stays nil when activity_token is set, and vice versa.
+        let tokenOnly = Wire.PushRegistration(
+            token: pushTok, environment: .production, pushSecret: secret, filtering: false,
+            activityToken: .set(actTok), activityTag: nil
+        )
+        let tokenOnlyData = try Wire.encode(tokenOnly)
+        let tokenOnlyJSON = try StrictJSON.parse(tokenOnlyData)
+        #expect(tokenOnlyJSON.member("activity_token") == .string(actTok))
+        #expect(tokenOnlyJSON.member("activity_tag") == nil)
+        let tokenOnlyDecoded = try Wire.decode(Wire.PushRegistration.self, from: tokenOnlyData)
+        #expect(tokenOnlyDecoded.activityToken == .set(actTok))
+        #expect(tokenOnlyDecoded.activityTag == nil)
+    }
+
     // MARK: Fuzz
 
     @Test func mutatedFixturesNeverCrash() throws {

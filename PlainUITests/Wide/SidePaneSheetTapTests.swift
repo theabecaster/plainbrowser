@@ -1,0 +1,266 @@
+#if DEBUG
+import XCTest
+
+/// A single tap on a control in the side pane while the start-page search sheet is open dismisses
+/// the sheet and acts on the tapped control in the same tap (focusing a text field or activating a
+/// button), instead of only closing the sheet. Wide screens only (the Duo's inner screen, an iPad);
+/// elsewhere it skips.
+/// Captures: scripts/matrix.sh --rows duo-inner,ipad-pro-land -only-testing:PlainUITests/SidePaneSheetTapTests
+@MainActor
+final class SidePaneSheetTapTests: XCTestCase {
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    func testOneTapOnThePaneFieldClosesTheSheetAndFocusesTheField() throws {
+        let (app, searchField, searchRows, composerField) = try launchWithPaneAndStartPageSearchSheet()
+
+        // One tap on the composer field must dismiss the search sheet and focus the field together.
+        app.tapMiddle(of: composerField)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { composerField.exists && composerField.hasKeyboardFocus },
+            "chat.composer.field did not take keyboard focus from the single tap"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "searchField still held keyboard focus after tapping chat.composer.field"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchRows.exists },
+            "search.rows did not disappear after tapping chat.composer.field"
+        )
+
+        composerField.waitForStableFrame()
+        shot("pane-tap-1-field")
+    }
+
+    func testOneTapOnAPaneControlClosesTheSheetAndActs() throws {
+        let (app, searchField, searchRows, _) = try launchWithPaneAndStartPageSearchSheet()
+
+        let pane = app.otherElements["sidePane"].firstMatch
+        XCTAssertTrue(pane.waitFor(timeout: 5), "sidePane was not present before tapping the picker")
+        let historySegment = app.buttons["sidePane.section.history"].firstMatch
+        XCTAssertTrue(historySegment.waitFor(timeout: 5), "sidePane.section.history did not appear in the picker")
+        XCTAssertFalse(historySegment.isSelected, "sidePane.section.history was already selected before the tap")
+        historySegment.waitForStableFrame()
+
+        // One tap on History must dismiss the search sheet and switch the side pane to History.
+        app.tapMiddle(of: historySegment)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "searchField still held keyboard focus after tapping sidePane.section.history"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchRows.exists },
+            "search.rows did not disappear after tapping sidePane.section.history"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { historySegment.isSelected },
+            "sidePane.section.history did not become selected from the single tap"
+        )
+        let historyEmpty = pane.descendants(matching: .any)["sheetEmptyState"].firstMatch
+        let historySearch = pane.textFields["Search History"].firstMatch
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { historyEmpty.exists || historySearch.exists },
+            "History content did not appear in the side pane from the single tap"
+        )
+
+        historySegment.waitForStableFrame()
+        shot("pane-tap-2-control")
+    }
+
+    func testATapOnThePaneWhileTheSheetOpensClosesItAndActs() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainMessagesDesign", "standard",
+            "-PlainMessagesOpen", "conversation:0",
+            "-PlainSheetPaneTapAfter", "60",
+            "-PlainAnimationSpeed", "0.25",
+        ]
+        app.launch()
+
+        let messages = app.descendants(matching: .any)["chat.messages"].firstMatch
+        XCTAssertTrue(messages.waitFor(timeout: 30), "chat.messages did not open on launch")
+
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
+        guard picker.waitFor(timeout: 5) else {
+            app.terminate()
+            throw XCTSkip("no side pane on this screen")
+        }
+
+        let historySegment = app.buttons["sidePane.section.history"].firstMatch
+        XCTAssertTrue(historySegment.waitFor(timeout: 5), "sidePane.section.history did not appear in the picker")
+        XCTAssertFalse(historySegment.isSelected, "sidePane.section.history was already selected before the tap")
+        historySegment.waitForStableFrame()
+
+        // Close the launch search sheet first so tapping addressPill drives an animated open.
+        let searchField = app.textFields["searchField"].firstMatch
+        let searchRows = app.descendants(matching: .any)["search.rows"].firstMatch
+        if (searchField.exists && searchField.hasKeyboardFocus) || searchRows.exists {
+            let cancel = app.buttons["search.cancel"].firstMatch
+            if cancel.exists && app.showsInWindow(cancel) {
+                app.tapMiddle(of: cancel)
+            } else {
+                app.closeSearchSheet()
+            }
+        }
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { (!searchField.exists || !searchField.hasKeyboardFocus) && !searchRows.exists },
+            "the launch search sheet did not close before tapping addressPill"
+        )
+
+        let addressPill = app.buttons["addressPill"].firstMatch
+        XCTAssertTrue(addressPill.waitFor(timeout: 5), "addressPill did not appear after closing the launch sheet")
+        addressPill.waitForStableFrame()
+        app.tapMiddle(of: addressPill)
+
+        let report = app.descendants(matching: .any)["debug.sheetPaneTap"].firstMatch
+        let finished = waitUntil(timeout: 30) { report.exists && (report.label == "rest" || report.label == "timeout") }
+        XCTAssertTrue(
+            finished,
+            "debug.sheetPaneTap did not finish (exists=\(report.exists), label=\(report.exists ? report.label : "none"), value=\(report.exists ? (report.value as? String ?? "nil") : "nil"))"
+        )
+
+        let line = report.value as? String ?? ""
+        XCTAssertEqual(report.label, "rest", "debug.sheetPaneTap did not reach rest: \(line)")
+        let parts = line.split(separator: " ")
+        func field(_ key: String) -> String? {
+            parts.first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+        }
+
+        let progress = field("progress").flatMap(Double.init)
+        XCTAssertTrue(
+            progress.map { $0 > 0 && $0 < 1 } ?? false,
+            "tap did not land mid-open (0 < progress < 1), so the test proves nothing: \(line)"
+        )
+        XCTAssertEqual(field("hit"), "segment", "hit-test mid-open did not hit the History segment: \(line)")
+        XCTAssertEqual(field("editing"), "0", "search sheet stayed in editing mode: \(line)")
+        XCTAssertEqual(field("laidOutOpen"), "0", "search sheet stayed laid out open: \(line)")
+        XCTAssertEqual(field("sheetHidden"), "1", "search sheet was not hidden after settling: \(line)")
+        XCTAssertEqual(field("final"), "0.00", "search sheet driver did not settle at 0.00: \(line)")
+        XCTAssertEqual(field("reopened"), "0", "search sheet reopened after the mid-open pane tap: \(line)")
+        XCTAssertEqual(field("section"), "history", "side pane did not switch to history: \(line)")
+        XCTAssertEqual(field("dismissal"), "messages", "dismissal reason was not messages: \(line)")
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchRows.exists },
+            "search.rows did not disappear after the mid-open pane tap"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { historySegment.isSelected },
+            "sidePane.section.history did not become selected from the mid-open tap"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "searchField still held keyboard focus after the mid-open pane tap"
+        )
+
+        historySegment.waitForStableFrame()
+        shot("pane-tap-3-mid-open")
+    }
+
+    func testOneTapOnFullWidthWithTheSheetUpActs() throws {
+        let (app, searchField, searchRows, _) = try launchWithPaneAndStartPageSearchSheet()
+
+        let pane = app.otherElements["sidePane"].firstMatch
+        XCTAssertTrue(pane.waitFor(timeout: 5), "sidePane was not present before tapping Full Width")
+        let expand = app.buttons["sidePane.expand"].firstMatch
+        XCTAssertTrue(expand.waitFor(timeout: 5), "sidePane.expand did not appear in the side pane header")
+        XCTAssertEqual(expand.label, "Full Width", "sidePane.expand was not in Full Width state before the tap")
+        pane.waitForStableFrame()
+        expand.waitForStableFrame()
+
+        let window = app.windows.firstMatch.frame
+        XCTAssertLessThan(
+            pane.frame.width,
+            window.width - 10,
+            "sidePane was already full width before tapping sidePane.expand (\(pane.frame), window \(window))"
+        )
+
+        // One tap on Full Width must dismiss the search sheet and expand the side pane to full width.
+        app.tapMiddle(of: expand)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "searchField still held keyboard focus after tapping sidePane.expand"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchRows.exists },
+            "search.rows did not disappear after tapping sidePane.expand"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { expand.exists && expand.label == "Show Page" },
+            "sidePane.expand did not switch to Show Page from the single tap (label=\(expand.exists ? expand.label : "missing"))"
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { abs(pane.frame.width - window.width) <= 1 && abs(pane.frame.minX - window.minX) <= 1 },
+            "sidePane did not expand to the window's width from the single tap (pane=\(pane.frame), window=\(window))"
+        )
+
+        pane.waitForStableFrame()
+        expand.waitForStableFrame()
+        shot("pane-tap-4-full-width")
+    }
+
+    private func launchWithPaneAndStartPageSearchSheet() throws -> (
+        app: XCUIApplication,
+        searchField: XCUIElement,
+        searchRows: XCUIElement,
+        composerField: XCUIElement
+    ) {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0"]
+        app.launch()
+
+        let messages = app.descendants(matching: .any)["chat.messages"].firstMatch
+        XCTAssertTrue(messages.waitFor(timeout: 30), "chat.messages did not open on launch")
+
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
+        guard picker.waitFor(timeout: 5) else {
+            app.terminate()
+            throw XCTSkip("no side pane on this screen")
+        }
+
+        let composerField = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(composerField.waitFor(timeout: 10), "chat.composer.field did not appear in the side pane")
+
+        // A fresh launch opens on the start screen of an empty tab, usually with searchField focused.
+        let searchField = app.textFields["searchField"].firstMatch
+        if !(searchField.exists && searchField.hasKeyboardFocus) {
+            let pill = app.buttons["addressPill"].firstMatch
+            if pill.exists {
+                app.tapMiddle(of: pill)
+            }
+        }
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { searchField.exists && searchField.hasKeyboardFocus },
+            "searchField did not take keyboard focus before tapping the side pane"
+        )
+        let searchRows = app.descendants(matching: .any)["search.rows"].firstMatch
+        XCTAssertTrue(
+            searchRows.waitFor(timeout: 5),
+            "search.rows did not appear in the search sheet before tapping the side pane"
+        )
+
+        searchField.waitForStableFrame()
+        composerField.waitForStableFrame()
+        shot("pane-tap-0-sheet-up")
+        return (app, searchField, searchRows, composerField)
+    }
+
+    private func shot(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+}
+#endif

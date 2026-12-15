@@ -67,6 +67,12 @@ final class MotionKindsTests: XCTestCase {
         XCTAssertTrue((1 ... 1.05).contains(Motion.pulseScale))
     }
 
+    /// Every close shrinks a little while it fades; never so small that it reads as a zoom.
+    func testCloseScaleDoesNotReadAsAZoom() {
+        XCTAssertGreaterThan(Motion.closeScale, 0.85)
+        XCTAssertLessThan(Motion.closeScale, 1)
+    }
+
     /// The typing dots make one wave and rest: the wave ends before the next begins, the lift
     /// stays inside the bubble, and the still dots read between rest and full ink.
     func testTypingDotsWaveThenRest() {

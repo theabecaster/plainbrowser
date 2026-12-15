@@ -1,4 +1,4 @@
-import BrowserCore
+@testable import BrowserCore
 import Foundation
 import PlainTestSupport
 import Testing
@@ -97,6 +97,17 @@ import Testing
         #expect(index.matches(.init("αθηνα"), in: [tab], limit: 2).isEmpty)
         tab.title = "Αθη\u{301}να"
         #expect(index.matches(.init("αθηνα"), in: [tab], limit: 2).count == 1)
+    }
+
+    @Test func wordsTokenizesAsciiAndUnicodeParity() {
+        #expect(OpenTabSearch.words(of: "Hello_World-2026! Café/naïve") == ["hello", "world", "2026", "cafe", "naive"])
+        // ASCII letter followed by a non-ASCII combining mark drops the combining mark as FTS5 does.
+        #expect(OpenTabSearch.words(of: "Cafe\u{0301} RE\u{0301}SUME\u{0301}") == ["cafe", "resume"])
+        // Precomposed non-Latin letters keep their diacritics; decomposed combining marks are dropped.
+        #expect(OpenTabSearch.words(of: "Αθήνα й") == ["αθήνα", "й"])
+        #expect(OpenTabSearch.words(of: "Αθη\u{0301}να") == ["αθηνα"])
+        #expect(OpenTabSearch.words(of: "") == [])
+        #expect(OpenTabSearch.words(of: "   ---___///   ") == [])
     }
 
     /// The shell's keystrokes never fold: a renamed tab matches by its old words and shows as

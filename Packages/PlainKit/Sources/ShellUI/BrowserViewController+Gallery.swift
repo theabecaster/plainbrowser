@@ -48,6 +48,8 @@ final class TabsUIState: Observable {
     var galleryChromeGeneration = 0
     var galleryTabs: GalleryTabs?
     let swipe = TabSwipe()
+    /// Leaving-page snapshots in flight after a tab on screen closes (`PageCloseCovers`).
+    let closeCovers = PageCloseCovers()
     let toast = ShellToast()
     /// The center whose toast this window offers; set by `attachNotices`.
     weak var noticesCenter: NoticesCenter?
@@ -119,6 +121,7 @@ extension BrowserViewController: GalleryHost {
     @discardableResult
     func presentGallery(source: StaticString, interactive: Bool = false) -> TabGalleryTransition? {
         guard !isShowingGallery, presentedViewController == nil else { return nil }
+        tabsUI.closeCovers.removeAll()
         // The post viewer over Messages is the screen: no switcher from under it. Beside the
         // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
         if isShowingPostViewer {

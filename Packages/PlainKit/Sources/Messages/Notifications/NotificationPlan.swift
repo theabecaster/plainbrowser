@@ -26,6 +26,9 @@ public enum NotificationChoices {
     /// `userInfo` members the extension adds for the app (local only; never sent anywhere):
     /// the conversation id, so a tap or a reply needs no lookup.
     public static let conversationKey = "plain.c"
+    /// The signed-in account id the notification was made for (local only; never sent anywhere),
+    /// so an inline reply after an account switch is refused rather than sent as the new account.
+    public static let originAccountKey = "plain.o"
     /// A friend request's row (docs/decisions.md, "Friend-request notifications"): its own
     /// category, with no actions (a tap opens Add Friends), and one thread for every request.
     public static let requestCategory = "req"
@@ -98,10 +101,10 @@ public enum NotificationChoices {
     public static let messageKey = "plain.m"
     public static let accountKey = "plain.u"
 
-    /// Every row that shows a message: `msg` and the mention row. Sweeps, unsends and taps treat
-    /// both the same.
+    /// Every row that shows a message: `msg`, the mention row, and a countdown's row. Sweeps,
+    /// unsends and taps treat all of them the same.
     public static func isMessageCategory(_ category: String) -> Bool {
-        category == self.category || category == commentMentionCategory
+        category == self.category || category == commentMentionCategory || category == CountdownNotifications.category
     }
 
     /// The mention row's body: `Mentioned you on nytimes.com: “<first line>”`, or without a caption
@@ -170,6 +173,8 @@ public struct NotificationPlan: Equatable, Sendable {
     /// before its Hide never shows after (`NotificationProcessor.stillShows`).
     public var messageID: ID16?
     public var madeHidden = false
+    /// A countdown on this message, or a change to one (docs/research/chat-timer-plan.md §5.2).
+    public var countdown: CountdownPush?
     /// A mention card's row (design §3): `<host>/<comment id>`, and the account it was made for.
     /// Nil for every other row, a redacted or degraded one included.
     public var commentRoute: String?
@@ -187,6 +192,16 @@ public struct NotificationPlan: Equatable, Sendable {
 }
 
 /// Builds the plan for a message push (notifications spec §5 to §8). Pure: no clock, no files.
+/// What a push says about countdowns (chat-timer-plan §5.2): the extension shows the answer
+/// buttons on a countdown, and removes a pending reminder it may (remove-only, §14.8 R1).
+public enum CountdownPush: Equatable, Sendable {
+    /// A countdown message: its key, length, the sender's clock at the send (only to show "10 min"
+    /// and the buttons; the app decides everything else), the sender and the row's `seq`.
+    case countdown(key: String, durationS: UInt64, senderTs: UInt64, sender: ID16, seq: UInt64)
+    /// A +5 or cancel for the countdown `targetKey`, at the row's `seq`.
+    case change(targetKey: String, sender: ID16, seq: UInt64, isCancel: Bool)
+}
+
 public enum NotificationComposer {
     public static func plan(
         info: Wire.PushPayload.Info, presentation: PushPresentation, outcome: NSEOutcome, snapshot: TrustSnapshot?, nowMs: UInt64
@@ -203,7 +218,7 @@ public enum NotificationComposer {
             if case .text(_, let mentions) = opened.body { listed = mentions }
             ranges = MessageMentions.ofMembers(
                 MessageMentions.readerRanges(
-                    supplied: MessageMentions.ranges(inBody: opened.plaintext.body), text: words, listed: listed,
+                    supplied: opened.mentionRanges, text: words, listed: listed,
                     handles: { account in account == snapshot.accountID ? snapshot.selfHandle : snapshot.contact(account)?.handle }
                 ),
                 members: Set(conversation.members.map(\.account)), sender: opened.header.senderAccount
@@ -225,7 +240,10 @@ public enum NotificationComposer {
         else { return .generic }
         // A message marked hidden (on any device of the account) says only that.
         let marked = conversation.hiddenMessages.contains(opened.header.clientID)
-        let text = marked ? HiddenLines.message : shown
+        // A countdown's words without the line old builds read (chat-timer-plan §14 G10).
+        let countdownMember = CountdownBody.countdown(inBody: opened.plaintext.body)
+        let words = countdownMember?.line != nil ? CountdownBody.display(shown, line: countdownMember?.line) : shown
+        let text = marked ? HiddenLines.message : words
         let h = opened.header
         let contact = snapshot.contact(h.senderAccount)
         // A push for this account's own message is never sent (`self` pushes nothing); fail closed.
@@ -244,6 +262,9 @@ public enum NotificationComposer {
         if info.k == .mentions, !pingStands, isGroup { lowered = true }
         if muted, !(isGroup && pingStands) { lowered = true }
         if case .reaction = opened.body { lowered = true }
+        // A countdown's change is a quiet row: it may lower, never raise (§5.1).
+        let change = CountdownBody.change(inBody: opened.plaintext.body)
+        if change != nil { lowered = true }
 
         var plan = NotificationPlan(
             title: isGroup ? (conversation.name ?? sender.name) : sender.name,
@@ -260,6 +281,20 @@ public enum NotificationComposer {
         plan.madeHidingMedia = conversation.hidesMedia || marked
         plan.messageID = opened.header.clientID
         plan.madeHidden = marked
+        // Countdowns only in an accepted chat (a request's is text, §14 P15).
+        if conversation.state == .accepted {
+            if let c = countdownMember {
+                plan.countdown = .countdown(
+                    key: CountdownBody.key(conversation: h.conversationID, sender: h.senderAccount, clientID: h.clientID), durationS: c.durationS,
+                    senderTs: h.senderTs, sender: h.senderAccount, seq: info.s
+                )
+            } else if let change, let reply = h.reply, reply.clientID == change.target, reply.senderAccount == h.senderAccount {
+                plan.countdown = .change(
+                    targetKey: CountdownBody.key(conversation: h.conversationID, sender: h.senderAccount, clientID: change.target),
+                    sender: h.senderAccount, seq: info.s, isCancel: { if case .cancel = change { true } else { false } }()
+                )
+            }
+        }
         // A mention card (design §2.1 rules a to c, §3).
         if case .card(let card, _) = opened.body, let target = CommentMentionRules.target(of: card),
            CommentMentionRules.isMentionCard(

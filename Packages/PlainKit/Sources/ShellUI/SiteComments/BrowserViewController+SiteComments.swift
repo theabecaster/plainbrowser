@@ -209,12 +209,17 @@ extension BrowserViewController {
             if self.isShowingGallery { self.dismissGalleryFading() }
             self.endAddressEditing()
             let previous = self.currentTab
+            // A tab with no address of its own, asked to load the page before it shows, as a
+            // mention's route opens one (`openCommentMention`). One made with the address only
+            // restores it: on the warm web view, whose empty page counts as an address, it stayed
+            // blank (owner, TestFlight 2026-12-13), and on a cold one it loaded twice with `load`.
             let tab: WebEngine.Tab
             if mention != nil, previous?.isPrivate == true {
-                tab = self.session.tabs.newTab(url: url)
+                tab = self.session.tabs.newTab()
             } else {
-                tab = previous.map { self.session.tabs.newTab(url: url, opener: $0) } ?? self.session.tabs.newTab(url: url)
+                tab = previous.map { self.session.tabs.newTab(opener: $0) } ?? self.session.tabs.newTab()
             }
+            tab.load(url)
             self.show(tab)
             self.siteCommentsUI.mentionOpen = mention?.signpost
             self.showSiteComments(host: host, openAt: comment)

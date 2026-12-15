@@ -79,11 +79,14 @@
       "paths": [
         "Packages/PlainKit/Sources/ShellUI/SearchSheet.swift",
         "Packages/PlainKit/Sources/ShellUI/SearchSheetGeometry.swift",
-        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SearchSheet.swift"
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SearchSheet.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SheetPaneTapScript.swift",
+        "Packages/PlainKit/Sources/ShellUI/SidePaneTouchWatcher.swift"
       ],
       "classes": [
         "SearchSheetTests",
-        "SearchSheetIdleTests"
+        "SearchSheetIdleTests",
+        "SidePaneSheetTapTests"
       ]
     },
     "bars": {
@@ -114,9 +117,11 @@
         "HapticsTests",
         "WindowControlsTests",
         "TopBarOrderTests",
+        "DuoStatusCornerTests",
         "StickyHeaderTests",
         "LargeContentViewerTests",
-        "BarScrollMotionTests"
+        "BarScrollMotionTests",
+        "NoticesTests/testRemovalToastShowsAboveTheKeyboardUnderATopBar"
       ]
     },
     "tabs": {
@@ -162,10 +167,12 @@
         "TabsTests",
         "ShortTitleCaptureTests",
         "GalleryFeelCaptureTests",
+        "TabCloseCaptureTests",
         "TabCloseTests",
         "NewTabTests",
         "EmptyTabCardTests",
         "TabSearchTests",
+        "StripSwitchToTabTests",
         "CardsArchiveTests"
       ]
     },
@@ -230,7 +237,8 @@
       "classes": [
         "SidePaneTests",
         "SidePaneDividerTests",
-        "SidePaneMessagesLaunchTests"
+        "SidePaneMessagesLaunchTests",
+        "SidePaneSheetTapTests"
       ]
     },
     "layout": {
@@ -714,6 +722,7 @@
         "CommentPersonTests",
         "CommentPersonCaptureTests",
         "MessagesListOrderTests",
+        "ChatSendScrollTests",
         "CommentMentionsTests",
         "CommentMentionTapTests",
         "CommentNamesTests"
@@ -764,6 +773,46 @@
       ],
       "classes": [
         "PostViewTests"
+      ]
+    },
+    "messages-countdown": {
+      "about": "Countdowns on messages (docs/research/chat-timer-plan.md): the ring, the answers, the composer's ways in, the sender's changes, Nudge.",
+      "paths": [
+        "Packages/PlainKit/Sources/FeatureUI/Messages/ChatCountdownViews.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/CountdownWording.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Countdown.swift",
+        "Packages/PlainKit/Sources/MessagesCore/Countdown.swift",
+        "Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Countdown.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectsTypes.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffects.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectPorts.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/SystemNotificationCenter.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectLock.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectsRunner.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownAccountTag.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownLocalStore.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownAccountEffectsStore.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/SystemCountdownRecordStore.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/EngineCountdownFacts.swift",
+        "Packages/PlainKit/Sources/Messages/Notifications/CountdownNotifications.swift",
+        "Packages/PlainKit/Sources/PerfSignposts/Signposts+Countdown.swift",
+        "Plain/SystemActivityKit.swift",
+        "Plain/CountdownActivities.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownEffectsCoreTests.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownActivityMappingTests.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownEffectFakes.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownEffectsRunnerTests.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownEffectsStorageTests.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownEffectsPropertyTests.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownEffectsIntegrationTests.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownReminderTests.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownNotificationTests.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownEngineTests.swift",
+        "Packages/PlainKit/Tests/CountdownModelTests/ProductMapping.swift",
+        "Packages/PlainKit/Tests/CountdownModelTests/DifferentialTests.swift"
+      ],
+      "classes": [
+        "CountdownTests"
       ]
     },
     "notices": {

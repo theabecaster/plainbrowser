@@ -24,7 +24,7 @@ import WebEngine
         let database = try AppDatabase.inMemory()
         try await database.setSiteContentMode(ContentMode.desktop.rawValue, forSite: "a.example")
         try await moveAway(Schema.siteContentMode, in: database)
-        let store = StorageSiteContentModeStore(database: { database })
+        let store = StorageSiteContentModeStore(database: { database }, notices: NotificationCenter())
         await store.load()
         #expect(store.contentMode(forSite: "a.example") == nil, "not read yet")
         // A choice made while the store is unread wins over the stored one.
@@ -43,7 +43,7 @@ import WebEngine
         let database = try AppDatabase.inMemory()
         try await database.setSiteContentMode(ContentMode.desktop.rawValue, forSite: "a.example")
         try await moveAway(Schema.siteContentMode, in: database)
-        let store = StorageSiteContentModeStore(database: { database })
+        let store = StorageSiteContentModeStore(database: { database }, notices: NotificationCenter())
         await store.load()
         store.setContentMode(nil, forSite: "a.example")
         await store.writesFinished()
@@ -58,7 +58,7 @@ import WebEngine
         let database = try AppDatabase.inMemory()
         try await database.setCookieBannersOff(true, forSite: "a.example")
         try await moveAway(Schema.cookieBannersOff, in: database)
-        let store = StorageSiteCookieBannersStore(database: { database })
+        let store = StorageSiteCookieBannersStore(database: { database }, notices: NotificationCenter())
         let banners = CookieBanners(store: store)
         store.whenLoaded { [weak banners] in banners?.storedSitesDidLoad() }
         await store.load()
@@ -74,7 +74,7 @@ import WebEngine
         let database = try AppDatabase.inMemory()
         try await database.setSitePageZoom(1.25, forSite: "a.example")
         try await moveAway(Schema.sitePageZoom, in: database)
-        let store = StorageSitePageZoomStore(database: { database })
+        let store = StorageSitePageZoomStore(database: { database }, notices: NotificationCenter())
         await store.load()
         #expect(store.pageZoom(forSite: "a.example") == nil, "not read yet")
         try await bringBack(Schema.sitePageZoom, in: database)
@@ -86,7 +86,7 @@ import WebEngine
         let database = try AppDatabase.inMemory()
         try await database.setCookieBannersOff(true, forSite: "a.example")
         try await moveAway(Schema.cookieBannersOff, in: database)
-        let store = StorageSiteCookieBannersStore(database: { database })
+        let store = StorageSiteCookieBannersStore(database: { database }, notices: NotificationCenter())
         await store.load()
         #expect(store.offSites.isEmpty, "not read yet")
         try await bringBack(Schema.cookieBannersOff, in: database)
@@ -101,7 +101,7 @@ import WebEngine
         defer { defaults.removePersistentDomain(forName: suite) }
         try await database.setPageAppearance(.off, forSite: "a.example")
         try await moveAway(Schema.sitePageAppearance, in: database)
-        let store = StoragePageAppearanceStore(database: { database }, defaults: defaults)
+        let store = StoragePageAppearanceStore(database: { database }, defaults: defaults, notices: NotificationCenter())
         var changes = 0
         store.observe { changes += 1 }
         _ = await store.load()
@@ -119,7 +119,7 @@ import WebEngine
         defer { defaults.removePersistentDomain(forName: suite) }
         try await database.setSiteHiddenItems(["#promo"], forSite: "a.example", changed: 1)
         try await moveAway(Schema.siteHiddenItems, in: database)
-        let store = StorageHiddenItemsStore(database: { database }, defaults: defaults)
+        let store = StorageHiddenItemsStore(database: { database }, defaults: defaults, notices: NotificationCenter())
         await store.load()
         #expect(store.choices.sites.isEmpty, "not read yet")
         try await bringBack(Schema.siteHiddenItems, in: database)
@@ -131,7 +131,7 @@ import WebEngine
         let database = try AppDatabase.inMemory()
         try await database.savePopupsAllowedSites(["a.example"])
         try await moveAway(Schema.setting, in: database)
-        let store = StorageSitePopupStore(database: { database })
+        let store = StorageSitePopupStore(database: { database }, notices: NotificationCenter())
         await store.load()
         #expect(store.allowedSites.isEmpty, "not read yet")
         try await bringBack(Schema.setting, in: database)

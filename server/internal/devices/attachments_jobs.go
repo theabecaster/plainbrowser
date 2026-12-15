@@ -3,7 +3,9 @@ package devices
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,20 +17,75 @@ import (
 
 // The cleanup of operations §8.
 const (
-	attachmentBatch   = 500
-	staleReservation  = time.Hour
-	staleAttempt      = 10 * time.Minute
-	rowsKeptAfterGone = 24 * time.Hour
-	sweepFinalAge     = 31 * 24 * time.Hour
-	sweepStagingAge   = 24 * time.Hour
-	objectsWaitLimit  = time.Hour
-	uploadCounterLife = 7 * 24 * time.Hour
+	attachmentBatch           = 500
+	attachmentDeleteWorkers   = 16
+	attachmentBookkeepTimeout = 5 * time.Second
+	staleReservation          = time.Hour
+	staleAttempt              = 10 * time.Minute
+	rowsKeptAfterGone         = 24 * time.Hour
+	sweepFinalAge             = 31 * 24 * time.Hour
+	sweepStagingAge           = 24 * time.Hour
+	objectsWaitLimit          = time.Hour
+	uploadCounterLife         = 7 * 24 * time.Hour
 )
 
 // gone deletes an object; "not found" is success (operations 8.3).
 func (s *Service) gone(ctx context.Context, key string) bool {
 	err := s.Bucket.Delete(ctx, key)
 	return err == nil || errors.Is(err, bucket.ErrNotFound)
+}
+
+// deleteKeys deletes keys with bounded concurrency, cancelling on the first
+// non-ErrNotFound error or ctx cancellation.
+func (s *Service) deleteKeys(ctx context.Context, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	delCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	sem := make(chan struct{}, attachmentDeleteWorkers)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for _, key := range keys {
+		select {
+		case <-delCtx.Done():
+			wg.Wait()
+			if firstErr != nil {
+				return firstErr
+			}
+			return ctx.Err()
+		case sem <- struct{}{}:
+		}
+		wg.Add(1)
+		go func(k string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			defer func() {
+				if r := recover(); r != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = fmt.Errorf("attachments: delete panic %T", r)
+						cancel()
+					}
+					mu.Unlock()
+				}
+			}()
+			if err := s.Bucket.Delete(delCtx, k); err != nil && !errors.Is(err, bucket.ErrNotFound) {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+					cancel()
+				}
+				mu.Unlock()
+			}
+		}(key)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	return ctx.Err()
 }
 
 // RunAttachments is the attachments job (operations 8.1), every 60
@@ -107,11 +164,61 @@ func (s *Service) RunAttachments(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, o := range list {
-		if s.gone(ctx, o.staging) {
-			if _, err := s.Pool.Exec(ctx, `UPDATE attachments SET staging_gone_at = $2 WHERE id = $1`, o.id, now); err != nil {
+	if len(list) > 0 {
+		ok := make([]bool, len(list))
+		stepCtx, stepCancel := context.WithCancel(ctx)
+		sem := make(chan struct{}, attachmentDeleteWorkers)
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		var panicErr error
+	stagingLoop:
+		for i, o := range list {
+			select {
+			case <-stepCtx.Done():
+				break stagingLoop
+			case sem <- struct{}{}:
+			}
+			wg.Add(1)
+			go func(i int, key string) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				defer func() {
+					if r := recover(); r != nil {
+						mu.Lock()
+						if panicErr == nil {
+							panicErr = fmt.Errorf("attachments: delete panic %T", r)
+							stepCancel()
+						}
+						mu.Unlock()
+					}
+				}()
+				ok[i] = s.gone(stepCtx, key)
+			}(i, o.staging)
+		}
+		wg.Wait()
+		stepCancel()
+		var doneIDs []ids.ID
+		for i, o := range list {
+			if ok[i] {
+				doneIDs = append(doneIDs, o.id)
+			}
+		}
+		if len(doneIDs) > 0 {
+			wctx, wcancel := context.WithTimeout(context.WithoutCancel(ctx), attachmentBookkeepTimeout)
+			_, err := s.Pool.Exec(wctx, `UPDATE attachments SET staging_gone_at = $2 WHERE id = ANY($1)`, doneIDs, now)
+			wcancel()
+			if err != nil {
+				if panicErr != nil {
+					return errors.Join(panicErr, err)
+				}
 				return err
 			}
+		}
+		if panicErr != nil {
+			return panicErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 	}
 	// 4. Objects of failed rows: staging and final. Both gone marks the row;
@@ -124,12 +231,63 @@ func (s *Service) RunAttachments(ctx context.Context) error {
 	if list, err = collect(rows); err != nil {
 		return err
 	}
-	for _, o := range list {
-		a, b := s.gone(ctx, o.staging), s.gone(ctx, finalKey(o.id))
-		if a && b {
-			if _, err := s.Pool.Exec(ctx, `UPDATE attachments SET objects_gone_at = $2 WHERE id = $1 AND state = 'failed'`, o.id, now); err != nil {
+	if len(list) > 0 {
+		ok := make([]bool, len(list))
+		stepCtx, stepCancel := context.WithCancel(ctx)
+		sem := make(chan struct{}, attachmentDeleteWorkers)
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		var panicErr error
+	failedLoop:
+		for i, o := range list {
+			select {
+			case <-stepCtx.Done():
+				break failedLoop
+			case sem <- struct{}{}:
+			}
+			wg.Add(1)
+			go func(i int, o object) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				defer func() {
+					if r := recover(); r != nil {
+						mu.Lock()
+						if panicErr == nil {
+							panicErr = fmt.Errorf("attachments: delete panic %T", r)
+							stepCancel()
+						}
+						mu.Unlock()
+					}
+				}()
+				a := s.gone(stepCtx, o.staging)
+				b := s.gone(stepCtx, finalKey(o.id))
+				ok[i] = a && b
+			}(i, o)
+		}
+		wg.Wait()
+		stepCancel()
+		var doneIDs []ids.ID
+		for i, o := range list {
+			if ok[i] {
+				doneIDs = append(doneIDs, o.id)
+			}
+		}
+		if len(doneIDs) > 0 {
+			wctx, wcancel := context.WithTimeout(context.WithoutCancel(ctx), attachmentBookkeepTimeout)
+			_, err := s.Pool.Exec(wctx, `UPDATE attachments SET objects_gone_at = $2 WHERE id = ANY($1) AND state = 'failed'`, doneIDs, now)
+			wcancel()
+			if err != nil {
+				if panicErr != nil {
+					return errors.Join(panicErr, err)
+				}
 				return err
 			}
+		}
+		if panicErr != nil {
+			return panicErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 	}
 	// 5. Rows whose objects went more than 24 hours ago.
@@ -147,37 +305,80 @@ func (s *Service) Sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	stagingKeys := make([]string, 0, attachmentBatch)
 	for _, o := range staging {
 		if now.Sub(o.LastModified) > sweepStagingAge {
-			if err := s.Bucket.Delete(ctx, o.Key); err != nil && !errors.Is(err, bucket.ErrNotFound) {
-				return err
+			stagingKeys = append(stagingKeys, o.Key)
+			if len(stagingKeys) >= attachmentBatch {
+				if err := s.deleteKeys(ctx, stagingKeys); err != nil {
+					return err
+				}
+				stagingKeys = stagingKeys[:0]
 			}
 		}
+	}
+	if err := s.deleteKeys(ctx, stagingKeys); err != nil {
+		return err
 	}
 	finals, err := s.Bucket.List(ctx, finalPrefix)
 	if err != nil {
 		return err
 	}
+	type finalCandidate struct {
+		key      string
+		id       ids.ID
+		hasValid bool
+	}
+	candidates := make([]finalCandidate, 0, attachmentBatch)
+	parsedIDs := make([]ids.ID, 0, attachmentBatch)
+	flushFinals := func() error {
+		if len(candidates) == 0 {
+			return nil
+		}
+		live := make(map[ids.ID]bool, len(parsedIDs))
+		if len(parsedIDs) > 0 {
+			rows, err := s.Pool.Query(ctx, `SELECT id FROM attachments WHERE id = ANY($1) AND state = 'final' AND expires_at > $2`,
+				parsedIDs, now)
+			if err != nil {
+				return err
+			}
+			var id ids.ID
+			if _, err := pgx.ForEachRow(rows, []any{&id}, func() error {
+				live[id] = true
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		finalKeys := make([]string, 0, len(candidates))
+		for _, c := range candidates {
+			// Unless a final row that has not expired names the object.
+			if c.hasValid && live[c.id] {
+				continue
+			}
+			finalKeys = append(finalKeys, c.key)
+		}
+		candidates = candidates[:0]
+		parsedIDs = parsedIDs[:0]
+		return s.deleteKeys(ctx, finalKeys)
+	}
 	for _, o := range finals {
 		if now.Sub(o.LastModified) <= sweepFinalAge {
 			continue
 		}
-		// Unless a final row that has not expired names the object.
+		c := finalCandidate{key: o.Key}
 		if id, err := ids.Parse(strings.TrimPrefix(o.Key, finalPrefix)); err == nil {
-			var live bool
-			if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM attachments WHERE id = $1 AND state = 'final' AND expires_at > $2)`,
-				id, now).Scan(&live); err != nil {
+			c.id, c.hasValid = id, true
+			parsedIDs = append(parsedIDs, id)
+		}
+		candidates = append(candidates, c)
+		if len(candidates) >= attachmentBatch {
+			if err := flushFinals(); err != nil {
 				return err
 			}
-			if live {
-				continue
-			}
-		}
-		if err := s.Bucket.Delete(ctx, o.Key); err != nil && !errors.Is(err, bucket.ErrNotFound) {
-			return err
 		}
 	}
-	return nil
+	return flushFinals()
 }
 
 // ExpireUploadCounters deletes upload counters after 7 days (part of

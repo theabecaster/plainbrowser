@@ -401,32 +401,30 @@ public final class FaviconService {
     /// `FixedChoices.faviconStoredPixelSize`.
     @concurrent
     private nonisolated static func fetch(_ urls: [URL], page: URL) async -> Data? {
-        let guardian = RedirectGuard(page: page)
+        let limit = FixedChoices.faviconMaxBytes
         for url in urls where FaviconRules.allows(url, from: page) {
+            if Task.isCancelled { return nil }
             var request = URLRequest(url: url)
             request.setValue("image/png,image/*;q=0.9,*/*;q=0.5", forHTTPHeaderField: "Accept")
-            guard let (bytes, response) = try? await session.bytes(for: request, delegate: guardian) else { continue }
-            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { continue }
-            let limit = FixedChoices.faviconMaxBytes
-            guard response.expectedContentLength <= Int64(limit) else { continue }
-            var data = Data()
-            data.reserveCapacity(Int(max(0, min(response.expectedContentLength, Int64(limit)))))
-            var tooLarge = false
-            do {
-                for try await byte in bytes {
-                    data.append(byte)
-                    if data.count > limit {
-                        tooLarge = true
-                        break
-                    }
-                }
-            } catch {
-                continue
-            }
-            guard !tooLarge, let stored = normalized(data) else { continue }
+            guard let data = await download(request, page: page, limit: limit),
+                  let stored = normalized(data)
+            else { continue }
             return stored
         }
         return nil
+    }
+
+    private nonisolated static func download(_ request: URLRequest, page: URL, limit: Int) async -> Data? {
+        let reader = BoundedIconReader(page: page, limit: limit)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let task = session.dataTask(with: request)
+                task.delegate = reader
+                reader.start(task, continuation: continuation)
+            }
+        } onCancel: {
+            reader.cancel()
+        }
     }
 
     /// The largest image in `data` (an .ico holds several), scaled down to the stored size, as PNG.
@@ -533,18 +531,110 @@ private nonisolated struct Bitmap {
     }
 }
 
-/// Redirects of an icon download keep to the rules its first address passed (`FaviconRules.allows`).
-private nonisolated final class RedirectGuard: NSObject, URLSessionTaskDelegate {
-    let page: URL
-    init(page: URL) { self.page = page }
+/// Downloads an icon response in chunks up to `limit` bytes, keeping redirects within
+/// `FaviconRules.allows` and cancelling as soon as status, size, or task cancellation rejects it.
+private nonisolated final class BoundedIconReader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let page: URL
+    private let limit: Int
+    private let lock = NSLock()
+    private var task: URLSessionDataTask?
+    private var continuation: CheckedContinuation<Data?, Never>?
+    private var buffer = Data()
+    private var rejected = false
+    private var cancelled = false
+    private var resumed = false
+
+    init(page: URL, limit: Int) {
+        self.page = page
+        self.limit = limit
+    }
+
+    func start(_ task: URLSessionDataTask, continuation: CheckedContinuation<Data?, Never>) {
+        let shouldStart = lock.withLock { () -> Bool in
+            if cancelled { return false }
+            self.task = task
+            self.continuation = continuation
+            return true
+        }
+        guard shouldStart else {
+            task.delegate = nil
+            continuation.resume(returning: nil)
+            return
+        }
+        task.resume()
+        let cancelNow = lock.withLock { () -> Bool in
+            resumed = true
+            return cancelled
+        }
+        if cancelNow { task.cancel() }
+    }
+
+    func cancel() {
+        let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
+            cancelled = true
+            return resumed ? task : nil
+        }
+        taskToCancel?.cancel()
+    }
 
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest
-    ) async -> URLRequest? {
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
         guard let url = request.url, FaviconRules.allows(url, from: page),
-              !(task.originalRequest?.url?.scheme == "https" && url.scheme != "https") else { return nil }
-        return request
+              !(task.originalRequest?.url?.scheme == "https" && url.scheme != "https")
+        else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            lock.withLock { rejected = true }
+            completionHandler(.cancel)
+            return
+        }
+        guard response.expectedContentLength <= Int64(limit) else {
+            lock.withLock { rejected = true }
+            completionHandler(.cancel)
+            return
+        }
+        let expected = Int(max(0, min(response.expectedContentLength, Int64(limit))))
+        if expected > 0 {
+            lock.withLock { buffer.reserveCapacity(expected) }
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let exceeded = lock.withLock { () -> Bool in
+            guard !rejected && !cancelled else { return true }
+            if buffer.count + data.count > limit {
+                rejected = true
+                buffer = Data()
+                return true
+            }
+            buffer.append(data)
+            return false
+        }
+        if exceeded { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let result = lock.withLock { () -> (CheckedContinuation<Data?, Never>?, Data?) in
+            let cont = continuation
+            continuation = nil
+            self.task = nil
+            let body: Data? = (error == nil && !rejected && !cancelled) ? buffer : nil
+            buffer = Data()
+            return (cont, body)
+        }
+        result.0?.resume(returning: result.1)
     }
 }
 

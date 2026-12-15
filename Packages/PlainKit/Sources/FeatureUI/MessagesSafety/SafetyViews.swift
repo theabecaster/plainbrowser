@@ -346,14 +346,15 @@ public struct BannedNoticeView: View {
                     }
                         .buttonStyle(QuietDestructiveButtonStyle())
                         .accessibilityLabel(Text("Delete Account"))
-                        // 48 pt apart from Sign Out with the stack's spacing, as on the signed-in
-                        // Passport (docs/ui-reference.md, "Quiet destructive actions").
-                        .padding(.top, Spacing.xl * 2 - Spacing.s)
                         .accessibilityIdentifier("banned.deleteAccount")
                         .disabled(leaving != nil)
                         .accessibleQuestion(questions?.deleteAccount ?? "", isPresented: asks(.delete), asAlert: $deleteAsAlert) {
                             Button(String(localized: "Delete Account"), role: .destructive, action: onDeleteAccount)
                         }
+                        // 48 pt apart from Sign Out with the stack's spacing, as on the signed-in
+                        // Passport (docs/ui-reference.md, "Quiet destructive actions").
+                        // After the question, so its popover points at the words, not the space above them.
+                        .padding(.top, Spacing.xl * 2 - Spacing.s)
                     if let line {
                         Text(line)
                             .font(.footnote)

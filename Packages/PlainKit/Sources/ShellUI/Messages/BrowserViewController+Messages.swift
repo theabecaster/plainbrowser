@@ -1213,8 +1213,10 @@ extension BrowserViewController {
             let openContent = {
                 let tab = self.session.tabs.newTab(url: url)
                 self.openPost(post.card, in: tab)
+                // Loading before it shows, unless a post frame is its page: one that only carries its
+                // address stays blank.
+                if !tab.showsPostFrame { tab.load(url) }
                 self.show(tab)
-                if tab.url == nil { tab.load(url) }
             }
             switch cause {
             case .user:
@@ -1234,8 +1236,10 @@ extension BrowserViewController {
         let tab = session.tabs.newTab(url: url)
         // Before it shows: a framed post's tab loads nothing but the embed.
         openPost(post.card, in: tab)
+        // Loading before it shows, unless a post frame is its page: one that only carries its
+        // address stays blank.
+        if !tab.showsPostFrame { tab.load(url) }
         show(tab)
-        if tab.url == nil { tab.load(url) }
         MessagesEntry.openers[tab.id] = MessagesOpener(conversation: post.conversation, message: post.message)
         saveMessagesOpeners()
         // `show` put the page on top: the conversation is still the screen until the zoom covers it.

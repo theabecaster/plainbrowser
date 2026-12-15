@@ -2693,6 +2693,24 @@ other indicators."
   geometry.
 - **Not verified:** the region's margins and the portrait region (Device Hub could not be driven
   from the test Macs: no UI scripting there). The logs above settle both.
+- **The width-share rule is gone (2026-12-14, fix-duo-field).** A region was a corner only in the
+  outer quarter of the width; in portrait (669 pt) a status region widened for an incoming call
+  starts near 470, under the 502 bound, so it was dropped and the bar fell back to the assumed
+  144 pt region and the camera's 57 pt reach, and the Messages button beside the open field sat
+  under the clock (owner report, TestFlight, Duo inner portrait). The width-share rule is now gone
+  for the status items' region, which may be any width wholly on one side of the screen's middle
+  (the island and other bands across the middle are still never one). A camera clear of the side
+  edge still needs to sit in the outer quarter, because a camera does not widen. The fixed
+  fallbacks (assumed region, camera reach) apply only when the system has reported no status
+  region yet. The corner is re-read on every layout pass, and UIKit asks for one
+  (`updateViewConstraints`) when the regions change, so the bar follows the region as it grows and
+  shrinks back.
+- **The address field logs its text layout (2026-12-14, fix-duo-field).** The TestFlight build on
+  the Duo's inner screen draws the address field's text against its top edge while simulators and
+  Plain Dev never do, so the shipped build logs (category `duo`, notice) the field's rects, font,
+  content size category, alignment, transforms and window geometry on focus and on each change while
+  editing, off the main thread, numbers and view type names only, never text or addresses; to be
+  removed once the cause is fixed.
 
 ## The archive clears itself after 30 days (2026-11-27)
 
@@ -7073,9 +7091,14 @@ Eight backlog items from the strip-on-band, stripsplit, tab-menus and split-entr
   apart (between two flat tabs, around a parked split's joined icons in the strip, around a
   parked split's row in the sidebar) are the plate edge's color at 0.2 and 0.24 instead of 0.12
   and 0.14 (`tabListHairlineInk`). A plate's own edge is unchanged.
-- **A tab closed leaves its content first.** Its title, tile and plate fade in
-  `Motion.tabContentLeave` (0.1 s, linear) while its width narrows in the list's own update, so
-  no cramped outlined remnant shows. An entry another takes the place of still cross-fades.
+- **A tab closed shrinks and fades behind its neighbours (2026-12-14; owner: "the tab close motion
+  is just a fade it doesn't feel right").** Replaced the earlier 0.1 s content pre-fade
+  (`Motion.tabContentLeave`) while narrowing the width to zero. Now the closing tab keeps its frame
+  size and position, scales to `Motion.closeScale` (0.9) and fades to zero at `zIndex = -1` while
+  its neighbours slide over its place on one `Motion.contentSpring` Core Animation spring (no
+  pre-fade). Under Reduce Motion the closing tab keeps identity transform (alpha 0 only) and the
+  strip update runs as a 0.2 s cross-dissolve (`Motion.crossfade`). An entry another takes the
+  place of still cross-fades.
 - **The cut edge.** Each icon fades on its own as it nears a faded edge, gone before it reaches
   the clear room under the "+N" chip and whole a fade's length (40 pt) past it. Rejected: a wider
   clear room for the chip, which cut more of the row for every tab, not just the icon.
@@ -7421,9 +7444,11 @@ docs/research/import.md.
   data arriving through the system opens the same screen with its summary; nothing is written
   before Import. Plain registers import only, never export.
 - **Files by content, not name.** Safari's file names are localized. A zip is read by hand with
-  Apple's Compression (raw deflate), with ZIP64 sizes, a CRC check and size caps (256 MB a file,
-  512 MB a pick, 64 files): no new dependency. Encrypted or damaged files say "Plain can't read
-  this file." The picker hands Plain copies (`asCopy`), deleted once read.
+  Apple's Compression (raw deflate), with ZIP64 sizes, a CRC-32 check via the system's `zlib`
+  (the OS-provided C library, avoiding a byte-at-a-time Swift loop on multi-MB exports), and size
+  caps (256 MB a file, 512 MB a pick, 64 files): no third-party dependency. Encrypted or damaged
+  files say "Plain can't read this file." The picker hands Plain copies (`asCopy`), deleted once
+  read.
 - **Mapping** (`FixedChoices`, import section): bookmarks become favorites, flattened, the
   toolbar's first (no folders, decision 1 of docs/research/bookmarks.md); Safari's Reading List
   folder goes to the reading list as links; history keeps its dates, and a Safari page stands for
@@ -15354,6 +15379,143 @@ text view, and a plain text view offers no Paste while the pasteboard holds only
   chat, Site Comments and the report's note (plain text fields, unchanged).
 
 
+## Messages: countdowns (2026-12-09, chat-timer-plan lane)
+
+Owner, 2026-12-09: "I can send some sort of timer that shows a notification on the user or every
+user in the group … I can add a timer to it for 10 minutes … a little bit playful, annoying, but
+within the guidelines of what we can and can't do." Plan, device proof, state machines and the
+edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
+
+- **A countdown is something you attach to any message** (D1): hold Send for the presets, or
+  + › Countdown. The message is the label; with nothing typed it says "On in 20 min". No separate
+  card, no custom time (`FixedChoices.messagesCountdownPresets`). Old builds read the text with a
+  last line "⏱ 10 min" and get the ordinary notification.
+- **One truth, folded the same everywhere.** The countdown, its +5 and Cancel (change messages that
+  reply to it) and the answers (reactions with a fixed emoji and `answer`) are encrypted events;
+  every phone runs `CountdownTimeline` over them in `seq` order against the server's `at`. Server
+  time on a phone is a `Date` header sample on the continuous clock (`ServerClock`), so a wrong or
+  changed clock does not move a countdown.
+- **At zero, only who asked** (D2): In or Late, or the sender. The reminder is Time Sensitive (D4)
+  and is the one notification Plain shows while it is open. Nobody else hears anything automatic;
+  the sender's Nudge puts the mentions of who said Late or nothing into the composer.
+- **Mute never removes what someone asked for**; Can't does. A leave or a block suppresses it until
+  a tap on that device. A reminder Plain armed that disappears is never armed again.
+- **Live Activities**: Plain starts one only while fewer than two are live, soonest end first, while it is in front; label and
+  names only with Show Previews Always. The system asks "Allow Live Activities from Plain?" under
+  the first card, whoever started it (verified on the test phone, §9.1): Plain adds no words of its
+  own to that.
+- **The extension may only remove** a pending reminder, after every check it can make (§14 S14);
+  it never adds or moves one. The device proof showed it could; the reviews kept it remove-only.
+- **Tier B ("Go for everyone", D3)**: the server learns which message is a countdown and when it
+  ends, never words or answer values.
+- **Tier B stays in the first version** (owner, 2026-12-10, asked whether to ship without it: "Keep
+  it, keep fixing."). Seven review rounds of point fixes did not converge, so its reconciliation was
+  redesigned (plan §13.0, §14.12) around one truth flowing one way: the sender's own bundles carry
+  the same facts to the server, which applies them with the fold's own checks; a pushed card's time
+  is written only by the server, a local card's only by Plain, words and buttons only by Plain; the
+  fold reaches a card only by ending it; a card gone without Plain ending it stays gone until a
+  reboot. Why: two writers of one card, two judges of validity and several meanings of "gone" were
+  the causes of every tier B finding. Cost: a sender's modified client can make its own card's time
+  differ from its bubble; the hourly cap now only hides the choice and skips the server's card, it
+  no longer makes a countdown text.
+- **An answer shows on the card at once** (owner, 2026-12-10: "Answer must show at once."). The cut
+  proposed after gate round 10 (Plain never redraws a card the server started, so a tapped In or
+  Late would show there only at the card's next update) was rejected. Plain redraws a pushed card
+  whenever its record changes. The owner added the same day: "stop cutting corners, do it
+  properly": no behaviour is cut to pass a review, and the gate is both reviewers with no blocking
+  finding. How the redraw stays safe (plan §13.4): every card write carries a stamp that names
+  exactly one content, and Plain redraws by re-sending the card's own content at that content's own
+  stamp, which ActivityKit does not treat as older. So Plain needs no counter, no budget of
+  redraws and no clock, and a server write it has not seen always wins. Why: the round 10 findings
+  all came from Plain squeezing its own stamps into the gaps between the server's.
+- **Device proof of card ordering (C14), owner, 2026-12-10:** "Add Broadcast capability". The
+  owner turns on Broadcast for Plain Dev's App ID himself; the TestFlight and App Store ids are not
+  changed by this lane. "Yes, dev service only": sandbox pushes to the test phone may use the dev
+  service's APNs key, never production, the key never printed, copied or committed, no variable
+  changed on the service. Why: tier B's card writes rest on ActivityKit's timestamp ordering, which
+  only a push update to a live card can prove.
+- **Second reviewer while Neon is out of quota, owner, 2026-12-10:** "Second independent Codex".
+  The gate's second reviewer is a separate Codex round with a different lens, not shown the first.
+  Building starts when both Codex rounds are clean and C14 has passed; a Neon round runs when its
+  quota is back, before the countdown ships.
+- Dependencies: none new (ActivityKit and AppIntents are Apple's).
+- **Effects port (lead rulings 2026-12-13).**
+  - **No pushed-card time "conflict" end:** under the model's L8, Plain never rewrites or ends a
+    pushed card for its time; it ends one only when `CardKept` fails or rows 8, 8a, 3 or 14 fire.
+  - **Delivered reminder row removed on edit:** kept as an explicit rule outside the model
+    (`edit.deliveredRowGoes`), so a ring never shows words the sender changed.
+  - **Swiped card suppressed per boot (rows 11–12):** a swiped card stays away only for the current
+    boot session; after a restart Plain may show it again, as the model proves safe.
+  - **No wall-clock fallback before the first server sample (G2):** a wrong clock must never arm a
+    reminder or start a card; reminders already scheduled with the system still fire offline after
+    a reboot because iOS holds them.
+  - **Card end time stays wall time unless the server already matches §5.3:** checked in the
+    wire-in step, with no server change in this lane.
+  - **Account-tagged reminder ids:** reminders use `countdown.<accountTag>.<key>` so two accounts
+    on one phone never collide; legacy `countdown.<key>` ids are recognised and removed at launch
+    and sign-out.
+  - **No fixed debounce sleeps before a countdown pass:** passes coalesce at the engine's batch
+    boundary, so a Can't acts at once.
+  - **One model tick is matched as within 2 s:** the model's time is whole ticks of server time and
+    its due window is 2 s (`World.swift` `dueWindow`); product times are millisecond readings from
+    iOS and the server that never land exactly equal. Values Plain stores itself are compared
+    exactly.
+  - **A failed system call retries in the same pass, at most 3 times:** the model retries a failed
+    reminder add, card redraw or card end at once and forever (`Reducer.swift` `instantWork`); Plain
+    caps it at `CountdownChoices.maxOpFailuresPerPass` per pass so a lasting iOS error cannot spin,
+    and the next trigger tries again. A refused card start still waits for the next foreground, as
+    in the model.
+  - **A card for a chat you left ends at once (model change, lead ruling 2026-12-13):** leaving is
+    known for every countdown in the chat, held or not, so a push-to-start that arrives after you
+    left (iOS may start it before Plain runs) is ended at the next launch or wake, rule 13.4#8left,
+    instead of waiting for a read under row 8. A user who left never keeps a live card for that
+    chat.
+  - **Sign Out leaves nothing of the account (lead, 2026-12-13):** nothing about the account may
+    survive Sign Out on the device, hashed or not. Sign Out erases all entries for that account in
+    `CountdownAccountEffectsStore` (`consumed`, `goneBoot`, and any legacy consumed file), removes
+    `countdown_local`, `countdown_card_local`, and `countdown_known` with the rest of the account
+    store, ends or cancels every card and pending reminder of that account, and deletes its App
+    Group records. Only the open sign-out intent itself may persist across the sign-out steps for
+    crash safety until cleanup finishes, and then it goes too. Why: the Sign Out promise and the
+    account-data rule (account data follows the account, never the device). Accepted consequence:
+    a reminder whose moment has not passed may ring once more after the same account signs in
+    again. If consumed state should ever follow the account across Sign Out, it belongs in the
+    account's synced data, never in device-local files.
+  - **Never-seen stray cards end under row 8 (lead, 2026-12-13):** `13.4#8left` covers countdowns
+    this phone has seen; a stray pushed card whose countdown never reached this phone needs no new
+    data path and is ended by row 8 (`13.4#8end`) at the first qualifying queue read. Since L2.5
+    the server sends no push-to-start to a member who left, checked both at accept and at the
+    send-time claim, so a never-seen card is cleaned up by row 8 at the first qualifying read.
+- **Countdown account tag: keyed per install (lead, 2026-12-13).**
+  - **Chosen:** `accountTag` is `base64url(HMAC-SHA256(key: secret, message: accountTagDomain || accountID)[0..<16])`,
+    keyed by a 32-byte random per-install secret (`SecretItem.countdownTagKey`, account
+    `"countdown-tag-key"`) in the shared Keychain group (readable by `PlainNotifications`),
+    `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, never synced. The app creates it once
+    (`CountdownTagKey.ensure(in:)`); extensions only read (`CountdownTagKey.read(from:)`) and never
+    create.
+  - **Reason:** `attributes.a` rides in plaintext inside every APNs push-to-start payload, so an
+    unkeyed or account-wide tag would let Apple link an account's devices across installs.
+  - **Server and lifecycle:** the server stores `activity_tag` per device row only
+    (`devices.activity_tag`, no account-level copy) and never logs it. Sign Out erases
+    `.countdownTagKey` with the other device items (`deleteDeviceItems()`), so a new sign-in creates
+    a fresh secret and a new tag.
+  - **Fail closed:** whenever `.countdownTagKey` is missing, unreadable, or not 32 bytes, Plain
+    omits both `activity_token` and `activity_tag` from `PUT /v1/devices/me/push` (leaving stored
+    server values untouched, never sending `null`/`.clear`), starts no Live Activity card, arms no
+    reminder, and never crashes.
+- **Countdown push stamps (2026-12-13).**
+  - **Chosen:** one monotonic stamp `w` per published `(e, z)` content, `w = max(now in whole
+    seconds, last + 1)` whenever `(e, z)` changes, kept on the `countdowns` row (`published_e`,
+    `published_z`, `published_w`, added in unreleased migration `0041_countdown_activity_tag.sql`,
+    all `NULL` until first publish). Every publish (start, update, zero, end, and purge) allocates
+    or reuses `w` through one helper inside a transaction locking the `countdowns` row
+    (`SELECT ... FOR UPDATE`); starts carry the current published `(e, z, w)` (allocating it on
+    first publish), and retries of the same `(e, z)` reuse `published_w`. Every push sets
+    `aps.timestamp == w == content-state.w` (while `end` keeps `dismissal-date` at `now`).
+  - **Reason:** deriving `w` directly from `now.Unix()` broke §13.4's one-stamp-one-content
+    invariant when two distinct contents were published within the same second, and caused retries
+    to mint new stamps for unchanged content.
+
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 
 Owner, 2026-12-09, after using "Plain" in another app's share sheet on his phone: "the share
@@ -15544,6 +15706,17 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   Duo open put the address keyboard over the toast's place (the safe area's bottom), so a
   claimed notice toast was never seen. `toastLow` now pins to the keyboard layout guide, whose
   top is the safe area's bottom when no keyboard is up: every toast there, not only Notices'.
+- **Only while a toast shows (2026-12-14):** the low toast rides the keyboard only while it shows;
+  at rest it sits at the safe area's bottom (`toastLowRest`) and the root view's keyboard guide is
+  not made (`toastLow` is lazy and deactivated on hide), because an always-active tie to it moved
+  the address field's text on the Duo inner screen in TestFlight builds (build 2612121405 on).
+- **AutoFill and Hide Items bars follow the same rule (2026-12-14):** their ties to the root
+  view's keyboard guide (`AutoFillUIState.keyboardTies`, `HiddenItemsUIState.keyboardTie`) activate
+  only while each bar shows and deactivate once its hide animation completes, falling back to a
+  low-priority safe-area rest constraint while hidden.
+- **Address field framed with its glass in one pass (2026-12-14):** `AddressPill.placeGlass()` sets
+  `textField`'s frame with `glass`, because constraints to a hand-framed glass lagged a pass behind
+  and a keyboard layout forced in between once left its text off-centre for good.
 - **Review rounds 6 and 7 (Codex):** the low toast rides the keyboard except while the AutoFill bar
   is up: the bar holds that place and is in front, so the toast keeps its old place then rather than
   lie under the bar and take its taps (`placeLowToast`). A held toast for an entry past the pages
@@ -16250,6 +16423,342 @@ docs/research/chat-gallery-design.md.
   file Quick Look, a photo the viewer (paging the gallery's order); the menu mirrors the chat's (no
   Delete for a delivered message).
 
+## Messages: one owner of the history's scroll position; a change costs what it changed (owner, 2026-12-10, chat-send-scroll)
+
+The owner, on the TestFlight build, in the only group chat of his production account: "the
+message I just sent would go under the text field", several plain-text sends in a row with the
+keyboard up, until he scrolled up and back down to the newest message. Then: "ensure its smooth
+and performant bad message scrolling shows bad quality right off the bat."
+
+- **The cause.** Whether the view followed the newest message was not kept anywhere: each change
+  worked it out again from where the view stood (within 60 pt of the end), and the user's own send
+  counted only when the rows changed as a plain append ending in it. In a chat longer than one
+  page (60 messages) the store's answer to every message is a window that slid (its oldest
+  message left), which is not an append. A send that reached the screen together with that answer
+  (a history over 200 rows is measured off the main thread, so the two coalesce; the store
+  answered first; someone's message landed in the same moment; a message still waiting to be
+  stored stayed last) followed only if the view was within 60 pt of the end. Reading a few lines
+  back, or left there by an interactive keyboard drag, each send landed under the composer, and
+  the next one too, until a scroll to the end. Messages from others that arrived between 60 and
+  320 pt below sat under the composer with no Jump to Latest and no count. Four tests of
+  `ConversationPinTests` failed on the code before (`build/chat-send-scroll-proof/failing-first/`).
+  How the owner's view came to rest above the end is not known; every way there ends the same.
+- **The fix: one owner of the scroll position.** The screen keeps where the history stands as
+  two values, changed only by named transitions: `place` (following the newest message, with the
+  message it keeps in sight; or reading further up) and `mover` (nothing, the person's finger and
+  its throw (a tap on the status bar's scroll to the top counts as one), or this screen's own glide to the newest message or to a message). Every change
+  (rows, the keyboard and the composer, the typing bubble) asks them where the view goes; no
+  change decides it from the geometry. Following is set at open, by a send (wherever its row
+  lands), by the user's own message from another device, by Jump to Latest, and by a scroll that
+  rests within `FixedChoices.messagesFollowDistance` (60 pt) of the end. Only the person's scroll
+  away, a jump to an older message, or a grid opened above the view ends it. Following, the view
+  stands at the end, or at the top of the message it keeps in sight when what comes after it is
+  taller than the view (the user's messages still waiting to be stored stay last): that message
+  is never pushed above the header. It is the newest that came in, but the user's own message
+  wins over what came with it, so a send is never pushed away before it was seen. The keyboard and the composer set the offset where it belongs, not moved by
+  the change (UIKit may already have pulled it in as the room grew; moving it again left 60 pt
+  under the composer, a test caught that).
+- **Under the finger nothing moves, and nothing waits.** Rows that change during a drag or its
+  coast show at once; the first row on screen that is still there keeps its place, so what is
+  under the finger stays put (the top row may be the oldest message, gone as the window slid).
+  A keyboard dragged down near the end carries the history as far under the composer as it was.
+  The release decides the place: let go where the view followed when the drag began (the row
+  that was last then, back within the follow distance of where it was), or after a send during
+  the drag, it follows and glides to the newest that came in; elsewhere near the end it follows
+  the end; else it reads. A jump, a grid opening or the viewer taking over during a throw ends
+  the throw. Under the finger the offset is kept as it is, past an end too (a rubber band), and a
+  typing bubble that leaves takes its room from below without moving the rows. A Jump to Latest
+  caught on its way, away from the end, does not count as following at the release.
+- **A move that waits for its rows** (a quote's original read from further back, a grid's top
+  once its rows are measured) is one pending move, and any newer wish of the person's replaces
+  it: a drag, a send, Jump to Latest, another jump or grid. A quote search whose tap is older than
+  one of those (another quote's tap included) stops reading pages, and neither jumps nor says it
+  found nothing; a search looks at what is loaded before it reads a page. A grid opened
+  during a jump ends the jump.
+- **This screen's own moves.** Jump to Latest that a change or a resize meets is over: the change
+  places the view at the newest message. A jump to a message (a quote) that a change meets goes
+  on to where that message is then. A send or the user's own message ends either.
+- **Back at the newest message** with nothing moving the history (a scroll rests there, Jump to
+  Latest arrives, a send's row shown there), the earlier pages read on the way up go; not at the
+  send's tap, so a drag that begins before its row shows keeps what is under the finger; and
+  only with the view at the end, never while it keeps a send in sight above what came after it.
+  A finger that catches its own throw ends it: where it was caught decides, and the new drag
+  starts afresh (a send during the first is not the second's). After each change the screen
+  checks the rule and emits `messages.followBroken` when it does not hold (never expected; the
+  tests assert none). `messages.send` ends when the sent message's row shows, whatever shape the
+  change took. No delay, no second scroll.
+- **Why one owner (Codex rounds 1-7).** The first fix kept "follows" as a flag and patched each
+  finding: eleven flags set from ten places. Seven review rounds did not converge, and the
+  findings fell into four classes: where the view goes after a send, a reveal or a release
+  (9 findings); the screen's own moves against the person's (5); the rows held back under the
+  finger leaking into Hide, paging and reveals (7); history-sized main-thread work (5). The first
+  three are one design fault, no single owner of the position, and the hold was its own source
+  of findings. The hold is gone: it never covered the common case anyway (an earlier page comes
+  in under an upward fling and was always shown at once), and Hide now covers under a scroll as
+  it does at rest. A hidden message shown in rows the loaded window let go of (under a message's
+  Under a message's menu the rows wait as before; when the loaded window lets go of a message on
+  screen meanwhile (it slid as messages came in, the person at the top of what is loaded),
+  nothing tells the screen any more whether it was hidden since, so the menu closes and the rows
+  show without it.
+- **The cost, measured.** Debug build, iPhone 17 simulator on the job queue's local slot, medians
+  of five, in ms; a long group's history of text short and long, photos, cards, quotes, reactions
+  and mentions (`ConversationCostTests`, `WindowReadCostTests`, `MessagesAdapterCostTests`; the
+  COST lines are in `build/chat-send-scroll-proof/costs/`). Main thread per message that comes in
+  (the window slides): 60 rows 5.6 before, 3.7 after; 180 rows 11.2 before, 5.5 after (a history
+  up to 200 rows is measured on the main thread, so the send shows in the same frame); 600 rows
+  4.9 and 5.2; 3,000 rows 18.7 and 19.6. Measuring the rows off the main thread after one change:
+  3,000 rows 115 before, 23 after (the cache: only the new row is measured; the rest is hashing);
+  600 rows 23 and 5. Until the change shows: 3,000 rows 152 and 77 ms. Reading the window from the
+  store (off the main thread): 1.4 ms at 60, 10.5 at 600, 53 at 3,000.
+- **Chosen for the cost.**
+  - `ChatMeasureCache`: the last measure's rows by what a row's layout depends on (the row, first
+    or not, a bubble above it, its stack or edits open), for one width, text size and kind of
+    chat. A change measures the rows it touched. It holds the shown rows only.
+  - The adapter keeps each thread's converted window while it is the same array: the screen asks
+    again on every change of the model (someone typing, another chat's message), and that was a
+    full conversion (4.2 ms at 3,000) and a compare each time.
+  - Back at the newest message (a scroll comes to rest there, Jump to Latest, a send), the earlier pages
+    read on the way up go (`MessagesThread.dropEarlier`), cut at once on the main actor so no
+    later read takes rows the person has gone back into. The cut is where the last read said one
+    page begins (`newestPage` from the engine: a page counts stored rows, a run of photo changes
+    is one line for several, joins and key changes count none), so the read that follows holds
+    every row kept and can only add a notice above them. The 3,000-row costs above are now only
+    those of reading far up; at the newest message a change costs one page.
+  - Signposts `messages.apply` (rows shown) and `messages.loadEarlier` (an earlier page asked
+    for, until its rows show).
+- **Not chosen.** Reading only the new page on `loadEarlier` and keeping the rest: the read is off
+  the main thread (53 ms at 3,000, a page's latency, never a frame), the window must still be
+  read whole after an edit, a reaction or a receipt anywhere in it, and group-seen places faces by
+  the window's own messages; dropping the pages at the newest message bounds the cost instead.
+  Measuring every change off the main thread: the send would show a frame or more later.
+- **A message that comes in costs what it changed (lead, 2026-12-10, after Codex rounds 4-12
+  kept finding it).** Read far up a long chat (3,000 messages), each message that comes in cost
+  the main thread about 20 ms in Debug: every pass over the rows (their shape against the last,
+  the messages that came in, the index by message, the rows' tops, the accepted key changes) ran
+  there, then the old history was freed there. Now `ChatRowsPlan` does every pass off the main
+  thread with the measure, against the rows shown when the measure began (a plan for rows that
+  changed since, a cover put in place, is worked out again); `apply` swaps the results in and
+  touches the rows on screen only: the anchor rows and the faces by binary search over the rows'
+  tops, the rows found again by the index. Replaced histories are freed on a background thread.
+  The model's change walks no history either: sends under way, Retries and messages that failed
+  again are found with each measure (off the main thread for a long history) and settle when its
+  rows show, judged as they stood when it began (an older look never undoes a newer "Couldn't
+  send"); a send the history no longer holds (cancelled, deleted after it failed) is no longer
+  watched (Codex review on 3ed2fb811: it was looked for all the way up at every arrival); the @
+  suggestions' recent writers are looked for in the newest 120 messages
+  (`FixedChoices.messagesMentionRecentMessages`). The store's read makes the screen's messages
+  off the main actor (`MessagesThread.derive`, the adapter's conversion, reusing the last read's
+  for every item the same in the same place) and compares the window with the last there too;
+  the adapter then finds them in a step (the same array). On the main actor only what changes
+  the window there makes them again: a send's bubble before the store has it, the cut back to one
+  page. The store hashes the page's ids only while a send waits to be stored. The window and the
+  conversion each read replaces, or a newer read makes useless, and the rows held under an open
+  menu that newer ones replace, all as long as the history, are let go off the main actor too
+  (`releaseOffMain`, BrowserCore; Codex reviews on 3ed2fb811 and aa347c39c).
+  `ConversationCostTests` asserts the shape: a message coming in at 3,000 messages costs the main
+  thread within twice what it costs at 60 (or 2 ms over it); `ThreadDropEarlierTests` that each
+  read is made off the main actor from the last. The read also says whether the window holds a
+  hidden message (`holdsHidden(in:)`), so the screen does not look; the screen tells a changed
+  history by its storage, never by walking it; the uploads' rings watch only the messages that
+  move (worked out with the rows); the last measure's cache is freed off the main thread too, and
+  the cost test counts the measure's whole return. What stays proportional: a conversation with
+  something hidden, shown or covered walks its history for the visit (privacy first), and the
+  made-up data of the tests reads its whole history. One measure runs at a time and each one
+  that comes back shows (unless the width or the text size changed since); a change meanwhile
+  measures when it is back. Before, each change threw the measure under way away, so a busy chat
+  whose messages came faster than a measure (a slow phone, a loaded Mac in a package run) showed
+  nothing new until they stopped. A measure under way never shows when, since it began, the
+  width, the text size or what may show of a hidden message changed (Hide, Hide Again, the
+  visit's end, a quote whose message was hidden where the screen cannot see it): it was made with
+  the message uncovered. A grid's reveal waits for rows measured
+  with the grid open. The store's read also does off the main actor which waiting bubbles it
+  holds now (a send not stored yet no longer hashes the window there on every message). A read
+  shows when it is newer than the one shown, not only when it is the newest started: messages
+  that keep coming start a read each, and before, each was overtaken by the next, so nothing new
+  showed until they stopped (Codex review on c532467f0). A read begun before the window's size
+  changed (an earlier page asked for, the earlier pages let go) never shows. A read whose compare
+  and conversion began from a window that another read or a send has replaced since makes them
+  again, off the main actor (Codex review on 9931d0444). A key change's Accept looks up only the
+  rows accepted, from a table the measure builds, not every key change loaded. The newest join or
+  leave line (the members list's mark) is found with the read's conversion, off the main actor.
+  Rows held under a message's menu in a long history are measured again when it closes (from
+  the cache, off the main thread), and a measure whose plan other rows have overtaken is made
+  again the same way: no plan for a long history is made on the main thread (Codex review on
+  d01f5bc30). Uploads and downloads are watched for the messages on screen only (the
+  cells read their ring when filled in): a message coming in never looks at every photo still on
+  its way (Codex review on 4e1ca7328). The earlier pages are let go only while one screen shows the
+  conversation (two windows share its thread), and a Hide still on its way in one chat never
+  sends another chat's read through a copy of its history (Codex review on c18035c3d). A screen
+  off view never lets the earlier pages go, and a window that a reconnect replaced whole with
+  newer messages counts them all as come in (Codex review on 7e097947e). A finger resting on the
+  history owns it from the touch, before UIKit calls it a drag (`ChatTouchWatch`: sees the touch
+  and the lift, never recognizes or delays anything); a lift without a drag decides the place as
+  a drag's end does (Codex review on 32adceb57). The hold, like a drag, puts off a quote still
+  looked for and a grid's reveal, and keeps the history under the finger where the content
+  shrinks; the lift springs it back within its ends (Codex review on 565049aa6). A finger
+  still on the history when a glide ends (or a drag's end is reported first) takes the history
+  there; a touch that stops a throw ends it on the lift (Codex review on 6f6f4909e). What
+  stays proportional on the main thread: a conversation with something hidden, shown or covered
+  walks its history for the visit (`HiddenVisit`, privacy first: covers and revocations are
+  decided there, at once), and the made-up data of the tests reads its whole history. The device's Release
+  number and the long chat's hitch ratio at 120 Hz come from `PerfTests.testLongChatScrollHitches`
+  (budget `chatScrollHitchMsPerS`, device only) in the device pass.
+- **Who moves the history: the person's hold, the screen's glide, one rule (lead, 2026-12-11,
+  after six Codex rounds on finger and glide cases).** `mover` had mixed two facts, a finger on
+  the history and the screen moving it, and a dozen places set it: each one that forgot a finger
+  (a glide's end, a keyboard or typing change that cut a glide short, a tap's reveal) moved the
+  history under it. Now `ChatTouchWatch` alone says a finger is on the history (`fingerOn`); the
+  person's `hold` runs from the touch (or UIKit's drag) through the drag and its throw until all
+  are over, in whichever order UIKit and the watch report them; the screen's own `glide` is apart,
+  and a finger that comes down stops it where it is, as a caught throw. Every follow, anchor and
+  cut reads one rule, `mayMove` (no hold, no glide). Moves asked for meanwhile (a jump to a
+  message, a grid's reveal, Jump to Latest under a finger) wait in one queue and run from one
+  place, `runWaiting`, when the rule turns true (the release, a glide's end, rows shown); the
+  earlier pages' cut runs from there too once nothing waits. A drag still replaces what waits (the
+  person moved away on purpose); a still finger does not. During a throw with no finger, a move on
+  the person's wish (a tap's jump, Jump to Latest) takes the history over. The place is decided in
+  one spot, the release. Tested as a class: `whileThePersonHoldsTheHistoryNothingMovesIt` (a still
+  finger, a drag, a throw, a finger on a glide, against an arrival, the user's own from another
+  device and a jump); the keyboard-drag UI test reads, from the app, how far the row at the eye
+  moved through every change under the real finger (`-PlainReportHoldDrift`). The Codex pair on
+  9819fc7a6 found three more paths outside the rule, now in it: a grid's reveal animated the
+  offset on its own (it is a glide now, `.message(top:)`, so a finger stops it); the room changing
+  under a still finger near the end rode the composer (only UIKit's drag, the keyboard dragged
+  with the finger, rides it now; under any other hold the offset goes back to where it was, past
+  the end if need be); the typing bubble leaving under a hold let UIKit pull the offset in (it goes
+  back). A finger that comes down stops any animation of the screen's own, the spring back of the
+  last release included. The class test now also covers the room growing, the typing bubble
+  leaving and a grid's reveal, and checks that no animation of the offset runs under the hold.
+- **Who owns the window's pages: leases (lead, 2026-12-11, class C: two windows cut each other's
+  pages, an off-screen one asked for the cut, a reconnect's whole new window counted nothing).**
+  The screens on a conversation share one `MessagesThread` window; each holds a lease on it, the
+  messages it holds the window by (its first row's, whatever the row is, a notice or a key
+  change too, and the first row's of any rows waiting under a menu, set after each change it
+  shows), and the window keeps each and everything newer. All by id, in the store's order:
+  no date decides which message is older, since a sender's clock can tie or run backwards. Back at the newest message a
+  screen's own anchor goes to the newest page and the window is cut only where no other screen
+  shows anything older; a screen that closes ends its lease from one place (its navigation let it
+  go, or it was dismissed) and from its deinit as the backstop, once, and a late word from it
+  makes no lease again. A screen kept off view (under a post's tab, another window in front)
+  keeps its pages for as long as it lives. Each read checks, off the main actor, that every
+  anchor is still in it, by the window before the read: an anchor gone whose next newer message
+  is still there past the read's first went (deleted for everyone, an expired hidden message),
+  and that message takes its place in that read; one gone whose next newer is the read's first
+  slid out (messages came in) and is read again larger, first by as many as came in, then a
+  page, at most twice. A check that answers after the window or the lease changed changes
+  nothing; past the rereads or at the
+  cap an anchor gives way to the oldest message read (`anchorsMoved`), and the screen sees its top
+  rows leave as when any window slides. The window never holds more than
+  `FixedChoices.messagesThreadCap` (6,000 stored rows): N windows on one chat, each deep in its
+  history, cost one window, the deepest, so the worst case is about 10-25 MB per chat. The new
+  messages below are counted by id after the first row that stayed; the window always keeps a
+  screen's rows' first, so a row stays through any change but an anchor that gave way, and then
+  the whole new window counts; the guess by date is gone. `MessagesUIModel` gained
+  `setLease`/`endLease` and a screen id on `dropEarlier`; `loadEarlier` is as it was (callers: the
+  screen's top-of-history load and its quote search, which the gallery's Show in Chat uses;
+  the report sheet, the safety design screen and Send in Plain only read or hold a thread). The
+  thread's `messages` is set without the Observation macro's compare, which walked a long window
+  for a reaction near its end. A send's bubble in a long window (past
+  `FixedChoices.messagesMeasureWindow`, where the screen measures off the main thread too) is
+  put in a window made off the main actor with the adapter's conversion, so the main thread no
+  longer copies and walks 3,000 messages for it; in a short one it is put there at once, as
+  before. `ConversationStateCostTests.aSendShows` measures the main thread's cost and the tap
+  to the bubble at 60 and 3,000 (lead's condition: at 3,000 no later than before by more than a
+  frame, at 60 the same). A row stopped mid-glide under a still finger keeps its place through
+  a change of rows (frozen by row, not by cell, as cells are reused). The rows' rise is a UIKit
+  animation without a Core Animation key a package test can find, so the proof is a UI test
+  (`ChatSendScrollTests.testAStillFingerStopsTheRowsWhereTheEyeSeesThem`): real still presses
+  in a short chat right after each send, while its bubble rises and the rows glide up with it,
+  motion at a tenth of its speed, while the app (Debug, `-PlainReportHoldDrift`) reads every row's on-screen frame, as
+  drawn, each frame of the press; some presses must come while a row still moves. Its twin in
+  the long, busy group checks the row at the eye through messages coming in under the finger. Tested as a class: `ThreadLeaseTests` runs random steps of three
+  screens (loads, cuts, closes, shows) with messages coming in and anchors deleted between them,
+  on the engine's store, and checks after every step that each open screen's oldest message is
+  in the window, an anchor moves only for a reason, a closed lease never comes back and the cap
+  holds; and the delete, the cap and the close each alone.
+- **Main-thread work follows the change, everywhere (lead, 2026-12-11, class A: twelve findings,
+  each a walk or a free of the history on the main thread in one more place).** Two rules now,
+  each in one place. What may be measured and planned on the main thread: only when both what
+  shows now and what will show are short (`worksHere`); a plan walks the old rows as well as the
+  new, and the measure's cache lets go of the old rows' layouts, so back at the newest message
+  after reading 3,000 up, the cut to one page was planned against the 3,000 rows and freed their
+  layouts on the main thread; a menu's held rows released over a long history did the same. Now
+  either side long sends the work off the main thread with the measure, where every per-arrival
+  fact is already worked out (the plan and its diff, the sends and Retries watched, the key
+  accepts, the media on the move, the quoted messages; the adapter's conversion and the newest
+  join line come with the thread's read). And where a history-sized value is replaced: one swap
+  (`swap`) for the rows, the messages, the measure's cache and the rows held under a menu, which
+  always lets the old one go off the main thread. The thread's cut finds where its newest page
+  begins from the end and lets the pages go off the main actor; the adapter converts the cut from
+  the last window by looking first where a cut puts it. Tested as a class:
+  `ConversationStateCostTests` runs a message coming in on the app's own path (the engine's
+  preview behind the real adapter and thread) at 60 and 3,000 messages, in each side state (a Hide
+  on its way in another chat, a photo loading on screen, a Retry, a menu open, two windows, all at
+  once), and the cut back to one page, and measures the main thread's own CPU time from the
+  change until the screen is quiet, so a walk or a free anywhere on the main thread counts. The
+  bound states the class, flat in history size (lead, 2026-12-11: a borderline bound is
+  tomorrow's flaky test): seven samples at each size, the sizes taken in turn in one run, and
+  the median at 3,000 within `flatFactor` (2) of the median at 60 (the cut: against the same cut
+  with 120 read). The factor comes from the spread of the same work on a loaded test Mac: medians
+  timed minutes apart differed by up to 3.1x on one path, so the sizes are taken in turn; then
+  single samples still spread up to 2.1x, but the medians at 3,000 against 60 stayed within 0.87x
+  to 1.29x in all nine cases over two runs (931a2b80c, 7443e3576). One history walk on the main thread (building 3,000
+  messages' rows, 12 to 16 ms) is past the bound for every arrival and the cut; each case prints
+  its walk and whether the bound would see it.
+- **Measure on the main thread: never for an arrival (lead, 2026-12-13).** An arriving message
+  measures on the main thread only for histories whose on-main measure keeps the main thread at or
+  under 4 ms per arrival on test Mac 1; everything above measures off it, keeping the visible
+  result unchanged (no jump, earlier pages under the finger, a send above the composer). Measured
+  on test Mac 1 at `9141cbd53`
+  (`ConversationCostTests.theMainThreadsCostOfMeasuringOnItByHistorySize`, median of 7 interleaved
+  arrivals, main-thread ms on vs off): 10: 5.39 vs 2.74, 20: 13.77 vs 8.17 (noisy), 30: 6.76 vs
+  3.62, 40: 6.80 vs 4.79, 50: 5.90 vs 3.37, 60: 5.44 vs 3.04, 80: 5.70 vs 3.15, 100: 5.86 vs
+  5.81, 120: 7.19 vs 3.61, 150: 7.35 vs 1.99, 180: 9.46 vs 3.63; time until the row shows (on vs
+  off): 10: 5.43/5.26, 60: 5.57/4.40, 120: 7.26/7.07, 180: 9.69/7.41 ms (within a frame either
+  way; earlier at `73ed6d045`, 180 messages: 9.89 ms main / 10.15 ms visible on vs 3.11 / 9.55
+  off). No history size keeps the on-main measure at or under 4 ms, so
+  `FixedChoices.messagesMeasureOnMainLimit` is 0: every arrival (and every non-empty optimistic
+  send window in `MessagesThread`) runs off the main thread, while
+  `FixedChoices.messagesMeasureWindow` (200) stays for the first rows on open so a chat never
+  opens blank.
+- **What may show: one version of a measure's inputs (lead, 2026-12-11, after six Codex rounds
+  in a row found new holes).** A measure off the main thread takes the history as it shows and
+  what it was told about it: the hidden visit, the covers, the Retries' state. Each of those had
+  its own check against a stale answer (a quote cover set, a Retry snapshot, an epoch bump on a
+  Hide), and every input without one was a hole: a visit that ended because its only hidden
+  message slid out of the window let the Show's measure, still under way, show it. Now one
+  `inputsVersion` counts every change to those inputs (the visit changing, a cover put on, a
+  Retry tapped or settled); a measure keeps the version it began with, its rows show only while
+  the version is unchanged, and a voided one is made again from the history as it shows now.
+  Tested as a class: `aChangeToWhatMayShowVoidsEveryMeasureUnderWay` runs each change (Hide
+  Again, the visit ending as its message leaves, Hide here, Hide elsewhere, Hide Media, a quote's
+  message hidden elsewhere, a Retry that failed again, Hide Edits) against a measure held at a
+  barrier while the change lands. The Codex pair on 9819fc7a6 found two more: the edits shown and
+  the piles opened are inputs too (they bump the version now), and a cover put on voided every
+  measure, so under Hide Media each photo coming in covered voided the one under way and a busy
+  chat showed no rows until the photos paused. A cover is judged by the messages it covers
+  instead: the measure keeps the ids covered while it ran, and its rows are voided only if one of
+  them shows there uncovered, or a reply there quotes one (the quoted ids are gathered off the
+  main thread with the measure). A photo that came in after the measure began is not in it.
+  The Codex pair on 120de01ff found one more input: a DM's other person's name, in "Sends when
+  ... accepts" under a held message; a rename bumps the version and measures again (the class
+  test's case `dmRenamed`, in Gabriela's DM of the pending fixture).
+- **Reduce Motion.** Jump to Latest, a quoted message's jump and the glide after a drag crossfade
+  the history to its place (docs/ui-motion.md); they slid before.
+- **Tests.** `ConversationPinTests` (29: sends while reading above in every way the rows can
+  change, a send before a waiting message, the keyboard and the composer, a keyboard drag that
+  springs back, drags near the end or far up, an arrival with the window sliding, a burst, a send
+  and a message that comes and goes, all under the finger, arrivals counted, the earlier pages
+  dropped back at the newest by a scroll, a send, and a Jump to Latest cut short by an arrival or
+  the keyboard, the store reordering a send before tall waiting messages, an earlier page under
+  the finger, a jump during a throw, a quote's jump with rows coming above, a grid opened at the
+  end, a grid's reveal that a drag cuts, `messages.send` ending on a slid window), `ChatMeasureCacheTests` (a cached measure equals a full one after every kind of
+  change, and measures again only the rows a change touched),
+  `ThreadDropEarlierTests` (the cut keeps what the next read holds, with a run of photo
+  changes), `ChatSendScrollTests` (the real keyboard, the long busy group, three
+  sends while reading above, a keyboard drag held while someone writes, and the frame strip), and the fixture scenario `scroll` (3,000
+  messages read through the store's window, someone writing every 1.5 s).
+
 ## Content-sized sheets stay on the bottom edge on a phone on its side (2026-12-11, fix-page-sheet-landscape)
 
 Found by the phone-bar-plain matrix (CaptureTests:408 failed on 17-land on dev, every run): on an
@@ -16360,7 +16869,10 @@ Replaces the "whole rows only" rule on the search sheet:
   coordinates, and `contentOffset` resets to the top only when the first suggestion's identity
   changes (without animation on keystrokes). Scrolling emits `Signposts.suggestionsScroll` once per
   drag begin. On a keystroke the header change waits for the new list so both change in one
-  crossfade; a change no list follows (the on-device model coming or going) applies at once.
+  crossfade; a change no list follows (the on-device model coming or going) applies at once. Browse
+  for Me's reserved place was dropped (owner, 2026-12-13, third note): keeping its height after the
+  row faded out left a blank top row above the suggestions, so it now holds space only while shown
+  and closes up like a regular suggestion row leaving.
 - **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
   suggestions while typing and could not reach the rest.
 - **Chosen (Messages in search):** `ControlRules.messagesInSearch` shows a 44 pt Messages button
@@ -16385,3 +16897,162 @@ Replaces the "whole rows only" rule on the search sheet:
 - **Why:** a 39 pt one-line field clamped the 20 pt corner to 19.5 pt and left Send 4 pt from the
   top vs 5 pt from the bottom, and `.continuous` squircle corners can never be concentric with a
   circular Send button (inner radius = outer radius − inset on circular arcs).
+
+## Server time reads the `Date` header with Foundation's HTTP format style (2026-12-14, countdowns-journal)
+
+- **Chosen:** `ServerClock.parseDateHeader` parses each response's `Date` header with one shared
+  `Date.HTTPFormatStyle`. On macOS before 26, which is only ever a test host, it returns nil, and a
+  nil sample only skips countdown server time.
+- **Why:** the header is read on every HTTP response. Measured on a test Mac, 200,000 parses took
+  26.3 s with a new `DateFormatter` per call, 7.3 s with one shared `DateFormatter` (8.6 s from 16
+  threads, because it serializes on its lock), and 0.06 s with `Date.HTTPFormatStyle` (0.75 s from
+  16 threads). The per-call formatter was the first version. With about 1,000 engines in one test
+  run, it delayed ordinary sends and typing past the tests' waits. A 200,000-parse pin with a 1 s
+  budget keeps it fast.
+- **Considered:** a hand-written IMF-fixdate parser, which is just as fast but is code Plain would
+  own forever. A shared `DateFormatter`, which is the simplest change but misses the budget.
+- **Accepted:** `Date.HTTPFormatStyle` accepts a wrong weekday and rolls Feb 30 into March. A server
+  never sends either, and a test documents the roll-over, so a Foundation change shows up.
+
+## Countdown notification buttons need the account's tag (2026-12-14, countdowns-journal)
+
+- **Chosen:** a countdown notification gets its In, Late and Can't buttons only when the
+  notification service could compute the signed-in account's tag. The tag rides in the row
+  (`plain.cd.a`). A button acts only when that tag matches the account signed in when it is
+  tapped. On an account switch or Sign Out, Plain removes the old account's delivered countdown
+  rows, so no row with buttons for another account stays on screen. The do-nothing check stays as
+  a backstop. The tag key is made when a session is adopted or enrolled, whatever the Live
+  Activities setting. Rows without a tag still show, without buttons, and their tap opens Plain.
+  This happens when signed out, before the first unlock after a restart, when a Keychain read
+  fails, and for a push that arrives after the update but before Plain's first launch.
+- **Why:** the buttons act in the background, without opening Plain, so they must never act for
+  the wrong account. An untagged button could only do nothing (a dead control) or act for
+  whoever is signed in (a cross-account answer). Removing a row at the source beats keeping a
+  button that does nothing.
+- **Considered:** redefining the old category as foreground-only so untagged buttons would open
+  Plain. Dropped: no countdown notification has shipped, so there are no old rows to rescue, and
+  a second category id would have to be kept forever.
+
+## Pending sign-outs: Keychain item is the durable record, `signouts.json` is an index (2026-12-13, account-session-object)
+
+The durable sign-out record is the Keychain `.signOutToken(id)` item, written first; `signouts.json`
+is only an index, so a failed index write is safe because orphan items are found by `.listOrphan`,
+`.retryPending`, and `.start` (including background refresh) and signed out once on the server.
+Explicit Sign Out therefore continues erasing local state once the Keychain `.signOutToken(id)` item
+is written, even if writing `signouts.json` fails. A failure writing the Keychain `.signOutToken(id)`
+item itself makes Sign Out fail visibly with the existing retryable error; it erases nothing and
+remembers nothing, the same as an unreadable owner. Pinned by
+`signOutWithRefusedPendingListWriteSignsOutOnBackgroundRefreshWithoutDuplicate` and
+`signOutFailsVisiblyWhenSignOutTokenWriteFails`.
+
+## Sign Out carries unseeded history in its leftovers (owner, 2026-12-14, signout-seed-guard)
+
+When the history seed cannot be written at Sign Out, Sign Out still finishes (owner's ruling B over
+stopping Sign Out with a retry). The rows still waiting in `history_seed` become sealed records in
+the sign-out's leftovers (`accountDataLeftovers`), beside its token, and the pending sign-out sends
+them with that account's own token before it ends the session. This reuses the account-scoped
+store that already carried unsent `history_out` rows, so there is no new table, migration or text
+on screen; another account on the phone cannot read, send or delete them, and deleting the account
+drops them. They reach the account's log when the sign-out's pass reaches the server, usually at
+once, so they do not wait for the next sign-in to that account. Pinned by
+`aFailedSeedWriteAtSignOutNeverLosesUnseededMessages`, `keptSeedRowsNeverReachAnotherAccountOnThePhone`,
+`keptSeedRowsGoUpOnceWhenTheAccountSignsBackIn`, `deletingTheAccountRemovesKeptSeedRows` and
+`aFailedSeedReadAtSignOutDefersAndKeepsTheRows`.
+
+## Damaged account ledgers: strict readers and 3-boot recovery (2026-12-13, account-ledger-parse)
+
+Owner chose recovery with a kept copy, 2026-12-13 (keeps the signed-in session; data reloads):
+
+- **Pending-deletes worst case:** erases local Messages data (`messages.sqlite`, `-wal`, `-shm`,
+  `Attachments`, `profile-photo.jpg`, `scratch`, `Transfers`, shared trust caches) but keeps the
+  session record (`session.json`) and Keychain `.session` token so Messages reloads from the server
+  (a remembered owner-bound Sign Out still completes only after its `.signOutToken` is written
+  durably).
+- **Server rejection after recovery:** if the kept session's account had a pending delete in the
+  damaged entries, the server rejects its token on the next call and the existing ended-session
+  path ends the session as usual.
+- **Joined-notes live-account protection:** joined-notes recovery never deletes the signed-in
+  account's `.joined` key because a forget note for an account is written before its session token
+  goes and sign-in is refused while its note stands, so a damaged note cannot belong to the live
+  account.
+- **Interrupted recovery:** a content-free recovery-in-progress marker (`ledger-recovery-<file>`)
+  persisted before step 2's rename ensures an interrupted recovery resumes steps 3–5 from the
+  `.damaged` copy on the next boot and ledger readers never treat the missing original as empty.
+- **Strict readers (`LedgerParseError.damaged`):** `readPendingDeletes()` (both current
+  `[PendingDeleteRecord]` and legacy `[String]` forms), `joinedKeysToForget()` /
+  `forgetNotedJoinedKeys()`, and `readAccountsWaitingForSignOut()` validate every non-empty entry
+  strictly. Invalid UTF-8, invalid JSON, or any malformed or wrong-length hex identifier throws the
+  content-free `LedgerParseError.damaged` for the whole file, distinct from I/O errors, instead of
+  silently dropping bad entries or rewriting the file.
+- **Per-file damage counter (`ledger-damage-count.json`):** read three-way (`present`/`absent`/
+  `unreadable`). Only deterministic parse failures (`LedgerParseError.damaged`) advance the
+  persisted count in Messages' engine directory, at most once per boot per file, and only for
+  `pending-deletes.json` and `forget-joined-key` (in-memory engines never recover). I/O read
+  failures never advance or reset the count, and an unreadable count file prohibits advancing,
+  resetting, or rewriting any count for that boot so another file's count survives.
+- **Recovery after 3 consecutive damaged boots (`FixedChoices.damagedLedgerRecoveryAttempts = 3`):**
+  on the third damaged boot for `pending-deletes.json` or `forget-joined-key` (or whenever a
+  recovery-in-progress marker stands), recovery runs in this exact order, logging one content-free
+  line per step:
+  1. Best-effort flush of unsent `history_out` rows to the server via `flushHistory()` (bounded by
+     `config.signOutFlushWait`); a flush failure or absent session never blocks recovery.
+  2. Persist the recovery-in-progress marker (`ledger-recovery-<file>`), then atomically move the
+     damaged file aside as `<name>.damaged` in the same folder, byte-identical and never deleted
+     (one slot: a newer damaged copy replaces an older `.damaged`).
+  3. Apply the worst case for unknown entries and require full completion before step 4 (any
+     failure leaves the marker in place and retries on the next boot): for `pending-deletes.json`,
+     verify/persist `.signOutToken` first if a remembered owner-bound Sign Out exists, then erase
+     local Messages data while keeping `session.json` and Keychain `.session` (never queueing a
+     live session token as a pending sign-out); for `forget-joined-key`, parse original bytes line
+     by line (splitting on LF and decoding each line independently as UTF-8) and delete every
+     `.joined` local account key not covered by a valid note and not belonging to the signed-in
+     account.
+  4. Rewrite the file from the readable entries only, or remove it if none parsed; a rewrite failure
+     keeps the recovery marker.
+  5. Reset that file's damage count to 0, remove the recovery marker, clear the unreadable flag, and
+     continue launch so normal use or a remembered Sign Out's retry proceeds.
+- **Waiting list (`forget-local-key`):** no automatic recovery. When damaged, waiting-list key
+  cleanup is skipped (`signOutPendingTokens`, `settleUnresolvedKeys`, `forgetLocalKeyAfterSignOut`,
+  `keepLocalKeyUntilSignedOut`, `keepUntilSignedInAgain`) with one content-free log line, keeping
+  the file byte-identical while letting pending server sign-outs (`.retryPending` /
+  `performSignOutOnServer` / `finishSignOut`) proceed.
+
+## Damaged-ledger recovery erases a store it cannot attribute (2026-12-14, signout-leftovers-lifecycle)
+
+Before damaged-ledger recovery erases `messages.sqlite`, it captures any unsent history and account
+data into sealed leftovers (`signout-<token-id>.json`) durably on disk, to be sent with the token
+that owns them (the remembered pending sign-out's token, or the live session's own token on its
+next history flush). A store whose `account` row does not match this phone's signed-in session and
+device key is erased without capture, because no token this phone holds may send those rows. A
+confirmed account switch whose session file cannot be tied to the Keychain token erases without
+capture for the same reason, so the switch is never blocked forever. Pinned by
+`aStoreOfAnotherAccountIsErasedWithoutLeftovers` and
+`aSwitchWithAnUnprovenSessionFileGoesOnWithoutCapture`.
+
+## An erase never runs before unsent history is saved; a missing key never blocks forever (owner, 2026-12-14, signout-leftovers-lifecycle)
+
+Sign Out, damaged-ledger recovery and a confirmed account switch write the sealed leftovers file
+durably (`DurableFile.publish`) before the token that carries it is committed or the store is
+erased; a failed write stops the step. A file already there for the same token is merged: records
+and forgets joined, settings and profile from the newest capture, another account's content never
+kept. A switch keeps the old token pending only when there is something to carry. A missing account
+key is split by whether it can still arrive: a throw from `readOwnAccountKey` (locked, transient)
+fails the switch with the retryable error or defers recovery; nil, or a key the account's list
+replaced, lets them go on with one public log line, because those rows were never sendable from
+this phone (owner: a switch must never be blocked forever).
+
+## Switch to Tab closes the empty tab it started from (2026-12-14)
+
+- **Chosen:** picking a "Switch to Tab" row in this window from an untouched empty tab closes that
+  empty tab with no trace (no Reopen) once the target tab is selected (`switchToOpenTab` →
+  `dropEmptyTab`). A tab with content stays as it was, and an empty half of a split stays with its
+  split (`TabStore.show` either replaces an untouched empty half with the chosen tab or keeps the
+  split as a pair off screen). `EngineTabs.select` also schedules a tab-list notification when the
+  store's selection moves, so the strip, sidebar and switcher update their selection even when no
+  tab was added or closed.
+- **Why:** owner report (2026-12-14). Someone who opens a New Tab, types an address, and taps
+  Switch to Tab only used that empty tab to reach the open one; leaving it behind cluttered the
+  strip with an unused New Tab and (before `EngineTabs.select` notified the lists) left that empty
+  tab looking selected. Matches Safari and records the explicit exception to "Leaving an empty tab
+  keeps it" in `docs/state-rules.md` principle 7.
+

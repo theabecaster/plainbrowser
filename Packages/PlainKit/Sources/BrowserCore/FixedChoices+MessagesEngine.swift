@@ -88,6 +88,16 @@ extension FixedChoices {
     /// of repeating the network call at once. Long enough not to spin on a disk that stays full,
     /// short enough that a send whose answer is already known is stored soon after space frees.
     public static let messagesWriteRetryDelay: TimeInterval = 15
+    /// The waits before each new try of a history pass (`readHistory`, `flushHistory`) after one of
+    /// its writes failed with an error that may pass (a busy or locked database, a full disk). The
+    /// first is `messagesWriteRetryDelay`; each doubles, so a disk that stays broken costs a few
+    /// tries over about 15 minutes instead of one every 15 s for ever (battery). After the last,
+    /// history waits until the app comes back to the foreground.
+    public static let messagesHistoryRetryBackoff: [TimeInterval] = [15, 30, 60, 120, 240, 480]
+    /// Maximum encoded size of records sent in one history upload (`POST /v1/history/records`).
+    /// The server takes at most 4 MiB per history upload (`historyBodyLimit`), and records are
+    /// base64 in JSON; 3 MiB of encoded records leaves room for the JSON around them.
+    public static let messagesHistoryUploadBodyBytes = 3 << 20
     /// An item the outbox could not deliver for this long shows "Not Delivered" with Retry
     /// instead of "Sending" forever. The server refuses a bundle older than 30 days anyway; a
     /// person wants to know within minutes.
@@ -257,6 +267,20 @@ extension FixedChoices {
     /// One upload or download may run this long: a 100 MB video over a slow cellular link
     /// (about 2 Mbit/s) takes about 7 minutes; past an hour it is stuck, and its retry starts over.
     public static let messagesTransferTimeout: TimeInterval = 3600
+    /// Minimum time between consecutive download progress callbacks when progress moved by at
+    /// least `messagesDownloadProgressMinDelta` (~8 Hz max): smooth for a progress ring without
+    /// spawning an actor hop per TCP chunk.
+    public static let messagesDownloadProgressMinInterval: Duration = .milliseconds(125)
+    /// Maximum silence between download progress callbacks while bytes are still arriving (4 Hz,
+    /// matching upload polling): keeps a slow cellular transfer visibly moving.
+    public static let messagesDownloadProgressMaxSilence: Duration = .milliseconds(250)
+    /// Minimum fraction change (1%) required to emit a download progress callback before
+    /// `messagesDownloadProgressMaxSilence` elapses; initial and completion updates always emit.
+    public static let messagesDownloadProgressMinDelta: Double = 0.01
+    /// Maximum unread SSE framed lines buffered in memory between `URLSession` and the engine's
+    /// stream loop before failing the connection so the engine reconnects cleanly (never silently
+    /// dropping event lines).
+    public static let messagesStreamMaxBufferedLines = 4096
 }
 
 // Typing indicators (docs/decisions.md, "Messages: typing indicators").
@@ -274,4 +298,22 @@ extension FixedChoices {
     /// per 3 s per device per conversation (api §10); half a second more covers two requests
     /// that arrive closer together than they left. A "stopped" inside the gap waits for its end.
     public static let messagesTypingMinGap: TimeInterval = 3.5
+}
+
+// Batching, caching and cleanup bounds (Messages performance).
+extension FixedChoices {
+    /// Simultaneous `/v1/accounts/{id}/devices` fetches allowed when sealing to a group in the
+    /// app or Share extension: 6 matches URLSession's per-host comfort zone, cutting a 30-member
+    /// group from 30 sequential round trips to about 5 without spiking rate limits or memory in
+    /// an extension.
+    public static let messagesDeviceFetchConcurrency = 6
+    /// Maximum verified `TrustSnapshot` entries kept in `SnapshotCache` keyed by path and POSIX
+    /// `stat`: normal operation holds one App Group snapshot file, and 4 leaves room for tests or
+    /// container transitions without unbounded memory growth.
+    public static let messagesSnapshotCacheCapacity = 4
+    /// Maximum attachment file removals performed inside a single SQLite write transaction during
+    /// `sweepAttachmentFiles`: small cleanups finish in one transaction, while clearing a large
+    /// media conversation yields the writer lock between chunks so incoming messages and sends
+    /// never stall behind thousands of unlinks.
+    public static let messagesAttachmentSweepChunkSize = 64
 }

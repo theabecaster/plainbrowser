@@ -6,6 +6,8 @@
 1 Packages/PlainKit/Tests/FeatureUITests/ChatGalleryTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/ComposerMentionTests.swift
 7 Packages/PlainKit/Tests/FeatureUITests/ComposerPasteTests.swift
+1 Packages/PlainKit/Tests/FeatureUITests/ConversationCostTests.swift
+1 Packages/PlainKit/Tests/FeatureUITests/ConversationPinTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/HiddenRevealCaptionTests.swift
 5 Packages/PlainKit/Tests/FeatureUITests/HiddenVoiceOverTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/HistoryAndFavoritesModelTests.swift
@@ -37,6 +39,7 @@
 11 Packages/PlainKit/Tests/MessagesTests/AccountDataTests.swift
 3 Packages/PlainKit/Tests/MessagesTests/AccountLifecycleTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/CardBuilderPlatformTests.swift
+1 Packages/PlainKit/Tests/MessagesTests/CountdownEngineTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/DeliveryTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/EngineSupport.swift
 2 Packages/PlainKit/Tests/MessagesTests/EngineTests.swift
@@ -45,6 +48,7 @@
 4 Packages/PlainKit/Tests/MessagesTests/GroupSeenTests.swift
 5 Packages/PlainKit/Tests/MessagesTests/HeldSendTests.swift
 3 Packages/PlainKit/Tests/MessagesTests/HiddenMessagesEngineTests.swift
+4 Packages/PlainKit/Tests/MessagesTests/HistoryRetryTests.swift
 3 Packages/PlainKit/Tests/MessagesTests/ListTimeTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/LiveMediaTests.swift
 5 Packages/PlainKit/Tests/MessagesTests/LiveRoundTripTests.swift
@@ -83,6 +87,7 @@
 1 Packages/PlainKit/Tests/ShellUITests/AddressBarDataTests.swift
 3 Packages/PlainKit/Tests/ShellUITests/CommentMentionRouteTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/CommentMentionsLiveTests.swift
+3 Packages/PlainKit/Tests/ShellUITests/ConversationStateCostTests.swift
 3 Packages/PlainKit/Tests/ShellUITests/FeatureTipsTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/MessagesAdapterTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/PagePopoverMotionTests.swift

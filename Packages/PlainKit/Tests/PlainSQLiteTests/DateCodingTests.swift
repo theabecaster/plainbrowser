@@ -129,4 +129,114 @@ import Testing
             #expect(outcomes == [true, true, true, true, true], "\(literal)")
         }
     }
+
+    @Test func fastPathMatchesDateFormatterAndCalendarAcrossBoundaries() {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+
+        let samples: [Date] = [
+            // Pre-1583 Julian cutover fallback
+            Date(timeIntervalSince1970: -62_135_596_800 + 86_400),
+            Date(timeIntervalSince1970: -12_219_292_800), // 1582-10-15
+            // First and last fast-path years, leap days, pre-1970 negative timestamps, rollover
+            utc(1583, 1, 1, 0, 0, 0, ms: 0),
+            utc(1900, 2, 28, 23, 59, 59, ms: 999),
+            utc(1969, 12, 31, 23, 59, 59, ms: 999),
+            Date(timeIntervalSince1970: -0.0001),
+            Date(timeIntervalSince1970: -0.0009),
+            Date(timeIntervalSince1970: -1.0005),
+            Date(timeIntervalSince1970: 1.9999),
+            utc(2000, 2, 29, 12, 34, 56, ms: 789),
+            utc(2001, 1, 1, 0, 0, 0, ms: 0),
+            utc(2024, 2, 29, 23, 59, 59, ms: 999),
+            utc(2100, 3, 1, 0, 0, 0, ms: 1),
+            utc(9999, 12, 31, 23, 59, 59, ms: 999),
+            Date(timeIntervalSince1970: 253_402_300_799.9996), // rolls into year 10000
+        ]
+        for date in samples {
+            let expected = formatter.string(from: date)
+            #expect(date.databaseValue == .text(expected), "\(expected)")
+            if expected.count == 23 {
+                let reparsed = parse(expected)
+                #expect(reparsed != nil, "\(expected)")
+                #expect(reparsed?.databaseValue == .text(expected), "\(expected)")
+            }
+        }
+        // Out-of-range components and pre-1583 text still fall back to Calendar identically.
+        for text in ["0001-01-01 00:00:00.000", "1582-10-04 12:00:00.000", "2024-02-30", "2024-13-01", "2024-01-02 25:00"] {
+            #expect(parse(text) != nil, "\(text)")
+        }
+    }
+
+    @Test func fastPathMatchesCalendarBitForBitAndFormatterAcrossAdjacentHalfMilliseconds() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US_POSIX")
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+
+        // Direct bit-for-bit comparison of `timeIntervalSinceReferenceDate.bitPattern` against
+        // UTC Gregorian Calendar across boundary years, negative timestamps, dates right around
+        // 2001-01-01 (reference date zero), leap days, and timezone offsets.
+        let componentCases: [(text: String, components: DateComponents)] = [
+            ("1583-01-01 00:00:00.000", DateComponents(year: 1583, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0)),
+            ("1583-01-01 00:00:00.123", DateComponents(year: 1583, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 123_000_000)),
+            ("1900-02-28 23:59:59.500", DateComponents(year: 1900, month: 2, day: 28, hour: 23, minute: 59, second: 59, nanosecond: 500_000_000)),
+            ("1969-12-31 23:59:59.999", DateComponents(year: 1969, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 999_000_000)),
+            ("1970-01-01 00:00:00.000", DateComponents(year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0)),
+            ("1970-01-01 00:00:01.002", DateComponents(year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 1, nanosecond: 2_000_000)),
+            ("2000-12-31 00:00:00.001", DateComponents(year: 2000, month: 12, day: 31, hour: 0, minute: 0, second: 0, nanosecond: 1_000_000)),
+            ("2000-12-31 23:59:59.500", DateComponents(year: 2000, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 500_000_000)),
+            ("2000-12-31 23:59:59.999", DateComponents(year: 2000, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 999_000_000)),
+            ("2001-01-01 00:00:00.000", DateComponents(year: 2001, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0)),
+            ("2001-01-01 00:00:00.001", DateComponents(year: 2001, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 1_000_000)),
+            ("2001-01-01 23:59:59.999", DateComponents(year: 2001, month: 1, day: 1, hour: 23, minute: 59, second: 59, nanosecond: 999_000_000)),
+            ("2001-01-01 01:00:00.001+01:00", DateComponents(timeZone: TimeZone(secondsFromGMT: 3600), year: 2001, month: 1, day: 1, hour: 1, minute: 0, second: 0, nanosecond: 1_000_000)),
+            ("2000-12-31 23:00:00.001-01:00", DateComponents(timeZone: TimeZone(secondsFromGMT: -3600), year: 2000, month: 12, day: 31, hour: 23, minute: 0, second: 0, nanosecond: 1_000_000)),
+            ("2024-02-29 23:59:59.999", DateComponents(year: 2024, month: 2, day: 29, hour: 23, minute: 59, second: 59, nanosecond: 999_000_000)),
+            ("2026-12-14 18:00:36.777+05:30", DateComponents(timeZone: TimeZone(secondsFromGMT: 19_800), year: 2026, month: 12, day: 14, hour: 18, minute: 0, second: 36, nanosecond: 777_000_000)),
+            ("9999-12-31 23:59:59.999", DateComponents(year: 9999, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 999_000_000)),
+        ]
+        for (text, components) in componentCases {
+            let expected = calendar.date(from: components)!
+            let actual = parse(text)!
+            #expect(
+                actual.timeIntervalSinceReferenceDate.bitPattern == expected.timeIntervalSinceReferenceDate.bitPattern,
+                "\(text): actual \(actual.timeIntervalSinceReferenceDate) != expected \(expected.timeIntervalSinceReferenceDate)"
+            )
+        }
+
+        // Adjacent IEEE-754 doubles around half-millisecond boundaries across negative, near-1970,
+        // near-2001, current, and distant-future dates must match DateFormatter exactly. Step
+        // through `timeIntervalSinceReferenceDate` directly so dates around 1970 stay distinct.
+        let halfMillisBases: [Date] = [
+            Date(timeIntervalSince1970: -12_212_553_599.9995), // 1583
+            Date(timeIntervalSince1970: -1.0005),
+            Date(timeIntervalSince1970: -0.0005),
+            Date(timeIntervalSince1970: 0.0005),
+            Date(timeIntervalSince1970: 1.0015), // around 1970
+            Date(timeIntervalSinceReferenceDate: -0.0005),
+            Date(timeIntervalSinceReferenceDate: 0.0005), // around 2001
+            Date(timeIntervalSince1970: 1_767_225_600.0005),
+            Date(timeIntervalSince1970: 1_797_271_236.5005), // 2026
+            Date(timeIntervalSince1970: 253_402_300_799.9985), // 9999
+        ]
+        for base in halfMillisBases {
+            var ref = base.timeIntervalSinceReferenceDate
+            for _ in 0..<8 { ref = ref.nextDown }
+            var previousBits: UInt64?
+            for _ in 0...16 {
+                let date = Date(timeIntervalSinceReferenceDate: ref)
+                #expect(date.timeIntervalSinceReferenceDate.bitPattern != previousBits)
+                previousBits = date.timeIntervalSinceReferenceDate.bitPattern
+                #expect(date.databaseValue == .text(formatter.string(from: date)), "\(ref)")
+                ref = ref.nextUp
+            }
+        }
+    }
 }

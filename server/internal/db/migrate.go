@@ -83,10 +83,6 @@ func LoadMigrations(fsys fs.FS) ([]Migration, error) {
 	return out, nil
 }
 
-// migrateLock is the advisory lock that serializes migration runs, so two
-// processes of a deploy overlap never apply a step twice.
-const migrateLock int64 = 0x706c61696e6d6967 // "plainmig"
-
 // ErrSchemaAhead means the database holds a migration this binary does not
 // know: an older binary must not run against a newer schema.
 var ErrSchemaAhead = errors.New("migrations: database schema is newer than this binary")
@@ -100,11 +96,11 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, migrations []Migration) er
 		return err
 	}
 	defer conn.Release()
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrateLock); err != nil {
+	if err := SessionLockKey(ctx, conn, AdvisoryKeyMigrate); err != nil {
 		return err
 	}
 	defer func() {
-		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, migrateLock)
+		_ = SessionUnlockKey(context.WithoutCancel(ctx), conn, AdvisoryKeyMigrate)
 	}()
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    integer PRIMARY KEY,

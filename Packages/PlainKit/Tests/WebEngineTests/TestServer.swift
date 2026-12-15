@@ -122,8 +122,11 @@ final class TestServer: @unchecked Sendable {
         let response = route(request)
         var text = "HTTP/1.1 \(response.status) \(response.reason)\r\n"
         var allHeaders = response.headers
+        // `X-Omit-Length`: omit Content-Length so URLSession sees unknown length (-1).
         // `X-Declared-Length`: a length the body never reaches (a connection that closes short).
-        allHeaders["Content-Length"] = allHeaders.removeValue(forKey: "X-Declared-Length") ?? String(response.body.count)
+        if allHeaders.removeValue(forKey: "X-Omit-Length") == nil {
+            allHeaders["Content-Length"] = allHeaders.removeValue(forKey: "X-Declared-Length") ?? String(response.body.count)
+        }
         allHeaders["Connection"] = "close"
         allHeaders["Cache-Control"] = "no-store"
         for (name, value) in allHeaders { text += "\(name): \(value)\r\n" }

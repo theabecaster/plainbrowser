@@ -3,6 +3,7 @@ import BrowserCore
 import FeatureUI
 import Messages
 import Observation
+import PlainShared
 import ShellUI
 import UIKit
 
@@ -24,6 +25,45 @@ extension AppServices {
         let service = MessagesService.wantsFixtures ? MessagesService.preview() : MessagesService.live()
         messages = service
         MessagesEntry.service = service
+        // One process-wide countdown effects runner (build/l2-design-plan.md §5.1, §5.2).
+        var effectsRunner: CountdownEffectsRunner?
+        var activityKit: SystemActivityKit?
+        if !TestIsolation.isActive, !MessagesService.wantsFixtures {
+            let clock = SystemCountdownClock()
+            let countdownsDirectory = CountdownIntakeJournal.directoryURL(
+                fromRecordsFileURL: CountdownActivityRecords.fileURL
+            )
+            let intakeJournal = CountdownIntakeJournal(directory: countdownsDirectory)
+            if let facts = EngineCountdownFacts(
+                service: service,
+                intakeJournal: intakeJournal,
+                clock: clock,
+                isForeground: { await MainActor.run { UIApplication.shared.applicationState == .active } },
+                openConversationID: { await MainActor.run { service.visibleConversationID } }
+            ) {
+                let recordStore = SystemCountdownRecordStore()
+                let notifications = SystemNotificationCenter(clock: clock)
+                let kit = SystemActivityKit(clock: clock, recordStore: recordStore)
+                let lock = CountdownEffectLock(
+                    lockDirectory: countdownsDirectory?.appending(path: "locks", directoryHint: .isDirectory)
+                )
+                let runner = CountdownEffectsRunner(
+                    notifications: notifications,
+                    activityKit: kit,
+                    recordStore: recordStore,
+                    clock: clock,
+                    lock: lock,
+                    facts: facts
+                )
+                service.attachCountdownIntakeJournal(intakeJournal)
+                service.attachCountdownEffects(runner)
+                // Trigger 12 (§5.2): register off the main actor on the runner's executor so the
+                // main thread acquires no lock.
+                Task { await runner.observeServerTime(.shared) }
+                effectsRunner = runner
+                activityKit = kit
+            }
+        }
         // A sign-in in this process counts for the update intro at once.
         MessagesUpdateEligibility.probe = .live(service: { service })
         // A mention row's tap (docs/research/comment-mentions-design.md §3): a new tab on the
@@ -77,7 +117,9 @@ extension AppServices {
                     guard let self, let target else { return }
                     self.openRequestsFromNotification(service: service, target: target)
                 }
-            }
+            },
+            effectsRunner: effectsRunner,
+            activityKit: activityKit
         )
         // Moderation notices (docs/research/mod-notices-design.md §4): read when Plain becomes
         // active with a session, never at launch; the Passport shows them.

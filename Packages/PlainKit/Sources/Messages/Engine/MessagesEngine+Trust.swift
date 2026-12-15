@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
@@ -22,12 +23,18 @@ extension MessagesEngine {
     /// A failed write is logged (`WriteFailures`); the pin stays in memory, as before. Dropping
     /// it there would also drop a hold the store does not have yet.
     func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil) async {
-        let wasChanged = trust[t.accountID]?.state == .changed
+        guard let s = scope else { return }
+        let wasChanged = s.trust[t.accountID]?.state == .changed
         // History records parked for this sender (a device not learned yet, a key change not
         // accepted yet) are tried again once its pin moves (review N7).
-        let moved = trust[t.accountID] != t
-        trust[t.accountID] = t
-        guard let store else { return }
+        let moved = s.trust[t.accountID] != t
+        s.trust[t.accountID] = t
+        if t.accountID == s.own?.account,
+           let cached = s.cachedAccountKey, cached.key.publicKey != t.head.list.accountKey {
+            s.cachedAccountKey = nil
+            s.dataKeys = nil
+        }
+        guard let store = s.store else { return }
         let now = nowMs
         let account = t.accountID
         // A change that starts or ends here is a line in every conversation shared with the
@@ -106,6 +113,7 @@ extension MessagesEngine {
             }
             return ([], retry)
         }
+        guard s.live else { return }
         for conversation in saved?.noted ?? [] { emit(.messagesChanged(conversationID: conversation)) }
         if saved?.retry == true { Task { await self.readHistory() } }
     }
@@ -285,6 +293,12 @@ extension MessagesEngine {
         let answer: Wire.DevicesResponse = try await authed { token throws(APIError) in
             try await self.api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
         }
+        await applyDevicesResponse(answer, of: account, source: source)
+        return answer
+    }
+
+    /// Applies one fetched `/v1/accounts/{id}/devices` response sequentially to trust and prekey caches.
+    func applyDevicesResponse(_ answer: Wire.DevicesResponse, of account: ID16, source: ListSource? = nil) async {
         await noteHandle(answer.handle, of: account)
         if answer.deleted {
             var pinned = await pin(of: account)
@@ -297,12 +311,92 @@ extension MessagesEngine {
                 t.markDeleted()
                 await saveTrust(t)
             }
-            return answer
+            return
         }
-        guard let list = try? answer.list?.parsed(), list.list.accountID == account else { return answer }
+        guard let list = try? answer.list?.parsed(), list.list.accountID == account else { return }
         await offerList(list, of: account, source: source ?? .outOfBand(nowMs: nowMs))
         noteOffered(account, answer.devices ?? [])
-        return answer
+    }
+
+    /// Fetches `/v1/accounts/{id}/devices` for each unique account in `accounts` concurrently
+    /// (bounded to `FixedChoices.messagesDeviceFetchConcurrency`), returning answers in deterministic caller order
+    /// so the caller applies `offerList` sequentially without non-deterministic trust interleaving.
+    func fetchDevicesBatch(_ accounts: [ID16]) async -> [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)] {
+        var seen = Set<ID16>()
+        let ordered = accounts.filter { seen.insert($0).inserted }
+        guard !ordered.isEmpty else { return [] }
+        guard let s = scope, let token = s.token else {
+            return ordered.map { ($0, .failure(.noLocalToken)) }
+        }
+        if ordered.count == 1 {
+            let account = ordered[0]
+            do {
+                let answer: Wire.DevicesResponse = try await authed { tok throws(APIError) in
+                    try await self.api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: tok)
+                }
+                return [(account, .success(answer))]
+            } catch {
+                return [(account, .failure(error))]
+            }
+        }
+        let api = self.api
+        let limit = FixedChoices.messagesDeviceFetchConcurrency
+        let fetched = await withTaskGroup(of: (Int, Result<Wire.DevicesResponse, APIError>).self) { group in
+            var next = 0
+            var results = Array<Result<Wire.DevicesResponse, APIError>?>(repeating: nil, count: ordered.count)
+            let initial = min(limit, ordered.count)
+            while next < initial {
+                let idx = next
+                let account = ordered[idx]
+                next += 1
+                group.addTask {
+                    do {
+                        let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+                        return (idx, .success(answer))
+                    } catch let error as APIError {
+                        return (idx, .failure(error))
+                    } catch {
+                        return (idx, .failure(.transport))
+                    }
+                }
+            }
+            while let (idx, res) = await group.next() {
+                results[idx] = res
+                if next < ordered.count {
+                    let launchIdx = next
+                    let account = ordered[launchIdx]
+                    next += 1
+                    group.addTask {
+                        do {
+                            let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+                            return (launchIdx, .success(answer))
+                        } catch let error as APIError {
+                            return (launchIdx, .failure(error))
+                        } catch {
+                            return (launchIdx, .failure(.transport))
+                        }
+                    }
+                }
+            }
+            return results
+        }
+        let stillSameSession = s.live && s.token == token
+        var out: [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)] = []
+        out.reserveCapacity(ordered.count)
+        for (idx, account) in ordered.enumerated() {
+            let raw = fetched[idx] ?? .failure(.transport)
+            if case .failure(let error) = raw {
+                if stillSameSession {
+                    handleSessionError(error, token: token)
+                    out.append((account, .failure(error)))
+                } else {
+                    out.append((account, .failure(.transport)))
+                }
+            } else {
+                out.append((account, raw))
+            }
+        }
+        return out
     }
 
     func noteOffered(_ account: ID16, _ devices: [Wire.DeviceEntry]) {
@@ -621,10 +715,12 @@ extension MessagesEngine {
     /// and so is one whose kind moved since the row was shown (a device change that became a
     /// new key): its row is reworded and asks again.
     func acceptKeyChange(accountID: String, devicesOnly: Bool) async {
-        guard let account = ID16(uuidString: accountID), account != own?.account, let t = await pin(of: account),
-              let candidate = t.candidate, (candidate.prompt == .devicesChanged) == devicesOnly
-        else { return }
-        await acceptCandidate(account, verified: false)
+        await withSession(orElse: ()) {
+            guard let account = ID16(uuidString: accountID), account != own?.account, let t = await pin(of: account),
+                  let candidate = t.candidate, (candidate.prompt == .devicesChanged) == devicesOnly
+            else { return }
+            await acceptCandidate(account, verified: false)
+        }
     }
 
     // MARK: Membership
@@ -646,20 +742,39 @@ extension MessagesEngine {
     func prepareOutOfBandActors(_ commits: [SignedCommit]) async -> Bool {
         await loadPins(commits.map(\.commit.actorAccount))
         var looked = Set<ID16>()
+        var toRefresh: [ID16] = []
         for c in commits {
             let account = c.commit.actorAccount, device = c.commit.actorDevice
             guard let t = trust[account], t.state != .changed, t.currentDeviceKey(device) == nil, !t.knowsDevice(device),
                   looked.insert(account).inserted
             else { continue }
-            _ = try? await refreshDevices(account)
+            toRefresh.append(account)
+        }
+        if !toRefresh.isEmpty {
+            let fetched = await fetchDevicesBatch(toRefresh)
+            guard scope != nil else { return false }
+            for (account, result) in fetched {
+                if case .success(let answer) = result {
+                    await applyDevicesResponse(answer, of: account, source: nil)
+                }
+            }
         }
         return !commits.contains { trust[$0.commit.actorAccount]?.state == .changed }
     }
 
     /// Makes sure a pin exists for each account, fetching the list of the ones never seen.
     func loadPins(_ accounts: some Sequence<ID16>) async {
-        for account in Set(accounts) where await pin(of: account) == nil {
-            _ = try? await refreshDevices(account)
+        var missing: [ID16] = []
+        for account in Set(accounts).sorted() where await pin(of: account) == nil {
+            missing.append(account)
+        }
+        guard !missing.isEmpty else { return }
+        let fetched = await fetchDevicesBatch(missing)
+        guard scope != nil else { return }
+        for (account, result) in fetched {
+            if case .success(let answer) = result {
+                await applyDevicesResponse(answer, of: account, source: nil)
+            }
         }
     }
 
@@ -667,8 +782,18 @@ extension MessagesEngine {
     /// bootstrap): a fetch that failed for want of the network throws, so the row waits and is
     /// tried again (review M6). An account the server refuses stays without a pin.
     func requirePins(_ accounts: some Sequence<ID16>) async throws(APIError) {
-        for account in Set(accounts) where await pin(of: account) == nil {
-            do { try await refreshDevices(account) } catch {
+        var missing: [ID16] = []
+        for account in Set(accounts).sorted() where await pin(of: account) == nil {
+            missing.append(account)
+        }
+        guard !missing.isEmpty else { return }
+        let fetched = await fetchDevicesBatch(missing)
+        guard scope != nil else { return }
+        for (account, result) in fetched {
+            switch result {
+            case .success(let answer):
+                await applyDevicesResponse(answer, of: account, source: nil)
+            case .failure(let error):
                 // No answer, a server error, a rate limit or a session to renew: wait. A refusal
                 // about the account itself is final.
                 if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }
@@ -728,13 +853,20 @@ extension MessagesEngine {
     /// only, and after a relaunch every send there failed without reaching the server (owner
     /// 2026-12-07). A fetch that did not answer is tried again at the next need.
     func learnEarlierDevices(_ actors: [(account: ID16, device: ID16)]) async {
-        let missing = Set(actors.filter { historicalKey($0.account, $0.device) == nil }.map(\.account))
-        for account in missing where trust[account] != nil && !listHistoryDone.contains(account) {
-            let fetch = listHistoryFetches[account] ?? Task { await self.keepEarlierLists(of: account) }
-            listHistoryFetches[account] = fetch
-            let done = await fetch.value
-            listHistoryFetches[account] = nil
-            if done { listHistoryDone.insert(account) }
+        await withSession(orElse: ()) {
+            let missing = Set(actors.filter { historicalKey($0.account, $0.device) == nil }.map(\.account))
+            for account in missing where trust[account] != nil && !listHistoryDone.contains(account) {
+                guard let s = scope else { return }
+                let key = s.key
+                let fetch = s.listHistoryFetches[account] ?? Self.$bound.withValue(key) {
+                    Task { await self.keepEarlierLists(of: account) }
+                }
+                s.listHistoryFetches[account] = fetch
+                let done = await fetch.value
+                guard let s = scope else { return }
+                if s.listHistoryFetches[account] == fetch { s.listHistoryFetches[account] = nil }
+                if done { s.listHistoryDone.insert(account) }
+            }
         }
     }
 
@@ -750,7 +882,7 @@ extension MessagesEngine {
     /// the version.
     /// `keys`: the account's data keys, for forgetting a group's records when this account is no
     /// longer in it (below). Nil forgets nothing (a caller that cannot have them).
-    nonisolated func saveChain(_ chain: MembershipChain, in db: Database, nowMs: UInt64, own: ID16, keys: AccountData.Keys? = nil) throws {
+    nonisolated func saveChain(_ chain: MembershipChain, in db: Database, nowMs: UInt64, own: ID16, keys: AccountData.Keys? = nil, sessionKey: SessionKey) throws {
         guard let row = try db.conversationRowID(chain.conversationID) else { return }
         try db.execute(sql: "DELETE FROM membership_change WHERE conversation_id = ?", arguments: [row])
         for (entries, received) in [(chain.receive, true), (chain.ahead, false)] {
@@ -781,8 +913,10 @@ extension MessagesEngine {
             arguments: [row]
         )
         var present = Set<ID16>()
+        var wasMember = false
         for r in open {
             guard let account = ID16(uuidString: r["account_id"]) else { continue }
+            if account == own { wasMember = true }
             if current.contains(account) {
                 present.insert(account)
             } else {
@@ -807,6 +941,16 @@ extension MessagesEngine {
             }
         }
         if !current.contains(own) {
+            if wasMember,
+               let accountTag = CountdownAccountTag.make(account: own, ensuringIn: config.secrets),
+               !accountTag.isEmpty
+            {
+                try CountdownActionStore.recordChatLeaveSeen(
+                    accountTag: accountTag,
+                    conversationServerID: chain.conversationID.uuidString,
+                    in: db
+                )
+            }
             try db.execute(
                 sql: "UPDATE conversation SET state = ? WHERE id = ? AND state IN (0, 1)", arguments: [StoredConversationState.left.rawValue, row]
             )
@@ -816,7 +960,10 @@ extension MessagesEngine {
             // server's copy; the file at the sweep that follows), and its name, the lines that
             // say them, and their records in the account's history log.
             if chain.kind == .group { try Self.forgetGroupWords(row, server: chain.conversationID, through: nil, keys: keys, in: db) }
-            Task { await self.sweepAfterLeaving() }
+            Task { [weak self] in
+                guard let self else { return }
+                await self.inSession(sessionKey) { await self.sweepAfterLeaving() }
+            }
         } else {
             // Added back to a group this account was removed from.
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 2", arguments: [row])
@@ -829,6 +976,7 @@ extension MessagesEngine {
     func sweepAfterLeaving() async {
         guard let store else { return }
         await store.attempt("messages.afterLeaving") { _ -> Void in }
+        notifyCountdownLeave()
         await pruneGroupPhotoUploads()
         await sweepAttachmentFiles()
         await writeTrustSnapshotIfNeeded(force: true)
@@ -839,7 +987,7 @@ extension MessagesEngine {
     /// Creates the local row of a conversation whose chain was just verified.
     nonisolated func insertConversation(
         _ chain: MembershipChain, state: StoredConversationState, mutedUntil: UInt64?, generation: UInt64?, in db: Database, nowMs: UInt64,
-        own: ID16
+        own: ID16, sessionKey: SessionKey
     ) throws {
         let kind: Int64 = chain.kind == .dm ? 0 : 1
         let peer = chain.kind == .dm ? chain.receiveState.members.map(\.account).first { $0 != own } : nil
@@ -856,6 +1004,6 @@ extension MessagesEngine {
                 Int64(nowMs), Int64(nowMs), peerContact,
             ]
         )
-        try saveChain(chain, in: db, nowMs: nowMs, own: own)
+        try saveChain(chain, in: db, nowMs: nowMs, own: own, sessionKey: sessionKey)
     }
 }

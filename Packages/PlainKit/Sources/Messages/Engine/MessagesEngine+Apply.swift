@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PerfSignposts
@@ -7,30 +8,104 @@ import PlainSQLite
 // rules of ConversationLedger): the message or the effect, its replay record and the queue
 // cursor, in one transaction.
 extension MessagesEngine {
+    struct ApplyContext: Sendable {
+        let own: OwnIdentity
+        let ownShownName: String?
+        let now: UInt64
+        let visible: Bool
+        let waits: String
+        let keys: AccountData.Keys?
+        let countdownAccountTag: String?
+
+        init(
+            own: OwnIdentity,
+            ownShownName: String?,
+            now: UInt64,
+            visible: Bool,
+            waits: String,
+            keys: AccountData.Keys?,
+            countdownAccountTag: String? = nil
+        ) {
+            self.own = own
+            self.ownShownName = ownShownName
+            self.now = now
+            self.visible = visible
+            self.waits = waits
+            self.keys = keys
+            self.countdownAccountTag = countdownAccountTag
+        }
+    }
+
+    struct PreparedApply: Sendable {
+        let fields: Wire.EnvelopeFields
+        let body: Body
+        let heldID: Int64?
+        let metN: String?
+        let write: @Sendable (Database) throws -> ApplyResult
+    }
+
     func apply(_ opened: OpenedEnvelope, row: Wire.EnvelopeRow) async throws {
         try await applyBody(opened, fields: Wire.EnvelopeFields(row), heldID: nil)
     }
 
     /// `heldID`: nil for a queue row, a held envelope's id, or -1 for a parked effect applied
     /// again. `history`: a record from the account's history log (no queue, no receipts).
-    func applyBody(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil) async throws {
-        guard let store, let own else { return }
-        let now = nowMs
+    func applyBody(
+        _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
+        keys preloadedKeys: AccountData.Keys? = nil
+    ) async throws {
+        guard let store, let prepared = prepareApplyBody(opened, fields: fields, heldID: heldID, history: history, keys: preloadedKeys) else { return }
+        let result = try await store.write { db in try prepared.write(db) }
+        await finishApplyBody(prepared, result: result, emitCommitted: true)
+    }
+
+    /// Builds the database write closure and metadata for `applyBody` so callers (such as
+    /// batched queue or history ingestion) can combine contiguous local-only rows into one
+    /// `store.write` transaction and run `finishApplyBody` after commit.
+    func prepareApplyBody(
+        _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
+        keys preloadedKeys: AccountData.Keys? = nil, countdownAccountTag preloadedCountdownTag: String?? = nil
+    ) -> PreparedApply? {
+        guard let s = scope, s.store != nil, let own = s.own else { return nil }
+        let tag: String? = if let preloadedCountdownTag {
+            preloadedCountdownTag
+        } else {
+            CountdownAccountTag.make(account: own.account, readingFrom: config.secrets)
+        }
+        let context = ApplyContext(
+            own: own,
+            ownShownName: ownShownName,
+            now: nowMs,
+            visible: active && visibleConversation == fields.conversationID,
+            waits: waitsSQL(),
+            keys: preloadedKeys ?? accountDataKeys(),
+            countdownAccountTag: tag
+        )
+        return Self.makePreparedApply(opened, fields: fields, heldID: heldID, history: history, context: context)
+    }
+
+    nonisolated static func makePreparedApply(
+        _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
+        context: ApplyContext
+    ) -> PreparedApply {
+        let own = context.own
+        let now = context.now
         let header = opened.header
         // On screen only while Plain is active: a message a background send's queue read takes
         // is not read by anyone yet.
-        let visible = active && visibleConversation == fields.conversationID
-        let metN = BodyEncoder.metNonce(opened.plaintext.body)
+        let visible = context.visible
+        let metN: String? = if case .unknown(kind: "met") = opened.body { BodyEncoder.metNonce(opened.plaintext.body) } else { nil }
         let evidence = SignedBlob.encode(opened.plaintext.headerBytes, SignedBlob.encode(opened.plaintext.body, opened.plaintext.sig))
         let notify = opened.notify
         let body = opened.body
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
         // One read of the account's keys, for the record and for what the effect erases.
-        let keys = accountDataKeys()
-        let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields, keys: keys) : nil
-        let waits = waitsSQL()
-        let received = ReceivedMentions(opened, own: own, ownName: ownShownName)
+        let keys = context.keys
+        let record = history == nil && heldID != -1 ? Self.historyRecord(opened, fields: fields, keys: keys) : nil
+        let waits = context.waits
+        let received = ReceivedMentions(opened, own: own, ownName: context.ownShownName)
+        let countdownAccountTag = context.countdownAccountTag
 
         @Sendable func effect(_ db: Database) throws -> ApplyResult {
             var result = ApplyResult()
@@ -54,7 +129,7 @@ extension MessagesEngine {
                 try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID])
             } else {
                 try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
-                try self.commitQueue(fields.q, in: db)
+                try Self.commitQueue(fields.q, in: db)
             }
             // A word about a group's name or photo for a chat this account deleted or is no
             // longer in is ignored whole: not applied below, and not kept for the history log
@@ -226,6 +301,28 @@ extension MessagesEngine {
                         ]
                     )
                     result.loads += try Self.insertIncoming(body, messageID: existing["id"], nowMs: now, in: db)
+                    // Its countdown or change too (§14 T15, Neon review B #6).
+                    if kind == .text || kind == .card {
+                        if let cdKey = try Self.recordCountdown(
+                            opened.plaintext.body, messageID: existing["id"], conversationRow: conversationID, sender: fields.senderAccount,
+                            client: fields.clientID, in: db
+                        ) {
+                            result.countdownTouched = true
+                            if let tag = countdownAccountTag, !tag.isEmpty,
+                               try Self.promoteUnreadCountdownInTransaction(
+                                   key: cdKey, accountTag: tag, ownAccount: own.account, nowMs: now, in: db
+                               )
+                            {
+                                result.wake = true
+                            }
+                        }
+                        if try Self.recordCountdownChange(
+                            opened.plaintext.body, reply: header.reply, conversationRow: conversationID, sender: fields.senderAccount,
+                            client: fields.clientID, seq: fields.seq, at: fields.at, in: db
+                        ) {
+                            result.countdownTouched = true
+                        }
+                    }
                     try db.execute(
                         sql: "DELETE FROM receive_failure WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
                         arguments: [fields.senderAccount.uuidString, fields.senderDevice.uuidString, fields.clientID.bytes]
@@ -245,6 +342,10 @@ extension MessagesEngine {
                     }
                     // The own message's self copy, or a repeat: only its place becomes known.
                     let id: Int64 = existing["id"]
+                    // Its server time, when the send's answer could not say it (`id_reused`), and
+                    // a countdown change's: from the copy, never a guess (code review B2 #2).
+                    try Self.fillServerTime(id, at: Int64(fields.at), conversation: conversationID, in: db)
+                    try Self.settleCountdownEvent(client: fields.clientID, account: fields.senderAccount, seq: fields.seq, at: fields.at, in: db)
                     if (existing["author_device"] as String?) == nil {
                         try db.execute(sql: "UPDATE message SET author_device = ? WHERE id = ?", arguments: [fields.senderDevice.uuidString, id])
                     }
@@ -254,15 +355,24 @@ extension MessagesEngine {
                             arguments: [Int64(fields.seq), Int64(fields.seq), Int64(fields.at), id]
                         )
                         try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind = 0", arguments: [id])
+                        try Self.settleCountdownEvent(client: fields.clientID, account: fields.senderAccount, seq: fields.seq, at: fields.at, in: db)
                         try Self.keepSentAttachments(message: id, in: db)
                         try Self.bumpConversation(conversationID, seq: fields.seq, unread: false, in: db)
                         // Unsent while it was on its way: the unsend follows it now.
                         if fromThisDevice, (existing["state"] as Int64) == StoredMessageState.unsent.rawValue,
                            try db.int("SELECT 1 FROM outbox WHERE message_id = ? AND kind = 2", [id]) == nil {
-                            let content = OutboxContent(
+                            var content = OutboxContent(
                                 body: BodyEncoder.unsend(target: fields.clientID, targetSeq: fields.seq),
                                 envelopeClass: EnvelopeClass.control.rawValue, audience: .members, retractSeq: fields.seq
                             )
+                            // Tier B: a countdown's Lock Screen cards end with it.
+                            if try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [id]) != nil,
+                               let server = try String.fetchOne(db, sql: "SELECT server_id FROM conversation WHERE id = ?", arguments: [conversationID]),
+                               let conversation = ID16(uuidString: server) {
+                                content.countdownChange = .init(
+                                    key: CountdownBody.key(conversation: conversation, sender: fields.senderAccount, clientID: fields.clientID), unsend: true
+                                )
+                            }
                             try Self.enqueue(
                                 content, kind: .unsend, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: conversationID,
                                 messageID: id, nowMs: now, in: db
@@ -318,6 +428,28 @@ extension MessagesEngine {
                     ]
                 )
                 let messageID = db.lastInsertedRowID
+                // A countdown, or a change to one (chat-timer-plan §13.1): kept as the fold's inputs.
+                if kind == .text || kind == .card {
+                    if let cdKey = try Self.recordCountdown(
+                        opened.plaintext.body, messageID: messageID, conversationRow: conversationID, sender: fields.senderAccount, client: fields.clientID,
+                        in: db
+                    ) {
+                        result.countdownTouched = true
+                        if let tag = countdownAccountTag, !tag.isEmpty,
+                           try Self.promoteUnreadCountdownInTransaction(
+                               key: cdKey, accountTag: tag, ownAccount: own.account, nowMs: now, in: db
+                           )
+                        {
+                            result.wake = true
+                        }
+                    }
+                    if try Self.recordCountdownChange(
+                        opened.plaintext.body, reply: header.reply, conversationRow: conversationID, sender: fields.senderAccount, client: fields.clientID,
+                        seq: fields.seq, at: fields.at, in: db
+                    ) {
+                        result.countdownTouched = true
+                    }
+                }
                 // An own group message a member's read already covers (their receipt came first,
                 // as the history log can bring it): Read, as it is on the phones that had it when
                 // the receipt came (group-seen). A member's own messages move their face at read
@@ -361,13 +493,47 @@ extension MessagesEngine {
 
             case .reaction(let targetClient, let targetAuthor, let emoji, let remove):
                 guard let message = try target(targetClient, author: targetAuthor) else {
+                    // Its countdown event is kept now, with this row's own server time: the parked
+                    // copy is applied later without it (chat-timer-plan §13.2).
+                    if try Self.recordReactionEvent(
+                        opened.plaintext.body, emoji: emoji, remove: remove, conversationRow: conversationID, targetSender: targetAuthor,
+                        targetClient: targetClient, reactor: fields.senderAccount, client: fields.clientID, seq: fields.seq, at: fields.at,
+                        authorDevice: fields.senderDevice, in: db
+                    ) {
+                        result.countdownTouched = true
+                    }
+                    if fromThisDevice, try CountdownActionStore.markSentIfUnsettledByClientID(
+                        clientID: fields.clientID,
+                        seq: fields.seq,
+                        in: db
+                    ) {
+                        result.wake = true
+                    }
                     try park(targetClient, author: targetAuthor)
                     return result
                 }
                 guard (message["state"] as Int64) != StoredMessageState.unsent.rawValue else { return result }
                 let id: Int64 = message["id"]
+                // On a countdown every reaction is an event of its fold (chat-timer-plan §13.2).
+                let landedCountdownReaction = try Self.recordCountdownReaction(
+                    opened.plaintext.body, emoji: emoji, remove: remove, messageID: id, conversationRow: conversationID, reactor: fields.senderAccount,
+                    client: fields.clientID, seq: fields.seq, at: fields.at, authorDevice: fields.senderDevice, in: db
+                )
+                if landedCountdownReaction {
+                    result.countdownTouched = true
+                }
                 if fromThisDevice {
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
+                    if landedCountdownReaction {
+                        if try CountdownActionStore.markSentIfUnsettledByClientID(
+                            clientID: fields.clientID,
+                            seq: fields.seq,
+                            in: db
+                        ) {
+                            result.wake = true
+                        }
+                        result.changed = true
+                    }
                     let shown = try Row.fetchOne(db, sql: "SELECT client_id FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [id, author])
                     let shownClient = shown?["client_id"] as Data?
                     // Shown when it was sent; the copy gives it its place.
@@ -390,8 +556,11 @@ extension MessagesEngine {
                 // The newest reaction of a person wins, by `seq` (S6.6).
                 guard last.map({ UInt64($0) < fields.seq }) ?? true else { return result }
                 try db.execute(
-                    sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    arguments: [id, author, remove ? nil : emoji, fields.clientID.bytes, Int64(fields.seq), Int64(header.senderTs)]
+                    sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    arguments: [
+                        id, author, remove ? nil : emoji, fields.clientID.bytes, Int64(fields.seq), Int64(header.senderTs),
+                        CountdownBody.answer(inBody: opened.plaintext.body, emoji: emoji, remove: remove)?.rawValue,
+                    ]
                 )
                 try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                 result.changed = true
@@ -750,23 +919,40 @@ extension MessagesEngine {
             }
             return result
         }
-        // What the effect erased leaves the log in the same transaction.
-        let result = try await store.write { db -> ApplyResult in
+        return PreparedApply(fields: fields, body: body, heldID: heldID, metN: metN) { db in
             let result = try effect(db)
             try Self.noteForget(result.forget, keys: keys, in: db)
             return result
         }
-        // Publish the invalidation immediately after this transaction commits, before attachment
-        // cleanup, trust snapshots, or later queue rows run (Codex round 47, item 1).
-        var committed = [fields.conversationID.uuidString]
-        if case .sync(.deleteConversation(let target, _)) = body, target != fields.conversationID {
-            committed.append(target.uuidString)
+    }
+
+    /// Post-commit work for one `PreparedApply` after its database transaction commits.
+    func finishApplyBody(_ prepared: PreparedApply, result: ApplyResult, emitCommitted: Bool) async {
+        guard let s = scope else { return }
+        let fields = prepared.fields
+        let body = prepared.body
+        let heldID = prepared.heldID
+        let metN = prepared.metN
+        if emitCommitted {
+            // Publish the invalidation immediately after this transaction commits, before attachment
+            // cleanup, trust snapshots, or later queue rows run (Codex round 47, item 1).
+            var committed = [fields.conversationID.uuidString]
+            if case .sync(.deleteConversation(let target, _)) = body, target != fields.conversationID {
+                committed.append(target.uuidString)
+            }
+            emit(.messagesCommitted(conversationIDs: committed, removedMessages: Self.removedMessageUUIDs(result.removed)))
+            if let hook = applyAfterCommit { await hook() }
         }
-        emit(.messagesCommitted(conversationIDs: committed, removedMessages: Self.removedMessageUUIDs(result.removed)))
-        if let hook = applyAfterCommit { await hook() }
 
         if let hook = applyAfterWrite { await hook() }
-        if batchIsStale { return }
+        guard s.live else { return }
+
+        if result.countdownTouched {
+            countdownWorkLive = true
+            if heldID == -1 {
+                notifyCountdownDrained()
+            }
+        }
 
         if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
         if let account = result.acceptedBy {
@@ -774,8 +960,8 @@ extension MessagesEngine {
             didAccept(fields.conversationID, by: account)
             kickTransfers()
         }
-        if let name = result.ownName, Self.cleanName(name) != session?.profileName {
-            MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncProfile(force: true) } }
+        if let name = result.ownName, Self.cleanName(name) != s.stored?.profileName {
+            Task { await self.syncProfile(force: true) }
         }
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
         if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
@@ -798,6 +984,7 @@ extension MessagesEngine {
         if result.readNow, heldID != nil { await flushReceipts() }
         if result.wake { wakeOutbox() }
         if result.erased {
+            if case .sync(.deleteConversation) = body { notifyCountdownDeleteConversation() }
             await sweepAttachmentFiles()
             // The App Group holds only what the store names now.
             await writeTrustSnapshotIfNeeded(force: true)
@@ -805,17 +992,44 @@ extension MessagesEngine {
         await applyParked(result.parked, conversation: fields.conversationID)
     }
 
+    /// Applies parked effects immediately inside the same database transaction right after their
+    /// target message or snapshot is written, deleting each applied row from `pending_effect`.
+    /// Running parked effects inline preserves sequential ordering against later effects in the
+    /// same batch (for example, an earlier parked edit before a newer edit in the same batch).
+    nonisolated static func applyParkedInTransaction(
+        _ effects: [ParkedEffect], conversation: ID16, context: ApplyContext, in db: Database
+    ) throws -> [(PreparedApply, ApplyResult)] {
+        guard !effects.isEmpty else { return [] }
+        var applied: [(PreparedApply, ApplyResult)] = []
+        applied.reserveCapacity(effects.count)
+        for parked in effects {
+            if let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
+               let h = try? EnvelopeHeader(parsing: headerBytes), let bodyJSON = try? StrictJSON.parse(bodyBytes),
+               let parsed = try? Body.parse(bodyJSON) {
+                let p = EnvelopePlaintext(header: h, headerBytes: headerBytes, body: bodyBytes, sig: sig, bucket: MessagesRules.paddingBuckets[0])
+                let again = OpenedEnvelope(plaintext: p, body: parsed, notify: h.notify, mentionRanges: MessageMentions.ranges(inBody: bodyJSON))
+                let fields = Wire.EnvelopeFields(q: 0, seq: parked.seq, at: h.senderTs, conversationID: conversation, header: h)
+                let prepared = Self.makePreparedApply(again, fields: fields, heldID: -1, history: nil, context: context)
+                let result = try prepared.write(db)
+                applied.append((prepared, result))
+            }
+            try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [parked.id])
+        }
+        return applied
+    }
+
     /// Effects that waited for their message: each is opened again as if it had just come, and
     /// leaves the parked table only once it is applied, so a quit in between loses nothing.
     func applyParked(_ effects: [ParkedEffect], conversation: ID16) async {
-        guard let store else { return }
+        guard let s = scope, let startStore = s.store else { return }
         for parked in effects {
-            guard !batchIsStale else { return }
+            guard s.live else { return }
             let id = parked.id
             if let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
-               let h = try? EnvelopeHeader(parsing: headerBytes), let parsed = try? Body.parse(bodyBytes) {
+               let h = try? EnvelopeHeader(parsing: headerBytes), let bodyJSON = try? StrictJSON.parse(bodyBytes),
+               let parsed = try? Body.parse(bodyJSON) {
                 let p = EnvelopePlaintext(header: h, headerBytes: headerBytes, body: bodyBytes, sig: sig, bucket: MessagesRules.paddingBuckets[0])
-                let again = OpenedEnvelope(plaintext: p, body: parsed, notify: h.notify)
+                let again = OpenedEnvelope(plaintext: p, body: parsed, notify: h.notify, mentionRanges: MessageMentions.ranges(inBody: bodyJSON))
                 // Its queue row is long committed: only the effect runs (the heldID path skips the cursor).
                 do {
                     try await applyBody(
@@ -823,9 +1037,9 @@ extension MessagesEngine {
                     )
                 } catch { continue }
             }
-            guard !batchIsStale else { return }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             // Lost, it is applied again at the next start, which sets the same effect again.
-            await store.attempt("messages.parkedDone") { db -> Void in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
+            await writeStore.attempt("messages.parkedDone") { db -> Void in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
         }
     }
 
@@ -862,73 +1076,84 @@ extension MessagesEngine {
         return names
     }
 
-    /// Removes one file of `Attachments/` if nothing names it, deciding and removing inside one
-    /// store write. A picture's file is shared by its hash (a friend's photo and a group's can
-    /// be the same file), and a photo's fetch stores the row that names its file in a store
-    /// write too: the store has one writer, so the fetch's row is either there when this
-    /// looks, and the file stays, or comes after the file went, and the fetch, which checks
-    /// its file once its row is stored, writes it again. A read before the removal could not
-    /// promise that (the row could be stored between the read and the unlink). The unlink is a
-    /// file operation inside a transaction, off the main thread. Returns whether the file is
-    /// gone (removed, or not there); nil when the write failed.
-    private func removeIfUnnamed(_ name: String, in directory: URL) async -> Bool? {
-        guard let store else { return nil }
-        let url = directory.appending(path: name)
-        return await store.attempt("messages.sweepFile") { db -> Bool in
-            guard try !Self.namedAttachmentFiles(in: db).contains(name) else { return false }
-            do {
-                try FileManager.default.removeItem(at: url)
-                return true
-            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
-                // Gone means removed now or not there (ENOENT); any other failure keeps it.
-                return true
-            } catch {
-                return false
-            }
-        }
-    }
-
-    /// Unsend removes the picture's file with its row: files nothing names are deleted. A
-    /// read of what names a file picks the candidates; each is then checked again and removed
-    /// inside one store write (`removeIfUnnamed`).
+    /// Unsend removes the picture's file with its row: files nothing names are deleted. A single
+    /// read picks the candidates; bounded `store.write` chunks then compute `namedAttachmentFiles`
+    /// once per chunk, unlink still-unnamed candidates, and clear their `file_removal` records
+    /// atomically without monopolizing the writer across thousands of files.
     func sweepAttachmentFiles() async {
-        guard let store, let directory = attachmentsFolder() else { return }
-        // The files of rows that went (S12.5), at once: unsent words and pictures never wait.
-        if let marked = try? await store.read({ db in try String.fetchAll(db, sql: "SELECT name FROM file_removal") }), !marked.isEmpty,
-           let named = try? await store.read({ db in try Self.namedAttachmentFiles(in: db) }) {
+        guard let s = scope, let startStore = s.store, let directory = attachmentsFolder() else { return }
+        guard let initial = try? await startStore.read({ db -> (marked: [String], named: Set<String>) in
+            let marked = try String.fetchAll(db, sql: "SELECT name FROM file_removal")
+            let named = try Self.namedAttachmentFiles(in: db)
+            return (marked, named)
+        }) else { return }
+        guard s.live, startStore.sameLease(s.store) else { return }
+        if !initial.marked.isEmpty {
             if let hook = sweepHook { await hook() }
-            // A record goes only once its file is gone and no send's copy can still write it: a
-            // delete or Undo Send during a send's copy keeps it until the copy ends, so a crash
-            // between the copy and its own cleanup still finds the file at the next start; an
-            // unlink that failed is tried again (security round 3, 2026-12-07).
-            let copying = !copyingMessages.isEmpty || copiesStarting > 0
-            var done: [String] = []
-            // Named again (or still): the file stays, and its mark waits.
-            for name in marked where !name.contains("..") && !named.contains(name) {
-                if await removeIfUnnamed(name, in: directory) == true, !copying { done.append(name) }
-            }
-            if !done.isEmpty, !batchIsStale {
-                let removed = done
-                // Lost, the next sweep finds the files gone and removes the records then.
-                await store.attempt("messages.fileRemovalDone") { db -> Void in
-                    for name in removed { try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name]) }
-                }
-            }
+            guard s.live, startStore.sameLease(s.store) else { return }
         }
-        guard let names = try? await store.read({ db in try Self.namedAttachmentFiles(in: db) }) else { return }
+        let markedCandidates = initial.marked.filter { !$0.contains("..") && !initial.named.contains($0) }
+        let markedSet = Set(markedCandidates)
+
         let fm = FileManager.default
         // Names are relative to `Attachments/` ("Outgoing/<name>" for a file on its way up).
         let files = ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0 != "Outgoing" }
             + ((try? fm.contentsOfDirectory(atPath: directory.appending(path: "Outgoing").path)) ?? []).map { "Outgoing/" + $0 }
-        for file in files where !names.contains(file) && !(file as NSString).lastPathComponent.hasPrefix(".") {
+        var orphanCandidates: [String] = []
+        for file in files where !initial.named.contains(file) && !markedSet.contains(file) && !(file as NSString).lastPathComponent.hasPrefix(".") {
+            guard s.live else { return }
             let url = directory.appending(path: file)
             var isDirectory: ObjCBool = false
             guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
             // A file just written may not have its row yet (an upload or download in progress).
-            let written = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-            guard Date().timeIntervalSince(written) > 60 else { continue }
-            _ = await removeIfUnnamed(file, in: directory)
+            guard let written = fileModificationDate(at: url), Date().timeIntervalSince(written) > 60 else { continue }
+            orphanCandidates.append(file)
         }
+        enum SweepItem: Sendable {
+            case marked(String)
+            case orphan(String)
+        }
+        let work = markedCandidates.map(SweepItem.marked) + orphanCandidates.map(SweepItem.orphan)
+        guard !work.isEmpty else { return }
+        let chunkSize = FixedChoices.messagesAttachmentSweepChunkSize
+        for start in stride(from: 0, to: work.count, by: chunkSize) {
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+            let chunk = Array(work[start..<min(start + chunkSize, work.count)])
+            await writeStore.attempt("messages.sweepFile") { db -> Void in
+                let liveNamed = try Self.namedAttachmentFiles(in: db)
+                let fileManager = FileManager.default
+                for item in chunk {
+                    switch item {
+                    case .marked(let name):
+                        guard !liveNamed.contains(name) else { continue }
+                        let url = directory.appending(path: name)
+                        let gone: Bool
+                        do {
+                            try fileManager.removeItem(at: url)
+                            gone = true
+                        } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
+                            gone = true
+                        } catch {
+                            gone = false
+                        }
+                        if gone {
+                            try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name])
+                        }
+                    case .orphan(let file):
+                        guard !liveNamed.contains(file) else { continue }
+                        try? fileManager.removeItem(at: directory.appending(path: file))
+                    }
+                }
+            }
+        }
+    }
+
+    private func fileModificationDate(at url: URL) -> Date? {
+        if fileModDateReadFailuresRemaining > 0 {
+            fileModDateReadFailuresRemaining -= 1
+            return nil
+        }
+        return try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
     }
 
     /// A message's key in `history_ref`: conversation, author, client id.
@@ -977,6 +1202,8 @@ extension MessagesEngine {
         var acceptedBy: ID16?
         /// Message ids removed (unsent, cleared, or edited to drop a link), per conversation.
         var removed: [ID16: [ID16]] = [:]
+        /// True when this apply stored a `countdown` row or a `countdown_event` row.
+        var countdownTouched = false
     }
 
     /// Converts per-conversation removed `ID16` message ids to `[String: [UUID]]` off the main
@@ -1048,6 +1275,16 @@ extension MessagesEngine {
     /// the same time a phone that never had the deleted one shows. With none left it keeps its own.
     nonisolated static func relist(_ conversation: Int64, in db: Database) throws {
         try db.execute(sql: "UPDATE conversation SET last_activity_at = \(listTime("conversation.id")) WHERE id = ?", arguments: [conversation])
+    }
+
+    /// An own message's server time from its self copy, when the send's answer could not say it
+    /// (`id_reused`). The list's time is read from the stored messages (`listTime`), so a message
+    /// already numbered dates its conversation again; one not numbered yet is dated by its
+    /// numbering (`bumpConversation`).
+    nonisolated static func fillServerTime(_ message: Int64, at: Int64, conversation: Int64, in db: Database) throws {
+        guard let row = try Row.fetchOne(db, sql: "SELECT seq FROM message WHERE id = ? AND server_at IS NULL", arguments: [message]) else { return }
+        try db.execute(sql: "UPDATE message SET server_at = ? WHERE id = ?", arguments: [at, message])
+        if (row["seq"] as Int64?) != nil { try relist(conversation, in: db) }
     }
 
     /// A new message's effect on its conversation row: order, time, preview, unread. A message at

@@ -323,8 +323,8 @@ func modNoticesAt(t *testing.T, ms []db.Migration) int {
 }
 
 // prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
-// server-prod = d555a500a (2026-12-12). Move it, and productionSums, after each promotion.
-const prodVersion = 36
+// server-prod = f42fad961 (2026-12-13; checked against its migrations folder). Move it, and productionSums, after each promotion.
+const prodVersion = 38
 
 // The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
 // (migrations 1 to 15, the same files, checksums enforced), every later migration applies; the
@@ -528,19 +528,22 @@ func TestUpgradeFromProduction(t *testing.T) {
 	// keys without the new columns (auth/session.go, devices/devices.go at d555a500a); they take
 	// their defaults, so its sessions never count as bound and its Start Freshes never as the
 	// extra one.
-	fourth := [16]byte{0xAC, 4}
-	if _, err := pool.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id) VALUES ($1, 'device_replaced', now(), $2)`,
-		[]byte{0xE0, 4}, fourth); err != nil {
-		t.Fatalf("the old build's ended session after 0037: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO retired_account_keys (account_key, account_id, retired_at) VALUES ($1, $2, now())`,
-		make([]byte, 32), fourth); err != nil {
-		t.Fatalf("the old build's retired key after 0037: %v", err)
-	}
-	var bound, extra bool
-	if err := pool.QueryRow(ctx, `SELECT (SELECT bound FROM ended_sessions WHERE token_hash = $1), (SELECT extra FROM retired_account_keys WHERE account_id = $2)`,
-		[]byte{0xE0, 4}, fourth).Scan(&bound, &extra); err != nil || bound || extra {
-		t.Fatalf("0037's defaults for the old build's rows: bound %v extra %v: %v", bound, extra, err)
+	// Only while production is before 0037; once it has run there, the upgrade never meets it.
+	if prodVersion < 37 {
+		fourth := [16]byte{0xAC, 4}
+		if _, err := pool.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id) VALUES ($1, 'device_replaced', now(), $2)`,
+			[]byte{0xE0, 4}, fourth); err != nil {
+			t.Fatalf("the old build's ended session after 0037: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO retired_account_keys (account_key, account_id, retired_at) VALUES ($1, $2, now())`,
+			make([]byte, 32), fourth); err != nil {
+			t.Fatalf("the old build's retired key after 0037: %v", err)
+		}
+		var bound, extra bool
+		if err := pool.QueryRow(ctx, `SELECT (SELECT bound FROM ended_sessions WHERE token_hash = $1), (SELECT extra FROM retired_account_keys WHERE account_id = $2)`,
+			[]byte{0xE0, 4}, fourth).Scan(&bound, &extra); err != nil || bound || extra {
+			t.Fatalf("0037's defaults for the old build's rows: bound %v extra %v: %v", bound, extra, err)
+		}
 	}
 }
 
@@ -575,8 +578,8 @@ func checkModNoticesBackfill(t *testing.T, pool *pgxpool.Pool, banned, author, h
 	}
 }
 
-// productionSums are the checksums of migrations 1 to 36 as production applied them
-// (server-prod = d3d25e5e3). The dry run above builds production's state from this tree's files;
+// productionSums are the checksums of migrations 1 to 38 as production applied them
+// (server-prod = f42fad961). The dry run above builds production's state from this tree's files;
 // this pins those files to what production ran, so an edited applied migration (which
 // production would refuse at start) fails here first.
 var productionSums = map[int]string{
@@ -616,6 +619,8 @@ var productionSums = map[int]string{
 	34: "a9f68f30bb506f97460c13abda3d4eefdcc5697a2aedc478c94a18aaac121a86",
 	35: "3897c52c2eb66dde40c334e6308762455f437396e1e7bc22c711aaa730b825d4",
 	36: "cb9779d4d13016f3da8f147c7648cda357dbd5af978dee3cbdcbc085823e71aa",
+	37: "ab5e07219774c6fb80d1cf041b839a6b5f5173fd56b5a17c050e0acbd5eae2cd",
+	38: "85b8cc647909dd0b12dff703d36113fdc2dca1cdd845233bf7410ad127824637",
 }
 
 func TestProductionMigrationsUnchanged(t *testing.T) {
@@ -1636,5 +1641,182 @@ func TestModNoticesMigrationLocksEachBanItReads(t *testing.T) {
 	}
 	if rule != 3 || !at.Equal(banB) || seen != changes {
 		t.Fatalf("the decision is rule %d at %v noting %d changes of %d: not ban B (rule 3 at %v)", rule, at, seen, changes, banB)
+	}
+}
+
+func TestWithSessionAdvisoryLockCleanupAndDestroyOnCancel(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, testpg.URL(t), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	const key = "session-lock-cleanup-key"
+	lockCount := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks
+			WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			  AND locktype = 'advisory' AND objsubid = 2
+			  AND classid::int4 = $1 AND objid::int4 = hashtext($2::text) AND granted`,
+			db.AdvisoryClassCountdownPublish, key).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	waitBackendGone := func(pid uint32, label string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			var alive bool
+			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)`, int32(pid)).Scan(&alive); err != nil {
+				t.Fatal(err)
+			}
+			if !alive {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s backend pid %d still alive in pg_stat_activity instead of destroyed", label, pid)
+			}
+			timer := time.NewTimer(10 * time.Millisecond)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				t.Fatalf("context done waiting for %s backend pid %d to exit: %v", label, pid, ctx.Err())
+			}
+		}
+	}
+
+	// Normal path unlocks and returns the connection to the pool.
+	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
+		if n := lockCount(); n != 1 {
+			t.Fatalf("locks while held = %d, want 1", n)
+		}
+		return false, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after normal return = %d, want 0", n)
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("acquired conns after normal return = %d, want 0", st.AcquiredConns())
+	}
+
+	// Cancelled while held: unlock runs with WithoutCancel and the connection is
+	// destroyed rather than returned to the pool.
+	runCtx, cancelRun := context.WithCancel(ctx)
+	var firstPID uint32
+	if err := db.WithSessionAdvisoryLock(runCtx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
+		firstPID = conn.Conn().PgConn().PID()
+		cancelRun()
+		return false, runCtx.Err()
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled run err = %v, want context.Canceled", err)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after cancel = %d, want 0", n)
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("acquired conns after cancel = %d, want 0", st.AcquiredConns())
+	}
+	waitBackendGone(firstPID, "cancelled")
+
+	// A second caller on the same key takes the lock immediately on a different
+	// backend connection (the cancelled one was destroyed).
+	nextCtx, nextCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer nextCancel()
+	var secondPID uint32
+	if err := db.WithSessionAdvisoryLock(nextCtx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
+		secondPID = conn.Conn().PgConn().PID()
+		return false, nil
+	}); err != nil {
+		t.Fatalf("second lock after cancel: %v", err)
+	}
+	if secondPID == firstPID {
+		t.Fatalf("cancelled connection (pid %d) was returned to the pool instead of destroyed", firstPID)
+	}
+
+	// Callback reports discard=true on a healthy parent ctx (e.g. a child call
+	// context timed out, then the record transaction succeeded): the returned
+	// nil error is preserved, the advisory lock is released, and the backend is
+	// destroyed rather than returned to the pool.
+	var discardPID uint32
+	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
+		discardPID = conn.Conn().PgConn().PID()
+		return true, nil
+	}); err != nil {
+		t.Fatalf("discard run: %v", err)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after discard = %d, want 0", n)
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("acquired conns after discard = %d, want 0", st.AcquiredConns())
+	}
+	waitBackendGone(discardPID, "discarded")
+
+	// If unlock fails (simulated by closing the connection inside fn), the
+	// connection is discarded cleanly, the pool slot is not leaked, and the
+	// next caller acquires the lock immediately.
+	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
+		return false, conn.Conn().Close(ctx)
+	}); err != nil {
+		t.Fatalf("closed-conn run: %v", err)
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("acquired conns after unlock failure = %d, want 0", st.AcquiredConns())
+	}
+	afterCloseCtx, afterCloseCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer afterCloseCancel()
+	if err := db.WithSessionAdvisoryLock(afterCloseCtx, pool, db.AdvisoryClassCountdownPublish, key, func(*pgxpool.Conn) (bool, error) {
+		return false, nil
+	}); err != nil {
+		t.Fatalf("lock after unlock failure: %v", err)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after unlock failure = %d, want 0", n)
+	}
+
+	// If deferred unlock returns false on a live, healthy connection (simulated
+	// by releasing the lock inside fn while keeping the connection open),
+	// WithSessionAdvisoryLock must still destroy the backend rather than
+	// returning it to the pool. Removing !unlocked from the destroy check leaves
+	// this live connection in pgxpool and fails waitBackendGone.
+	var unlockFalsePID uint32
+	if err := db.WithSessionAdvisoryLock(ctx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
+		unlockFalsePID = conn.Conn().PgConn().PID()
+		if err := db.SessionUnlock(ctx, conn, db.AdvisoryClassCountdownPublish, key); err != nil {
+			return false, err
+		}
+		return false, nil
+	}); err != nil {
+		t.Fatalf("unlock-false live-conn run: %v", err)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after unlock-false = %d, want 0", n)
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("acquired conns after unlock-false = %d, want 0", st.AcquiredConns())
+	}
+	waitBackendGone(unlockFalsePID, "unlock-false live")
+	afterUnlockFalseCtx, afterUnlockFalseCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer afterUnlockFalseCancel()
+	var nextPID uint32
+	if err := db.WithSessionAdvisoryLock(afterUnlockFalseCtx, pool, db.AdvisoryClassCountdownPublish, key, func(conn *pgxpool.Conn) (bool, error) {
+		nextPID = conn.Conn().PgConn().PID()
+		return false, nil
+	}); err != nil {
+		t.Fatalf("lock after unlock-false: %v", err)
+	}
+	if nextPID == unlockFalsePID {
+		t.Fatalf("unlock-false connection (pid %d) was returned to the pool instead of destroyed", unlockFalsePID)
+	}
+	if n := lockCount(); n != 0 {
+		t.Fatalf("locks after post-unlock-false run = %d, want 0", n)
 	}
 }

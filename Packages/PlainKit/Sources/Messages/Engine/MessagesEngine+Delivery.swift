@@ -47,9 +47,11 @@ extension MessagesEngine {
     /// change made offline, a write that failed, a `settings` event missed while away), the
     /// profile (a rename on another phone, N9), and the history log's uploads.
     func syncAccountData() {
-        accountDataSyncs += 1
-        MessagesEngine.$batchEpoch.withValue(nil) {
-            _ = Task {
+        guard let s = scope else { return }
+        let key = s.key
+        s.accountDataSyncs += 1
+        _ = Self.$bound.withValue(key) {
+            Task {
                 await self.syncSettings()
                 await self.syncProfile()
                 await self.flushHistory()
@@ -60,10 +62,31 @@ extension MessagesEngine {
 
     private func endAccountDataSync() { accountDataSyncs -= 1 }
 
-    /// What `pushSentKey` holds for a token: the device, the token and its environment.
+    /// What `pushSentKey` holds for a token: the account, device, token, environment, activity
+    /// token, and account tag. Read-only (never creates `.countdownTagKey`); fails closed if the
+    /// tag secret is missing or unreadable so `didConnect` retries once it is available.
     func pushKey(_ token: Data, sandbox: Bool) -> String? {
+        let activity = resolvedActivityRegistration(ensureSecret: false)
+        return pushKey(token, sandbox: sandbox, activityToken: activity.token, activityTag: activity.tag)
+    }
+
+    func pushKey(
+        _ token: Data, sandbox: Bool,
+        activityToken: Wire.PushRegistration.ActivityToken?,
+        activityTag: Wire.PushRegistration.ActivityToken?
+    ) -> String? {
         guard let own else { return nil }
-        return "\(own.device.uuidString):\(Hex.encode(token)):\(sandbox)"
+        let activity: String = switch activityToken {
+        case nil: "-"
+        case .clear: "off"
+        case .set(let hex): hex
+        }
+        let tag: String = switch activityTag {
+        case nil: "-"
+        case .clear: "off"
+        case .set(let value): value
+        }
+        return "\(own.account.uuidString):\(own.device.uuidString):\(Hex.encode(token)):\(sandbox):\(activity):\(tag)"
     }
 
     /// Read positions the server has not confirmed (a read while offline, a failed send) go again.
@@ -84,16 +107,16 @@ extension MessagesEngine {
     /// Conversations the history log filled (`history.recount`) are counted here, once the
     /// positions are known (docs/messages-account-data.md §4.4 step 6).
     func refreshUnread() async {
-        guard let store, let token else { return }
+        guard let s = scope, let startStore = s.store, let token = s.token else { return }
         let summary: Wire.UnreadSummary
         do { summary = try await api.call("GET", "/v1/unread", token: token) } catch {
             handleSessionError(error, token: token)
             return
         }
-        guard self.token == token else { return }
+        guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
         let positions = summary.conversations.map { ($0.id, $0.readSeq) } + (summary.reads ?? []).map { ($0.id, $0.seq) }
         // Lost, the next connect's summary brings the positions again.
-        let changed = (await store.attempt("messages.refreshUnread") { db -> Bool in
+        let changed = (await writeStore.attempt("messages.refreshUnread") { db -> Bool in
             var changed = false
             for (conversation, seq) in positions {
                 guard seq > 0, let id = try db.conversationRowID(conversation) else { continue }
@@ -110,7 +133,7 @@ extension MessagesEngine {
             try db.setEngineValue("history.recount", nil)
             return changed
         }) ?? false
-        if changed { await publishAll() }
+        if changed, s.live { await publishAll() }
     }
 
     /// Conversations the history log filled whose unread count waits for the account's read

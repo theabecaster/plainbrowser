@@ -5,29 +5,40 @@ perf gate is in "Perf gate" and "Perf A/B" there.
 
 ## The rule
 
-Test every change with `scripts/check.sh`. It picks the tests the change needs and runs them on a
-test Mac through the shared job queue (`~/.claude/scripts/plain-remote.zsh`), in one job. Never run
-`swift test`, `xcodebuild` or a simulator on the owner's Mac.
+Test every change with `scripts/check.sh`. It picks the tests the change needs and runs them
+through the shared job queue (`~/.claude/scripts/plain-remote.zsh`), in one job, on a test Mac or
+on this Mac (`--host local`). This Mac (the owner's) runs jobs only through the same queue: two
+slots, one of which may run a simulator (`PLAIN_SIM_SLOTS` `local=1`); nothing runs outside the
+queue.
+
+Plain uses a merge train. A lane runs tier 1 (the suites its change touches) and is READY on those.
+The lead merges READY lanes into `dev` in batches and runs one full test set
+(`scripts/check.sh --merge` on the merged `dev`) per batch, before the TestFlight build. A lane
+whose files do not overlap `dev`'s new commits merges without a retest.
 
 | Tier | Command | When | What runs |
 |---|---|---|---|
-| 1 | `scripts/check.sh` | every fix round | the package test targets the change touches (macOS, and on an iPhone 17 simulator for those with iOS-only tests), and the UI tests of the features it touches on the iPhone 17 |
-| 2 | `scripts/check.sh --merge` | before merging into `dev` | all package tests (macOS and an iPhone 17 simulator), the Check plan on the iPhone 17 and the iPhone Duo, the Wide tests the change touches on an iPad |
-| 3 | `scripts/check.sh --all` | nightly (CI) and before TestFlight | everything: slow tests too, the full UI suite (Smoke plan) on the iPhone 17 and iPhone Duo, the whole Wide plan on an iPad |
+| 1 | `scripts/check.sh` | every fix round (lane READY) | the package test targets the change touches (macOS, and on an iPhone 17 simulator for those with iOS-only tests), and the UI tests of the features it touches on the iPhone 17 |
+| 2 | `scripts/check.sh --merge` | once per merged batch on `dev`, before TestFlight | all package tests (macOS and an iPhone 17 simulator), the Check plan on the iPhone 17 and the iPhone Duo, the Wide tests the change touches on an iPad |
+| 3 | `scripts/check.sh --all` | nightly | everything: slow tests too, the full UI suite (Smoke plan) on the iPhone 17 and iPhone Duo, the whole Wide plan on an iPad |
 
 - `--dry-run` prints what would run and why, and runs nothing.
 - `--wide` adds the touched Wide tests to tier 1.
-- `--host mac1|mac2` picks the test Mac by its alias in `scripts/local.env` (`PLAIN_BUILD_HOSTS`;
-  default `PLAIN_TEST_HOST`, else the first one, test Mac 1).
+- `--host mac1|mac2|local` picks the host: a test Mac alias in `scripts/local.env`
+  (`PLAIN_BUILD_HOSTS`), its ssh name, or `local` (this Mac, through the queue); default
+  `PLAIN_TEST_HOST`, else the first one, test Mac 1.
 - `--base <ref>` compares with something other than `dev`.
 - The lane is `PLAIN_LANE` or the checkout's folder name. Simulators come from the Mac's set
   (`scripts/lib/sim.zsh`); each job claims a set, resets the devices it uses and shuts them down.
-- When you are done, remove the lane on the test Mac: `ssh <host> 'rm -rf ~/plain-lanes/<lane>'`.
+- When you are done, remove the lane on the test Mac: `ssh <host> 'rm -rf ~/plain-lanes/<lane>'`
+  (after `--all`, also `<lane>-countdown` on test Mac 2).
 - Tier 2 prints whether the perf A/B is needed: it is when app sources changed
   (`Packages/PlainKit/Sources`, `Plain/`, `PlainWidgets/`, `project.yml`). Test-, script- and
-  doc-only changes skip it. The lead runs it, `scripts/perf-ab.sh perf-baseline` (against the tag
-  `perf-baseline`), alongside the merge and the release: it never holds either, and a metric it
-  finds worse gets a quick follow-up fix (`docs/workflow.md`, "Perf and devices").
+  doc-only changes skip it. Lanes do not chase millisecond budgets mid-lane: a lane ships when its
+  tests pass, budgets a lane's change misses are logged in `docs/perf-log.md`, and they are fixed in
+  the end-of-work perf pass (`scripts/perf-ab.sh perf-baseline` against the tag `perf-baseline`, fix
+  loop until every metric is at or below baseline; `docs/workflow.md`, "Perf and devices"). A perf
+  lane (whose purpose is speed) still proves its own gain.
 
 ## How tier 1 picks
 
@@ -51,8 +62,9 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
 Jobs wait for a slot in arrival order on each host: a lane that queues its next job right after
 one ends lines up behind the jobs already waiting. Priority jobs (the lead's, `PLAIN_PRIORITY=1`)
 go first; a both-slot job at the front of a host keeps later one-slot jobs off it until it starts.
-Each test Mac has two slots and this Mac one more, or two with `PLAIN_LOCAL_SLOTS=2` (`local`,
-`auto:<test Mac>`).
+Each test Mac has two slots, and this Mac has two slots (`PLAIN_LOCAL_SLOTS=2`, `local`,
+`auto:<test Mac>`), one of which may run a simulator (`PLAIN_SIM_SLOTS` `local=1`). Nothing runs on
+this Mac outside the queue.
 
 A job says what it needs. By default it is a simulator job: it may boot a simulator, so it takes
 one of the host's simulator slots. A job that runs no simulator (a build, macOS package tests,
@@ -63,11 +75,12 @@ PLAIN_REMOTE_KIND=build ~/.claude/scripts/plain-remote.zsh mac2 <lane> 'scripts/
 ```
 
 `scripts/check.sh` sets it itself when every run of its job is macOS package tests (tier 1 with no
-UI or iOS package tests). A host may cap its simulator jobs: `PLAIN_SIM_SLOTS="mac2=1"` in the main
-checkout's `scripts/local.env` gives test Mac 2 (16 GB, it swaps with two simulators) one simulator
-slot and one slot for build jobs only. A build job takes the build-only slot first and goes past an
-older simulator job that waits for the simulator slot. When unsure, leave the default: a simulator
-job marked build would put a second simulator on test Mac 2.
+UI or iOS package tests). A host may cap its simulator jobs: `PLAIN_SIM_SLOTS="mac2=1 local=1"` in
+the main checkout's `scripts/local.env` gives test Mac 2 (16 GB, it swaps with two simulators) and
+this Mac (`local`) one simulator slot and one slot for build jobs only. A build job takes the
+build-only slot first and goes past an older simulator job that waits for the simulator slot. When
+unsure, leave the default: a simulator job marked build would put a second simulator on a capped
+host.
 
 The time limit a
 caller puts on a queued job counts its wait: give it at least 6 hours. Exit 142 is the caller's
@@ -125,7 +138,9 @@ does not exist.
   screen) reads **SKIPPED**, never PASS, and names them; it does not fail the run. A run that
   asked for tests and ran none, or fewer than its list holds, is never a pass.
 - A test that flakes twice in a week goes into `PlainUITests/quarantine.txt` with a date, a reason
-  and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it.
+  and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it. Package tests have no
+  quarantine: `scripts/test.sh` retries a failed one alone and reports it FLAKY. A package test that
+  flakes twice in a week gets a fix lane from the lead at once.
 - A test that fails twice is a failure.
 
 An idle guard (`xcb_idle_guard` in `scripts/lib/sim.zsh`) watches each simulator `xcodebuild` run
@@ -168,6 +183,7 @@ and what replaced them (lane flaky-load):
 - **A sleep is fine only for "nothing happens".** A check that something did not happen may wait a
   short while first: a slow Mac makes it pass, never fail. Say so in a comment.
 - **Polls stay bounded and say what they waited for**, so a failure names the step.
+- **Give site-setting stores and `LiveBrowsingDataClearer` a private `NotificationCenter()`** (`scripts/lib/test_notices.py` enforces this): sharing `NotificationCenter.default` lets a clear in one test empty stores in a parallel test.
 
 `scripts/check.sh --lint` counts the sleeps in each test file against
 `scripts/lib/test-sleeps.txt` and fails when a file has more: wait for the event instead. A sleep
@@ -178,6 +194,39 @@ a comment at the sleep (`python3 scripts/lib/test_sleeps.py --update` after remo
 
 Tests too slow for every round (the full cookie-banner index check, the long fuzz cases, the large
 seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave it off.
+
+## The countdown model
+
+`CountdownModelTests` (the executable specification of the chat countdown,
+`docs/research/chat-timer-plan.md` §13.8) searches every interleaving of its events to a cap set by
+`PLAIN_COUNTDOWN_MODEL`, never by `PLAIN_SLOW_TESTS`:
+
+| Cap | Value | Where | Size and time |
+|---|---|---|---|
+| quick | unset (default) | tiers 1 and 2, and tier 3's package run | 10,000 states per depth, every seed to depth 3, 80 walks per seed (40 in R5, 10 in L7/L8, 150 in coverage); ExplorerTests about 20 s, DifferentialTests about 11 s alone |
+| smoke | `smoke` | `PLAIN_COUNTDOWN_MODEL=smoke`, by hand | 150,000 states per depth, every seed to depth 4, 400 walks per seed (3,000 in coverage); about 4 minutes |
+| full | `full` | `check.sh --all` only, as its own job | 2 million states per depth, every seed to depth 6, 4,000 walks per seed (30,000 in coverage); about an hour |
+| slow | `slow` | by hand only | 8 million states per depth, every seed to depth 7, 20,000 walks per seed (150,000 in coverage); hours |
+
+- The full walk counts run only under `check.sh --all`. `check.sh --all` queues the full cap as a second job, alongside the main one: build kind
+  (`PLAIN_REMOTE_KIND=build`, no simulator), pinned to test Mac 2 (`mac2`, or
+  `PLAIN_COUNTDOWN_HOST`), in its own lane folder (`<lane>-countdown`). An hour-long search never
+  holds this Mac's single slot or a simulator slot, so other lanes do not wait behind it.
+- A change to the model runs tier 1 as usual (quick). Before the model lane is called ready, it
+  runs the full cap once on its final commit, the same way: one build job on test Mac 2.
+- `DifferentialTests` (`Packages/PlainKit/Tests/CountdownModelTests/DifferentialTests.swift`, with
+  `ProductMapping.swift`) proves the shipping countdown core (`Sources/Messages/Countdowns/`)
+  against the model on the same seeded random walks and prefixes used by `ExplorerTests`, following
+  the same `PLAIN_COUNTDOWN_MODEL` cap (quick by default, `smoke` by hand, `full` under `check.sh --all`). At every
+  visited state for every phone it compares `desired`, `effectWork` across all five scopes and three
+  reaches, `owedAtOnce`, `stopStep`, and every `recordIntent` / `recordResult` / `reconciled`
+  transition, plus asserts that the product's 2 s tolerance never changes a whole-tick decision and
+  that every pure-core rule reached by the model is emitted by the product on the same state. Three
+  approved departures exist (lead, 2026-12-13): row 8's drain-counter stand-in (`drainsCompleted`
+  mapped from `fullReadLc >= seenLc`), ending a local card on Delete Conversation when the product
+  no longer holds the message (mapped with `held: true, deleted: true` so both emit `13.4#7`), and
+  the edit rule `edit.deliveredRowGoes` (the model has no edits, so it never triggers on model
+  states).
 
 ## CI
 
@@ -210,6 +259,16 @@ build, test and matrix job runs on the test Macs through the job queue ("Waiting
 - `scripts/test.sh`: what `check.sh` runs on the test Mac. Options: `--swift`, `--package-ios`,
   `--plan`, `--only`, `--skip`, `--devices duo,17,ipad`, `--no-ui`, `--no-retry`, `--slow`.
   With no options it runs all of `swift test` and the Smoke plan on the Duo and iPhone 17.
+
+  In both package phases (`--swift` and `--package-ios`), `scripts/test.sh` runs every cost suite
+  (`*CostTests` under `Packages/PlainKit/Tests/<Target>/`) in its own invocation after the rest.
+  Those tests measure main-thread CPU (`CLOCK_THREAD_CPUTIME_ID`), and `@Suite(.serialized)` orders
+  only inside one suite, so other suites' parallel main-actor tests would be counted in the
+  measured window (`ShellUITests/ConversationStateCostTests/aMessageComingIn` went FLAKY in tier 1
+  on 2026-12-13 for this reason). The cost invocation itself runs its tests one at a time
+  (`swift test --no-parallel`, `-parallel-testing-enabled NO`), so two cost suites never measure
+  each other. Name any new cost test suite `...CostTests` (in a `*CostTests.swift` file) so it is
+  isolated automatically.
 - `scripts/matrix.sh`: screenshots per screen class for UI changes. Narrow it to the screens the
   change touches with `--rows` and `-only-testing:` (`docs/device-matrix.md`).
 - `scripts/perf-ab.sh`, `scripts/perf-gate.sh`: perf (`docs/development.md`).

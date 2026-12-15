@@ -139,7 +139,13 @@ extension BrowserViewController {
         guard isEditingAddress else { return }
         let text = pill.textField.text ?? ""
         let untouched = text.isEmpty || text == pageAddress?.absoluteString
-        guard untouched || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard untouched || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            // A page that redirected behind an untouched field leaves `text != pageAddress` while
+            // favorites are still shown; apply any favorites header change without searching for
+            // the old address.
+            if sheet.showsFavorites { sheet.applyHeaderNow() }
+            return
+        }
         queryChanged()
     }
 

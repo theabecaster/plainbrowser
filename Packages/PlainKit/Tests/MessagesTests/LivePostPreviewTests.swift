@@ -42,6 +42,13 @@ final class RecordingTransport: MessagesTransport, @unchecked Sendable {
     }
 }
 
+/// Isolated `SavedPages` URL protocol state for `LivePostPreviewTests` so it never shares
+/// mutable routes or request logs with `CardBuilderPlatformTests`.
+private final class LiveSavedPages: SavedPages {
+    private static let isolatedStore = Store()
+    override class var store: Store { isolatedStore }
+}
+
 /// A shared reel's card on a real server with a real bucket (the dev server; skipped without
 /// `PLAIN_MESSAGES_TEST_URL`, `PLAIN_DEV_AUTH_SECRET`, `PLAIN_MESSAGES_TEST_BUCKET=1`): the
 /// sender builds the card (here from Instagram's saved page, so the run does not depend on
@@ -80,13 +87,13 @@ struct LivePostPreviewTests {
         try await eventually("friends", seconds: 30) { await ana.probe.conversations.first { $0.id == conversation }?.isWaitingForAccept == false }
 
         // Ana's phone builds the card of an Instagram share link.
-        SavedPages.serve([
+        LiveSavedPages.serve([
             "https://www.instagram.com/share/reel/BAJfQmVdTz": .init(body: try CardBuilderPlatformTests.fixture("instagram-reel.html")),
             CardBuilderPlatformTests.reelPicture: .init(body: try CardBuilderPlatformTests.picture(width: 720, height: 1280)),
         ])
-        let build = await CardBuilder(protocols: [SavedPages.self]).build(URL(string: "https://www.instagram.com/share/reel/BAJfQmVdTz")!)
+        let build = await CardBuilder(protocols: [LiveSavedPages.self]).build(URL(string: "https://www.instagram.com/share/reel/BAJfQmVdTz")!)
         let picture = try #require(build.card.imageData)
-        let askedByAna = SavedPages.requested.count
+        let askedByAna = LiveSavedPages.requested.count
         #expect(askedByAna == 2)
 
         let id = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
@@ -116,7 +123,7 @@ struct LivePostPreviewTests {
         #expect(hosts.contains(url.host() ?? ""))
         #expect(!hosts.contains { $0.contains("instagram") || $0.contains("fbcdn") || $0.contains("facebook") })
         // And nothing was fetched from the page's side after Ana's build.
-        #expect(SavedPages.requested.count == askedByAna)
+        #expect(LiveSavedPages.requested.count == askedByAna)
         print("LivePostPreviewTests: the receiver's hosts: \(hosts.sorted())")
     }
 }

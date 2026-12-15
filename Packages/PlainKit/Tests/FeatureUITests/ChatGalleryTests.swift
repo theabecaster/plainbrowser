@@ -441,6 +441,20 @@ import UIKit
         #expect(totalStepCount == 3_750 && totalCovered > 200)
     }
 
+    /// A message sent in this visit stays uncovered when noted as marked elsewhere, for both
+    /// `noteElsewhere` and `noteElsewhereChanges`.
+    @MainActor @Test func noteElsewhereChangesHonoursSentHere() {
+        let id = UUID()
+        var full = HiddenVisit()
+        full.sent([id])
+        var incremental = full
+        let coveredFull = full.noteElsewhere([(id: id, marked: true, byChat: false)])
+        let coveredChanges = incremental.noteElsewhereChanges(changed: [(id: id, marked: true, byChat: false)])
+        #expect(!coveredFull.contains(id))
+        #expect(!coveredChanges.contains(id))
+        #expect(full == incremental)
+    }
+
     /// The chat's marks decide over a page's old flag, both ways (an Unhide or a Hide from
     /// another phone, before the page is read again); a page's flag only without them.
     @MainActor @Test func theChatsMarksDecide() {

@@ -19,14 +19,22 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "m18.gallery", "m19.gallery-pin-time"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "perf_message_indexes", "m18.countdowns", "m19.countdown-effects", "countdown-journal", "m18.gallery", "m19.gallery-pin-time"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
                      "message", "message_evidence", "message_edit", "reaction", "pending_effect", "draft", "attachment", "outbox", "replay",
                      "held_envelope", "receive_failure", "report_outbox", "block", "trust_state", "engine_value", "held_commit", "message_exclusion",
-                     "hidden_mark", "comment_mention", "comment_retraction", "comment_mention_removed"] {
+                     "hidden_mark", "comment_mention", "comment_retraction", "comment_mention_removed",
+                     "countdown", "countdown_event", "countdown_local", "countdown_card_local", "countdown_known",
+                     "countdown_action", "countdown_account_meta", "countdown_cut", "countdown_chat_cut"] {
             #expect(tables.contains(name), "missing table \(name)")
+        }
+        #expect(!tables.contains("countdown_suppressed"))
+        let indexes = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'") }
+        for name in ["message_on_unresolved_reply", "message_on_conversation_author_seq", "message_on_conversation_seq",
+                     "message_on_conversation_client", "reaction_on_client_id", "message_on_card_url"] {
+            #expect(indexes.contains(name), "missing index \(name)")
         }
         // Running the migrator again changes nothing.
         try MessagesStore.migrator.migrate(store.writer)
@@ -65,16 +73,16 @@ import Testing
         #expect(try db.bootstrapRead { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM sqlite_master WHERE name = 'comment_mention_on_recipient'") } == 1)
     }
 
-    /// Upgrading from dev's last migration (`m17.comment-mention-client-at-enqueue`) applies
-    /// `m18.gallery` and `m19.gallery-pin-time` once, creates `gallery_pin` with `pinned_at`,
-    /// and preserves pre-existing rows.
+    /// Upgrading from dev's last migration (`countdown-journal`) applies `m18.gallery` and
+    /// `m19.gallery-pin-time` once, creates `gallery_pin` with `pinned_at`, and preserves
+    /// pre-existing rows.
     @Test func upgradesFromDevsLastMigrationToTheGalleryOnes() throws {
         let db = try InMemoryDatabase(label: "Plain.Messages") { db in
             try db.execute(sql: "PRAGMA foreign_keys = ON")
         }
-        try MessagesStore.migrator.migrate(db, upTo: "m17.comment-mention-client-at-enqueue")
+        try MessagesStore.migrator.migrate(db, upTo: "countdown-journal")
         let before = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(before.last == "m17.comment-mention-client-at-enqueue")
+        #expect(before.last == "countdown-journal")
         #expect(!before.contains("m18.gallery") && !before.contains("m19.gallery-pin-time"))
         let conversation = ID16.random().uuidString
         try db.bootstrapWrite { db in
@@ -118,6 +126,102 @@ import Testing
         }
         #expect(kept?.serverID == conversation)
         #expect(kept?.kind == 0 && kept?.state == 0 && kept?.lastActivityAt == 123 && kept?.createdAt == 456)
+    }
+
+    /// Lead ruling 2026-12-11 (3): a store at the last messages migration without countdowns takes
+    /// `m18.countdowns` and ends in a fresh store's schema.
+    @Test func aStoreAtM17TakesCountdownsAndMatchesAFreshStore() throws {
+        let db = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(db, upTo: "m17.comment-mention-client-at-enqueue")
+        let authorAccount = ID16.random()
+        let clientID = Identifiers.makeClientID(nowMs: 1_000).bytes
+        let conversationServerID = ID16.random().uuidString
+        try db.bootstrapWrite { db in
+            let author = try db.contactID(authorAccount, nowMs: 1_000)
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 0, 0, 1000, 1000)",
+                arguments: [conversationServerID]
+            )
+            let conversation = db.lastInsertedRowID
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                    VALUES (?, ?, ?, 1, 1, 1, 1000, 1000, 0, 3, 'hello before countdowns')
+                    """,
+                arguments: [conversation, author, clientID]
+            )
+        }
+
+        try MessagesStore.migrator.migrate(db)
+
+        let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(applied.contains("m18.countdowns"))
+        #expect(applied.contains("countdown-journal"))
+        #expect(applied.last == "m19.gallery-pin-time")
+
+        let kept = try db.bootstrapRead { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.server_id, a.account_id, m.client_id, m.seq, m.sort_key, m.membership_version, m.sent_at, m.server_at, m.kind, m.state, m.body
+                    FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN contact a ON a.id = m.author_id
+                    """
+            ).map { row in
+                (
+                    conversation: row["server_id"] as String,
+                    author: row["account_id"] as String,
+                    clientID: row["client_id"] as Data,
+                    seq: row["seq"] as Int64?,
+                    sortKey: row["sort_key"] as Int64,
+                    version: row["membership_version"] as Int64,
+                    sentAt: row["sent_at"] as Int64,
+                    serverAt: row["server_at"] as Int64?,
+                    kind: row["kind"] as Int64,
+                    state: row["state"] as Int64,
+                    body: row["body"] as String?
+                )
+            }
+        }
+        #expect(kept.count == 1)
+        let row = try #require(kept.first)
+        #expect(row.conversation == conversationServerID)
+        #expect(row.author == authorAccount.uuidString)
+        #expect(row.clientID == clientID)
+        #expect(row.seq == 1 && row.sortKey == 1 && row.version == 1)
+        #expect(row.sentAt == 1_000 && row.serverAt == 1_000)
+        #expect(row.kind == StoredMessageKind.text.rawValue && row.state == StoredMessageState.received.rawValue)
+        #expect(row.body == "hello before countdowns")
+
+        struct SchemaEntry: Equatable, Sendable {
+            let type: String
+            let name: String
+            let table: String
+            let sql: String
+        }
+        func schema(of database: InMemoryDatabase) throws -> [SchemaEntry] {
+            try database.bootstrapRead { db in
+                try Row.fetchAll(
+                    db,
+                    sql: "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+                ).map { row in
+                    let raw: String? = row["sql"]
+                    let normalized = (raw ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    return SchemaEntry(
+                        type: row["type"] as String,
+                        name: row["name"] as String,
+                        table: row["tbl_name"] as String,
+                        sql: normalized
+                    )
+                }
+            }
+        }
+        let fresh = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(fresh)
+        #expect(try schema(of: db) == schema(of: fresh))
     }
 
     /// Storage S4.3: the file is opened with `synchronous = FULL` and `secure_delete = ON`, and
@@ -1121,13 +1225,18 @@ import Testing
     /// Sign-out removes the store's data, the session and the device's keys; the account key stays.
     @Test func signOutErasesTheDevice() async throws {
         let pair = try await Pair.make()
+        _ = try PushSecret.ensure(in: pair.ana.secrets)
+        _ = try CountdownTagKey.ensure(in: pair.ana.secrets)
         _ = await pair.ana.send("gone soon", in: pair.conversation)
         try await eventually("sent") { await pair.ana.item("gone soon", in: pair.conversation)?.delivery ?? .sending >= .sent }
-        let account = try #require(ID16(uuidString: await pair.ana.accountID))
+        let accountStr = await pair.ana.accountID
+        let account = try #require(ID16(uuidString: accountStr))
         try await pair.ana.engine.signOut()
         try await eventually("signed out") { await pair.ana.probe.account == .signedOut }
         try await eventually("lists emptied") { await pair.ana.probe.conversations.isEmpty }
         #expect(try pair.ana.secrets.read(.session) == nil)
+        #expect(try pair.ana.secrets.read(.pushSecret) == nil)
+        #expect(try pair.ana.secrets.read(.countdownTagKey) == nil)
         #expect(try pair.ana.secrets.deviceKey() == nil)
         #expect(try pair.ana.secrets.prekeyIDs().isEmpty)
         #expect(try pair.ana.secrets.accountKey(account) != nil)
@@ -1155,14 +1264,14 @@ import Testing
         // The record's id is the message's id; a second import of it adds nothing.
         let id = Identifiers.makeClientID(nowMs: pair.clock.now).uuidString
         let shared = OutgoingMessage(text: "from the share sheet", card: MessageCard(url: URL(string: "https://example.com/a")!, title: "A"))
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString))
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString))
         try await eventually("Ben gets it once") { await pair.ben.texts(in: pair.conversation) == ["card:https://example.com/a:from the share sheet"] }
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString))
         #expect(await pair.ana.texts(in: pair.conversation).count == 1)
         #expect(await pair.ana.engine.messages(conversationID: pair.conversation, limit: 10).items.first?.id == id)
         // A conversation this device does not know keeps the record.
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: Identifiers.makeClientID(nowMs: pair.clock.now).uuidString, message: shared, conversationID: ID16.random().uuidString, createdAt: Date()) == false)
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: Identifiers.makeClientID(nowMs: pair.clock.now).uuidString, message: shared, conversationID: ID16.random().uuidString, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString) == false)
 
         try await pair.ana.engine.signOut()
         let after = try #require(MessagesSessionFile.read(files.session))

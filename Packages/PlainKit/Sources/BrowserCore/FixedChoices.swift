@@ -49,6 +49,12 @@ public enum FixedChoices {
     public static let motionFollowsReduceMotion = true
     /// Page zoom and desktop/mobile site are remembered per site, automatically.
     public static let perSiteChoicesRemembered = true
+    /// A seal error CryptoKit cannot explain when preparing Messages' `history_out` leftovers for
+    /// Sign Out is retried at the next activations in case it was passing, but a row that fails the
+    /// same way this many activations in a row will not seal, and Sign Out must not wait forever on
+    /// a row that can never be sent; it is then dropped like any unsendable row with a content-free
+    /// log line.
+    public static let unsendableHistoryRowSealAttempts = 3
 
     // MARK: Haptics (docs/ui-reference.md, "Haptics"; docs/research/haptics.md)
 
@@ -572,6 +578,17 @@ public enum FixedChoices {
     /// scroll or touch, checked at most this many milliseconds apart (and once more after a
     /// burst): a few microseconds of work twice a second at most, back before a line is read.
     public static let darkPagesSheetCheckInterval = 500
+    /// Cached CSS value rewrites kept per page (`scanCache` for plain values and `varScanCache`
+    /// for values with `var()`, cleared when `kindsVersion` advances or the cap is reached). Sites
+    /// repeat the same few hundred colors and tokens across tens of thousands of rules; 20,000
+    /// covers large style sheets without letting dynamic pages grow memory without bound.
+    public static let darkPagesScanCacheLimit = 20_000
+    /// Longest CSS value (UTF-16 code units) and most unknown variable names a `var()` scan cache
+    /// entry may retain. Only outermost `var()` scans under both limits are cached, keeping
+    /// per-entry memory bounded and preventing deeply nested fallbacks from retaining quadratic
+    /// copies.
+    public static let darkPagesVarScanCacheMaxLength = 512
+    public static let darkPagesVarScanCacheMaxUnknowns = 16
 
     // MARK: Page appearance, toward light (docs/research/notes.md, "Page appearance, both ways")
 
@@ -905,6 +922,10 @@ public enum FixedChoices {
     public static let faviconMemoryBytes = 4 * 1024 * 1024
     /// Private tabs' icons live in memory only, for this many sites at most.
     public static let faviconPrivateSites = 64
+    /// Hosts bound per `IN (?, ...)` lookup when batch-reading cached favicons: well below
+    /// SQLite's parameter limit (999 on older builds, 32,766 on iOS) while reading thousands of
+    /// imported favorites' hosts in a handful of queries inside one read transaction.
+    public static let faviconHostQueryChunkSize = 500
     /// Daily maintenance (pruning, FTS and SQLite `optimize`) runs at most this often.
     public static let maintenanceInterval: TimeInterval = 24 * 3600
     /// After a clear, compaction (VACUUM) waits this long, so Clear History and Data (history,
@@ -1463,6 +1484,11 @@ public enum FixedChoices {
     /// burst instead of one per load, and time for a Content Security Policy report about the
     /// same load to arrive first (a load the page's own policy refused is not Plain's to count).
     public static let blockedLoadBatchDelay: Duration = .milliseconds(500)
+    /// Compiled path-rule regular expressions kept in memory by `TrackerIndex`. The bundled index
+    /// holds several thousand path rules, while a browsing session hits a small working set; 256
+    /// avoids recompiling hot rules without letting compiled expressions stay resident for every
+    /// rule in the index.
+    public static let trackerRuleRegexCacheLimit = 256
 
     // MARK: Search sheet, find bar and tips
 
@@ -1719,6 +1745,12 @@ public enum FixedChoices {
     /// never competes with the first frame or the first page load. Favorites rarely change; a
     /// few seconds late costs nothing.
     public static let systemSyncLaunchDelay = Duration.seconds(5)
+    /// Simultaneous network icon fetches across `SystemSync` for never-visited favorites: six
+    /// keeps imports responsive without saturating the network or spawning unbounded task groups.
+    public static let favoriteIconFetchConcurrency = 6
+    /// Fetched favorite icons persisted per SQLite write and shared-file refresh: commits progress
+    /// incrementally and bounds in-memory PNG retention even for 5,000 imported favorites.
+    public static let favoriteIconSaveBatchSize = 16
 
     // MARK: Gestures and keys (docs/research/gestures.md)
 
@@ -1955,6 +1987,10 @@ public enum FixedChoices {
     /// with an import's thousands a one-letter input would otherwise read them all. Far above
     /// what the bar shows, so variants of one page collapsing in the merge never empty it.
     public static let favoriteMatchLimit = 64
+    /// Most typed ASCII words whose favorites-search SQL shape is kept in SQLite's statement
+    /// cache: almost every address-bar query is one to four words, so four covers normal typing
+    /// without letting rare multi-word queries grow the cache with one-off shapes.
+    public static let favoriteSearchCachedWordLimit = 4
     /// A page's visit count from another browser is held to this: past it, the number means
     /// nothing more (the weight is capped at `importVisitWeightCap` anyway) and sums stay safe.
     public static let importMaxVisitCount = 1_000_000

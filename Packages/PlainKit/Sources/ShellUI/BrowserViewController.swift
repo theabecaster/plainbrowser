@@ -248,12 +248,18 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
+        tabsUI.toast.placementChanged = { [weak self] in self?.placeLowToast() }
         verticalBarGround.isHidden = true
         view.insertSubview(verticalBarGround, belowSubview: panes.view)
         barRow.frame = chromeGlass.contentView.bounds
         barRow.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         barRow.buttonBar = buttonBar
         barRow.pill = pill
+        // A lane left set without a running driver never holds the bar.
+        barRow.isSliding = { [weak self] in
+            guard let self else { return false }
+            return self.sidePaneUI.slideLane != nil && self.sidePaneUI.slideDriver.isRunning
+        }
         chromeGlass.contentView.addSubview(barRow)
         for subview in [buttonBar, pill] as [UIView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
@@ -310,6 +316,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             guard let self else { return }
             self.dismissSearchSheet(.messages)
             self.messagesEntryTapped(source: "search", cause: .user)
+        }
+        sheet.passesTouch = { [weak self] point in
+            self?.searchSheetPassesTouchToSidePane(at: point) ?? false
         }
         installSearchSheetGestures()
         sheet.onEditFavorites = { [weak self] in self?.showFavoritesEditor(editing: true) }
@@ -605,8 +614,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             case .messages:
                 // Messages, beside the page where the side pane can show, full screen elsewhere
                 // (the Passport signed out); while it is on screen, back to the page.
-                let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
-                    self?.messagesEntryTapped(source: "bar", cause: .user)
+                let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self, weak button] _ in
+                    guard let self else { return }
+                    self.barRow.armedStarter = button
+                    defer { self.barRow.armedStarter = nil }
+                    self.messagesEntryTapped(source: "bar", cause: .user)
                 }
                 button.addAction(action, for: .primaryActionTriggered)
                 item = UIBarButtonItem(primaryAction: action)
@@ -748,8 +760,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        // Every Duo state comes from the bounds, size classes and the fold's regions here.
-        updateDuoLayout()
+        // The pane's slide moves only the pane and the bar's lane on its frames, so the root's
+        // Duo pass is not run per frame. A window that changes size mid-slide settles first so
+        // the new size gets the state's layout at once.
+        if sidePaneUI.slideLane != nil, view.bounds.size != sidePaneUI.slideBoundsSize {
+            settleSidePane()
+        }
+        if sidePaneUI.slideLane == nil {
+            // Every Duo state comes from the bounds, size classes and the fold's regions here.
+            updateDuoLayout()
+        }
         // The open sheet's field, before the pass that places it.
         let fieldTop = searchFieldTop
         if pillOpenTop.constant != fieldTop { pillOpenTop.constant = fieldTop }
@@ -867,6 +887,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         hideDarkPagesSuggestion()
         removeDarkPagesFades()
         dropModeCrossfades()
+        tabsUI.closeCovers.removeAll()
         // The bar is laid out again for the new size: no push for a change the resize makes.
         duo.top.pushReading = nil
         // A new size is laid out with the status items showing: they come back first.
@@ -877,7 +898,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         windowWillResize(to: size, with: coordinator)
     }
 
-    /// UIKit re-runs this when the fold's reserved regions change (book pose on and off).
+    /// UIKit re-runs this when any reserved region changes (the fold's, and the status items'
+    /// occlusion region, which grows for a call or a Live Activity and shrinks back), and the
+    /// layout pass it asks for re-reads the status corner (`readStatusCorner`).
     override public func updateViewConstraints() {
         super.updateViewConstraints()
         view.setNeedsLayout()
@@ -1328,6 +1351,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Closes the search sheet: it shrinks back into the pill while the keyboard leaves.
     func endEditing() {
+        clearPendingPaneTouch()
         applyEditingLayout(false, animated: true)
         pill.textField.resignFirstResponder()
     }

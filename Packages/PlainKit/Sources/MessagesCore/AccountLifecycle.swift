@@ -13,12 +13,14 @@ import Foundation
 public enum AccountLifecycle {
     /// A durable fact whose read failed when building `State` (never treated as absent).
     public enum Fact: Hashable, Sendable, CaseIterable {
+        case sessionFile
         case sessionItem
         case check
         case vault
         case pendingItems
         case pendingList
         case pendingDeletes
+        case pendingFolderErase
     }
 
     /// Scope of an outstanding Delete Account Keychain cleanup.
@@ -29,6 +31,79 @@ public enum AccountLifecycle {
         /// A later session has been adopted since Delete Account was recorded: clears only the
         /// deleted account's keys and that account's own reset-proof vault entries.
         case accountOnly
+    }
+
+    /// Why the server ended a session (`docs/messages-auth.md §7.6`), mirroring `MessagesSessionEnd`.
+    public enum EndReason: String, Codable, Hashable, Sendable {
+        /// Messages was set up again on another iPhone, with a new account key.
+        case replaced = "device_replaced"
+        /// Another device removed this one from the account.
+        case removed = "device_removed"
+        /// The account was deleted from another device.
+        case accountDeleted = "account_deleted"
+    }
+
+    /// One outstanding Delete Account cleanup record, tracking local file erasure and Keychain
+    /// secret deletion independently so the record is removed only when both are complete
+    /// (design §7, §13 [r30, r31]).
+    public struct PendingDelete: Codable, Equatable, Sendable {
+        public var scope: DeletionScope
+        public var localErased: Bool
+        public var secretsDeleted: Bool
+
+        public init(
+            scope: DeletionScope,
+            localErased: Bool = false,
+            secretsDeleted: Bool = false
+        ) {
+            self.scope = scope
+            self.localErased = localErased
+            self.secretsDeleted = secretsDeleted
+        }
+
+        public var isComplete: Bool { localErased && secretsDeleted }
+    }
+
+    /// Presence of local session, store, and profile-photo files in Messages' folder
+    /// (`session.json`, `messages.sqlite` and sidecars, `Attachments`, `profile-photo.jpg`),
+    /// captured alongside `State` so `owed` recomputes `localErased` from verified absence
+    /// without performing I/O (design §13 [r30, r31], A5).
+    public struct LocalFiles: Equatable, Sendable {
+        /// True when `session.json` exists on disk (or in memory when there is no folder).
+        public var sessionFilePresent: Bool
+        /// The account `session.json` names when present and decodable; nil when absent or unreadable.
+        public var sessionFileAccount: ID16?
+        /// True when `messages.sqlite`, `-wal`, `-shm`, or `Attachments` exists on disk.
+        public var storeFilesPresent: Bool
+        /// True when `profile-photo.jpg` exists on disk (A5).
+        public var profilePhotoPresent: Bool
+        /// True when checking `messages.sqlite`, `-wal`, `-shm`, or `Attachments` failed rather
+        /// than confirming presence or absence (round 12, A5).
+        public var storeFilesUnreadable: Bool
+        /// True when checking `profile-photo.jpg` failed rather than confirming presence or
+        /// absence (round 12, A5).
+        public var profilePhotoUnreadable: Bool
+
+        public init(
+            sessionFilePresent: Bool = false,
+            sessionFileAccount: ID16? = nil,
+            storeFilesPresent: Bool = false,
+            profilePhotoPresent: Bool = false,
+            storeFilesUnreadable: Bool = false,
+            profilePhotoUnreadable: Bool = false
+        ) {
+            self.sessionFilePresent = sessionFilePresent
+            self.sessionFileAccount = sessionFileAccount
+            self.storeFilesPresent = storeFilesPresent
+            self.profilePhotoPresent = profilePhotoPresent
+            self.storeFilesUnreadable = storeFilesUnreadable
+            self.profilePhotoUnreadable = profilePhotoUnreadable
+        }
+
+        public var anyPresent: Bool { sessionFilePresent || storeFilesPresent || profilePhotoPresent }
+        public var anyUnreadable: Bool { storeFilesUnreadable || profilePhotoUnreadable }
+        /// True when any account-owned file is present or could not be verified absent.
+        public var anyPresentOrUnreadable: Bool { anyPresent || anyUnreadable }
     }
 
     /// What `.revalidateErase` and `.erase` expect to find before mutating. If the session epoch,
@@ -106,8 +181,13 @@ public enum AccountLifecycle {
         /// Token ids the server last said are live (HTTP 200 on `/v1/account/status`), or live
         /// signed-out tokens whose pending sign-out could not be persisted yet.
         public var liveTokens: Set<ID16>
-        /// Accounts whose Delete Account (`deleteEverything`) did not finish yet, with their scope.
-        public var pendingDeletes: [ID16: DeletionScope]
+        /// Accounts whose Delete Account cleanup did not finish yet, with scope and completion bits.
+        public var pendingDeletes: [ID16: PendingDelete]
+        /// True when a non-delete folder erase (account switch, Sign Out, or local erase) was
+        /// started and has not yet verified removal of local files (C6/A5).
+        public var pendingFolderErase: Bool
+        /// Local session/store files present in Messages' folder when this snapshot was read.
+        public var localFiles: LocalFiles
         /// Facts whose read failed when building this snapshot (never treated as absent).
         public var unreadable: Set<Fact>
         /// Current session epoch on the engine when this snapshot was read.
@@ -123,7 +203,9 @@ public enum AccountLifecycle {
             pendingList: [ID16] = [],
             pendingItems: Set<ID16> = [],
             liveTokens: Set<ID16> = [],
-            pendingDeletes: [ID16: DeletionScope] = [:],
+            pendingDeletes: [ID16: PendingDelete] = [:],
+            pendingFolderErase: Bool = false,
+            localFiles: LocalFiles = LocalFiles(),
             unreadable: Set<Fact> = [],
             sessionEpoch: Int = 0,
             vaultGeneration: Int = 0
@@ -136,6 +218,8 @@ public enum AccountLifecycle {
             self.pendingItems = pendingItems
             self.liveTokens = liveTokens
             self.pendingDeletes = pendingDeletes
+            self.pendingFolderErase = pendingFolderErase
+            self.localFiles = localFiles
             self.unreadable = unreadable
             self.sessionEpoch = sessionEpoch
             self.vaultGeneration = vaultGeneration
@@ -150,15 +234,16 @@ public enum AccountLifecycle {
         case accountDeleted
         /// HTTP 401 `session_invalid` with no reason and no proof (e.g. expired row).
         case expired
-        /// HTTP 401 `session_invalid` carrying a vault verdict (`proof`, `cannotSay`, or `no`).
-        case ended(ResetProofVault.Word)
+        /// HTTP 401 `session_invalid` carrying a vault verdict (`proof`, `cannotSay`, or `no`)
+        /// and the server's end reason when known (`device_removed`, `device_replaced`).
+        case ended(ResetProofVault.Word, reason: EndReason? = nil)
     }
 
     /// Raw server reply to `GET /v1/account/status` before resolving against local check state
     /// inside the lifecycle gate.
     public enum StatusReply: Equatable, Sendable {
         case live
-        case sessionInvalid(accountDeleted: Bool, bareNo: Bool, word: ResetProofVault.Word)
+        case sessionInvalid(accountDeleted: Bool, bareNo: Bool, word: ResetProofVault.Word, reason: EndReason? = nil)
     }
 
     /// Vault generation and session epoch captured when starting `.askStatus`, revalidated
@@ -190,7 +275,7 @@ public enum AccountLifecycle {
         case signIn(account: ID16, tokenID: ID16)
         case signOut
         case confirmSwitch(to: ID16, tokenID: ID16)
-        case deleteAccount
+        case deleteAccount(account: ID16, askedGeneration: Int)
         /// Local erase without keeping a pending sign-out (replaces `eraseLocalNow(false)`).
         case endLocal
         /// Live session ended by a server `session_invalid` (replaces `handleSessionError`'s
@@ -212,15 +297,29 @@ public enum AccountLifecycle {
         /// Verify the vault holds `tokenID` before destroying a place that holds it.
         case ensureHeld(ID16)
         /// Delete an ended or signed-out session's leftover `.session` item (revalidating epoch
-        /// and token; checks `ensureHeld` when `requireHeld` is true).
-        case deleteInvalidSession(ID16, expectedEpoch: Int, requireHeld: Bool)
-        /// Turn every pending deletion into `.accountOnly` before a newer session is written.
+        /// and token; checks `ensureHeld` when `requireHeld` is true, and verifies the check
+        /// credential matches `tokenID` when `requireCheck` is true).
+        case deleteInvalidSession(ID16, expectedEpoch: Int, requireHeld: Bool, requireCheck: Bool = false)
+        /// Turn every pending deletion into `.accountOnly` before a newer session is written,
+        /// preserving both completion bits (`localErased`, `secretsDeleted`).
         case scopePendingDeletes
-        /// Durably record `account` as a `.wholeVault` pending deletion before erasing local state.
-        case recordPendingDelete(account: ID16, expectedEpoch: Int)
+        /// Durably record `account` as a pending deletion with `scope` and initial `localErased`
+        /// bit. Revalidates `expectedEpoch` and current account when `expectedEpoch` is non-nil.
+        case recordPendingDelete(
+            account: ID16,
+            scope: DeletionScope = .wholeVault,
+            localErased: Bool = false,
+            expectedEpoch: Int?
+        )
+        /// Persist `localErased = true` on `account`'s pending delete after verifying local files
+        /// are absent, removing the record when `secretsDeleted` is also true.
+        case confirmLocalErased(account: ID16)
         /// Revalidate that `account` has no remaining joined-key deletion note (and that the notes
         /// are readable) immediately before writing a new session.
         case checkJoinedKeyNotes(account: ID16)
+        /// Revoke the scan-joined key and drop its join checkpoint for an invalid session whose
+        /// active check token answered `device_removed` or `device_replaced` (design §7 hole 2).
+        case revokeJoinedKey(account: ID16, expectedTokenID: ID16)
         /// Write the new session token (`.session`) and session file for `account` / `tokenID`.
         case writeSession(account: ID16, tokenID: ID16, expectedEpoch: Int)
         /// Keep `tokenID` as the "Sign in again" check credential (`.endedSession`).
@@ -249,7 +348,15 @@ public enum AccountLifecycle {
         /// Erase local Messages state, store, and device items if `expected` still matches.
         /// When `checkSessionItem` is false, revalidation checks in-memory epoch, account, and
         /// session file token without re-reading `.session` (already validated before commit).
-        case erase(deleteAccountKey: Bool, expected: EraseExpectation, checkSessionItem: Bool = true)
+        /// When `pendingDeleteAccounts` is non-empty, marks `localErased = true` on those records
+        /// only after verifying `session.json`, `messages.sqlite`/sidecars, `Attachments`, and
+        /// `profile-photo.jpg` are absent (design §7, §13 [r30, r31], A5).
+        case erase(
+            deleteAccountKey: Bool,
+            expected: EraseExpectation,
+            checkSessionItem: Bool = true,
+            pendingDeleteAccounts: [ID16] = []
+        )
         /// Delete Keychain items for a deleted account according to `scope`.
         case deleteEverything(account: ID16, scope: DeletionScope)
         /// Read and validate Start Fresh tokens for `account` (throws `.offline` on unresolved
@@ -323,14 +430,14 @@ public enum AccountLifecycle {
         switch reply {
         case .live:
             return .live
-        case .sessionInvalid(let accountDeleted, let bareNo, let word):
-            if accountDeleted {
-                return isActiveCheck ? .accountDeleted : .ended(.no)
+        case .sessionInvalid(let accountDeleted, let bareNo, let word, let reason):
+            if accountDeleted || reason == .accountDeleted {
+                return isActiveCheck ? .accountDeleted : .ended(.no, reason: nil)
             }
             if bareNo, word == .no {
-                return isActiveCheck ? .expired : .ended(.no)
+                return isActiveCheck ? .expired : .ended(.no, reason: nil)
             }
-            return .ended(word)
+            return .ended(word, reason: reason)
         }
     }
 
@@ -341,6 +448,65 @@ public enum AccountLifecycle {
             return (Array(steps[..<idx]), Array(steps[idx...]))
         }
         return (steps, [])
+    }
+
+    /// Recomputes whether `account`'s local files are absent in Messages' folder instead of
+    /// trusting the persisted `localErased` bit alone (design §13 [r30, r31], C5).
+    public static func isLocallyErased(
+        for account: ID16,
+        record: PendingDelete,
+        in state: State
+    ) -> Bool {
+        // Account-only debt already recorded as locally erased (F1 after a different-account or
+        // same-account successor took over the folder) never re-claims the successor's files (C5).
+        if record.scope == .accountOnly, record.localErased {
+            return true
+        }
+        if state.unreadable.contains(.sessionFile) || state.localFiles.anyUnreadable {
+            return false
+        }
+        if state.session?.account == account || state.localFiles.sessionFileAccount == account {
+            return false
+        }
+        if let fileOwner = state.localFiles.sessionFileAccount, fileOwner != account {
+            return true
+        }
+        if let sessionOwner = state.session?.account, sessionOwner != account {
+            return true
+        }
+        if state.localFiles.anyPresentOrUnreadable {
+            return false
+        }
+        return true
+    }
+
+    /// True when Messages' folder contains account-owned files (store files, `Attachments`, or
+    /// `profile-photo.jpg`) with positive evidence that `session.json` is absent (not merely
+    /// unread or undecodable) and no loaded session owning them (C4/A4, R4-C1/A1).
+    public static func hasOwnerlessLocalFiles(in state: State) -> Bool {
+        guard state.session == nil,
+              !state.unreadable.contains(.sessionFile),
+              !state.localFiles.sessionFilePresent,
+              state.localFiles.sessionFileAccount == nil,
+              !state.localFiles.anyUnreadable
+        else { return false }
+        return state.localFiles.anyPresent
+    }
+
+    /// True when a pending deletion, an incomplete non-delete folder erase, or ownerless local
+    /// Messages files still owe verified local erasure in Messages' folder, or when `session.json`,
+    /// local file presence, or either marker could not be read (design §13 [r30, r31], C6/A5,
+    /// C4/A4, R4-C1/A1, round 12).
+    public static func hasPendingFolderErase(in state: State) -> Bool {
+        guard !state.unreadable.contains(.sessionFile),
+              !state.unreadable.contains(.pendingDeletes),
+              !state.unreadable.contains(.pendingFolderErase),
+              !state.localFiles.anyUnreadable
+        else { return true }
+        if state.pendingFolderErase || hasOwnerlessLocalFiles(in: state) { return true }
+        return state.pendingDeletes.contains { account, record in
+            !isLocallyErased(for: account, record: record, in: state)
+        }
     }
 
     private static func effectiveDeleteScope(
@@ -354,15 +520,16 @@ public enum AccountLifecycle {
     }
 
     private static func isWipingVault(_ state: State) -> Bool {
-        guard !state.unreadable.contains(.pendingDeletes) else { return false }
-        return state.pendingDeletes.contains { account, scope in
-            effectiveDeleteScope(for: account, declared: scope, in: state) == .wholeVault
+        guard !state.unreadable.contains(.pendingDeletes), !state.unreadable.contains(.sessionFile) else { return false }
+        return state.pendingDeletes.contains { account, record in
+            effectiveDeleteScope(for: account, declared: record.scope, in: state) == .wholeVault
+                && (!record.secretsDeleted || !isLocallyErased(for: account, record: record, in: state))
         }
     }
 
     private static func needsSweep(_ state: State) -> Bool {
         let u = state.unreadable
-        if !u.contains(.sessionItem), state.session?.invalid != false,
+        if !u.contains(.sessionFile), !u.contains(.sessionItem), state.session?.invalid != false,
            let id = state.sessionItemTokenID, state.vault[id] == nil
         {
             return true
@@ -387,7 +554,8 @@ public enum AccountLifecycle {
     /// `session.json` is still present, and the token currently in Keychain `.session` is listed
     /// in `pendingList` or held as a `.signOutToken` item in `pendingItems`.
     private static func interruptedSignOutTokenID(in state: State) -> ID16? {
-        guard state.session != nil,
+        guard !state.unreadable.contains(.sessionFile),
+              state.session != nil,
               !state.unreadable.contains(.sessionItem),
               let id = state.sessionItemTokenID
         else { return nil }
@@ -431,13 +599,34 @@ public enum AccountLifecycle {
         var steps: [PlannedStep] = []
         let u = state.unreadable
         let wipingVault = isWipingVault(state)
+        let sessionIsPendingDelete = !u.contains(.pendingDeletes)
+            && state.session.map { session in
+                guard let record = state.pendingDeletes[session.account] else { return false }
+                return !isLocallyErased(for: session.account, record: record, in: state)
+            } == true
         var epoch = state.sessionEpoch
 
-        let interruptedSignOut = wipingVault ? nil : interruptedSignOutTokenID(in: state)
-        let eraseInterruptedSignOut = interruptedSignOut != nil && !u.contains(.vault) && !u.contains(.check)
-        let unknownIfSigningOut = !wipingVault && interruptedSignOut == nil
+        let localFilesUnreadable = state.localFiles.anyUnreadable
+        let interruptedSignOut = (wipingVault || sessionIsPendingDelete) ? nil : interruptedSignOutTokenID(in: state)
+        let eraseInterruptedSignOut = interruptedSignOut != nil && !u.contains(.vault) && !u.contains(.check) && !localFilesUnreadable
+        let ownerlessLocalFiles = hasOwnerlessLocalFiles(in: state)
+        let pendingFolderErase = !u.contains(.pendingFolderErase) && (state.pendingFolderErase || ownerlessLocalFiles)
+        let unknownFolderErase = u.contains(.pendingFolderErase) || localFilesUnreadable
+        let unknownIfSigningOut = !wipingVault && !sessionIsPendingDelete && interruptedSignOut == nil
             && state.session != nil && !u.contains(.sessionItem) && state.sessionItemTokenID != nil
             && (u.contains(.pendingList) || u.contains(.pendingItems))
+
+        let unErasedDeleteAccounts: [ID16] = if !u.contains(.pendingDeletes), !u.contains(.sessionFile), !localFilesUnreadable {
+            state.pendingDeletes.keys.sorted().filter { account in
+                guard let record = state.pendingDeletes[account] else { return false }
+                return !isLocallyErased(for: account, record: record, in: state)
+            }
+        } else {
+            []
+        }
+        let canErasePendingFolder = !u.contains(.sessionFile) && !localFilesUnreadable && !sessionIsPendingDelete && !eraseInterruptedSignOut
+            && unErasedDeleteAccounts.isEmpty && pendingFolderErase && !u.contains(.sessionItem)
+            && (state.sessionItemTokenID == nil || (!u.contains(.vault) && !u.contains(.check)))
 
         if let signOutID = interruptedSignOut, eraseInterruptedSignOut {
             steps.append(PlannedStep(.sweep(ending: true), onFailure: .abort))
@@ -450,38 +639,96 @@ public enum AccountLifecycle {
                 onFailure: .abort
             ))
             epoch += 1
+        } else if canErasePendingFolder {
+            if let id = state.sessionItemTokenID {
+                steps.append(PlannedStep(.sweep(ending: true), onFailure: .abort))
+                steps.append(PlannedStep(.ensureHeld(id), onFailure: .abort))
+                if let check = state.checkTokenID, check != id {
+                    steps.append(PlannedStep(.ensureHeld(check), onFailure: .abort))
+                }
+                steps.append(PlannedStep(
+                    .erase(deleteAccountKey: false, expected: eraseExpectation(for: state)),
+                    onFailure: .abort
+                ))
+            } else {
+                if !u.contains(.vault), needsSweep(state) {
+                    steps.append(PlannedStep(.sweep(ending: false), onFailure: .continueAndOwe))
+                }
+                steps.append(PlannedStep(
+                    .erase(deleteAccountKey: false, expected: eraseExpectation(for: state)),
+                    onFailure: .continueAndOwe
+                ))
+            }
+            epoch += 1
         } else {
             if !wipingVault, !u.contains(.vault), needsSweep(state) {
                 steps.append(PlannedStep(.sweep(ending: false), onFailure: .continueAndOwe))
             }
 
-            if !wipingVault, interruptedSignOut == nil, !unknownIfSigningOut,
-               !u.contains(.sessionItem), state.session?.invalid != false, let id = state.sessionItemTokenID
+            if !wipingVault, !sessionIsPendingDelete, interruptedSignOut == nil, !unknownIfSigningOut,
+               !pendingFolderErase, !unknownFolderErase,
+               !u.contains(.sessionFile), !u.contains(.sessionItem), state.session?.invalid != false, let id = state.sessionItemTokenID
             {
-                steps.append(PlannedStep(
-                    .deleteInvalidSession(id, expectedEpoch: epoch, requireHeld: true),
-                    onFailure: .continueAndOwe
-                ))
+                let needsMatchingCheck = state.session?.invalid == true
+                    && (state.session?.tokenID == nil || state.session?.tokenID == id)
+                if needsMatchingCheck {
+                    // Rebuild and verify the matching check credential before deleting `.session`
+                    // (design §7 F4, r1-12). Skip deletion while check or vault is unreadable.
+                    if !u.contains(.check), !u.contains(.vault) {
+                        if state.checkTokenID != id {
+                            steps.append(PlannedStep(
+                                .keepCheck(id, expectedEpoch: epoch),
+                                onFailure: .continueAndOwe
+                            ))
+                        }
+                        steps.append(PlannedStep(
+                            .deleteInvalidSession(id, expectedEpoch: epoch, requireHeld: true, requireCheck: true),
+                            onFailure: .continueAndOwe
+                        ))
+                    }
+                } else {
+                    steps.append(PlannedStep(
+                        .deleteInvalidSession(id, expectedEpoch: epoch, requireHeld: true, requireCheck: false),
+                        onFailure: .continueAndOwe
+                    ))
+                }
             }
         }
 
         if !u.contains(.pendingDeletes) {
-            if let s = state.session, state.pendingDeletes[s.account] == .wholeVault {
+            if !unErasedDeleteAccounts.isEmpty {
                 steps.append(PlannedStep(
-                    .erase(deleteAccountKey: true, expected: eraseExpectation(for: state)),
+                    .erase(
+                        deleteAccountKey: true,
+                        expected: eraseExpectation(for: state),
+                        pendingDeleteAccounts: unErasedDeleteAccounts
+                    ),
                     onFailure: .continueAndOwe
                 ))
                 epoch += 1
             }
             for account in state.pendingDeletes.keys.sorted() {
-                guard let declared = state.pendingDeletes[account] else { continue }
-                let scope = effectiveDeleteScope(for: account, declared: declared, in: state)
-                steps.append(PlannedStep(.deleteEverything(account: account, scope: scope), onFailure: .continueAndOwe))
+                guard let record = state.pendingDeletes[account] else { continue }
+                let erasedOnDisk = isLocallyErased(for: account, record: record, in: state)
+                if !u.contains(.sessionFile), !localFilesUnreadable, !record.localErased, erasedOnDisk {
+                    steps.append(PlannedStep(
+                        .confirmLocalErased(account: account),
+                        onFailure: .continueAndOwe
+                    ))
+                }
+                if !record.secretsDeleted {
+                    if u.contains(.sessionFile), record.scope == .wholeVault { continue }
+                    let scope = effectiveDeleteScope(for: account, declared: record.scope, in: state)
+                    steps.append(PlannedStep(
+                        .deleteEverything(account: account, scope: scope),
+                        onFailure: .continueAndOwe
+                    ))
+                }
             }
         }
 
-        if !wipingVault, !u.contains(.check), let check = state.checkTokenID,
-           state.session?.invalid != true || eraseInterruptedSignOut
+        if !wipingVault, !u.contains(.sessionFile), !u.contains(.check), let check = state.checkTokenID,
+           state.session?.invalid != true || eraseInterruptedSignOut || canErasePendingFolder
         {
             steps.append(PlannedStep(
                 .releaseCheck(expectedTokenID: check, expectedEpoch: epoch),
@@ -500,14 +747,15 @@ public enum AccountLifecycle {
         // Persist any live unlisted vault tokens before forgetting other accounts' vault entries,
         // so an unkept live sign-out reaches `.signOutToken` before `.forget` removes its vault entry.
         let listedAfterOrphans = listed.union(orphans)
-        let liveUnlisted: [ID16] = (u.contains(.vault) || u.contains(.pendingList) || u.contains(.pendingItems) || u.contains(.sessionItem))
+        let liveUnlisted: [ID16] = (u.contains(.sessionFile) || u.contains(.vault) || u.contains(.pendingList) || u.contains(.pendingItems) || u.contains(.sessionItem))
             ? []
             : liveUnlistedTokens(in: state, excluding: listedAfterOrphans)
         for id in liveUnlisted {
             steps.append(PlannedStep(.keepPending(id), onFailure: .continueAndOwe))
         }
 
-        if !wipingVault, interruptedSignOut == nil, !u.contains(.sessionItem), !u.contains(.vault), !u.contains(.pendingList), !u.contains(.pendingItems),
+        if !wipingVault, !sessionIsPendingDelete, interruptedSignOut == nil, !pendingFolderErase, !unknownFolderErase,
+           !u.contains(.sessionFile), !u.contains(.sessionItem), !u.contains(.vault), !u.contains(.pendingList), !u.contains(.pendingItems),
            let s = state.session, !s.invalid, s.fileNamesSessionItem,
            state.vault.values.contains(where: { $0.account != s.account && $0.account != ResetProofVault.unknownAccount })
         {
@@ -538,8 +786,27 @@ public enum AccountLifecycle {
     public static func plan(_ state: State, _ event: Event) -> [PlannedStep] {
         switch event {
         case .signIn(let account, let tokenID):
-            // A different account's local data requires explicit confirmation (`.confirmSwitch`).
-            if let current = state.session, current.account != account { return [] }
+            guard !state.unreadable.contains(.sessionFile), !state.localFiles.anyUnreadable else {
+                return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
+            }
+            // A different account's local data requires explicit confirmation (`.confirmSwitch`),
+            // unless that account is already a pending deletion or an incomplete folder erase
+            // awaiting clearance.
+            let pendingFolderErase = !state.unreadable.contains(.pendingFolderErase) && state.pendingFolderErase
+            let currentIsPendingDeleteErase: Bool = if !state.unreadable.contains(.pendingDeletes),
+                let current = state.session,
+                let record = state.pendingDeletes[current.account]
+            {
+                !isLocallyErased(for: current.account, record: record, in: state)
+            } else {
+                false
+            }
+            if let current = state.session, current.account != account,
+               !pendingFolderErase,
+               !currentIsPendingDeleteErase
+            {
+                return []
+            }
             return planSessionAdoption(state, account: account, tokenID: tokenID, eraseOldAccount: false)
 
         case .confirmSwitch(let account, let tokenID):
@@ -547,8 +814,8 @@ public enum AccountLifecycle {
             return planSessionAdoption(state, account: account, tokenID: tokenID, eraseOldAccount: eraseOld)
 
         case .signOut:
-            let required: Set<Fact> = [.sessionItem, .check, .vault]
-            guard state.unreadable.isDisjoint(with: required) else {
+            let required: Set<Fact> = [.sessionFile, .sessionItem, .check, .vault, .pendingList, .pendingItems]
+            guard state.unreadable.isDisjoint(with: required), !state.localFiles.anyUnreadable else {
                 return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
             }
             var steps: [PlannedStep] = [PlannedStep(.sweep(ending: true), onFailure: .abort)]
@@ -580,8 +847,8 @@ public enum AccountLifecycle {
             return steps
 
         case .endLocal:
-            let required: Set<Fact> = [.sessionItem, .check, .vault]
-            guard state.unreadable.isDisjoint(with: required) else {
+            let required: Set<Fact> = [.sessionFile, .sessionItem, .check, .vault]
+            guard state.unreadable.isDisjoint(with: required), !state.localFiles.anyUnreadable else {
                 return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
             }
             var steps: [PlannedStep] = [PlannedStep(.sweep(ending: true), onFailure: .abort)]
@@ -604,32 +871,69 @@ public enum AccountLifecycle {
             return steps
 
         case .sessionEnded(let tokenID, let word, let sessionSaved):
-            let required: Set<Fact> = [.sessionItem, .check, .vault]
+            let required: Set<Fact> = [.sessionFile, .sessionItem, .check, .vault]
             guard state.unreadable.isDisjoint(with: required) else {
                 return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
             }
             var steps: [PlannedStep] = [
                 PlannedStep(.sweep(ending: false), onFailure: .continueAndOwe),
-                PlannedStep(.keepCheck(tokenID, expectedEpoch: state.sessionEpoch), onFailure: .continueAndOwe),
+                PlannedStep(.keepCheck(tokenID, expectedEpoch: state.sessionEpoch), onFailure: sessionSaved ? .abort : .continueAndOwe),
                 PlannedStep(.recordAnswer(tokenID, word, expectedGeneration: state.vaultGeneration), onFailure: .abort),
             ]
             if sessionSaved {
                 steps.append(PlannedStep(
-                    .deleteInvalidSession(tokenID, expectedEpoch: state.sessionEpoch, requireHeld: false),
+                    .deleteInvalidSession(tokenID, expectedEpoch: state.sessionEpoch, requireHeld: false, requireCheck: true),
                     onFailure: .continueAndOwe
                 ))
             }
             return steps
 
-        case .deleteAccount:
-            guard let s = state.session else { return [] }
-            guard !state.unreadable.contains(.pendingDeletes) else {
+        case .deleteAccount(let account, let askedGeneration):
+            guard !state.unreadable.contains(.pendingDeletes), !state.unreadable.contains(.sessionFile), !state.localFiles.anyUnreadable else {
                 return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
             }
+            if state.sessionEpoch == askedGeneration, let s = state.session, s.account == account {
+                return [
+                    PlannedStep(
+                        .recordPendingDelete(account: account, scope: .wholeVault, localErased: false, expectedEpoch: askedGeneration),
+                        onFailure: .abort
+                    ),
+                    PlannedStep(
+                        .erase(
+                            deleteAccountKey: true,
+                            expected: eraseExpectation(for: state),
+                            pendingDeleteAccounts: [account]
+                        ),
+                        onFailure: .continueAndOwe
+                    ),
+                    PlannedStep(.deleteEverything(account: account, scope: .wholeVault), onFailure: .continueAndOwe),
+                ]
+            }
+            // Another session took over (another account or a same-account re-sign-in) or this
+            // account already signed out while Delete Account was in flight: record account-only
+            // debt and delete only `account`'s secrets and vault entries without touching the
+            // current session (F1). An existing incomplete local erase (`localErased == false`)
+            // keeps its false bit (C1); when no prior incomplete record exists and a successor
+            // session is present (with the folder marker absent or unreadable), record
+            // `localErased = true` so uncertain marker state never manufactures fresh erase debt
+            // against the successor (C5, A3). If the marker really exists on disk, it tracks
+            // folder erasure independently once readable.
+            let alreadyIncomplete = state.pendingDeletes[account]?.localErased == false
+            let successorOwnsFolder = state.session != nil
+                && (state.unreadable.contains(.pendingFolderErase) || !state.pendingFolderErase)
+            let staleLocalErased = !alreadyIncomplete && (
+                successorOwnsFolder || isLocallyErased(
+                    for: account,
+                    record: PendingDelete(scope: .accountOnly, localErased: false, secretsDeleted: false),
+                    in: state
+                )
+            )
             return [
-                PlannedStep(.recordPendingDelete(account: s.account, expectedEpoch: state.sessionEpoch), onFailure: .abort),
-                PlannedStep(.erase(deleteAccountKey: true, expected: eraseExpectation(for: state)), onFailure: .abort),
-                PlannedStep(.deleteEverything(account: s.account, scope: .wholeVault), onFailure: .continueAndOwe),
+                PlannedStep(
+                    .recordPendingDelete(account: account, scope: .accountOnly, localErased: staleLocalErased, expectedEpoch: nil),
+                    onFailure: .abort
+                ),
+                PlannedStep(.deleteEverything(account: account, scope: .accountOnly), onFailure: .continueAndOwe),
             ]
 
         case .startFresh:
@@ -654,13 +958,19 @@ public enum AccountLifecycle {
             let wipingVault = isWipingVault(state)
             guard !wipingVault else { return steps }
 
+            let localFilesUnreadable = state.localFiles.anyUnreadable
             let interruptedSignOut = interruptedSignOutTokenID(in: state)
-            let eraseInterruptedSignOut = interruptedSignOut != nil && !u.contains(.vault) && !u.contains(.check)
+            let eraseInterruptedSignOut = interruptedSignOut != nil && !u.contains(.vault) && !u.contains(.check) && !localFilesUnreadable
+            let ownerlessLocalFiles = hasOwnerlessLocalFiles(in: state)
+            let pendingFolderErase = !u.contains(.pendingFolderErase) && (state.pendingFolderErase || ownerlessLocalFiles)
+            let unknownFolderErase = u.contains(.pendingFolderErase) || localFilesUnreadable
+            let erasePendingFolder = !u.contains(.sessionFile) && !localFilesUnreadable && !eraseInterruptedSignOut && pendingFolderErase && !u.contains(.sessionItem)
+                && (state.sessionItemTokenID == nil || (!u.contains(.vault) && !u.contains(.check)))
             let listed: Set<ID16> = u.contains(.pendingList) ? [] : Set(state.pendingList)
             let orphans: Set<ID16> = (u.contains(.pendingList) || u.contains(.pendingItems))
                 ? []
                 : state.pendingItems.subtracting(listed)
-            let liveUnlisted: Set<ID16> = (u.contains(.vault) || u.contains(.pendingList) || u.contains(.pendingItems) || u.contains(.sessionItem))
+            let liveUnlisted: Set<ID16> = (u.contains(.sessionFile) || u.contains(.vault) || u.contains(.pendingList) || u.contains(.pendingItems) || u.contains(.sessionItem))
                 ? []
                 : Set(liveUnlistedTokens(in: state, excluding: listed.union(orphans)))
             // Tokens that `owed`'s `.signOutOnServer` will contact on the server (those with or
@@ -676,7 +986,8 @@ public enum AccountLifecycle {
             if let signOutID = interruptedSignOut, !eraseInterruptedSignOut {
                 signingOutOnServer.remove(signOutID)
             }
-            let keptAccount: ID16? = if interruptedSignOut == nil, !u.contains(.sessionItem), !u.contains(.vault), !u.contains(.pendingList), !u.contains(.pendingItems),
+            let keptAccount: ID16? = if interruptedSignOut == nil, !pendingFolderErase, !unknownFolderErase,
+                                        !u.contains(.sessionFile), !u.contains(.sessionItem), !u.contains(.vault), !u.contains(.pendingList), !u.contains(.pendingItems),
                                         let s = state.session, !s.invalid, s.fileNamesSessionItem
             {
                 s.account
@@ -695,7 +1006,7 @@ public enum AccountLifecycle {
                 }
             }
             let known = Set(toAskIDs).union(proofIDs)
-            if !u.contains(.sessionItem), (state.session?.invalid != false || eraseInterruptedSignOut), let id = state.sessionItemTokenID,
+            if !u.contains(.sessionFile), !u.contains(.sessionItem), (state.session?.invalid != false || eraseInterruptedSignOut || erasePendingFolder), let id = state.sessionItemTokenID,
                !known.contains(id), !signingOutOnServer.contains(id)
             {
                 extraIDs.append(id)
@@ -742,7 +1053,7 @@ public enum AccountLifecycle {
         case .answered(let id, let word):
             switch word {
             case .live:
-                let required: Set<Fact> = [.vault, .pendingItems, .sessionItem]
+                let required: Set<Fact> = [.sessionFile, .vault, .pendingItems, .sessionItem]
                 guard state.unreadable.isDisjoint(with: required),
                       state.vault[id] != nil,
                       !isCurrentSession(id, in: state)
@@ -764,8 +1075,23 @@ public enum AccountLifecycle {
                                 return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
                             }
                             return [
-                                PlannedStep(.recordPendingDelete(account: session.account, expectedEpoch: state.sessionEpoch), onFailure: .abort),
-                                PlannedStep(.erase(deleteAccountKey: true, expected: eraseExpectation(for: state)), onFailure: .abort),
+                                PlannedStep(
+                                    .recordPendingDelete(
+                                        account: session.account,
+                                        scope: .wholeVault,
+                                        localErased: false,
+                                        expectedEpoch: state.sessionEpoch
+                                    ),
+                                    onFailure: .abort
+                                ),
+                                PlannedStep(
+                                    .erase(
+                                        deleteAccountKey: true,
+                                        expected: eraseExpectation(for: state),
+                                        pendingDeleteAccounts: [session.account]
+                                    ),
+                                    onFailure: .continueAndOwe
+                                ),
                                 PlannedStep(.deleteEverything(account: session.account, scope: .wholeVault), onFailure: .continueAndOwe),
                             ]
                         }
@@ -791,22 +1117,40 @@ public enum AccountLifecycle {
                 }
                 return [PlannedStep(.recordAnswer(id, .no, expectedGeneration: state.vaultGeneration), onFailure: .continueAndOwe)]
 
-            case .ended(let vaultWord):
+            case .ended(let vaultWord, let reason):
                 if state.session?.invalid == true, state.unreadable.contains(.check) { return [] }
                 let isActiveCheck = state.session?.invalid == true && state.checkTokenID == id
                 if !isActiveCheck, state.unreadable.contains(.vault) { return [] }
                 guard isActiveCheck || state.vault[id] != nil else { return [] }
-                return [PlannedStep(.recordAnswer(id, vaultWord, expectedGeneration: state.vaultGeneration), onFailure: .continueAndOwe)]
+                var steps: [PlannedStep] = []
+                if isActiveCheck,
+                   let session = state.session,
+                   session.tokenID == id,
+                   reason == .removed || reason == .replaced
+                {
+                    steps.append(PlannedStep(
+                        .revokeJoinedKey(account: session.account, expectedTokenID: id),
+                        onFailure: .continueAndOwe
+                    ))
+                }
+                steps.append(PlannedStep(
+                    .recordAnswer(id, vaultWord, expectedGeneration: state.vaultGeneration),
+                    onFailure: .continueAndOwe
+                ))
+                return steps
             }
 
         case .signOutConfirmed(let id, let word):
+            if state.unreadable.contains(.sessionFile) {
+                return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
+            }
             var steps: [PlannedStep] = []
             if state.session != nil {
                 guard !state.unreadable.contains(.sessionItem) else {
                     return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
                 }
                 if state.sessionItemTokenID == id {
-                    guard !state.unreadable.contains(.vault), !state.unreadable.contains(.check) else {
+                    guard !state.unreadable.contains(.vault), !state.unreadable.contains(.check), !state.localFiles.anyUnreadable else {
                         return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
                     }
                     steps.append(PlannedStep(.sweep(ending: true), onFailure: .abort))
@@ -840,8 +1184,8 @@ public enum AccountLifecycle {
     private static func planSessionAdoption(
         _ state: State, account: ID16, tokenID: ID16, eraseOldAccount: Bool
     ) -> [PlannedStep] {
-        let required: Set<Fact> = [.sessionItem, .check, .vault, .pendingItems, .pendingDeletes]
-        guard state.unreadable.isDisjoint(with: required) else {
+        let required: Set<Fact> = [.sessionFile, .sessionItem, .check, .vault, .pendingItems, .pendingDeletes, .pendingFolderErase]
+        guard state.unreadable.isDisjoint(with: required), !state.localFiles.anyUnreadable else {
             return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
         }
         let interruptedSignOut = interruptedSignOutTokenID(in: state)
@@ -862,18 +1206,52 @@ public enum AccountLifecycle {
         if let check = state.checkTokenID, check != state.sessionItemTokenID {
             steps.append(PlannedStep(.ensureHeld(check), onFailure: .abort))
         }
-        if state.pendingDeletes.values.contains(.wholeVault) {
-            steps.append(PlannedStep(.scopePendingDeletes, onFailure: .abort))
+        let pendingEraseAccounts = state.pendingDeletes.keys.sorted().filter { deleted in
+            guard let record = state.pendingDeletes[deleted] else { return false }
+            return !isLocallyErased(for: deleted, record: record, in: state)
+        }
+        let listed: Set<ID16> = listUnreadable ? [] : Set(state.pendingList)
+        // A confirmed switch from a live old session keeps its token pending (and saves its
+        // leftovers) before `.erase`, so a crash leaves either the old state or an interrupted
+        // Sign Out with leftovers on disk.
+        var keptOldID: ID16?
+        if eraseOldAccount, pendingEraseAccounts.isEmpty, !state.pendingFolderErase,
+           let s = state.session, !s.invalid,
+           let old = state.sessionItemTokenID, old != tokenID
+        {
+            keptOldID = old
+            if state.pendingItems.contains(old) {
+                if !listUnreadable, !listed.contains(old) {
+                    steps.append(PlannedStep(.listOrphan(old), onFailure: .abort))
+                }
+            } else {
+                steps.append(PlannedStep(.keepPending(old), onFailure: .abort))
+            }
         }
         var epoch = state.sessionEpoch
-        // Finish either an account switch's old-account erase or a recognized interrupted Sign Out
-        // before `.writeSession`, so old local history and `session.json` never survive adoption.
-        if eraseOldAccount || interruptedSignOut != nil {
+        // Finish any owed pending-delete folder erase (design §13 [r30, r31]), an account switch's
+        // old-account erase, an incomplete non-delete folder erase (C6/A5), or a recognized
+        // interrupted Sign Out before `.writeSession`, so old local history and `session.json`
+        // never survive adoption.
+        if !pendingEraseAccounts.isEmpty {
+            steps.append(PlannedStep(
+                .erase(
+                    deleteAccountKey: true,
+                    expected: eraseExpectation(for: state),
+                    pendingDeleteAccounts: pendingEraseAccounts
+                ),
+                onFailure: .abort
+            ))
+            epoch += 1
+        } else if eraseOldAccount || interruptedSignOut != nil || state.pendingFolderErase || hasOwnerlessLocalFiles(in: state) {
             steps.append(PlannedStep(
                 .erase(deleteAccountKey: false, expected: eraseExpectation(for: state)),
                 onFailure: .abort
             ))
             epoch += 1
+        }
+        if state.pendingDeletes.values.contains(where: { $0.scope == .wholeVault }) {
+            steps.append(PlannedStep(.scopePendingDeletes, onFailure: .abort))
         }
         steps.append(PlannedStep(.checkJoinedKeyNotes(account: account), onFailure: .abort))
         steps.append(PlannedStep(.writeSession(account: account, tokenID: tokenID, expectedEpoch: epoch), onFailure: .abort))
@@ -886,8 +1264,7 @@ public enum AccountLifecycle {
         }
         // Any live unlisted vault token (e.g. an earlier Sign Out whose `.keepPending` failed) is
         // copied to `.signOutToken` before `.forget(except:)` deletes other accounts' vault entries.
-        let listed: Set<ID16> = listUnreadable ? [] : Set(state.pendingList)
-        for id in liveUnlistedTokens(in: state, excluding: listed) where id != tokenID {
+        for id in liveUnlistedTokens(in: state, excluding: listed) where id != tokenID && id != keptOldID {
             if state.pendingItems.contains(id) {
                 if !listUnreadable {
                     steps.append(PlannedStep(.listOrphan(id), onFailure: .continueAndOwe))

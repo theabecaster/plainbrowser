@@ -105,8 +105,15 @@ public final class MessagesService {
     public private(set) var setupProblem: SetupProblem?
     /// This device holds the account key a scan brought: Sign Out says it forgets it.
     public private(set) var holdsJoinedKey = false
+    /// True while a remembered explicit Sign Out intent quarantines the current session: the UI
+    /// shows `.loading` while Sign Out finishes, and notifications/badge treat the account as signed out.
+    public private(set) var isSignOutQuarantined = false
 
     @ObservationIgnored let backend: any MessagesBackend
+    /// Process-wide countdown effects runner attached at app startup (nil for preview/unit fixtures).
+    @ObservationIgnored public private(set) var countdownEffects: CountdownEffectsRunner?
+    /// Process-wide countdown intake journal attached at app startup (nil for preview/unit fixtures).
+    @ObservationIgnored public private(set) var countdownIntakeJournal: CountdownIntakeJournal?
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     /// How many times each conversation's messages changed (`messagesCommitted` and
     /// `messagesChanged`), by lowercase id.
@@ -126,6 +133,7 @@ public final class MessagesService {
     /// The change that set each value ahead ("media:" or "mark:" and the id): only it ends it.
     @ObservationIgnored private var aheadTokens: [String: UUID] = [:]
     @ObservationIgnored private var pump: Task<Void, Never>?
+    @ObservationIgnored private var quarantinePump: Task<Void, Never>?
     /// When the engine was last told the person is typing, by conversation.
     @ObservationIgnored private var typingTold: [String: ContinuousClock.Instant] = [:]
 
@@ -138,9 +146,19 @@ public final class MessagesService {
                 self.apply(event)
             }
         }
+        let quarantine = backend.signOutQuarantinedStream()
+        quarantinePump = Task { [weak self] in
+            for await quarantined in quarantine {
+                guard let self else { return }
+                if self.isSignOutQuarantined != quarantined { self.isSignOutQuarantined = quarantined }
+            }
+        }
     }
 
-    isolated deinit { pump?.cancel() }
+    isolated deinit {
+        pump?.cancel()
+        quarantinePump?.cancel()
+    }
 
     func apply(_ event: MessagesBackendEvent) {
         switch event {
@@ -172,8 +190,8 @@ public final class MessagesService {
             if sessionAccountID != id { sessionAccountID = id }
         case .signInMethod(let method):
             if signInMethod != method { signInMethod = method }
-        case .profile(let value):
-            if profile != value { profile = value }
+        case .profile:
+            refreshProfile()
         case .photos(let files):
             ProfilePhotos.shared.set(files)
         case .photo(let id, let file):
@@ -239,12 +257,44 @@ public final class MessagesService {
         }
     }
 
+    private func refreshProfile() {
+        let value = backend.publishedProfile
+        if profile != value { profile = value }
+    }
+
     /// How many times this conversation's messages have changed so far (an unsend, a delete, an
     /// arrival). A mention row's tap looks its card up at one count and opens the page only at
     /// the same count (design §3 step 3, "again in the opening turn").
     public func messageChangeCount(for conversationID: String) -> Int { messageChanges[conversationID.lowercased()] ?? 0 }
 
     // MARK: Lifecycle
+
+    /// Attaches the process-wide `CountdownIntakeJournal` to both the service and its engine.
+    /// Engine installation hops to the engine's actor executor so the main thread takes no lock.
+    public func attachCountdownIntakeJournal(_ journal: CountdownIntakeJournal?) {
+        countdownIntakeJournal = journal
+        guard let engine = backend as? MessagesEngine else { return }
+        Task { await engine.attachCountdownIntakeJournal(journal) }
+    }
+
+    /// Attaches the process-wide `CountdownEffectsRunner` to both the service and its engine.
+    /// Engine installation hops to the engine's actor executor so the main thread takes no lock.
+    public func attachCountdownEffects(_ runner: CountdownEffectsRunner?) {
+        countdownEffects = runner
+        guard let engine = backend as? MessagesEngine else { return }
+        if let runner {
+            engine.beginCountdownEffectsAttach()
+            Task { await engine.attachCountdownEffects(runner, fromServiceHop: true) }
+        } else {
+            Task { await engine.attachCountdownEffects(nil) }
+        }
+    }
+
+    /// Returns the signed-in account's opaque countdown tag off the main thread, or nil when
+    /// signed out or when the per-install secret is unreadable.
+    public func countdownAccountTag() async -> String? {
+        await (backend as? MessagesEngine)?.countdownAccountTag()
+    }
 
     /// Call when the app becomes active and when it leaves the foreground. The event stream is
     /// held only while active (docs/messages-api.md §6, client rule 1). Nothing runs at launch
@@ -309,7 +359,10 @@ public final class MessagesService {
 
     /// Signs out and removes Messages' data and keys from this device. Offline, the data goes at
     /// once and the server is told when Plain next can reach it (review M15).
-    public func signOut() async throws { try await backend.signOut() }
+    public func signOut() async throws {
+        defer { refreshProfile() }
+        try await backend.signOut()
+    }
 
     /// Sets Messages up again on this iPhone with a new account key, after the person chose to
     /// (`setupStep == .keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh:
@@ -342,7 +395,10 @@ public final class MessagesService {
 
     /// After `.differentAccount`: erase this device's Messages data and use the account just
     /// signed in to, or keep everything as it was.
-    public func confirmAccountSwitch() async throws { try await backend.confirmAccountSwitch() }
+    public func confirmAccountSwitch() async throws {
+        defer { refreshProfile() }
+        try await backend.confirmAccountSwitch()
+    }
     public func cancelAccountSwitch() async { await backend.cancelAccountSwitch() }
 
     /// iOS woke Plain in the background (`BGAppRefreshTask`): keeps prekeys fresh so friends can
@@ -362,7 +418,9 @@ public final class MessagesService {
 
     public func accept(_ request: FriendRequest) async throws { try await backend.accept(requestID: request.id) }
     public func delete(_ request: FriendRequest) async throws { try await backend.delete(requestID: request.id) }
-    public func block(accountID: String) async throws { try await backend.setBlocked(true, accountID: accountID) }
+    public func block(accountID: String) async throws {
+        try await backend.setBlocked(true, accountID: accountID)
+    }
     public func unblock(accountID: String) async throws { try await backend.setBlocked(false, accountID: accountID) }
 
     /// The device's block list with handles resolved, `isBlocked` true on each.
@@ -442,27 +500,30 @@ public final class MessagesService {
         case keptAsDraft(conversationID: String?)
         /// Nothing could keep it: the text exists only in this answer.
         case notKept
+        /// The notification came from another account or carried no origin: nothing was sent or kept.
+        case stale
     }
 
     /// An inline reply from a notification (notifications §5), with Plain in the background or
     /// not running at all. The row's conversation id, or the conversation its push ref names,
     /// found once the engine is up (a generic "New message" row carries no id; review N3). The
     /// message is stored, then the outbox runs until it has left or `seconds` pass. A reply that
-    /// cannot be stored is kept as a draft, so nothing typed is lost without notice.
+    /// cannot be stored is kept as a draft, so nothing typed is lost without notice. A reply
+    /// whose notification came from another account (or carries no origin) returns `.stale`.
     public func replyFromNotification(
-        _ text: String, conversationID direct: String?, pushThread: String, within seconds: TimeInterval
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
     ) async -> NotificationReply {
-        let found: String? = if let direct { direct } else { await backend.conversationID(forPushThread: pushThread) }
-        if let found {
-            // The store's own change reloads an open thread: no optimistic bubble that could be
-            // left on "Sending" with nothing behind it.
-            let now = Date()
-            let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
-            if await backend.send(OutgoingMessage(text: text), id: id, sentAt: now, conversationID: found) {
-                return await backend.sendDueNow(within: seconds) ? .sent : .queued
-            }
+        // The store's own change reloads an open thread: no optimistic bubble that could be
+        // left on "Sending" with nothing behind it.
+        switch await backend.replyFromNotification(
+            text, conversationID: direct, pushThread: pushThread, originAccount: originAccount, within: seconds
+        ) {
+        case .sent: .sent
+        case .queued: .queued
+        case .keptAsDraft(let conversationID): .keptAsDraft(conversationID: conversationID)
+        case .notKept: .notKept
+        case .stale: .stale
         }
-        return await backend.keepNotificationReply(text, conversationID: found, pushThread: pushThread) ? .keptAsDraft(conversationID: found) : .notKept
     }
 
     private func showOptimistic(_ message: OutgoingMessage, in conversationID: String) -> (id: String, at: Date) {
@@ -470,14 +531,26 @@ public final class MessagesService {
         let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
         if let me = account.account {
             let thread = threads[conversationID]?.thread
-            thread?.insertOptimistic(
-                MessageItem(
-                    id: id, conversationID: conversationID,
-                    sender: .init(accountID: me.id, handle: me.handle, isMe: true), sentAt: now,
-                    content: Self.optimisticContent(message),
-                    reply: message.replyTo.flatMap { target in thread?.quote(of: target) }, delivery: .sending
-                )
+            var item = MessageItem(
+                id: id, conversationID: conversationID,
+                sender: .init(accountID: me.id, handle: me.handle, isMe: true), sentAt: now,
+                content: Self.optimisticContent(message),
+                reply: message.replyTo.flatMap { target in thread?.quote(of: target) }, delivery: .sending
             )
+            // The ring is there from the tap, provisional until the server answers
+            // (chat-timer-plan §14 P1): no pop when the stored copy replaces it.
+            if let c = message.countdown, message.attachments.isEmpty {
+                item.countdown = MessageCountdown(
+                    key: "", phase: .running, end: now.addingTimeInterval(TimeInterval(c.durationS)), durationS: c.durationS, extensions: 0,
+                    answers: [], myAnswer: nil, isMine: true, isProvisional: true
+                )
+                // Nothing typed: the words say it, beside a link's card when there is one, as the
+                // stored copy will (Neon review B #8).
+                if message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if case .card(let card, _) = item.content { item.content = .card(card, text: c.emptyText) } else { item.content = .text(c.emptyText) }
+                }
+            }
+            thread?.insertOptimistic(item)
         }
         return (id, now)
     }
@@ -501,10 +574,17 @@ public final class MessagesService {
 
     /// Stores a send. One that could not be stored shows "Not Delivered" and keeps what it
     /// carries, so Retry stores it again (it never sits on "Sending" with nothing behind it).
+    /// A send cancelled during staging removes its optimistic bubble cleanly.
     private func save(_ message: OutgoingMessage, id: String, sentAt: Date, in conversationID: String) {
         Task {
-            guard await !backend.send(message, id: id, sentAt: sentAt, conversationID: conversationID) else { return }
-            threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: sentAt)
+            switch await backend.sendOutcome(message, id: id, sentAt: sentAt, conversationID: conversationID) {
+            case .stored:
+                break
+            case .cancelled:
+                threads[conversationID]?.thread?.dropOptimistic(id)
+            case .failed:
+                threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: sentAt)
+            }
         }
     }
 
@@ -602,7 +682,9 @@ public final class MessagesService {
 
     /// Throws `.tooLate` after 2 minutes (`MessagesRules.unsendWindowMs`).
     public func unsend(_ message: MessageItem) async throws {
-        try await backend.unsend(messageID: message.id, conversationID: message.conversationID)
+        if try await backend.unsendOutcome(messageID: message.id, conversationID: message.conversationID) {
+            threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
+        }
     }
 
     /// Undo Send by ids, for a message no thread has loaded (the gallery's).
@@ -615,7 +697,70 @@ public final class MessagesService {
         try await backend.react(emoji: emoji, messageID: message.id, conversationID: message.conversationID)
     }
 
-    /// Removes a message from this device only.
+    /// Answers a countdown (In, Late, Can't; nil takes the answer back) (chat-timer-plan §13.2).
+    /// When `countdownEffects` is attached, routes through the runner first so Can't / In / Late
+    /// fast paths run at once before awaiting network work (l2-design-plan §5.2 items 5–6).
+    public func answerCountdown(_ answer: CountdownAnswer?, to message: MessageItem) async throws {
+        if let runner = countdownEffects, let key = message.countdown?.key, !key.isEmpty {
+            if answer == .out {
+                await runner.handleCant(key: key, fromRow: false)
+            } else {
+                await runner.handleAnswer(answer, for: key, fromRow: false)
+            }
+            return
+        }
+        try await backend.answerCountdown(answer, messageID: message.id, conversationID: message.conversationID)
+    }
+
+    /// The sender's +5 Min or Cancel Countdown (chat-timer-plan §13.1); `words` is what the change
+    /// message says ("+5 min", "Cancelled the countdown").
+    public func changeCountdown(_ change: CountdownChange, of message: MessageItem, words: String) async throws {
+        try await backend.changeCountdown(messageID: message.id, conversationID: message.conversationID, change: change, words: words)
+    }
+
+    /// An answer from a notification's button (chat-timer-plan §5.2): by ids, Plain may have just
+    /// been launched in the background.
+    public func answerCountdown(_ answer: CountdownAnswer, messageID: String, conversationID: String) async throws {
+        if let runner = countdownEffects,
+           let key = await backend.countdownKey(messageID: messageID, conversationID: conversationID),
+           !key.isEmpty
+        {
+            if answer == .out {
+                await runner.handleCant(key: key, fromRow: false)
+            } else {
+                await runner.handleAnswer(answer, for: key, fromRow: false)
+            }
+            return
+        }
+        try await backend.answerCountdown(answer, messageID: messageID, conversationID: conversationID)
+    }
+
+    public func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) {
+        await backend.ownCountdownCounts(conversationID: conversationID)
+    }
+
+    /// Every open conversation reads again: a wall-clock change moves where a countdown's end
+    /// falls on this phone's clock.
+    public func reloadOpenThreads() {
+        for entry in threads.values { entry.thread?.reload() }
+    }
+
+    /// Whether the engine is reading the queue now: reminders wait for it (§14.8 R2).
+    public func countdownCatchingUp() async -> Bool { await backend.countdownCatchingUp() }
+    public func countdownDrainsCompleted() async -> Int { await backend.countdownDrainsCompleted() }
+    public func countdownCatchUp() async { await backend.countdownCatchUp() }
+
+    /// The Live Activities push-to-start token, nil while they are off (countdowns tier B).
+    public func registerActivityToken(_ token: Data?) {
+        Task { await backend.registerActivityToken(token) }
+    }
+
+    public func countdownNudgeHandles(key: String, conversationID: String) async -> [String] {
+        await backend.countdownNudgeHandles(key: key, conversationID: conversationID)
+    }
+
+    /// Removes a message from this device only. For an in-flight optimistic send, waits for the
+    /// backend to confirm cancellation or durable deletion before removing the bubble (C6).
     public func deleteLocally(_ message: MessageItem) {
         if let thread = threads[message.conversationID]?.thread, thread.takeUnsaved(message.id) != nil {
             thread.dropOptimistic(message.id)
@@ -625,7 +770,11 @@ public final class MessagesService {
             }
             return
         }
-        Task { await backend.deleteLocally(messageID: message.id, conversationID: message.conversationID) }
+        Task {
+            if await backend.deleteLocallyOutcome(messageID: message.id, conversationID: message.conversationID) {
+                threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
+            }
+        }
     }
 
     /// Accept on a key change row ("Ana's identity changed."): her new key is trusted, what
@@ -648,8 +797,16 @@ public final class MessagesService {
     /// Call when a conversation comes on screen and when it leaves. While visible, what arrives
     /// is read at once and the server holds its pushes.
     public func setVisible(_ visible: Bool, conversationID: String) {
+        if visible { visibleConversationID = conversationID } else if visibleConversationID == conversationID { visibleConversationID = nil }
         Task { await backend.setVisible(visible, conversationID: conversationID) }
     }
+
+    /// Moves with every change of messages: the countdowns' reminder pass observes it.
+    public private(set) var countdownRevision = 0
+
+    /// The conversation on screen now, if any: a countdown's reminder is not shown over its own chat
+    /// (chat-timer-plan §5.2), where the bubble's "Now" says it.
+    @ObservationIgnored public private(set) var visibleConversationID: String?
 
     /// The composer's text changed and is not empty (true, on every change), or the field was
     /// cleared (false). Sending a message and leaving the conversation end it by themselves.
@@ -802,11 +959,86 @@ public final class MessagesService {
 @Observable
 @MainActor
 public final class MessagesThread {
-    public static let pageSize = 60
+    public nonisolated static let pageSize = 60
 
     public let conversationID: String
     /// Oldest first. Ids are stable from the send tap on, so one batched diff per update works.
-    public private(set) var messages: [MessageItem] = []
+    /// Set without a compare: the Observation macro's own setter compares an Equatable value
+    /// with `!=` before it tells observers, which walks a long window's unchanged messages on the
+    /// main actor for a reaction near its end (Codex review on 120de01ff, class A). Every caller
+    /// sets it only when the window changed.
+    public private(set) var messages: [MessageItem] {
+        get {
+            access(keyPath: \.messages)
+            return storedMessages
+        }
+        set {
+            withMutation(keyPath: \.messages) { storedMessages = newValue }
+        }
+    }
+    @ObservationIgnored private var storedMessages: [MessageItem] = []
+    /// How many of `messages`, from the start, are the store's: the bubbles of sends it does not
+    /// have yet follow them (`optimistic`, as `shownOptimistic` was when they were put there).
+    @ObservationIgnored private var storedCount = 0
+    @ObservationIgnored private var shownOptimistic: [MessageItem] = []
+    /// A window made off the main actor for the sends' bubbles is on its way.
+    @ObservationIgnored private var showingOptimistic = false
+
+    /// Changes `messages` in place (a delete of one the store does not have), without a copy.
+    private func changeMessages(_ change: (inout [MessageItem]) -> Void) {
+        withMutation(keyPath: \.messages) { change(&storedMessages) }
+    }
+
+    /// The store's messages, then the sends' bubbles as they are now. Within
+    /// `FixedChoices.messagesMeasureOnMainLimit`, here at once; above it, off the main actor: the
+    /// window and what the screen makes of it (`derive`) are made there, and the main actor puts
+    /// them in place (Codex review on 72a3e659d: a send copied the 3,000 messages, and the adapter
+    /// walked them, on the main actor; class A of the chat-send-scroll lane). With limit 0, every
+    /// non-empty window runs off the main actor.
+    private func showOptimistic() {
+        guard optimistic != shownOptimistic else { return }
+        if storedMessages.count <= FixedChoices.messagesMeasureOnMainLimit {
+            #if DEBUG
+            statsForTests.optimisticHere += 1
+            #endif
+            messages = Array(storedMessages.prefix(storedCount)) + optimistic
+            shownOptimistic = optimistic
+            return
+        }
+        #if DEBUG
+        statsForTests.optimisticOff += 1
+        #endif
+        guard !showingOptimistic else { return }
+        showingOptimistic = true
+        Task {
+            await makeOptimisticOffMain()
+            showingOptimistic = false
+        }
+    }
+
+    private func makeOptimisticOffMain() async {
+        while optimistic != shownOptimistic {
+            let window = storedMessages, count = min(storedCount, storedMessages.count), waiting = optimistic
+            let last = derived, version = derivedVersion, make = self.derive
+            let (merged, output) = await Task.detached(priority: .userInitiated) {
+                let merged = Array(window[..<count]) + waiting
+                return (merged, make?(merged, last))
+            }.value
+            #if DEBUG
+            let resumed = ContinuousClock.now
+            defer { statsForTests.optimisticHopMs += Self.ms(ContinuousClock.now - resumed) }
+            #endif
+            // A read, a cut or another send moved the window meanwhile: made again from it.
+            guard Self.sameStorage(storedMessages, window), storedCount == count, derivedVersion == version, optimistic == waiting else {
+                releaseOffMain((merged, output, window, last))
+                continue
+            }
+            messages = merged
+            if let output { derived = Derived(items: merged, output: output) }
+            shownOptimistic = waiting
+            releaseOffMain((window, last))
+        }
+    }
     public private(set) var hasEarlier = false
     /// False until the first window has been read from the store.
     public private(set) var isLoaded = false
@@ -814,37 +1046,190 @@ public final class MessagesThread {
     /// A report sheet keeps the value it opened with and passes it as `seenThroughSeq`.
     public private(set) var latestSeq: Int64 = 0
 
-    /// Every account this one blocked, not only friends.
-    public private(set) var blockedAccountIDs: Set<String> = []
-    /// The rule the ban names (docs/messages-moderation.md §7.4), when `account` is `.banned`
-    /// and the server said which.
-    public private(set) var bannedRule: Int?
-
-    /// How this device signed in; nil signed out.
-    public private(set) var signInMethod: SignInMethod?
-    public private(set) var profile = MessagesProfile()
-    /// Own messages not delivered to the server yet: Sign Out says they will be lost.
-    public private(set) var unsentCount = 0
-    /// 22 base64url characters of this account's key fingerprint (protocol §13), for the code's
-    /// `k`. Nil until the device has its keys.
-    public private(set) var codeFingerprint: String?
-
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var limit = MessagesThread.pageSize
+    /// Reads started, the one whose answer `messages` holds, and the last read that may no longer
+    /// show (the window's size changed after it began: `loadEarlier`, `dropEarlier`). A read
+    /// shows when it is newer than the one shown, so messages that keep coming never hold back
+    /// every answer (Codex review on c532467f0: "the newest read wins" showed nothing while each
+    /// read was overtaken by the next).
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var shownRead = 0
+    @ObservationIgnored private var lastVoidRead = 0
     @ObservationIgnored private var optimistic: [MessageItem] = []
+    /// Where the last read's newest page begins (the engine's `newestPage`): the cut back to one page.
+    @ObservationIgnored private var newestPage: String?
     @ObservationIgnored private var unsaved: [String: (message: OutgoingMessage, sentAt: Date)] = [:]
+    /// What the screen makes of a window (the adapter's bubbles' messages), worked out off the
+    /// main actor with each read, from the last one's: a message that comes in costs the main
+    /// actor what it changed, not the 3,000 messages read (chat-send-scroll lane).
+    @ObservationIgnored public var derive: (@Sendable (_ items: [MessageItem], _ last: Derived?) -> any Sendable)?
+    /// The last read's window and what `derive` made of it. `messages` holds the same array
+    /// (its storage) until something changes it on the main actor (a send, a cut).
+    @ObservationIgnored public private(set) var derived: Derived? {
+        didSet { derivedVersion &+= 1 }
+    }
+    /// Counts each new `derived`: a read whose conversion began from an older one makes it again.
+    @ObservationIgnored private var derivedVersion = 0
+    #if DEBUG
+    /// Called when a read's off-main work is back, before it shows: a test holds a read there.
+    @ObservationIgnored var readAnsweredForTests: (@MainActor () async -> Void)?
+    /// Called when a read's check of the anchors is back, before it changes anything.
+    @ObservationIgnored var anchorsCheckedForTests: (@MainActor () async -> Void)?
+    /// Per-thread counts and main-actor hop times for optimistic bubbles and reads
+    /// (`ConversationStateCostTests`).
+    struct StatsForTests: Equatable, Sendable {
+        var optimisticHere = 0
+        var optimisticOff = 0
+        var optimisticHopMs: Double = 0
+        var loadHopMs: Double = 0
+    }
+    @ObservationIgnored private(set) var statsForTests = StatsForTests()
+
+    func resetStatsForTests() {
+        statsForTests = StatsForTests()
+    }
+
+    private func finishMainSlice(_ started: inout ContinuousClock.Instant?) {
+        guard let start = started else { return }
+        statsForTests.loadHopMs += Self.ms(ContinuousClock.now - start)
+        started = nil
+    }
+
+    private nonisolated static func ms(_ duration: Duration) -> Double {
+        Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1000
+    }
+    #endif
+    public struct Derived: Sendable {
+        public let items: [MessageItem]
+        public let output: any Sendable
+    }
 
     init(conversationID: String, backend: any MessagesBackend) {
         self.conversationID = conversationID
         self.backend = backend
     }
 
-    /// Reads one more page of older messages. Returns when they are in `messages`.
+    // MARK: Leases
+
+    /// Each screen on this conversation, by its own id, and the messages it holds the window by
+    /// (class C of the chat-send-scroll lane): the first of its rows, and of the rows a menu holds
+    /// back (none: it shows only the newest page). The window keeps each, and everything newer,
+    /// whatever comes in. Screens share the one window, so no screen's cut takes a page another
+    /// shows, on screen or not (lead, 2026-12-11: two windows cut each other's pages, and an
+    /// off-screen one asked for the cut). By id, in the store's order: a sender's clock can tie
+    /// or run backwards (Codex review on 72a3e659d), so no date decides which is older.
+    @ObservationIgnored private var leases: [UUID: [String]] = [:]
+    /// Counts `loadEarlier()` calls (before the read starts and once it lands), and the count at
+    /// which each lease was last set: a page read by `loadEarlier` stays protected until every
+    /// lease that existed when it was read has been set again after it (`cutToLeases`).
+    @ObservationIgnored private var earlierLoads = 0
+    @ObservationIgnored private var leaseLoadCounts: [UUID: Int] = [:]
+    /// Leases ended: a late word from a screen that closed never makes one again.
+    @ObservationIgnored private var endedLeases: Set<UUID> = []
+    /// Anchors that gave way since the thread was made: the window reached its cap
+    /// (`FixedChoices.messagesThreadCap`) with messages still coming, or an anchor's message went
+    /// (deleted for everyone) and the next newer took its place. Tests read it.
+    public private(set) var anchorsMoved = 0
+
+    /// A screen shows the window from each of `anchors` on (after each change it shows). Once a
+    /// lease is ended (`endLease`), a late call for it changes nothing.
+    public func setLease(_ lease: UUID, anchors: [String]) {
+        guard !endedLeases.contains(lease) else { return }
+        if leases[lease] != anchors { leases[lease] = anchors }
+        leaseLoadCounts[lease] = earlierLoads
+    }
+
+    /// The screen closed: its pages are let go unless another screen shows them. Safe to call
+    /// more than once (the screen's teardown, then its deinit).
+    public func endLease(_ lease: UUID) {
+        guard !endedLeases.contains(lease) else { return }
+        endedLeases.insert(lease)
+        leaseLoadCounts.removeValue(forKey: lease)
+        guard leases.removeValue(forKey: lease) != nil else { return }
+        cutToLeases()
+    }
+
+    /// The anchors that hold the window, for tests.
+    var leaseAnchorsForTests: [UUID: [String]] { leases }
+
+    /// Reads one more page of older messages, up to the cap. Returns when they are in `messages`.
+    /// The loaded page is protected from another screen's cut until every lease that existed when
+    /// it was read has been set again after it (`cutToLeases`).
     public func loadEarlier() async {
-        guard hasEarlier else { return }
-        limit += Self.pageSize
-        await load()
+        guard hasEarlier, limit < capacity else { return }
+        limit = min(capacity, limit + Self.pageSize)
+        earlierLoads += 1
+        // A read of the smaller window still on its way never shows: it would take the rows asked for.
+        lastVoidRead = generation
+        if await load() { earlierLoads += 1 }
+    }
+
+    /// Back at the newest message after reading far up: the earlier pages are let go, so each
+    /// change reads and shows one page again, not the whole way up (chat-send-scroll lane). They
+    /// come back a page at a time, as before.
+    /// The window is cut here and now, on the main actor, while the person is at the newest
+    /// message (a read would answer later, when they may have gone back up into those pages); a
+    /// read of the new limit follows, and any read still on its way for the old one loses to it.
+    /// The cut is where the last read said one page begins (a page counts stored rows: a run of
+    /// photo changes is one item, joins and key changes are none), so the read that follows holds
+    /// every row kept; it can only add, above them, a notice the cut left out.
+    /// `lease`: the screen at its newest message. Its anchor goes to the newest page, and the
+    /// window is cut to what every screen still shows: nothing, while another shows older pages or
+    /// was last set before the latest `loadEarlier` (the cut is skipped and happens at a later
+    /// `dropEarlier`).
+    public func dropEarlier(lease: UUID) {
+        guard !endedLeases.contains(lease) else { return }
+        leases[lease] = []
+        leaseLoadCounts[lease] = earlierLoads
+        cutToLeases()
+    }
+
+    /// The most the window holds, in stored rows (`FixedChoices.messagesThreadCap`).
+    public nonisolated static var cap: Int { FixedChoices.messagesThreadCap }
+    /// This thread's cap: a test's smaller one, so it reaches it with a few pages.
+    private var capacity: Int {
+        #if DEBUG
+        if let capForTests { return capForTests }
+        #endif
+        return Self.cap
+    }
+    #if DEBUG
+    @ObservationIgnored var capForTests: Int?
+    #endif
+
+    /// Cuts the window back to its newest page when no screen shows anything older: every
+    /// anchor is in that page (found by id, from the end: the main actor walks a page, not the
+    /// window), and every open lease was set after the latest `loadEarlier` (so another screen's
+    /// cut cannot drop a page before the requester measures it and sets its new lease). An anchor
+    /// not in the window at all holds it too, until a read places it.
+    private func cutToLeases() {
+        guard limit > Self.pageSize else { return }
+        guard leases.keys.allSatisfy({ (leaseLoadCounts[$0] ?? 0) >= earlierLoads }) else { return }
+        let anchors = leases.values.joined()
+        guard !anchors.isEmpty else { return dropEarlier() }
+        let window = storedMessages
+        guard let newestPage, let start = window.lastIndex(where: { $0.id == newestPage }) else { return }
+        let page = Set(window[start...].lazy.map(\.id))
+        if anchors.allSatisfy({ page.contains($0) }) { dropEarlier() }
+    }
+
+    private func dropEarlier() {
+        guard limit > Self.pageSize else { return }
+        limit = Self.pageSize
+        // Found from the end (it is a page from it), and the pages let go off the main actor: the
+        // cut costs the main actor the page it keeps, not the 3,000 messages read (class A of the
+        // chat-send-scroll lane: it walked and freed them here).
+        if let newestPage, let first = messages.lastIndex(where: { $0.id == newestPage }), first > 0 {
+            let all = messages
+            messages = Array(all[first...])
+            storedCount = max(0, storedCount - first)
+            releaseOffMain(all)
+            hasEarlier = true
+        }
+        // A read of the old limit still on its way would put the pages back: it never shows.
+        lastVoidRead = generation
+        reload()
     }
 
     public func message(_ id: String) -> MessageItem? { messages.first { $0.id == id } }
@@ -855,29 +1240,45 @@ public final class MessagesThread {
 
     func insertOptimistic(_ item: MessageItem) {
         optimistic.append(item)
-        messages.append(item)
+        showOptimistic()
     }
 
     /// A send the store did not take: its bubble says "Not Delivered", and Retry stores it again.
     func markUnsaved(_ id: String, message: OutgoingMessage, sentAt: Date) {
-        unsaved[id] = (message, sentAt)
         guard let i = optimistic.firstIndex(where: { $0.id == id }) else { return }
+        unsaved[id] = (message, sentAt)
         optimistic[i].delivery = .failed
-        if let j = messages.firstIndex(where: { $0.id == id }) { messages[j].delivery = .failed }
+        showOptimistic()
     }
 
     /// The unsaved send behind a "Not Delivered" bubble, taken for a Retry or a Cancel. Its
     /// bubble goes back to "Sending".
     func takeUnsaved(_ id: String) -> (message: OutgoingMessage, sentAt: Date)? {
         guard let entry = unsaved.removeValue(forKey: id) else { return nil }
-        if let i = optimistic.firstIndex(where: { $0.id == id }) { optimistic[i].delivery = .sending }
-        if let j = messages.firstIndex(where: { $0.id == id }) { messages[j].delivery = .sending }
+        if let i = optimistic.firstIndex(where: { $0.id == id }) {
+            optimistic[i].delivery = .sending
+            showOptimistic()
+        }
         return entry
     }
 
     func dropOptimistic(_ id: String) {
+        unsaved.removeValue(forKey: id)
+        guard optimistic.contains(where: { $0.id == id }) else {
+            // The store has it already: out of the window here (a rare Cancel that raced the store).
+            if let index = storedMessages.firstIndex(where: { $0.id == id }) {
+                changeMessages { list in _ = list.remove(at: index) }
+                if index < storedCount { storedCount -= 1 }
+            }
+            return
+        }
         optimistic.removeAll { $0.id == id }
-        messages.removeAll { $0.id == id }
+        showOptimistic()
+    }
+
+    func dropOptimisticIfPending(_ id: String) {
+        guard optimistic.contains(where: { $0.id == id }) else { return }
+        dropOptimistic(id)
     }
 
     /// A reply's quote before the store has it: hidden as its marked target is, so covering the
@@ -886,24 +1287,226 @@ public final class MessagesThread {
         message(id).map { .init(messageID: id, sender: $0.sender, text: $0.text, isHidden: $0.isHidden) }
     }
 
-    /// Reads the window again and waits for it. False when a newer read started meanwhile, so
-    /// what `messages` holds is not yet this read's.
+    /// Reads the window again and waits for it. True when `messages` holds this read's answer or a
+    /// newer one's; false when a newer read is still on its way, or the window's size changed.
     func refresh() async -> Bool { await load() }
 
+    /// Whether two windows share one array (no compare of their messages).
+    private static func sameStorage(_ a: [MessageItem], _ b: [MessageItem]) -> Bool {
+        a.count == b.count && a.withUnsafeBufferPointer { a in b.withUnsafeBufferPointer { b in a.baseAddress == b.baseAddress } }
+    }
+
     @discardableResult
+    /// Where each screen's anchors stand in a read (`leases`), by the store's order: the window
+    /// before the read (`before`) says which messages came after an anchor. In the read: it
+    /// stays. Gone, with the next newer message that is still there found past the read's first
+    /// (or the read is the whole history): it went (deleted for everyone, an expired hidden
+    /// message), and that next newer takes its place, in this read. Gone, with that message the
+    /// read's first or not in it: it slid out above, as messages came in; `slid`, and the anchor
+    /// gives way to the oldest message read if no more may be read. `cameIn`: how many came in
+    /// after the newest message of `before` that is still there.
+    nonisolated static func checkAnchors(
+        _ anchors: [UUID: [String]], in items: [MessageItem], hasEarlier: Bool, before: [MessageItem]
+    ) -> (slid: Bool, moved: [UUID: [String]], cameIn: Int) {
+        guard let first = items.first else { return (false, [:], 0) }
+        var index: [String: Int] = [:]
+        index.reserveCapacity(items.count)
+        for (position, item) in items.enumerated() { index[item.id] = position }
+        var cameIn = Self.pageSize
+        for item in before.reversed() {
+            if let position = index[item.id] {
+                cameIn = items.count - 1 - position
+                break
+            }
+        }
+        var wanted: Set<String> = []
+        for list in anchors.values { wanted.formUnion(list) }
+        var was: [String: Int] = [:]
+        for (position, item) in before.enumerated() where wanted.contains(item.id) && index[item.id] == nil { was[item.id] = position }
+        var slid = false
+        var moved: [UUID: [String]] = [:]
+        for (lease, list) in anchors {
+            var changed = list
+            for (slot, id) in list.enumerated() where index[id] == nil {
+                // The next newer message of the window before that is still in the read.
+                var next: Int?
+                if let start = was[id] {
+                    for item in before[(start + 1)...] {
+                        if let position = index[item.id] {
+                            next = position
+                            break
+                        }
+                    }
+                }
+                if let next, next > 0 || !hasEarlier {
+                    changed[slot] = items[next].id
+                } else if !hasEarlier {
+                    changed[slot] = first.id
+                } else {
+                    slid = true
+                    changed[slot] = first.id
+                }
+            }
+            if changed != list { moved[lease] = changed }
+        }
+        return (slid, moved, cameIn)
+    }
+
     private func load() async -> Bool {
         generation += 1
         let mine = generation
-        let page = await backend.messages(conversationID: conversationID, limit: limit)
-        // A newer read started meanwhile: its answer wins.
-        guard mine == generation else { return false }
-        // An optimistic bubble stays until the store has it.
-        let stored = Set(page.items.map(\.id))
-        optimistic.removeAll { stored.contains($0.id) }
-        let merged = page.items + optimistic
-        if messages != merged { messages = merged }
+        #if DEBUG
+        var mainStart: ContinuousClock.Instant?
+        defer { finishMainSlice(&mainStart) }
+        #endif
+        var read = await backend.messages(conversationID: conversationID, limit: limit)
+        #if DEBUG
+        mainStart = ContinuousClock.now
+        #endif
+        // Every screen's oldest message stays in the window (`leases`): one that slid out (messages
+        // came in since the last read) is read again, a page larger, a bounded number of times;
+        // one deleted gives way to the next newer; past the cap or the rereads, an anchor gives
+        // way to the oldest message read. Worked out off the main actor.
+        var rereads = 0
+        while mine > shownRead, mine > lastVoidRead {
+            let anchors = leases.filter { !$0.value.isEmpty }
+            guard !anchors.isEmpty else { break }
+            let items = read.items, hasEarlier = read.hasEarlier, before = storedMessages
+            #if DEBUG
+            finishMainSlice(&mainStart)
+            #endif
+            let check = await Task.detached(priority: .userInitiated) {
+                Self.checkAnchors(anchors, in: items, hasEarlier: hasEarlier, before: before)
+            }.value
+            #if DEBUG
+            await anchorsCheckedForTests?()
+            mainStart = ContinuousClock.now
+            #endif
+            // The window changed while the check ran (a cut, a page more, a newer read shown): this
+            // read never shows, so it neither grows the window nor moves an anchor (Codex review
+            // on 72a3e659d).
+            guard mine > shownRead, mine > lastVoidRead else { break }
+            if check.slid, rereads < FixedChoices.messagesLeaseRereads, limit < capacity {
+                // First by as many as came in (the window then holds what it did, and them), then
+                // a page more.
+                limit = min(capacity, limit + (rereads == 0 ? max(1, check.cameIn) : Self.pageSize))
+                rereads += 1
+                releaseOffMain(read)
+                #if DEBUG
+                finishMainSlice(&mainStart)
+                #endif
+                read = await backend.messages(conversationID: conversationID, limit: limit)
+                #if DEBUG
+                mainStart = ContinuousClock.now
+                #endif
+                continue
+            }
+            // Only a lease as the check saw it: a screen that moved its own since keeps its word.
+            for (lease, list) in check.moved where leases[lease] == anchors[lease] {
+                leases[lease] = list
+                anchorsMoved += 1
+            }
+            break
+        }
+        let page = read
+        // A newer read already showed, or the window's size changed since this one began: it
+        // never shows (and its page, as long as the history, goes off the main actor).
+        guard mine > shownRead, mine > lastVoidRead else {
+            releaseOffMain(page)
+            return shownRead >= mine
+        }
+        if let derive {
+            // Off the main actor: which waiting bubbles the store has now, the window, whether it
+            // changed (a compare that walks it when an edit is near the end), and what the screen
+            // makes of it. The main actor only puts the results in place.
+            while true {
+                let previous = messages, last = derived, lastVersion = derivedVersion, optimisticBefore = optimistic
+                #if DEBUG
+                finishMainSlice(&mainStart)
+                #endif
+                let (stillWaiting, merged, changed, output) = await Task.detached(priority: .userInitiated) {
+                    // An optimistic bubble stays until the store has it.
+                    var stillWaiting = optimisticBefore
+                    if !stillWaiting.isEmpty {
+                        let stored = Set(page.items.map(\.id))
+                        stillWaiting.removeAll { stored.contains($0.id) }
+                    }
+                    let merged = stillWaiting.isEmpty ? page.items : page.items + stillWaiting
+                    let changed = previous != merged
+                    let stale = last.map { $0.items != merged } ?? true
+                    return (stillWaiting, merged, changed, stale ? derive(merged, last) : nil)
+                }.value
+                #if DEBUG
+                await readAnsweredForTests?()
+                mainStart = ContinuousClock.now
+                #endif
+                guard mine > shownRead, mine > lastVoidRead else {
+                    // A newer read showed meanwhile: this one's page, window and conversion, and the
+                    // window and conversion it began from, as long as the history, go off the
+                    // main actor too (Codex reviews on aa347c39c, c532467f0 and 9931d0444).
+                    releaseOffMain((page, merged, output, previous, last))
+                    return shownRead >= mine
+                }
+                // The compare and the conversion were made from what showed when this read began.
+                // An older read that showed meanwhile, or a send or its failure here, moved that:
+                // they are made again from what shows now, off the main actor (Codex review on
+                // 9931d0444: after an older read showed a reaction, a newer one that saw it gone
+                // found "nothing changed" and left it). Storage, not contents: a change here
+                // copies the window, since `previous` holds it.
+                guard Self.sameStorage(messages, previous), derivedVersion == lastVersion else {
+                    releaseOffMain((merged, output, previous, last))
+                    continue
+                }
+                if optimistic != optimisticBefore {
+                    // A send (or its failure) since this read began: the bubbles the store has go,
+                    // the new one stays. Past `FixedChoices.messagesMeasureOnMainLimit`, made again
+                    // off the main actor with it (a send never makes the main actor copy the window).
+                    let stored = Set(optimisticBefore.lazy.map(\.id)).subtracting(stillWaiting.lazy.map(\.id))
+                    optimistic.removeAll { stored.contains($0.id) }
+                    if merged.count > FixedChoices.messagesMeasureOnMainLimit {
+                        releaseOffMain((merged, output, previous, last))
+                        continue
+                    }
+                    messages = optimistic.isEmpty ? page.items : page.items + optimistic
+                    storedCount = page.items.count
+                    shownOptimistic = optimistic
+                    if let output { derived = Derived(items: merged, output: output) }
+                } else {
+                    optimistic = stillWaiting
+                    storedCount = page.items.count
+                    shownOptimistic = stillWaiting
+                    if changed {
+                        // The same array in both: the screen finds its messages made, in a step.
+                        messages = merged
+                        if let output { derived = Derived(items: merged, output: output) }
+                    } else if let output {
+                        derived = Derived(items: previous, output: output)
+                    }
+                }
+                // The window and the screen's messages just replaced, and the page and window this
+                // read made (kept, or not when nothing changed or a send came meanwhile), are as
+                // long as the history: their last references go off the main actor, so a message
+                // coming in never frees a history's worth on it (Codex reviews on 3ed2fb811 and
+                // c532467f0). What is kept is already held twice (`messages` and `derived`), so
+                // this hold for a moment copies nothing more on a send.
+                releaseOffMain((previous, last, page, merged, output))
+                break
+            }
+        } else {
+            // An optimistic bubble stays until the store has it.
+            if !optimistic.isEmpty {
+                let stored = Set(page.items.map(\.id))
+                optimistic.removeAll { stored.contains($0.id) }
+            }
+            let merged = optimistic.isEmpty ? page.items : page.items + optimistic
+            if messages != merged { messages = merged }
+            storedCount = page.items.count
+            shownOptimistic = optimistic
+        }
+        shownRead = mine
         if hasEarlier != page.hasEarlier { hasEarlier = page.hasEarlier }
         if latestSeq != page.latestSeq { latestSeq = page.latestSeq }
+        newestPage = page.newestPage
         if !isLoaded { isLoaded = true }
         return true
     }

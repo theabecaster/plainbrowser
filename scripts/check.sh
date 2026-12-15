@@ -1,18 +1,20 @@
 #!/bin/zsh
 # The one command for testing a change (docs/testing.md). It picks the tests your change needs
-# and runs them on a test Mac through the shared job queue, in one job.
+# and runs them on a test Mac (or this Mac, with --host local) through the shared job queue, in one job.
 #
 #   scripts/check.sh              tier 1, every fix round: the package test targets and UI tests
 #                                 the change touches (git diff dev...HEAD plus uncommitted files)
 #   scripts/check.sh --merge      tier 2, before merging into dev: all package tests (macOS and an
 #                                 iOS simulator), the Check plan on the iPhone 17 and iPhone Duo,
 #                                 and the Wide tests the change touches on an iPad
-#   scripts/check.sh --all        tier 3, nightly and before TestFlight: everything, slow tests too
+#   scripts/check.sh --all        tier 3, nightly and before TestFlight: everything, slow tests too,
+#                                 and the countdown model at its full cap as a second job: build
+#                                 kind, on test Mac 2 (PLAIN_COUNTDOWN_HOST to change it)
 #
 #   --wide          tier 1 also runs the Wide tests the change touches (iPad simulator)
 #   --dry-run       print what would run, and why; run nothing
-#   --host <name>   the test Mac: an alias from PLAIN_BUILD_HOSTS in scripts/local.env (mac1, mac2)
-#                   or its ssh name; default PLAIN_TEST_HOST, else the first test Mac
+#   --host <name>   a test Mac alias from PLAIN_BUILD_HOSTS (mac1, mac2), its ssh name, or local
+#                   (this Mac, through the queue); default PLAIN_TEST_HOST, else the first test Mac
 #   --base <ref>    compare with this instead of dev
 #   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt and
 #                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), and run the job
@@ -78,6 +80,8 @@ if ! python3 scripts/lib/check_select.py --lint; then
 fi
 # Fixed sleeps in tests only go down: a sleep before a check fails on a loaded test Mac.
 python3 scripts/lib/test_sleeps.py || exit 2
+# Site-setting stores and LiveBrowsingDataClearer in tests must not share NotificationCenter.default.
+python3 scripts/lib/test_notices.py || exit 2
 # Deferred work in PlainKit and Plain must change the side pane only with `cause: .late(...)`.
 pane_lint_start=$(date +%s)
 python3 scripts/lib/pane_gate_lint.py || exit 2
@@ -109,10 +113,14 @@ if (( lint )); then
   print "check lint: ok"; exit 0
 fi
 
-# host: the test Mac's alias, for what this prints and the queue; ssh_host: what rsync gets.
+# host: a test Mac's alias or local (this Mac, through the queue); ssh_host: what rsync gets.
 if [[ -z $host ]]; then hosts=$(build_hosts) || exit 2; host=${${(f)hosts}[1]%% *}; fi
-resolved=$(build_host $host) || { print -u2 "check.sh: --host is a test Mac (never this Mac)"; exit 2; }
-host=${resolved%% *} ssh_host=${resolved#* }
+if [[ $host == local ]]; then
+  ssh_host=""
+else
+  resolved=$(build_host $host) || { print -u2 "check.sh: --host is a test Mac or local"; exit 2; }
+  host=${resolved%% *} ssh_host=${resolved#* }
+fi
 lane=${PLAIN_LANE:-${ROOT:t}}
 [[ $lane =~ '^[A-Za-z0-9._-]+$' ]] || { print -u2 "check.sh: PLAIN_LANE must be letters, digits, . _ -"; exit 2; }
 
@@ -155,24 +163,37 @@ if [[ -n ${PLAIN_XCODEBUILD_IDLE:-} ]]; then
   fi
   xcb_idle_env="PLAIN_XCODEBUILD_IDLE=$PLAIN_XCODEBUILD_IDLE "
 fi
-cmd="print -r -- \"plain-check tree \$(git rev-parse 'HEAD^{tree}' 2>/dev/null)\"; rm -rf build/test && mkdir -p build/test && rc=0"
+if [[ $host == local ]]; then
+  # Local jobs run in this checkout with no snapshot commit: record the commit tree only when the
+  # worktree is clean, so dirty local runs are never recorded for --status.
+  tree_cmd='s=$(git status --porcelain 2>/dev/null) && [[ -z $s ]] && git rev-parse '\''HEAD^{tree}'\'' 2>/dev/null || print dirty'
+else
+  tree_cmd="git rev-parse 'HEAD^{tree}' 2>/dev/null"
+fi
+cmd="print -r -- \"plain-check tree \$($tree_cmd)\"; rm -rf build/test && mkdir -p build/test && rc=0"
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   args=(${(qq)${(f)"$(jq -r '.[]' <<<$r)"}})
   cmd+="; ${sim_reset_env}${xcb_idle_env}scripts/test.sh ${(j: :)args} || rc=1"
 done
 cmd+='; exit $rc'
 # The job's kind for the queue: build when no run starts a simulator (macOS package tests only),
-# so it may take a test Mac's build-only slot (PLAIN_SIM_SLOTS; docs/testing.md).
+# so it may take a host's build-only slot (PLAIN_SIM_SLOTS, e.g. mac2=1, local=1; docs/testing.md).
 jobkind=build
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   jq -e 'index("--no-ui") != null and index("--package-ios") == null' <<<$r >/dev/null || jobkind=sim
 done
+
+# Tier 3 only: the countdown model at its full cap (about an hour, docs/testing.md, "The countdown
+# model") as its own build job pinned to test Mac 2, so it never holds a simulator slot or this Mac.
+cd_host=${PLAIN_COUNTDOWN_HOST:-mac2}
+cd_cmd='cd Packages/PlainKit && PLAIN_COUNTDOWN_MODEL=full swift test --filter CountdownModelTests'
 
 if (( dry )); then
   print "why:"
   jq -r '.reasons[] | "  " + .' <<<$plan
   print "job on $host, lane $lane, kind ${PLAIN_REMOTE_KIND:-$jobkind}:"
   print -r -- "  $cmd"
+  (( tier == 3 )) && print "countdown model, full cap: a build job on $cd_host, lane $lane-countdown"
   exit 0
 fi
 if [[ $(jq '.runs | length' <<<$plan) == 0 ]]; then
@@ -189,9 +210,22 @@ queue=(zsh $HOME/.claude/scripts/plain-remote.zsh)
 start=$SECONDS
 rc=0
 joblog=$(mktemp -t plain-check)
-trap 'rm -f $joblog' EXIT
+cdlog=$(mktemp -t plain-check-countdown)
+cd_pid=""
+trap 'rm -f $joblog $cdlog; [[ -n $cd_pid ]] && kill $cd_pid 2>/dev/null' EXIT
+if (( tier == 3 )); then
+  print "check: countdown model, full cap: its own build job on $cd_host (lane $lane-countdown)"
+  PLAIN_REMOTE_KIND=build $queue $cd_host $lane-countdown "$cd_cmd" > $cdlog 2>&1 &
+  cd_pid=$!
+fi
 # The queue's status, not tee's (and not that of a `|| true`, which would reset pipestatus).
 PLAIN_REMOTE_KIND=${PLAIN_REMOTE_KIND:-$jobkind} $queue $host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
+if [[ -n $cd_pid ]]; then
+  cd_rc=0
+  wait $cd_pid || cd_rc=$?
+  cd_pid=""
+  (( cd_rc )) && rc=1
+fi
 lane_tree=$(sed -n 's/^plain-check tree //p' $joblog | head -1)
 took=$(( SECONDS - start ))
 
@@ -199,9 +233,22 @@ out=build/check/$(date +%Y%m%d-%H%M%S)
 mkdir -p $out
 excl=(--exclude '*.xcresult')
 (( rc )) && excl=()
-rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
-  || print -u2 "check.sh: could not copy the results from $host:plain-lanes/$lane/build/test"
+if [[ $host == local ]]; then
+  rsync -a $excl build/test/ "$out/" 2>/dev/null \
+    || print -u2 "check.sh: could not copy the results from build/test"
+else
+  rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
+    || print -u2 "check.sh: could not copy the results from $host:plain-lanes/$lane/build/test"
+fi
 ln -sfn ${out:t} build/check/latest
+if (( tier == 3 )); then
+  cp $cdlog $out/countdown-full.log
+  if (( cd_rc )); then
+    print "FAIL countdown model, full cap on $cd_host (exit $cd_rc): $out/countdown-full.log" >> $out/summary.txt
+  else
+    print "PASS countdown model, full cap on $cd_host" >> $out/summary.txt
+  fi
+fi
 if [[ -s $out/flaky.txt ]]; then
   sed "s/^/$(date +%Y-%m-%dT%H:%M) $lane $(git rev-parse --short HEAD) /" $out/flaky.txt >> build/flaky.log
 fi
@@ -234,6 +281,12 @@ print
 [[ -f $out/summary.txt ]] && grep -E '^(FAIL|FLAKY|SKIPPED)|^  ' $out/summary.txt || true
 print "check: ${(U)result} (tier $tier) in $(( took / 60 ))m $(( took % 60 ))s on $host"
 print "  results: $out (summary.txt, logs$( (( rc )) && print ", result bundles"))"
-(( rc )) || print "  result bundles: on $host, ~/plain-lanes/$lane/build/test/"
+if (( ! rc )); then
+  if [[ $host == local ]]; then
+    print "  result bundles: build/test/"
+  else
+    print "  result bundles: on $host, ~/plain-lanes/$lane/build/test/"
+  fi
+fi
 [[ $result == flaky ]] && print "  flaky tests are logged in build/flaky.log; one that flakes twice in a week goes in PlainUITests/quarantine.txt"
 exit $rc

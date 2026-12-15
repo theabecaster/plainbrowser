@@ -7,14 +7,13 @@ package devices
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -59,12 +58,55 @@ type Service struct {
 	Stream        StreamConfig
 	// History caps the history log's size (zero: the defaults, history_log.go).
 	History HistoryCaps
+	// Broadcast manages channels and sends on them. Nil: Push's, when it
+	// implements apns.Broadcaster.
+	Broadcast apns.Broadcaster
 	// OnReplaced runs after an account-key replacement commits (it wakes
 	// the start_fresh_mail job); nil: nothing.
 	OnReplaced func()
 	// ReportStored is called after a report commits (the alert job's
 	// wake). It must not block. Nil: nothing.
 	ReportStored func()
+	// CountdownPublishConcurrency caps how many countdown publish calls may
+	// hold a session advisory lock (and pooled DB connection) across an
+	// outside APNs call at once. Zero defaults to max(1, min(poolMax/4, poolMax-2))
+	// and runtime clamping never exceeds poolMax-2 (for poolMax > 2) so the
+	// scheduler's job-lock connection plus at least one normal query keep
+	// headroom.
+	CountdownPublishConcurrency int
+	countdownPublishSemOnce     sync.Once
+	countdownPublishSem         chan struct{}
+	// countdownStartBeforeTargets, when set by internal tests, runs right
+	// before runCountdownStart's per-target publish loop (outside any publish
+	// lock).
+	countdownStartBeforeTargets func(ctx context.Context, key string)
+	// countdownPurgeBeforeSend, when set by internal tests, runs after
+	// runCountdownPurge reads the channel row and before entering its
+	// publish-locked calls (outside any publish lock).
+	countdownPurgeBeforeSend func(ctx context.Context, chanID int64)
+	// countdownCallTimeoutOverride, when > 0 in internal tests, overrides
+	// countdownCallTimeout for outside APNs calls.
+	countdownCallTimeoutOverride time.Duration
+	// countdownPutPushAfterRowLock, when set by internal tests, runs inside
+	// HandlePutPush's transaction right after locking affected countdowns rows.
+	countdownPutPushAfterRowLock func(ctx context.Context, keys []string)
+	// countdownPutPushSkipUnlockedCheck, when set by internal tests, skips
+	// HandlePutPush's post-update hasUnlockedTargetCountdowns restart check so
+	// tests can isolate lockTargetCountdownsForDevices from its secondary
+	// restart defence.
+	countdownPutPushSkipUnlockedCheck bool
+	// countdownStartAfterRowLock, when set by internal tests, runs inside
+	// sendCountdownStartOne's fence transaction right after locking the
+	// countdowns row FOR UPDATE.
+	countdownStartAfterRowLock func(ctx context.Context, key string)
+	// countdownStartBeforePreliminaryOutcome, when set by internal tests, runs
+	// right before runCountdownStart records preliminary triage outcomes
+	// ('ineligible', 'no_token', 'no_tag').
+	countdownStartBeforePreliminaryOutcome func(ctx context.Context, key string)
+	// countdownStartBeforeRejectOutcome, when set by internal tests, runs
+	// right before recording a non-retryable channel refusal outcome in
+	// runCountdownStart.
+	countdownStartBeforeRejectOutcome func(ctx context.Context, key string)
 }
 
 var b64 = base64.RawURLEncoding.Strict()
@@ -140,16 +182,20 @@ type identity struct {
 // exclusive to publish), then the row. That serializes a first enrollment
 // with a commit that adds the account to a conversation.
 func lockIdentity(ctx context.Context, tx pgx.Tx, account ids.ID, forUpdate bool) (*identity, error) {
-	mode, gate := " FOR SHARE", `SELECT pg_advisory_xact_lock_shared($1)`
+	mode := " FOR SHARE"
+	var err error
 	if forUpdate {
-		mode, gate = " FOR UPDATE", `SELECT pg_advisory_xact_lock($1)`
+		mode = " FOR UPDATE"
+		err = db.XactLockKey(ctx, tx, identityGate(account))
+	} else {
+		err = db.XactLockKeyShared(ctx, tx, identityGate(account))
 	}
-	if _, err := tx.Exec(ctx, gate, identityGate(account)); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	var id identity
 	var version int64
-	err := tx.QueryRow(ctx, `SELECT account_key, list_version, list_hash, deleted_at IS NOT NULL
+	err = tx.QueryRow(ctx, `SELECT account_key, list_version, list_hash, deleted_at IS NOT NULL
 		FROM account_identity WHERE account_id = $1`+mode, account).Scan(&id.Key, &version, &id.Hash, &id.Deleted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -160,8 +206,7 @@ func lockIdentity(ctx context.Context, tx pgx.Tx, account ids.ID, forUpdate bool
 
 // identityGate is the advisory lock key of an account's lock 3.
 func identityGate(account ids.ID) int64 {
-	h := sha256.Sum256(append([]byte("plain.identity\x00"), account[:]...))
-	return int64(binary.BigEndian.Uint64(h[:8]))
+	return db.AdvisoryKey(db.AdvisoryPrefixIdentity, account[:])
 }
 
 func currentList(ctx context.Context, q db.Querier, account ids.ID, version uint64) (dl, sig []byte, err error) {
@@ -536,6 +581,10 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 // token and queue deleted. column is removed_at (a list removed them) or
 // signed_out_at (their session ended).
 func (s *Service) endDevices(ctx context.Context, tx pgx.Tx, devices []ids.ID, column string, now time.Time) error {
+	return s.endDevicesOpts(ctx, tx, devices, column, now, true)
+}
+
+func (s *Service) endDevicesOpts(ctx context.Context, tx pgx.Tx, devices []ids.ID, column string, now time.Time, lockCountdowns bool) error {
 	if len(devices) == 0 {
 		return nil
 	}
@@ -547,6 +596,14 @@ func (s *Service) endDevices(ctx context.Context, tx pgx.Tx, devices []ids.ID, c
 	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, sorted); err != nil {
 		return err
+	}
+	if lockCountdowns {
+		// Plan §13.5 "The start's fence": lock affected countdowns rows in
+		// ascending key order before clearing devices' tokens or marking them
+		// signed out/removed.
+		if _, err := lockTargetCountdownsForDevices(ctx, tx, sorted); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE prekeys p SET retired_at = $2,
 			watermark = coalesce((SELECT last_q FROM device_queues q WHERE q.device_id = p.device_id), 0)
@@ -574,8 +631,8 @@ func (s *Service) endDevices(ctx context.Context, tx pgx.Tx, devices []ids.ID, c
 	if column == "removed_at" {
 		set = `removed_at = $2, in_list = false`
 	}
-	_, err := tx.Exec(ctx, `UPDATE devices SET `+set+`, push_token = NULL, push_environment = NULL, push_secret = NULL
-		WHERE device_id = ANY($1)`, sorted, now)
+	_, err := tx.Exec(ctx, `UPDATE devices SET `+set+`, push_token = NULL, push_environment = NULL, push_secret = NULL,
+		activity_token = NULL, activity_token_at = NULL, activity_tag = NULL WHERE device_id = ANY($1)`, sorted, now)
 	return err
 }
 
@@ -743,8 +800,73 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, devices []ids.ID, row 
 	}); err != nil {
 		return nil, err
 	}
-	for d := range numbers {
-		if _, err := tx.Exec(ctx, `SELECT pg_notify('queue', $1)`, d.String()); err != nil {
+	if len(numbers) > 0 {
+		notify := make([]string, 0, len(numbers))
+		for d := range numbers {
+			notify = append(notify, d.String())
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_notify('queue', d) FROM unnest($1::text[]) AS d`, notify); err != nil {
+			return nil, err
+		}
+	}
+	return numbers, nil
+}
+
+// enqueueItem is one per-device body for enqueueMany.
+type enqueueItem struct {
+	Device ids.ID
+	Body   map[string]any
+}
+
+// enqueueMany appends one row with a per-device body to each distinct
+// device's queue, sharing Kind, At, Conversation, Seq and Sender. Lock 5
+// is taken in ascending device id order.
+func (s *Service) enqueueMany(ctx context.Context, tx pgx.Tx, meta Row, items []enqueueItem) (map[ids.ID]int64, error) {
+	numbers := map[ids.ID]int64{}
+	if len(items) == 0 {
+		return numbers, nil
+	}
+	sorted := append([]enqueueItem(nil), items...)
+	sort.Slice(sorted, func(i, j int) bool { return string(sorted[i].Device[:]) < string(sorted[j].Device[:]) })
+	devs := make([]ids.ID, len(sorted))
+	bodies := make([]string, len(sorted))
+	for i, it := range sorted {
+		raw, err := json.Marshal(it.Body)
+		if err != nil {
+			return nil, err
+		}
+		devs[i] = it.Device
+		bodies[i] = string(raw)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, devs); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `WITH pairs AS (
+			SELECT device_id, body FROM unnest($1::uuid[], $2::text[]) AS t(device_id, body)),
+		n AS (
+			UPDATE device_queues dq SET last_q = dq.last_q + 1 FROM pairs p
+			WHERE dq.device_id = p.device_id RETURNING dq.device_id, dq.last_q, p.body)
+		INSERT INTO queue_rows (device_id, q, kind, at, conversation_id, seq, sender_account, body)
+		SELECT device_id, last_q, $3, $4, $5, $6, $7, body::jsonb FROM n
+		RETURNING device_id, q`,
+		devs, bodies, meta.Kind, meta.At, meta.Conversation, meta.Seq, meta.Sender)
+	if err != nil {
+		return nil, err
+	}
+	var d ids.ID
+	var q int64
+	if _, err := pgx.ForEachRow(rows, []any{&d, &q}, func() error {
+		numbers[d] = q
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if len(numbers) > 0 {
+		notify := make([]string, 0, len(numbers))
+		for d := range numbers {
+			notify = append(notify, d.String())
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_notify('queue', d) FROM unnest($1::text[]) AS d`, notify); err != nil {
 			return nil, err
 		}
 	}
@@ -818,7 +940,14 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, own); err != nil {
 		return err
 	}
-	if err := s.endDevices(ctx, tx, own, "signed_out_at", now); err != nil {
+	// Countdowns (plan §5.3, §13.5 row 9 & "The start's fence", P10): lock
+	// channel -> publish -> countdowns (both sender and own target keys in one
+	// ascending key order) -> countdown_channels before endDevices updates the
+	// account's devices rows, so no lock order inversion occurs.
+	if err := deleteAccountCountdownsWithTargets(ctx, tx, account, own, now); err != nil {
+		return err
+	}
+	if err := s.endDevicesOpts(ctx, tx, own, "signed_out_at", now, false); err != nil {
 		return err
 	}
 	// Withdraw what it sent: every envelope row it sent that still sits in

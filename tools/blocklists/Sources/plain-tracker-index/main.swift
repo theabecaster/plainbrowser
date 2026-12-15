@@ -176,6 +176,17 @@ func run() throws {
     // A host blocked outright needs no other line.
     for (host, rules) in rulesByHost where rules.contains("") { rulesByHost[host] = [""] }
     let trackers = Set(rulesByHost.keys)
+    var trackerParents = Set<String>()
+    for tracker in trackers {
+        var index = tracker.startIndex
+        while let dot = tracker[index...].firstIndex(of: ".") {
+            let next = tracker.index(after: dot)
+            if next < tracker.endIndex {
+                trackerParents.insert(String(tracker[next...]))
+            }
+            index = next
+        }
+    }
 
     var exceptions = Set<Exception>()
     for trigger in exceptionRules {
@@ -183,7 +194,7 @@ func run() throws {
         if let host = anchored?.host {
             // A tracker host or a parent of it (the exception reaches its subdomains), or a child.
             let related = parents(of: host).contains(where: trackers.contains)
-                || trackers.contains(where: { $0.hasSuffix("." + host) })
+                || trackerParents.contains(host)
             guard related else { continue }
         }
         exceptions.insert(Exception(

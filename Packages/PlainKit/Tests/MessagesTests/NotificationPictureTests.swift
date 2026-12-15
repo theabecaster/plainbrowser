@@ -22,6 +22,10 @@ import UniformTypeIdentifiers
         return o
     }
 
+    static func mediaBody(_ items: [[String: Any]] = [ref()], text: String? = nil) -> Data {
+        BodyEncoder.media(items, text: text)
+    }
+
     func plan(_ w: World, _ body: Data) async throws -> NotificationPlan {
         let json = try #require(String(data: body, encoding: .utf8))
         guard case .show(let plan) = await w.decide(w.push(try w.seal(json, from: w.ana, in: w.dm), k: "m", conversation: w.dm)) else {

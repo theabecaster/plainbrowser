@@ -46,6 +46,18 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     var releaseVelocity: CGFloat?
     /// Counts Reduce Motion crossfades, so only the newest one finishes a close.
     var crossfades = 0
+    /// A touch began on an editable text input in the visible side pane while the search sheet was
+    /// open (`SidePaneTouchWatcher`). Consumed once on lift, cancel, reset or another close; lift
+    /// records `.messages` after editing ended only when `pendingPaneTextInput` holds first
+    /// responder.
+    var paneTouchPending = false
+    /// The editable text input in the side pane that the pending touch began on, held weakly so
+    /// lift can verify it took focus.
+    weak var pendingPaneTextInput: UIView?
+    #if DEBUG
+    /// The last dismissal reason recorded by `recordSearchSheetDismissal(_:)`, for unit tests.
+    var debugLastDismissal: SearchSheet.Dismissal?
+    #endif
 }
 
 // MARK: - The search sheet: the pill grows into it
@@ -88,6 +100,7 @@ extension BrowserViewController {
     func openSearchSheet(animated: Bool) {
         let ui = sheetUI
         ui.releaseVelocity = nil
+        clearPendingPaneTouch()
         sheet.isHidden = false
         sheet.isUserInteractionEnabled = true
         // A toast would sit over the sheet's rows (Reopen over the closed tabs it offers).
@@ -112,6 +125,9 @@ extension BrowserViewController {
             }
         }
         driveSearchSheet(to: 1, animated: animated && ui.rest != nil)
+        #if DEBUG
+        debugSheetPaneTapOnOpen(animated: animated && ui.rest != nil)
+        #endif
     }
 
     /// The switcher opens over the open field (⌘⇧\, or Tabs beside a wide top bar's field): the
@@ -119,6 +135,7 @@ extension BrowserViewController {
     /// zooms into its card as from rest while the keyboard leaves. Ends editing as any other way
     /// out but the user's own close: a New Tab stays, a card.
     func closeFieldForSwitcher() {
+        clearPendingPaneTouch()
         applyEditingLayout(false, animated: false)
         pill.textField.resignFirstResponder()
     }
@@ -380,13 +397,75 @@ extension BrowserViewController {
 
     // MARK: Dismissing
 
+    /// Whether `point` (in `sheet`'s coordinates) lies over the visible side pane, so `sheet`
+    /// lets the touch through to the pane instead of taking it as an outside tap.
+    func searchSheetPassesTouchToSidePane(at point: CGPoint) -> Bool {
+        guard isEditingAddress,
+              let paneView = sidePaneUI.controller?.viewIfLoaded,
+              paneView.window != nil,
+              !paneView.isHidden,
+              paneView.alpha > 0.01 else { return false }
+        let paneFrame = sheet.convert(paneView.bounds, from: paneView)
+        return SearchSheetGeometry.passesToPane(point, paneFrame: paneFrame)
+    }
+
+    /// Clears any pending side-pane text-input touch state.
+    func clearPendingPaneTouch() {
+        sheetUI.paneTouchPending = false
+        sheetUI.pendingPaneTextInput = nil
+    }
+
+    /// A touch began on `view` inside the visible side pane while the search sheet may be open.
+    /// Non-text touches close the sheet at once so pane controls checking `isEditingAddress` can
+    /// act in the same tap; touches on an editable text input wait for lift so that input can take
+    /// first responder without dropping the keyboard.
+    func paneTouchDidBegin(on view: UIView?) {
+        guard isEditingAddress else { return }
+        if let input = SidePaneTouchWatcher.editableTextInput(for: view) {
+            sheetUI.paneTouchPending = true
+            sheetUI.pendingPaneTextInput = input
+        } else {
+            dismissSearchSheet(.messages)
+        }
+    }
+
+    /// A tracked touch on a side-pane text input cancelled or reset without lifting.
+    func paneTouchDidCancel() {
+        clearPendingPaneTouch()
+    }
+
+    /// A tracked touch on a side-pane text input lifted. If the sheet is still open (the input did
+    /// not take focus), close it now; if editing already ended, record `.messages` only when the
+    /// remembered text input holds first responder.
+    @objc func paneTouchedWhileSearching() {
+        guard sheetUI.paneTouchPending else { return }
+        let input = sheetUI.pendingPaneTextInput
+        clearPendingPaneTouch()
+        if isEditingAddress {
+            dismissSearchSheet(.messages)
+        } else if input?.isFirstResponder == true {
+            recordSearchSheetDismissal(.messages)
+        }
+    }
+
     /// The sheet was asked to close without going anywhere.
     func dismissSearchSheet(_ how: SearchSheet.Dismissal) {
         guard isEditingAddress else { return }
-        Signposts.signposter.emitEvent(Signposts.searchSheetDismiss, "\(how.rawValue, privacy: .public)")
+        // Any explicit dismissal consumes a pending pane touch so its lift cannot emit a second
+        // signpost for the same close.
+        clearPendingPaneTouch()
+        recordSearchSheetDismissal(how)
         // Only the field closes: a New Tab stays on its start screen, untouched or not (owner,
         // 2026-11-30, "It stays"; until then an untouched New Tab went back to its page).
         endEditing()
+    }
+
+    /// Emits the search-sheet dismissal signpost once for `how`.
+    private func recordSearchSheetDismissal(_ how: SearchSheet.Dismissal) {
+        #if DEBUG
+        sheetUI.debugLastDismissal = how
+        #endif
+        Signposts.signposter.emitEvent(Signposts.searchSheetDismiss, "\(how.rawValue, privacy: .public)")
     }
 
     /// A finger on the sheet: the progress follows it down, and the release collapses the sheet

@@ -2,13 +2,12 @@
 import DesignSystem
 import UIKit
 
-/// Browse for Me in the search sheet: the first item in the suggestion list while typing
+/// Browse for Me in the search sheet: the first item in the suggestion list while typing a search
 /// (docs/state-rules.md §6). A tap reads the top results for what is typed and writes a summary on
 /// the phone.
 ///
-/// Its place is kept for as long as the field is open, so the suggestions under it never move when
-/// it comes and goes: it fades in place, shown while the text would search, gone (and not
-/// tappable) while it is an address.
+/// Shown with its place while the text would search, and gone with no leftover space otherwise,
+/// fading in and out like a regular suggestion row.
 final class BrowseForMeRow: UIControl {
     private let icon = UIImageView()
     private let title = UILabel()

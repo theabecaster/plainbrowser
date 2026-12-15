@@ -58,6 +58,29 @@ extension FixedChoices {
     public static let messagesTimestampReveal = 64.0
     /// Jump to Latest shows once the newest message is further below than this.
     public static let messagesJumpThreshold = 320.0
+    /// A scroll that comes to rest this close to the newest message (in points of history below
+    /// the view) leaves the conversation following it: what arrives next shows over the composer.
+    /// About a line and its footer, so a finger that stops a hair short of the end still follows,
+    /// and a person reading the message before the last does not have it pulled away.
+    public static let messagesFollowDistance = 60.0
+    /// Upward movement during a drag up to this many points counts as a still press rather than a
+    /// scroll away from the newest message: a resting thumb jitters a few points, so the chat keeps
+    /// following through it; past this, the person meant to scroll up and the history rests where
+    /// they let go, even within `messagesFollowDistance` of the end. Around UIKit's own pan slop,
+    /// so a drag the scroll view recognizes as one is honoured.
+    public static let messagesDragSlop = 8.0
+    /// The @ suggestions order members by who wrote last among this many of the newest messages:
+    /// two pages, enough for any active group's recent voices, and a member who never wrote does
+    /// not make a 3,000-message history be walked to its start on every message that comes in.
+    public static let messagesMentionRecentMessages = 120
+    /// A long history let go of is held this long on a background task before its last reference
+    /// goes, so the main thread's own reference, still in use when it was handed over, goes first
+    /// and the freeing (thousands of rows) never lands on it. A quarter second is many frames of
+    /// margin and keeps no history alive long.
+    public static let messagesRetireDelay: Duration = .milliseconds(250)
+    /// A quote looked for further back waits for a page the scroll asked for this often: short
+    /// enough to start the moment that page is in, long enough to cost nothing while it waits.
+    public static let messagesSearchWaitStep: Duration = .milliseconds(50)
     /// A draft is written this long after the last keystroke, not on every one.
     public static let messagesDraftSaveDelay: Duration = .milliseconds(400)
     /// A link must sit unchanged in the composer this long before its card is built: no fetch
@@ -81,9 +104,33 @@ extension FixedChoices {
     public static let messagesReorderRecheck: TimeInterval = 0.33
     /// How many conversations may be pinned (`messages.md` §5).
     public static let messagesMaxPinned = 9
-    /// How many messages are measured in one go off the main thread (`messages.md` §8: "windows
-    /// of about 200 messages").
+    /// The most a conversation's window holds, in stored rows, however far up its screens read
+    /// (lead, 2026-12-11, class C of chat-send-scroll). Screens on one chat share one window, so
+    /// this bounds the chat whatever the number of windows: 6,000 messages are about 10-25 MB with
+    /// their bubbles' rows, and 100 pages of scrolling back, past which search finds a message
+    /// faster. At the cap with messages still coming, the oldest goes and a screen reading there
+    /// sees its top rows leave, as when any window slides.
+    public static let messagesThreadCap = 6000
+    /// How many times a read is made again, a page larger each time, when a message a screen
+    /// shows slid out of it (messages came in meanwhile): past that, the screen's anchor gives
+    /// way to the oldest message read, so a burst never keeps the window reading.
+    public static let messagesLeaseRereads = 2
+    /// How many newest messages the first rows measure on the main thread when a conversation
+    /// opens (`messages.md` §8: "windows of about 200 messages"), so a chat never opens blank;
+    /// longer histories measure whole off the main thread right after.
     public static let messagesMeasureWindow = 200
+    /// Largest history whose arrivals measure on the main thread (lead, 2026-12-13: <= 4 ms on
+    /// test Mac 1; mac1 at 9141cbd53, on vs off: 10: 5.39/2.74, 60: 5.44/3.04, 180: 9.46/3.63 ms),
+    /// so every arrival measures off the main thread; the first rows on open still measure on it,
+    /// `messagesMeasureWindow`.
+    public static let messagesMeasureOnMainLimit = 0
+    /// Most messages in the trailing suffix measured on the main thread when the user sends
+    /// (`ConversationViewController.measureSendTail`), so the user's own bubble shows in the same
+    /// frame at any history size while keeping main-thread work bounded and flat in history size
+    /// (lead, 2026-12-13). Twelve covers a send (or a full attachment batch), the last shown
+    /// message (and any nearby own footer that clears), and one message of grouping/separator
+    /// context before them.
+    public static let messagesSendTailLimit = 12
     /// A tap on a quote of a message older than what is loaded reads back this many pages
     /// (`MessagesThread.pageSize` each, about 600 messages) looking for it before it says the
     /// original is not available: weeks of a busy chat, without reading a whole history.

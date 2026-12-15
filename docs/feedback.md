@@ -13,14 +13,20 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   recently to fix that animation transition for that bar on those phones so do not break it with
   the redesign ensure it is smooth at all times, look at git if you want or the lane that takes
   care of it to not make the same mistakes that caused the issue that was fixed, also don't regress
-  the experience on the duo outer and inner screens or ipad (any other screen type)." In progress
-  on branch `phone-bar-plain`: Tabs leaves the phone bar (Back, the pill, Messages, More), on
-  pages and Start; a grabber on the pill's top edge is the visible way to the switcher (tap,
-  swipe up, hold for the tabs menu), in a 20 pt band the page's inset leaves to the bar; the page
-  sheet gets Show All Tabs beside New Tab; the page answers the swipe up from its first points; a
-  quiet taught motion shows the swipe at most three times, never after a swipe. The Duo's
-  screens, regular iPad windows and the sidebar layouts are unchanged (docs/decisions.md, "The
-  phone bar's grabber").
+  the experience on the duo outer and inner screens or ipad (any other screen type)." The owner
+  picked variant B (2026-12-11): "b with the grabber in the bar and no tab count while in the
+  regular website". In progress on branch `phone-bar-plain-b`: Tabs leaves the phone bar (Back,
+  the pill, Messages, More), on pages and Start; a small grabber inside the pill's glass is the
+  visible sign that the bar pulls up to the switcher (it draws only, no band, no page given up);
+  no tab count is drawn (VoiceOver hears it on the address); More's hold is the tabs menu; the
+  page sheet gets Show All Tabs beside New Tab; the page answers the swipe up from its first
+  points; a quiet taught motion shows the swipe at most three times, right after you open
+  another tab, never after a swipe. The Duo's screens, regular iPad windows and the sidebar
+  layouts are unchanged (docs/decisions.md, "The phone bar's grabber").
+  Left for later (Codex, 2026-12-15, polish): `PhoneBarGrabberTests` checks the bar log's
+  lift/rest pairing, not the page's drawn transform; `PillGrabberTests` sets the grabber's fade
+  itself instead of driving it through the bar's collapse.
+
 - **Countdowns after TestFlight b70 (owner, 2026-12-14, lane `countdown-activity-v2`):** "tapping
   the live activity should open the messages with that thread open; if you have multiple ones set
   then open to messages all threads and show the countdowns in the thread list. … what if there's

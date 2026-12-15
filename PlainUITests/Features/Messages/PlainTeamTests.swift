@@ -165,20 +165,30 @@ final class PlainTeamTests: XCTestCase {
         shot("team-untrusted")
     }
 
-    /// The help chat's Info shows the gallery's Links alone: it can never hold photos, videos or
-    /// files (lead, 2026-12-15).
+    /// The help chat's gallery has one kind, Links (lead, 2026-12-15): its heading over the links
+    /// it has, and nothing at all while it has none; never a one-segment switcher.
     func testInfoShowsLinksAlone() throws {
+        // No links: no switcher, no heading, no empty line (design lead, 2026-12-15).
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
         let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
         XCTAssertTrue(title.waitFor(timeout: 5), "the title")
         title.tap()
-        let tabs = app.segmentedControls["chat.gallery.tabs"].firstMatch
-        XCTAssertTrue(tabs.waitFor(timeout: 10), "Info shows the gallery")
-        XCTAssertEqual(tabs.buttons.count, 1, "one segment")
-        XCTAssertTrue(tabs.buttons["Links"].exists, "Links")
-        XCTAssertFalse(tabs.buttons["Media"].exists, "no Media")
-        XCTAssertFalse(tabs.buttons["Files"].exists, "no Files")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.info.list"].firstMatch.waitFor(timeout: 10), "Info shows")
+        XCTAssertFalse(app.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
+        XCTAssertFalse(app.descendants(matching: .any)["chat.gallery.heading"].firstMatch.exists, "no heading")
+        XCTAssertFalse(app.staticTexts["No links"].exists, "no empty line")
+        app.terminate()
+        // A link: the Links heading, still no switcher.
+        let linked = launch("team", extra: ["-PlainFixtureTeamLink"])
+        XCTAssertTrue(open(linked), "Plain Team opens")
+        let linkedTitle = linked.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
+        XCTAssertTrue(linkedTitle.waitFor(timeout: 5), "the title")
+        linkedTitle.tap()
+        let heading = linked.descendants(matching: .any)["chat.gallery.heading"].firstMatch
+        XCTAssertTrue(heading.waitFor(timeout: 10), "the Links heading")
+        XCTAssertEqual(heading.label, "Links")
+        XCTAssertFalse(linked.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
     }
 
     // MARK: Helpers

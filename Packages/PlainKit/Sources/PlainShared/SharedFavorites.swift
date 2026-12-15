@@ -24,6 +24,14 @@ public enum AppGroup {
         guard let identifier else { return nil }
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)
     }
+
+    #if DEBUG
+    /// The group's real folder even in an isolated run: only the countdown card probe uses it, so
+    /// a design proof's card (in the widget extension, which is never isolated) finds its record.
+    public static var realContainerURLForProbe: URL? {
+        identifier.flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
+    }
+    #endif
 }
 
 /// A favorite as the widgets, the Open Favorite intent and Spotlight see it: a name and a page.

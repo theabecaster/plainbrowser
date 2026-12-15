@@ -2373,6 +2373,39 @@ import Testing
         await stop([ana, ben])
     }
 
+    /// Owner, 2026-12-14 ("show the countdowns in the thread list"): a chat's summary carries its
+    /// running countdown (the message, its start and end) on every phone; a void second one never
+    /// shows there; a cancel takes it away.
+    @Test func summaryCarriesTheRunningCountdownUntilCancelled() async throws {
+        let ana = try await person("ana"), ben = try await person("ben")
+        let group = try await group(of: ana, with: [ben])
+        let first = await sendCountdown(ana, "Game night", seconds: 600, in: group)
+        try await eventually("both rows show it") {
+            let anaRow = await ana.probe.conversations.first { $0.id == group }?.runningCountdown
+            let benRow = await ben.probe.conversations.first { $0.id == group }?.runningCountdown
+            return anaRow?.messageID.lowercased() == first.lowercased() && benRow?.messageID.lowercased() == first.lowercased()
+        }
+        let row = await ben.probe.conversations.first { $0.id == group }?.runningCountdown
+        let span = row.map { $0.end.timeIntervalSince($0.start) } ?? 0
+        #expect(abs(span - 600) < 2)
+
+        let second = await sendCountdown(ben, "Mine too", seconds: 1200, in: group)
+        try await eventually("ben's void second reached ana") {
+            await ana.engine.messages(conversationID: group, limit: 200).items.contains { $0.id == second }
+        }
+        await ana.engine.publishAll()
+        let stillFirst = await ana.probe.conversations.first { $0.id == group }?.runningCountdown?.messageID
+        #expect(stillFirst?.lowercased() == first.lowercased())
+
+        try await ana.engine.changeCountdown(messageID: first, conversationID: group, change: .cancel, words: "Cancelled the countdown")
+        try await eventually("rows drop it on both") {
+            let anaRow = await ana.probe.conversations.first { $0.id == group }
+            let benRow = await ben.probe.conversations.first { $0.id == group }
+            return anaRow != nil && benRow != nil && anaRow?.runningCountdown == nil && benRow?.runningCountdown == nil
+        }
+        await stop([ana, ben])
+    }
+
     /// Owner, 2026-12-14: an unacked (provisional) second countdown while one is running reads as
     /// void even before the server acknowledges it, so it never flashes a ring that vanishes on ack.
     @Test func provisionalSecondCountdownWhileRunningIsVoidBeforeAck() async throws {

@@ -24,17 +24,21 @@ import Testing
         let anchor: @Sendable (inout MessagesEngineConfiguration) -> Void
     }
 
+    /// The engine's own waits pass on the test clock, so the outbox's retry ladder runs in
+    /// milliseconds. The short real pause only yields, as in EngineSupport; no check follows it.
+    private static func sleep(_ clock: TestClock) -> @Sendable (TimeInterval) async -> Void {
+        { seconds in
+            clock.advance(seconds)
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     /// Ana, with a DM with Plain Team and one with Ben. Her phone keeps its folder and Keychain,
     /// so it can be launched again.
     private func phones() async throws -> Phones {
         let server = FakeServer()
         let clock = TestClock()
-        // The engine's own waits pass on the test clock, so the outbox's retry ladder runs in
-        // milliseconds. The short real pause only yields, as in EngineSupport; no check follows it.
-        let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
-            clock.advance(seconds)
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        let sleep = Self.sleep(clock)
         let team = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
         let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
         try await team.signUp(name: "team", handle: "team")
@@ -181,10 +185,7 @@ import Testing
     @Test func aMessageFromBeforeTheAnchorNeverGoesToPlainTeam() async throws {
         let server = FakeServer()
         let clock = TestClock()
-        let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
-            clock.advance(seconds)
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        let sleep = Self.sleep(clock)
         let team = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
         try await team.signUp(name: "team", handle: "team")
         let teamID = await team.accountID
@@ -200,7 +201,9 @@ import Testing
         await server.refuse("/v1/bundles", times: 1, status: 400, code: "malformed")
         let id = await first.send("hello", in: chat)
         try await eventually("Not Delivered") { await first.item("hello", in: chat)?.delivery == .failed }
-        let key = try #require(await first.engine.trust[try #require(ID16(uuidString: teamID))]?.pinnedKey.raw)
+        let teamAccount = try #require(ID16(uuidString: teamID))
+        let pinned = await first.engine.trust[teamAccount]?.pinnedKey.raw
+        let key = try #require(pinned)
         try await first.engine.closeForTest()
         await first.probe.stop()
         let ana = try await launch(server, secrets, directory, sleep, clock) { config in

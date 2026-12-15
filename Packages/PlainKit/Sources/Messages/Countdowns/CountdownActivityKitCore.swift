@@ -129,6 +129,22 @@ public actor CountdownActivityKitCore: ActivityKitLike {
     }
 
     public func start(_ request: CountdownActivityStartRequest) async throws -> CountdownCardSnapshot {
+        // Never ask the system for a second card of the same countdown: reuse the live one.
+        // `Activity.activities` lags new requests, so a pass that missed the card used to start
+        // another, and another, until ActivityKit's request budget ran out.
+        let existing = handlesByID.values.first { $0.isLive && $0.attributes.c == request.key && $0.attributes.a == request.accountTag }
+            ?? system.listed().first { $0.isLive && $0.attributes.c == request.key && $0.attributes.a == request.accountTag }
+        if let existing {
+            handlesByID[existing.id] = existing
+            let resolved = effectiveContent(for: existing)
+            return Self.buildSnapshot(
+                cardID: existing.id,
+                attributes: existing.attributes,
+                state: resolved.state,
+                staleDate: resolved.staleDate,
+                meta: metaByID[existing.id]
+            )
+        }
         let payload = CountdownActivityMapping.startPayload(for: request)
         let handle = try system.request(
             attributes: payload.attributes,

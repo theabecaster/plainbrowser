@@ -50,6 +50,8 @@ public enum CountdownEffectsRule {
     public static let cardRoomEvicted = "13.4#9"
     public static let cardGoneForBoot = "13.4#11"
     public static let cardSecondPushed = "13.4#14"
+    /// A second local card of the same countdown (a start storm left extras): keep the oldest id.
+    public static let cardSecondLocal = "13.4#14l"
     public static let cardUnverified = "13.4.unverified"
     public static let cardUnverifiedEnded = "13.4.unverifiedEnded"
     public static let firstRemoval = "13.9.firstRemoval"

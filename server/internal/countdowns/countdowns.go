@@ -45,10 +45,12 @@ const (
 	// phone needs 30 s for an activity too (plan §14 T8).
 	MinLead = 30 * time.Second
 	// The quotas (§5.3): 4 starts an hour per sender per conversation (the
-	// phones' own per-chat cap, §13.1), 12 a day per sender, 2 running at
-	// once per sender, 6 starts an hour per recipient device, and a
-	// breaker at 8,000 live channels, far below Apple's 10,000 per
-	// environment [CHAN].
+	// phones' own per-chat cap, §13.1; still bounds start/Cancel/start loops
+	// under the one-running-countdown-per-chat rule, 2026-12-14), 12 accepted
+	// starts a day per sender (with or without recipients; a start the caps
+	// keep card-less does not count), 2 running carded countdowns at once per sender,
+	// 6 starts an hour per recipient device, and a breaker at 8,000 live
+	// channels, far below Apple's 10,000 per environment [CHAN].
 	StartsPerChatHour   = 4
 	StartsPerDay        = 12
 	RunningPerSender    = 2

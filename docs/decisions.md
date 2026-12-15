@@ -15515,6 +15515,66 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
   - **Reason:** deriving `w` directly from `now.Unix()` broke §13.4's one-stamp-one-content
     invariant when two distinct contents were published within the same second, and caused retries
     to mint new stamps for unchanged content.
+- **One running countdown per chat (owner, 2026-12-14).**
+  - **Reason (owner):** "if the group chat or DM already has one running then you can't start a new
+    one till that one is done."
+  - **Rule (replaces L1's same-sender replacement):** walk every countdown of the chat (all
+    senders) in server `seq` order in one combined pass (`CountdownTimeline.voided(_:)`). A
+    countdown `C` is void (shown and treated as an ordinary message: no ring, no Live Activity
+    card, no reminder, no answers) when any earlier non-void countdown `P` in the same chat is
+    still running at `C`'s server `at`, judged by `P`'s fold over only `P`'s events with
+    `seq < C.seq` (`terminal == nil && C.at < P.end`; extensions, cancels, and unsends with
+    `seq < C.seq` count, later ones do not). The retract envelope's `seq` is persisted additively
+    on `countdown.unsent_seq` (`m22.countdown-unsent-seq`); legacy unsent rows without a stored
+    `unsent_seq` count as unsent before `C` (not blocking). The same combined rule runs
+    provisionally over unacked own sends in outbox order (`m.id ASC`) so a provisional second start
+    never flashes a ring or card that vanishes on ack. Same-sender `.replacedBy` events are no
+    longer produced by the engine (the `.replacedBy`/`.replaced` cases stay so old stored data and
+    the model still compile).
+  - **Composer:** `canStartCountdown(in:)` returns `false` while any non-void countdown in that
+    chat (any sender, including this device's own provisional send) is running by server time,
+    hiding hold-Send presets and `+ › Countdown`, and re-evaluates automatically when the running
+    countdown ends, is cancelled, or is unsent.
+  - **Why the 4-per-hour cap stays:** even with one running countdown at a time, without the
+    per-sender hourly cap (§14 L3) a sender could Cancel and start again repeatedly and push a new
+    Live Activity card to every member each time. Void countdowns (by either rule) count toward
+    neither rule afterwards: they never block a later countdown and never burn the hourly cap.
+  - **Old builds (b68–b70):** builds shipped before this rule still run L1 (same-sender
+    replacement; two different senders can both run in one chat). If an old or modified client
+    sends a second countdown while one is running, b68–b70 may render it as a countdown (or
+    replace the same sender's earlier one), while updated builds and the server treat it as an
+    ordinary message showing its compatibility `⏱` line.
+  - **Server (lane countdown-activity-v2, needs a server-prod promote):** a start while any
+    countdown in the conversation runs is skipped: no row, no push-to-start, the message goes as
+    an ordinary one with its normal push. The daily cap, the 2-card running cap and the channel
+    breaker only decide whether the server starts cards, so a start they stop still gets a
+    card-less row: a later start in that chat then sees it running, as every phone does. Both the
+    running check and the hourly cap compare in whole milliseconds, because phones read the
+    accept time as `at.UnixMilli()`; at microseconds a start in the end's own millisecond would be
+    blocked on the server and real on every phone.
+  - **Accepted for old builds:** a sender still on b68–b70 who starts a second countdown while
+    their own first one runs: old phones fold it as a replacement and stop showing the first,
+    but the server no longer ends the first, so an old phone may keep (or, if the first's start
+    push was still queued, receive) the first's card until Plain runs there and ends it
+    (`CardKept` fails). New phones and the server keep the first and show the second as text.
+    No old build is otherwise broken: its second start is simply skipped on the server.
+  - **Accepted for a phone restored from the account's history (lead ruling 2026-12-15: accepted):** an
+    unsent message's words leave the history log (§4.3a), so a phone that restores a chat whose
+    first countdown was unsent never learns it was a countdown, and a second one started while the
+    first ran shows there as a countdown although the server skipped it. Most restores happen long
+    after, when it is over and shows only its ended record. A restore inside that second
+    countdown's time (at most 4 hours and 3 × 5 min) also shows it running there: that phone may
+    start its card and reminder, hides Countdown in the composer until it ends, and folds a third
+    countdown started meanwhile as text while other phones run it. It takes an unsend of a running
+    countdown, a second start during it, and a restore in the same hours. The one way to close it,
+    keeping countdown facts of unsent messages in the log, would keep metadata Unsend promises to
+    drop.
+  - **Clocks:** whether Countdown is offered converts the end with the exact server-to-wall offset,
+    never the bubbles' 2 s display tolerance, so a phone a second ahead never offers it while the
+    server still holds one running. A send the server refused never blocks the composer.
+  - **Hourly cap and order:** the server stamps `at` before it takes the conversation's lock, so
+    an earlier `seq` can carry a later `at`; every earlier-seq start since the cutoff counts, on
+    the server and in the fold alike.
 
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 

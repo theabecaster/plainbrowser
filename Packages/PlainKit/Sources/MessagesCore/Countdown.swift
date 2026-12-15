@@ -181,6 +181,9 @@ public enum CountdownTimeline {
         case extend
         case cancel
         /// A newer non-void countdown by the same sender in the same chat.
+        /// No longer produced by the engine since 2026-12-14 (one running countdown per chat; a
+        /// second while one runs is void instead of replacing it); kept so old stored data and the
+        /// model still compile.
         case replacedBy
         /// A reaction by `account`: an answer, or nil for any reaction that is not one (it clears).
         case reaction(CountdownAnswer?)
@@ -239,8 +242,12 @@ public enum CountdownTimeline {
         }
     }
 
+    /// `.replaced` is no longer produced by the engine since 2026-12-14 (one running countdown per
+    /// chat); kept so old stored data and the model still compile.
     public enum Terminal: Equatable, Sendable { case cancelled, replaced, unsent }
 
+    /// `.replaced` is no longer produced by the engine since 2026-12-14; kept so old stored data
+    /// and the model still compile.
     public enum Phase: Equatable, Sendable { case running, ended, cancelled, replaced, unsent }
 
     public struct State: Equatable, Sendable {
@@ -355,6 +362,90 @@ public enum CountdownTimeline {
             let from = c.at >= MessagesRules.countdownCapWindowMs ? c.at - MessagesRules.countdownCapWindowMs : 0
             let inWindow = kept.filter { $0 > from && $0 <= c.at }.count
             if inWindow >= MessagesRules.countdownsPerHour { void.insert(c.seq) } else { kept.append(c.at) }
+        }
+        return void
+    }
+
+    /// One countdown of a chat and its own change/unsend events, passed to `voided(_:)`.
+    public struct Entry: Equatable, Sendable {
+        public let seq: UInt64
+        /// The server's `at` of the countdown message, ms.
+        public let at: UInt64
+        public let durationS: UInt64
+        public let sender: ID16
+        /// Change and unsend events for this countdown (`.extend`, `.cancel`, `.unsend`).
+        public let events: [Event]
+        /// Legacy rows stored as unsent before `countdown.unsent_seq` existed (or an own unsend
+        /// not yet acknowledged by the server): treated as unsent before any later countdown, so
+        /// they never block one, while still counting toward the sender's hourly cap if non-void.
+        public let unsentWithoutSeq: Bool
+
+        public init(
+            seq: UInt64,
+            at: UInt64,
+            durationS: UInt64,
+            sender: ID16,
+            events: [Event] = [],
+            unsentWithoutSeq: Bool = false
+        ) {
+            self.seq = seq
+            self.at = at
+            self.durationS = durationS
+            self.sender = sender
+            self.events = events
+            self.unsentWithoutSeq = unsentWithoutSeq
+        }
+    }
+
+    /// Which countdowns in a chat (all senders) are void, combining the one-running-per-chat rule
+    /// (owner, 2026-12-14) and the per-sender hourly cap (§14 L3) in one pass in `seq` order.
+    ///
+    /// A countdown `C` is void when:
+    /// 1. any earlier non-void countdown `P` in the same chat is still running at `C.at`, judged by
+    ///    `P`'s fold over only `P`'s events with `seq < C.seq` (`terminal == nil && C.at < P.end`);
+    ///    or
+    /// 2. `C.sender` already has `countdownsPerHour` earlier-seq non-void countdowns in this chat
+    ///    with `at` after `C.at - countdownCapWindowMs` (no upper bound: see the body).
+    ///
+    /// A countdown void by either rule counts toward neither rule afterwards: void countdowns never
+    /// block later ones and never count toward the hourly cap.
+    public static func voided(_ entries: [Entry]) -> Set<UInt64> {
+        let maxExtendMs = UInt64(MessagesRules.countdownMaxExtensions) * MessagesRules.countdownExtendSeconds * 1000
+        var kept: [Entry] = []
+        var keptBySender: [ID16: [UInt64]] = [:]
+        var void = Set<UInt64>()
+        for c in entries.sorted(by: { $0.seq < $1.seq }) {
+            var blockedByRunning = false
+            for p in kept where !p.unsentWithoutSeq {
+                // Even after all allowed extensions, P already ended at or before C's `at`.
+                let (durationMs, durOverflow) = p.durationS.multipliedReportingOverflow(by: 1000)
+                if !durOverflow {
+                    let (spanMs, spanOverflow) = durationMs.addingReportingOverflow(maxExtendMs)
+                    if !spanOverflow {
+                        let (maxEnd, endOverflow) = p.at.addingReportingOverflow(spanMs)
+                        if !endOverflow, c.at >= maxEnd { continue }
+                    }
+                }
+                let origin = Origin(seq: p.seq, at: p.at, durationS: p.durationS, sender: p.sender)
+                let prior = p.events.filter { $0.seq < c.seq }
+                if fold(origin, events: prior).isRunning(now: c.at) {
+                    blockedByRunning = true
+                    break
+                }
+            }
+            let from = c.at >= MessagesRules.countdownCapWindowMs ? c.at - MessagesRules.countdownCapWindowMs : 0
+            // Every earlier-seq start inside the hour counts, even one whose `at` is later than
+            // C's: the server stamps `at` before it takes the conversation's lock, so `seq` and
+            // `at` can disagree by a hair, and the server counts every logged start since the
+            // cutoff with no upper bound.
+            let inWindow = (keptBySender[c.sender] ?? []).filter { $0 > from }.count
+            let overHourCap = inWindow >= MessagesRules.countdownsPerHour
+            if blockedByRunning || overHourCap {
+                void.insert(c.seq)
+            } else {
+                kept.append(c)
+                keptBySender[c.sender, default: []].append(c.at)
+            }
         }
         return void
     }

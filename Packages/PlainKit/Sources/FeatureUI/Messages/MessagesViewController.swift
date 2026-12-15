@@ -200,14 +200,26 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         navigation.topViewController as? ConversationViewController
     }
 
-    /// Shows a conversation: the one on screen stays, another replaces it.
-    public func open(_ id: UUID, animated: Bool) {
+    #if DEBUG
+    /// Tests: the conversation controller on top of the stack, and the last notice toast shown.
+    var openConversationControllerForTests: ConversationViewController? { conversation }
+    var lastNoticeTextForTests: String? { notice.text }
+    #endif
+
+    /// Shows a conversation: the one on screen stays, another replaces it. When `message` is given,
+    /// the conversation scrolls to it and flashes it (silently staying in place when the message is
+    /// gone).
+    public func open(_ id: UUID, revealing message: UUID? = nil, animated: Bool) {
         loadViewIfNeeded()
         guard model.summary(id) != nil else { return }
-        if conversation?.conversationID == id { return }
-        let controller = ConversationViewController(conversation: id, model: model, host: self)
-        controller.isSurfaceShown = isShown
-        navigation.setViewControllers([list, controller], animated: animated && !Motion.prefersCrossfade)
+        if conversation?.conversationID != id {
+            let controller = ConversationViewController(conversation: id, model: model, host: self)
+            controller.isSurfaceShown = isShown
+            navigation.setViewControllers([list, controller], animated: animated && !Motion.prefersCrossfade)
+        }
+        if let message {
+            conversation?.reveal(fromGallery: message, flash: true, announceIfGone: false)
+        }
     }
 
     /// Back to the list.

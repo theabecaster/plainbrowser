@@ -702,6 +702,15 @@ final class MessagesStore: Sendable {
             // chronological order.
             try db.execute(sql: "ALTER TABLE gallery_pin ADD COLUMN pinned_at INTEGER")
         }
+        m.registerMigration("m22.countdown-unsent-seq") { db in
+            // The retract envelope's server `seq` when a countdown message is unsent (NULL for
+            // countdowns that were not unsent, own unsends not yet acknowledged, or legacy rows
+            // unsent before this column existed). Needed by the one-running-countdown-per-chat
+            // rule (owner, 2026-12-14) to judge whether an unsend happened before or after a
+            // later countdown's `seq`; legacy unsent rows with NULL count as unsent before any
+            // later countdown so they never block one.
+            try db.execute(sql: "ALTER TABLE countdown ADD COLUMN unsent_seq INTEGER")
+        }
         return m
     }
 

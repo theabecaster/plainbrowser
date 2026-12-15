@@ -377,17 +377,30 @@ func TestCountdownCancelUnsendReplace(t *testing.T) {
 		t.Fatal("a second end")
 	}
 
-	// Replacement: a newer countdown by ana in the chat ends the older at once.
+	// One running countdown per chat (owner, 2026-12-14; no more replacement): a newer
+	// countdown by ana while hers runs is skipped and the running one is untouched; once it is
+	// cancelled, a new one starts.
 	_, k1, _ := c.start(ana, atok, 600)
 	e.cdRun()
-	_, k2, s2 := c.start(ana, atok, 900)
-	if st := e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'replaced'`, k1); st != 1 {
-		t.Fatal("not replaced")
+	if r, kx, _ := c.start(ana, atok, 900); answer(r) != "skipped" || e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, kx) != 0 {
+		t.Fatalf("a second start while one runs: %v", r.Body)
+	}
+	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'running'`, k1) != 1 {
+		t.Fatal("the running countdown was ended by a skipped start")
+	}
+	e.cdRun()
+	if bc := e.chanOps("broadcast"); len(bc) != 1 {
+		t.Fatalf("a push for the skipped start: %+v", bc)
+	}
+	if r := c.change(ana, atok, map[string]any{"key": k1, "cancel": true}); answer(r) != "accepted" {
+		t.Fatalf("cancel k1: %v", r.Body)
 	}
 	e.cdRun()
 	if bc := e.chanOps("broadcast"); len(bc) != 2 || apsOf(t, bc[1].B.Payload)["event"] != "end" {
-		t.Fatalf("replace: %+v", bc)
+		t.Fatalf("cancel k1 end: %+v", bc)
 	}
+	_, k2, s2 := c.start(ana, atok, 900)
+	e.cdRun()
 
 	// Unsend: only on the unsend of that very message, from any state.
 	wrong := uint64(s2 - 1)
@@ -530,36 +543,56 @@ func TestCountdownQuotas(t *testing.T) {
 		}
 	}
 
+	// One running countdown per chat (owner, 2026-12-14): each start below cancels the one
+	// before it in that chat first, so the quotas are what decides.
+	cancel := func(c *chat, p *person, tok, key string) {
+		t.Helper()
+		if r := c.change(p, tok, map[string]any{"key": key, "cancel": true}); answer(r) != "accepted" {
+			t.Fatalf("cancel: %v", r.Body)
+		}
+	}
+
 	// Per chat: four an hour; the fifth is void and replaces nothing.
 	var last string
 	for i := 0; i < 4; i++ {
+		if last != "" {
+			cancel(ab, ana, atok, last)
+		}
 		r, k, _ := ab.start(ana, atok, 3600)
 		if answer(r) != "accepted" {
 			t.Fatalf("start %d: %v", i+1, r.Body)
 		}
 		last = k
 	}
-	if r, _, _ := ab.start(ana, atok, 3600); answer(r) != "skipped" {
+	// Nothing runs when the fifth comes: only the hourly cap stops it.
+	cancel(ab, ana, atok, last)
+	if r, k5, _ := ab.start(ana, atok, 3600); answer(r) != "skipped" || e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, k5) != 0 {
 		t.Fatal("a fifth in the hour")
 	}
-	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'running'`, last) != 1 {
-		t.Fatal("a void start replaced the running one")
-	}
-	// Two running per sender: ab's and ac's run; ad2's is skipped.
+	// ab runs one again for the running-card cap below (the hour's cap held only the fifth).
+	e.exec(`UPDATE countdowns SET state = 'running' WHERE key = $1`, last)
+	// Two running cards per sender: ab's and ac's run; ad2's starts no card (its countdown is
+	// still real for the phones: a card-less row).
 	if r, _, _ := ac.start(ana, atok, 3600); answer(r) != "accepted" {
 		t.Fatal("second running")
 	}
-	if r, _, _ := ad2.start(ana, atok, 3600); answer(r) != "skipped" {
-		t.Fatal("a third running")
+	if r, k, _ := ad2.start(ana, atok, 3600); answer(r) != "skipped" || e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k) != 0 {
+		t.Fatal("a third running card")
 	}
 	// Twelve a day: 4 (ab) + 1 (ac) so far; ab and ac again each hour.
 	for h := 1; h <= 2; h++ {
 		e.clock.Advance(61 * time.Minute)
 		bindAll()
+		prev := ""
 		for i := 0; i < 3; i++ {
-			if r, _, _ := ab.start(ana, atok, 600); answer(r) != "accepted" {
+			if prev != "" {
+				cancel(ab, ana, atok, prev)
+			}
+			r, k, _ := ab.start(ana, atok, 600)
+			if answer(r) != "accepted" {
 				t.Fatalf("hour %d start %d: %v", h, i, r.Body)
 			}
+			prev = k
 		}
 		if r, _, _ := ac.start(ana, atok, 600); answer(r) != "accepted" && h == 1 {
 			t.Fatalf("hour %d ac: %v", h, r.Body)
@@ -582,30 +615,39 @@ func TestCountdownQuotas(t *testing.T) {
 	cb := e.dmChat(cat, catD, ben)
 	db := e.dmChat(dan, danD, ben)
 	_ = bd
+	running := map[*chat]string{}
 	for i, s := range []struct {
 		c   *chat
 		p   *person
 		tok string
 	}{{ab, ana, atok}, {ab, ana, atok}, {cb, cat, ctok}, {cb, cat, ctok}, {db, dan, dtok}, {db, dan, dtok}} {
+		if k, ok := running[s.c]; ok {
+			cancel(s.c, s.p, s.tok, k)
+		}
 		_, k, _ := s.c.start(s.p, s.tok, 600)
 		if e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k) != 1 {
 			t.Fatalf("start %d had no target", i+1)
 		}
+		running[s.c] = k
 	}
+	cancel(db, dan, dtok, running[db])
 	r, k, _ := db.start(dan, dtok, 600)
 	if answer(r) != "accepted" || e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k) != 0 {
 		t.Fatalf("seventh: %v", r.Body)
 	}
 
-	// The breaker: at 8,000 live channels a start with targets is skipped.
+	// The breaker: at 8,000 live channels a start with targets starts no card (a card-less
+	// row, so the phones and the server agree it runs).
 	e.clock.Advance(2 * time.Hour)
 	bindAll()
 	e.exec(`INSERT INTO countdown_channels (key, environment, channel_id, created_at, expires_at)
 		SELECT NULL, 'production', 'Y2g' || g, $1, $2 FROM generate_series(1, 8000) g`, e.clock.Now(), e.clock.Now().Add(time.Hour))
-	if r, _, _ := cb.start(cat, ctok, 600); answer(r) != "skipped" {
+	r, kb, _ := cb.start(cat, ctok, 600)
+	if answer(r) != "skipped" {
 		t.Fatal("the breaker let a start through")
 	}
 	e.exec(`DELETE FROM countdown_channels WHERE key IS NULL`)
+	cancel(cb, cat, ctok, kb)
 	if r, _, _ := cb.start(cat, ctok, 600); answer(r) != "accepted" {
 		t.Fatal("after the breaker")
 	}
@@ -685,7 +727,7 @@ func TestCountdownTokenLifecycle(t *testing.T) {
 		return apns.Result{Status: 200}, nil
 	})
 	e.clock.Advance(time.Minute)
-	g.start(ana, atok, 600)
+	_, k410, _ := g.start(ana, atok, 600)
 	e.cdRun()
 	if act(bd.id) != nil || act(cd.id) != nil {
 		t.Fatal("410 kept the activity token")
@@ -705,6 +747,8 @@ func TestCountdownTokenLifecycle(t *testing.T) {
 		return apns.Result{Status: 200}, nil
 	})
 	e.clock.Advance(time.Minute)
+	// One running countdown per chat: the last one ends before the next starts.
+	g.change(ana, atok, map[string]any{"key": k410, "cancel": true})
 	g.start(ana, atok, 600)
 	e.cdRun()
 	if s := act(bd.id); s == nil || *s != newer {
@@ -1019,8 +1063,14 @@ func TestCountdownRetention(t *testing.T) {
 	e.clock.Advance(2 * time.Hour)
 	e.bindAlive(atok)
 	e.bindAlive(btok)
+	// One running countdown per chat: each is cancelled before the next starts.
+	prev := ""
 	for i := 0; i < 4; i++ {
-		c.start(ana, atok, 600)
+		if prev != "" {
+			c.change(ana, atok, map[string]any{"key": prev, "cancel": true})
+		}
+		_, k, _ := c.start(ana, atok, 600)
+		prev = k
 	}
 	if n := e.count(`SELECT count(*) FROM countdown_device_starts WHERE device_id = $1`, bd.id); n != 4 {
 		t.Fatalf("%d device starts", n)

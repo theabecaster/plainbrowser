@@ -1186,7 +1186,7 @@ public enum CountdownEffects {
         case .remRemove(_, _, let rb, _, _, _):
             guard local.rem != .consumed else { return }
             local.rem = .removing(decidedConsumed: rb == .consumed)
-        case .rowRemove, .cardEnd, .cardStart, .cardRedraw:
+        case .rowRemove, .cardEnd, .cardStart, .cardRedraw, .cardRetarget:
             return
         }
     }

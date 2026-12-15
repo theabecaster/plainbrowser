@@ -15,6 +15,7 @@ type Incoming struct {
 	Row    api.Row
 	Header *proto.Header
 	Body   *proto.Body
+	Raw    []byte // the body's bytes, for members Body does not read (a countdown answer)
 }
 
 // errSkip is a row the friend records as processed without acting on it
@@ -151,7 +152,7 @@ func (f *Friend) open(ctx context.Context, r api.Row) (*Incoming, error) {
 	}
 	f.st.Replay[rk] = int64(now)
 	cs.LastSeq = r.Seq
-	return &Incoming{Row: r, Header: h, Body: body}, nil
+	return &Incoming{Row: r, Header: h, Body: body, Raw: o.Body}, nil
 }
 
 // pruneReplay drops replay records past 61 days (protocol §11).

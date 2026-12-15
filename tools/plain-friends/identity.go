@@ -37,7 +37,7 @@ func (f *Friend) signIn(ctx context.Context) error {
 		}
 		// The testers command made the account under this name
 		// (server/internal/ops/testers.go DevName).
-		if out, err = f.c.DevSignIn(ctx, secret, "friend_"+f.st.Name); err != nil {
+		if out, err = f.c.DevSignIn(ctx, secret, f.devName()); err != nil {
 			return fmt.Errorf("dev sign-in: %w", err)
 		}
 	}
@@ -49,6 +49,15 @@ func (f *Friend) signIn(ctx context.Context) error {
 	f.st.AccountID = out.Account.ID
 	f.logf("signed in (account %s)", out.Account.ID)
 	return f.st.save()
+}
+
+// devName is the dev sign-in name: the testers command's for a friend,
+// the phone smoke's own for its sender (smoke.go).
+func (f *Friend) devName() string {
+	if f.devSignIn != "" {
+		return f.devSignIn
+	}
+	return "friend_" + f.st.Name
 }
 
 // ready runs every step the friend needs before it reads its queue:

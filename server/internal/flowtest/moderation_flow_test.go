@@ -1200,3 +1200,76 @@ func TestBanObjectsReconcile(t *testing.T) {
 		t.Fatal("the next run did not finish the work")
 	}
 }
+
+// A ban's object always holds the account's standing tombstone tags: a
+// restore rebuilds the tombstones from the objects, so a tag left out of one
+// is lost at the next restore. Two writers used to leave them out: the repair
+// of a live ban's missing object (rewriteBanObject, from the sign-in methods
+// only) and the ban of a deleted account through its pending case (the
+// case's tags only).
+func TestBanKeepsStandingTombstones(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ctx := context.Background()
+	tagsOf := func(id ids.ID) []string {
+		t.Helper()
+		raw, err := e.bucket.Get(ctx, "banned/"+id.String()+".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var o struct {
+			Tags []string `json:"tags"`
+		}
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatal(err)
+		}
+		return o.Tags
+	}
+
+	// 1. A live ban whose tombstones hold a tag its methods no longer do (a
+	// restore brought the tombstone back without the method); its object is
+	// lost; the same ban again writes it with that tag.
+	cy, _, _ := e.signUp("cyrus")
+	e.mustOps("ban", "@cyrus", "--rule", "3", "--reason", "account")
+	methods := tagsOf(cy.account)
+	restored := bytes.Repeat([]byte{0x4D}, 32)
+	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, now())`, restored, cy.account)
+	_ = e.bucket.Delete(ctx, "banned/"+cy.account.String()+".json")
+	if out := e.mustOps("ban", "@cyrus", "--rule", "3", "--reason", "account"); !strings.Contains(out, "already banned") {
+		t.Fatal(out)
+	}
+	if got := tagsOf(cy.account); !slices.Contains(got, b(restored)) || len(got) != len(methods)+1 {
+		t.Fatalf("the rewritten object's tags %v, want the methods' %v and the restored tombstone's", got, methods)
+	}
+
+	// 2. A deleted account with a standing tombstone the pending case does not
+	// hold (the case keeps only the methods it had at Delete Account): the ban
+	// through the case writes both.
+	ana, anaPK, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+	now := e.clock.Now()
+	text := []byte(`{"t":"text","text":"bad"}`)
+	h1, s1 := header(ana, ad, ben.account, c.id, now, text)
+	body := reportBody(ben, bd, c.id, 3, "", []ids.ID{ana.account}, []map[string]any{item("chosen", h1, text, s1)}, now)
+	e.want(e.call("POST", "/v1/reports", btok, body), 202, "")
+	id := body["report_id"].(ids.ID)
+	e.passkeyReauth(anaPK, atok)
+	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
+	var caseTags [][]byte
+	if err := e.app.Pool.QueryRow(ctx, `SELECT tags FROM pending_cases WHERE account_id = $1`, ana.account).Scan(&caseTags); err != nil || len(caseTags) != 1 {
+		t.Fatalf("setup: the pending case's tags %d: %v", len(caseTags), err)
+	}
+	standing := bytes.Repeat([]byte{0x5E}, 32)
+	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, now())`, standing, ana.account)
+	e.mustOps("ban", ana.account.String(), "--rule", "3", "--report", id.String())
+	if got := tagsOf(ana.account); len(got) != 2 || !slices.Contains(got, b(standing)) || !slices.Contains(got, b(caseTags[0])) {
+		t.Fatalf("the deleted account's ban object tags %v, want the case's and the standing tombstone's", got)
+	}
+	if e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, ana.account) != 2 {
+		t.Fatal("a tombstone went")
+	}
+}

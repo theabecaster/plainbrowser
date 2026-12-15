@@ -236,7 +236,17 @@ func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *
 				return err
 			}
 		case hasCase:
-			tags = caseTags
+			// The case's tags with the account's standing tombstones (locked
+			// above): a ban that stands since before Delete Account, or one a
+			// restore brought back, may hold a tag the case lacks, and the
+			// object written below is what a restore rebuilds them from.
+			stones, err := tombstoneTags(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			for _, t := range unionTags(caseTags, stones) {
+				tags = append(tags, t)
+			}
 			handleTag = caseHandleTag
 			if caseHandle != nil && handleTag == nil {
 				// A case the previous build wrote during a deploy: hashed now.
@@ -395,14 +405,18 @@ func (s *Service) rewriteBanObject(ctx context.Context, tx pgx.Tx, a *account, h
 	if err := tx.QueryRow(ctx, `SELECT banned_at FROM accounts WHERE id = $1`, a.ID).Scan(&at); err != nil {
 		return false, false, err
 	}
-	tags, _, err := s.methodTags(ctx, tx, a.ID)
+	// Its tombstones with its methods' tags: a restore rebuilds the
+	// tombstones from the object, and can bring one back without the method
+	// it came from.
+	stones, err := tombstoneTags(ctx, tx, a.ID)
 	if err != nil {
 		return false, false, err
 	}
-	obj := BannedObject{V: 1, AccountID: a.ID, At: at.UnixMilli(), Rule: a.BanRule, Handle: handle, Tags: []B64{}}
-	for _, t := range tags {
-		obj.Tags = append(obj.Tags, t)
+	methods, _, err := s.methodTags(ctx, tx, a.ID)
+	if err != nil {
+		return false, false, err
 	}
+	obj := BannedObject{V: 1, AccountID: a.ID, At: at.UnixMilli(), Rule: a.BanRule, Handle: handle, Tags: unionTags(stones, methods)}
 	did, err = bucketStep(ctx, tx, effects.BucketPut, fence, &did, func() error {
 		if err := s.putObject(ctx, bannedKey(a.ID), obj); err != nil {
 			return errors.New("the bucket did not confirm the write; run status")

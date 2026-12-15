@@ -554,6 +554,28 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     DONE 2026-12-15 (lane `server-followups`): the notice payloads, the tampered one and the
     future-dated one pass through `e.secret`.
 
+- **OPEN: one tombstone tag shared by two banned accounts (Codex, lane `server-followups`, 2026-12-15; own lane, needs a migration):**
+  `tombstones` has `tag` as its primary key (0002_auth.sql), so a tag belongs to one account. Two
+  accounts can carry the same tag: email aliases that canonicalize to one address give one email
+  tag (`auth/email.go` ~202-207). Ban both: each `banned/` object lists the tag, but the second
+  ban's `INSERT ... ON CONFLICT (tag) DO NOTHING` (`auth/moderation.go` ~288) leaves the row with
+  the first. After a restore, `ApplyBanObject`'s `ON CONFLICT (tag) DO UPDATE SET account_id`
+  (~744) gives it to whichever object came last. An `unban` of that account
+  (`DELETE FROM tombstones WHERE account_id = $1`) then removes the tag while the other ban
+  stands, and `reconcile_bans` never writes tombstones, so the banned address can sign up again.
+  Proposed fix: key tombstones by `(tag, account_id)`. Sign-in checks already read
+  `EXISTS (... WHERE tag = $1)` (`auth/methods.go` ~70) and unban deletes by account, so both keep
+  working with several rows per tag; add an index on `account_id` (today every per-account read
+  scans). Deploy overlap: the old build's `ON CONFLICT (tag)` needs a unique constraint on `tag`
+  alone and fails without one, so it takes two promotions. Migration A adds
+  `UNIQUE (tag, account_id)` and the `account_id` index, and the new build writes
+  `ON CONFLICT (tag, account_id) DO NOTHING` (ban) and `DO NOTHING` (ApplyBanObject, which then
+  stops moving a tag between accounts); the primary key on `tag` stays, so the old build keeps
+  working and nothing changes yet. Migration B, in the next promotion after the old build is gone,
+  drops the primary key on `tag` and makes `(tag, account_id)` the key: only then can two accounts
+  hold a tag. Both are additive or index-only on a small table. Test: two accounts sharing a tag,
+  both banned, a restore step, unban one: the tag still blocks sign-up.
+
 - **`reconcile_bans`: the job's own bucket write can stall (Codex, lane `server-followups`, 2026-12-15):**
   the job decides under the ban's locks, but its DELETE or PUT of `banned/<id>.json` can stall past
   its 3 s timeout and land after the transaction let go of the locks, after a later `ban` or `unban`

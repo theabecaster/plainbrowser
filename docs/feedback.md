@@ -554,6 +554,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     DONE 2026-12-15 (lane `server-followups`): the notice payloads, the tampered one and the
     future-dated one pass through `e.secret`.
 
+- **`reconcile_bans`: the job's own bucket write can stall (Codex, lane `server-followups`, 2026-12-15):**
+  the job decides under the ban's locks, but its DELETE or PUT of `banned/<id>.json` can stall past
+  its 3 s timeout and land after the transaction let go of the locks, after a later `ban` or `unban`
+  wrote the object. The next hourly run repairs it from the database, so the exposure is a restore
+  run inside that hour (the restore then follows the stale object). The same race already exists
+  for `ban`, `unban` and `appeals reverse` (moderation-cli "Known residual"). Owed: conditional
+  writes (If-Match on the object's ETag read under the locks), which `bucket.Store` does not offer.
+
 - **reset-extra: review findings left open at merge (lead, 2026-12-12):**
   the lead accepted these non-blocking review findings as follow-ups (lane `account-session-object` for the lifecycle ones):
   (a) Failed-write edge: if the server confirms Delete Account but writing `pending-deletes.json` fails, and the person then signs out offline before another request hears `account_deleted`, Sign Out removes the last session reference without recording the deletion debt; when the pending sign-out is later confirmed, the deleted account's synced keys stay on the phone (`AccountLifecycle.swift` ~549-573, 624-633, 829-835). Proposed fix: keep the confirmed deletion in memory after the failed write and require it to be saved before a later Sign Out removes the session reference.

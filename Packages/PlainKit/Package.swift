@@ -263,7 +263,7 @@ let package = Package(
         .testTarget(
             name: "ShellUITests",
             // PlainSQLite: AppTabsLoadTests puts a row the session read can't decode.
-            dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages", "MessagesCore", "PlainSQLite", "WebEngine", "ContentBlocking"]
+            dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages", "MessagesCore", "PlainSQLite", "PlainShared", "WebEngine", "ContentBlocking"]
         ),
         // The gallery's geometry and flick rules run on macOS; its UIKit behavior and the 100-tab
         // scroll perf test run on an iOS simulator (xcodebuild), like the WebKit tests.

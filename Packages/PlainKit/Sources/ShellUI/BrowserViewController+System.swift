@@ -33,6 +33,17 @@ extension BrowserViewController {
         if case .open(let url, let origin) = command {
             return open(externalURL: url, source: origin == .otherApp ? .otherApp : .system, cause: cause)
         }
+        // Messages links use Messages' own open path rather than the browser's page/tab dismissal.
+        // In the app `SceneDelegate` routes them through `AppServices` so cold launch waits for
+        // the account; handling them here too keeps direct `perform` calls consistent.
+        switch command {
+        case .openChat(let conversationID, let messageID):
+            return openMessagesFromNotification(conversationID: conversationID, messageID: messageID, cause: cause)
+        case .openMessages:
+            return openMessagesFromNotification(conversationID: nil, messageID: nil, cause: cause)
+        default:
+            break
+        }
         let root = navigationController ?? self
         // Not animated: the app is coming forward, and the gallery checks for a sheet at once.
         if root.presentedViewController != nil { root.dismiss(animated: false) }
@@ -61,7 +72,7 @@ extension BrowserViewController {
                 return
             }
             performShowTabs(cause: cause)
-        case .open:
+        case .open, .openChat, .openMessages:
             break
         }
     }
@@ -93,7 +104,7 @@ extension BrowserViewController {
 }
 
 extension PlainCommand {
-    var signpostName: String {
+    public var signpostName: String {
         switch self {
         case .focusSearch: "focusSearch"
         case .search: "search"
@@ -101,6 +112,8 @@ extension PlainCommand {
         case .newTab: "newTab"
         case .newPrivateTab: "newPrivateTab"
         case .showTabs: "showTabs"
+        case .openChat: "openChat"
+        case .openMessages: "openMessages"
         }
     }
 }

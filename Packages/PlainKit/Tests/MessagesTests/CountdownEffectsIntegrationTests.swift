@@ -259,6 +259,13 @@ import Testing
         // 3. Sign Out (F4 + Ruling A): arm countdown #2 + legacy 2-part reminder + prior consumed/
         //    goneBoot entries, stall system calls, assert `signOutOpen` OPENED, then restart to
         //    finish cleanup and sign back in verifying Ruling A final state.
+        // One running countdown per chat (owner, 2026-12-14): end countdown #1 before starting #2.
+        try await ana.engine.changeCountdown(messageID: id1, conversationID: group, change: .cancel, words: "Cancelled")
+        try await eventually("countdown 1 cancelled on Ben") {
+            let item = await countdown(ben, id1, in: group)
+            return item?.phase == .cancelled
+        }
+        await runner.waitUntilSettled()
         let id2 = await sendCountdown(ana, "Leave now", seconds: 600, in: group)
         try await eventually("countdown 2 reaches Ben") {
             let item = await countdown(ben, id2, in: group)
@@ -1889,6 +1896,13 @@ import Testing
         await runner.runPassAndWait()
 
         // Countdown #2: active pending reminder + live card + App Group record.
+        // One running countdown per chat (owner, 2026-12-14): end countdown #1 before starting #2.
+        try await ana.engine.changeCountdown(messageID: id1, conversationID: group1, change: .cancel, words: "Cancelled")
+        try await eventually("countdown 1 cancelled on ben1") {
+            let item = await countdown(ben, id1, in: group1)
+            return item?.phase == .cancelled
+        }
+        await runner.waitUntilSettled()
         let id2 = await sendCountdown(ana, "Second", seconds: 600, in: group1)
         try await eventually("countdown 2 reaches ben1") {
             let item = await countdown(ben, id2, in: group1)
@@ -8867,7 +8881,8 @@ import Testing
         let anaAccountID = try #require(ID16(uuidString: anaAccountStr))
         let convID16 = try #require(ID16(uuidString: conversationID))
 
-        // Send 4 countdowns in the same chat within an hour and wait for each to ack.
+        // Send 4 countdowns in the same chat within an hour and wait for each to ack, cancelling
+        // #1–#3 so each next one is non-void under the one-running-per-chat rule (owner, 2026-12-14).
         var fourthKey = ""
         for idx in 1...4 {
             let cdID = await sendCountdown(ana, "Countdown \(idx)", seconds: 600, in: conversationID)
@@ -8879,6 +8894,15 @@ import Testing
                 guard let fold = snap.foldsByKey[key] else { return false }
                 let queued = await server.queuedEnvelopes("ana")
                 return !fold.provisional && fold.seq > 0 && queued == 0
+            }
+            if idx < 4 {
+                try await ana.engine.changeCountdown(messageID: cdID, conversationID: conversationID, change: .cancel, words: "Cancelled")
+                try await eventually("countdown \(idx) cancels and drains") {
+                    let snap = await facts.snapshot()
+                    guard let fold = snap.foldsByKey[key] else { return false }
+                    let queued = await server.queuedEnvelopes("ana")
+                    return fold.state == .cancelled && queued == 0
+                }
             }
         }
         let settledAfterFourth = await runner.waitUntilSettled(within: 10)
@@ -9022,7 +9046,8 @@ import Testing
         let anaAccountID = try #require(ID16(uuidString: anaAccountStr))
         let convID16 = try #require(ID16(uuidString: conversationID))
 
-        // Send 3 countdowns in the same chat within an hour and wait for each to ack.
+        // Send 3 countdowns in the same chat within an hour and cancel each after it acks so the
+        // 4th is non-void under the one-running-per-chat rule (owner, 2026-12-14).
         for idx in 1...3 {
             let cdID = await sendCountdown(ana, "Acked \(idx)", seconds: 600, in: conversationID)
             let clientID16 = try #require(ID16(uuidString: cdID))
@@ -9032,6 +9057,13 @@ import Testing
                 guard let fold = snap.foldsByKey[key] else { return false }
                 let queued = await server.queuedEnvelopes("ana")
                 return !fold.provisional && fold.seq > 0 && queued == 0
+            }
+            try await ana.engine.changeCountdown(messageID: cdID, conversationID: conversationID, change: .cancel, words: "Cancelled")
+            try await eventually("acked countdown \(idx) cancels and drains") {
+                let snap = await facts.snapshot()
+                guard let fold = snap.foldsByKey[key] else { return false }
+                let queued = await server.queuedEnvelopes("ana")
+                return fold.state == .cancelled && queued == 0
             }
         }
         let settledAfterThree = await runner.waitUntilSettled(within: 10)

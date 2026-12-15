@@ -236,27 +236,54 @@ extension AppServices {
         browser.startMessagesIfNeeded()
     }
 
-    /// A notification's tap. On a cold launch the tap comes before the window and the account
-    /// are ready: the open waits for both (and for the conversation, when the push brought one
-    /// this device has not stored yet), then closes any sheet and shows the chat. A wait that
-    /// runs out opens Messages where it can, never nothing. The receiving browser and its
-    /// side-pane ticket are captured synchronously when the notification is handled, regardless of
-    /// readiness (readiness only decides WHEN to deliver; F1). Only a cold launch with no browser
-    /// yet takes the first window that appears. The conversation still loads in Messages' model
-    /// even when the pane effect is dropped.
+    /// A Plain link targeting Messages (`plainbrowser://chat` or `plainbrowser://messages`, e.g.
+    /// from a countdown Live Activity tap): reuses the notification-tap open path so a cold launch
+    /// waits for the window and the account before opening the chat (scrolled to `messageID` when
+    /// given) or the Messages list.
+    func openMessagesFromLink(
+        conversationID: String?, messageID: String?, browser: BrowserViewController, ticket: IntentGate.Ticket
+    ) {
+        let service = startMessages()
+        let target = notificationTargets.begin(browser: browser, ticket: ticket)
+        openFromNotification(conversationID, messageID: messageID, service: service, target: target)
+    }
+
+    /// A notification's tap (or a Messages link from a Live Activity). On a cold launch the tap
+    /// comes before the window and the account are ready: the open waits for both (and for the
+    /// conversation, when the push brought one this device has not stored yet), then closes any
+    /// sheet and shows the chat (scrolled to `messageID` when given) or the list when
+    /// `conversation` is nil. A wait that runs out opens Messages where it can, never nothing. The
+    /// receiving browser and its side-pane ticket are captured synchronously when the notification
+    /// is handled, regardless of readiness (readiness only decides WHEN to deliver; F1). Only a
+    /// cold launch with no browser yet takes the first window that appears. The conversation still
+    /// loads in Messages' model even when the pane effect is dropped.
     private func openFromNotification(
-        _ conversation: String, service: MessagesService, target: NotificationTargetBinder.PendingTarget
+        _ conversation: String?, messageID: String? = nil, service: MessagesService, target: NotificationTargetBinder.PendingTarget
     ) {
         notificationOpen?.cancel()
         commentMentionRoute?.cancel()
         notificationOpen = Task { @MainActor [weak self] in
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
+            let designMode = MessagesEntry.isDesignMode
+            @MainActor func matchedConversationID() -> String? {
+                guard let conversation else { return nil }
+                if designMode {
+                    return MessagesEntry.designHasConversation(conversation) ? conversation : nil
+                }
+                guard service.account.isReady else { return nil }
+                return service.conversations.first { $0.id.caseInsensitiveCompare(conversation) == .orderedSame }?.id
+            }
             @MainActor func waiting() -> Bool {
                 guard let browser = self?.frontBrowser, target.wasBound else { return true }
                 guard browser.canOpenMessages else { return true }
+                if designMode { return false }
                 switch service.account {
                 case .loading, .settingUp: return true
-                case .ready: return !service.conversations.contains { $0.id == conversation } && !service.requests.contains { $0.id == conversation }
+                case .ready:
+                    guard let conversation else { return false }
+                    let hasConversation = service.conversations.contains { $0.id.caseInsensitiveCompare(conversation) == .orderedSame }
+                    let hasRequest = service.requests.contains { $0.id.caseInsensitiveCompare(conversation) == .orderedSame }
+                    return !hasConversation && !hasRequest
                 default: return false
                 }
             }
@@ -266,7 +293,8 @@ extension AppServices {
             }
             guard let browser = self?.frontBrowser else { return }
             // Not signed in (or the session ended): Messages' chip takes the person to the Passport.
-            let known = service.account.isReady && service.conversations.contains { $0.id == conversation }
+            let knownID = matchedConversationID()
+            let revealMessageID = knownID != nil ? messageID : nil
             // Never capture a fresh ticket after lookup (B2): require the ticket captured at
             // receipt or on the first browser's registration before user input.
             switch target.delivery(
@@ -274,11 +302,11 @@ extension AppServices {
             ) {
             case .dropPane(let door, let contentBrowser):
                 (contentBrowser ?? browser).openMessagesFromNotificationDroppingPane(
-                    conversationID: known ? conversation : nil, door: door
+                    conversationID: knownID, messageID: revealMessageID, door: door
                 )
             case .open(let ticket):
                 browser.openMessagesFromNotification(
-                    conversationID: known ? conversation : nil, cause: .late(ticket, door: "notification")
+                    conversationID: knownID, messageID: revealMessageID, cause: .late(ticket, door: "notification")
                 )
             }
         }

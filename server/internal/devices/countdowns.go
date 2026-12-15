@@ -565,7 +565,9 @@ func countUsage(ctx context.Context, q db.Querier, now time.Time, column string,
 // and before its pushes (wire §5 step 5). It returns the devices whose
 // message push goes passive (they get the push-to-start instead, §5.3) and
 // the answer. Any refusal is "skipped" and changes nothing it already did
-// for the bundle; errors are only database errors.
+// for the bundle (a daily-cap, running-cap or breaker skip still records a
+// card-less countdown row so phones and server agree on which countdowns are
+// running); errors are only database errors.
 func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation, b *bundle, d *delivery, sender ids.ID,
 	owner map[ids.ID]ids.ID, seq int64, now time.Time) (map[ids.ID]bool, string, error) {
 	m := b.cd
@@ -606,46 +608,73 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	if exists {
 		return skip()
 	}
+	// Phones see the accept time in whole milliseconds (queue rows carry
+	// at.UnixMilli()), and their fold decides which countdowns are real at
+	// that precision. So both checks below compare at milliseconds too, or a
+	// start within the same millisecond as an end would be judged one way here
+	// and the other way on every phone. "Its millisecond is after nowMs" is
+	// written as ">= nowMs + 1 ms" so the columns stay plain for their indexes.
+	nowMs := now.Truncate(time.Millisecond)
 	// The phones' own per-chat cap (§13.1, R12): a fifth countdown in an hour
-	// is void everywhere, so it replaces nothing.
+	// is void everywhere (still bounds start/Cancel/start loops).
 	var inChat int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM countdown_starts WHERE sender = $1 AND conversation_id = $2 AND at > $3`,
-		sender, c.ID, now.Add(-time.Hour)).Scan(&inChat); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM countdown_starts WHERE sender = $1 AND conversation_id = $2
+		AND at >= $3`,
+		sender, c.ID, nowMs.Add(-time.Hour+time.Millisecond)).Scan(&inChat); err != nil {
 		return nil, "", err
 	}
 	if inChat >= countdowns.StartsPerChatHour {
 		return skip()
 	}
-	// A valid newer countdown by the same sender in the same chat ends the
-	// older one (§13.1, L1), whatever the server decides about this one, so
-	// the Lock Screen follows the bubbles.
-	rows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE sender = $1 AND conversation_id = $2 AND state = 'running' AND ends_at > $3
-		ORDER BY key FOR UPDATE`, sender, c.ID, now)
+	// One running countdown per conversation (owner, 2026-12-14; supersedes
+	// §13.1 / §14.3 L1 replacement): while any countdown in this chat is still
+	// running (any sender, ends_at > now, in milliseconds as the phones see
+	// it), a newer start is skipped rather than replacing or coexisting with
+	// it. Two starts in one chat cannot both pass: the bundle already holds the
+	// conversation's lock (bundles.go), which serializes them. FOR UPDATE then
+	// keeps a running row from changing under this check (lock order step 5).
+	rows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE conversation_id = $1 AND state = 'running'
+		AND ends_at >= $2 ORDER BY key FOR UPDATE`, c.ID, nowMs.Add(time.Millisecond))
 	if err != nil {
 		return nil, "", err
 	}
-	older, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	runningInChat, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return nil, "", err
 	}
-	for _, k := range older {
-		if err := endCountdown(ctx, tx, k, "replaced", now); err != nil {
-			return nil, "", err
-		}
+	if len(runningInChat) > 0 {
+		return skip()
 	}
 	logStart := func(started bool) error {
 		_, err := tx.Exec(ctx, `INSERT INTO countdown_starts (sender, conversation_id, at, started) VALUES ($1, $2, $3, $4)`,
 			sender, c.ID, now, started)
 		return err
 	}
+	end := now.Add(time.Duration(st.Duration) * time.Second)
+	expires := now.Add(countdowns.Life)
+	insertRow := func() error {
+		_, err := tx.Exec(ctx, `INSERT INTO countdowns (key, conversation_id, sender, seq, at, duration_s, ends_at, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, st.Key, c.ID, sender, seq, now, st.Duration, end, expires)
+		return err
+	}
+	// The daily cap, per-sender running cap and channel breaker only decide
+	// whether the server starts cards, never whether the countdown is real:
+	// phones accept any countdown that passes the per-chat hourly cap and
+	// one-running-per-chat rule. The running cap counts only rows that started
+	// cards (at least one countdown_targets row) so card-less rows do not use
+	// up the 2-card allowance.
 	var today, running int
 	if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM countdown_starts WHERE sender = $1 AND started AND at > $2),
-		(SELECT count(*) FROM countdowns WHERE sender = $1 AND state = 'running' AND ends_at > $3)`,
+		(SELECT count(*) FROM countdowns c WHERE c.sender = $1 AND c.state = 'running' AND c.ends_at > $3
+			AND EXISTS (SELECT 1 FROM countdown_targets t WHERE t.key = c.key))`,
 		sender, now.Add(-24*time.Hour), now).Scan(&today, &running); err != nil {
 		return nil, "", err
 	}
 	if today >= countdowns.StartsPerDay || running >= countdowns.RunningPerSender {
 		if err := logStart(false); err != nil {
+			return nil, "", err
+		}
+		if err := insertRow(); err != nil {
 			return nil, "", err
 		}
 		return skip()
@@ -680,7 +709,8 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		}
 	}
 	if len(targets) > 0 {
-		// The breaker: no new channels above 8,000 live ones.
+		// The breaker: no new channels above 8,000 live ones (the countdown
+		// row is still recorded card-less so +5/Cancel/one-per-chat agree).
 		var live int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM countdown_channels`).Scan(&live); err != nil {
 			return nil, "", err
@@ -689,16 +719,16 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 			if err := logStart(false); err != nil {
 				return nil, "", err
 			}
+			if err := insertRow(); err != nil {
+				return nil, "", err
+			}
 			return skip()
 		}
 	}
 	if err := logStart(true); err != nil {
 		return nil, "", err
 	}
-	end := now.Add(time.Duration(st.Duration) * time.Second)
-	expires := now.Add(countdowns.Life)
-	if _, err := tx.Exec(ctx, `INSERT INTO countdowns (key, conversation_id, sender, seq, at, duration_s, ends_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, st.Key, c.ID, sender, seq, now, st.Duration, end, expires); err != nil {
+	if err := insertRow(); err != nil {
 		return nil, "", err
 	}
 	if err := countUsage(ctx, tx, now, "starts", 1); err != nil {
@@ -798,7 +828,8 @@ func (s *Service) applyCountdownChange(ctx context.Context, tx pgx.Tx, c *conver
 }
 
 // endCountdown moves a countdown to a terminal state now (cancelled,
-// replaced, unsent): its zero job is dropped and its end push goes at once.
+// unsent; 'replaced' stays in the schema for old rows only): its zero job is
+// dropped and its end push goes at once.
 func endCountdown(ctx context.Context, tx pgx.Tx, key, state string, now time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE countdowns SET state = $2 WHERE key = $1`, key, state); err != nil {
 		return err

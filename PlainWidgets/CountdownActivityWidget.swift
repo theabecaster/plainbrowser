@@ -12,9 +12,11 @@ import WidgetKit
 struct CountdownActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CountdownActivityAttributes.self) { context in
-            CountdownLockView(key: context.attributes.c, accountTag: context.attributes.a, state: context.state)
+            let record = CountdownActivityRecords.record(context.attributes.c, accountTag: context.attributes.a)
+            CountdownLockView(record: record, accountTag: context.attributes.a, state: context.state)
                 .padding(16)
                 .activityBackgroundTint(nil)
+                .widgetURL(Self.tapURL(for: record))
         } dynamicIsland: { context in
             let record = CountdownActivityRecords.record(context.attributes.c, accountTag: context.attributes.a)
             return DynamicIsland {
@@ -39,18 +41,23 @@ struct CountdownActivityWidget: Widget {
             } minimal: {
                 CountdownRing(record: record, state: context.state).frame(width: 18, height: 18)
             }
+            .widgetURL(Self.tapURL(for: record))
             .keylineTint(.primary)
         }
+    }
+
+    private static func tapURL(for record: CountdownActivityRecord?) -> URL {
+        guard let record else { return PlainLink.url(for: .openMessages) }
+        return PlainLink.url(for: .openChat(conversationID: record.conversationID, messageID: record.messageID))
     }
 }
 
 private struct CountdownLockView: View {
-    let key: String
+    let record: CountdownActivityRecord?
     let accountTag: String?
     let state: CountdownActivityAttributes.ContentState
 
     var body: some View {
-        let record = CountdownActivityRecords.record(key, accountTag: accountTag)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 CountdownRing(record: record, state: state).frame(width: 40, height: 40)

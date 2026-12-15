@@ -16,6 +16,10 @@ public enum PlainCommand: Hashable, Sendable {
     case newPrivateTab
     /// The tab switcher.
     case showTabs
+    /// Messages on a conversation, scrolled to `messageID` when given (a countdown Live Activity tap).
+    case openChat(conversationID: String, messageID: String?)
+    /// The Messages list.
+    case openMessages
 }
 
 /// Who asked Plain to open a web page.
@@ -30,7 +34,8 @@ public enum LinkOrigin: Hashable, Sendable {
 /// a link the app receives turned back into a command. A plain `http` or `https` link is an open.
 ///
 /// The scheme is registered in the app's Info.plist, so any app can use these links. Each one does
-/// only what a tap in Plain does (open a page, a tab, the search field), so that is safe.
+/// only what a tap in Plain does (open a page, a tab, the search field, Messages or a chat), so
+/// that is safe.
 public enum PlainLink {
     /// `plainbrowser`, or `plainbrowser.dev` in Plain Dev (the `PlainLinkScheme` key both
     /// Info.plists carry), so a Plain Dev widget never opens the TestFlight app, or the reverse.
@@ -55,6 +60,12 @@ public enum PlainLink {
         case .newTab: components.host = "new-tab"
         case .newPrivateTab: components.host = "private-tab"
         case .showTabs: components.host = "tabs"
+        case .openChat(let conversationID, let messageID):
+            components.host = "chat"
+            var items = [URLQueryItem(name: "c", value: conversationID)]
+            if let messageID { items.append(URLQueryItem(name: "m", value: messageID)) }
+            components.queryItems = items
+        case .openMessages: components.host = "messages"
         }
         // Every part above is valid, so this never fails.
         return components.url!
@@ -89,6 +100,14 @@ public enum PlainLink {
         case "new-tab": return .newTab
         case "private-tab": return .newPrivateTab
         case "tabs": return .showTabs
+        case "chat":
+            guard let conversationID = value("c"), UUID(uuidString: conversationID) != nil else { return nil }
+            if let messageItem = components.queryItems?.first(where: { $0.name == "m" }) {
+                guard let messageID = messageItem.value, UUID(uuidString: messageID) != nil else { return nil }
+                return .openChat(conversationID: conversationID, messageID: messageID)
+            }
+            return .openChat(conversationID: conversationID, messageID: nil)
+        case "messages": return .openMessages
         default: return nil
         }
     }

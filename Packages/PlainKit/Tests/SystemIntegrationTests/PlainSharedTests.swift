@@ -6,6 +6,9 @@ import Testing
     @Test(arguments: [
         PlainCommand.focusSearch, .search("swift & co = 1+1 #tag"), .open(URL(string: "https://example.com/a?b=c#d")!),
         .newTab, .newPrivateTab, .showTabs,
+        .openChat(conversationID: "00000000-0000-4000-8000-000000000113", messageID: "00000000-0000-4000-8000-000000009005"),
+        .openChat(conversationID: "00000000-0000-4000-8000-000000000113", messageID: nil),
+        .openMessages,
     ])
     func everyCommandRoundTrips(_ command: PlainCommand) {
         let url = PlainLink.url(for: command)
@@ -33,6 +36,39 @@ import Testing
         #expect(PlainLink.command(from: URL(string: "plainbrowser://open")!) == nil)
         #expect(PlainLink.command(from: URL(string: "plainbrowser://elsewhere")!) == nil)
         #expect(PlainLink.command(from: URL(string: "mailto:a@b.c")!) == nil)
+    }
+
+    @Test func chatLinksRequireValidUUIDs() throws {
+        let chat = "00000000-0000-4000-8000-000000000113"
+        let message = "00000000-0000-4000-8000-000000009005"
+
+        let withMessage = PlainLink.url(for: .openChat(conversationID: chat, messageID: message))
+        #expect(withMessage.scheme == PlainLink.scheme)
+        #expect(withMessage.host == "chat")
+        let withMessageItems = try #require(URLComponents(url: withMessage, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(withMessageItems == [URLQueryItem(name: "c", value: chat), URLQueryItem(name: "m", value: message)])
+
+        let withoutMessage = PlainLink.url(for: .openChat(conversationID: chat, messageID: nil))
+        #expect(withoutMessage.host == "chat")
+        let withoutMessageItems = try #require(URLComponents(url: withoutMessage, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(withoutMessageItems == [URLQueryItem(name: "c", value: chat)])
+
+        let list = PlainLink.url(for: .openMessages)
+        #expect(list.scheme == PlainLink.scheme)
+        #expect(list.host == "messages")
+        #expect(PlainLink.command(from: URL(string: "PLAINBROWSER://MESSAGES")!) == .openMessages)
+        #expect(PlainLink.command(from: URL(string: "PLAINBROWSER://CHAT?c=\(chat)&m=\(message)")!) == .openChat(conversationID: chat, messageID: message))
+
+        // Missing or non-UUID ids and foreign schemes are ignored.
+        #expect(PlainLink.command(from: URL(string: "plainbrowser://chat")!) == nil)
+        #expect(PlainLink.command(from: URL(string: "plainbrowser://chat?c=")!) == nil)
+        #expect(PlainLink.command(from: URL(string: "plainbrowser://chat?c=not-a-uuid")!) == nil)
+        #expect(PlainLink.command(from: URL(string: "plainbrowser://chat?m=\(message)")!) == nil)
+        #expect(PlainLink.command(from: URL(string: "plainbrowser://chat?c=\(chat)&m=")!) == nil)
+        #expect(PlainLink.command(from: URL(string: "plainbrowser://chat?c=\(chat)&m")!) == nil)
+        #expect(PlainLink.command(from: URL(string: "plainbrowser://chat?c=\(chat)&m=not-a-uuid")!) == nil)
+        #expect(PlainLink.command(from: URL(string: "otherapp://chat?c=\(chat)&m=\(message)")!) == nil)
+        #expect(PlainLink.command(from: URL(string: "otherapp://messages")!) == nil)
     }
 }
 

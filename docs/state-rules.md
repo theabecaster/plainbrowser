@@ -855,8 +855,8 @@ Code: `CountdownTimeline` (MessagesCore), `MessagesEngine+Countdown`, `Countdown
 
 | What | Shows when | Never |
 |---|---|---|
-| Hold Send: the presets (5, 10, 20, 30 min, 1 hour) | Send shows, the chat can take a countdown (accepted, not read-only, the sender under 4 this hour here and 12 today), no edit under way, nothing in the tray. A pick sends at once | A custom time, a date picker |
-| + › Countdown, and its chip above the field (`timer`, "20 min", ×) | Where + shows, under the same conditions; the chip makes Send show with nothing typed ("On in 20 min" goes) | With photos or files in the tray |
+| Hold Send: the presets (5, 10, 20, 30 min, 1 hour) | Send shows, the chat can take a countdown (accepted, not read-only, no countdown is running in this chat, the sender under 4 this hour here and 12 today), no edit under way, nothing in the tray. A pick sends at once | A custom time, a date picker |
+| + › Countdown, and its chip above the field (`timer`, "20 min", ×) | Where + shows, under the same conditions (including no countdown is running in this chat); the chip makes Send show with nothing typed ("On in 20 min" goes) | With photos or files in the tray |
 | The ring and the time inside the bubble ("18:42"; "1:05:00" above an hour) | The countdown runs; the time moves once a second while on screen; the ring fills by itself (Core Animation; by the minute under Reduce Motion) | A tick or a sound; any motion off screen |
 | "Now" in the time's place | From zero until 15 minutes after it; at zero the digits cross-fade and the bubble pulses once (Reduce Motion: the cross-fade alone) | A loop, a haptic |
 | The record ("Ended 9:20 PM · Ana, Leo in", "Cancelled", "Replaced") | After the settle, or once cancelled or replaced | The ring |

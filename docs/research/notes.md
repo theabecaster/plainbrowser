@@ -34,6 +34,12 @@ These are the key facts from seven research reports, kept for builders. The plan
 - **iOS 27.2:** a device-only `WKWebView` safe-area regression is reported (forum 853762).
 - **SwiftUI `WebPage` lacks:** a `createWebViewWith` hook, a `WKDownload` delegate, a media permission callback, `interactionState`, `takeSnapshot` and scroll-view access. This is why we use `WKWebView`.
 
+## Passkeys under Stolen Device Protection (checked 2026-12-14, fix-passkey-sdp lane)
+
+- **Stolen Device Protection (SDP), away from familiar places:** "Use passwords or passkeys saved in Keychain" and "Use payment methods saved in Safari (AutoFill)" need Face ID or Touch ID "with no passcode alternative or fallback" (Apple, [support 120340](https://support.apple.com/en-us/120340)). The page names no rule for third-party apps' `LAContext`; LocalAuthentication documents no SDP error code (`LAError.Code` list, checked through Context7). So a failed or cancelled biometric during a passkey sign-in ends in iOS's SDP sheet, not in a passcode field. That part is the system's, in every browser.
+- **Web passkeys never pass through Plain's code.** With the web-browser entitlement, `WKWebView` runs WebAuthn itself through `ASAuthorizationController`; Plain has no `LAContext`, Keychain access control or `ASAuthorization` call on that path (`WebEngine/SignIn.swift` only adds the no-entitlement fallback, off in TestFlight).
+- **WebKit cancels a modal passkey request when the web view leaves its window** (`WebAuthenticatorCoordinatorProxy::cancelModalRequestIfViewLeftWindow`, called from `WebPageProxy` when `ActivityState::IsInWindow` turns off). A conditional (AutoFill) request is paused instead and runs again when the window turns active (`makeActiveConditionalAssertion`). A modal `get` also needs the document focused, else it fails at once with `NotAllowedError` "The document is not focused." (WebCore `AuthenticatorCoordinator.cpp`). The sheet's anchor is the web view's window. Read in WebKit's source (main) on 2026-12-14. So the shell must never take the page's web view out of its window while a passkey sheet is up.
+
 ## Apple Pay and injected scripts (checked 2026-12-09, popup-notice lane)
 
 - The 2019 rule (WebKit blog, "Apple Pay in WKWebView"; bug 197751: Payment APIs disabled in

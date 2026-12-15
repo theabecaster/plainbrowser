@@ -4,6 +4,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Passkey sign-in blocked under Stolen Device Protection** (owner, 2026-12-14, TestFlight, iPhone Duo, away from home): "it kept showing the Touch ID thing and then the Stolen Device Protection pop-up would come up and not allow me to put in the Touch ID. This is preventing me from using a passkey." Lane `fix-passkey-sdp`. Investigation: no Plain code runs on the web passkey path (WebKit and iOS own the prompt and the SDP sheet), and no Plain prompt starts during it on a regular tab; the facts are in docs/research/notes.md, "Passkeys under Stolen Device Protection". Open until it is known whether Safari does the same on the same site and place.
+
 - **Evaluate `UIView.LayoutRegion.bar(onEdge: .top)` for the Duo inner top bar** (fix-duo-field, 2026-12-14): the system's layout guide for a bar beside the status items could replace Plain's own status-corner reading (`StatusCorner`) and its fixed fallbacks. Not for the hotfix: it would move today's spacing; evaluate the guide's numbers on Device Hub and the device first.
 
 - **A countdown on a message (owner, 2026-12-09):** "in a group chat or in a one-to-one chat I can

@@ -17279,7 +17279,8 @@ person has already set a countdown".
   one starts (a second push-to-start on recipients, counted by `DeviceStartsPerHour`). The
   owner's later ask, that the same activity change in place to the new countdown, needs the
   card, widget, intents, NSE, runner and server channel to resolve a card to its replacing
-  countdown; it is split into a follow-up build (lead, 2026-12-15).
+  countdown; it is split into a follow-up build (lead, 2026-12-15). Built next: "Countdowns: a
+  replace changes the Live Activity in place".
 - **Old builds, accepted until testers update** (lead ruling, 2026-12-15; about 10 TestFlight
   accounts, which update within a day):
   - **A sender's fifth start in an hour in one chat** (now allowed): b68 to b75 still void it.
@@ -17309,4 +17310,52 @@ person has already set a countdown".
   - **The server's +5 and Cancel compare in microseconds** (`now.Before(ends_at)`), the start in
     milliseconds, as before this lane; a change in the end's own millisecond is a sub-millisecond
     race, left for a follow-up.
+
+## Countdowns: a replace changes the Live Activity in place (owner, 2026-12-15, countdown-replace-in-place)
+
+The owner: "if you send a new message with a countdown and you had already sent one that's still
+running it simply replaces it and it's not a new activity at that point just update the one we had
+running with the new values".
+
+- **Chosen: the card points at the countdown it shows.** `ContentState` gains an optional `k`, the
+  key of the countdown the card shows now; absent means the card's own `attributes.c`. The widget's
+  record lookup (label, sender, buttons, tap), the answer intents (they take the record's key) and
+  every runner rule read `k ?? c`, so a moved card behaves as the new countdown's card everywhere.
+  `k` of the wrong shape or empty is ignored (the card shows its own countdown).
+- **Phone (sender and recipient).** When A is `replaced` by B (same sender, same account; the fold's
+  `replacedByKey`), A's card is not ended: B takes it with one update of the SAME activity
+  (`cardRetarget`, rule `13.4.retarget`) to B's end, zero off and `k = B`, written after B's record;
+  then the card's tracking (seen, verified) moves from A to B. A pushed card goes first (the server
+  moves its channel too), else a verified local one. B never starts a card while it inherits one,
+  and the core's start-reuse matches the shown key, so a replace never asks the system for a card.
+  A local card takes a fresh verification stamp; a pushed card its applied stamp + 1, below the
+  server's own update for the move.
+- **Server.** A start that replaces the sender's own running A hands A's channels to B (rows' key,
+  A's sent targets, A's stamp floor), drops A's zero and end jobs, and queues one `update` for B
+  with `"k"`; B's later pushes carry `"k"` too (`countdowns.inherits`). Moved devices are not
+  started again nor counted by `DeviceStartsPerHour`; a replace loop moves one card, it never starts
+  one (a flow test counts the requests: ten replaces, one push-to-start).
+- **Fallbacks (today's end + start):**
+  - **A phone before b77 holds A's card.** Old builds ignore `k`: their card would show A's message
+    with B's time, and their app would end it as replaced. So the server hands over only when every
+    device A's start reached registered `activity_in_place` (sent by b77 on with every push
+    registration; migration 0047, `devices.activity_in_place`) and is still in B's fan-out (not
+    muted, not blocking, accepted). Otherwise A ends and B starts, for everyone in that chat. Kept
+    the column because no server-side signal tells an old build from a new one.
+  - **A's card start not finished, or a channel not made yet or already ended:** end + start.
+  - **This phone's own move, when the server falls back:** the phone has already moved its pushed
+    card; B's own pushed card comes, the runner keeps the card started for B and ends the moved one
+    (A's end push ends it too). There can be two cards for a moment, never two after a pass.
+  - **A phone offline during the replace:** its pushed card gets B's update (or A's end) when it is
+    back; its app moves or ends the card at its next run, by the same rules.
+  - **A recipient whose Plain has not run since B came:** the moved card has no record for B yet,
+    so it shows "Countdown" with no buttons and a tap opens Messages, as a fresh push-to-start does,
+    until Plain writes B's record.
+- **Not chosen:** a new card for each replace (the owner's complaint); moving cards without the
+  device flag (old builds would show the wrong message); sending `"k"` on every channel push (more
+  churn in byte-identical retry payloads and purges, for nothing an old build reads).
+- **Deploy overlap:** while the previous server build still serves next to this one, a job of a
+  moved countdown that the old build runs sends no `"k"`; the card then shows the replaced message
+  with the new time until the next push of this build or Plain's next run (minutes, during a
+  deploy only).
 

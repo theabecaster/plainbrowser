@@ -711,6 +711,8 @@ comparison: docs/research/chat-gallery-design.md.
   + › Countdown, whose pick waits above the field as a chip with ×. No custom time, no setting.
 - **One running per chat; your own is replaced** (owner, 2026-12-15): while your own runs,
   Countdown is offered as usual and a new one replaces it (the old one's record says "Replaced").
+  The Live Activity is not ended and started again: the same card changes to the new message and
+  time on every phone (phones before b77: end + start).
   While someone else's runs, both ways in stay, dimmed, with one line of state and no dialog:
   + › Countdown is one dimmed row whose second line is "Ana · 18:32 left" (their first name, the
   time left as the menu opens); Hold Send opens its presets dimmed under the same line. No hourly

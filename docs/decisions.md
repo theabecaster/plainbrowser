@@ -15649,10 +15649,15 @@ image".
   words. Now the words follow Show Previews as a notification's preview does: Always, shown; When
   Unlocked, written and marked private (`privacySensitive`, `CountdownCardFace.sensitive`); Never,
   none. A hidden message (or a chat that hides cards) never has words, name or photo.
-  OPEN, for the owner: Apple documents no link between `privacySensitive` and Show Previews, and
-  reports say it hides nothing on a locked Lock Screen while Allow Access When Locked is on (the
-  default); the test iPhone never locks, so it could not be seen (docs/research/notes.md, "Private
-  words on a Live Activity").
+  **Known cost, accepted by the owner (2026-12-15, told plainly that the message may be readable on
+  a locked phone; answer "Everything (what you asked for)"):** Apple documents no link between
+  `privacySensitive` and Show Previews, and reports say it hides nothing on a locked Lock Screen
+  while Allow Access When Locked is on (the iOS default); the test iPhone never locks, so it could
+  not be seen (docs/research/notes.md, "Private words on a Live Activity"). So under When Unlocked
+  the photo, name and message (end-to-end encrypted in transit) may show on a locked phone, as under
+  Always. The mark stays, so a phone that does redact still can. Never hides all of it. Considered:
+  name and photo only under When Unlocked (message only with Always), and Always only as before
+  (most people would keep seeing "Countdown").
 - **Layout:** the ring (48 pt on the Lock Screen, 44 pt expanded, 24 pt compact and minimal) holds
   the sender's photo, the same picture the chat shows (`ProfilePhotos`), or their initial on their
   wash; one's own countdown shows one's own photo and "You". The sender's name is the headline,

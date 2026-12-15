@@ -862,8 +862,8 @@ func TestBanNotes(t *testing.T) {
 	defer func() { e.bucket.Fail = nil }()
 	state := func() string {
 		var s string
-		if err := e.app.Pool.QueryRow(context.Background(), `SELECT count(*)::text || ':' || coalesce(max(id), 0)::text || ':' ||
-			coalesce(md5(string_agg(id::text || command || coalesce(note, ''), ',' ORDER BY id)), '') FROM ops_log`).Scan(&s); err != nil {
+		if err := e.app.Pool.QueryRow(context.Background(), `SELECT count(*)::text || ':' ||
+			coalesce(md5(jsonb_agg(to_jsonb(l) ORDER BY l.id)::text), '') FROM ops_log l`).Scan(&s); err != nil {
 			t.Fatal(err)
 		}
 		return s
@@ -881,9 +881,6 @@ func TestBanNotes(t *testing.T) {
 	if after := state(); after != before {
 		t.Fatalf("ops_log changed: %s -> %s", before, after)
 	}
-	if n := bucketCalls.Load(); n != 0 {
-		t.Fatalf("%d bucket calls", n)
-	}
 
 	// It takes no argument and no flag.
 	for _, args := range [][]string{{"ban-notes", "--json"}, {"ban-notes", "extra"}, {"ban-notes", "--limit", "1"}, {"ban-notes", "--silent"}} {
@@ -896,7 +893,15 @@ func TestBanNotes(t *testing.T) {
 	}
 
 	e.exec(`DELETE FROM ops_log WHERE command = 'ban' AND note IS NOT NULL`)
+	before = state()
 	if out := e.mustOps("ban-notes"); out != "ban notes: 0 ban rows with a note, 0 of them free text (not account or comments)\n" {
 		t.Fatalf("empty output: %q", out)
+	}
+	if after := state(); after != before {
+		t.Fatal("ban-notes with no notes wrote")
+	}
+	// No run, refused ones included, touched the bucket.
+	if n := bucketCalls.Load(); n != 0 {
+		t.Fatalf("%d bucket calls", n)
 	}
 }

@@ -117,7 +117,7 @@ const Usage = `plain-server [serve]
 plain-server check-config   (also prints which word list would run: source, count, hash)
 plain-server words encode < list.txt > value   (PLAIN_BLOCKED_WORDS from a word list; no configuration, no database)
 plain-server status [--database <url>]
-plain-server ban-notes [--database <url>]   (read only: the bans the previous build logged with a free-text note)
+plain-server ban-notes [--database <url>]   (read only: the bans older builds logged with a free-text note)
 plain-server capabilities [--json]   (what this build offers to a client of the --json contract)
 plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports; show, close and hold take --kind message|comment|ai when an id names two kinds)
 plain-server reports close <id> --outcome no_action|banned --rev <n> [--note <text>]   (--rev: the report's revision as read; the same outcome again: no change)
@@ -289,7 +289,9 @@ func (e *Env) dispatch(ctx context.Context, pos []string, flags map[string]strin
 	case "status":
 		return e.status(ctx)
 	case "ban-notes":
-		if len(pos) == 1 {
+		// It takes no flag: one it ignored (--limit) would print what was
+		// not asked for.
+		if len(pos) == 1 && len(flags) == 0 {
 			return e.banNotes(ctx)
 		}
 	case "capabilities":
@@ -1568,8 +1570,8 @@ func (e *Env) status(ctx context.Context) error {
 	return nil
 }
 
-// banNotes is `ban-notes`: counts and lists the free-text notes the previous
-// build logged with bans in ops_log. Read only: one read-only transaction,
+// banNotes is `ban-notes`: counts and lists the free-text notes older builds
+// logged with bans in ops_log. Read only: one read-only transaction,
 // rolled back, no log row, no bucket.
 func (e *Env) banNotes(ctx context.Context) error {
 	tx, err := e.Pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
@@ -1577,6 +1579,14 @@ func (e *Env) banNotes(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// The read-only promise is checked, not assumed.
+	var readOnly string
+	if err := tx.QueryRow(ctx, `SHOW transaction_read_only`).Scan(&readOnly); err != nil {
+		return err
+	}
+	if readOnly != "on" {
+		return errors.New("ban-notes: the transaction is not read only; nothing was read")
+	}
 	rows, err := tx.Query(ctx, `SELECT id, at, account_id, rule, note FROM ops_log WHERE command = 'ban' AND note IS NOT NULL ORDER BY id`)
 	if err != nil {
 		return err

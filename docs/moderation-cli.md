@@ -425,11 +425,12 @@ comment and appeal rows no longer name the account.
 
 ## `ban-notes` (new)
 
-Reads the `ops_log` rows for `ban` that carry a note. The previous build's `ban --reason <text>`
-logged free text as the row's note, while this build writes only `account`, `comments` or nothing,
-so any other note counts as free text. It prints a count line first, then one line per free-text
-row with the note quoted (`%q`), and has no `--json` form. It is read only (one read-only
-transaction, no log row, no bucket), so it also runs with `--database`.
+Reads the `ops_log` rows for `ban` that carry a note. Older builds' `ban --reason <text>` logged
+free text as the row's note, while `ban` now writes only `account`, `comments` or nothing, so any
+other note counts as free text. It prints a count line first, then one line per free-text row
+(id, time, account or `-`, rule or `-`, the note quoted with `%q`). It takes no argument and no
+flag, and has no `--json` form. It is read only (one transaction that it checks is read only, no
+log row, no bucket), so it also runs with `--database`.
 
 ## Commands that change state
 

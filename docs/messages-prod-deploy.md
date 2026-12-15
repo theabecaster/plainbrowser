@@ -310,9 +310,10 @@ cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev
 # 6. During the overlap (from the push until the old deployment stops), run no moderation command
 #    (ban, unban, comments, reports, appeals, invite, moderators) on either build. A second guard
 #    beside 0031's triggers, which keep what the old build does consistent anyway.
-# 7. At promotion, read-only, on production's database: the bans the old build logged with a
-#    note (free text this build no longer writes). The lead decides what to do with any rows.
-#    plain-server ban-notes   (read only; run it where production's database is reachable, e.g. inside the production service)
+# 7. Read-only, on production's database: the bans older builds logged with a free-text note
+#    (this build writes only `account` or `comments`). The lead decides what to do with any rows.
+#    plain-server ban-notes   (read only; production's own build must have the command, so run it
+#    after the first promotion that brings it, inside the production service where the database is reachable)
 ```
 
 The tests pin production's schema (`prodVersion` and `productionSums` in

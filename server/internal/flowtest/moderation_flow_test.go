@@ -8,8 +8,11 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -825,6 +828,8 @@ func dbHost(t *testing.T, e *env) string {
 	return e.app.Pool.Config().ConnConfig.Host
 }
 
+// ban-notes: the count of ban rows with a note, then one line per free-text
+// note, read in one read-only transaction that writes nothing anywhere.
 func TestBanNotes(t *testing.T) {
 	e := newEnv(t)
 	now := e.clock.Now()
@@ -838,46 +843,60 @@ func TestBanNotes(t *testing.T) {
 		($1, 'unban', $2::uuid, NULL, 'free words'),
 		($1, 'comments host off', NULL, NULL, 'x')`,
 		now, acc, "line one\nline two")
-
-	before := e.count(`SELECT count(*) FROM ops_log`)
-	out := e.mustOps("ban-notes")
-	if after := e.count(`SELECT count(*) FROM ops_log`); after != before {
-		t.Fatalf("ops_log rows changed: %d -> %d", before, after)
+	var spam, lines2 int64
+	if err := e.app.Pool.QueryRow(context.Background(), `SELECT
+		(SELECT id FROM ops_log WHERE note = 'spam ring'), (SELECT id FROM ops_log WHERE note LIKE 'line one%')`).Scan(&spam, &lines2); err != nil {
+		t.Fatal(err)
 	}
+	at := now.UTC().Format(time.RFC3339)
+	want := "ban notes: 4 ban rows with a note, 2 of them free text (not account or comments)\n" +
+		fmt.Sprintf("  %d  %s  %s  rule 3  \"spam ring\"\n", spam, at, acc) +
+		fmt.Sprintf("  %d  %s  -  rule -  \"line one\\nline two\"\n", lines2, at)
 
-	const wantFirst = "ban notes: 4 ban rows with a note, 2 of them free text (not account or comments)"
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(lines) != 3 || lines[0] != wantFirst {
-		t.Fatalf("output:\n%s", out)
+	// Any bucket call fails the command, and is counted.
+	var bucketCalls atomic.Int32
+	e.bucket.Fail = func(op, key string) error {
+		bucketCalls.Add(1)
+		return errors.New("ban-notes touched the bucket")
 	}
-	for _, want := range []string{`"spam ring"`, `"line one\nline two"`, "rule 3", " - "} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("missing %q in:\n%s", want, out)
+	defer func() { e.bucket.Fail = nil }()
+	state := func() string {
+		var s string
+		if err := e.app.Pool.QueryRow(context.Background(), `SELECT count(*)::text || ':' || coalesce(max(id), 0)::text || ':' ||
+			coalesce(md5(string_agg(id::text || command || coalesce(note, ''), ',' ORDER BY id)), '') FROM ops_log`).Scan(&s); err != nil {
+			t.Fatal(err)
 		}
+		return s
 	}
-	if strings.Contains(out, "free words") {
-		t.Fatalf("unexpected unban note in:\n%s", out)
+	before := state()
+	if out := e.mustOps("ban-notes"); out != want {
+		t.Fatalf("output:\n%s\nwant:\n%s", out, want)
 	}
-
+	// With --database (another database, read only): the same answer.
 	var roOut bytes.Buffer
 	ro := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &roOut, Warn: io.Discard, ReadOnly: true, ServerEnv: "prod"}
-	if err := ro.Run(context.Background(), []string{"ban-notes"}); err != nil {
-		t.Fatalf("ReadOnly ban-notes: %v", err)
+	if err := ro.Run(context.Background(), []string{"ban-notes"}); err != nil || roOut.String() != want {
+		t.Fatalf("read-only ban-notes: %v\n%s", err, roOut.String())
 	}
-	if first, _, _ := strings.Cut(roOut.String(), "\n"); first != wantFirst {
-		t.Fatalf("ReadOnly first line: %q", first)
+	if after := state(); after != before {
+		t.Fatalf("ops_log changed: %s -> %s", before, after)
+	}
+	if n := bucketCalls.Load(); n != 0 {
+		t.Fatalf("%d bucket calls", n)
 	}
 
-	if _, err := e.ops("ban-notes", "--json"); err == nil {
-		t.Fatal("ban-notes --json should fail")
+	// It takes no argument and no flag.
+	for _, args := range [][]string{{"ban-notes", "--json"}, {"ban-notes", "extra"}, {"ban-notes", "--limit", "1"}, {"ban-notes", "--silent"}} {
+		if out, err := e.ops(args...); err == nil {
+			t.Fatalf("%v was accepted:\n%s", args, out)
+		}
 	}
-	if _, err := e.ops("ban-notes", "extra"); err == nil {
-		t.Fatal("ban-notes extra should fail")
+	if after := state(); after != before {
+		t.Fatal("a refused ban-notes wrote")
 	}
 
 	e.exec(`DELETE FROM ops_log WHERE command = 'ban' AND note IS NOT NULL`)
-	empty := e.mustOps("ban-notes")
-	if want := "ban notes: 0 ban rows with a note, 0 of them free text (not account or comments)\n"; empty != want {
-		t.Fatalf("empty output: %q, want %q", empty, want)
+	if out := e.mustOps("ban-notes"); out != "ban notes: 0 ban rows with a note, 0 of them free text (not account or comments)\n" {
+		t.Fatalf("empty output: %q", out)
 	}
 }

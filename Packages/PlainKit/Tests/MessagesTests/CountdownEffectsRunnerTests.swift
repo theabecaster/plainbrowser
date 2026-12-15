@@ -3634,6 +3634,15 @@ import Testing
                 lock.lock(); defer { lock.unlock() }
                 continuation = cont
             }
+            private var finished = false
+            func markFinished() {
+                lock.lock(); defer { lock.unlock() }
+                finished = true
+            }
+            var operationFinished: Bool {
+                lock.lock(); defer { lock.unlock() }
+                return finished
+            }
             func releaseForCleanup() {
                 let cont: CheckedContinuation<Void, Never>? = {
                     lock.lock(); defer { lock.unlock() }
@@ -3656,14 +3665,14 @@ import Testing
             }
         }
 
-        // 1. Uncancellable continuation nobody resumes: `awaitBounded` fires at 0.2 s and returns
-        //    within 2 s without waiting for the stuck operation, reporting the timeout.
+        // 1. Uncancellable continuation nobody resumes: `awaitBounded` fires at its bound and
+        //    returns without waiting for the stuck operation, reporting the timeout. The proof is
+        //    the operation still stuck when it returns, never a wall-clock measure: a loaded Mac
+        //    took 2.08 s to run a 0.2 s bound's timer (FLAKY in the merge gate of 2026-12-15).
         let holdBox = ContinuationHoldBox()
         let timeoutBox = TimeoutMessageBox()
         defer { holdBox.releaseForCleanup() }
 
-        let clock = ContinuousClock()
-        let start = clock.now
         let result: Int? = try await awaitBounded(
             "uncancellable-wait",
             seconds: 0.2,
@@ -3672,12 +3681,13 @@ import Testing
             await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                 holdBox.store(cont)
             }
+            holdBox.markFinished()
             return 42
         }
-        let elapsed = start.duration(to: clock.now)
 
         #expect(result == nil)
-        #expect(elapsed < .seconds(2))
+        // Only the cleanup below lets the operation end: it returned without waiting for it.
+        #expect(!holdBox.operationFinished, "returned before the stuck operation ended")
         let reportedMessage = timeoutBox.value()
         #expect(reportedMessage != nil)
         let namesLabel = reportedMessage?.contains("uncancellable-wait") ?? false

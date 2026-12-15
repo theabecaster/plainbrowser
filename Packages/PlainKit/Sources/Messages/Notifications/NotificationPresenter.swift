@@ -131,14 +131,12 @@ public enum NotificationPresenter {
         if decision != .untouched, processor.isSessionSignedOut {
             return signedOut(original)
         }
-        // A cancel marks and removes the pending reminder it is about (chat-timer-plan §13.3
-        // "The extension's removals"; a `.countdown` push or `+5` extension never removes a
-        // pending reminder): mark first, remove outside the shared effect lock, then remove again
-        // under it (or without it at the deadline).
-        if case .show(let plan) = decision,
-           let countdown = plan.countdown,
-           case .change(_, _, _, let isCancel) = countdown,
-           isCancel {
+        // A cancel marks and removes the pending reminder it is about, and a newer countdown
+        // those of its sender's own countdowns it replaces in that chat (chat-timer-plan §13.3
+        // "The extension's removals"; owner, 2026-12-15); a `+5` extension never removes one:
+        // mark first, remove outside the shared effect lock, then remove again under it (or
+        // without it at the deadline).
+        if case .show(let plan) = decision, let countdown = plan.countdown, CountdownNSERemoval.mayRemoveReminders(countdown) {
             let removal = environment.countdownRemoval ?? .live()
             // Keep fetch + picture + effect-lock wait within the extension's ~30 s budget
             // (`serviceExtensionTimeWillExpire`).

@@ -735,12 +735,9 @@ public final class MessagesService {
         try await backend.answerCountdown(answer, messageID: messageID, conversationID: conversationID)
     }
 
-    public func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) {
-        await backend.ownCountdownCounts(conversationID: conversationID)
-    }
-
-    public func runningCountdownEnd(conversationID: String) async -> Date? {
-        await backend.runningCountdownEnd(conversationID: conversationID)
+    /// The countdown running in a chat now, with its sender (the composer, owner 2026-12-15).
+    public func runningCountdown(conversationID: String) async -> RunningCountdown? {
+        await backend.runningCountdown(conversationID: conversationID)
     }
 
     /// Every open conversation reads again: a wall-clock change moves where a countdown's end

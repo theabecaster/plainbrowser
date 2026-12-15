@@ -314,11 +314,16 @@ actor PreviewBackend: MessagesBackend {
         try? change(messageID, in: conversationID) { $0.delivery = delivery }
     }
 
-    /// Running countdown end override for `MessagesAdapterTests` (`canStartCountdown(in:)`).
-    private var runningCountdownEndForTests: [String: Date] = [:]
+    /// Running countdown override for `MessagesAdapterTests` (`countdownStart(in:)`).
+    private var runningCountdownForTests: [String: RunningCountdown] = [:]
 
-    func setRunningCountdownEndForTests(_ end: Date?, in conversationID: String) {
-        runningCountdownEndForTests[conversationID.lowercased()] = end
+    /// A countdown running in the chat until `end`: another member's (`mine: false`), or this
+    /// account's own.
+    func setRunningCountdownEndForTests(_ end: Date?, mine: Bool = false, in conversationID: String) {
+        let sender = mine ? Self.me.id : "00000000-0000-0000-0000-00000000a0a0"
+        runningCountdownForTests[conversationID.lowercased()] = end.map {
+            RunningCountdown(messageID: UUID().uuidString.lowercased(), start: Date(), end: $0, sender: sender)
+        }
         touch(conversationID)
     }
     #endif
@@ -342,10 +347,10 @@ actor PreviewBackend: MessagesBackend {
 
     func setActive(_ active: Bool) {}
 
-    func runningCountdownEnd(conversationID: String) async -> Date? {
+    func runningCountdown(conversationID: String) async -> RunningCountdown? {
         #if DEBUG
-        if let end = runningCountdownEndForTests[conversationID.lowercased()], end > Date() {
-            return end
+        if let running = runningCountdownForTests[conversationID.lowercased()], running.end > Date() {
+            return running
         }
         #endif
         return nil

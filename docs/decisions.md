@@ -15558,7 +15558,7 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
     push was still queued, receive) the first's card until Plain runs there and ends it
     (`CardKept` fails). New phones and the server keep the first and show the second as text.
     No old build is otherwise broken: its second start is simply skipped on the server.
-  - **Accepted for a phone restored from the account's history (needs the lead's ruling):** an
+  - **Accepted for a phone restored from the account's history (lead ruling 2026-12-15: accepted):** an
     unsent message's words leave the history log (§4.3a), so a phone that restores a chat whose
     first countdown was unsent never learns it was a countdown, and a second one started while the
     first ran shows there as a countdown although the server skipped it. Most restores happen long

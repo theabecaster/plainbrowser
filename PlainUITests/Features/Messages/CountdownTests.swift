@@ -98,6 +98,19 @@ final class CountdownTests: XCTestCase {
         }
     }
 
+    /// The list (owner, 2026-12-14: "show the countdowns in the thread list"): Leo's chat, whose
+    /// countdown runs, shows its ring and time in place of the row's time.
+    func testListRowShowsTheRunningCountdown() throws {
+        let app = launch()
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 30))
+        if app.keyboards.firstMatch.exists { app.closeSearchSheet() }
+        let time = app.descendants(matching: .any)["conversationRowCountdown"].firstMatch
+        XCTAssertTrue(time.waitFor(timeout: 10), "a row shows its countdown")
+        XCTAssertTrue(time.label.contains(":"), "the time left: \(time.label)")
+        shot("countdown-list-row")
+    }
+
     /// The sender's menu: +5 Min, then Cancel Countdown; the record says Cancelled.
     func testSenderAddsFiveThenCancels() throws {
         let app = launch()

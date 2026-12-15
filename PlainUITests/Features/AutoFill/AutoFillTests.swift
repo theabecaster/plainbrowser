@@ -397,15 +397,34 @@ final class AutoFillTests: XCTestCase {
     private func putKeyboardAway(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         if UIDevice.current.userInterfaceIdiom == .pad {
             // An iPad's keyboard has no Done bar, and a swipe on the page leaves it up: its own
-            // key puts it away.
-            let hide = app.keyboards.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'hide' OR label BEGINSWITH[c] 'dismiss'")).firstMatch
-            XCTAssertTrue(hide.waitFor(timeout: 5), "no key puts the keyboard away: \(app.keyboards.buttons.allElementsBoundByIndex.map(\.label))", file: file, line: line)
-            hide.tap()
-            // What stays is at most the keyboard's thin bar at the bottom, clear of the fields.
+            // Hide key puts it away. Right after typeText it may not stay away: on the simulator
+            // XCTest types through a virtual hardware keyboard, and while UIKit settles from it,
+            // Hide can shrink the keyboard to its shortcut bar with the field still focused, and
+            // UIKit then brings the whole keyboard back by itself (no call from Plain or WebKit;
+            // traced in lane fix-autofill-private-keyboard, 2026-12-14). A tap on the page's text
+            // does not blur the field. So Hide is tapped again, up to three times, until the
+            // keyboard stays down.
             let keyboard = app.keyboards.firstMatch
-            XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists || keyboard.frame.height < 120 },
-                          "the keyboard stayed up: \(keyboard.frame), keys \(app.keyboards.buttons.allElementsBoundByIndex.map(\.label).prefix(8))", file: file, line: line)
+            let hide = app.keyboards.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'hide' OR label BEGINSWITH[c] 'dismiss'")).firstMatch
+            for _ in 0..<3 {
+                guard hide.waitFor(timeout: 5) else { break }
+                hide.tap()
+                // What stays is at most the keyboard's thin bar at the bottom, clear of the fields. A bar shown only for a moment may be missed: then Hide is tapped again.
+                guard waitUntil(timeout: 5, { !keyboard.exists || keyboard.frame.height < 120 }) else { continue }
+                // A check that nothing happens: the keyboard does not come back. A slow Mac only makes it pass.
+                if !waitUntil(timeout: 3, { keyboard.exists && keyboard.frame.height >= 120 }) { return }
+            }
+            XCTFail("the keyboard stayed up after three Hide taps: \(keyboard.frame), keys \(app.keyboards.buttons.allElementsBoundByIndex.map(\.label).prefix(8))", file: file, line: line)
             return
+        }
+        // A freshly reset simulator's keyboard first shows its slide-to-type introduction over the
+        // keys and the Done bar (iPhone 17, 2026-12-14, lane fix-autofill-private-keyboard).
+        let slide = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Speed up your typing")).firstMatch
+        // Its Continue has no identifier.
+        let close = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == %@", "Continue", "")).firstMatch
+        if slide.exists, close.exists {
+            close.tap()
+            XCTAssertTrue(slide.waitForAbsence(timeout: 5), "the keyboard's introduction stayed", file: file, line: line)
         }
         let done = app.buttons["Done"].firstMatch
         if done.waitFor(timeout: 2) { done.tap() } else { app.webViews.firstMatch.swipeDown() }

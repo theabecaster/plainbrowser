@@ -243,7 +243,7 @@ func (b *liveBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 	// "can" as the app sends it: this build can show the device card.
 	body := map[string]any{"t": "team_q", "v": 1, "id": id, "text": q.Text, "build": build, "lang": q.Lang,
 		"provider": assist.ProviderOpenAI, "epoch": b.epoch, "expires": time.Now().Add(6 * time.Second).Unix(), "eval": evalObject(q),
-		"can": []string{assist.KindDevice}}
+		"can": []string{"device-rows"}}
 	raw, err := b.exchange(ctx, id, body)
 	if err != nil {
 		return Trace{}, err

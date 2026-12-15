@@ -828,7 +828,7 @@ import Testing
         let chat = await makeWithAI(recorder)
         let entry = try #require(await deviceAsk(chat, recorder))
         // This build says it can show the card.
-        #expect(recorder.sent[0]["can"] as? [String] == ["device"])
+        #expect(recorder.sent[0]["can"] as? [String] == [TeamAnswer.deviceCardCapability])
         let card = try #require(entry.device)
         #expect(entry.text == TeamWording.deviceAsk(.version, lang: "en"))
         #expect(entry.ai == nil, "a fixed line: never the AI byline")

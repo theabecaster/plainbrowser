@@ -637,7 +637,7 @@ public final class TeamChat {
         // This build shows the device card: Plain Team may ask for the details (§2).
         let body = TeamBodies.question(
             id: id, text: text, build: facts.build, lang: lang, provider: provider, epoch: epoch, expires: expires,
-            max: FixedChoices.teamQuestionMaxScalars, log: isLogged(asker), can: [TeamAnswer.deviceKind]
+            max: FixedChoices.teamQuestionMaxScalars, log: isLogged(asker), can: [TeamAnswer.deviceCardCapability]
         )
         let sent = try? await transport.send(body, clientID: nil, stillWanted: { [weak self] in
             guard let self else { return false }

@@ -219,6 +219,11 @@ func newTeam(cfg TeamConfig, db *sql.DB, ai Assistant, mail Mailer, now func() t
 // teamName is the friend's name in the state (and its profile, talk.go).
 const teamName = "team"
 
+// DeviceCardCapability is what a team_q's "can" says when the build shows the
+// device card whose Share sends its rows alone (the app's
+// TeamAnswer.deviceCardCapability).
+const DeviceCardCapability = "device-rows"
+
 // newTeamFriend makes the one friend of team mode on db.
 func newTeamFriend(t *Team) (*Friend, error) {
 	st, err := loadStateDB(t.db, teamName)
@@ -420,7 +425,9 @@ type teamQBody struct {
 	// Eval is the eval object (team_eval.go): read only for an eval account
 	// on the dev server, dropped for anyone else before anything is stored.
 	Eval json.RawMessage `json:"eval"`
-	// Can lists the cards the asking build can show ("device").
+	// Can lists the cards the asking build can show: DeviceCardCapability.
+	// An older build's "device" (its Share also sent the kind of device, in
+	// neither the card nor the policy) is not asked (Codex r40).
 	Can []string `json:"can"`
 }
 
@@ -607,7 +614,7 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 	}
 	can := 0
 	for _, c := range q.Can {
-		if c == "device" {
+		if c == DeviceCardCapability {
 			can = 1
 		}
 	}

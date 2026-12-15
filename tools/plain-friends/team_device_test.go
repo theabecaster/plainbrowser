@@ -65,15 +65,36 @@ func deviceFixture(t *testing.T) (*teamFixture, *evalAnswerer, *assist.Service) 
 
 func deviceAsk(t *testing.T, fx *teamFixture, p *testPerson, text string) string {
 	t.Helper()
+	return deviceAskCan(t, fx, p, text, DeviceCardCapability)
+}
+
+// deviceAskCan asks with the "can" an app build sends.
+func deviceAskCan(t *testing.T, fx *teamFixture, p *testPerson, text, can string) string {
+	t.Helper()
 	id := proto.NewV4().String()
-	body := fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d,"can":["device"]}`,
-		id, text, fx.clock.now().Add(5*time.Second).Unix())
+	body := fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d,"can":[%q]}`,
+		id, text, fx.clock.now().Add(5*time.Second).Unix(), can)
 	if err := fx.deliver(p, body); err != nil {
 		t.Fatal(err)
 	}
 	for fx.team.answerOne(fx.ctx) {
 	}
 	return id
+}
+
+// A build before 2026-12-15 says "device": its Share also sent the kind of device, which is in
+// neither the card nor the policy, so it is never asked (Codex r40).
+func TestAnOlderCardIsNeverAsked(t *testing.T) {
+	fx, ans, _ := deviceFixture(t)
+	p := fx.fs.person()
+	fx.deliver(p, consentYes)
+	ans.reply = assist.Reply{Kind: assist.KindDevice, Reason: assist.ReasonVersion, Text: "x"}
+	deviceAskCan(t, fx, p, "does picture in picture work on my version", "device")
+	for _, r := range outboxRows(t, fx) {
+		if r.body["kind"] == "device" {
+			t.Fatalf("an older card was asked: %+v", r.body)
+		}
+	}
 }
 
 func shareBody(id, model string) string {

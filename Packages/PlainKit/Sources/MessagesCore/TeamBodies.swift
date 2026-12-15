@@ -84,6 +84,10 @@ public struct TeamAnswer: Sendable, Equatable {
 
     /// The kind of a device ask (docs/research/team-assistant-next.md §2).
     public static let deviceKind = "device"
+    /// What a question says this build can show (`team_q` "can"): the device card whose Share
+    /// sends its rows alone. Builds before 2026-12-15 said `device` and also sent the kind of
+    /// device; Plain Team asks them nothing (Codex r40).
+    public static let deviceCardCapability = "device-rows"
 
     /// A `team_a` body's bytes; nil for anything else or anything out of bounds.
     public static func parse(_ bytes: Data) -> TeamAnswer? {

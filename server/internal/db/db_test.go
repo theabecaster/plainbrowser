@@ -328,7 +328,7 @@ func modNoticesAt(t *testing.T, ms []db.Migration) int {
 const prodVersion = 45
 
 // The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
-// (migrations 1 to 15, the same files, checksums enforced), every later migration applies; the
+// (migrations 1 to prodVersion, the same files, checksums enforced), every later migration applies; the
 // old build then refuses to start rather than serve a schema it does not know; and while it
 // still serves during the deploy overlap, its Delete Account (which knows nothing of 0017's
 // tables) still deletes an account that has history and settings.

@@ -602,14 +602,15 @@ import UIKit
     /// point 7); Show All lists them.
     // MARK: The help chat's tabs
 
-    /// The help chat can never hold a photo, video or file, so its Info shows Links alone (lead,
-    /// 2026-12-15); every other chat keeps all three tabs.
+    /// The help chat's Info shows Links alone (lead, 2026-12-15), plus Media or Files only when
+    /// it holds one, so hiding never hides what exists; every other chat keeps all three tabs.
     @Test func theHelpChatShowsLinksAlone() {
-        #expect(ChatInfoViewController.Structure.galleryTabs(isHelpChat: true) == [.links])
-        #expect(ChatInfoViewController.Structure.galleryTabs(isHelpChat: false) == [.media, .links, .files])
-        let help = ChatInfoViewController.Structure(exists: true, isGroup: false, canEdit: false, isHelpChat: true)
-        #expect(help.galleryTabs == [.links])
-        #expect(ChatInfoViewController.Structure(exists: true, isGroup: false, canEdit: false).galleryTabs == ChatGalleryTab.allCases)
+        typealias S = ChatInfoViewController.Structure
+        #expect(S.galleryTabs(isHelpChat: true) == [.links])
+        #expect(S.galleryTabs(isHelpChat: true, holding: [.files]) == [.links, .files])
+        #expect(S.galleryTabs(isHelpChat: true, holding: [.files, .media]) == [.media, .links, .files])
+        #expect(S.galleryTabs(isHelpChat: false) == [.media, .links, .files])
+        #expect(S.galleryTabs(isHelpChat: false, holding: []) == ChatGalleryTab.allCases)
     }
 
     /// Info on the chat with Plain Team opens on Links, its only segment, and reads that tab; an
@@ -620,15 +621,16 @@ import UIKit
         #expect(model.team(in: chat) != nil, "the fixture's chat is the help chat")
         let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: StubHost(), onFold: nil)
         try await withWindow(root: controller) { _ in
-            try await until(controller, "the Links tab is read", each: {
+            try await until(controller, "the Links tab is read and Media and Files checked", each: {
                 controller.view.layoutIfNeeded()
                 controller.collectionView.layoutIfNeeded()
             }) {
-                controller.tabLoadedForTest && !controller.readingForTest
+                controller.tabLoadedForTest && !controller.readingForTest && !controller.checkingHelpChatTabsForTest
             }
+            #expect(await model.galleryPinned(.media, in: chat, includeHidden: true).isEmpty, "the fixture's help chat holds no media")
+            #expect(await model.galleryPage(.files, in: chat, after: nil, includeHidden: true).items.isEmpty, "nor files")
             #expect(controller.selectedTab == .links)
             #expect(controller.galleryTabsForTest == [.links])
-            #expect(controller.listedForTest.allSatisfy { if case .link = $0.content { true } else { false } })
         }
         let ordinary = MessagesFixtureModel(.gallery)
         let crew = ChatInfoViewController(

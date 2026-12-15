@@ -263,13 +263,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var isHelpChat = false
         var showsAIAnswers = false
 
-        /// The gallery's tabs. The help chat shows Links alone (lead, 2026-12-15): nothing sends a
-        /// photo, video or file there (no + button, no share target, the engine refuses a message
-        /// to Plain Team, and Plain Team sends text), so Media and Files could only ever be empty.
-        var galleryTabs: [ChatGalleryTab] { Self.galleryTabs(isHelpChat: isHelpChat) }
-
-        static func galleryTabs(isHelpChat: Bool) -> [ChatGalleryTab] {
-            isHelpChat ? [.links] : ChatGalleryTab.allCases
+        /// The gallery's tabs. The help chat shows Links alone (lead, 2026-12-15): the app gives
+        /// no way to send a photo, video or file there (no + button, no share target) and Plain
+        /// Team sends text, so Media and Files are empty there. A tab that does hold something
+        /// (Plain Team's key changed, a message from before) shows anyway: hiding never hides
+        /// what exists.
+        static func galleryTabs(isHelpChat: Bool, holding: Set<ChatGalleryTab> = []) -> [ChatGalleryTab] {
+            isHelpChat ? ChatGalleryTab.allCases.filter { $0 == .links || holding.contains($0) } : ChatGalleryTab.allCases
         }
     }
 
@@ -278,10 +278,48 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         self.host = host
         self.onFold = onFold
         super.init(nibName: nil, bundle: nil)
-        // The help chat opens on its only tab, so its first read and layout are the list's.
+        // The help chat opens on Links, so its first read and layout are the list's.
         let shown = Structure.galleryTabs(isHelpChat: state.model.team(in: state.conversation) != nil)
         if !shown.contains(selectedTab), let first = shown.first { selectedTab = first }
         tabsBar.show(shown)
+    }
+
+    /// The help chat's Media and Files that hold something (read by `checkHelpChatTabs`).
+    private var helpChatHolds: Set<ChatGalleryTab> = []
+    /// The gallery revision the last check read at; nil before the first.
+    private var helpChatCheckedRevision: Int?
+    private var helpChatCheck: Task<Void, Never>?
+
+    /// The tabs on show now: every tab, or in the help chat Links and whichever of Media and
+    /// Files holds something.
+    private var shownTabs: [ChatGalleryTab] {
+        Structure.galleryTabs(isHelpChat: structure?.isHelpChat ?? false, holding: helpChatHolds)
+    }
+
+    /// In the help chat, reads whether Media and Files hold anything, once per gallery revision
+    /// (one item each, off the main thread), and shows a tab that does.
+    private func checkHelpChatTabs(revision: Int) {
+        guard structure?.isHelpChat == true, helpChatCheckedRevision != revision, helpChatCheck == nil else { return }
+        helpChatCheckedRevision = revision
+        let model = model, conversation = conversation
+        helpChatCheck = Task { [weak self] in
+            var holds = Set<ChatGalleryTab>()
+            for tab in [ChatGalleryTab.media, .files] {
+                let pinned = await model.galleryPinned(tab, in: conversation, includeHidden: true)
+                let page = pinned.isEmpty ? await model.galleryPage(tab, in: conversation, after: nil, includeHidden: true) : nil
+                if !pinned.isEmpty || !(page?.items.isEmpty ?? true) { holds.insert(tab) }
+            }
+            guard let self else { return }
+            self.helpChatCheck = nil
+            guard !self.closed else { return }
+            if holds != self.helpChatHolds {
+                self.helpChatHolds = holds
+                self.tabsBar.show(self.shownTabs)
+            }
+            // The chat changed while it read: read again.
+            let live = self.model.galleryRevision(of: self.conversation)
+            if live != self.helpChatCheckedRevision { self.checkHelpChatTabs(revision: live) }
+        }
     }
 
     @available(*, unavailable)
@@ -408,10 +446,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             exists: summary != nil, isGroup: summary?.isGroup ?? false, canEdit: state.canEdit,
             isHelpChat: team != nil, showsAIAnswers: team?.showsAIAnswers ?? false
         )
-        if let shown = structure?.galleryTabs {
+        if structure != nil {
+            let shown = shownTabs
             tabsBar.show(shown)
-            // The chat became the help chat while Info was open: its only tab takes over.
+            // The chat became the help chat while Info was open: Links takes over.
             if !shown.contains(selectedTab), let first = shown.first, collectionView != nil { pick(first) }
+            checkHelpChatTabs(revision: model.galleryRevision(of: conversation))
         }
         // The chat went (deleted here or on another phone, left): everything ends at once.
         if existed, summary == nil { chatGone() }
@@ -6044,6 +6084,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     func pickForTest(_ tab: ChatGalleryTab) { pick(tab) }
     /// The tabs' segments, in order.
     var galleryTabsForTest: [ChatGalleryTab] { tabsBar.tabs }
+    /// The help chat's check of Media and Files is under way or due.
+    var checkingHelpChatTabsForTest: Bool {
+        helpChatCheck != nil || (structure?.isHelpChat == true && helpChatCheckedRevision != model.galleryRevision(of: conversation))
+    }
     /// The tab on show has had its first page read.
     var tabLoadedForTest: Bool { tabs[selectedTab]?.loaded == true }
     /// Link pictures still being decoded for items no longer listed (covered or gone).

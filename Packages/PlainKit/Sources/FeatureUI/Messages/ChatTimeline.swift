@@ -65,6 +65,12 @@ nonisolated struct ChatTimeline: Sendable {
 
     var rows: [Row] = []
 
+    /// What a failed message's menu offers: Retry (when the chat takes it) and Delete.
+    enum FailedAction: Equatable, Sendable { case retry, delete }
+    static func failedActions(takesRetries: Bool) -> [FailedAction] {
+        takesRetries ? [.retry, .delete] : [.delete]
+    }
+
     /// - Parameter now: for "Today" and "Yesterday".
     /// - Parameter retrying: messages whose Retry was just tapped; `failedAgain`: those whose
     ///   Retry failed again.

@@ -81,8 +81,8 @@ import Testing
         #expect(refused.map(\.status) == [.refused, .refused])
         let ordinary = Self.bubbles(ChatTimeline(messages: messages, isGroup: false, now: Self.noon, calendar: Self.calendar))
         #expect(ordinary.map(\.status) == [.failed, .failed])
-        #expect(ConversationViewController.failedActions(takesRetries: false) == [.delete])
-        #expect(ConversationViewController.failedActions(takesRetries: true) == [.retry, .delete])
+        #expect(ChatTimeline.failedActions(takesRetries: false) == [.delete])
+        #expect(ChatTimeline.failedActions(takesRetries: true) == [.retry, .delete])
         #if canImport(UIKit)
         let measured = ChatMeasurer.measure(
             ChatTimeline(messages: messages, isGroup: false, now: Self.noon, calendar: Self.calendar, takesRetries: false).rows,

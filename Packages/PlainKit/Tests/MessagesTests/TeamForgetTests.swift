@@ -26,7 +26,7 @@ import Testing
 
     /// The engine's own waits pass on the test clock, so the outbox's retry ladder runs in
     /// milliseconds. The short real pause only yields, as in EngineSupport; no check follows it.
-    private static func sleep(_ clock: TestClock) -> @Sendable (TimeInterval) async -> Void {
+    private static func clockPause(_ clock: TestClock) -> @Sendable (TimeInterval) async -> Void {
         { seconds in
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))
@@ -38,7 +38,7 @@ import Testing
     private func phones() async throws -> Phones {
         let server = FakeServer()
         let clock = TestClock()
-        let sleep = Self.sleep(clock)
+        let sleep = Self.clockPause(clock)
         let team = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
         let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
         try await team.signUp(name: "team", handle: "team")
@@ -185,7 +185,7 @@ import Testing
     @Test func aMessageFromBeforeTheAnchorNeverGoesToPlainTeam() async throws {
         let server = FakeServer()
         let clock = TestClock()
-        let sleep = Self.sleep(clock)
+        let sleep = Self.clockPause(clock)
         let team = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
         try await team.signUp(name: "team", handle: "team")
         let teamID = await team.accountID

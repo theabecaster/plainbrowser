@@ -562,12 +562,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// refuses every message for good (the outbox's `plain_team`); Delete alone is offered.
     var takesRetries: Bool { team == nil }
 
-    /// What a failed message's menu offers: Retry (when the chat takes it) and Delete.
-    nonisolated enum FailedAction: Equatable, Sendable { case retry, delete }
-    nonisolated static func failedActions(takesRetries: Bool) -> [FailedAction] {
-        takesRetries ? [.retry, .delete] : [.delete]
-    }
-
     /// What the conversation shows: the model's messages, and in Plain Team's chat the help log
     /// on this phone between them, in time order.
     func chatMessages() -> [ChatMessage] {
@@ -5354,7 +5348,7 @@ extension ConversationViewController: UIEditMenuInteractionDelegate {
         guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
               let message = shownMessages().first(where: { $0.id == id }), message.delivery == .failed
         else { return nil }
-        let children = Self.failedActions(takesRetries: takesRetries).map { action -> UIMenuElement in
+        let children = ChatTimeline.failedActions(takesRetries: takesRetries).map { action -> UIMenuElement in
             switch action {
             case .retry:
                 let retry = UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in self?.retry(message) }

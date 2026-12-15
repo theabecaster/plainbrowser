@@ -19,8 +19,9 @@ import (
 // restore the database is the truth about bans, as it is about deletions and
 // removed methods (Reconcile): an attempt of ban, unban or appeals reverse
 // that stalled after its fence can still land its PUT or DELETE after a later
-// write (docs/moderation-cli.md, "Known residual"), and this job puts the
-// object right from the database within the hour.
+// write (docs/moderation-cli.md, "Known residual"), and each run of this job
+// puts the object right from the database where the database holds the
+// answer. Where it does not, the object is left as it is.
 //
 // The rule, per account:
 //   - The account exists and is banned: its object exists, with the ban's
@@ -28,21 +29,28 @@ import (
 //     written again from the database, as rewriteBanObject builds it. Handle
 //     and tags are not compared, so nothing churns.
 //   - The account exists and is not banned: an object is stale and goes.
-//   - The account is deleted and has tombstones (its ban): an object is left
-//     as it is; a missing one is written from the tombstones and its latest
-//     ban sanction (the restore reads only a deleted account's tags).
-//   - The account is deleted and has no tombstones: with a ban as its latest
-//     sanction (a ban with no method to tag), a missing object is written and
-//     an existing one left. An object goes only when the latest sanction is an
-//     unban newer than the object's ban: a stale write from before that
-//     unban. Otherwise (no sanction at all, an object that does not parse, or
-//     one newer than the unban, as after a restore) the object may be the ban's
-//     only record and stays.
+//   - The account is deleted and has tombstones (its ban: unban deletes them,
+//     and a restore makes them equal to the objects): an object is left as it
+//     is; a missing one is written from the tombstones, with the rule and time
+//     of its latest ban sanction (the restore reads only a deleted account's
+//     tags). With no ban sanction left there is nothing to write it from.
+//   - The account is deleted and has no tombstones: nothing is ever written
+//     (a sanction alone does not prove a ban stands: a restore and an unban
+//     of a missing object record no unban). An object goes only when the
+//     latest sanction (by insertion, the order the locked commands ran in) is
+//     an unban whose time is after the object's ban: a stale write from before
+//     that unban. Otherwise (no sanction, an object that does not parse, one
+//     not older than the unban, as after a restore) the object may be the
+//     ban's only record and stays.
 //
-// Each account is checked first without locks; only when a change looks
-// needed does it take the ban's own locks (lockForSanction), decide again and
-// change the bucket before its commit, so it never races a ban or an unban
-// under way.
+// The run reads the database's side for every account at once and fetches
+// only the objects that exist; an account whose object looks wrong then takes
+// the ban's own locks (lockForSanction), decides again from what it reads
+// under them, and changes the bucket before its commit, so it never races a
+// ban or an unban under way.
+
+// banReconcileBudget bounds one run: the job runner is one goroutine.
+const banReconcileBudget = 10 * time.Minute
 
 // banAction is what the reconcile does to one account's object.
 type banAction int
@@ -51,34 +59,71 @@ const (
 	banLeave banAction = iota
 	banPut
 	banDelete
-	// banUnrecorded: a deleted account's ban whose object is missing and
-	// whose ban sanction is gone; nothing to rebuild it from.
+	// banUnrecorded: a deleted account's ban (tombstones) whose object is
+	// missing and whose ban sanction is gone; nothing to rebuild it from.
 	banUnrecorded
 )
 
+// banState is the database's side of one account's ban.
+type banState struct {
+	exists   bool
+	bannedAt *time.Time
+	rule     int
+	stones   int
+	lastKind string // the latest sanction's kind, by insertion; "" for none
+	lastAt   time.Time
+}
+
+// banObjectState is the bucket's side.
+type banObjectState struct {
+	present, parses bool
+	at              int64
+	rule            int
+}
+
+// decideBan is the rule above.
+func decideBan(st banState, o banObjectState) banAction {
+	switch {
+	case st.exists && st.bannedAt == nil:
+		if o.present {
+			return banDelete
+		}
+		return banLeave
+	case st.exists:
+		if o.parses && o.at == st.bannedAt.UnixMilli() && o.rule == st.rule {
+			return banLeave
+		}
+		return banPut
+	case st.stones > 0:
+		if o.present {
+			return banLeave
+		}
+		return banPut
+	default:
+		if o.parses && st.lastKind == "unban" && st.lastAt.UnixMilli() > o.at {
+			return banDelete
+		}
+		return banLeave
+	}
+}
+
 // ReconcileBans makes every banned/ object agree with the database.
 func (s *Service) ReconcileBans(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, banReconcileBudget)
+	defer cancel()
 	objects, err := s.Bucket.List(ctx, "banned/")
 	if err != nil {
 		return err
 	}
-	seen := map[ids.ID]bool{}
+	present := map[ids.ID]bool{}
 	var candidates []ids.ID
-	add := func(id ids.ID) {
-		if !seen[id] {
-			seen[id] = true
+	for _, o := range objects {
+		if id, ok := bannedID(o.Key); ok && !present[id] {
+			present[id] = true
 			candidates = append(candidates, id)
 		}
 	}
-	for _, o := range objects {
-		if id, ok := bannedID(o.Key); ok {
-			add(id)
-		}
-	}
-	// A deleted account with a ban sanction is one too: a ban with no method
-	// to tag has no tombstones, so its lost object is found only there.
-	rows, err := s.Pool.Query(ctx, `SELECT id FROM accounts WHERE banned_at IS NOT NULL UNION SELECT account_id FROM tombstones
-		UNION SELECT s.account_id FROM sanctions s WHERE s.kind = 'ban' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = s.account_id)`)
+	rows, err := s.Pool.Query(ctx, `SELECT id FROM accounts WHERE banned_at IS NOT NULL UNION SELECT account_id FROM tombstones`)
 	if err != nil {
 		return err
 	}
@@ -87,28 +132,47 @@ func (s *Service) ReconcileBans(ctx context.Context) error {
 		return err
 	}
 	for _, id := range fromDB {
-		add(id)
+		if !present[id] {
+			candidates = append(candidates, id)
+		}
+	}
+	states, err := readBanStates(ctx, s.Pool, candidates)
+	if err != nil {
+		return err
 	}
 	var errs []error
-	written, deleted, unrecorded := 0, 0, 0
+	written, deleted, unrecorded, bucketFailures := 0, 0, 0, 0
 	for _, id := range candidates {
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, err)
 			break
 		}
-		act, err := s.reconcileBan(ctx, id)
+		o, err := s.readBanObject(ctx, id, present[id])
+		if err == nil && decideBan(states[id], o) != banLeave {
+			var act banAction
+			if act, err = s.repairBan(ctx, id); err == nil {
+				switch act {
+				case banPut:
+					written++
+				case banDelete:
+					deleted++
+				case banUnrecorded:
+					unrecorded++
+				}
+			}
+		}
 		if err != nil {
 			errs = append(errs, err)
+			if errors.Is(err, errUnavailable) || errors.Is(err, errBucket) {
+				// A bucket that keeps failing ends the run: the next one
+				// starts over.
+				if bucketFailures++; bucketFailures >= 3 {
+					break
+				}
+			}
 			continue
 		}
-		switch act {
-		case banPut:
-			written++
-		case banDelete:
-			deleted++
-		case banUnrecorded:
-			unrecorded++
-		}
+		bucketFailures = 0
 	}
 	if written+deleted+unrecorded > 0 {
 		s.Log.Info("reconcile_bans", slog.Int("written", written), slog.Int("deleted", deleted), slog.Int("unrecorded", unrecorded))
@@ -116,139 +180,174 @@ func (s *Service) ReconcileBans(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// reconcileBan puts one account's object right, and says what it did.
-func (s *Service) reconcileBan(ctx context.Context, id ids.ID) (banAction, error) {
-	act, _, err := s.planBanObject(ctx, s.Pool, nil, id)
-	if err != nil || act == banLeave || act == banUnrecorded {
-		return act, err
+// errBucket marks a bucket read or delete that failed.
+var errBucket = errors.New("auth: the bucket did not answer")
+
+// readBanStates reads the database's side for every account in one pass.
+func readBanStates(ctx context.Context, q db.Querier, list []ids.ID) (map[ids.ID]banState, error) {
+	out := make(map[ids.ID]banState, len(list))
+	rows, err := q.Query(ctx, `SELECT id, banned_at, coalesce(ban_rule, 0) FROM accounts WHERE id = ANY($1)`, list)
+	if err != nil {
+		return nil, err
 	}
-	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+	for rows.Next() {
+		var id ids.ID
+		var st banState
+		if err := rows.Scan(&id, &st.bannedAt, &st.rule); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		st.exists = true
+		out[id] = st
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `SELECT account_id, count(*) FROM tombstones WHERE account_id = ANY($1) GROUP BY account_id`, list)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id ids.ID
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		st := out[id]
+		st.stones = n
+		out[id] = st
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `SELECT DISTINCT ON (account_id) account_id, kind, at FROM sanctions WHERE account_id = ANY($1)
+		ORDER BY account_id, id DESC`, list)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id ids.ID
+		var kind string
+		var at time.Time
+		if err := rows.Scan(&id, &kind, &at); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		st := out[id]
+		st.lastKind, st.lastAt = kind, at
+		out[id] = st
+	}
+	return out, rows.Err()
+}
+
+// readBanObject reads one account's object, when there is one.
+func (s *Service) readBanObject(ctx context.Context, id ids.ID, present bool) (banObjectState, error) {
+	if !present {
+		return banObjectState{}, nil
+	}
+	gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
+	body, err := s.Bucket.Get(gctx, bannedKey(id))
+	cancel()
+	if errors.Is(err, bucket.ErrNotFound) {
+		return banObjectState{}, nil
+	}
+	if err != nil {
+		return banObjectState{}, errors.Join(errBucket, err)
+	}
+	o := banObjectState{present: true}
+	var obj BannedObject
+	if json.Unmarshal(body, &obj) == nil && obj.AccountID == id {
+		o.parses, o.at, o.rule = true, obj.At, obj.Rule
+	}
+	return o, nil
+}
+
+// repairBan decides again under the ban's locks and changes the object
+// before the commit; it says what it did.
+func (s *Service) repairBan(ctx context.Context, id ids.ID) (banAction, error) {
+	act := banLeave
+	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		act = banLeave
 		if _, _, _, _, _, _, err := lockForSanction(ctx, tx, id); err != nil {
 			return err
 		}
-		var obj *BannedObject
-		var err error
-		if act, obj, err = s.planBanObject(ctx, tx, tx, id); err != nil {
+		states, err := readBanStates(ctx, tx, []ids.ID{id})
+		if err != nil {
 			return err
 		}
-		bctx, cancel := context.WithTimeout(ctx, bucketTimeout)
-		defer cancel()
-		switch act {
-		case banPut:
-			return s.putObject(ctx, bannedKey(id), obj)
+		st := states[id]
+		o, err := s.readBanObject(ctx, id, true)
+		if err != nil {
+			return err
+		}
+		switch act = decideBan(st, o); act {
 		case banDelete:
-			if err := s.Bucket.Delete(bctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
+			dctx, cancel := context.WithTimeout(ctx, bucketTimeout)
+			defer cancel()
+			if err := s.Bucket.Delete(dctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
+				return errors.Join(errBucket, err)
+			}
+		case banPut:
+			obj, ok, err := s.buildBanObject(ctx, tx, id, st)
+			if err != nil {
 				return err
 			}
+			if !ok {
+				act = banUnrecorded
+				return nil
+			}
+			return s.putObject(ctx, bannedKey(id), obj)
 		}
 		return nil
 	})
 	return act, err
 }
 
-// planBanObject decides by the rule above. With tx (the account locked) it
-// also builds the object to write; without, it only decides.
-func (s *Service) planBanObject(ctx context.Context, q db.Querier, tx pgx.Tx, id ids.ID) (banAction, *BannedObject, error) {
-	var bannedAt *time.Time
-	var rule *int
-	var handle *string
-	err := q.QueryRow(ctx, `SELECT banned_at, ban_rule, handle FROM accounts WHERE id = $1`, id).Scan(&bannedAt, &rule, &handle)
-	exists := err == nil
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return banLeave, nil, err
-	}
-	gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
-	body, err := s.Bucket.Get(gctx, bannedKey(id))
-	cancel()
-	present := err == nil
-	if err != nil && !errors.Is(err, bucket.ErrNotFound) {
-		return banLeave, nil, err
-	}
-	var obj BannedObject
-	parses := present && json.Unmarshal(body, &obj) == nil && obj.AccountID == id
-
-	if exists {
-		if bannedAt == nil {
-			if present {
-				return banDelete, nil, nil
-			}
-			return banLeave, nil, nil
+// buildBanObject is the object the database says a banned account has; ok
+// is false for a deleted account's ban with no ban sanction left.
+func (s *Service) buildBanObject(ctx context.Context, tx pgx.Tx, id ids.ID, st banState) (*BannedObject, bool, error) {
+	obj := &BannedObject{V: 1, AccountID: id, Tags: []B64{}}
+	var tags [][]byte
+	if st.exists {
+		var handle *string
+		if err := tx.QueryRow(ctx, `SELECT handle FROM accounts WHERE id = $1`, id).Scan(&handle); err != nil {
+			return nil, false, err
 		}
-		r := 0
-		if rule != nil {
-			r = *rule
-		}
-		if parses && obj.At == bannedAt.UnixMilli() && obj.Rule == r {
-			return banLeave, nil, nil
-		}
-		if tx == nil {
-			return banPut, nil, nil
-		}
-		tags, _, err := s.methodTags(ctx, tx, id)
-		if err != nil {
-			return banLeave, nil, err
-		}
-		h := ""
 		if handle != nil {
-			h = *handle
+			obj.Handle = *handle
 		}
-		out := &BannedObject{V: 1, AccountID: id, At: bannedAt.UnixMilli(), Rule: r, Handle: h, Tags: []B64{}}
-		for _, t := range tags {
-			out.Tags = append(out.Tags, t)
+		obj.At, obj.Rule = st.bannedAt.UnixMilli(), st.rule
+		var err error
+		if tags, _, err = s.methodTags(ctx, tx, id); err != nil {
+			return nil, false, err
 		}
-		return banPut, out, nil
-	}
-
-	// A deleted account: its tombstones and its latest sanction.
-	var stones int
-	if err := q.QueryRow(ctx, `SELECT count(*) FROM tombstones WHERE account_id = $1`, id).Scan(&stones); err != nil {
-		return banLeave, nil, err
-	}
-	var kind string
-	var at time.Time
-	err = q.QueryRow(ctx, `SELECT kind, at FROM sanctions WHERE account_id = $1 ORDER BY at DESC, id DESC LIMIT 1`, id).Scan(&kind, &at)
-	hasSanction := err == nil
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return banLeave, nil, err
-	}
-	banned := stones > 0 || (hasSanction && kind == "ban")
-	if !banned {
-		if present && parses && hasSanction && kind == "unban" && at.UnixMilli() > obj.At {
-			return banDelete, nil, nil
+	} else {
+		var rule *int
+		var at time.Time
+		err := tx.QueryRow(ctx, `SELECT rule, at FROM sanctions WHERE account_id = $1 AND kind = 'ban' ORDER BY id DESC LIMIT 1`, id).Scan(&rule, &at)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, nil
 		}
-		return banLeave, nil, nil
-	}
-	if present {
-		return banLeave, nil, nil
-	}
-	var banAt time.Time
-	var banRule *int
-	err = q.QueryRow(ctx, `SELECT rule, at FROM sanctions WHERE account_id = $1 AND kind = 'ban' ORDER BY at DESC, id DESC LIMIT 1`, id).Scan(&banRule, &banAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return banUnrecorded, nil, nil
-	}
-	if err != nil {
-		return banLeave, nil, err
-	}
-	if tx == nil {
-		return banPut, nil, nil
-	}
-	out := &BannedObject{V: 1, AccountID: id, At: banAt.UnixMilli(), Tags: []B64{}}
-	if banRule != nil {
-		out.Rule = *banRule
-	}
-	rows, err := tx.Query(ctx, `SELECT tag FROM tombstones WHERE account_id = $1 ORDER BY tag`, id)
-	if err != nil {
-		return banLeave, nil, err
-	}
-	tags, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
-	if err != nil {
-		return banLeave, nil, err
+		if err != nil {
+			return nil, false, err
+		}
+		obj.At = at.UnixMilli()
+		if rule != nil {
+			obj.Rule = *rule
+		}
+		rows, err := tx.Query(ctx, `SELECT tag FROM tombstones WHERE account_id = $1 ORDER BY tag`, id)
+		if err != nil {
+			return nil, false, err
+		}
+		if tags, err = pgx.CollectRows(rows, pgx.RowTo[[]byte]); err != nil {
+			return nil, false, err
+		}
 	}
 	for _, t := range tags {
-		out.Tags = append(out.Tags, t)
+		obj.Tags = append(obj.Tags, t)
 	}
-	return banPut, out, nil
+	return obj, true, nil
 }
 
 // bannedID is the account a banned/ key names.

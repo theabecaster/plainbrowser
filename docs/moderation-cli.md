@@ -591,11 +591,15 @@ the command prints and behaves exactly as above.
   `banned/` object) can still land after them, for example bringing back a `banned/` object
   after an unban. Its database transaction fails, and `log --op` keeps the committed result.
   The same race exists for these commands without `--json`; this mode does not widen it. The
-  hourly `reconcile_bans` job puts it right from the database within the hour: a banned
-  account's missing or stale object is written again, an account that is not banned loses its
-  object, and a deleted account's object goes only when an unban newer than it stands.
-- The database is the only source of truth for `banned/` objects outside a restore: the
-  `reconcile_bans` job (docs/messages-operations.md §5.4) is the sweep that keeps them so.
+  `reconcile_bans` job (hourly, docs/messages-operations.md §5.4) puts it right at its next
+  successful run where the database holds the answer: a live account's object is written again
+  from its ban or removed when it is not banned; a deleted account's object goes only when the
+  last sanction is an unban later than the object's ban, and a lost one is written again only
+  when the account has tombstones. Where the database cannot tell (a deleted account with no
+  tombstones, whose object may be its ban's only record), the object is left as it is, and
+  `plain-server status` and a rerun of the command remain the way to settle it.
+- Outside a restore the database is the source of truth for `banned/` objects; the
+  `reconcile_bans` job is the sweep that keeps them so, as far as the database records a ban.
 - A write that changes nothing in the database (a comment held already, an account banned already
   or not banned, the same close again) still records its token, on a row of its own, in its own
   transaction, so `log_id` is never null on success. Its `changed` is false, unless the repeat

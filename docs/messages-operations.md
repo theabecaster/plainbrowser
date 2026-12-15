@@ -158,7 +158,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `attachments` | 60 s | Section 8.1 |
 | `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
 | `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` (until 2026-12-05 the fan-out ran inside the delete transaction and `notified_at` stayed null) |
-| `reconcile_bans` | 1 h | Nothing in the database. Makes each `banned/` object agree with the database (the truth outside a restore): writes a banned account's missing or stale object again, removes the object of an account that is not banned, and removes a deleted account's object only when an unban newer than it stands, since it may be the ban's only record (`auth/banreconcile.go`; moderation-cli "Known residual") |
+| `reconcile_bans` | 1 h | Nothing in the database. Makes each `banned/` object agree with the database (the truth outside a restore): a live account's missing or stale object is written again, the object of a live account that is not banned is removed; a deleted account's object is removed only when its last sanction (by insertion) is an unban later than the object's ban, and a lost one is written again only when the account has tombstones. Anything else is left, since it may be the ban's only record (`auth/banreconcile.go`; moderation-cli "Known residual") |
 | `expire_queue` | 10 min | Unacknowledged queue rows after 30 days, by the wire's contiguous-prefix rule (wire §6) |
 | `expire_push` | 1 h | `push_jobs` done more than 24 hours ago; `visible` past `expires_at` |
 | `expire_auth` | 1 h | Auth's expired sessions, challenges, nonces, signup tickets, held handles, 30-day `pending_handle` accounts (auth) |
@@ -206,8 +206,11 @@ A bucket call counts only on a 2xx answer; otherwise the transaction rolls back.
 idempotent. So the database never holds a deletion, ban or unban that the list lacks. The
 reverse can happen when the commit fails after the bucket call, or when a call lands but its
 answer is lost: the list is then ahead of the database. For `deleted/` and `removed/` the reconcile closes that within 10 minutes (5.1). For `banned/`,
-`plain-server status` shows it and the owner reruns the command (moderation 7.1, 7.6). At a
-restore the list wins (7.4).
+the hourly `reconcile_bans` job (5.4) closes it where the database records the ban; otherwise
+`plain-server status` shows it and the owner reruns the command (moderation 7.1, 7.6). One race
+can leave the list behind the database instead: a stalled `ban` or `unban` whose bucket call
+lands after a later one (moderation-cli "Known residual"); `reconcile_bans` repairs that the same
+way. At a restore the list wins (7.4).
 
 ### 6.3 Retention
 
@@ -645,8 +648,10 @@ its own spec text and review then.
   more.
 - A cutover that keeps the same database host name **and** skips `PLAIN_RESTORE_ID` is not
   detected. Railway's restore model does not produce one; the runbook forbids it.
-- The deletion list can be ahead of the database, for up to 10 minutes (`deleted/`) or until
-  the owner reruns the command (`banned/`); never behind it (6.2).
+- The deletion list can be ahead of the database, for up to 10 minutes (`deleted/`), or for
+  `banned/` until the next successful `reconcile_bans` run (about an hour) or, where the
+  database cannot tell, until the owner reruns the command. A stalled `ban` or `unban` can also
+  leave `banned/` behind the database until that run (6.2).
 - Blocks across an account's devices after a restore (7.5).
 - A file whose row a restore lost stays until it is at most 32 days old (8.2), also when its
   uploader deleted the account in between. It is ciphertext whose key the server never had.

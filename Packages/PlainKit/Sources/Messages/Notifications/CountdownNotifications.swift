@@ -146,6 +146,8 @@ public enum CountdownWords {
     public static let answerOut = "Can't"
     public static let nudge = "Nudge"
     public static let now = "Now"
+    /// Prefix on the sender's own reminder body so it never reads as a message from themselves.
+    public static let you = "You"
 
     /// "10 min", "1 hr 5 min", "less than a minute".
     public static func left(ms: UInt64) -> String {

@@ -852,6 +852,23 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             let thread: String? = c["push_ref"]
             let hidesMedia = (c["hides_media"] as Int64) == 1
             let groupTitle: String? = c["title"]
+            let peerName: String?
+            if !isGroup,
+               let peer = try Row.fetchOne(
+                   db,
+                   sql: """
+                       SELECT s.handle, s.display_name
+                       FROM member m JOIN contact s ON s.id = m.contact_id
+                       WHERE m.conversation_id = ? AND s.account_id != ? AND m.left_version IS NULL
+                       LIMIT 1
+                       """,
+                   arguments: [convRow, me]
+               ) {
+                let shown = ShownName.of(name: peer["display_name"], handle: (peer["handle"] as String?) ?? "")
+                peerName = shown.isEmpty ? nil : shown
+            } else {
+                peerName = nil
+            }
 
             // Non-void countdowns: when clock is sampled, bound by 6-hour server-time recency
             // (fitting max 4 h + three +5 m + 15 m settle); when unsampled (G2), never use wall
@@ -915,11 +932,11 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 ) else { continue }
 
                 let senderName = ShownName.of(name: m["display_name"], handle: (m["handle"] as String?) ?? "")
-                let title = isGroup ? (groupTitle ?? senderName) : senderName
+                let isMine = read.sender == ownAccount
+                let title = isGroup ? (groupTitle ?? senderName) : (isMine ? (peerName ?? CountdownWords.countdown) : senderName)
                 let label = MessagesEngine.countdownLabel(body: m["body"], cardTitle: m["card_title"], line: read.line)
                 let isHidden = hiddenMarks.contains("\(convServerIDString)/\(read.client.uuidString)")
                     || (hidesMedia && (m["kind"] as Int64) == StoredMessageKind.card.rawValue)
-                let isMine = read.sender == ownAccount
                 let senderBlocked = (m["blocked"] as Int64) == 1
                 let goingNames = state.answers.filter { $0.value == .going }.keys.compactMap { id -> String? in
                     guard !blocked.contains(id.uuidString),
@@ -1019,12 +1036,12 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                     let startMs = UInt64(max(0, (vr["server_at"] as Int64?) ?? (vr["sent_at"] as Int64)))
                     let unsent = (vr["state"] as Int64) == StoredMessageState.unsent.rawValue
                     let senderName = ShownName.of(name: vr["display_name"], handle: (vr["handle"] as String?) ?? "")
-                    let title = isGroup ? (groupTitle ?? senderName) : senderName
+                    let isMine = sender == ownAccount
+                    let title = isGroup ? (groupTitle ?? senderName) : (isMine ? (peerName ?? CountdownWords.countdown) : senderName)
                     let line = (vr["line"] as Int64?).map { Int($0) }
                     let label = MessagesEngine.countdownLabel(body: vr["body"], cardTitle: vr["card_title"], line: line)
                     let isHidden = hiddenMarks.contains("\(convServerIDString)/\(client.uuidString)")
                         || (hidesMedia && (vr["kind"] as Int64) == StoredMessageKind.card.rawValue)
-                    let isMine = sender == ownAccount
                     let voidEndMs = startMs + durationS * 1_000
                     foldsByKey[key] = CountdownFoldSnapshot(
                         key: key,

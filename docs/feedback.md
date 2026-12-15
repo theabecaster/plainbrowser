@@ -18,6 +18,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Chat Info gallery — covered viewer video page leaves Play available (NEW IN BRANCH, Codex round 3 on lane `chat-gallery`, not fixed):** a viewer video page covered in the live visit while shown clears its picture, but the Play control stays visible/available without a live visit check (`MediaViewerController.swift`). Fix: stop playback, hide Play when covered, and ask the live visit before creating the player.
 
 - **Chat Info:** a group rename by another member while Info is open can be overwritten on close by the untouched initial name (`ChatInfoRows.swift:44–49`, `MessagesSheets.swift:80`); track whether the field was edited before submitting. Found by Codex review indep-14, pre-existing.
+||||||| c839e5ec4
+- **A notification of my own countdown (owner, 2026-12-14, TestFlight 2612142007):** "I keep
+  getting a notification of the message from myself." The server never pushes a countdown, a change
+  or an answer to the sender's own devices (`server/internal/devices/bundles.go` push targets skip
+  the sender's account; the push-to-start fan-out in `devices/countdowns.go` does too). The row is
+  the sender's own zero reminder (D2): in a one-to-one chat its title was the sender's own name and
+  its body the bare message (`EngineCountdownFacts.swift`, the fold title; `CountdownEffects.reminderBody`),
+  so it read as a message from himself. Fix (lane fix-countdown-self-notify): in a one-to-one chat
+  the sender's reminder is titled with the other person, and the sender's body reads "You: …".
+  It still fires once at zero (tests pin it; the accepted R1 race, plan §13.9, is unchanged). Each of the sender's signed-in installs (Plain Dev
+  and TestFlight Plain on one phone count as two) arms its own reminder, by design (plan P1).
+
 
 - **Evaluate `UIView.LayoutRegion.bar(onEdge: .top)` for the Duo inner top bar** (fix-duo-field, 2026-12-14): the system's layout guide for a bar beside the status items could replace Plain's own status-corner reading (`StatusCorner`) and its fixed fallbacks. Not for the hotfix: it would move today's spacing; evaluate the guide's numbers on Device Hub and the device first.
 

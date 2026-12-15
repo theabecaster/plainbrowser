@@ -135,11 +135,13 @@ public enum CountdownEffects {
             : input.inFlightNotifications.hasAddInFlight
     }
 
-    /// Reminder body text for a countdown: redacted replaces the message words with "Countdown"
-    /// (§4.2, §13.3, §14.8 R17).
+    /// Reminder body text for a countdown: the sender's own reads "You: " so it never reads as a
+    /// message from themselves, group recipients see the sender's name, and redacted replaces the
+    /// message words with "Countdown" (§4.2, §13.3, §14.8 R17).
     static func reminderBody(_ fold: CountdownFoldSnapshot, redacted: Bool) -> String {
         let words = redacted ? CountdownWords.countdown : fold.label
-        return fold.isGroup && !fold.isMine ? fold.senderName + ": " + words : words
+        if fold.isMine { return CountdownWords.you + ": " + words }
+        return fold.isGroup ? fold.senderName + ": " + words : words
     }
 
     /// Reminder subtitle text: the sender's names who is in unless redacted; recipients read "Now"

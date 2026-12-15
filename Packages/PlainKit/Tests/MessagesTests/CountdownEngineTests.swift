@@ -399,6 +399,58 @@ import Testing
         await stop([ana, ben])
     }
 
+    /// Sender's DM countdown fold names the other member, not the sender, and its reminder reads as yours.
+    @Test func senderReminderInADMNamesTheOtherPerson() async throws {
+        let ana = try await person("ana"), ben = try await person("ben")
+        let dm = try await ana.engine.openConversation(withAccount: await ben.accountID)
+        let id = await sendCountdown(ana, "I'm on", seconds: 600, in: dm)
+        try await eventually("Ben has it") { await countdown(ben, id, in: dm)?.phase == .running }
+
+        let nowMs = await ben.engine.serverNowMs
+        let benClock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let anaClock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let benFacts = EngineCountdownFacts(engine: ben.engine, clock: benClock)
+        let anaFacts = EngineCountdownFacts(engine: ana.engine, clock: anaClock)
+
+        try await eventually("both phones fold the accepted countdown") {
+            let anaSnap = await anaFacts.snapshot()
+            let benSnap = await benFacts.snapshot()
+            let anaFold = anaSnap.foldsByKey.values.first { $0.messageID == id }
+            let benFold = benSnap.foldsByKey.values.first { $0.messageID == id }
+            return anaFold?.isMine == true && anaFold?.provisional == false && benFold != nil
+        }
+
+        let anaSnap = await anaFacts.snapshot()
+        let anaFoldRaw = anaSnap.foldsByKey.values.first { $0.messageID == id }
+        let anaFold = try #require(anaFoldRaw)
+        #expect(anaFold.isMine == true)
+        #expect(anaFold.title == "ben")
+        #expect(anaFold.title != "ana")
+
+        let benSnap = await benFacts.snapshot()
+        let benFoldRaw = benSnap.foldsByKey.values.first { $0.messageID == id }
+        let benFold = try #require(benFoldRaw)
+        #expect(benFold.isMine == false)
+        #expect(benFold.title == "ana")
+
+        let anaCtx = anaFacts.phoneContext(from: anaSnap)
+        let anaInput = CountdownKeyInput(
+            key: anaFold.key,
+            fold: anaFold,
+            local: anaSnap.localByKey[anaFold.key] ?? CountdownLocalState()
+        )
+        let desired = CountdownEffects.desired(anaInput, anaCtx, totalLiveCards: 0, .default)
+        #expect(desired.add == true)
+        let work = CountdownEffects.reminderStep(anaInput, desired, anaCtx, .default)
+        if case .begin(.remAdd(let payload), _) = work {
+            #expect(payload.title == "ben")
+            #expect(payload.body.hasPrefix("You: "))
+        } else {
+            Issue.record("Expected remAdd payload for sender's DM countdown")
+        }
+        await stop([ana, ben])
+    }
+
     /// Nudge (L5): from zero until settle, the sender's view names who said Late or nothing.
     @Test func nudgeTargets() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")

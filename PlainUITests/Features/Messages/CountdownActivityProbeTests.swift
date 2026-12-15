@@ -7,6 +7,12 @@ import XCTest
 @MainActor
 final class CountdownActivityProbeTests: XCTestCase {
     override func setUp() async throws {
+        #if targetEnvironment(simulator)
+        // A device probe: it waits past two minutes on the lock screen, longer than the UI plans'
+        // per-test allowance, and a simulator's Live Activities prove nothing about the device.
+        // Run it on the test iPhone with a longer allowance (build/countdown-activity-proof).
+        throw XCTSkip("CountdownActivityProbeTests run on a device only")
+        #endif
         continueAfterFailure = false
     }
 

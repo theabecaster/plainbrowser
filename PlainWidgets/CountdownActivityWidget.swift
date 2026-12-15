@@ -77,7 +77,7 @@ private struct CountdownTitle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(record?.label ?? String(localized: "Countdown")).font(.headline).lineLimit(2)
+            Text(record?.cardLabel ?? String(localized: "Countdown")).font(.headline).lineLimit(2)
             if let sender = record?.sender { Text(sender).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
         }
     }

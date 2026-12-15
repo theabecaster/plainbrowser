@@ -14,13 +14,14 @@ import Testing
         server: FakeServer,
         directory: URL? = nil,
         now: (@Sendable () -> UInt64)? = nil,
-        serverTime: ServerTime = ServerTime()
+        serverTime: ServerTime = ServerTime(),
+        countdownLabelShortener: (any CountdownLabelShortening)? = nil
     ) async throws -> (device: TestDevice, secrets: InMemorySecretStore) {
         let secrets = InMemorySecretStore()
         let device = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: secrets,
             directory: directory, sleep: CountdownEngineTests.fastSleep,
-            now: now, serverTime: serverTime
+            now: now, serverTime: serverTime, countdownLabelShortener: countdownLabelShortener
         )
         try await device.signUp(name: name, handle: name)
         await device.engine.setActive(true)
@@ -389,6 +390,72 @@ import Testing
         await runner2.stop()
         await ben2.engine.setActive(false)
         await ana.engine.setActive(false)
+    }
+
+    /// Owner, 2026-12-14: a countdown message too long for its Live Activity is shortened by the
+    /// device's model once, off the main thread; meanwhile the card has the words cut at a word,
+    /// then the model's text, kept with the countdown. A message that fits is never sent to the
+    /// model, and an answer too long for the card is not used.
+    @Test func longCountdownMessageIsShortenedOnceOffTheMainThread() async throws {
+        let server = FakeServer()
+        let model = FakeShortener(answer: "RL at 9, snacks")
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server, countdownLabelShortener: model)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let facts = EngineCountdownFacts(engine: ben.engine, clock: clock, isForeground: { true })
+
+        let long = "Rocket League at nine, bring snacks and the good controller"
+        let id = await sendCountdown(ana, long, seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") { await countdown(ben, id, in: group)?.phase == .running }
+        let first = await facts.snapshot().foldsByKey.values.first { $0.messageID.lowercased() == id.lowercased() }
+        #expect(first?.shortLabel == CountdownCardLabel.truncate(long))
+        try await eventually("the model's text is kept") {
+            let fold = await facts.snapshot().foldsByKey.values.first { $0.messageID.lowercased() == id.lowercased() }
+            return fold?.shortLabel == "RL at 9, snacks"
+        }
+        _ = await facts.snapshot()
+        #expect(model.calls == [long])
+        #expect(model.calledOnMain == false)
+
+        // A message that fits is never sent to the model (it also cannot start while the first
+        // runs, so it is plain text; a fitting label is checked by the facts directly).
+        try await ana.engine.changeCountdown(messageID: id, conversationID: group, change: .cancel, words: "Cancelled the countdown")
+        let shortID = await sendCountdown(ana, "I'm on", seconds: 600, in: group)
+        try await eventually("second reaches Ben") { await countdown(ben, shortID, in: group)?.phase == .running }
+        let fits = await facts.snapshot().foldsByKey.values.first { $0.messageID.lowercased() == shortID.lowercased() }
+        #expect(fits != nil)
+        #expect(fits?.shortLabel == nil)
+        #expect(model.calls == [long])
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+    }
+
+    /// The model's answer longer than the card is dropped: the words stay cut at a word.
+    @Test func modelAnswerTooLongKeepsTheCut() async throws {
+        let server = FakeServer()
+        let model = FakeShortener(answer: String(repeating: "word ", count: 20))
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server, countdownLabelShortener: model)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let facts = EngineCountdownFacts(engine: ben.engine, clock: clock, isForeground: { true })
+        let long = "Rocket League at nine, bring snacks and the good controller"
+        let id = await sendCountdown(ana, long, seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") { await countdown(ben, id, in: group)?.phase == .running }
+        _ = await facts.snapshot()
+        try await eventually("the model answered") {
+            let busy = await ben.engine.countdownShortLabelsInFlightForTest
+            return model.calls.count == 1 && !busy
+        }
+        let fold = await facts.snapshot().foldsByKey.values.first { $0.messageID.lowercased() == id.lowercased() }
+        #expect(fold?.shortLabel == CountdownCardLabel.truncate(long))
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
     }
 
     /// Real engine triggers (L2 r1 F5): hold background passes to prove Hide acts through its
@@ -9376,5 +9443,27 @@ import Testing
         await runner.stop()
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)
+    }
+}
+
+/// A stand-in for the on-device model: one fixed answer, and what it was asked, from where.
+final class FakeShortener: CountdownLabelShortening, @unchecked Sendable {
+    private let lock = NSLock()
+    private let answer: String?
+    private var asked: [String] = []
+    private var onMain = false
+
+    init(answer: String?) { self.answer = answer }
+
+    var calls: [String] { lock.withLock { asked } }
+    var calledOnMain: Bool { lock.withLock { onMain } }
+
+    func shorten(_ text: String, maxCharacters: Int) async -> String? {
+        let main = Thread.isMainThread
+        lock.withLock {
+            asked.append(text)
+            if main { onMain = true }
+        }
+        return answer
     }
 }

@@ -104,6 +104,9 @@ public struct CountdownRecordContent: Hashable, Sendable {
     public var serverMinusWallMs: Int64
     public var goingNames: [String]
     public var isMine: Bool
+    /// The card's words when `label` is too long for it (model or cut at a word); nil when the
+    /// label fits or is redacted, exactly as `label`.
+    public var shortLabel: String? = nil
 
     public init(
         rev: Int,
@@ -119,8 +122,10 @@ public struct CountdownRecordContent: Hashable, Sendable {
         buttons: Bool,
         serverMinusWallMs: Int64,
         goingNames: [String],
-        isMine: Bool
+        isMine: Bool,
+        shortLabel: String? = nil
     ) {
+        self.shortLabel = shortLabel
         self.rev = rev
         self.accountTag = accountTag
         self.key = key
@@ -158,6 +163,7 @@ public struct CountdownRecordContent: Hashable, Sendable {
             && offsetDiff <= tolerance
             && goingNames == other.goingNames
             && isMine == other.isMine
+            && shortLabel == other.shortLabel
     }
 }
 
@@ -886,6 +892,10 @@ public struct CountdownFoldSnapshot: Hashable, Sendable {
     /// Raw L3b order state (journal, actions, `cutLc`, fold metadata). `CountdownEffects` derives
     /// `effective`, `selection`, and `lifted` exclusively through `CountdownOrder`.
     public var orderState: CountdownOrderState
+    /// The Live Activity's words when `label` is too long for it: the on-device model's short
+    /// text if this phone made one for these words, else `label` cut at a word. Nil when the
+    /// label fits (owner, 2026-12-14).
+    public var shortLabel: String? = nil
 
     public init(
         key: String,

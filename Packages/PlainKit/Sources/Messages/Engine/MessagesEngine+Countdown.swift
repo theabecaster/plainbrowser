@@ -2823,6 +2823,57 @@ extension MessagesEngine {
     }
 }
 
+/// A long countdown message waiting for its short Live Activity text.
+struct CountdownShortLabelRequest: Hashable, Sendable {
+    var sender: String
+    var client: String
+    var label: String
+}
+
+extension MessagesEngine {
+    /// Makes the short Live Activity text for long countdown messages (owner, 2026-12-14), off
+    /// the main thread, on this device's model, once per message and words. The answer is kept
+    /// with the countdown (`countdown.short_label`), then a countdown pass redraws the card from
+    /// the rewritten record. With no shortener, or a model that is unavailable or answers badly,
+    /// nothing is stored and the card keeps the text cut at a word.
+    func requestCountdownShortLabels(_ requests: [CountdownShortLabelRequest]) {
+        guard let shortener = config.countdownLabelShortener, let store else { return }
+        for request in requests {
+            let id = "\(request.sender)/\(request.client)"
+            guard countdownShortLabelsInFlight.insert(id).inserted else { continue }
+            Task.detached(priority: .utility) { [weak self] in
+                let max = CountdownCardLabel.max
+                let answer = await shortener.shorten(request.label, maxCharacters: max)
+                let short = CountdownCardLabel.validated(answer, for: request.label, max: max)
+                var stored = false
+                if let short, let client = ID16(uuidString: request.client) {
+                    stored = (try? await store.write { db -> Bool in
+                        try db.execute(
+                            sql: """
+                                UPDATE countdown SET short_label = ?, short_label_source = ?
+                                WHERE client_id = ? AND upper(sender_account) = upper(?)
+                                """,
+                            arguments: [short, request.label, client.bytes, request.sender]
+                        )
+                        return db.changesCount > 0
+                    }) ?? false
+                }
+                await self?.finishCountdownShortLabel(id, stored: stored)
+            }
+        }
+    }
+
+    #if DEBUG
+    var countdownShortLabelsInFlightForTest: Bool { !countdownShortLabelsInFlight.isEmpty }
+    #endif
+
+    private func finishCountdownShortLabel(_ id: String, stored: Bool) async {
+        countdownShortLabelsInFlight.remove(id)
+        guard stored else { return }
+        await countdownEffectsRunner?.schedulePass()
+    }
+}
+
 /// Countdown effect trigger buffered on `MessagesEngine` while no `CountdownEffectsRunner` is
 /// attached or while a serial delivery/replay task is draining (L2 r1 #15).
 enum PendingCountdownEffect: Equatable, Sendable {

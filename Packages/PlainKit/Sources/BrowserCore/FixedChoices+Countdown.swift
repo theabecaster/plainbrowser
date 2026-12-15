@@ -16,4 +16,12 @@ extension FixedChoices {
     public static let messagesCountdownsPerDay = 12
     /// The ring's line, as a share of its side: thin, the bubble's text leads (§4.1).
     public static let messagesCountdownRingLine = 0.14
+    /// The most characters of a countdown's message the Live Activity shows (owner, 2026-12-14:
+    /// "put the message; if it's too long use the on-device model to shorten it"). 32 fits one
+    /// line of the expanded Dynamic Island's title on the narrowest iPhone at the default size;
+    /// a longer message is shortened on the device, or cut at a word.
+    public static let messagesCountdownCardLabelMax = 32
+    /// The on-device model's answer cap for that short text: 32 characters are about 8 to 12
+    /// tokens in the languages Plain ships; 24 leaves room without letting it ramble.
+    public static let messagesCountdownShortenTokens = 24
 }

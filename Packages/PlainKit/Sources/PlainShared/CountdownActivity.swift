@@ -136,11 +136,16 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     public var goingNames: [String]
     /// Whether this countdown was sent by the signed-in account.
     public var isMine: Bool
+    /// The card's words when `label` is too long (the on-device model's short text, or `label`
+    /// cut at a word); nil when `label` fits or is redacted. Written by the app, never the widget.
+    public var shortLabel: String?
 
     public init(
         key: String, conversationID: String, messageID: String, label: String?, sender: String?, start: Double, canAnswer: Bool, answer: String?,
-        rev: Int = 0, offset: Double = 0, accountTag: String? = nil, goingNames: [String] = [], isMine: Bool = false
+        rev: Int = 0, offset: Double = 0, accountTag: String? = nil, goingNames: [String] = [], isMine: Bool = false,
+        shortLabel: String? = nil
     ) {
+        self.shortLabel = shortLabel
         self.key = key
         self.conversationID = conversationID
         self.messageID = messageID
@@ -157,7 +162,7 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine
+        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel
     }
 
     public init(from decoder: any Decoder) throws {
@@ -175,7 +180,11 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         accountTag = try c.decodeIfPresent(String.self, forKey: .accountTag)
         goingNames = try c.decodeIfPresent([String].self, forKey: .goingNames) ?? []
         isMine = try c.decodeIfPresent(Bool.self, forKey: .isMine) ?? false
+        shortLabel = try c.decodeIfPresent(String.self, forKey: .shortLabel)
     }
+
+    /// The card's title: the short text when the message is too long, else the message.
+    public var cardLabel: String? { shortLabel ?? label }
 
     /// True only when both tags are non-empty and equal (§13.4). Shared by the widget's record
     /// lookup and the app's Live Activity button intent revalidation so two accounts in the same

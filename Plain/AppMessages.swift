@@ -22,7 +22,9 @@ extension AppServices {
     @discardableResult
     func startMessages() -> MessagesService {
         if let messages { return messages }
-        let service = MessagesService.wantsFixtures ? MessagesService.preview() : MessagesService.live()
+        // A long countdown message gets its short Live Activity text from the on-device model.
+        let service = MessagesService.wantsFixtures
+            ? MessagesService.preview() : MessagesService.live(countdownLabelShortener: CountdownShortLabels.onDevice())
         messages = service
         MessagesEntry.service = service
         // One process-wide countdown effects runner (build/l2-design-plan.md §5.1, §5.2).

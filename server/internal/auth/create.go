@@ -96,6 +96,10 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 	if err != nil {
 		return nil, err
 	}
+	// Plain Team, everyone's first friend (team.go): at sign-up only.
+	if err := s.befriendTeam(ctx, tx, id, now); err != nil {
+		return nil, err
+	}
 	// The counter row is the creation lock and counts every account; the
 	// cap itself counts accounts with a handle (readGate, M20).
 	if _, err := tx.Exec(ctx, `UPDATE account_counter SET n = n + 1`); err != nil {

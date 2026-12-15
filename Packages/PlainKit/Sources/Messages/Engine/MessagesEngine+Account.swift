@@ -991,6 +991,7 @@ extension MessagesEngine {
         // launch): no spinner takes the choice away.
         let asked = session.keyAsked == true && !replaceKey && s.setupStep == .keyMissing
         if !asked { setSetupStep(.publishing) }
+        if accountState.isReady { teamLogGate?.admit() }
         emit(.account(accountState))
         let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
         try s.checkLive()
@@ -1805,6 +1806,7 @@ extension MessagesEngine {
         guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return .failed }
         let now = nowMs
         let gone = restored ? [] : local.subtracting(server)
+        let team = config.plainTeam
         let missing = server.subtracting(local)
         let sortedMissing = missing.sorted()
         var preparedCuts: [String: PreparedBlockCut] = [:]
@@ -1836,6 +1838,7 @@ extension MessagesEngine {
                         in: db
                     )
                 }
+                if ID16(uuidString: account) == team { try Self.teamForgetBlocked(nowMs: now, in: db) }
             }
             for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }

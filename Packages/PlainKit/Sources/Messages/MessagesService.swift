@@ -110,6 +110,34 @@ public final class MessagesService {
     public private(set) var isSignOutQuarantined = false
 
     @ObservationIgnored let backend: any MessagesBackend
+    /// Plain Team's account and key on this server (`FixedChoices.plainTeam`); nil: none.
+    @ObservationIgnored public var plainTeamAnchor: FixedChoices.PlainTeamAnchor?
+    /// Where Plain Team's help log lives on this phone: inside Messages' own folder, so signing
+    /// out or deleting the account erases it with everything else (design §10.1).
+    @ObservationIgnored public var teamHelpDirectory: URL?
+    /// The help log's one owner on this phone: every help chat reads and writes through it, and
+    /// the service erases through it (Codex r22, r23). It reads and writes nothing while the
+    /// engine owes an erase or cannot say.
+    @ObservationIgnored public let teamLog: TeamLogStore
+    /// Plain Team's AI answers (`team_a`) as they arrive; the help chat keeps only those it waits for.
+    @ObservationIgnored public var onTeamAnswer: (@MainActor (TeamAnswer) -> Void)?
+    /// Every change of the account's state (sign-in, sign-out, a deleted account): Plain Team's
+    /// help chats end with the account they belong to.
+    @ObservationIgnored public var onAccountChange: (@MainActor (MessagesAccountState) -> Void)?
+    /// The chat with Plain Team was deleted, here or on another phone: help chats held open end
+    /// here (their log is erased by the service, `eraseTeamHelpIfOwed`).
+    /// The leases given are those of the chats to close; nil: every help chat.
+    @ObservationIgnored public var onTeamChatCleared: (@MainActor (Set<Int>?) -> Void)?
+    /// The last call queued on the help log's owner (`inTeamLog`).
+    @ObservationIgnored var teamLogTail: Task<Void, Never>?
+    /// Ends when every call queued on the help log's owner so far has run: a help chat opens its
+    /// log after them (Codex r29).
+    public var teamLogQueued: Task<Void, Never>? { teamLogTail }
+    /// The waits between tries of a help-log erase that cannot finish yet (reviews r24, r25); the
+    /// last repeats while the account stays. Tests shorten them.
+    @ObservationIgnored var teamHelpEraseRetries: [Duration] = [
+        .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(60), .seconds(120),
+    ]
     /// Process-wide countdown effects runner attached at app startup (nil for preview/unit fixtures).
     @ObservationIgnored public private(set) var countdownEffects: CountdownEffectsRunner?
     /// Process-wide countdown intake journal attached at app startup (nil for preview/unit fixtures).
@@ -139,6 +167,11 @@ public final class MessagesService {
 
     init(backend: any MessagesBackend) {
         self.backend = backend
+        teamLog = TeamLogStore(
+            gate: backend.teamLogGate ?? TeamLogGate(),
+            eraseState: { [backend] in await backend.teamHelpEraseState() },
+            acknowledge: { [backend] in await backend.teamHelpErased($0) }
+        )
         let events = backend.events()
         pump = Task { [weak self] in
             for await event in events {
@@ -164,8 +197,22 @@ public final class MessagesService {
         switch event {
         case .account(let state):
             if account != state {
+                // Signed out, or another account (review r27): the help log's leases, held writes
+                // and erase under way end with the account, so nothing in flight writes it again.
+                // Only on leaving a ready account: at launch nothing is in flight, and a chat
+                // opened right away keeps its lease.
+                if account.isReady, !state.isReady || state.account?.id != account.account?.id {
+                    // At once: a help chat made before this, whose open reaches the log's owner
+                    // after the retire, still opens as the account that left (job 20).
+                    teamLog.leave()
+                    inTeamLog { await $0.retire(left: true) }
+                }
                 account = state
                 if case .signedOut = state { galleryRemovals.removeAll() }
+                onAccountChange?(state)
+                // A delete from another phone applied while nothing listened (a relaunch) is
+                // still owed its erase.
+                if state.isReady { eraseTeamHelpIfOwed() }
             }
         case .connection(let state):
             if connection != state { connection = state }
@@ -234,6 +281,10 @@ public final class MessagesService {
         case .typing(let id, let people):
             let value = people.isEmpty ? nil : people
             if typing[id] != value { typing[id] = value }
+        case .teamAnswer(let answer):
+            onTeamAnswer?(answer)
+        case .teamChatCleared:
+            teamChatDeleted()
         case .commentsDeleting(let ids):
             if commentsDeleting != ids { commentsDeleting = ids }
         case .commentDeleteRefused(let id):
@@ -478,6 +529,9 @@ public final class MessagesService {
     /// delivers it and retries by itself. Returns the message's id.
     @discardableResult
     public func send(_ message: OutgoingMessage, in conversationID: String) -> String {
+        // Plain Team takes no messages: its chat asks on the phone, and only Send to Abe sends
+        // (docs/research/team-friend-design.md §2.1).
+        if isPlainTeamChat(conversationID) { return Identifiers.makeClientID(nowMs: UInt64(Date().timeIntervalSince1970 * 1000)).uuidString }
         let (id, now) = showOptimistic(message, in: conversationID)
         save(message, id: id, sentAt: now, in: conversationID)
         return id

@@ -70,6 +70,9 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored var countdownWait: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     @ObservationIgnored private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     private(set) var failure: ChatFailure?
+    /// Plain Team's help chats by conversation and the account they belong to (design §2), made
+    /// the first time one opens.
+    @ObservationIgnored var teamChats: [UUID: (account: String, chat: TeamChat)] = [:]
 
     #if DEBUG
     /// Per-adapter counts and main-thread times of message-list reads and whole-history walks
@@ -103,6 +106,15 @@ final class MessagesServiceModel: MessagesUIModel {
     init(service: MessagesService, defaults: UserDefaults = TestIsolation.defaults) {
         self.service = service
         self.defaults = defaults
+        // Plain Team's help chats end with their account: sign-out, a deleted account, another
+        // account (design §10.1), not only when a chat is next opened.
+        service.onAccountChange = { [weak self] state in
+            guard let self else { return }
+            if !state.isReady || self.teamChats.values.contains(where: { $0.account != state.account?.id.lowercased() }) { self.closeTeamChats() }
+        }
+        // Deleted on another phone: the help chat held here ends, as it does for a delete here
+        // (the service erases its log).
+        service.onTeamChatCleared = { [weak self] leases in self?.closeTeamChats(leases: leases) }
     }
 
     /// Pins this device kept before they belonged to the account go to the account, once it is
@@ -138,6 +150,7 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             row.isReadOnly = summary.isReadOnly
             row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
+            row.isHelpChat = summary.kind == .dm && summary.peer.map { service.isPlainTeam($0.id) } == true
             // With the Hide and Unhide made on this phone that the store has not taken yet, so the
             // chat's other window (its gallery) agrees with this one at once (Codex round 52).
             var marked = Set(summary.hiddenMessageIDs.compactMap { UUID(uuidString: $0) })
@@ -321,7 +334,7 @@ final class MessagesServiceModel: MessagesUIModel {
     func messages(in conversation: UUID) -> [ChatMessage] {
         let thread = self.thread(conversation)
         let items = thread.messages
-        let messages: [ChatMessage]
+        var messages: [ChatMessage]
         let anyHidden: Bool?
         // By storage, never by walking the items: the same array as last time, or the one the
         // read made its messages for off the main actor, is found in a step.
@@ -356,6 +369,8 @@ final class MessagesServiceModel: MessagesUIModel {
             readsForTests.convertMs += Self.ms(ContinuousClock.now - started)
             #endif
         }
+        // Plain Team's chat: its marks (bylines, cards, the notice) while its key is the shipped one.
+        if team(in: conversation) != nil { messages = plainTeamMessages(messages, items: items) }
         let chat = Self.string(conversation)
         // Only this conversation's marks: a Hide waiting in another chat never sends this one's
         // whole history through the copy below (Codex review on c18035c3d).
@@ -941,6 +956,16 @@ final class MessagesServiceModel: MessagesUIModel {
     func delete(_ conversation: UUID) {
         threads[conversation] = nil
         drafts[conversation] = nil
+        // Plain Team's help log goes with its chat (design §7.4), opened this launch or not,
+        // through its owner. The engine's delete also owes the erase, so one that fails here is
+        // tried again by the service, and the log is not read meanwhile.
+        let held = teamChats.removeValue(forKey: conversation)
+        held?.chat.close()
+        if let row = service.conversations.first(where: { $0.id == Self.string(conversation) }), row.kind == .dm,
+           let peer = row.peer, service.isPlainTeam(peer.id), let account = service.account.account?.id.lowercased(),
+           let url = teamLogURL(account: account) {
+            Task { [log = service.teamLog] in await log.erase(url) }
+        }
         setPinned(false, for: conversation)
         run { try await self.service.deleteConversation(Self.string(conversation)) }
     }

@@ -176,7 +176,8 @@ struct TestDevice: Sendable {
         enrollRetry: TimeInterval? = nil, bootHold: (@Sendable () async -> Void)? = nil,
         serverTime: ServerTime = ServerTime(),
         signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait,
-        countdownLabelShortener: (any CountdownLabelShortening)? = nil
+        countdownLabelShortener: (any CountdownLabelShortening)? = nil,
+        configure: (@Sendable (inout MessagesEngineConfiguration) -> Void)? = nil
     ) async -> TestDevice {
         // With `cloud`, the account key lives in a store the person's devices share (iCloud
         // Keychain); everything else stays in `secrets`.
@@ -199,6 +200,7 @@ struct TestDevice: Sendable {
         if let sleep { config.sleep = sleep }
         if let revocationSleep { config.revocationSleep = revocationSleep }
         if let now { config.now = now }
+        configure?(&config)
         let engine = MessagesEngine(config)
         // Before anything boots it: the store of an enrolled phone opens only once this returns.
         if let bootHold { await engine.setBootHold(bootHold) }

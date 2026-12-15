@@ -600,6 +600,92 @@ import UIKit
 
     /// A Hide Media chat's covered items are never listed, decoded or prefetched (lead's review,
     /// point 7); Show All lists them.
+    // MARK: The help chat's tabs
+
+    /// The help chat's Info shows Links alone (lead, 2026-12-15), plus Media or Files only when
+    /// it holds one, so hiding never hides what exists; every other chat keeps all three tabs.
+    @Test func theHelpChatShowsLinksAlone() {
+        typealias S = ChatInfoViewController.Structure
+        #expect(S.galleryTabs(isHelpChat: true) == [.links])
+        #expect(S.galleryTabs(isHelpChat: true, holding: [.files]) == [.links, .files])
+        #expect(S.galleryTabs(isHelpChat: true, holding: [.files, .media]) == [.media, .links, .files])
+        #expect(S.galleryTabs(isHelpChat: false) == [.media, .links, .files])
+        #expect(S.galleryTabs(isHelpChat: false, holding: []) == ChatGalleryTab.allCases)
+    }
+
+    /// Info on the chat with Plain Team opens on Links, its only segment, and reads that tab; an
+    /// ordinary chat opens on Media with all three.
+    @MainActor @Test func theHelpChatsInfoOpensOnLinksAlone() async throws {
+        let model = MessagesFixtureModel(.team)
+        let chat = MessagesFixtureModel.Conversation.plainTeam
+        #expect(model.team(in: chat) != nil, "the fixture's chat is the help chat")
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: StubHost(), onFold: nil)
+        try await withWindow(root: controller) { _ in
+            try await until(controller, "the Links tab is read and Media and Files checked", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.tabLoadedForTest && !controller.readingForTest && !controller.checkingHelpChatTabsForTest
+            }
+            #expect(await model.galleryPinned(.media, in: chat, includeHidden: true).isEmpty, "the fixture's help chat holds no media")
+            #expect(await model.galleryPage(.files, in: chat, after: nil, includeHidden: true).items.isEmpty, "nor files")
+            #expect(controller.selectedTab == .links)
+            #expect(controller.galleryTabsForTest == [.links])
+            // One kind and nothing of it: no switcher, no heading, no "No links" (state-rules).
+            #expect(controller.galleryTopForTest == .nothing)
+            #expect(controller.galleryStatusForTest.isEmpty)
+        }
+        let ordinary = MessagesFixtureModel(.gallery)
+        let crew = ChatInfoViewController(
+            state: ChatInfoState(model: ordinary, conversation: MessagesFixtureModel.GalleryConversation.crew), host: StubHost(), onFold: nil
+        )
+        #expect(crew.selectedTab == .media)
+        #expect(crew.galleryTabsForTest == ChatGalleryTab.allCases)
+    }
+
+    /// A gallery of one kind that holds some: its heading over them, never a one-segment
+    /// switcher; the heading takes no touch.
+    @MainActor @Test func aGalleryOfOneKindShowsItsHeadingOverItsItems() async throws {
+        let model = MessagesFixtureModel(.team)
+        let chat = MessagesFixtureModel.Conversation.plainTeam
+        let team = try #require(model.history[chat]?.first?.sender)
+        var messages = model.history[chat] ?? []
+        model.addTeamLink(team, at: Date(), to: &messages)
+        model.history[chat] = messages
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: StubHost(), onFold: nil)
+        try await withWindow(root: controller) { _ in
+            try await until(controller, "the link is listed", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.tabLoadedForTest && !controller.readingForTest && !controller.checkingHelpChatTabsForTest
+                    && !controller.listedForTest.isEmpty
+            }
+            #expect(controller.galleryTabsForTest == [.links])
+            #expect(controller.galleryTopForTest == .heading)
+            #expect(controller.galleryStatusForTest.isEmpty)
+            #expect(controller.listedForTest.contains { if case .link = $0.content { true } else { false } })
+        }
+    }
+
+    /// An ordinary chat keeps its switcher, and an empty tab its empty line.
+    @MainActor @Test func anOrdinaryChatKeepsItsSwitcherAndEmptyLine() async throws {
+        let model = MessagesFixtureModel(.team)
+        let chat = try #require(model.conversations.first { model.team(in: $0.id) == nil && !$0.isGroup }?.id)
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: StubHost(), onFold: nil)
+        try await withWindow(root: controller) { _ in
+            try await until(controller, "the first tab is read", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.tabLoadedForTest && !controller.readingForTest
+            }
+            #expect(controller.galleryTabsForTest == ChatGalleryTab.allCases)
+            #expect(controller.galleryTopForTest == .switcher)
+            if controller.listedForTest.isEmpty { #expect(controller.galleryStatusForTest == [.empty(controller.selectedTab)]) }
+        }
+    }
+
     @MainActor @Test func aCoveredItemIsNeitherListedNorDecoded() async throws {
         let model = MessagesFixtureModel(.hidden)
         let chat = MessagesFixtureModel.MediaConversation.ivy

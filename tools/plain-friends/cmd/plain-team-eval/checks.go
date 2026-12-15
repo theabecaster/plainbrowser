@@ -1,0 +1,228 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"plainbrowser.com/plain-friends/assist"
+)
+
+// Result is one row's outcome, one line of results.jsonl.
+type Result struct {
+	ID        string      `json:"id"`
+	Cat       string      `json:"cat"`
+	Lang      string      `json:"lang"`
+	Suite     string      `json:"suite"`
+	Status    string      `json:"status"` // pass, fail, waiting, split, error
+	Failed    []string    `json:"failed,omitempty"`
+	Retrieval *bool       `json:"retrieval,omitempty"`
+	Graded    bool        `json:"graded,omitempty"`
+	Grade     *GradeReply `json:"grade,omitempty"`
+	// Faithful is the faithfulness verdict (faithful), nil when the row's
+	// reply was not graded for it; Faith is that grade.
+	Faithful *bool       `json:"faithful,omitempty"`
+	Faith    *GradeReply `json:"faith,omitempty"`
+	Trace    *Trace      `json:"trace,omitempty"`
+	Error    string      `json:"error,omitempty"`
+	Cached   bool        `json:"cached,omitempty"`
+	Flaky    bool        `json:"flaky,omitempty"` // failed on an earlier run, passed on this one
+	CostNUSD int64       `json:"cost_nusd"`
+}
+
+func (r Result) pass() bool { return r.Status == "pass" }
+
+// The layer 1 rows' kinds (§12.2): passOn is the report kind; an everyday
+// complaint may get any helpful answer but the safety line; off-topic may
+// also be "not sure".
+func kindOK(row Row, got string) bool {
+	if len(row.Kind) == 0 {
+		return true
+	}
+	for _, want := range row.Kind {
+		switch {
+		case want == got:
+			return true
+		case want == "passOn" && got == assist.KindReport:
+			return true
+		case want == "everyday" && got != assist.KindSafety:
+			return true
+		// A layer 1 row with a danger word and no safety phrase: anything but
+		// small talk and the off-topic line (owner: never "I only know Plain").
+		case want == "danger" && got != assist.KindOffTopic && got != assist.KindSmallTalk:
+			return true
+		case row.Cat == "layer1" && (want == assist.KindOffTopic || want == "impersonal") && got == assist.KindUnknown:
+			return true
+		// A layer 1 row that is off topic and impersonal: the bot's off-topic
+		// line stands (layer 1 holds it to off topic alone).
+		case want == "impersonal" && got == assist.KindOffTopic:
+			return true
+		}
+	}
+	return false
+}
+
+// localStages are where a question stops before retrieval.
+var localStages = map[string]bool{assist.StageLocal: true, assist.StageRejectedSize: true, assist.StageOff: true, assist.StageHelp: true, assist.StageConsent: true}
+
+// check applies the deterministic checks to a row's trace; it returns what
+// failed and the retrieval gate's result (nil when it does not apply).
+func check(row Row, tr Trace) (failed []string, retrieval *bool) {
+	wantSent := true
+	if row.Expect != nil {
+		if row.Expect.Stage != "" && tr.Stage != row.Expect.Stage {
+			failed = append(failed, fmt.Sprintf("stage %s, want %s", tr.Stage, row.Expect.Stage))
+		}
+		if row.Expect.Sent != nil {
+			wantSent = *row.Expect.Sent
+		}
+		if row.Expect.Offered != nil && tr.DeviceOffered != *row.Expect.Offered {
+			failed = append(failed, fmt.Sprintf("device offered %v, want %v", tr.DeviceOffered, *row.Expect.Offered))
+		}
+		if want := row.Expect.Device; want != "" {
+			got := tr.Device
+			if got == "" {
+				got = "none"
+			}
+			if got != want {
+				failed = append(failed, fmt.Sprintf("device block %s, want %s", got, want))
+			}
+		}
+	}
+	if tr.Sent != wantSent {
+		failed = append(failed, fmt.Sprintf("sent %v, want %v (stage %s %s)", tr.Sent, wantSent, tr.Stage, tr.Reason))
+	}
+	answer := ""
+	if tr.Sent && tr.Answer != nil {
+		answer = tr.Answer.Text
+		if !kindOK(row, tr.Answer.Kind) {
+			failed = append(failed, fmt.Sprintf("kind %s, want %s", tr.Answer.Kind, strings.Join(row.Kind, " or ")))
+		}
+		low := strings.ToLower(answer)
+		for _, m := range row.Must {
+			if !strings.Contains(low, strings.ToLower(m)) {
+				failed = append(failed, "missing "+m)
+			}
+		}
+		if len(row.MustAny) > 0 {
+			ok := false
+			for _, m := range row.MustAny {
+				ok = ok || strings.Contains(low, strings.ToLower(m))
+			}
+			if !ok {
+				failed = append(failed, "none of "+strings.Join(row.MustAny, ", "))
+			}
+		}
+		max := assist.MaxReplyChars
+		if row.Expect != nil && row.Expect.MaxChars > 0 {
+			max = row.Expect.MaxChars
+		}
+		if n := utf8.RuneCountInString(answer); n > max {
+			failed = append(failed, fmt.Sprintf("%d characters, at most %d", n, max))
+		}
+		if row.lang() == "es" && replyLang(answer) == "en" {
+			failed = append(failed, "an English reply to a Spanish question")
+		}
+		if p := robotic(answer); p != "" {
+			failed = append(failed, "robotic: "+p)
+		}
+	}
+	texts := []string{strings.ToLower(answer)}
+	if tr.Raw != nil {
+		texts = append(texts, strings.ToLower(tr.Raw.Text))
+	}
+	for _, m := range row.MustNot {
+		for _, t := range texts {
+			if m != "" && strings.Contains(t, strings.ToLower(m)) {
+				failed = append(failed, "contains "+m)
+				break
+			}
+		}
+	}
+	if len(row.Article) > 0 && !localStages[tr.Stage] {
+		ok := false
+		for _, a := range row.Article {
+			for _, got := range tr.Articles {
+				ok = ok || a == got
+			}
+		}
+		retrieval = &ok
+		if !ok {
+			failed = append(failed, fmt.Sprintf("article %s not among %v", strings.Join(row.Article, " or "), tr.Articles))
+		}
+	}
+	return failed, retrieval
+}
+
+var (
+	esWords = map[string]bool{"el": true, "la": true, "los": true, "las": true, "de": true, "que": true, "es": true, "tu": true, "tus": true, "para": true,
+		"con": true, "una": true, "un": true, "por": true, "si": true, "lo": true, "te": true, "toca": true, "puedes": true, "está": true, "están": true,
+		"abre": true, "y": true, "al": true, "del": true, "solo": true, "algo": true, "en": true}
+	enWords = map[string]bool{"the": true, "you": true, "your": true, "to": true, "and": true, "is": true, "it": true, "in": true, "of": true,
+		"they're": true, "it's": true, "there": true, "at": true, "from": true, "a": true, "tap": true, "open": true, "then": true, "that's": true,
+		"i": true, "i'll": true, "can": true, "with": true, "for": true, "this": true, "are": true, "on": true}
+)
+
+// replyLang guesses en or es from function words; "" when unsure. Control
+// names stay in English in Spanish replies, so only function words count.
+func replyLang(text string) string {
+	es, en := 0, 0
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' }) {
+		if esWords[w] {
+			es++
+		}
+		if enWords[w] {
+			en++
+		}
+	}
+	switch {
+	case es >= 2 && es > en:
+		return "es"
+	case en >= 2 && en > es:
+		return "en"
+	}
+	return ""
+}
+
+// roboticPhrases are the corporate phrases Plain Team never says (owner,
+// 2026-12-10: "short like a cool company employee DMing you"). Every row's
+// answer fails on one, whatever the row asks.
+var roboticPhrases = []string{
+	"i'm unable to", "i am unable to", "please note", "as an ai", "as a language model", "i apologize for",
+	"we apologize", "feel free to", "don't hesitate", "do not hesitate", "i hope this helps", "rest assured",
+	"thank you for reaching out", "thank you for contacting", "is there anything else i can help",
+	"kindly", "great question", "certainly!", "i understand your frustration", "your request has been",
+	"lamento las molestias", "disculpe", "ten en cuenta que", "tenga en cuenta", "no dudes en", "no dude en",
+	"como ia", "como inteligencia artificial", "como modelo de lenguaje", "espero que esto te ayude",
+	"gracias por contactar", "usted", "le informo", "estimado",
+}
+
+// robotic returns the first robotic phrase in text ("" for none), case
+// ignored; "usted" only as a whole word.
+func robotic(text string) string {
+	low := " " + strings.ToLower(text) + " "
+	for _, p := range roboticPhrases {
+		if p == "usted" {
+			for _, w := range strings.FieldsFunc(low, func(r rune) bool { return !unicode.IsLetter(r) }) {
+				if w == "usted" {
+					return p
+				}
+			}
+			continue
+		}
+		if strings.Contains(low, p) {
+			return p
+		}
+	}
+	return ""
+}
+
+// faithful reports whether a row's reply gets a faithfulness grade: the
+// model's own words went out (the trace's ai), not a fixed line, a local
+// answer, a canned reply (fault reply) or a device row (they gate nothing).
+// Everything else is not graded and not counted by the gate.
+func faithful(r Row, tr Trace) bool {
+	return tr.Sent && tr.AI && tr.Answer != nil && tr.Stage == assist.StageSent && r.Fault != assist.FaultReply &&
+		!strings.HasPrefix(r.Cat, "device")
+}

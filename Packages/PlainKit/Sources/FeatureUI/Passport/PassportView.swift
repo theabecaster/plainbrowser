@@ -284,6 +284,7 @@ struct PassportHomeView: View {
     @Bindable var coordinator: PassportCoordinator
     var onDone: () -> Void
 
+
     @State private var showsBack = false
     @State private var tilt = PassportTilt()
     /// Sign Out's or Delete Account's confirmation, when one is up: one at a time, and never
@@ -421,7 +422,10 @@ struct PassportHomeView: View {
 
                 if !coordinator.entries.isEmpty || notificationsValue != nil {
                     Section {
-                        ForEach(coordinator.entries.filter { $0.isShown?() ?? true }) { entry in
+                        // Each row's identity in the list is its place id, the id `placeMarkRow`
+                        // gives it: a scroll to a row the list has not made yet (below the fold)
+                        // finds it by that id.
+                        ForEach(coordinator.entries.filter { $0.isShown?() ?? true }, id: \.placeMarkID) { entry in
                             Button { coordinator.entry = entry } label: {
                                 LabeledContent {
                                     HStack(spacing: Spacing.xs) {
@@ -431,6 +435,7 @@ struct PassportHomeView: View {
                                 } label: { row(entry.title, entry.systemImage) }
                             }
                             .accessibilityIdentifier("passportEntry." + entry.id)
+                            .placeMarkRow(entry.placeMarkID)
                         }
                         // Only when notifications can't arrive as asked: the row is the way back. Not
                         // asked yet, it asks; after a no, Plain's notification settings.
@@ -445,9 +450,12 @@ struct PassportHomeView: View {
                                 LabeledContent { Text(value) } label: { row("Notifications", "bell") }
                             }
                             .accessibilityIdentifier("passportNotifications")
+                            // The same place as the privacy rows' Notifications, when they leave it
+                            // out (Neon #6).
+                            .placeMarkRow("passport.notifications")
                         }
                     }
-                    .paperRows()
+                    // The entries draw their own paper (`placeMarkRow`), so the mark's tint lies on it.
                 }
 
                 Section {
@@ -460,6 +468,8 @@ struct PassportHomeView: View {
                     }
                     .accessibilityIdentifier("passportSignOut")
                     .disabled(leavesDisabled)
+                    // Its own paper (`placeMarkRow`), in place of the section's.
+                    .placeMarkRow("passport.signOut")
                     // Outside `.disabled`, so the question never takes the row's disabled state; on a
                     // wide screen it points at the row that asked (owner, 2026-12-09).
                     .accessibleQuestion(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), asAlert: $signOutAsAlert) {
@@ -487,6 +497,7 @@ struct PassportHomeView: View {
                         .accessibilityLabel(Text("Delete Account"))
                         .accessibilityIdentifier("passportDelete")
                         .disabled(leavesDisabled)
+                        .placeMarkInline("passport.deleteAccount")
                         .accessibleQuestion(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), asAlert: $deleteAsAlert) {
                             Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
                         }
@@ -503,7 +514,7 @@ struct PassportHomeView: View {
                     .padding(.top, Spacing.xl * 2)
                     .padding(.bottom, Spacing.l)
                 }
-                .paperRows()
+                // Sign Out draws its own paper (`placeMarkRow`).
             }
             // Each confirmation hangs on the control that asked (Sign Out's row, Delete Account's
             // words, Start Fresh's button), placed outside that control's `.disabled`: a dialog takes
@@ -528,6 +539,7 @@ struct PassportHomeView: View {
                 home.showStartFreshIfWanted(othersAsk: confirming != nil)
             }
         }
+        .placeMarkScrolling(coordinator.placeMark)
         .onChange(of: home.setup) { _, setup in
             if setup != .keyMissing, setup != .tooManyDevices {
                 startFreshPending = false

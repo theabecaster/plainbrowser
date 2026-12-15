@@ -1,0 +1,18 @@
+---
+title: Send photos, videos and files
+title_es: Enviar fotos, videos y archivos
+keys: { en: [photo, photos, picture, video, file, attach, send picture, camera, tap to load, no longer available, save photo, save to photos, download photo, viewer, share photo], es: [foto, fotos, video, archivo, adjuntar, enviar foto, guardar foto, descargar foto, compartir foto] }
+context: { en: "Chat: attach photos, videos or files, and save what you get.", es: "Chat: adjunta fotos, videos o archivos y guarda lo que recibes." }
+asks: { en: ["send a picture to a friend", "share a video in chat", "how big can a file be", "attach a pdf", "tap to load in a chat", "save a photo someone sent me", "take a photo and send it", "no longer available on a picture"], es: ["mandar una foto a un amigo", "compartir un video en el chat", "de que tamaño puede ser un archivo", "adjuntar un pdf", "tap to load en un chat", "guardar una foto que me mandaron"] }
+place: none
+kind: howto
+since: 2612091530
+changed: {}
+---
+In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.
+
+A large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.
+
+Tap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.
+<!-- es -->
+En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.

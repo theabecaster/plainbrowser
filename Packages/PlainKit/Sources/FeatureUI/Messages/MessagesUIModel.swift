@@ -98,6 +98,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// Hide Media: every photo, video, file and link here is covered until shown
     /// (docs/state-rules.md, "Messages: hidden messages").
     public var hidesMedia = false
+    /// The chat with Plain Team (design §2.1): never a target of Send in Plain or a share.
+    public var isHelpChat = false
+
     /// The messages marked hidden here (Hide), loaded or not, as the store has them: what reads
     /// a chat's messages outside the conversation (its gallery) judges them by.
     public var hiddenMessageIDs: Set<UUID> = []
@@ -393,6 +396,10 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     /// A group: the people whose last read message this is, a face each under it (group-seen,
     /// docs/research/group-seen.md). Never the user, never the message's author.
     public var seenBy: [ChatPerson] = []
+    /// Plain Team's chat (docs/research/team-friend-design.md §2.1): who wrote it, the places it
+    /// opens and its card. Nil everywhere else.
+    public var team: ChatTeamMark?
+
     /// The countdown this message carries (docs/research/chat-timer-plan.md §4.1, §13).
     public var countdown: ChatCountdown?
     /// The people the text mentions (a group's), in order.
@@ -449,6 +456,47 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
         self.reactions = reactions
         self.isEdited = isEdited
     }
+}
+
+/// What Plain Team's chat adds to a message (design §2.1, §6, §9.2, §10.5).
+nonisolated public struct ChatTeamMark: Hashable, Sendable {
+    /// The quiet line under a run: "AI" under answers the AI wrote, "Automatic" under the other
+    /// automatic answers; nil under the person's own questions and under anything Abe wrote
+    /// (owner, 2026-12-10: only those two labels; no label means Abe).
+    public enum Byline: Hashable, Sendable { case automatic, ai }
+
+    public var byline: Byline?
+    /// The places the answer opens (none, one, or two for the one-question form).
+    public var places: [HelpPlace]
+    /// The report card under it, and where the report stands.
+    public var report: TeamReportDraft?
+    public var reportState: TeamEntry.ReportState?
+    /// What the report card says goes besides the words: "Plain 1.0 (…) · iOS 27.2 · …".
+    public var reportLine: String?
+    /// The consent card under it.
+    public var consent: TeamConsentCard?
+    /// The device card under it (docs/research/team-assistant-next.md §2).
+    public var device: TeamDeviceCard?
+    /// An entry of the help log on this phone, not a message: no menu, no reply, no reactions.
+    public var isLocal: Bool
+    /// A welcome's notice level (2: Abe can read this chat); once its cell was on screen, the
+    /// chat keeps its questions for him (`TeamChat.noticeShown`).
+    public var notice: Int?
+
+    public init(byline: Byline?, places: [HelpPlace] = [], report: TeamReportDraft? = nil, reportState: TeamEntry.ReportState? = nil,
+                reportLine: String? = nil, consent: TeamConsentCard? = nil, device: TeamDeviceCard? = nil, isLocal: Bool, notice: Int? = nil) {
+        self.notice = notice
+        self.byline = byline
+        self.places = places
+        self.report = report
+        self.reportState = reportState
+        self.reportLine = reportLine
+        self.consent = consent
+        self.device = device
+        self.isLocal = isLocal
+    }
+
+    public var hasCard: Bool { !places.isEmpty || report != nil || consent != nil || device != nil }
 }
 
 /// A countdown on a message, as the bubble draws it (docs/research/chat-timer-plan.md §4.1, §13):
@@ -749,6 +797,10 @@ public protocol MessagesUIModel: ChatGalleryModel {
     /// The card for a link in the composer: text first (`textReady`), the picture after. Nil when
     /// the address is no link Plain shows as a card.
     func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard?
+
+    /// Plain Team's help chat when `conversation` is the chat with Plain Team (design §2), else
+    /// nil: then it is an ordinary conversation.
+    func team(in conversation: UUID) -> TeamChat?
 }
 
 extension ChatQuote {
@@ -811,6 +863,7 @@ extension MessagesUIModel {
     public var setupProblemIsOffline: Bool? { nil }
     public func refreshJoins() {}
     public var requested: [ChatPerson] { [] }
+    public func team(in conversation: UUID) -> TeamChat? { nil }
 
     /// Remove My Name from an incoming mention card's menu (`MessagesService.removeMyName`):
     /// true once the server has it. A model without it says no.

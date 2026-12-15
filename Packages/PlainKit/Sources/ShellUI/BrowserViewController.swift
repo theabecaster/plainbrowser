@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import FeatureUI
 import os
 import PerfSignposts
 import Reader
@@ -114,6 +115,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// What the focused address bar offers before typing, and whether it edits the page's
     /// address (`+AddressFocus`).
     let focusUI = AddressFocusState()
+    /// Plain Team's cards: the place opening now and its mark (`+HelpPlaces`).
+    let helpPlacesUI = HelpPlacesUIState()
     /// The page sheet's last favorite and reading list answer, for rebuilding the open sheet.
     var lastPageMarks: PageMarks?
     /// The page sheet while it is up, so a change under it (zoom) shows at once.
@@ -2172,7 +2175,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The page sheet (docs/decisions.md, "Address focus and the page sheet"): from More, a long
     /// press on the pill or the Duo's top bar. It reads whether the page is a favorite first (one
     /// indexed read off the main thread), so the sheet opens complete.
-    func showPageSheet(from source: (any UIPopoverPresentationControllerSourceItem)? = nil) {
+    /// - Parameter stillWanted: asked when the read is back, before the sheet shows: false (the
+    ///   Open that asked for it ended, the screen changed) and nothing shows.
+    func showPageSheet(from source: (any UIPopoverPresentationControllerSourceItem)? = nil, stillWanted: (() -> Bool)? = nil) {
         guard presentedViewController == nil else { return }
         if isEditingAddress { endAddressEditing() }
         Signposts.signposter.emitEvent(Signposts.pageMenu)
@@ -2188,6 +2193,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Task { [weak self, data] in
             let marks = await data.pageMarks(for: url)
             guard let self else { return }
+            // Asked for by something that has moved on, or a screen came over meanwhile: no
+            // sheet arrives late over whatever is there now.
+            guard stillWanted?() ?? true, self.presentedViewController == nil else { return self.endPageSheetShow() }
             // The page changed meanwhile: the answer is for another page.
             self.lastPageMarks = self.pageAddress == url ? marks : nil
             self.presentPageSheet(from: source)
@@ -2264,7 +2272,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             // It grows out of the button (PagePopoverMotion) in place of the system's fade,
             // which stays under Reduce Motion: a crossfade.
             controller.growsFromSource = !Motion.prefersCrossfade
-            controller.onRest = { [weak self] in self?.endPageSheetShow() }
+            controller.onRest = { [weak self] in
+                self?.endPageSheetShow()
+                self?.pageSheetDidSettle()
+            }
         } else {
             controller.modalPresentationStyle = .pageSheet
             if let sheet = controller.sheetPresentationController {
@@ -2285,7 +2296,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if controller.growsFromSource {
             present(controller, animated: false)
         } else {
-            present(controller, animated: true) { [weak self] in self?.endPageSheetShow() }
+            present(controller, animated: true) { [weak self] in
+                self?.endPageSheetShow()
+                self?.pageSheetDidSettle()
+            }
         }
         #if DEBUG
         // A close mid-open for the frame strips: XCUITest can't tap during an animation.
@@ -2458,7 +2472,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// name. Zoom first (it keeps the menu open and shows the new size), then Hide Distracting
     /// Items, then Desktop Site, blocking, cookie banners, Page Appearance and Pop-ups, then the
     /// permissions the site asked for. Nil when none of them applies.
-    private func siteSettingsMenu(for tab: Tab, url: URL, rules: ControlRules) -> UIMenu? {
+    func siteSettingsMenu(for tab: Tab, url: URL, rules: ControlRules) -> UIMenu? {
         var sections: [UIMenuElement] = []
         if rules.zoom {
             sections.append(UIMenu(options: .displayInline, preferredElementSize: .medium, children: zoomActions(for: tab)))
@@ -2519,26 +2533,32 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     // MARK: Feature sheets
 
-    func showSettings() {
+    /// - Parameter mark: a Plain Team card's mark on a row (`+HelpPlaces`), sent once the sheet
+    ///   has settled.
+    func showSettings(mark: PlaceMarkRequest? = nil) {
         // Tab Layout applies only where a tab list fits; elsewhere its row says why (docs/plan.md, section 4b).
         let isTabLayoutAvailable = duo.layout?.tabLayoutAvailable ?? false
         // AutoFill's first address starts with the name the user already gave Plain (the Passport's).
         sheets.autoFillModel?.suggestedName = autoFillSuggestedName
         let shown = Signposts.signposter.beginInterval(Signposts.settingsShow)
-        let sheet = sheets.settings(isTabLayoutAvailable: isTabLayoutAvailable, passport: settingsPassport()) { [weak self] in
+        let sheet = sheets.settings(isTabLayoutAvailable: isTabLayoutAvailable, passport: settingsPassport(), mark: mark) { [weak self] in
             self?.closeSheet()
         }
         guard let sheet, presentedViewController == nil else {
+            mark?.onMarked?(false)
             return Signposts.signposter.endInterval(Signposts.settingsShow, shown)
         }
         present(sheet, signpost: Signposts.settingsOpen, shown: {
             Signposts.signposter.endInterval(Signposts.settingsShow, shown)
+            mark?.fire()
         })
     }
 
-    func showHistory(cause: PaneCause) {
+    /// - Parameter asSheet: a sheet even where the side pane could hold it (a Plain Team card
+    ///   opened it from Messages in the pane, which stays).
+    func showHistory(cause: PaneCause, asSheet: Bool = false) {
         // Beside the page where the side pane can show; a sheet elsewhere.
-        if currentRules().historyInSidePane {
+        if !asSheet, currentRules().historyInSidePane {
             openSidePane(.history, cause: cause)
             return
         }
@@ -2554,7 +2574,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// From the favorites strip's Edit Favorites (the search field is open: it closes for the
     /// sheet, which opens editing, and opens again after, showing the edited favorites) or from
     /// the page sheet's Favorites chip. A favorite tapped there opens in the tab, as History's do.
-    private func showFavoritesEditor(editing: Bool = false) {
+    func showFavoritesEditor(editing: Bool = false) {
         var opened = false
         let editor = sheets.favoritesEditor(
             startsEditing: editing,
@@ -2605,6 +2625,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// A sheet is gone: a toast that waited shows, the tabs tip may show, the archive may have
     /// changed.
     private func sheetDidClose() {
+        // Plain Team's cards beside the page show what the sheet may have changed (a setting's
+        // value, a page's choice).
+        shownMessages?.helpPlacesMayHaveChanged(force: true)
         showPendingToast()
         tabsUI.tip.showIfPossible(in: self)
         session.tabs.refreshArchiveState()

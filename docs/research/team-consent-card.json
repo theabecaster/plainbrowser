@@ -1,0 +1,5 @@
+{
+  "current": 2,
+  "minimum": 2,
+  "why": "current: the consent card the phone shows (FixedChoices.teamConsentCardVersion). minimum: the oldest card whose yes lets a question reach the provider (assist.MinConsentCardV): version 2 is the first that names who processes the questions. Each side's tests check its constant against this file. A card change a yes must have seen raises both."
+}

@@ -162,6 +162,58 @@ public final class PassportHost {
     private var emailDraft: PassportFlow.EmailDraft?
 
     public var isInstalled: Bool { service != nil }
+
+    /// The Passport's sheet while it is presented (a Plain Team card's mark plays only while it
+    /// is the screen on top).
+    public var shownSheet: UIViewController? { presented?.presentingViewController != nil ? presented : nil }
+
+    /// Runs `action(true)` once the Passport's sheet is up and settled (at once when it already
+    /// shows): where a Plain Team card's mark goes out (`PassportCoordinator.placeMark`). A sheet
+    /// on its way out is not shown: the action waits for the next one. It runs with `false` when
+    /// the sheet goes (or never came up) first, or a later call takes its place: every action
+    /// runs exactly once.
+    /// - Returns: the waiter's token, for `cancelWaiter` (nil when it ran at once).
+    @discardableResult
+    public func whenShown(_ action: @escaping (Bool) -> Void) -> Int? {
+        if let presented, presented.presentingViewController != nil, !presented.isBeingPresented, !presented.isBeingDismissed {
+            action(true)
+            return nil
+        }
+        let earlier = afterShown
+        waiters += 1
+        afterShown = action
+        afterShownToken = waiters
+        earlier?(false)
+        return waiters
+    }
+
+    /// The waiter `token` is no longer wanted (its Open ended): it runs now with `false`, and
+    /// never later. A newer waiter is left alone.
+    public func cancelWaiter(_ token: Int) {
+        guard afterShownToken == token else { return }
+        takeAfterShown()?(false)
+    }
+
+    /// The Passport is up on its signed-in card with nothing over it and nothing coming or going
+    /// (not Add Friends, not a screen pushed on it): a Plain Team card's mark can go on it as it is.
+    public var isShownAtHome: Bool {
+        guard let presented, let coordinator, presented.presentingViewController != nil, !presented.isBeingPresented,
+              !presented.isBeingDismissed, presented.presentedViewController == nil else { return false }
+        return coordinator.flow.stage == .home && coordinator.root == .home && coordinator.path.isEmpty
+            && coordinator.entry == nil && coordinator.found == nil && !coordinator.showsScanner
+    }
+
+    private var afterShown: ((Bool) -> Void)?
+    private var afterShownToken = 0
+    private var waiters = 0
+
+    private func takeAfterShown() -> ((Bool) -> Void)? {
+        defer {
+            afterShown = nil
+            afterShownToken = 0
+        }
+        return afterShown
+    }
     /// The account the Passport shows, for Settings' first row: the same one, so the row and the
     /// Passport never disagree. Nil until installed.
     public var installedService: (any PassportService)? { service }
@@ -371,6 +423,8 @@ public final class PassportHost {
         let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
         host.onGone = { [weak self, weak coordinator, weak host] in
+            // A mark waiting for a sheet that went (or never came up) ends now, never on a later one.
+            self?.takeAfterShown()?(false)
             coordinator?.home.closing()
             if let self, let coordinator, self.coordinator === coordinator {
                 self.emailDraft = coordinator.flow.emailDraft
@@ -382,8 +436,9 @@ public final class PassportHost {
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "passportSheet"
         presented = host
-        presentSheet(top, host, true) { [weak host] in
+        presentSheet(top, host, true) { [weak self, weak host] in
             Signposts.signposter.endInterval(Signposts.passportOpen, interval)
+            self?.takeAfterShown()?(true)
             #if DEBUG
             // UI tests tap a field only once the sheet is up: UIKit drops a touch that lands while
             // a presentation is still running (a first tap on Add Friends' field missed that way).
@@ -473,6 +528,16 @@ public final class PassportHost {
     /// The shell's open for a Your Name in Comments row in the debug scenarios.
     public var debugOpenComment: @MainActor (CommentMentionTarget) -> Void = { _ in }
     public static let listDebugScenario = "setup-list"
+    /// `-PlainPassport installed`: signed in and ready, nothing shown.
+    public static let installedDebugScenario = "installed"
+
+    /// Blocked, Read Receipts and Notifications as made-up rows (their sheets are empty).
+    static var debugEntries: [PassportEntry] {
+        [("messages.blocked", "Blocked", Glyph.block.rawValue, "None"), ("messages.readReceipts", "Read Receipts", "checkmark.message", "On"),
+         ("messages.notifications", "Notifications", "bell", "On")].map { id, title, image, value in
+            PassportEntry(id: id, title: title, systemImage: image, value: { value }, makeViewController: { UIViewController() })
+        }
+    }
 
     public static var debugScenario: String? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -553,6 +618,12 @@ public final class PassportHost {
         if name == "comments" { return }
         // The Messages list opens it (its Start Fresh).
         if name == Self.listDebugScenario { return }
+        // Installed, signed in, not shown: a Plain Team card opens it (the help places' UI tests),
+        // with the safety lane's rows as the engine's Passport has them.
+        if name == Self.installedDebugScenario {
+            entries = { Self.debugEntries }
+            return
+        }
         guard let coordinator = present() else { return }
         // The request menu's items, as the engine's Passport has them (they open nothing here).
         coordinator.onReportRequest = { _ in }

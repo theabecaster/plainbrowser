@@ -299,6 +299,7 @@ func (s *Service) Jobs() []jobs.Job {
 		{Name: "expire_challenges", Interval: 10 * time.Minute, Run: s.ExpireChallenges},
 		{Name: "expire_auth", Interval: time.Hour, Run: s.ExpireAuth},
 		{Name: "finish_deletes", Interval: 10 * time.Minute, Run: s.finishDeletes},
+		{Name: "reconcile_bans", Interval: time.Hour, Run: s.ReconcileBans},
 		{Name: "expire_deletion_list", Interval: 24 * time.Hour, Run: s.ExpireDeletionList},
 	}
 }

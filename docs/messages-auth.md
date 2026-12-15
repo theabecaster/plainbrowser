@@ -258,7 +258,8 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   notice of a Start Fresh (wire §4D). Bans also cover the
   canonical form (review minor, 2026-12-05): the local part without its `+tag` on every domain,
   and on Gmail without its dots (`googlemail.com` as `gmail.com`). Creation checks both tags, and
-  a ban writes both (`auth.CanonicalEmail`).
+  a ban writes both (`auth.CanonicalEmail`). Two accounts whose addresses share a canonical form
+  share its tag; each ban keeps its own tombstone row of it (moderation 7.5).
 - **`POST /v1/auth/email/start`** `{"email"}`, no session: makes a new code and sends it; 204. A
   new code replaces the address's last one of the same purpose (`email_codes`, one row per
   address and purpose, `email_purpose_codes`, migration `0015_prod.sql`; the old `email_codes`

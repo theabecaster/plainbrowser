@@ -312,8 +312,8 @@ func notice(e *env, typ, sub, jti string, eventTime int64, asString bool) map[st
 	if asString {
 		ev = `{"type":"` + typ + `","sub":"` + sub + `","event_time":` + itoa(eventTime) + `}`
 	}
-	return map[string]any{"payload": e.signer.Token(map[string]any{
-		"iss": apple.Issuer, "aud": prodAud, "iat": e.clock.Now().Unix(), "jti": jti, "events": ev})}
+	return map[string]any{"payload": e.secret(e.signer.Token(map[string]any{
+		"iss": apple.Issuer, "aud": prodAud, "iat": e.clock.Now().Unix(), "jti": jti, "events": ev}))}
 }
 
 func itoa(n int64) string {
@@ -345,10 +345,10 @@ func TestAppleNotices(t *testing.T) {
 	// A bad signature and an iat 61 s ahead: 400.
 	bad := notice(e, "consent-revoked", subA, "j-bad", t0.Unix()+10, false)
 	p := bad["payload"].(string)
-	bad["payload"] = p[:len(p)-6] + "AAAAAA"
+	bad["payload"] = e.secret(p[:len(p)-6] + "AAAAAA")
 	e.want(post(bad), 400, "bad_request")
-	ahead := map[string]any{"payload": e.signer.Token(map[string]any{"iss": apple.Issuer, "aud": prodAud,
-		"iat": t0.Unix() + 61, "jti": "j-ahead", "events": map[string]any{"type": "consent-revoked", "sub": subA, "event_time": t0.Unix() + 10}})}
+	ahead := map[string]any{"payload": e.secret(e.signer.Token(map[string]any{"iss": apple.Issuer, "aud": prodAud,
+		"iat": t0.Unix() + 61, "jti": "j-ahead", "events": map[string]any{"type": "consent-revoked", "sub": subA, "event_time": t0.Unix() + 10}}))}
 	e.want(post(ahead), 400, "bad_request")
 	e.want(post(map[string]any{"payload": 5}), 400, "bad_request")
 

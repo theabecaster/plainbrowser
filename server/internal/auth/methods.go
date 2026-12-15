@@ -5,6 +5,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -27,7 +28,7 @@ func methodCount(ctx context.Context, tx pgx.Tx, account ids.ID) (int, error) {
 
 // methodTags returns the tombstone tag (auth §6.3) of every method of the
 // account, and its Apple subjects.
-func (s *Service) methodTags(ctx context.Context, tx pgx.Tx, account ids.ID) (tags [][]byte, subs []string, err error) {
+func (s *Service) methodTags(ctx context.Context, tx db.Querier, account ids.ID) (tags [][]byte, subs []string, err error) {
 	rows, err := tx.Query(ctx, `SELECT sub FROM apple_identities WHERE account_id = $1`, account)
 	if err != nil {
 		return nil, nil, err

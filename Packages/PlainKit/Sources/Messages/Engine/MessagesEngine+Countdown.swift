@@ -2965,6 +2965,11 @@ public enum CountdownChoices {
     public static let reminderMinLeadMs: UInt64 = 5_000
     /// A Live Activity needs this much left (§14 T8).
     public static let activityMinLeadMs: UInt64 = 30_000
+    /// How long after a replacing countdown's start Plain keeps the replaced one's pushed card for
+    /// its server's move (owner, 2026-12-15: the card changes in place). The move is one channel
+    /// push, seconds after the start; past this the card is treated as not moved (it ends, and the
+    /// new countdown may start its own), so a lost push never leaves the old card waiting.
+    public static let handoffWaitMs: UInt64 = 120_000
     /// At most this many pending countdown reminders, the soonest ends (§14 S21; iOS keeps 64).
     public static let reminderBudget = 20
     /// At most this many Plain countdown Live Activities on a phone, the soonest ends (§14 L2).

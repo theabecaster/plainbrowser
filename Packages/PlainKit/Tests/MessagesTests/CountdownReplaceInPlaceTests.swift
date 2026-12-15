@@ -213,6 +213,12 @@ import Testing
         #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
         #expect(ben.activityKit.startAttempts == requestsBefore)
         #expect(ben.recordStore.snapshot().records[secondKey]?.messageID.lowercased() == secondID.lowercased())
+        // Meanwhile the card (still the first's) shows the second's words; its tap and buttons
+        // go to the second countdown, never to the replaced one.
+        let waiting = ben.recordStore.snapshot().records[firstKey]
+        #expect(waiting?.key == secondKey)
+        #expect(waiting?.messageID.lowercased() == secondID.lowercased())
+        #expect(waiting?.buttons == true)
 
         // The server moves the channel and sends one update naming the second countdown.
         let secondEnd = try #require(await ben.facts.snapshot().foldsByKey[secondKey]).endServerMs
@@ -362,6 +368,105 @@ import Testing
         #expect(ana.activityKit.liveSnapshot().map(\.key) == [cKey])
         #expect(ana.activityKit.startAttempts == requestsBefore)
         #expect(ana.notifications.pendingSnapshot().map(\.key) == [cKey])
+    }
+
+    /// A pushed card whose server never moves it (a lost push) waits a bounded time, then ends;
+    /// it never stays as the replaced countdown's card.
+    @Test func aPushedCardTheServerNeverMovesEnds() async throws {
+        let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("never")
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+            Task { await ben.runner.stop(); await ben.device.engine.setActive(false); await anaDevice.engine.setActive(false) }
+        }
+        let firstKey = try key(await sendCountdown(anaDevice, "First", seconds: 300, in: conversationID))
+        try await held(ben, firstKey)
+        let benTag = try #require(await ben.facts.snapshot().signedInAccountTag)
+        let firstEnd = try #require(await ben.facts.snapshot().foldsByKey[firstKey]).endServerMs
+        let pushed = ben.activityKit.deliverPushToStart(
+            accountTag: benTag, key: firstKey,
+            content: CountdownCardContent(endServerMs: firstEnd, zero: false, stamp: Int64(clock.trueServerNowMs() / 1_000)),
+            staleWallMs: nil
+        )
+        await settle(ben)
+        let secondKey = try key(await sendCountdown(anaDevice, "Second", seconds: 1800, in: conversationID))
+        try await held(ben, secondKey)
+        await settle(ben)
+        #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+        clock.advanceServer(byMs: CountdownChoices.handoffWaitMs + 1_000)
+        await settle(ben)
+        #expect(!ben.activityKit.liveSnapshot().contains { $0.id == pushed.id })
+        #expect(ben.recordStore.snapshot().records[firstKey] == nil)
+    }
+
+    /// A by B fell back (B has its own pushed card while A's end push is still on its way), then C
+    /// replaced B and its server moves B's card: B's card (the nearest) is kept for C, A's ends.
+    @Test func theNearestCardOfAChainIsKept() async throws {
+        let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("nearest")
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+            Task { await ben.runner.stop(); await ben.device.engine.setActive(false); await anaDevice.engine.setActive(false) }
+        }
+        let stamp = Int64(clock.trueServerNowMs() / 1_000)
+        let aKey = try key(await sendCountdown(anaDevice, "A", seconds: 600, in: conversationID))
+        try await held(ben, aKey)
+        let benTag = try #require(await ben.facts.snapshot().signedInAccountTag)
+        let aEnd = try #require(await ben.facts.snapshot().foldsByKey[aKey]).endServerMs
+        _ = ben.activityKit.deliverPushToStart(
+            accountTag: benTag, key: aKey, content: CountdownCardContent(endServerMs: aEnd, zero: false, stamp: stamp), staleWallMs: nil
+        )
+        await settle(ben)
+        await ben.runner.stop()
+        let bKey = try key(await sendCountdown(anaDevice, "B", seconds: 900, in: conversationID))
+        try await held(ben, bKey)
+        let bEnd = try #require(await ben.facts.snapshot().foldsByKey[bKey]).endServerMs
+        let bCard = ben.activityKit.deliverPushToStart(
+            accountTag: benTag, key: bKey, content: CountdownCardContent(endServerMs: bEnd, zero: false, stamp: stamp + 1), staleWallMs: nil
+        )
+        let cKey = try key(await sendCountdown(anaDevice, "C", seconds: 1200, in: conversationID))
+        try await held(ben, cKey)
+        try await held(ben, bKey, running: false)
+        let next = CountdownEffectsRunner(
+            notifications: ben.notifications, activityKit: ben.activityKit, recordStore: ben.recordStore, clock: clock,
+            lock: CountdownEffectLock(), facts: ben.facts, scheduleBoundaryTimer: false
+        )
+        await ben.device.engine.attachCountdownEffects(next)
+        defer { Task { await next.stop() } }
+        await next.runPassAndWait()
+        #expect(await next.waitUntilSettled(within: 10))
+        #expect(ben.activityKit.liveSnapshot().map(\.id) == [bCard.id])
+        let cEnd = try #require(await ben.facts.snapshot().foldsByKey[cKey]).endServerMs
+        ben.activityKit.deliverChannelContent(
+            key: bKey, content: CountdownCardContent(endServerMs: cEnd, zero: false, stamp: stamp + 30, shownKey: cKey), staleWallMs: nil
+        )
+        await next.runPassAndWait()
+        #expect(await next.waitUntilSettled(within: 10))
+        #expect(ben.activityKit.liveSnapshot().map(\.id) == [bCard.id])
+        #expect(ben.activityKit.liveSnapshot().map(\.key) == [cKey])
+    }
+
+    private func recipientSetup(_ name: String) async throws -> (
+        Phone, FakeClock, TestDevice, String, (String) throws -> String, URL
+    ) {
+        let tempDir = FileManager.default.temporaryDirectory.appending(
+            path: "plain-cd-in-place-\(name)-\(UUID().uuidString)", directoryHint: .isDirectory
+        )
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let baseNowMs = UInt64(Date().timeIntervalSince1970 * 1_000)
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let server = FakeServer()
+        await server.useNow { clock.trueServerNowMs() }
+        let anaDevice = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore())
+        try await anaDevice.signUp(name: "ana", handle: "ana")
+        await anaDevice.engine.setActive(true)
+        let ben = try await makePhone("ben", server: server, directory: tempDir, clock: clock, baseNowMs: baseNowMs)
+        let conversationID = try await anaDevice.engine.openConversation(withAccount: await ben.device.accountID)
+        let anaAccount = try #require(ID16(uuidString: await anaDevice.accountID))
+        let conv = try #require(ID16(uuidString: conversationID))
+        let key: (String) throws -> String = { id in
+            guard let client = ID16(uuidString: id) else { throw TimedOut(what: "a client id") }
+            return CountdownBody.key(conversation: conv, sender: anaAccount, clientID: client)
+        }
+        return (ben, clock, anaDevice, conversationID, key, tempDir)
     }
 }
 

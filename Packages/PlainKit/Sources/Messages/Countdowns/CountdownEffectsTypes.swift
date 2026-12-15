@@ -1072,6 +1072,10 @@ struct CountdownKeyInput: Hashable, Sendable {
     /// On a replaced countdown: its card that goes to the countdown that replaced it, so it is
     /// not ended here (`CountdownEffects.handoff`; owner, 2026-12-15).
     var handoffCardID: String? = nil
+    /// On a replaced countdown whose pushed card waits for its server's move: the replacing
+    /// countdown's fold, which this key's record shows meanwhile, so the card's words, tap and
+    /// buttons are already the new countdown's (only its time waits for the push).
+    var recordFold: CountdownFoldSnapshot? = nil
     /// On the countdown that replaced another: that one's card, which changes in place to this
     /// one instead of a new card starting (`CountdownEffects.handoff`): Plain moves a local one,
     /// the server a pushed one.

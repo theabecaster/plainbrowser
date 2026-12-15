@@ -183,7 +183,7 @@ public enum CountdownEffects {
     static func recordMatches(
         _ input: CountdownKeyInput, _ ctx: CountdownPhoneContext, offsetToleranceMs: Int64 = 0
     ) -> Bool {
-        guard let r = input.record, let f = input.fold else { return false }
+        guard let r = input.record, let f = input.recordFold ?? input.fold else { return false }
         return r.matchesIgnoringRev(computeRecord(f, ctx, rev: r.rev), offsetToleranceMs: offsetToleranceMs)
     }
 
@@ -446,7 +446,9 @@ public enum CountdownEffects {
               cardsForSignedInAccount(b, ctx).isEmpty
         else { return nil }
         let mine = cardsForSignedInAccount(a, ctx)
-        let pushed = mine.filter(\.isPushed).sorted { $0.id < $1.id }
+        // A pushed card waits for its server only so long after the new countdown started.
+        let waiting = ctx.serverNowMs.map { $0 < saturatingAdd(fb.startServerMs, CountdownChoices.handoffWaitMs) } ?? true
+        let pushed = waiting ? mine.filter(\.isPushed).sorted { $0.id < $1.id } : []
         let local = mine.filter { !$0.isPushed && a.local.verifiedCardIDs.contains($0.id) }.sorted { $0.id < $1.id }
         guard let card = pushed.first ?? local.first, cardKept(b, pushed: card.isPushed, ctx, cfg) else { return nil }
         return card
@@ -858,7 +860,7 @@ public enum CountdownEffects {
             return .begin(.cardEnd(key: input.key, cardID: e.id, stop: false), rule: e.rule)
         }
         let mine = cardsForSignedInAccount(input, ctx)
-        if desired.needRecord, let f = input.fold, !recordMatches(input, ctx, offsetToleranceMs: Int64(cfg.dueWindowMs)) {
+        if desired.needRecord, let f = input.recordFold ?? input.fold, !recordMatches(input, ctx, offsetToleranceMs: Int64(cfg.dueWindowMs)) {
             let nextRev = (input.record?.rev ?? 0) + 1
             return .writeRecord(key: input.key, content: computeRecord(f, ctx, rev: nextRev))
         }

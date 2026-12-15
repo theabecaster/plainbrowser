@@ -2026,20 +2026,29 @@ public actor CountdownEffectsRunner {
         // A replaced countdown's card that changes in place to the countdown that replaced it
         // (owner, 2026-12-15): marked on both inputs from this one snapshot, so the replaced one
         // never ends it and the new one never starts a second card. Several replaces read in one
-        // snapshot (A by B by C) hand A's card to the last, the one that runs.
+        // snapshot (A by B by C) hand a card to the last, the one that runs; when more than one
+        // of them still has a card, the nearest to it wins (its channel is the one a server
+        // moves: a fallback ended the earlier ones' channels).
+        var offers: [(depth: Int, from: String, to: String)] = []
         for key in sortedKeys {
-            guard let a = inputsByKey[key], var to = a.fold?.replacedByKey else { continue }
-            var chain: Set<String> = [key]
-            while chain.count < 32, let f = inputsByKey[to]?.fold, f.state == .replaced, let next = f.replacedByKey,
-                  !chain.contains(to), !chain.contains(next) {
-                chain.insert(to)
+            guard var to = inputsByKey[key]?.fold?.replacedByKey else { continue }
+            var visited: Set<String> = [key]
+            var depth = 1
+            while !visited.contains(to), let f = inputsByKey[to]?.fold, f.state == .replaced, let next = f.replacedByKey {
+                visited.insert(to)
                 to = next
+                depth += 1
             }
-            guard let b = inputsByKey[to], b.inheritedCard == nil,
+            guard !visited.contains(to) else { continue }
+            offers.append((depth, key, to))
+        }
+        for offer in offers.sorted(by: { ($0.depth, $0.from) < ($1.depth, $1.from) }) {
+            guard let a = inputsByKey[offer.from], let b = inputsByKey[offer.to], b.inheritedCard == nil,
                   let card = CountdownEffects.handoff(from: a, to: b, ctx, config)
             else { continue }
-            inputsByKey[key]?.handoffCardID = card.id
-            inputsByKey[to]?.inheritedCard = card
+            inputsByKey[offer.from]?.handoffCardID = card.id
+            if card.isPushed { inputsByKey[offer.from]?.recordFold = b.fold }
+            inputsByKey[offer.to]?.inheritedCard = card
         }
         var snapStopLcs: [String: Int64] = [:]
         snapStopLcs.reserveCapacity(sortedKeys.count)

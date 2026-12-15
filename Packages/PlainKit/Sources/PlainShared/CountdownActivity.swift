@@ -262,5 +262,6 @@ public enum CountdownCardStyle {
     /// `Palette.mint`: the ring's track tint, the brand's progress language (mint into blue).
     public static let mint: UInt32 = 0x33DBC7
     public static var pressScale: Double { FixedChoices.messagesCountdownCardPressScale }
+    public static var narrowIslandCharacters: Int { FixedChoices.messagesCountdownNarrowIslandCharacters }
     public static var pressSeconds: Double { FixedChoices.messagesCountdownCardPressSeconds }
 }

@@ -160,16 +160,23 @@ private struct CountdownTime: View {
     @Environment(\.isDynamicIslandLimitedInWidth) private var limited
 
     var body: some View {
+        if style == .compact, limited {
+            narrow
+        } else {
+            wide
+        }
+    }
+
+    /// Lock Screen, expanded and the ordinary compact island: "18:42", "1:04:43" above an hour.
+    private var wide: some View {
         let now = Date()
         let end = state.wallEnd(for: record)
         let ink = CountdownColors.ink(onIsland: onIsland, dark: scheme == .dark)
-        Group {
+        return Group {
             if state.z == 1 || end <= now {
                 Text(String(localized: "Now")).foregroundStyle(CountdownColors.coral)
             } else {
-                // A narrow island keeps the time whole: no hours field (minutes run past 60),
-                // and it shrinks before it would be cut. Elsewhere "1:05:00" above an hour.
-                Text(timerInterval: now...end, countsDown: true, showsHours: !(style == .compact && limited))
+                Text(timerInterval: now...end, countsDown: true)
                     .foregroundStyle(style == .compact ? CountdownColors.lagoon(onIsland: true, dark: true) : ink)
             }
         }
@@ -179,6 +186,33 @@ private struct CountdownTime: View {
         .minimumScaleFactor(style == .compact ? 0.5 : 0.7)
         .multilineTextAlignment(.trailing)
         .frame(maxWidth: maxWidth, alignment: .trailing)
+    }
+
+    /// A narrow island (the Duo's outer screen stands it upright): minutes and seconds only,
+    /// "64:56" up to "240:00" (lead ruling 2026-12-15, option C: the system's timer text always
+    /// carries seconds and cannot switch format by itself, so an hours form would need redraws).
+    /// The digits are as large as the column allows for the widest time
+    /// (`FixedChoices.messagesCountdownNarrowIslandCharacters`), so they never jump size or cut.
+    private var narrow: some View {
+        let now = Date()
+        let end = state.wallEnd(for: record)
+        let lagoon = CountdownColors.lagoon(onIsland: true, dark: true)
+        return GeometryReader { box in
+            // A monospaced digit is about 0.6 of the font's size wide; the colon a little less.
+            let size = max(8, box.size.width / (CGFloat(CountdownCardStyle.narrowIslandCharacters) * 0.6))
+            Group {
+                if state.z == 1 || end <= now {
+                    Text(String(localized: "Now")).foregroundStyle(CountdownColors.coral)
+                } else {
+                    Text(timerInterval: now...end, countsDown: true, showsHours: false).foregroundStyle(lagoon)
+                }
+            }
+            .font(.system(size: size, weight: .semibold).monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .multilineTextAlignment(.center)
+            .frame(width: box.size.width, height: box.size.height, alignment: .center)
+        }
     }
 
     private var font: Font {

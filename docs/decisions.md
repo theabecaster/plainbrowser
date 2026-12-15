@@ -15604,10 +15604,16 @@ in docs/feedback.md).
   a faint mint track, Coral only at Now; the time is the system's own timer text, so it ticks with
   no update. The widget mirrors Palette's values in `CountdownCardStyle` (the extension links no
   UIKit design module).
-- **Narrow islands:** the layout reads `isDynamicIslandLimitedInWidth` (Apple: landscape, iPhone
-  Duo, two activities), never the device. There the time drops its hours field (minutes run past
-  60) and may shrink, but is never cut. The device proof on the Duo's outer screen picks between
-  this and a stacked hours-over-minutes form.
+- **Narrow islands (lead ruling 2026-12-15, option C):** the layout reads
+  `isDynamicIslandLimitedInWidth` (Apple: landscape, iPhone Duo, two activities), never the device.
+  There the ring sits above minutes and seconds, "64:56" up to "240:00", in monospaced digits as
+  large as the column allows for the widest time (`FixedChoices.messagesCountdownNarrowIslandCharacters`),
+  so they never cut or jump size. Why not the owner's stacked "1h" / "04m": the system's timer
+  text, the only time that moves with no update, always carries seconds and spells units at minute
+  precision ("1 hour, 4 minutes"), and cannot switch format at the hour (docs/research/notes.md,
+  "The system's timer text"). Rejected: spelled units (too small in that column), "1:04:56" (smaller
+  digits), and a stacked form Plain redraws each minute (stale whenever Plain is suspended).
+  Everywhere else keeps "1:04:43".
 - **Press feedback on the answer buttons (owner, 2026-12-15: "the tap itself feels like nothing
   was pressed"; keep the slow change):** a custom button style reads `isPressed`: the capsule sinks
   to 94% and its fill deepens at touch-down (`FixedChoices.messagesCountdownCardPressScale`,

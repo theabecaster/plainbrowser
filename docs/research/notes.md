@@ -445,3 +445,16 @@ Apple's SwiftUI documentation (read 2026-12-15 via Context7):
 - Plain's card: a `ButtonStyle` that sinks the capsule to 94% and deepens its fill while pressed
   (`FixedChoices.messagesCountdownCardPressScale`, `…PressSeconds`), then the existing slower
   change to the chosen state.
+
+## The system's timer text: what it can draw (checked 2026-12-15, macOS 27.2 SDK)
+
+Printed from `SystemFormatStyle` itself (`format(_:)` on a 1 h 4 min 56 s countdown), the only
+way a Live Activity's time moves with no update:
+
+- `.timer(countingDownIn:)` (and `Text(timerInterval:)`): the time pattern, always with seconds:
+  "1:04:56"; `showsHours: false` lets minutes run past 60: "64:56".
+- `maxPrecision: .seconds(60)` (or `.seconds(3600)`) switches to spelled units with no seconds:
+  "1 hour, 4 minutes", "1 hour"; with `showsHours: false`, "64 minutes".
+- `.offset(to:allowedFields: [.hour, .minute], maxFieldCount: 2)`: "1 hour, 4 minutes" too.
+- There is no "1h" / "04m" form, and a view cannot change format by itself when the time crosses
+  an hour: it keeps the format it was drawn with until the app or a push redraws it.

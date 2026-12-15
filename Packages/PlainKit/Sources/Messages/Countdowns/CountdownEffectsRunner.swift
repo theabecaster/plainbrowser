@@ -3181,6 +3181,26 @@ public actor CountdownEffectsRunner {
             }
         case .writeRecord(let recordKey, let content):
             guard ownership.hasAccount, content.accountTag == ownership.accountTag else { return }
+            // A redaction with no held fold to compute from (Show Previews Never while an
+            // unmatched pushed card waits): the stored record loses its words and face in place.
+            // Only ever removes words, so no revision or hidden check can make it wrong.
+            if content.words == .redacted, snapshot.inputsByKey[recordKey]?.fold.map({ !$0.held }) ?? true {
+                do {
+                    try await recordStore.update { revCounter, records in
+                        guard let existing = records[recordKey], existing.accountTag == content.accountTag,
+                              existing.words == .full
+                        else { return }
+                        revCounter += 1
+                        var redacted = CountdownEffects.redacted(existing)
+                        redacted.rev = revCounter
+                        records[recordKey] = redacted
+                    }
+                    failedOpCountsThisPass.removeValue(forKey: .writeRecord(recordKey))
+                } catch {
+                    failedOpCountsThisPass[.writeRecord(recordKey), default: 0] += 1
+                }
+                return
+            }
             var currentSnap = snapshot
             var desiredContent = content
             var failedWrite = false

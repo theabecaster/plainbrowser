@@ -190,6 +190,18 @@ public enum CountdownEffects {
         return record
     }
 
+    /// The record without its words and face (Show Previews Never, with no fold to compute from).
+    static func redacted(_ record: CountdownRecordContent) -> CountdownRecordContent {
+        var r = record
+        r.words = .redacted
+        r.label = nil
+        r.senderName = nil
+        r.shortLabel = nil
+        r.goingNames = []
+        r.face = nil
+        return r
+    }
+
     /// True when the stored App Group record matches the newly computed record ignoring `rev`
     /// (ports `Derived.recordMatches`, §13.4). Default `offsetToleranceMs` is 0 (exact model
     /// equality); `cardStep` passes `cfg.dueWindowMs` per §13.4's 2 s redraw rule.
@@ -848,16 +860,11 @@ public enum CountdownEffects {
         // A record kept with no fold to compute from (an unmatched pushed card waiting for a
         // drain, a store read that failed) loses its words and face once Show Previews is Never,
         // and its card is redrawn without them.
-        if !desired.needRecord, var existing = input.record, existing.words == .full,
+        if !desired.needRecord, let existing = input.record, existing.words == .full,
            !ctx.showPreviewsAlways, !ctx.showPreviewsWhenUnlocked {
-            existing.words = .redacted
-            existing.label = nil
-            existing.senderName = nil
-            existing.shortLabel = nil
-            existing.goingNames = []
-            existing.face = nil
-            existing.rev += 1
-            return .writeRecord(key: input.key, content: existing)
+            var redacted = Self.redacted(existing)
+            redacted.rev += 1
+            return .writeRecord(key: input.key, content: redacted)
         }
         if desired.start, let f = input.fold {
             let staleWall = staleWallMs(ctx, endServerMs: f.endServerMs) ?? f.endServerMs

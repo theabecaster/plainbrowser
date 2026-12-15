@@ -269,6 +269,27 @@ import Testing
         }
     }
 
+    /// The same through the runner: the redaction is written with no fold, the card is kept, and
+    /// the next pass changes nothing.
+    @Test func neverRedactionPersistsThroughTheRunnerAndSettles() async throws {
+        let env = FakeCountdownEnvironment()
+        env.notifications.setSettings(CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: false))
+        let full = Self.content(tag: "acctA", key: "k1", photo: .init(id: "abc"), sensitive: false)
+        try await env.recordStore.write(revCounter: 1, records: ["k1": full])
+        env.activityKit.seedCard(CountdownCardSnapshot(
+            id: "pushed-1", key: "k1", accountTag: "acctA", isPushed: true,
+            content: CountdownCardContent(endServerMs: 10_600_000, zero: false, stamp: 10_060),
+            appliedStamp: 10_060, staleWallMs: 10_600_000
+        ))
+        await env.runner.runPassAndWait()
+        let after = try #require(env.recordStore.record(for: "k1"))
+        #expect(after.words == .redacted && after.label == nil && after.senderName == nil && after.face == nil)
+        #expect(!env.activityKit.liveSnapshot().isEmpty)
+        let rev = after.rev
+        await env.runner.runPassAndWait()
+        #expect(env.recordStore.record(for: "k1")?.rev == rev)
+    }
+
     /// A photo left behind with no record (a crash between files) still leaves at sign-out.
     @Test func signOutRemovesAnOrphanPhotoWithNoRecordsFile() async throws {
         let dir = try Self.folder()

@@ -686,13 +686,21 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     private nonisolated func removePhotosForSignOut(signOutTag: String, keepingAccountTag: String?) throws {
         guard let photosURL else { return }
         let fm = FileManager.default
-        guard fm.fileExists(atPath: photosURL.path) else { return }
-        guard let tags = try? fm.contentsOfDirectory(atPath: photosURL.path) else { throw SignOutDeleteError.readFailed }
+        let tags: [String]
+        do {
+            tags = try fm.contentsOfDirectory(atPath: photosURL.path)
+        } catch {
+            // Only a folder confirmed absent is done; any other failure is retried.
+            if Self.isFileNotFoundError(error) { return }
+            throw SignOutDeleteError.readFailed
+        }
         let keep = keepingAccountTag.flatMap { $0.isEmpty ? nil : $0 }
         for tag in tags where CountdownEffects.matchesSignOutTarget(artifactAccountTag: tag, signOutTag: signOutTag, signedInAccountTag: keep) {
-            let folder = photosURL.appending(path: tag, directoryHint: .isDirectory)
-            try? fm.removeItem(at: folder)
-            if fm.fileExists(atPath: folder.path) { throw SignOutDeleteError.deleteFailed }
+            do {
+                try fm.removeItem(at: photosURL.appending(path: tag, directoryHint: .isDirectory))
+            } catch {
+                if !Self.isFileNotFoundError(error) { throw SignOutDeleteError.deleteFailed }
+            }
         }
     }
 

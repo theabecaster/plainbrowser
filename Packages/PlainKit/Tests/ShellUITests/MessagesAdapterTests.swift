@@ -16,28 +16,46 @@ struct MessagesAdapterTests {
     @MainActor private final class MainFlag { var value = false }
 
     /// Returns as soon as `condition` holds; the deadline only guards against a hang (our own
-    /// pipeline: 30 s, docs/testing.md). A 3 s guard ran out on a loaded Mac.
-    private func until(_ condition: @MainActor () -> Bool) async {
+    /// pipeline: 30 s, docs/testing.md; a 3 s guard ran out on a loaded Mac), and a wait that
+    /// runs out says where it was.
+    private func until(fileID: String = #fileID, line: Int = #line, _ condition: @MainActor () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(30)
         while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        if !condition() { Issue.record("the wait at \(fileID):\(line) ran out after 30 s") }
     }
 
-    /// The countdown state's clock, moved by the test: its timer's waits end when it passes them.
+    /// The countdown state's clock, moved by the test: its timer's waits end when it passes them,
+    /// or when their task is cancelled (a timer the model replaced), and `end` lets the rest go.
     @MainActor private final class CountdownClock {
         var now = Date()
-        private var waiting: [(until: Date, resume: CheckedContinuation<Void, Never>)] = []
-        func waits(until date: Date) -> Bool { waiting.contains { $0.until >= date } }
+        private var waiting: [UUID: (until: Date, resume: CheckedContinuation<Void, Never>)] = [:]
+        func waits(until date: Date) -> Bool { waiting.values.contains { $0.until >= date } }
 
         func wait(_ seconds: TimeInterval) async {
-            let until = now.addingTimeInterval(seconds)
-            await withCheckedContinuation { waiting.append((until, $0)) }
+            let until = now.addingTimeInterval(seconds), id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    if Task.isCancelled { continuation.resume() } else { waiting[id] = (until, continuation) }
+                }
+            } onCancel: {
+                Task { @MainActor in self.waiting.removeValue(forKey: id)?.resume.resume() }
+            }
         }
 
         func advance(by seconds: TimeInterval) {
             now = now.addingTimeInterval(seconds)
-            let due = waiting.filter { $0.until <= now }
-            waiting.removeAll { $0.until <= now }
-            for waiter in due { waiter.resume.resume() }
+            let due = waiting.filter { $0.value.until <= now }
+            for (id, waiter) in due {
+                waiting[id] = nil
+                waiter.resume.resume()
+            }
+        }
+
+        /// Lets every wait still held go (the end of the test).
+        func end() {
+            let all = waiting.values
+            waiting = [:]
+            for waiter in all { waiter.resume.resume() }
         }
     }
 
@@ -166,6 +184,7 @@ struct MessagesAdapterTests {
         let clock = CountdownClock()
         model.countdownNow = { clock.now }
         model.countdownWait = { await clock.wait($0) }
+        defer { clock.end() }
         await until { !model.conversations.isEmpty }
         let chat = try #require(model.conversations.first?.id)
         let chatID = chat.uuidString.lowercased()

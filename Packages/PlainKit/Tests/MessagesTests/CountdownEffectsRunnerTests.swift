@@ -3643,6 +3643,10 @@ import Testing
                 lock.lock(); defer { lock.unlock() }
                 return finished
             }
+            var isHolding: Bool {
+                lock.lock(); defer { lock.unlock() }
+                return continuation != nil
+            }
             func releaseForCleanup() {
                 let cont: CheckedContinuation<Void, Never>? = {
                     lock.lock(); defer { lock.unlock() }
@@ -3671,16 +3675,22 @@ import Testing
         //    took 2.08 s to run a 0.2 s bound's timer (FLAKY in the merge gate of 2026-12-15).
         let holdBox = ContinuationHoldBox()
         let timeoutBox = TimeoutMessageBox()
+        // The stuck wait is in place before the bound starts: a task suspended on a continuation
+        // nobody resumes, which the operation awaits (a task's value ignores cancellation).
+        let stuck = Task {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                holdBox.store(cont)
+            }
+        }
         defer { holdBox.releaseForCleanup() }
+        try await eventually("the stuck wait is in place") { holdBox.isHolding }
 
         let result: Int? = try await awaitBounded(
             "uncancellable-wait",
             seconds: 0.2,
             onTimeout: { message in timeoutBox.record(message) }
         ) {
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                holdBox.store(cont)
-            }
+            await stuck.value
             holdBox.markFinished()
             return 42
         }

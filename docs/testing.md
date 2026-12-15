@@ -185,8 +185,11 @@ and what replaced them (lane flaky-load):
   short while first: a slow Mac makes it pass, never fail. Say so in a comment.
 - **Polls stay bounded and say what they waited for**, so a failure names the step.
 - **A hang guard on a long pipeline times a stall, not the whole.** The countdown fakes count their
-  calls (`FakeProgress`), and `awaitBounded` fails only when none came for its bound: a pass with
-  failing stores took over 10 s in a full parallel run while every step went on (2026-12-15).
+  calls (`FakeProgress`, per test), and `awaitBounded` fails only when none came for its bound: a
+  pass with failing stores took over 10 s in a full parallel run while every step went on
+  (2026-12-15). Any call of the test's fakes counts, a background one too, so a stall that other
+  work of the same test hides ends at the suite's time limit instead, which cancels the wait and
+  names it.
 - **Hold a hook until the work before it has ended.** A test hook installed while an earlier
   publication was still reading ran in that read, and the subscriber the test then waited for
   read too and waited on the hook: the run hung (CommentMentionsEngineTests, 2026-12-15). Wait

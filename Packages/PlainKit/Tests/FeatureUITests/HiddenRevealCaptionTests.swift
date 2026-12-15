@@ -263,6 +263,7 @@ struct HiddenRevealCaptionTests {
             try await tick()
         }
         #expect(started, "the reveal was seen running")
+        #expect(smallest.isFinite, "the outline was drawn and sampled after the show")
         // The move ended, as a move: none running, the outline gone (Codex round 40).
         #expect(controller.coverMovesRunning == 0, "the reveal never ended")
         #expect(cell(photo.id, controller)?.debugRevealOutline().outline == nil, "the outline is gone once it ends")

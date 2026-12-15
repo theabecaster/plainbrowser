@@ -175,6 +175,50 @@ import Testing
         await stop(p, p.ana)
     }
 
+    /// A message queued in the DM before this app knew it as Plain Team's (an app without the
+    /// anchor, then an update with it) never goes to it: Retry fails it again before it is posted,
+    /// whether or not a bundle was kept (Codex r37).
+    @Test func aMessageFromBeforeTheAnchorNeverGoesToPlainTeam() async throws {
+        let server = FakeServer()
+        let clock = TestClock()
+        let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            clock.advance(seconds)
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let team = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
+        try await team.signUp(name: "team", handle: "team")
+        let teamID = await team.accountID
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-forget-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let first = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: sleep, now: { clock.now }
+        )
+        try await first.signUp(name: "ana", handle: "ana")
+        let chat = try await first.engine.openConversation(withAccount: teamID)
+        // Without the anchor the DM is an ordinary one: a message goes, refused once for good.
+        await server.refuse("/v1/bundles", times: 1, status: 400, code: "malformed")
+        let id = await first.send("hello", in: chat)
+        try await eventually("Not Delivered") { await first.item("hello", in: chat)?.delivery == .failed }
+        let key = try #require(await first.engine.trust[try #require(ID16(uuidString: teamID))]?.pinnedKey.raw)
+        try await first.engine.closeForTest()
+        await first.probe.stop()
+        let ana = try await launch(server, secrets, directory, sleep, clock) { config in
+            config.plainTeam = ID16(uuidString: teamID)
+            config.plainTeamKey = key
+        }
+        await ana.engine.retry(messageID: id, conversationID: chat)
+        try await eventually("refused before any post") {
+            await count(ana, "SELECT count(*) FROM outbox WHERE kind = 0 AND state = 3 AND last_error = 'plain_team'") == 1
+        }
+        #expect(await ana.item("hello", in: chat)?.delivery == .failed)
+        #expect(await team.texts(in: chat).isEmpty)
+        for d in [team, ana] {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+    }
+
     /// Ana's second phone deletes the chat: that phone tells Plain Team. Her first phone learns of
     /// the delete from its sync and sends nothing.
     @Test func theDeletingPhoneTellsAndHerOtherPhoneDoesNot() async throws {

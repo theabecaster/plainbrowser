@@ -27,10 +27,11 @@ func TestOnlyTheOperatorBans(t *testing.T) {
 		"ApplyBanObject": {"a call of auth.Service.ApplyBanObject", map[string]bool{"internal/auth/restore.go": true}},
 	}
 	// SQL that makes a ban: only the ban itself and the restore step. The
-	// reconcile_bans job writes tombstones too, but makes no ban: only for an
-	// account the operator banned (banned_at set, read under the ban's
-	// locks), only its own sign-in methods' tags, which that ban wrote (the
-	// rows the tag-only key lost before migration 0044).
+	// reconcile_bans job inserts tombstones too, but makes no ban: it
+	// re-writes only tags an operator's standing ban already wrote (an
+	// account banned now, read under the ban's locks; only that account's own
+	// sign-in methods' tags), the rows the tag-only key lost before migration
+	// 0044. TestSharedTombstoneTag (flowtest) pins both limits.
 	sql := map[string]rule{
 		"set banned_at = coalesce": {"a write of banned_at", map[string]bool{"internal/auth/moderation.go": true}},
 		"insert into tombstones":   {"a tombstone insert", map[string]bool{"internal/auth/moderation.go": true, "internal/auth/banreconcile.go": true}},

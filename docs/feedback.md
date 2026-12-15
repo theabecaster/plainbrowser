@@ -592,8 +592,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   shared tag before 0044 gets it back only at a restore (its `banned/` object holds it); the job
   does not write it from the object, which may be a stale one of an earlier ban (Codex r2). Only
   reachable when two accounts with one canonical address were both banned before 0044 and the
-  second was then deleted; owed: a read-only `status` line comparing a deleted ban's object tags
-  with its rows, for the owner to settle.
+  second was then deleted. `plain-server status` lists each such ban ("deleted ban's object holds
+  n tags its tombstones lack"); the owner decides (a restore would write the object's tags).
 - **`reconcile_bans`: the job's own bucket write can stall (Codex, lane `server-followups`, 2026-12-15):**
   the job decides under the ban's locks, but its DELETE or PUT of `banned/<id>.json` can stall past
   its 3 s timeout and land after the transaction let go of the locks, after a later `ban` or `unban`

@@ -1428,7 +1428,40 @@ func TestSharedTombstoneTag(t *testing.T) {
 	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, now())`, kept, gone)
 	_ = e.bucket.Put(ctx, "banned/"+gone.String()+".json", []byte(`{"v":1,"account_id":"`+gone.String()+`","at":1700000000000,"rule":3,"tags":["`+b(kept)+`","`+b(shared)+`"]}`))
 	e.run("reconcile_bans")
-	if got := owners(); len(got) != 0 || e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, gone) != 1 {
+	if got := owners(); len(got) != 0 || e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, gone) != 1 ||
+		e.count(`SELECT count(*) FROM tombstones WHERE account_id = ANY($1)`, []ids.ID{first, second}) != 0 {
 		t.Fatalf("reconcile_bans changed a deleted account's tombstones or an unbanned one's: shared tag %v", got)
+	}
+	// status shows the deleted ban's object tag its rows lack, for the owner.
+	if out, _ := e.ops("status"); !strings.Contains(out, "deleted ban's object holds 1 tags its tombstones lack: "+gone.String()) {
+		t.Fatalf("status does not show the deleted ban's missing tag:\n%s", out)
+	}
+	e.exec(`DELETE FROM tombstones WHERE account_id = $1`, gone)
+	_ = e.bucket.Delete(ctx, "banned/"+gone.String()+".json")
+
+	// 5. A standing ban's repair writes only that account's own methods' tags:
+	// a tag its object holds that no method of it gives gets no row.
+	first, second = pair(5)
+	foreign := bytes.Repeat([]byte{0x5F}, 32)
+	key := "banned/" + first.String() + ".json"
+	raw, err := e.bucket.Get(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o map[string]any
+	if err := json.Unmarshal(raw, &o); err != nil {
+		t.Fatal(err)
+	}
+	o["tags"] = append(o["tags"].([]any), b(foreign))
+	if err := e.bucket.Put(ctx, key, []byte(mustJSON(o))); err != nil {
+		t.Fatal(err)
+	}
+	own := e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, first)
+	e.exec(`DELETE FROM tombstones WHERE tag = $1 AND account_id = $2`, shared, first)
+	e.run("reconcile_bans")
+	if e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, first) != own ||
+		e.count(`SELECT count(*) FROM tombstones WHERE tag = $1`, foreign) != 0 || len(owners()) != 2 {
+		t.Fatalf("the repair of a standing ban: %d rows (want its %d method tags), %d of a tag no method gives",
+			e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, first), own, e.count(`SELECT count(*) FROM tombstones WHERE tag = $1`, foreign))
 	}
 }

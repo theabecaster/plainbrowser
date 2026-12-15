@@ -1538,6 +1538,17 @@ func (e *Env) status(ctx context.Context) error {
 			problems++
 			e.printf("  banned/ object without a ban: %s (run ban again)\n", id)
 		}
+		if !exists && stones > 0 {
+			// A deleted ban's object holding a tag its tombstones lack: rows
+			// the tag-only key lost before migration 0044, or a stale object
+			// of an earlier ban. Shown only; the owner settles it.
+			if missing, err := e.objectTagsMissing(ctx, o.Key, id); err != nil {
+				return err
+			} else if missing > 0 {
+				problems++
+				e.printf("  deleted ban's object holds %d tags its tombstones lack: %s (the owner decides)\n", missing, id)
+			}
+		}
 	}
 	rows, err = e.Pool.Query(ctx, `SELECT id FROM accounts WHERE banned_at IS NOT NULL UNION SELECT account_id FROM tombstones`)
 	if err != nil {
@@ -1568,6 +1579,27 @@ func (e *Env) status(ctx context.Context) error {
 		e.printf("decisions: every ban has its decision\n")
 	}
 	return nil
+}
+
+// objectTagsMissing counts the tags of a banned/ object that the account's
+// tombstones lack; an object that does not answer or parse counts none.
+func (e *Env) objectTagsMissing(ctx context.Context, key string, id ids.ID) (int, error) {
+	body, err := e.Bucket.Get(ctx, key)
+	var obj auth.BannedObject
+	if err != nil || json.Unmarshal(body, &obj) != nil {
+		return 0, nil
+	}
+	missing := 0
+	for _, t := range obj.Tags {
+		var has bool
+		if err := e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tombstones WHERE tag = $1 AND account_id = $2)`, []byte(t), id).Scan(&has); err != nil {
+			return 0, err
+		}
+		if !has {
+			missing++
+		}
+	}
+	return missing, nil
 }
 
 // banNotes is `ban-notes`: counts and lists the free-text notes older builds

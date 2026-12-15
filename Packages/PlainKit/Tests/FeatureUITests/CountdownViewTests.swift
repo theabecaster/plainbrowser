@@ -176,8 +176,8 @@ struct CountdownViewTests {
 
     /// Owner, 2026-12-14: the composer disables Hold Send presets and `+ › Countdown` while any
     /// countdown is running in the chat, and re-enables them when that countdown is cancelled.
-    @Test func composerHidesCountdownOptionsWhileOneRuns() async {
-        let model = MessagesFixtureModel(.populated)
+    @Test(.timeLimit(.minutes(1))) func composerHidesCountdownOptionsWhileOneRuns() async {
+        let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
         let conversation = MessagesFixtureModel.Conversation.ana
         let host = CountdownTestHost()
         let controller = ConversationViewController(conversation: conversation, model: model, host: host)
@@ -196,18 +196,101 @@ struct CountdownViewTests {
         #expect(controller.composer.countdownsAllowed == true)
 
         let id = model.send(text: "On in 10", mentions: [], card: nil, replyingTo: nil, countdown: 600, in: conversation)
-        for _ in 0..<100 where controller.composer.countdownsAllowed {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
         #expect(model.canStartCountdown(in: conversation) == false)
+        await waitUntil("composer disables countdown options", on: controller) {
+            !controller.composer.countdownsAllowed
+        }
         #expect(controller.composer.countdownsAllowed == false)
 
         model.changeCountdown(.cancel, on: id, in: conversation)
-        for _ in 0..<100 where !controller.composer.countdownsAllowed {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
         #expect(model.canStartCountdown(in: conversation) == true)
+        await waitUntil("composer re-enables countdown options", on: controller) {
+            controller.composer.countdownsAllowed
+        }
         #expect(controller.composer.countdownsAllowed == true)
+    }
+
+    private func waitUntil(
+        _ what: String,
+        on controller: ConversationViewController,
+        timeout: TimeInterval = 30,
+        _ condition: @escaping @MainActor () -> Bool
+    ) async {
+        if condition() { return }
+        let waiter = CountdownComposerWaiter(what: what, controller: controller, condition: condition)
+        await withCheckedContinuation { continuation in
+            waiter.start(continuation: continuation, timeout: timeout)
+        }
+        withExtendedLifetime(waiter) {}
+    }
+}
+
+@MainActor
+private final class CountdownComposerWaiter {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var timer: Timer?
+    private let controller: ConversationViewController
+    private let what: String
+    private let condition: @MainActor () -> Bool
+    private let previousShown: (@MainActor (ConversationViewController) -> Void)?
+    private let previousSettled: (@MainActor () -> Void)?
+
+    init(
+        what: String,
+        controller: ConversationViewController,
+        condition: @escaping @MainActor () -> Bool
+    ) {
+        self.what = what
+        self.controller = controller
+        self.condition = condition
+        self.previousShown = controller.onRowsShownForTests
+        self.previousSettled = controller.onMeasureSettledForTests
+    }
+
+    func start(continuation: CheckedContinuation<Void, Never>, timeout: TimeInterval) {
+        self.continuation = continuation
+        controller.onRowsShownForTests = { [weak self] vc in
+            self?.previousShown?(vc)
+            self?.check()
+        }
+        controller.onMeasureSettledForTests = { [weak self] in
+            self?.previousSettled?()
+            self?.check()
+        }
+        // Deadline guard against a hang (docs/testing.md: 30 s for Plain's own pipelines).
+        let deadline = Timer(timeInterval: timeout, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.timedOut()
+            }
+        }
+        RunLoop.main.add(deadline, forMode: .common)
+        timer = deadline
+        Task { @MainActor [weak self] in
+            self?.check()
+        }
+    }
+
+    func check() {
+        if condition() {
+            finish(timedOut: false)
+        }
+    }
+
+    private func timedOut() {
+        finish(timedOut: !condition())
+    }
+
+    private func finish(timedOut: Bool) {
+        guard let continuation else { return }
+        self.continuation = nil
+        timer?.invalidate()
+        timer = nil
+        controller.onRowsShownForTests = previousShown
+        controller.onMeasureSettledForTests = previousSettled
+        if timedOut {
+            Issue.record("timed out waiting for \(what)")
+        }
+        continuation.resume()
     }
 }
 

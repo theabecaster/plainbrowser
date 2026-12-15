@@ -202,9 +202,9 @@ private struct CountdownTime: View {
         let now = Date()
         let end = state.wallEnd(for: record)
         let lagoon = CountdownColors.lagoon(onIsland: true, dark: true)
-        // Drawn large and scaled down to the column: the system's timer text reserves the same
-        // width whatever it shows, so the scale it lands on holds as the time moves (no jump at
-        // 100 minutes, no cut). A narrow island's column fits about six characters of it.
+        // Drawn large and scaled down to the column, so it is whole at every length. The scale is
+        // chosen when the card is drawn and holds while the system ticks it; a redraw at another
+        // digit count may land on another size (decisions: "Narrow islands").
         return Group {
             if state.z == 1 || end <= now {
                 Text(String(localized: "Now")).foregroundStyle(CountdownColors.coral)

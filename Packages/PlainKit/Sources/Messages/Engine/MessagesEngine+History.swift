@@ -249,7 +249,8 @@ extension MessagesEngine {
               !stored.banned,
               let currentToken = s.token,
               let rawToken = Base64URL.decode(currentToken),
-              let tokenID = AccountLifecycle.tokenID(of: rawToken)
+              let tokenID = AccountLifecycle.tokenID(of: rawToken),
+              tokenID == stored.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
         else { return }
         let liveAccount = (stored.enrolled && s.own != nil) ? ID16(uuidString: stored.accountID) : nil
         let hasTokenLeftovers = hasLeftovers(tokenID)
@@ -306,7 +307,13 @@ extension MessagesEngine {
         let sent = (outcome == .done || outcome == .sessionEnded)
 
         // Only update or remove the file if this exact live session still owns it.
-        guard s.live, current.key == s.key, s.token == currentToken, !signOutQuarantined else { return }
+        guard s.live,
+              current.key == s.key,
+              s.token == currentToken,
+              !signOutQuarantined,
+              let postStored = s.stored,
+              tokenID == postStored.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
+        else { return }
         var remaining = loaded
         remaining.records = sent ? [] : sending.records
         remaining.forget = sent ? [] : sending.forget

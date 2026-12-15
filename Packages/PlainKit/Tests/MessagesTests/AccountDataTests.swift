@@ -3370,6 +3370,19 @@ import Testing
         await #expect(throws: MessagesError.differentAccount) {
             try await ana2.engine.signInForDevelopment(name: "cat")
         }
+        let preSwitchStore = try #require(await ana2.engine.store)
+        let seedID = try await preSwitchStore.read { db -> Data in
+            let seedCount = try db.int(
+                "SELECT count(*) FROM history_seed WHERE message_id IN (SELECT id FROM message WHERE body = ?)",
+                ["unseeded"]
+            ) ?? 0
+            #expect(seedCount == 1)
+            let messageID = try #require(try db.int(
+                "SELECT message_id FROM history_seed WHERE message_id IN (SELECT id FROM message WHERE body = ?)",
+                ["unseeded"]
+            ))
+            return keys.recordID(of: try #require(try MessagesEngine.seedRecord(of: messageID, in: db)))
+        }
         try await ana2.engine.confirmAccountSwitch()
         try await eventually("ana2 is cat and ready", seconds: 30) {
             let ready = await ana2.probe.account.isReady
@@ -3395,8 +3408,7 @@ import Testing
         let laterLeftovers = try #require(try await ana2.engine.readLaterLeftovers(anaAccount))
         #expect(laterLeftovers.account == anaAccountID)
         let laterRecordIDs = Set(laterLeftovers.records.map(\.id))
-        #expect(laterRecordIDs.contains(outID))
-        #expect(laterRecordIDs.count >= 2)
+        #expect(laterRecordIDs == Set([outID, seedID]))
         let oldLeftoversURL = setup.directory.appending(path: "signout-\(oldTokenID.hex).json")
         #expect(!FileManager.default.fileExists(atPath: oldLeftoversURL.path))
         #expect(try await ana2.engine.readLeftovers(oldTokenID) == nil)
@@ -3412,8 +3424,7 @@ import Testing
         let laterAfterRelaunch = try #require(try await relaunched.engine.readLaterLeftovers(anaAccount))
         #expect(laterAfterRelaunch.account == anaAccountID)
         let laterIDsAfterRelaunch = Set(laterAfterRelaunch.records.map(\.id))
-        #expect(laterIDsAfterRelaunch.contains(outID))
-        #expect(laterIDsAfterRelaunch.count >= 2)
+        #expect(laterIDsAfterRelaunch == Set([outID, seedID]))
 
         await #expect(throws: MessagesError.differentAccount) {
             try await relaunched.engine.signInForDevelopment(name: "ana")
@@ -3439,6 +3450,7 @@ import Testing
         let unseededIDs = await logRecordIDs("unseeded", of: "ana", keys: keys)
         let outIDs = await logRecordIDs(outText, of: "ana", keys: keys)
         #expect(!unseededIDs.isEmpty)
+        #expect(unseededIDs.contains(seedID))
         #expect(!outIDs.isEmpty)
         let uploaders = await server.historyUploader
         for id in unseededIDs + outIDs {

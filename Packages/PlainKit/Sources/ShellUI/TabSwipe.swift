@@ -83,6 +83,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         var page: CGRect = .zero
         var card: CGRect = .zero
         var interval: OSSignpostIntervalState?
+        /// The page clip the lift moved: the one it puts back, even if another pane's page is the
+        /// browser's `pageClip` by then.
+        weak var clip: UIView?
     }
     /// The taught swipe up while it runs (`playHint`): the swipe's own transition, no finger.
     private var hint: Hint?
@@ -316,6 +319,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                 // on the page or on the bar it moves (`endPreLift`'s return moves both).
                 browser.pageClip.layer.removeAllAnimations()
                 browser.chromeGlass.layer.removeAllAnimations()
+                lift.clip = browser.pageClip
                 lift.page = browser.pageClip.convert(browser.pageClip.bounds, to: browser.view)
                 lift.card = SwitcherPreview.estimatedCard(for: lift.page)
                 lift.interval = Signposts.signposter.beginInterval(Signposts.barPreLift)
@@ -372,7 +376,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         )
         let scale = frame.width / max(1, lift.page.width)
         UIView.performWithoutAnimation {
-            browser.pageClip.transform = CGAffineTransform(
+            (lift.clip ?? browser.pageClip).transform = CGAffineTransform(
                 translationX: frame.midX - lift.page.midX, y: frame.midY - lift.page.midY
             ).scaledBy(x: scale, y: scale)
             browser.setChromeGalleryProgress(
@@ -390,7 +394,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             return nil
         }
         preLift = nil
-        UIView.performWithoutAnimation { browser.pageClip.transform = .identity }
+        UIView.performWithoutAnimation { (lift.clip ?? browser.pageClip).transform = .identity }
         // A return of an earlier lift may still run on the bar: the transition moves it from here.
         browser.chromeGlass.layer.removeAllAnimations()
         if let interval = lift.interval { Signposts.signposter.endInterval(Signposts.barPreLift, interval, "swipe") }
@@ -407,7 +411,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         guard lift.anchor != nil, let browser else { return }
         if let interval = lift.interval { Signposts.signposter.endInterval(Signposts.barPreLift, interval, "\(reason)") }
         BarLog.record("rest-\(reason)")
-        let clip = browser.pageClip
+        let clip = lift.clip ?? browser.pageClip
         let restore = {
             clip.transform = .identity
             browser.setChromeGalleryProgress(0)
@@ -547,6 +551,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     // MARK: Sideways: tabs
 
     private func beginTabSwipe() {
+        // A key's or a menu's switch too: the first points of a lift never stay under the next page.
+        endPreLift(animated: false, reason: "switch")
         browser?.tabsUI.closeCovers.removeAll()
         mode = .tabs
         if let swipe {

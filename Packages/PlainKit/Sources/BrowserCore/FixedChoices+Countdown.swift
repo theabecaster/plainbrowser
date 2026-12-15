@@ -24,4 +24,11 @@ extension FixedChoices {
     /// The on-device model's answer cap for that short text: 32 characters are about 8 to 12
     /// tokens in the languages Plain ships; 24 leaves room without letting it ramble.
     public static let messagesCountdownShortenTokens = 24
+    /// A Live Activity answer button at touch-down (owner, 2026-12-15: "the tap itself feels like
+    /// nothing was pressed"): it sinks to 94% and its fill deepens at once, before the answer's
+    /// own slower change. 94% reads as a press on a 36 pt capsule without the row shifting.
+    public static let messagesCountdownCardPressScale = 0.94
+    /// How long that press takes to show: the system's own quick press (ui-motion `Motion.quick`,
+    /// 0.15 s), so a held finger sees it under it.
+    public static let messagesCountdownCardPressSeconds = 0.15
 }

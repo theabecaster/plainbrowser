@@ -27,6 +27,9 @@ enum CountdownActivityProbe {
             return await runCheck()
         case "end":
             return await runEnd()
+        case "show":
+            return await runShow(style: ProcessInfo.processInfo.environment["PLAIN_ACTIVITY_PROBE_STYLE"]
+                ?? argumentValue("-PlainActivityProbeStyle") ?? "answer")
         default:
             return "phase=\(phase) error=unknownPhase done"
         }
@@ -73,6 +76,62 @@ enum CountdownActivityProbe {
         }
     }
 
+    private static func argumentValue(_ name: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else { return nil }
+        return arguments[index + 1]
+    }
+
+    /// Design proof (countdown-activity-v2): ends any probe card, then starts cards in one look,
+    /// each with an App Group record so the card draws its words, sender and buttons as a real
+    /// one does. Styles: `answer` (someone's countdown with In / Late / Can't, In chosen), `mine`
+    /// (one's own, past an hour, who is in), `long` (a message cut for the card), `now` (at zero),
+    /// `two` (two at once: the island goes narrow).
+    private static func runShow(style: String) async -> String {
+        _ = await runEnd()
+        let kit = SystemActivityKit(clock: nil, recordStore: nil)
+        let now = Date().timeIntervalSince1970
+        struct Card { var label: String; var short: String?; var sender: String?; var mine: Bool; var going: [String]; var answer: String?; var seconds: Double; var zero: Bool }
+        let answer = Card(label: "Rocket League at 9", short: nil, sender: "Ana", mine: false, going: [], answer: "in", seconds: 18 * 60 + 42, zero: false)
+        let mine = Card(label: "Squads tonight", short: nil, sender: nil, mine: true, going: ["Ana", "Leo"], answer: nil, seconds: 3900, zero: false)
+        let long = Card(
+            label: "Rocket League at nine, bring snacks and the good controller", short: "Rocket League at nine, bring…",
+            sender: "Leo", mine: false, going: [], answer: nil, seconds: 9 * 60 + 5, zero: false
+        )
+        let cards: [Card] = switch style {
+        case "mine": [mine]
+        case "long": [long]
+        case "now": [Card(label: "I'm on", short: nil, sender: "Ana", mine: false, going: [], answer: "late", seconds: 1, zero: true)]
+        case "two": [answer, mine]
+        default: [answer]
+        }
+        var records: [String: CountdownActivityRecord] = [:]
+        var started = 0
+        for (index, card) in cards.enumerated() {
+            let key = "probe-\(index)-\(UUID().uuidString)"
+            let endMs = CountdownActivityMapping.milliseconds(fromUnixSeconds: now + card.seconds)
+            records[key] = CountdownActivityRecord(
+                key: key, conversationID: UUID().uuidString, messageID: UUID().uuidString, label: card.label, sender: card.sender,
+                start: now - 120, canAnswer: !card.mine, answer: card.answer, rev: 1, offset: 0, accountTag: accountTag,
+                goingNames: card.going, isMine: card.mine, shortLabel: card.short
+            )
+            CountdownActivityRecords.write(records)
+            let stamp = Int64(ceil(now)) + 60
+            let request = CountdownActivityStartRequest(
+                accountTag: accountTag, key: key, endServerMs: endMs, staleWallMs: endMs + 900_000,
+                initialStamp: stamp - 1, startIntentID: UUID().uuidString
+            )
+            guard let card0 = try? await kit.start(request) else { continue }
+            _ = try? await kit.update(
+                cardID: card0.id, content: CountdownCardContent(endServerMs: endMs, zero: card.zero, stamp: stamp),
+                staleWallMs: endMs + 900_000, timestampSeconds: stamp
+            )
+            started += 1
+        }
+        let live = await probeLiveCount(in: kit)
+        return "phase=show style=\(style) started=\(started) live=\(live) done"
+    }
+
     private static func runCheck() async -> String {
         let kit = SystemActivityKit(clock: nil, recordStore: nil)
         let live = await probeLiveCount(in: kit)
@@ -86,6 +145,8 @@ enum CountdownActivityProbe {
         for card in probeCards {
             try? await kit.end(cardID: card.id, timestampSeconds: endStamp)
         }
+        // The probe's records go with its cards (a real record never has the probe's tag).
+        CountdownActivityRecords.write(CountdownActivityRecords.read().filter { $0.value.accountTag != accountTag })
         let deadline = ContinuousClock.now + .seconds(5)
         var live = await probeLiveCount(in: kit)
         while live > 0, ContinuousClock.now < deadline {

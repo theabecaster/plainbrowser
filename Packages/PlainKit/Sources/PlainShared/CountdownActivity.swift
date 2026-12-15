@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 #if canImport(ActivityKit) && os(iOS)
 import ActivityKit
@@ -239,4 +240,27 @@ public enum CountdownActivityRecords {
 /// launch, before any intent can run.
 public enum CountdownActivityActions {
     @MainActor public static var answer: (@MainActor (_ key: String, _ answer: String, _ accountTag: String?) async -> Void)?
+}
+
+/// The countdown card's look, for the widget extension (which reads `FixedChoices` only through
+/// here): Paper & Lagoon (Brand/identity.md), mirrored from DesignSystem's `Palette` so the
+/// extension needs no UIKit module. Each value names its Palette source.
+public enum CountdownCardStyle {
+    /// `Palette.Mark.paper` / the background's night (`Palette.background`): the card is paper by
+    /// day and Deep Lagoon by night, as Plain's sheets.
+    public static let paper: UInt32 = 0xFFF6E6
+    public static let night: UInt32 = 0x0A2133
+    /// `Palette.ink`: Deep Lagoon ink on paper, Paper ink by night.
+    public static let inkDay: UInt32 = 0x0A2133
+    public static let inkNight: UInt32 = 0xFFF6E6
+    /// `Palette.accent` by day, `Palette.accentOnGlass` night (#8DB6FF): Lagoon on paper, the
+    /// lighter Lagoon on deep lagoon and on the island's black, both above 3:1 for the ring.
+    public static let lagoonDay: UInt32 = 0x2973FF
+    public static let lagoonNight: UInt32 = 0x8DB6FF
+    /// `Palette.coral`: the one thing that matters on the card, the moment it reaches Now.
+    public static let coral: UInt32 = 0xFF6E5E
+    /// `Palette.mint`: the ring's track tint, the brand's progress language (mint into blue).
+    public static let mint: UInt32 = 0x33DBC7
+    public static var pressScale: Double { FixedChoices.messagesCountdownCardPressScale }
+    public static var pressSeconds: Double { FixedChoices.messagesCountdownCardPressSeconds }
 }

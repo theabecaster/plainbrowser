@@ -1,0 +1,75 @@
+#if DEBUG
+import XCTest
+
+/// Design proof for the countdown Live Activity (countdown-activity-v2): every presentation the
+/// system shows (Lock Screen, compact, minimal, expanded) in light and dark, from cards the probe
+/// starts with real-looking records (`-PlainActivityProbe show`). Screenshots only; the lead reads
+/// them. On the iPhone Duo's outer screen the island is narrow (`isDynamicIslandLimitedInWidth`).
+@MainActor
+final class CountdownActivityShotsTests: XCTestCase {
+    override func setUp() async throws {
+        continueAfterFailure = true
+    }
+
+    func testEveryPresentationLightAndDark() throws {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            for style in ["answer", "mine", "long", "now", "two"] {
+                let app = show(style)
+                XCUIDevice.shared.press(.home)
+                settle(2)
+                shot("\(style)-\(mode)-island")
+                // The expanded island: a long press on it, near the top centre.
+                let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+                springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).press(forDuration: 1.2)
+                settle(1.5)
+                shot("\(style)-\(mode)-expanded")
+                XCUIDevice.shared.press(.home)
+                settle(1)
+                let lock = NSSelectorFromString("pressLockButton")
+                if XCUIDevice.shared.responds(to: lock) {
+                    _ = XCUIDevice.shared.perform(lock)
+                    settle(2)
+                    shot("\(style)-\(mode)-lock")
+                    XCUIDevice.shared.press(.home)
+                    settle(1.5)
+                }
+                app.terminate()
+            }
+        }
+        XCUIDevice.shared.appearance = .light
+        _ = phase("end")
+    }
+
+    // MARK: Helpers
+
+    private func show(_ style: String) -> XCUIApplication {
+        phase("show", extra: ["-PlainActivityProbeStyle", style])
+    }
+
+    @discardableResult
+    private func phase(_ phase: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainActivityProbe", phase] + extra
+        app.launch()
+        let label = app.staticTexts["activity.probe"].firstMatch
+        XCTAssertTrue(label.waitFor(timeout: 30), "probe label for \(phase)")
+        let done = NSPredicate { _, _ in label.exists && label.label.hasSuffix(" done") }
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 30)
+        return app
+    }
+
+    /// Lets the system draw the card (no event to wait for outside the app's process).
+    private func settle(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+#endif

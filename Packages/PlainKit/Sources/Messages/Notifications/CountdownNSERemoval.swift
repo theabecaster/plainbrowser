@@ -1,8 +1,5 @@
 import Foundation
 import MessagesCore
-#if os(iOS)
-import UserNotifications
-#endif
 
 // Notification Service Extension countdown reminder removals (docs/research/chat-timer-plan.md
 // §13.3 "The extension's removals"). Remove-only: never adds or moves a notification request and
@@ -15,18 +12,6 @@ import UserNotifications
 public protocol CountdownPendingReminderRemoving: Sendable {
     func removePending(identifiers: [String])
 }
-
-#if os(iOS)
-/// Production pending-reminder remover backed by `UNUserNotificationCenter.current()`.
-public struct SystemCountdownPendingReminderRemover: CountdownPendingReminderRemoving, Sendable {
-    public init() {}
-
-    public func removePending(identifiers: [String]) {
-        guard !identifiers.isEmpty else { return }
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
-    }
-}
-#endif
 
 /// Extension-side pending reminder removal against Plain's App Group verification records, removal
 /// marks, and shared per-key effect lock (chat-timer-plan §13.3 "The extension's removals").

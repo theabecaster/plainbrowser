@@ -2889,6 +2889,11 @@ public enum CountdownChoices {
     /// picture, this); Plain holds a key's lock only around one add, so 5 s covers it and leaves
     /// the rest of the budget.
     public static let nseEffectLockDeadlineMs: UInt64 = 5_000
+    /// Minimum age (ms) before a leftover `.tmp.*` file in `nse/verify/` or `nse/marks/` is treated
+    /// as orphaned by a crash and deleted during sweep or scoped cleanup: 60 s is far longer than a
+    /// single atomic write-and-rename while still reclaiming crashed writes promptly. Sign Out
+    /// deletes every temp file immediately regardless of age.
+    public static let nseTempFileMaxAgeMs: UInt64 = 60_000
 }
 
 /// Result of draining one head entry from `CountdownIntakeJournal` into SQLite.

@@ -230,9 +230,15 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
     public func deleteAll(accountTag: String) {
         Self.assertOffMainThread()
         guard let directory, Self.isValidNameComponent(accountTag) else { return }
+        let nowMs = Self.currentWallMs()
+        let maxAgeMs = CountdownChoices.nseTempFileMaxAgeMs
         let verifyDir = Self.verifyDirectoryURL(in: directory)
         if let entries = try? FileManager.default.contentsOfDirectory(atPath: verifyDir.path) {
             for name in entries {
+                if Self.isTempFileName(name) {
+                    Self.removeStaleTempFileIfEligible(name: name, in: verifyDir, olderThanMs: maxAgeMs, nowMs: nowMs)
+                    continue
+                }
                 guard let parsed = Self.parseVerifyFileName(name), parsed.accountTag == accountTag else {
                     continue
                 }
@@ -242,6 +248,10 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
         let marksDir = Self.marksDirectoryURL(in: directory)
         if let entries = try? FileManager.default.contentsOfDirectory(atPath: marksDir.path) {
             for name in entries {
+                if Self.isTempFileName(name) {
+                    Self.removeStaleTempFileIfEligible(name: name, in: marksDir, olderThanMs: maxAgeMs, nowMs: nowMs)
+                    continue
+                }
                 guard let parsed = Self.parseMarkFileName(name), parsed.accountTag == accountTag else {
                     continue
                 }
@@ -253,9 +263,15 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
     public func deleteAll(exceptAccountTag: String?) {
         Self.assertOffMainThread()
         guard let directory else { return }
+        let nowMs = Self.currentWallMs()
+        let maxAgeMs = CountdownChoices.nseTempFileMaxAgeMs
         let verifyDir = Self.verifyDirectoryURL(in: directory)
         if let entries = try? FileManager.default.contentsOfDirectory(atPath: verifyDir.path) {
             for name in entries {
+                if Self.isTempFileName(name) {
+                    Self.removeStaleTempFileIfEligible(name: name, in: verifyDir, olderThanMs: maxAgeMs, nowMs: nowMs)
+                    continue
+                }
                 guard let parsed = Self.parseVerifyFileName(name) else { continue }
                 if let keep = exceptAccountTag, parsed.accountTag == keep { continue }
                 Self.removeIfPresent(at: verifyDir.appending(path: name))
@@ -264,6 +280,10 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
         let marksDir = Self.marksDirectoryURL(in: directory)
         if let entries = try? FileManager.default.contentsOfDirectory(atPath: marksDir.path) {
             for name in entries {
+                if Self.isTempFileName(name) {
+                    Self.removeStaleTempFileIfEligible(name: name, in: marksDir, olderThanMs: maxAgeMs, nowMs: nowMs)
+                    continue
+                }
                 guard let parsed = Self.parseMarkFileName(name) else { continue }
                 if let keep = exceptAccountTag, parsed.accountTag == keep { continue }
                 Self.removeIfPresent(at: marksDir.appending(path: name))
@@ -271,12 +291,31 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
         }
     }
 
+    public func deleteAllTempFiles() {
+        Self.assertOffMainThread()
+        guard let directory else { return }
+        for dir in [Self.verifyDirectoryURL(in: directory), Self.marksDirectoryURL(in: directory)] {
+            guard let entries = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else {
+                continue
+            }
+            for name in entries where Self.isTempFileName(name) {
+                Self.removeIfPresent(at: dir.appending(path: name))
+            }
+        }
+    }
+
     public func sweep(accountTag: String, keeping: Set<String>) {
         Self.assertOffMainThread()
         guard let directory, Self.isValidNameComponent(accountTag) else { return }
+        let nowMs = Self.currentWallMs()
+        let maxAgeMs = CountdownChoices.nseTempFileMaxAgeMs
         let verifyDir = Self.verifyDirectoryURL(in: directory)
         if let entries = try? FileManager.default.contentsOfDirectory(atPath: verifyDir.path) {
             for name in entries {
+                if Self.isTempFileName(name) {
+                    Self.removeStaleTempFileIfEligible(name: name, in: verifyDir, olderThanMs: maxAgeMs, nowMs: nowMs)
+                    continue
+                }
                 guard let parsed = Self.parseVerifyFileName(name),
                       parsed.accountTag == accountTag,
                       !keeping.contains(parsed.key)
@@ -287,6 +326,10 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
         let marksDir = Self.marksDirectoryURL(in: directory)
         if let entries = try? FileManager.default.contentsOfDirectory(atPath: marksDir.path) {
             for name in entries {
+                if Self.isTempFileName(name) {
+                    Self.removeStaleTempFileIfEligible(name: name, in: marksDir, olderThanMs: maxAgeMs, nowMs: nowMs)
+                    continue
+                }
                 guard let parsed = Self.parseMarkFileName(name),
                       parsed.accountTag == accountTag,
                       !keeping.contains(parsed.key)
@@ -341,6 +384,45 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
         let key = String(name[name.index(after: dot)...])
         guard isValidNameComponent(accountTag), isValidNameComponent(key) else { return nil }
         return (accountTag, key)
+    }
+
+    private static func isTempFileName(_ name: String) -> Bool {
+        name.hasPrefix(".tmp.")
+    }
+
+    private static func currentWallMs() -> UInt64 {
+        var tv = timeval()
+        gettimeofday(&tv, nil)
+        guard tv.tv_sec >= 0 else { return 0 }
+        return UInt64(tv.tv_sec) * 1_000 + UInt64(tv.tv_usec / 1_000)
+    }
+
+    private static func fileModTimeMs(atPath path: String) -> UInt64? {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return nil }
+        let sec = st.st_mtimespec.tv_sec
+        let nsec = st.st_mtimespec.tv_nsec
+        guard sec >= 0 else { return 0 }
+        let secMs = UInt64(sec).multipliedReportingOverflow(by: 1_000)
+        if secMs.overflow { return UInt64.max }
+        let nsecMs = nsec > 0 ? UInt64(nsec) / 1_000_000 : 0
+        let total = secMs.partialValue.addingReportingOverflow(nsecMs)
+        return total.overflow ? UInt64.max : total.partialValue
+    }
+
+    private static func removeStaleTempFileIfEligible(
+        name: String,
+        in directory: URL,
+        olderThanMs maxAgeMs: UInt64,
+        nowMs: UInt64
+    ) {
+        guard isTempFileName(name) else { return }
+        let fileURL = directory.appending(path: name)
+        guard let mtimeMs = fileModTimeMs(atPath: fileURL.path) else { return }
+        let ageMs = nowMs > mtimeMs ? nowMs - mtimeMs : 0
+        if ageMs > maxAgeMs {
+            removeIfPresent(at: fileURL)
+        }
     }
 
     private static func removeIfPresent(at url: URL) {

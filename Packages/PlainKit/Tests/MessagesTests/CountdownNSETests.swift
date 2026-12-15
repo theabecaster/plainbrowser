@@ -122,6 +122,10 @@ private final class Locked<Value>: @unchecked Sendable {
             base.deleteAll(exceptAccountTag: exceptAccountTag)
         }
 
+        func deleteAllTempFiles() {
+            base.deleteAllTempFiles()
+        }
+
         func sweep(accountTag: String, keeping: Set<String>) {
             base.sweep(accountTag: accountTag, keeping: keeping)
         }
@@ -630,8 +634,8 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(keepMark == true)
         #expect(staleVerify == nil)
         #expect(staleMark == false)
-        #expect(otherVerify == otherAccountRecord)
-        #expect(otherMark == true)
+        #expect(otherVerify == nil)
+        #expect(otherMark == false)
     }
 
     @Test func signOutDeletesEveryFileOfSigningOutTagAndNoneOfAnotherTag() async throws {
@@ -764,6 +768,239 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(otherVerifyAfter == [otherRecord])
         #expect(otherMarksAfter == Set(["kOther"]))
     }
+
+    // MARK: (g) Review Findings Regression Tests
+
+    @Test func storeReadFailureSkipsRetentionSweepAndLeavesFilesInPlace() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+
+        let record = CountdownVerificationRecord(
+            accountTag: Self.accountA, key: "kLive", conversationID: "c1", senderID: "s1",
+            seq: 1, fireServerMs: Self.nowMs + 100_000, endServerMs: Self.nowMs + 100_000, serverMinusWallMs: 0
+        )
+        try await CountdownNSEFiles.offMainThrowing {
+            try nseFiles.writeVerification(record)
+            try nseFiles.writeMark(accountTag: Self.accountA, key: "kLive")
+        }
+
+        let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: nseFiles)
+        // Transient store read failure: localByKey is empty and storeReadFailed is true, so the
+        // kept set is unknown and the G12 sweep must skip instead of deleting files.
+        env.facts.mutate {
+            $0.localByKey = [:]
+            $0.localStateRowKeys = nil
+            $0.storeReadFailed = true
+        }
+
+        await env.runner.runPassAndWait()
+
+        let verifyAfterFailedRead = await CountdownNSEFiles.offMain {
+            nseFiles.verification(accountTag: Self.accountA, key: "kLive")
+        }
+        let markAfterFailedRead = await CountdownNSEFiles.offMain {
+            nseFiles.hasMark(accountTag: Self.accountA, key: "kLive")
+        }
+        #expect(verifyAfterFailedRead == record)
+        #expect(markAfterFailedRead == true)
+
+        // Once the store read succeeds and genuinely reports no local rows, the sweep cleans up.
+        env.facts.mutate {
+            $0.storeReadFailed = false
+            $0.localStateRowKeys = []
+        }
+
+        await env.runner.runPassAndWait()
+
+        let verifyAfterHealthyRead = await CountdownNSEFiles.offMain {
+            nseFiles.verification(accountTag: Self.accountA, key: "kLive")
+        }
+        let markAfterHealthyRead = await CountdownNSEFiles.offMain {
+            nseFiles.hasMark(accountTag: Self.accountA, key: "kLive")
+        }
+        #expect(verifyAfterHealthyRead == nil)
+        #expect(markAfterHealthyRead == false)
+    }
+
+    @Test func markWrittenAfterIntentSaveBeforeAddSkipsAddAndRecordsConsumed() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+
+        let fold = Self.sampleFold(key: "kPreAddMark")
+        let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: nseFiles)
+        env.facts.setFold(fold)
+
+        let sawArmingIntent = Locked(false)
+        env.facts.setOnSaveLocalHook { local, key, accountTag in
+            guard key == "kPreAddMark", let tag = accountTag else { return }
+            if case .arming = local.rem {
+                sawArmingIntent.withLock { $0 = true }
+                try? await CountdownNSEFiles.offMainThrowing {
+                    try nseFiles.writeMark(accountTag: tag, key: key)
+                }
+            }
+        }
+
+        await env.runner.runPassAndWait()
+
+        let intentWasArming = sawArmingIntent.withLock { $0 }
+        let pending = env.notifications.pendingSnapshot()
+        let finalState = env.facts.localState(for: "kPreAddMark")
+
+        #expect(intentWasArming == true)
+        #expect(env.notifications.addAttempts == 0)
+        #expect(pending.isEmpty)
+        #expect(finalState.rem == .consumed)
+        #expect(finalState.nseMark == true)
+    }
+
+    @Test func retentionSweepDeletesFilesOfOtherAccountTags() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+
+        let keepRecord = CountdownVerificationRecord(
+            accountTag: Self.accountA, key: "kKeep", conversationID: "c1", senderID: "s1",
+            seq: 1, fireServerMs: Self.nowMs + 100_000, endServerMs: Self.nowMs + 100_000, serverMinusWallMs: 0
+        )
+        let otherRecord = CountdownVerificationRecord(
+            accountTag: Self.accountB, key: "kSignedOut", conversationID: "c2", senderID: "s2",
+            seq: 2, fireServerMs: Self.nowMs + 100_000, endServerMs: Self.nowMs + 100_000, serverMinusWallMs: 0
+        )
+
+        try await CountdownNSEFiles.offMainThrowing {
+            try nseFiles.writeVerification(keepRecord)
+            try nseFiles.writeMark(accountTag: Self.accountA, key: "kKeep")
+            try nseFiles.writeVerification(otherRecord)
+            try nseFiles.writeMark(accountTag: Self.accountB, key: "kSignedOut")
+        }
+
+        let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: nseFiles)
+        env.facts.setLocalState(CountdownLocalState(rem: .consumed), for: "kKeep")
+
+        await env.runner.runPassAndWait()
+
+        let keepVerify = await CountdownNSEFiles.offMain {
+            nseFiles.verification(accountTag: Self.accountA, key: "kKeep")
+        }
+        let keepMark = await CountdownNSEFiles.offMain {
+            nseFiles.hasMark(accountTag: Self.accountA, key: "kKeep")
+        }
+        let otherVerify = await CountdownNSEFiles.offMain {
+            nseFiles.verification(accountTag: Self.accountB, key: "kSignedOut")
+        }
+        let otherMark = await CountdownNSEFiles.offMain {
+            nseFiles.hasMark(accountTag: Self.accountB, key: "kSignedOut")
+        }
+
+        #expect(keepVerify == keepRecord)
+        #expect(keepMark == true)
+        #expect(otherVerify == nil)
+        #expect(otherMark == false)
+    }
+
+    @Test func sweepDeletesOldTempFilesKeepsFreshAndSignOutDeletesBoth() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+
+        let keepRecord = CountdownVerificationRecord(
+            accountTag: Self.accountA, key: "kKeep", conversationID: "c1", senderID: "s1",
+            seq: 1, fireServerMs: Self.nowMs + 100_000, endServerMs: Self.nowMs + 100_000, serverMinusWallMs: 0
+        )
+        let verifyDir = tempDir.appending(path: "nse/verify", directoryHint: .isDirectory)
+        let marksDir = tempDir.appending(path: "nse/marks", directoryHint: .isDirectory)
+        let oldVerifyTmp = verifyDir.appending(path: ".tmp.old-verify")
+        let freshVerifyTmp = verifyDir.appending(path: ".tmp.fresh-verify")
+        let oldMarkTmp = marksDir.appending(path: ".tmp.old-mark")
+        let freshMarkTmp = marksDir.appending(path: ".tmp.fresh-mark")
+        let oldDate = Date().addingTimeInterval(-(Double(CountdownChoices.nseTempFileMaxAgeMs) / 1_000.0) - 60.0)
+
+        try await CountdownNSEFiles.offMainThrowing {
+            try nseFiles.writeVerification(keepRecord)
+            try nseFiles.writeMark(accountTag: Self.accountA, key: "kKeep")
+            try Data("old".utf8).write(to: oldVerifyTmp)
+            try Data("fresh".utf8).write(to: freshVerifyTmp)
+            try Data().write(to: oldMarkTmp)
+            try Data().write(to: freshMarkTmp)
+            try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldVerifyTmp.path)
+            try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldMarkTmp.path)
+        }
+
+        let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: nseFiles)
+        env.facts.setLocalState(CountdownLocalState(rem: .consumed), for: "kKeep")
+
+        await env.runner.runPassAndWait()
+
+        struct TempFilePresence: Sendable {
+            var oldVerify: Bool
+            var freshVerify: Bool
+            var oldMark: Bool
+            var freshMark: Bool
+        }
+
+        let sweepResult = await CountdownNSEFiles.offMain {
+            TempFilePresence(
+                oldVerify: FileManager.default.fileExists(atPath: oldVerifyTmp.path),
+                freshVerify: FileManager.default.fileExists(atPath: freshVerifyTmp.path),
+                oldMark: FileManager.default.fileExists(atPath: oldMarkTmp.path),
+                freshMark: FileManager.default.fileExists(atPath: freshMarkTmp.path)
+            )
+        }
+        #expect(sweepResult.oldVerify == false)
+        #expect(sweepResult.oldMark == false)
+        #expect(sweepResult.freshVerify == true)
+        #expect(sweepResult.freshMark == true)
+
+        // Direct deleteAll(accountTag:) and deleteAll(exceptAccountTag:) also remove old temp files
+        // while keeping fresh ones.
+        try await CountdownNSEFiles.offMainThrowing {
+            try Data("old".utf8).write(to: oldVerifyTmp)
+            try Data().write(to: oldMarkTmp)
+            try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldVerifyTmp.path)
+            try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldMarkTmp.path)
+            nseFiles.deleteAll(accountTag: Self.accountB)
+        }
+        let afterDeleteAllAccount = await CountdownNSEFiles.offMain {
+            TempFilePresence(
+                oldVerify: FileManager.default.fileExists(atPath: oldVerifyTmp.path),
+                freshVerify: FileManager.default.fileExists(atPath: freshVerifyTmp.path),
+                oldMark: FileManager.default.fileExists(atPath: oldMarkTmp.path),
+                freshMark: FileManager.default.fileExists(atPath: freshMarkTmp.path)
+            )
+        }
+        #expect(afterDeleteAllAccount.oldVerify == false)
+        #expect(afterDeleteAllAccount.oldMark == false)
+        #expect(afterDeleteAllAccount.freshVerify == true)
+        #expect(afterDeleteAllAccount.freshMark == true)
+
+        // Recreate old temp files alongside the fresh ones, then Sign Out: Sign Out removes both
+        // old and fresh temp files immediately.
+        try await CountdownNSEFiles.offMainThrowing {
+            try Data("old".utf8).write(to: oldVerifyTmp)
+            try Data().write(to: oldMarkTmp)
+            try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldVerifyTmp.path)
+            try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldMarkTmp.path)
+        }
+
+        await env.runner.handleSignOut(accountTag: Self.accountA)
+        await env.runner.waitUntilSettled()
+
+        let signOutResult = await CountdownNSEFiles.offMain {
+            TempFilePresence(
+                oldVerify: FileManager.default.fileExists(atPath: oldVerifyTmp.path),
+                freshVerify: FileManager.default.fileExists(atPath: freshVerifyTmp.path),
+                oldMark: FileManager.default.fileExists(atPath: oldMarkTmp.path),
+                freshMark: FileManager.default.fileExists(atPath: freshMarkTmp.path)
+            )
+        }
+        #expect(signOutResult.oldVerify == false)
+        #expect(signOutResult.oldMark == false)
+        #expect(signOutResult.freshVerify == false)
+        #expect(signOutResult.freshMark == false)
+    }
 }
 
 /// Tests for L3c step B: `CountdownNSERemoval` (chat-timer-plan §13.3 "The extension's removals").
@@ -874,6 +1111,10 @@ private final class Locked<Value>: @unchecked Sendable {
 
         func deleteAll(exceptAccountTag: String?) {
             base.deleteAll(exceptAccountTag: exceptAccountTag)
+        }
+
+        func deleteAllTempFiles() {
+            base.deleteAllTempFiles()
         }
 
         func sweep(accountTag: String, keeping: Set<String>) {
@@ -1578,5 +1819,122 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(env.notifications.removalsSubmitted == removalsAfterNSE)
         #expect(env.notifications.addAttempts == 2)
         #expect(pendingAfterPass3 == [keepID])
+    }
+
+    @Test func backfillWritesMissingVerificationRecordForArmedReminderAndCancelRemovesIt() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let lockDir = tempDir.appending(path: "locks", directoryHint: .isDirectory)
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+
+        let env = FakeCountdownEnvironment(
+            accountTag: Self.accountA,
+            serverNowMs: Self.nowMs,
+            lockDirectory: lockDir,
+            nseFiles: nseFiles
+        )
+        env.clock.jumpWall(byMs: 5_000)
+
+        let endServerMs = Self.nowMs + 600_000
+        let fold = CountdownFoldSnapshot(
+            key: "kLegacy",
+            conversationID: Self.convA.uuidString,
+            messageID: "m-kLegacy",
+            thread: "t1",
+            title: "Ana",
+            senderName: "Ana",
+            senderAccountID: Self.senderA.uuidString,
+            isGroup: false,
+            label: "Dinner",
+            seq: 12,
+            startServerMs: Self.nowMs - 60_000,
+            endServerMs: endServerMs,
+            state: .running,
+            held: true,
+            void: false,
+            member: true,
+            deleted: false,
+            isMine: false,
+            provisional: false,
+            senderLeft: false,
+            goingNames: ["Leo"],
+            isHidden: false,
+            isMuted: false,
+            senderBlocked: false,
+            historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: endServerMs, answer: .going)
+        )
+        env.facts.setFold(fold)
+
+        // Pass 1: arm the reminder normally, then remove its verification record and clear
+        // `verificationEndServerMs` to simulate a reminder armed before this version.
+        await env.runner.runPassAndWait()
+
+        let armedID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kLegacy")
+        let pendingAfterPass1 = env.notifications.pendingSnapshot().map { $0.id }
+        #expect(env.notifications.addAttempts == 1)
+        #expect(pendingAfterPass1 == [armedID])
+        #expect(env.facts.localState(for: "kLegacy").rem == .armed)
+
+        await CountdownNSEFiles.offMain {
+            nseFiles.delete(accountTag: Self.accountA, key: "kLegacy")
+        }
+        env.facts.mutate {
+            $0.localByKey["kLegacy"]?.verificationEndServerMs = nil
+        }
+
+        let beforeBackfill = await CountdownNSEFiles.offMain {
+            nseFiles.verification(accountTag: Self.accountA, key: "kLegacy")
+        }
+        #expect(beforeBackfill == nil)
+
+        // Pass 2: the runner backfills the missing verification record without re-adding.
+        await env.runner.runPassAndWait()
+
+        let backfilled = await CountdownNSEFiles.offMain {
+            nseFiles.verification(accountTag: Self.accountA, key: "kLegacy")
+        }
+        let record = try #require(backfilled)
+        let pendingAfterPass2 = env.notifications.pendingSnapshot().map { $0.id }
+        #expect(env.notifications.addAttempts == 1)
+        #expect(pendingAfterPass2 == [armedID])
+        #expect(record.accountTag == Self.accountA)
+        #expect(record.key == "kLegacy")
+        #expect(record.conversationID == Self.convA.uuidString)
+        #expect(record.senderID == Self.senderA.uuidString)
+        #expect(record.seq == 12)
+        #expect(record.fireServerMs == endServerMs)
+        #expect(record.endServerMs == endServerMs)
+        #expect(record.serverMinusWallMs == -5_000)
+        #expect(env.facts.localState(for: "kLegacy").verificationEndServerMs == endServerMs)
+
+        // A valid cancel push now matches the backfilled record, writes the mark, and removes the
+        // pending reminder.
+        let nseLock = CountdownEffectLock(lockDirectory: lockDir)
+        let notifications = env.notifications
+        let forwardingRemover = RecordingRemover(onCall: { _, ids in
+            notifications.removePending(identifiers: ids)
+        })
+        let cancelPlan = Self.makePlan(
+            conversation: Self.convA,
+            countdown: .change(targetKey: "kLegacy", sender: Self.senderA, seq: 13, isCancel: true)
+        )
+        await CountdownNSERemoval.remove(
+            for: cancelPlan,
+            accountTag: Self.accountA,
+            nseFiles: nseFiles,
+            lock: nseLock,
+            remover: forwardingRemover,
+            wallNowMs: env.clock.wallNowMs(),
+            deadline: ContinuousClock.now + .seconds(5)
+        )
+
+        let markAfterCancel = await CountdownNSEFiles.offMain {
+            nseFiles.hasMark(accountTag: Self.accountA, key: "kLegacy")
+        }
+        let pendingAfterCancel = env.notifications.pendingSnapshot()
+        #expect(markAfterCancel == true)
+        #expect(forwardingRemover.calls.count == 2)
+        #expect(pendingAfterCancel.isEmpty)
     }
 }

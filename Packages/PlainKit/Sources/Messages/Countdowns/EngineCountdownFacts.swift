@@ -220,6 +220,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 in: db
             )
         }
+        let storeReadFailed = rawStoreResult == nil
         let storeResult = rawStoreResult ?? StoreReadResult()
         hooks.replaceHidden(from: storeResult.foldsByKey)
 
@@ -231,7 +232,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         let accountEffects = await effectsStore.entry(for: accountTag, nowMs: effectsNowMs)
         let signOutOpen = await effectsStore.openSignOutAccountTag(preferred: accountTag)
 
-        let durableLocalRowKeys = Set(storeResult.localByKey.keys)
+        let durableLocalRowKeys: Set<String>? = rawStoreResult.map { Set($0.localByKey.keys) }
         var mergedLocal = storeResult.localByKey
         for key in accountEffects.consumed.keys {
             var local = mergedLocal[key] ?? CountdownLocalState()
@@ -284,6 +285,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             nextRetentionBoundaryMs: storeResult.nextRetentionBoundaryMs,
             pendingCantRemovals: pendingCantRemovals,
             localStateRowKeys: durableLocalRowKeys,
+            storeReadFailed: storeReadFailed,
             nseMarksLoaded: nseFiles != nil
         )
     }

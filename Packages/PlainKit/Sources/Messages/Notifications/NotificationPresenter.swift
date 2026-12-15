@@ -687,4 +687,14 @@ public enum NotificationPresenter {
         )
     }
 }
+
+/// Production pending-reminder remover backed by `UNUserNotificationCenter.current()`.
+public struct SystemCountdownPendingReminderRemover: CountdownPendingReminderRemoving, Sendable {
+    public init() {}
+
+    public func removePending(identifiers: [String]) {
+        guard !identifiers.isEmpty else { return }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+}
 #endif

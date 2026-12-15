@@ -12,6 +12,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   same card changes to the new message and time on the sender's phone and on recipients' (no end,
   no new start). Phones before b77 keep end + start (docs/decisions.md, "Countdowns: a replace
   changes the Live Activity in place").
+- **Tests: `CountdownEffectsPropertyTests` seeded walks hit their 60 s limit under a plain
+  `swift test --filter` (lane `countdown-replace-in-place`, 2026-12-15, not a blocker):** on test
+  Mac 2 the walks time out alone, on origin/dev too (d0e544000), and the cut-off walk then records a
+  MID-SETTLE or ALWAYS issue. Through `scripts/test.sh` (what `scripts/check.sh` runs) they pass.
+  Either the walks' budget or the limit needs a look before anyone reads that issue as a bug.
 - **Server: +5 and Cancel compare the end in microseconds, the start in milliseconds (Codex review,
   lane `fix-countdown-blocked-state`, 2026-12-15, not a blocker):** a change in the end's own
   millisecond can be taken by the server and refused by the phones. Compare in whole

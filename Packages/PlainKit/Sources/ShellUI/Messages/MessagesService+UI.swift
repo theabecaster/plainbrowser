@@ -68,6 +68,11 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var countdownEndTimerDates: [UUID: Date] = [:]
     /// Last expired `runningCountdownEnds` value we already kicked a store refresh for.
     @ObservationIgnored private var countdownExpiredRefreshed: [UUID: Date] = [:]
+    /// The wall clock the countdown start state reads, and the wait of its end timer. Tests move
+    /// both themselves: a countdown that ends "in a quarter second" ended before a loaded Mac
+    /// looked (FLAKY in the merge gate of 2026-12-15).
+    @ObservationIgnored var countdownNow: @MainActor () -> Date = { Date() }
+    @ObservationIgnored var countdownWait: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     @ObservationIgnored private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     private(set) var failure: ChatFailure?
 
@@ -629,7 +634,7 @@ final class MessagesServiceModel: MessagesUIModel {
         countdownCounts[conversation] = (counts.hour + 1, counts.day + 1)
         // Block starting another countdown in this chat right away while this provisional one runs
         // (owner, 2026-12-14); the engine's acked server end refines it once stored.
-        let optimisticEnd = Date().addingTimeInterval(TimeInterval(countdown))
+        let optimisticEnd = countdownNow().addingTimeInterval(TimeInterval(countdown))
         countdownStateGeneration[conversation, default: 0] += 1
         runningCountdownEnds[conversation] = optimisticEnd
         countdownStateSettled.insert(conversation)
@@ -653,7 +658,7 @@ final class MessagesServiceModel: MessagesUIModel {
             if self.countdownCounts[conversation].map({ $0 != freshCounts }) ?? true {
                 self.countdownCounts[conversation] = freshCounts
             }
-            let liveEnd = freshEnd.flatMap { $0 > Date() ? $0 : nil }
+            let liveEnd = freshEnd.flatMap { $0 > self.countdownNow() ? $0 : nil }
             if self.runningCountdownEnds[conversation] != liveEnd {
                 self.runningCountdownEnds[conversation] = liveEnd
             }
@@ -667,15 +672,16 @@ final class MessagesServiceModel: MessagesUIModel {
     private func scheduleCountdownEndTimer(for conversation: UUID, end: Date?) {
         countdownEndTimers.removeValue(forKey: conversation)?.cancel()
         countdownEndTimerDates.removeValue(forKey: conversation)
-        guard let end, end > Date() else { return }
+        guard let end, end > countdownNow() else { return }
         countdownEndTimerDates[conversation] = end
-        let delay = max(0.05, end.timeIntervalSinceNow + 0.05)
+        let delay = max(0.05, end.timeIntervalSince(countdownNow()) + 0.05)
+        let wait = countdownWait
         countdownEndTimers[conversation] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            await wait(delay)
             guard !Task.isCancelled, let self else { return }
             self.countdownEndTimers.removeValue(forKey: conversation)
             self.countdownEndTimerDates.removeValue(forKey: conversation)
-            if let current = self.runningCountdownEnds[conversation], current <= Date() {
+            if let current = self.runningCountdownEnds[conversation], current <= self.countdownNow() {
                 self.runningCountdownEnds[conversation] = nil
             }
             self.countdownClockTick &+= 1
@@ -689,7 +695,7 @@ final class MessagesServiceModel: MessagesUIModel {
     /// chat, 12 a day across chats) have room.
     func canStartCountdown(in conversation: UUID) -> Bool {
         _ = countdownClockTick
-        let now = Date()
+        let now = countdownNow()
         let chat = Self.string(conversation)
         let changeCount = service.messageChangeCount(for: chat)
         if countdownRefreshChanges[conversation] != changeCount {

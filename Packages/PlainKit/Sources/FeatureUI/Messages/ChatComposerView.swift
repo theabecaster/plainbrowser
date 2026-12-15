@@ -16,10 +16,11 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// A message with a countdown of so many seconds (chat-timer-plan §4.1): the hold on Send, or
     /// Send with the + menu's countdown in the tray. Nil where countdowns are not offered.
     var onSendCountdown: ((ComposerMessage, PostCard?, Int) -> Void)?
-    /// Whether a countdown may be put on the next message now (the sender's caps, not in a
-    /// request or an edit): set by the conversation. Without it, neither way in shows.
-    var countdownsAllowed = false {
-        didSet { refreshCountdownWays() }
+    /// Whether a countdown may be put on the next message now, and if not, why: set by the
+    /// conversation. `.unavailable` (a request, a read-only chat): neither way in shows. Someone
+    /// else's running: both stay, dimmed, saying whose and the time left (owner, 2026-12-15).
+    var countdownStart: CountdownStart = .unavailable {
+        didSet { if oldValue != countdownStart { refreshCountdownWays() } }
     }
     /// The countdown picked under + (a chip above the field), until Send or its ×.
     private(set) var pendingCountdown: Int?
@@ -587,18 +588,56 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     /// Hold Send: the presets; a pick sends at once with that countdown. + › Countdown: the same
     /// presets; a pick sits above the field as a chip and Send shows even with nothing typed.
-    /// Gestures are never the only way: + offers it too (docs/ui-reference.md).
+    /// Gestures are never the only way: + offers it too (docs/ui-reference.md). While someone
+    /// else's countdown runs here both stay, dimmed, with one line of state: whose, and its time
+    /// left at the moment the menu opens (owner, 2026-12-15: "simply greyed out").
     private func refreshCountdownWays() {
-        let offered = countdownsAllowed && onSendCountdown != nil && !isEditingMessage && !isReadOnly && attachments.isEmpty
-        sendButton.menu = offered ? UIMenu(title: CountdownWording.countdown, image: UIImage(systemName: "timer"), children: presets { [weak self] seconds in
-            guard let self, self.canSend || !self.trimmed.isEmpty else { return }
+        let offered = countdownStart != .unavailable && onSendCountdown != nil && !isEditingMessage && !isReadOnly && attachments.isEmpty
+        sendButton.menu = offered ? UIMenu(title: CountdownWording.countdown, image: UIImage(systemName: "timer"), children: [
+            // Read as the menu opens, so the time left is the live one.
+            UIDeferredMenuElement.uncached { [weak self] done in done(self?.holdSendElements(at: Date()) ?? []) },
+        ]) : nil
+        sendButton.showsMenuAsPrimaryAction = false
+        attachButton.menu = attachMenu()
+        if countdownStart != .allowed, pendingCountdown != nil { setPendingCountdown(nil) }
+    }
+
+    /// The reason Countdown is dimmed at `now`; nil when it may start.
+    func countdownBlockedLine(at now: Date) -> String? {
+        guard case .othersRunning(let until, let name) = countdownStart else { return nil }
+        return CountdownWording.othersRunning(name: name, remaining: until.timeIntervalSince(now))
+    }
+
+    /// Hold Send's menu at `now`: the presets; dimmed under the reason's line while blocked.
+    func holdSendElements(at now: Date) -> [UIMenuElement] {
+        let pick: (Int) -> Void = { [weak self] seconds in
+            // A menu left open while someone else's started sends nothing as a countdown.
+            guard let self, self.countdownStart == .allowed, self.canSend || !self.trimmed.isEmpty else { return }
             Signposts.signposter.emitEvent(Signposts.messagesCountdownAttach, "hold \(seconds / 60)")
             self.pendingCountdown = seconds
             self.send()
-        }) : nil
-        sendButton.showsMenuAsPrimaryAction = false
-        attachButton.menu = attachMenu()
-        if !offered, pendingCountdown != nil { setPendingCountdown(nil) }
+        }
+        guard let line = countdownBlockedLine(at: now) else { return presets(pick) }
+        let dimmed = presets(pick)
+        for action in dimmed { action.attributes = .disabled }
+        return [UIMenu(title: line, options: .displayInline, children: dimmed)]
+    }
+
+    /// + › Countdown at `now`: the presets; one dimmed row with the reason as its second line
+    /// while blocked.
+    func plusCountdownElement(at now: Date) -> UIMenuElement {
+        let image = UIImage(systemName: "timer")
+        guard let line = countdownBlockedLine(at: now) else {
+            return UIMenu(title: CountdownWording.countdown, image: image, children: presets { [weak self] seconds in
+                guard let self, self.countdownStart == .allowed else { return }
+                Signposts.signposter.emitEvent(Signposts.messagesCountdownAttach, "plus \(seconds / 60)")
+                self.setPendingCountdown(seconds)
+            })
+        }
+        let row = UIAction(title: CountdownWording.countdown, image: image, attributes: .disabled) { _ in }
+        row.subtitle = line
+        row.accessibilityIdentifier = "chat.attach.countdown"
+        return row
     }
 
     private func presets(_ pick: @escaping (Int) -> Void) -> [UIAction] {
@@ -635,12 +674,11 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         actions.append(UIAction(title: MessagesWording.files, image: UIImage(glyph: .files)) { [weak self] _ in self?.onAttach(.files) })
         for action in actions { action.accessibilityIdentifier = "chat.attach.\(action.title.lowercased())" }
         var children: [UIMenuElement] = actions
-        if countdownsAllowed, onSendCountdown != nil, attachments.isEmpty {
-            let menu = UIMenu(title: CountdownWording.countdown, image: UIImage(systemName: "timer"), children: presets { [weak self] seconds in
-                Signposts.signposter.emitEvent(Signposts.messagesCountdownAttach, "plus \(seconds / 60)")
-                self?.setPendingCountdown(seconds)
+        if countdownStart != .unavailable, onSendCountdown != nil, attachments.isEmpty {
+            // Read as the menu opens, so a dimmed row's time left is the live one.
+            children.append(UIDeferredMenuElement.uncached { [weak self] done in
+                done(self.map { [$0.plusCountdownElement(at: Date())] } ?? [])
             })
-            children.append(menu)
         }
         return UIMenu(children: children)
     }

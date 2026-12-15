@@ -273,8 +273,7 @@ protocol MessagesBackend: Sendable {
     func answerCountdown(_ answer: CountdownAnswer?, messageID: String, conversationID: String) async throws
     func changeCountdown(messageID: String, conversationID: String, change: CountdownChange, words: String) async throws
     func countdownNudgeHandles(key: String, conversationID: String) async -> [String]
-    func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int)
-    func runningCountdownEnd(conversationID: String) async -> Date?
+    func runningCountdown(conversationID: String) async -> RunningCountdown?
     func registerActivityToken(_ token: Data?) async
     func countdownCatchingUp() async -> Bool
     func countdownDrainsCompleted() async -> Int
@@ -346,8 +345,7 @@ extension MessagesBackend {
         throw MessagesError.notAllowed
     }
     func countdownNudgeHandles(key: String, conversationID: String) async -> [String] { [] }
-    func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) { (0, 0) }
-    func runningCountdownEnd(conversationID: String) async -> Date? { nil }
+    func runningCountdown(conversationID: String) async -> RunningCountdown? { nil }
     func registerActivityToken(_ token: Data?) async {}
     func countdownCatchingUp() async -> Bool { false }
     func countdownDrainsCompleted() async -> Int { 0 }

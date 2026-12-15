@@ -828,8 +828,11 @@ so two clients never read one signed body two ways:
 build before them ignores (the text shows, the reaction is a reaction). `countdown`
 `{"duration_s": n, "line": u}` on `text` and `card`: `n` an integer 60 to 14,400; `u` (optional)
 the UTF-16 length of the line the sender added at the end of `text` for older builds ("\n⏱ 10
-min"), which a newer build hides only when those units start with "\n⏱". Anything else, or the
-sender's fifth countdown in that chat within 3,600 s of server time, makes only the countdown void.
+min"), which a newer build hides only when those units start with "\n⏱". Anything else, or a
+start while another sender's countdown in that chat still runs (one running per chat, owner
+2026-12-14), makes only the countdown void; a start while the same sender's own runs replaces it
+(owner, 2026-12-15). No hourly or daily count makes a countdown void since 2026-12-15 (builds
+b68 to b75 still void a sender's fifth in an hour in one chat).
 The end is the row's `at` + `n` seconds. `countdown_change` on a `text` that replies to the
 countdown (its reply header names the target and its sender), with no `mentions`:
 `{"target": client id, "add_s": 300}` or `{"target": client id, "cancel": true}`, valid only from

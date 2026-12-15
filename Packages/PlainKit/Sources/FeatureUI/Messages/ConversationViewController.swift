@@ -967,8 +967,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func refreshComposerCountdowns(for summary: ChatSummary? = nil) {
         guard let summary = summary ?? self.summary else { return }
         // Plain Team's chat takes questions only: no countdown (its send would drop it).
-        let countdowns = team == nil && !summary.isReadOnly && !summary.isWaitingForAccept && model.canStartCountdown(in: conversationID)
-        if composer.countdownsAllowed != countdowns { composer.countdownsAllowed = countdowns }
+        let start: CountdownStart = team != nil || summary.isReadOnly || summary.isWaitingForAccept
+            ? .unavailable : model.countdownStart(in: conversationID)
+        if composer.countdownStart != start { composer.countdownStart = start }
     }
 
     private func modelChanged() {
@@ -990,8 +991,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
-        // Countdowns only in a chat that can take them: not a request, not read-only, no
-        // countdown running now (owner, 2026-12-14), and within the sender's caps (§4.1, §14.8 R20).
+        // Countdowns only in a chat that can take them: not a request, not read-only; dimmed with
+        // whose and the time left while someone else's runs (owner, 2026-12-14, 2026-12-15).
         refreshComposerCountdowns(for: summary)
         // A DM whose other side's key change waits: what is sent waits too, and the field says
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).

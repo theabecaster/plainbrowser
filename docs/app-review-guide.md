@@ -187,9 +187,9 @@ review notes:
   those phones arrives passive (list only, no sound), as the HIG asks ("don't use push
   notifications alongside Live Activities for the same updates"). No sound is requested on the
   start; +5, cancel, zero and the end carry no alert at all.
-- **Hard quotas on the server**, whatever a modified app sends: 4 countdowns an hour per sender
-  per chat, 12 a day per sender, 2 running at once per sender, at most 6 starts an hour on any one
-  phone, durations 1 minute to 4 hours, 3 extensions of 5 minutes. Every card ends 15 minutes
+- **Hard quotas on the server**, whatever a modified app sends: one running countdown per chat
+  (a sender's new one replaces their own), 2 running at once per sender, at most 6 starts an hour
+  on any one phone, durations 1 minute to 4 hours, 3 extensions of 5 minutes. Every card ends 15 minutes
   after zero, or at once when the sender cancels or unsends; all are gone within 8 hours.
 - **The person stays in control.** Every card has Can't, which ends it on that phone; the chat
   can be muted (no further cards) and the sender blocked or reported, as for any message. iOS

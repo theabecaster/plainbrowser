@@ -564,10 +564,10 @@ import UserNotifications
         #expect(bareMarks.isEmpty)
     }
 
-    /// §13.3: a chat runs at most one countdown at a time, so a newer countdown push (even from
-    /// the same sender in the same chat at a higher seq before the stored end) writes no mark and
-    /// removes nothing.
-    @Test func newerCountdownRemovesNothing() async throws {
+    /// §13.3, L1 restored (owner, 2026-12-15): a newer countdown push from the same sender in the
+    /// same chat at a higher seq before the stored end replaces theirs: it marks and removes the
+    /// older reminder. An earlier seq or someone else's newer countdown removes nothing.
+    @Test func newerOwnCountdownRemovesTheReplacedReminder() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let nseFiles = CountdownNSEFiles(directory: tempDir)
@@ -591,18 +591,28 @@ import UserNotifications
             for: someoneElse, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
             remover: remover, wallNowMs: baseNowMs, deadline: deadline
         )
+        #expect(remover.calls.isEmpty)
+
         let newer = Self.plan(.countdown(key: "new", durationS: 600, senderTs: 1, sender: Self.sender, seq: 12))
         await CountdownNSERemoval.remove(
             for: newer, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
             remover: remover, wallNowMs: baseNowMs, deadline: deadline
         )
-
         let marks = await CountdownNSEFiles.offMain {
             nseFiles.markedKeys(accountTag: Self.accountTag)
         }
-        let removerCalls = remover.calls
-        #expect(removerCalls.isEmpty)
-        #expect(marks.isEmpty)
+        let id = CountdownNotifications.reminderID(accountTag: Self.accountTag, key: "old")
+        #expect(remover.calls == [[id], [id]])
+        #expect(marks == Set(["old"]))
+    }
+
+    /// The extension's caller runs the removal for a cancel and for a newer countdown (it
+    /// replaces its sender's own), never for a `+5` (Codex review, fix-countdown-blocked-state:
+    /// the caller still let only a cancel through).
+    @Test func presenterRunsRemovalForCancelAndNewerCountdownOnly() {
+        #expect(CountdownNSERemoval.mayRemoveReminders(.change(targetKey: "k", sender: Self.sender, seq: 2, isCancel: true)))
+        #expect(!CountdownNSERemoval.mayRemoveReminders(.change(targetKey: "k", sender: Self.sender, seq: 2, isCancel: false)))
+        #expect(CountdownNSERemoval.mayRemoveReminders(.countdown(key: "n", durationS: 600, senderTs: 1, sender: Self.sender, seq: 3)))
     }
 
     /// S13: In, Late, Can't answer without opening Plain (`options: []`), as Reply does.

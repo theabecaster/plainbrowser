@@ -472,14 +472,19 @@ that bundle's `accepted_at`. A JSON `null` member is the same as an absent one; 
 another case is unknown and ignored, as every unknown member (S20).
 
 **End.** `ends_at` = the countdown message's `accepted_at` + `duration_s` + 300 s per accepted
-extension (at most 3). A valid newer start by the same sender in the same conversation ends the
-older running one (`replaced`) even when the newer is skipped for a quota, so the Lock Screen
-follows the bubbles (a start over the 4-an-hour cap is void on the phones too and replaces nothing).
+extension (at most 3). One countdown runs in a conversation at a time: a start while another
+sender's countdown there still runs is skipped (no row, no push-to-start; the message goes as an
+ordinary one), and a start while the same sender's own runs ends that one (`replaced`, its end
+push at once) and runs instead, so the Lock Screen follows the bubbles (owner, 2026-12-15: "you
+should be able to replace your own countdowns but not others in a group chat"). Both compare in
+whole milliseconds, as the phones do.
 
-**Quotas** (all skip, never refuse): 4 starts an hour per sender per conversation (rolling); 12
-started a day per sender (rolling 24 h); at most 2 running per sender; a recipient device gets at
-most 6 starts an hour (beyond that the countdown is taken without that device); no new start with
-recipients while 8,000 channels are live (Apple allows 10,000 per environment).
+**Quotas** (all skip, never refuse): at most 2 running with cards per sender (a start past it is
+still recorded, card-less, so +5, Cancel and the one-running rule agree with the phones); a
+recipient device gets at most 6 starts an hour (beyond that the countdown is taken without that
+device; this is what bounds a start, Cancel or replace loop on one phone); no new start with
+recipients while 8,000 channels are live (Apple allows 10,000 per environment). No hourly or daily
+cap per sender (owner, 2026-12-15).
 
 **Fan-out.** The push-to-start goes to every device the bundle itself was addressed to, of an
 account other than the sender's, whose account would get a push for a `normal` message now
@@ -1202,7 +1207,7 @@ bundle (protocol §14), so the dedup key answers.
 | DM requests | 1 pending `message` bundle per sender per DM request |
 | Group requests | 5 pending per account from accounts it has not accepted |
 | Pings | 3 a minute and 10 a clock hour per sender per conversation (one message counts once; the minute is checked first and a message it lowers does not count toward the hour); the rest become `normal` (group mentions, 2026-12-09) |
-| Countdowns (tier B) | 4 starts an hour per sender per conversation, 12 a day per sender, 2 running per sender, 6 starts an hour per recipient device, 3 extensions, 8,000 live channels; all skip the countdown, never the message (§5 "Countdowns") |
+| Countdowns (tier B) | one running per conversation (a sender's own is replaced, anyone else's start is skipped), 2 running with cards per sender, 6 starts an hour per recipient device, 3 extensions, 8,000 live channels; all skip the countdown, never the message (§5 "Countdowns") |
 | Typing | 1 request per 3 s per device per conversation |
 | Handle lookups | 60 an hour per account |
 | Start Fresh (§4D) | 3 in 24 hours per account (review accounts exempt) |

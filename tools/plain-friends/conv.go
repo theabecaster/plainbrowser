@@ -107,6 +107,11 @@ type Send struct {
 	Devices    map[proto.ID]*api.Devices   // devices reads made beforehand (team mode); missing ones are read
 	Reply      *proto.Reply
 	RetractSeq *int64
+	// Countdown and CountdownChange ride on the bundle, outside its hash
+	// (api.Bundle); nil for every message but the phone smoke's.
+	Countdown, CountdownChange map[string]any
+	// Result, when set, gets the server's answer to the accepted bundle.
+	Result *api.SendResult
 }
 
 // send seals and posts one bundle, resealing with the same client id
@@ -124,8 +129,12 @@ func (f *Friend) sendAs(ctx context.Context, s Send, client proto.ID) (proto.ID,
 		if err != nil {
 			return client, 0, err
 		}
+		b.Countdown, b.CountdownChange = s.Countdown, s.CountdownChange
 		res, err := f.c.SendBundle(ctx, b)
 		if err == nil {
+			if s.Result != nil {
+				*s.Result = *res
+			}
 			return client, res.Seq, nil
 		}
 		last = err
@@ -299,6 +308,10 @@ func (f *Friend) createDM(ctx context.Context, other proto.ID) (proto.ID, error)
 	cs := f.conv(id)
 	cs.Chain, cs.Seqs, cs.Kind, cs.Members = []proto.State{*next}, []int64{0}, next.Kind, next.Members
 	seq, err := f.c.PostCommit(ctx, id, cb, sig, nil)
+	if err != nil {
+		delete(f.st.Convs, id) // never keep a chain the server did not take
+		return id, err
+	}
 	cs.Seqs[0] = seq
-	return id, err
+	return id, nil
 }

@@ -647,6 +647,18 @@ public enum GroupPhotoResult: Hashable, Sendable {
 /// The Messages interface's data. Reads are cheap and synchronous (the implementation keeps what
 /// the screens show in memory); writes return at once and show optimistically, as the outbox
 /// does. Everything here is main-actor state: the work behind it is the implementation's.
+/// Whether a countdown may start in a chat now, and if not, why: the composer keeps its ways in
+/// and says the reason (owner, 2026-12-15: "nothing shows when I hold the send button").
+nonisolated public enum CountdownStart: Hashable, Sendable {
+    /// Countdowns are not offered here (a model without them): neither way in shows.
+    case unavailable
+    /// Nothing runs here, or this account's own does: a new one replaces it (owner, 2026-12-15).
+    case allowed
+    /// Someone else's countdown runs in this chat until then (one at a time, owner 2026-12-14);
+    /// `name` is theirs (empty when not known yet).
+    case othersRunning(until: Date, name: String)
+}
+
 @MainActor
 public protocol MessagesUIModel: ChatGalleryModel {
     var me: ChatPerson { get }
@@ -724,9 +736,10 @@ public protocol MessagesUIModel: ChatGalleryModel {
     /// A text or card message with a countdown of `countdown` seconds (chat-timer-plan §4.1);
     /// with nothing typed, the text says it ("On in 10 min").
     func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID
-    /// Whether this account may put another countdown in this chat now (its own caps: 4 an hour
-    /// here, 12 a day, §14.8 R20). The composer offers Countdown only when it may.
-    func canStartCountdown(in conversation: UUID) -> Bool
+    /// Whether this account may put another countdown in this chat now, and if not, why: someone
+    /// else's runs here (one's own is replaced by the next, owner 2026-12-15). The composer's
+    /// Countdown is enabled only when it may, and otherwise says whose runs and its time left.
+    func countdownStart(in conversation: UUID) -> CountdownStart
     /// An answer on someone's countdown (nil takes it back), §13.2.
     func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID)
     /// The sender's +5 Min or Cancel Countdown, §13.1.
@@ -842,7 +855,7 @@ extension MessagesUIModel {
     public func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
         send(text: text, mentions: mentions, card: card, replyingTo: replyingTo, in: conversation)
     }
-    public func canStartCountdown(in conversation: UUID) -> Bool { false }
+    public func countdownStart(in conversation: UUID) -> CountdownStart { .unavailable }
     public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {}
     public func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {}
     public var joinAvailable: Bool { false }

@@ -292,6 +292,9 @@ func (f *Friend) profile(ctx context.Context, conv proto.ID) {
 		return
 	}
 	name := persona(f.st.Name).Display
+	if f.display != "" {
+		name = f.display
+	}
 	if name == "" {
 		name = title(f.st.Name)
 	}

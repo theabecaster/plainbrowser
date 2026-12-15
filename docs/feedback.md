@@ -44,6 +44,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Delete my copy too (owner, 2026-12-10):** when a person deletes the Plain Team chat, Plain Team deletes its copy too: the reading log, the AI thread and the device details kept with it, at once. Its backup may hold them up to 7 days longer, as the account-delete sentence says. Blocking alone deletes nothing. Built on branch `tfd-forget` (docs/decisions.md, "Deleting the Plain Team chat deletes Plain Team's copy"). The privacy sentence about deleting the chat awaits his approval: docs/research/team-assistant-next.md §3, draft 5.
 - **Embeddings retrieval, on dev first (owner, 2026-12-10):** approved "Yes, on dev first", behind PLAIN_TEAM_RETRIEVAL=bm25|embed. Dev uses embed; production stays bm25 until he sees the fresh-set number. The cost counts inside the existing dev limit. A fresh, unseen set of at least 300 questions, locked by hash, is measured once at the end. docs/decisions.md, "Plain Team's retrieval".
 - **The assistant knows the whole app (owner, 2026-12-10):** "the assistant must know details about the UI and functionality of the app and answer users questions properly on how to use the app etc plus all the other features i asked you for the assistant". This means: the help covers every user-facing feature and screen of the current app (where each thing is, the exact control names, the steps), mapped from the code; retrieval is measured (the needed article is among the 3 sent) and gated; and every feature gets "how do I" and "where is" eval cases in English and Spanish. Being built on branch `team-friend-design`.
+
+- **Countdown replace: the Live Activity should change in place (owner, 2026-12-15; split out of
+  lane `fix-countdown-blocked-state`):** "if you send a new message with a countdown and you had
+  already sent one that's still running it simply replaces it and it's not a new activity at that
+  point just update the one we had running with the new values". This build ends the old card and
+  starts a new one. Needed: the card, widget, intents, notification service, effects runner and
+  the server channel resolve a card to its replacing countdown, with an update push in place of
+  end and start (docs/decisions.md, "Countdowns: replace your own; no caps").
+- **Server: +5 and Cancel compare the end in microseconds, the start in milliseconds (Codex review,
+  lane `fix-countdown-blocked-state`, 2026-12-15, not a blocker):** a change in the end's own
+  millisecond can be taken by the server and refused by the phones. Compare in whole
+  milliseconds in `applyCountdownChange`, as the start does.
 - **A group read with a position can be lost on a new phone (lane `fix-queue-receipt-waits`, Codex round 1, 2026-12-15, pre-existing):** a positioned group `read` never parks for a message that is not here yet (`MessagesEngine+Apply.swift`, receipt case: `!positioned`); it relies on the reader's position to mark the message read when it comes (`markCoveredRead`). If the reader leaves the group before the message reaches a new phone from the log, the position no longer counts, the receipt's log copy is already seen, and the message can stay on Delivered there. Fix: keep the reader's last position after they leave, or park a positioned read for named messages too. Also polish from the same review: a phone offline past `messagesParkedEffectLife` (61 days) expires parked receipts before its history catch-up, and receipts for cleared messages stay parked (up to 100 copies of the evidence each) until that expiry.
 
 - **Countdowns after TestFlight b70 (owner, 2026-12-14, lane `countdown-activity-v2`):** "tapping
@@ -1120,6 +1132,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 
 ## Done
+
+- **"Nothing shows when I hold the send button and the + button doesn't have a countdown option
+  anymore" (owner, TestFlight b75, 2026-12-15; lane `fix-countdown-blocked-state`, not yet in a
+  build):** he had hit the daily cap and the composer removed both ways in without a word. Done:
+  no daily or hourly cap ("remove the daily limit", "the 4 an hour per chat needs to be removed
+  too"); a new countdown replaces your own running one; while someone else's runs, + › Countdown
+  and Hold Send's presets stay, dimmed, with "Ana · 18:32 left". The in-place Live Activity
+  update on a replace is a follow-up build (docs/decisions.md, "Countdowns: replace your own; no
+  caps").
 
 - **Passkey sign-in blocked under Stolen Device Protection** (owner, 2026-12-14, TestFlight, iPhone Duo, away from home): "it kept showing the Touch ID thing and then the Stolen Device Protection pop-up would come up and not allow me to put in the Touch ID. This is preventing me from using a passkey." Lane `fix-passkey-sdp`. Investigation: no Plain code runs on the web passkey path (WebKit and iOS own the prompt and the SDP sheet), and no Plain prompt starts during it on a regular tab; the facts are in docs/research/notes.md, "Passkeys under Stolen Device Protection". Open until it is known whether Safari does the same on the same site and place. Closed 2026-12-14: it cleared once the owner got home (Stolen Device Protection's familiar-location rule); no Plain cause found in code (docs/research/notes.md).
 - **HIGH, data loss: history writes that fail without a word can lose messages at Sign Out (history-retry-bound Codex review round 2, lead, 2026-12-14; lane `signout-seed-guard`):** three places in the Messages engine end a history pass on a failed write as if it worked. (1) Sign Out's last flush seeds `history_seed` through `seedHistory` (`MessagesEngine+History.swift:464`); a failed seed transaction ends the pass quietly, and the Sign Out leftovers (`MessagesEngine+Account.swift:2375`) keep `history_out` and `history_forget` but not `history_seed`, so the erase can take messages that never reached the log. This is on `dev` too. (2) `rescanDeletions` (`MessagesEngine+History.swift:398`) reports success after a failed write (`applyDeleted` fails, the pass returns true) and resets the read ladder. (3) In `flushForgets` (`MessagesEngine+History.swift:207`) a failed read of `history_forget`, or a server refusal that may pass, counts as success and resets the flush ladder before the forget is done. Fix: Sign Out does not erase while `history_seed` has rows (or carries them in its leftovers); the rescan and the forget read return failure and go through `retryHistoryAfterWriteFailure`; tests make each write fail and check that nothing is erased or counted as done. **Fixed in TestFlight 2612141316 (b64, dev c1d8aa46e):** owner ruling B (2026-12-14): Sign Out finishes and carries the unseeded rows in its sealed leftovers, sent with that account's own token (docs/decisions.md, "Sign Out carries unseeded history in its leftovers"); the rescan and forget failures go through the retry ladder and never reset it.

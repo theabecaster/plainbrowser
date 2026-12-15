@@ -138,16 +138,19 @@ public struct FriendRequest: Identifiable, Hashable, Sendable {
 
 /// One row of the conversation list.
 /// A chat's running countdown as its list row shows it: the countdown message's client id, and
-/// its start and end on this phone's clock.
+/// its start and end on this phone's clock; and its sender's account id (the composer: one's own
+/// is replaced by a new one, someone else's blocks one, owner 2026-12-15).
 public struct RunningCountdown: Hashable, Sendable {
     public var messageID: String
     public var start: Date
     public var end: Date
+    public var sender: String
 
-    public init(messageID: String, start: Date, end: Date) {
+    public init(messageID: String, start: Date, end: Date, sender: String = "") {
         self.messageID = messageID
         self.start = start
         self.end = end
+        self.sender = sender
     }
 }
 

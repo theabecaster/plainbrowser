@@ -8176,6 +8176,17 @@ them is sealed and signed by protocol v1, the same as between two phones. Dev on
   removal. It accepts a device key from any list it ever accepted. A friend accepts an identity
   change or a fork by itself, as a person tapping Accept would, and logs it.
 
+
+## Phone smoke sender (2026-12-15, device-smoke-tooling lane)
+
+`scripts/phone-smoke.sh` needs a sender that scripts can drive. Chosen: a `smoke` mode of
+`tools/plain-friends` (the same Go client of the protocol), not new commands in the running bot
+and not a simulator. The bot runs as a LaunchAgent on test Mac 1 and one state may be served by one
+instance only (a second one stops the first), so commands sent into it would need a control
+channel; a simulator would take a queue slot for minutes. The smoke mode is one short run per
+command on this Mac, its own dev account (`smoke_phone`, handle `@phonesmoke`, taken by itself:
+handles starting with `plain` are the testers command's) and its own state outside the repo. It
+adds the bundle's countdown members (`countdown`, `countdown_change`), which the friends never set.
 ## Messages: safety in the app (2026-12-05, msg-safety lane)
 
 Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §12, §14. Rules:
@@ -15526,7 +15537,9 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
   - **Reason:** deriving `w` directly from `now.Unix()` broke §13.4's one-stamp-one-content
     invariant when two distinct contents were published within the same second, and caused retries
     to mint new stamps for unchanged content.
-- **One running countdown per chat (owner, 2026-12-14).**
+- **One running countdown per chat (owner, 2026-12-14).** Amended 2026-12-15: a sender replaces
+  their own, and the hourly and daily caps are gone ("Countdowns: replace your own; no caps"
+  below). What follows is the 2026-12-14 rule as it shipped in b73 to b75.
   - **Reason (owner):** "if the group chat or DM already has one running then you can't start a new
     one till that one is done."
   - **Rule (replaces L1's same-sender replacement):** walk every countdown of the chat (all
@@ -17528,7 +17541,9 @@ Replaces the "whole rows only" rule on the search sheet:
   putting it back.
 - **Considered:** also removing a sender's older reminder when the same sender starts a newer
   countdown in the chat. Dropped (owner, 2026-12-14): a chat runs one countdown at a time, and the
-  server skips a new start while one runs, so the older reminder is still wanted.
+  server skips a new start while one runs, so the older reminder is still wanted. Taken back
+  2026-12-15 when a sender's new countdown replaces their own ("Countdowns: replace your own; no
+  caps").
 
 ## Pending sign-outs: Keychain item is the durable record, `signouts.json` is an index (2026-12-13, account-session-object)
 
@@ -17719,3 +17734,80 @@ The approved sentence says each question "and the answer shown" go to Plain Team
 
 - **What stays the same:** the maintenance pass and every chats command prune rows past 30 days first; deleting an account still unlinks its rows at once (account `''`); the hourly limits read only the last hour, so 30 days changes nothing there.
 - **Test:** `TestChatRetentionAndDeletion` and `TestChatsCommandsNeverShowAnOldChat` hold a row under 30 days and drop one past it, linked or unlinked.
+
+## Countdowns: replace your own; no caps (owner, 2026-12-15, fix-countdown-blocked-state)
+
+The owner, testing TestFlight b75: "nothing shows when I hold the send button and the + button
+doesn't have a countdown option anymore". He had hit the daily cap, and the composer had simply
+removed both ways in. Then, the same day: "remove the daily limit"; "the 4 an hour per chat needs
+to be removed too"; and "you should be able to replace your own countdowns but not others in a
+group chat. no need for a fancy workflow simply greyed out or a notice will work when another
+person has already set a countdown".
+
+- **Chosen: one running countdown per chat; the sender replaces their own; someone else's dims
+  Countdown.**
+  - **Fold** (`CountdownTimeline.voided`, every phone): a start while another sender's countdown
+    still runs is void (an ordinary message), as since 2026-12-14. A start while the same
+    sender's own runs is kept and replaces it (`replacedBy`, the L1 rule of b68 to b72): the old
+    one's record says "Replaced", its card and reminder end through the effects runner's existing
+    terminal rows, and the new one runs. Where Plain is not running, the notification service
+    removes the replaced one's pending reminder when the new countdown's push comes (same account,
+    chat and sender, a higher `seq`, before the stored end; the cancel path's record, mark and
+    lock), so it never rings at the old zero. A replaced countdown no longer blocks anyone. The same
+    pass runs over this device's unacked own sends, so the replace shows at once.
+  - **Server** (`applyCountdown`): another member's start while one runs is skipped; the
+    sender's own running one is ended as `replaced` (zero job dropped, end push now) and the new
+    one starts its cards. Both phones of one account are one sender.
+  - **Composer:** `countdownStart(in:)` says `.allowed` (nothing runs, or the user's own does),
+    `.othersRunning(until:name:)`, or `.unavailable` (a request, read-only). While someone else's
+    runs, + › Countdown is one dimmed row with the second line "Ana · 18:32 left" and Hold Send
+    shows its presets dimmed under that line (an inline section title), both read when the menu
+    opens (`UIDeferredMenuElement.uncached`), so the time is live. No dialog, no toast, no hint
+    (docs/ui-reference.md: menus dim items at a limit). A chip picked under + goes when someone
+    else's starts.
+  - **Not chosen:** hiding the ways in (the b73 to b75 behaviour the owner could not read); an
+    alert on a tap; "Again at 9:41" for the caps (the caps are gone).
+- **No hourly or daily cap.** Removed: `FixedChoices.messagesCountdownsPerDay`,
+  `MessagesRules.countdownsPerHour` and the fold's cap pass, the server's `StartsPerDay` and
+  `StartsPerChatHour`. **Why they are not needed:** one countdown runs per chat, so a chat never
+  holds more than one ring or card at a time; a start, Cancel or replace loop that would push a
+  new card to a friend each time is bounded on the server by `DeviceStartsPerHour` (6 starts an
+  hour per receiving device; past it the countdown is real but that phone gets no card), and
+  `RunningPerSender` (2 carded at once) bounds one sender across chats. Each message still goes
+  through the ordinary message limits. `countdown_starts` is now written but never read (its
+  `started` column too); its prune moved from 24 hours to 1 hour. A later migration may drop it.
+- **Live Activity on a replace: end + start in this build.** The replaced card ends and the new
+  one starts (a second push-to-start on recipients, counted by `DeviceStartsPerHour`). The
+  owner's later ask, that the same activity change in place to the new countdown, needs the
+  card, widget, intents, NSE, runner and server channel to resolve a card to its replacing
+  countdown; it is split into a follow-up build (lead, 2026-12-15).
+- **Old builds, accepted until testers update** (lead ruling, 2026-12-15; about 10 TestFlight
+  accounts, which update within a day):
+  - **A sender's fifth start in an hour in one chat** (now allowed): b68 to b75 still void it.
+    There it shows as plain text with no ring, reminder or answers, and its pushed card ends at
+    that phone's next full read (at the latest at the server's end push, 15 minutes after zero).
+    If an old phone then starts another while that fifth runs, old phones show it running and
+    their composer waits for it, while updated phones and the server treat it as text.
+  - **An updated sender replaces their own:** b68 to b72 replace too (same rule). On b73 to b75
+    the second start is void: they show it as text and keep the first running until its end. The
+    server has already ended the first's card on them; a local card or a reminder they hold for
+    the first goes on to its zero and settle as for any countdown there (their notification
+    service ignores a newer countdown), so someone who answered In may still get the first's
+    "Now". Nothing outlives that countdown's own settle.
+  - **An updated phone receiving an old sender's start:** old composers never offer a second
+    while one runs (b73 to b75) or replace their own (b68 to b72), which is the same rule.
+- **Known limits (Codex review, 2026-12-15), accepted:**
+  - **History is read by today's rule.** Every phone folds a chat's whole history with the rule
+    it has now. A sender's second start that b73 to b75 voided, or a fifth in an hour that b68 to
+    b75 voided, is now kept on updated phones; if another sender's start came while it ran, that
+    one now reads as void (its ring and answers go, its words stay). Only countdowns from
+    2026-12-09 on exist, and a countdown matters for minutes.
+  - **A card or reminder on a phone where Plain does not run:** the sender's own second phone gets
+    no push for the sender's own messages, so its local card and reminder for a replaced
+    countdown end when Plain next runs there or at that countdown's own zero and settle, as for a
+    cancel today. Recipients' pushed cards end by the server's end push; their reminders by the
+    notification service.
+  - **The server's +5 and Cancel compare in microseconds** (`now.Before(ends_at)`), the start in
+    milliseconds, as before this lane; a change in the end's own millisecond is a sub-millisecond
+    race, left for a follow-up.
+

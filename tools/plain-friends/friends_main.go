@@ -20,6 +20,9 @@ import (
 // main is plain-friends' (the test friends and review mode); plain-team
 // has its own (team_main.go).
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "smoke" {
+		os.Exit(smokeMain(os.Args[2:]))
+	}
 	server := flag.String("server", "https://api.dev.plainbrowser.com", "API base URL")
 	home, _ := os.UserHomeDir()
 	stateDir := flag.String("state", filepath.Join(home, "Library", "Application Support", "plain-friends"), "state directory")

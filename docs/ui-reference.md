@@ -721,6 +721,12 @@ comparison: docs/research/chat-gallery-design.md.
 
 - **On the message, two ways in:** hold Send for the presets (5, 10, 20, 30 min, 1 hour), or
   + › Countdown, whose pick waits above the field as a chip with ×. No custom time, no setting.
+- **One running per chat; your own is replaced** (owner, 2026-12-15): while your own runs,
+  Countdown is offered as usual and a new one replaces it (the old one's record says "Replaced").
+  While someone else's runs, both ways in stay, dimmed, with one line of state and no dialog:
+  + › Countdown is one dimmed row whose second line is "Ana · 18:32 left" (their first name, the
+  time left as the menu opens); Hold Send opens its presets dimmed under the same line. No hourly
+  or daily limit.
 - **The bubble says it:** a thin ring and the time inside the bubble, in the bubble's own ink; "Now"
   at zero (one pulse, a cross-fade under Reduce Motion); the quiet record after 15 minutes.
 - **Answers are one tap:** In, Late, Can't as capsules under someone else's countdown, then faces

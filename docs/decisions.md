@@ -15576,6 +15576,45 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
     an earlier `seq` can carry a later `at`; every earlier-seq start since the cutoff counts, on
     the server and in the fold alike.
 
+## Countdown Live Activity: tap, words, look (2026-12-14, countdown-activity-v2)
+
+Owner, 2026-12-14, after b70; 2026-12-15 on the Duo's outer screen and the answer buttons (quoted
+in docs/feedback.md).
+
+- **A tap opens its chat at the countdown message.** Plain starts one card per countdown, so a card
+  always has one chat; the "several countdowns" list case never arises with today's cards. The card
+  links `plainbrowser://chat?c=<conversation>&m=<message>`; without its record (another account,
+  or a record not written yet) it links `plainbrowser://messages`, the list. Both go through the
+  notification tap's own route, so a cold launch waits for the window and the account, a chat this
+  account does not have opens the list, and the message is revealed and flashed once (earlier pages
+  read until it is there; a page that brings nothing ends the search). Any app may open these
+  links: they do only what a tap in Plain does.
+- **The list row shows a running countdown:** ring and time left in place of the row's time, from
+  the same fold as the bubble, ticking only while a row on screen counts.
+- **The card shows the message.** Up to 32 characters as is
+  (`FixedChoices.messagesCountdownCardLabelMax`: one line of the expanded island on the narrowest
+  iPhone). Longer: Apple's on-device model writes a short version in the app when the countdown is
+  read for its card, once per message and words, never in the widget or the notification
+  extension, never a server model; it is kept with the countdown (`countdown.short_label`) and the
+  card is redrawn. Until then, and whenever the model is unavailable or answers with something too
+  long, the card shows the message cut at a word. The short text follows the message's own
+  privacy rule (Show Previews, Hide). Considered: shortening in the widget (no model there, and
+  the widget never computes words), and always truncating (the owner asked for the model).
+- **The look:** paper by day and Deep Lagoon by night, ink type, a Lagoon ring the system draws on
+  a faint mint track, Coral only at Now; the time is the system's own timer text, so it ticks with
+  no update. The widget mirrors Palette's values in `CountdownCardStyle` (the extension links no
+  UIKit design module).
+- **Narrow islands:** the layout reads `isDynamicIslandLimitedInWidth` (Apple: landscape, iPhone
+  Duo, two activities), never the device. There the time drops its hours field (minutes run past
+  60) and may shrink, but is never cut. The device proof on the Duo's outer screen picks between
+  this and a stacked hours-over-minutes form.
+- **Press feedback on the answer buttons (owner, 2026-12-15: "the tap itself feels like nothing
+  was pressed"; keep the slow change):** a custom button style reads `isPressed`: the capsule sinks
+  to 94% and its fill deepens at touch-down (`FixedChoices.messagesCountdownCardPressScale`,
+  `…PressSeconds`, ui-motion's quick 0.15 s), then the existing slower change to the chosen state
+  runs as before. Whether the system draws `isPressed` on a Lock Screen card, and whether any haptic
+  is possible from the card's intent, is settled only on a device (docs/research/notes.md).
+
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 
 Owner, 2026-12-09, after using "Plain" in another app's share sheet on his phone: "the share

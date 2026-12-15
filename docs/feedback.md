@@ -4,6 +4,20 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Countdowns after TestFlight b70 (owner, 2026-12-14, lane `countdown-activity-v2`):** "tapping
+  the live activity should open the messages with that thread open; if you have multiple ones set
+  then open to messages all threads and show the countdowns in the thread list. … what if there's
+  multiple countdowns in the same thread … [have a] path where if the group chat or DM already has
+  one running then you can't start a new one till that one is done. Also in the live activity put
+  the message; if it's too long use the on-device model to shorten it. And style the live activity
+  with the premium look and feel of the app." Added 2026-12-15: the Duo's outer screen (vertical
+  island) truncates the time; the lock-screen answer buttons feel like nothing was pressed (keep
+  the slow change to the new state). Built on `countdown-activity-v2`: one running countdown per
+  chat (client fold, composer, server skip), the tap opens the chat at the message (one card per
+  countdown, so never the list), the list row shows a running countdown, the card shows the
+  message (shortened on the device past 32 characters), and the restyle with the narrow-island
+  time and the press feedback.
+
 - **Queue self-test: normal teardown signals unchecked pids (lane `engine-followups`, Codex round 2, 2026-12-15, pre-existing):** `stop_all` in `scripts/lib/plain-remote-test.zsh` kills every pid in `$T/pid.*` and `pids` without checking the process is still the test's own; a job that ended long before can have its pid reused by another process. The new SIGKILL watcher checks each pid's command line names the run's folder before it signals; `stop_all` could do the same. Also: `NotificationPictureTests.aSlowFetchLeavesTheRowAsTextOnTime` still waits on `loading.value` without a bound if the loader itself loses a continuation (the time limit then reports, but the test task only ends when the gates open).
 
 - **Gallery pins across an account switch, follow-ups (lane `chat-gallery`, Codex review of the merge fixes, 2026-12-14):** not blockers. `setGalleryPinned` now runs inside the session fence, so a pin or unpin cannot reach the next account's settings. Open: (1) `nextGalleryPinMs()` uses an engine-wide counter, so a pin of account A resuming after account B signed in can advance B's pin clock (B's next pin time shifts; nothing of A's moves to B). (2) The test `galleryUnpinPausedAcrossAccountSwitchDoesNotLeakIntoNextAccount` covers an unpin paused across the switch, not a pin.

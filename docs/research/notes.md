@@ -411,3 +411,18 @@ Apple's documentation (developer.apple.com, ActivityKit and SwiftUI, read 2026-1
   pattern ("1:23:45") or units ("3 minutes, 42 seconds") from the allowed fields and field count.
 - The exact strings these styles draw at each width are not documented: the countdown card's
   narrow-island format is chosen from simulator and device screenshots (countdown-activity-v2).
+
+## On-device model: shortening countdown labels (checked 2026-12-15)
+
+Apple's Foundation Models documentation (developer.apple.com/documentation/foundationmodels,
+read 2026-12-15), for the countdown card's short label (countdown-activity-v2):
+
+- `SystemLanguageModel.isAvailable` is the quick check that the on-device model is ready.
+- `GenerationOptions(samplingMode:temperature:maximumResponseTokens:)`. When the model reaches
+  `maximumResponseTokens` it ends the answer early **without throwing**, so the caller must check
+  the answer's length itself.
+- `LanguageModelError.guardrailViolation` is thrown when the prompt or the answer fails the
+  safety check; `.contextSizeExceeded` when a request exceeds the context window, after which that
+  session stops answering (make a new one).
+- Plain already uses the on-device model only (`FoundationTitleWriter`, "Short tab titles"
+  above); the countdown shortener follows it and falls back to plain truncation.

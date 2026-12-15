@@ -105,8 +105,12 @@ enum CountdownActivityProbe {
         case "two": [answer, mine]
         default: [answer]
         }
-        // Next to whatever real cards' records are there: the probe adds its own, never replaces.
-        var records = CountdownActivityRecords.read()
+        // The widget extension reads the group's real folder (an isolated run's app does not), so
+        // the probe writes there, next to whatever real cards' records are there: it adds its
+        // own, never replaces.
+        let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json")
+        var records = file.flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: $0) } ?? [:]
         var started = 0
         for (index, card) in cards.enumerated() {
             let key = "probe-\(index)-\(UUID().uuidString)"
@@ -116,7 +120,7 @@ enum CountdownActivityProbe {
                 start: now - 120, canAnswer: !card.mine, answer: card.answer, rev: 1, offset: 0, accountTag: accountTag,
                 goingNames: card.going, isMine: card.mine, shortLabel: card.short
             )
-            CountdownActivityRecords.write(records)
+            if let file, let data = try? JSONEncoder().encode(records) { try? data.write(to: file, options: .atomic) }
             let stamp = Int64(ceil(now)) + 60
             let request = CountdownActivityStartRequest(
                 accountTag: accountTag, key: key, endServerMs: endMs, staleWallMs: endMs + 900_000,
@@ -147,7 +151,12 @@ enum CountdownActivityProbe {
             try? await kit.end(cardID: card.id, timestampSeconds: endStamp)
         }
         // The probe's records go with its cards (a real record never has the probe's tag).
-        CountdownActivityRecords.write(CountdownActivityRecords.read().filter { $0.value.accountTag != accountTag })
+        if let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json"),
+           let data = try? Data(contentsOf: file),
+           let all = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data) {
+            let kept = all.filter { $0.value.accountTag != accountTag }
+            if kept.isEmpty { try? FileManager.default.removeItem(at: file) } else if let out = try? JSONEncoder().encode(kept) { try? out.write(to: file, options: .atomic) }
+        }
         let deadline = ContinuousClock.now + .seconds(5)
         var live = await probeLiveCount(in: kit)
         while live > 0, ContinuousClock.now < deadline {

@@ -20,11 +20,12 @@ final class CountdownActivityShotsTests: XCTestCase {
             let mode = appearance == .dark ? "dark" : "light"
             for style in styles {
                 let app = show(style)
-                XCUIDevice.shared.press(.home)
+                // Away from Plain (its own card hides in the island while it is in front).
+                let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+                springboard.activate()
                 settle(2)
                 shot("\(style)-\(mode)-island")
                 // The expanded island: a long press on it, near the top centre.
-                let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
                 springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).press(forDuration: 1.2)
                 settle(1.5)
                 shot("\(style)-\(mode)-expanded")
@@ -35,6 +36,12 @@ final class CountdownActivityShotsTests: XCTestCase {
                 let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.002))
                 top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
                 settle(2)
+                // The system's first-card question sits under the card until answered.
+                let allow = springboard.buttons["Allow"].firstMatch
+                if allow.exists {
+                    allow.tap()
+                    settle(1.5)
+                }
                 shot("\(style)-\(mode)-lock")
                 let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
                 bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))

@@ -73,7 +73,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(firstToast.waitForAbsence(timeout: 8), "the toast hides")
 
         // Opening and closing the gallery again in the same open shows neither removal's toast.
-        tabs.tap()
+        app.openSwitcher()
         XCTAssertTrue(gallery.waitFor(timeout: 3), "the tab gallery opened again")
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(gallery.waitForAbsence(timeout: 3), "the tab gallery closed again")

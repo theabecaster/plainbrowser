@@ -18,7 +18,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Chat Info gallery — covered viewer video page leaves Play available (NEW IN BRANCH, Codex round 3 on lane `chat-gallery`, not fixed):** a viewer video page covered in the live visit while shown clears its picture, but the Play control stays visible/available without a live visit check (`MediaViewerController.swift`). Fix: stop playback, hide Play when covered, and ask the live visit before creating the player.
 
 - **Chat Info:** a group rename by another member while Info is open can be overwritten on close by the untouched initial name (`ChatInfoRows.swift:44–49`, `MessagesSheets.swift:80`); track whether the field was edited before submitting. Found by Codex review indep-14, pre-existing.
-||||||| c839e5ec4
 - **A notification of my own countdown (owner, 2026-12-14, TestFlight 2612142007):** "I keep
   getting a notification of the message from myself." The server never pushes a countdown, a change
   or an answer to the sender's own devices (`server/internal/devices/bundles.go` push targets skip

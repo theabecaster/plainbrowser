@@ -564,12 +564,13 @@ func TestCountdownQuotas(t *testing.T) {
 		}
 		last = k
 	}
-	if r, _, _ := ab.start(ana, atok, 3600); answer(r) != "skipped" {
+	// Nothing runs when the fifth comes: only the hourly cap stops it.
+	cancel(ab, ana, atok, last)
+	if r, k5, _ := ab.start(ana, atok, 3600); answer(r) != "skipped" || e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, k5) != 0 {
 		t.Fatal("a fifth in the hour")
 	}
-	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'running'`, last) != 1 {
-		t.Fatal("a void start replaced the running one")
-	}
+	// ab runs one again for the running-card cap below (the hour's cap held only the fifth).
+	e.exec(`UPDATE countdowns SET state = 'running' WHERE key = $1`, last)
 	// Two running cards per sender: ab's and ac's run; ad2's starts no card (its countdown is
 	// still real for the phones: a card-less row).
 	if r, _, _ := ac.start(ana, atok, 3600); answer(r) != "accepted" {

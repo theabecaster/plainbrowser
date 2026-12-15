@@ -52,6 +52,9 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Wall-clock end of any non-void countdown currently running in each chat (any sender,
     /// including this device's own provisional send; owner, 2026-12-14).
     private var runningCountdownEnds: [UUID: Date] = [:]
+    /// Chats whose `runningCountdownEnds` is the store's answer for the chat as it is now (none
+    /// running included): only until it lands does the loaded window's end stand in.
+    private var countdownStateSettled: Set<UUID> = []
     /// Moves when a running countdown's expiry timer fires, waking composer observers.
     private var countdownClockTick = 0
     /// When the store was last asked for a chat's caps from the composer (at most once a minute).
@@ -626,6 +629,7 @@ final class MessagesServiceModel: MessagesUIModel {
         let optimisticEnd = Date().addingTimeInterval(TimeInterval(countdown))
         countdownStateGeneration[conversation, default: 0] += 1
         runningCountdownEnds[conversation] = optimisticEnd
+        countdownStateSettled.insert(conversation)
         scheduleCountdownEndTimer(for: conversation, end: optimisticEnd)
         return UUID(uuidString: id) ?? UUID()
     }
@@ -635,6 +639,7 @@ final class MessagesServiceModel: MessagesUIModel {
     private func refreshCountdownStartState(for conversation: UUID) {
         let chat = Self.string(conversation)
         countdownRefreshChanges[conversation] = service.messageChangeCount(for: chat)
+        countdownStateSettled.remove(conversation)
         let generation = (countdownStateGeneration[conversation] ?? 0) + 1
         countdownStateGeneration[conversation] = generation
         Task { [weak self] in
@@ -649,6 +654,7 @@ final class MessagesServiceModel: MessagesUIModel {
             if self.runningCountdownEnds[conversation] != liveEnd {
                 self.runningCountdownEnds[conversation] = liveEnd
             }
+            self.countdownStateSettled.insert(conversation)
             self.scheduleCountdownEndTimer(for: conversation, end: liveEnd)
         }
     }
@@ -694,7 +700,7 @@ final class MessagesServiceModel: MessagesUIModel {
         let storedEnd = runningCountdownEnds[conversation]
         // The store's answer, by the exact server offset, decides once it is in; the loaded
         // window's (display clock, 2 s tolerance) only covers the moment before that read lands.
-        let activeEnd: Date? = storedEnd ?? derivedEnd
+        let activeEnd: Date? = countdownStateSettled.contains(conversation) ? storedEnd : (storedEnd ?? derivedEnd)
         if let activeEnd, activeEnd > now {
             if countdownEndTimerDates[conversation] != activeEnd {
                 scheduleCountdownEndTimer(for: conversation, end: activeEnd)

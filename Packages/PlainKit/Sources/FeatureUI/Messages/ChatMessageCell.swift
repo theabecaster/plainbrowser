@@ -225,16 +225,21 @@ final class ChatMessageCell: UICollectionViewCell {
     private var hasSeenView = false
     /// The faces' view when this row has made one (never makes it).
     var seenViewIfLoaded: ChatSeenFacesView? { hasSeenView ? seenView : nil }
-    /// A countdown's parts (chat-timer-plan §4.1), made the first time a row has one.
+    /// A countdown's parts (chat-timer-plan §4.1), made the first time a row has one. The ring
+    /// and the time (or the settled record) are drawn inside the bubble, so they are the
+    /// message's own: they sit in `liftView`, over the bubble and its text and under the
+    /// reactions' pill and any cover, and a hold lifts them with it (owner, 2026-12-15: in the
+    /// row they stayed behind, bare under the blur, while the bubble lifted without them). The
+    /// answers row under the bubble (the capsules, the faces, "+N") is the row's, as the footer.
     private lazy var countdownRing: CountdownRingView = {
         let view = CountdownRingView()
-        body.addSubview(view)
+        liftView.insertSubview(view, aboveSubview: textLabel)
         return view
     }()
     private lazy var countdownTime: UILabel = {
         let label = UILabel()
         label.isAccessibilityElement = false
-        body.addSubview(label)
+        liftView.insertSubview(label, aboveSubview: textLabel)
         return label
     }()
     private var countdownCapsules: [CountdownCapsule] = []
@@ -1486,6 +1491,7 @@ final class ChatMessageCell: UICollectionViewCell {
     var furnitureViews: [UIView] {
         var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerSpinner]
         if hasSeenView { views.append(seenView) }
+        if hasCountdownViews { views += countdownCapsules + [answersButton, countdownMore] }
         for (bubble, label) in editBubbles { views += [bubble, label] }
         return views.filter { !$0.isHidden && $0.superview != nil }
     }
@@ -1496,6 +1502,9 @@ final class ChatMessageCell: UICollectionViewCell {
     /// A short pulse on the bubble a quote jumped to.
     func flash() {
         guard let view = focusView else { return }
+        // Held in a menu, the message is cut to its outline at rest: a pulse would be cut at its
+        // edge (zero reached under the menu). The flip to "Now" says it there.
+        guard liftView.superview === body else { return }
         // Out on `quick`, back on `zoomReturn` (ui-motion §3, the pulse): once, never a loop.
         guard !Motion.prefersCrossfade else { return }
         Motion.animate(Motion.quick) {

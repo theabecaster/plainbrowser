@@ -21,12 +21,37 @@ nonisolated struct ChatFonts: @unchecked Sendable {
     let reaction: UIFont
     /// A mention's words in a bubble (group mentions): the body, semibold.
     let mention: UIFont
+    let italicBody: UIFont
+    let countdown: UIFont
     /// The text's colors, taken on the main actor (the palette is its own), used off it.
     let ownText: UIColor
     let theirText: UIColor
     let quietText: UIColor
     /// A mention in someone else's bubble.
     let mentionText: UIColor
+    /// Prebuilt attribute dictionaries and fixed-line metrics: reused across every measured row
+    /// instead of allocating and bridging a new `[NSAttributedString.Key: Any]` dictionary per row.
+    let ownBodyAttrs: [NSAttributedString.Key: Any]
+    let theirBodyAttrs: [NSAttributedString.Key: Any]
+    let waitingBodyAttrs: [NSAttributedString.Key: Any]
+    let ownEmojiAttrs: [NSAttributedString.Key: Any]
+    let theirEmojiAttrs: [NSAttributedString.Key: Any]
+    let footerAttrs: [NSAttributedString.Key: Any]
+    let footerStrongAttrs: [NSAttributedString.Key: Any]
+    let separatorAttrs: [NSAttributedString.Key: Any]
+    let quoteAuthorAttrs: [NSAttributedString.Key: Any]
+    let quoteAttrs: [NSAttributedString.Key: Any]
+    let cardAuthorAttrs: [NSAttributedString.Key: Any]
+    let cardCaptionAttrs: [NSAttributedString.Key: Any]
+    let cardMetaAttrs: [NSAttributedString.Key: Any]
+    let reactionAttrs: [NSAttributedString.Key: Any]
+    let countdownAttrs: [NSAttributedString.Key: Any]
+    let bodyMinWidth: CGFloat
+    let cardCaptionTwoLineHeight: CGFloat
+    let fileDetailTwoLineHeight: CGFloat
+    let countdownRing: CGFloat
+    let countdownShortWidth: CGFloat
+    let countdownLongWidth: CGFloat
 
     @MainActor
     init(category: UIContentSizeCategory) {
@@ -50,6 +75,34 @@ nonisolated struct ChatFonts: @unchecked Sendable {
         cardMeta = ChatMetrics.font(.footnote, traits: traits)
         reaction = ChatMetrics.font(.footnote, weight: .medium, traits: traits)
         mention = ChatMetrics.font(.body, weight: .semibold, traits: traits)
+        italicBody = body.italic
+        countdown = UIFont.monospacedDigitSystemFont(ofSize: footerStrong.pointSize * 1.15, weight: .semibold)
+        ownBodyAttrs = [.font: body, .foregroundColor: ownText]
+        theirBodyAttrs = [.font: body, .foregroundColor: theirText]
+        waitingBodyAttrs = [.font: italicBody, .foregroundColor: quietText]
+        ownEmojiAttrs = [.font: emoji, .foregroundColor: ownText]
+        theirEmojiAttrs = [.font: emoji, .foregroundColor: theirText]
+        footerAttrs = [.font: footer]
+        footerStrongAttrs = [.font: footerStrong]
+        separatorAttrs = [.font: separator]
+        quoteAuthorAttrs = [.font: quoteAuthor]
+        quoteAttrs = [.font: quote]
+        cardAuthorAttrs = [.font: cardAuthor]
+        cardCaptionAttrs = [.font: cardCaption]
+        cardMetaAttrs = [.font: cardMeta]
+        reactionAttrs = [.font: reaction]
+        countdownAttrs = [.font: countdown]
+        let insets = ChatMetrics.bubbleInsets
+        bodyMinWidth = ceil(body.lineHeight) + insets.top + insets.bottom - insets.left - insets.right
+        cardCaptionTwoLineHeight = ChatMeasurer.height(of: "A\nA", attributes: cardCaptionAttrs, width: .greatestFiniteMagnitude)
+        fileDetailTwoLineHeight = max(
+            ceil(cardMeta.lineHeight * 2),
+            ChatMeasurer.height(of: "X\nX", attributes: cardMetaAttrs, width: .greatestFiniteMagnitude) + 1
+        )
+        countdownRing = ceil(countdown.lineHeight * 0.85)
+        let nowWidth = ceil((CountdownWording.now as NSString).size(withAttributes: countdownAttrs).width)
+        countdownShortWidth = max(ceil(("00:00" as NSString).size(withAttributes: countdownAttrs).width), nowWidth)
+        countdownLongWidth = max(ceil(("0:00:00" as NSString).size(withAttributes: countdownAttrs).width), nowWidth)
     }
 }
 
@@ -128,7 +181,7 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
         // that leads with a handle ("@nba") still says where it is from.
         let namesItself = card.isFallback && Self.authorText(card) == Self.cardKind(card)
         let platformWidth = platformName.isEmpty || namesItself || fonts.category.isAccessibilityCategory
-            ? 0 : ceil((platformName as NSString).size(withAttributes: [.font: fonts.cardMeta]).width)
+            ? 0 : ceil((platformName as NSString).size(withAttributes: fonts.cardMetaAttrs).width)
         platform = CGRect(x: width - Self.padding - platformWidth, y: y, width: platformWidth, height: headerHeight)
         let authorX = mark.maxX + 6
         author = CGRect(x: authorX, y: y, width: max(0, platform.minX - (platformWidth > 0 ? Self.gap : 0) - authorX), height: headerHeight)
@@ -141,9 +194,10 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
             image = CGRect(x: Self.padding, y: y, width: side, height: side)
             if let text = Self.captionText(card) {
                 let textWidth = inner - side - Self.gap
-                let lines = Array(repeating: "A", count: Self.captionLines).joined(separator: "\n")
-                let limit = ChatMeasurer.height(of: lines, font: fonts.cardCaption, width: textWidth)
-                let height = min(side, limit, ChatMeasurer.height(of: text, font: fonts.cardCaption, width: textWidth))
+                let limit = textWidth >= fonts.cardCaption.pointSize * 2
+                    ? fonts.cardCaptionTwoLineHeight
+                    : ChatMeasurer.height(of: "A\nA", attributes: fonts.cardCaptionAttrs, width: textWidth)
+                let height = min(side, limit, ChatMeasurer.height(of: text, attributes: fonts.cardCaptionAttrs, width: textWidth))
                 caption = CGRect(x: Self.padding + side + Self.gap, y: y + ((side - height) / 2).rounded(), width: textWidth, height: height)
             }
             y += side
@@ -158,9 +212,10 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
             y += Self.gap
             // The lines' own height as the text system lays them out (the font's leading between
             // them included: a limit of line heights alone left room for one line only).
-            let lines = Array(repeating: "A", count: Self.captionLines).joined(separator: "\n")
-            let limit = ChatMeasurer.height(of: lines, font: fonts.cardCaption, width: inner)
-            let height = min(limit, ChatMeasurer.height(of: text, font: fonts.cardCaption, width: inner))
+            let limit = inner >= fonts.cardCaption.pointSize * 2
+                ? fonts.cardCaptionTwoLineHeight
+                : ChatMeasurer.height(of: "A\nA", attributes: fonts.cardCaptionAttrs, width: inner)
+            let height = min(limit, ChatMeasurer.height(of: text, attributes: fonts.cardCaptionAttrs, width: inner))
             caption = CGRect(x: Self.padding, y: y, width: inner, height: height)
             y += height
         }
@@ -215,18 +270,20 @@ nonisolated struct ChatMediaLayout: Hashable, Sendable {
             let textWidth = width - pad * 3 - icon
             nameText = file.name
             detailText = MessagesWording.fileDetail(name: file.name, mimeType: file.mimeType, bytes: file.byteSize)
-            let nameHeight = min(ceil(fonts.cardAuthor.lineHeight * 2), ChatMeasurer.height(of: file.name, font: fonts.cardAuthor, width: textWidth))
+            let nameHeight = min(ceil(fonts.cardAuthor.lineHeight * 2), ChatMeasurer.height(of: file.name, attributes: fonts.cardAuthorAttrs, width: textWidth))
             // The line as it shows (`ChatMediaView`): at the largest text sizes it can need two
             // lines, so the size and its unit never truncate (design review, 17-ax3).
             let shownDetail = file.state == .unavailable ? MessagesWording.noLongerAvailable
                 : file.state == .remote ? "↓ " + detailText : detailText
             // Its width on one line, with a point to spare (17-ax3 showed "↓ XLSX · 48…").
-            let detailWidth = ceil((shownDetail as NSString).size(withAttributes: [.font: fonts.cardMeta]).width)
+            let detailWidth = ceil((shownDetail as NSString).size(withAttributes: fonts.cardMetaAttrs).width)
             let detailLines: CGFloat = detailWidth > textWidth - 2 ? 2 : 1
             // Two lines as the text system sets them (line height and leading): a label shows only
             // the lines its frame holds whole, so two bare line heights showed one line.
             let detailHeight = detailLines == 2
-                ? max(ceil(fonts.cardMeta.lineHeight * 2), ChatMeasurer.height(of: "X\nX", font: fonts.cardMeta, width: textWidth) + 1)
+                ? (textWidth >= fonts.cardMeta.pointSize * 2
+                    ? fonts.fileDetailTwoLineHeight
+                    : max(ceil(fonts.cardMeta.lineHeight * 2), ChatMeasurer.height(of: "X\nX", attributes: fonts.cardMetaAttrs, width: textWidth) + 1))
                 : ceil(fonts.cardMeta.lineHeight)
             let inner = max(icon, nameHeight + 2 + detailHeight)
             fileIcon = CGRect(x: pad, y: pad + (inner - icon) / 2, width: icon, height: icon)
@@ -443,10 +500,30 @@ nonisolated struct ChatMeasureCache: @unchecked Sendable {
         let editsShown: Bool
     }
 
+    struct Entry {
+        let isFirst: Bool
+        let afterBubble: Bool
+        let expanded: Bool
+        let editsShown: Bool
+        let layout: ChatRowLayout
+
+        @inline(__always)
+        func matches(row: ChatTimeline.Row, isFirst: Bool, afterBubble: Bool, expanded: Bool, editsShown: Bool) -> Bool {
+            self.isFirst == isFirst && self.afterBubble == afterBubble
+                && self.expanded == expanded && self.editsShown == editsShown
+                && layout.row == row
+        }
+    }
+
     fileprivate(set) var width: CGFloat = 0
     fileprivate(set) var category: UIContentSizeCategory?
     fileprivate(set) var isGroup = false
-    fileprivate(set) var layouts: [Key: ChatRowLayout] = [:]
+    /// Primary store keyed by the 17-byte `RowID` instead of hashing every `ChatMessage` (its
+    /// strings, arrays, cards, and media) three times per arrival. `Entry.matches` still checks
+    /// full `ChatTimeline.Row` equality (which short-circuits in O(1) on unchanged Swift CoW
+    /// strings/arrays). `overflow` handles duplicate `RowID`s if a caller ever passes them.
+    fileprivate(set) var byID: [ChatTimeline.RowID: Entry] = [:]
+    fileprivate(set) var overflow: [Key: ChatRowLayout] = [:]
     /// The rows the last measure had to measure (tests: what a change costs).
     fileprivate(set) var misses = 0
 
@@ -458,16 +535,20 @@ nonisolated struct ChatMeasureCache: @unchecked Sendable {
         self.isGroup = isGroup
     }
 
-    var count: Int { layouts.count }
+    var count: Int { byID.count + overflow.count }
 }
 
 /// Measures rows off the main thread (`messages.md` §8). TextKit's string measuring is safe on
 /// any thread; nothing here touches a view.
 nonisolated enum ChatMeasurer {
     static func height(of text: String, font: UIFont, width: CGFloat) -> CGFloat {
+        height(of: text, attributes: [.font: font], width: width)
+    }
+
+    static func height(of text: String, attributes: [NSAttributedString.Key: Any], width: CGFloat) -> CGFloat {
         ceil((text as NSString).boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font], context: nil
+            attributes: attributes, context: nil
         ).height)
     }
 
@@ -520,31 +601,73 @@ nonisolated enum ChatMeasurer {
             cache = ChatMeasureCache(width: width, category: fonts.category, isGroup: isGroup)
         }
         let capacity = rows.count + FixedChoices.messagesSendTailLimit * 2
-        var kept = [ChatMeasureCache.Key: ChatRowLayout](minimumCapacity: capacity)
+        var kept = [ChatTimeline.RowID: ChatMeasureCache.Entry](minimumCapacity: capacity)
+        var keptOverflow = [ChatMeasureCache.Key: ChatRowLayout]()
         var misses = 0
         var previousWasBubble = false
         var layouts = [ChatRowLayout]()
         layouts.reserveCapacity(capacity)
+        let hasExpanded = !expanded.isEmpty
+        let hasEditsShown = !editsShown.isEmpty
+        let hasPrevOverflow = !cache.overflow.isEmpty
         for (index, row) in rows.enumerated() {
-            let key = ChatMeasureCache.Key(
-                row: row, isFirst: index == 0, afterBubble: previousWasBubble,
-                expanded: row.messageID.map(expanded.contains) ?? false, editsShown: row.messageID.map(editsShown.contains) ?? false
-            )
+            let isFirst = index == 0
+            let afterBubble = previousWasBubble
+            let messageID = (hasExpanded || hasEditsShown) ? row.messageID : nil
+            let isExpanded = hasExpanded && (messageID.map(expanded.contains) ?? false)
+            let isEditsShown = hasEditsShown && (messageID.map(editsShown.contains) ?? false)
+            let id = row.id
             let layout: ChatRowLayout
-            if let known = kept[key] ?? cache.layouts[key] {
-                layout = known
+            if let existing = kept[id] {
+                if existing.matches(row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown) {
+                    layout = existing.layout
+                } else {
+                    let key = ChatMeasureCache.Key(
+                        row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown
+                    )
+                    if let known = keptOverflow[key] {
+                        layout = known
+                    } else if let prev = cache.byID[id],
+                              prev.matches(row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown) {
+                        layout = prev.layout
+                        keptOverflow[key] = layout
+                    } else if hasPrevOverflow, let known = cache.overflow[key] {
+                        layout = known
+                        keptOverflow[key] = layout
+                    } else {
+                        misses += 1
+                        layout = measure(
+                            row, isFirst: isFirst, afterBubble: afterBubble, width: width, isGroup: isGroup, fonts: fonts,
+                            expanded: isExpanded, editsShown: isEditsShown
+                        )
+                        keptOverflow[key] = layout
+                    }
+                }
             } else {
-                misses += 1
-                layout = measure(
-                    row, isFirst: key.isFirst, afterBubble: key.afterBubble, width: width, isGroup: isGroup, fonts: fonts,
-                    expanded: key.expanded, editsShown: key.editsShown
+                if let prev = cache.byID[id],
+                   prev.matches(row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown) {
+                    layout = prev.layout
+                } else if hasPrevOverflow,
+                          let known = cache.overflow[ChatMeasureCache.Key(
+                              row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown
+                          )] {
+                    layout = known
+                } else {
+                    misses += 1
+                    layout = measure(
+                        row, isFirst: isFirst, afterBubble: afterBubble, width: width, isGroup: isGroup, fonts: fonts,
+                        expanded: isExpanded, editsShown: isEditsShown
+                    )
+                }
+                kept[id] = ChatMeasureCache.Entry(
+                    isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown, layout: layout
                 )
             }
-            kept[key] = layout
             layouts.append(layout)
             previousWasBubble = row.isBubble
         }
-        cache.layouts = kept
+        cache.byID = kept
+        cache.overflow = keptOverflow
         cache.misses = misses
         return layouts
     }
@@ -558,25 +681,36 @@ nonisolated enum ChatMeasurer {
         expanded: Set<UUID> = [], editsShown: Set<UUID> = [], cache: inout ChatMeasureCache, updateCache: Bool
     ) -> [ChatRowLayout] {
         let cacheMatches = cache.width == width && cache.category == fonts.category && cache.isGroup == isGroup
+        let hasExpanded = !expanded.isEmpty
+        let hasEditsShown = !editsShown.isEmpty
+        let hasOverflow = cacheMatches && !cache.overflow.isEmpty
         var previousWasBubble = afterBubble
         var isFirst = startsAtFirstRow
         var layouts = [ChatRowLayout]()
         layouts.reserveCapacity(rows.count)
         for row in rows {
-            let key = ChatMeasureCache.Key(
-                row: row, isFirst: isFirst, afterBubble: previousWasBubble,
-                expanded: row.messageID.map(expanded.contains) ?? false, editsShown: row.messageID.map(editsShown.contains) ?? false
-            )
+            let messageID = (hasExpanded || hasEditsShown) ? row.messageID : nil
+            let isExpanded = hasExpanded && (messageID.map(expanded.contains) ?? false)
+            let isEditsShown = hasEditsShown && (messageID.map(editsShown.contains) ?? false)
+            let id = row.id
             let layout: ChatRowLayout
-            if cacheMatches, let known = cache.layouts[key] {
+            if cacheMatches, let prev = cache.byID[id],
+               prev.matches(row: row, isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown) {
+                layout = prev.layout
+            } else if hasOverflow,
+                      let known = cache.overflow[ChatMeasureCache.Key(
+                          row: row, isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown
+                      )] {
                 layout = known
             } else {
                 layout = measure(
-                    row, isFirst: key.isFirst, afterBubble: key.afterBubble, width: width, isGroup: isGroup, fonts: fonts,
-                    expanded: key.expanded, editsShown: key.editsShown
+                    row, isFirst: isFirst, afterBubble: previousWasBubble, width: width, isGroup: isGroup, fonts: fonts,
+                    expanded: isExpanded, editsShown: isEditsShown
                 )
                 if cacheMatches, updateCache {
-                    cache.layouts[key] = layout
+                    cache.byID[id] = ChatMeasureCache.Entry(
+                        isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown, layout: layout
+                    )
                 }
             }
             layouts.append(layout)
@@ -595,9 +729,9 @@ nonisolated enum ChatMeasurer {
         switch row {
         case .separator(_, let text), .notice(_, let text):
             let isNotice = if case .notice = row { true } else { false }
-            let font = isNotice ? fonts.footer : fonts.separator
+            let attrs = isNotice ? fonts.footerAttrs : fonts.separatorAttrs
             let textWidth = width - ChatMetrics.margin * 4
-            let height = Self.height(of: text, font: font, width: textWidth)
+            let height = Self.height(of: text, attributes: attrs, width: textWidth)
             let top: CGFloat = isFirst ? ChatMetrics.m : (isNotice ? ChatMetrics.s : ChatMetrics.l)
             layout.line = CGRect(x: ChatMetrics.margin * 2, y: top, width: textWidth, height: height)
             layout.height = top + height + (isNotice ? ChatMetrics.s : ChatMetrics.xs)
@@ -645,10 +779,9 @@ nonisolated enum ChatMeasurer {
         // Earlier versions above the message, oldest first, quieter (as Messages shows them).
         if editsShown, !message.isCovered, message.isEdited, !message.editHistory.isEmpty {
             let maxText = maxBubble - insets.left - insets.right
+            let editAttrs = own ? fonts.ownBodyAttrs : fonts.theirBodyAttrs
             for version in message.editHistory {
-                let string = NSAttributedString(string: version, attributes: [
-                    .font: fonts.body, .foregroundColor: own ? fonts.ownText : fonts.theirText,
-                ])
+                let string = NSAttributedString(string: version, attributes: editAttrs)
                 let textSize = size(of: string, width: maxText)
                 let bubbleSize = CGSize(width: textSize.width + insets.left + insets.right, height: textSize.height + insets.top + insets.bottom)
                 let frame = place(bubbleSize, at: y)
@@ -683,26 +816,42 @@ nonisolated enum ChatMeasurer {
             if layout.card != nil || layout.media != nil { y += 3 }
             let emojiOnly = !isWaiting && message.quote == nil && message.countdown == nil && shown == nil && ChatMetrics.isEmojiOnly(text)
             layout.isEmojiOnly = emojiOnly
-            let textColor = own ? fonts.ownText : fonts.theirText
-            let attributed = NSMutableAttributedString(string: text, attributes: [
-                .font: emojiOnly ? fonts.emoji : (isWaiting ? fonts.body.italic : fonts.body),
-                .foregroundColor: isWaiting ? fonts.quietText : textColor,
-            ])
+            let baseAttrs: [NSAttributedString.Key: Any] = if emojiOnly {
+                own ? fonts.ownEmojiAttrs : fonts.theirEmojiAttrs
+            } else if isWaiting {
+                fonts.waitingBodyAttrs
+            } else {
+                own ? fonts.ownBodyAttrs : fonts.theirBodyAttrs
+            }
+            let foundLinks: [(range: NSRange, url: URL)]
+            let shownMentions: [MentionDisplay.Span]
             if !isWaiting, !emojiOnly {
-                layout.links = shown?.links ?? links(in: text)
-                for link in layout.links {
-                    attributed.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: link.range)
+                foundLinks = shown?.links ?? links(in: text)
+                shownMentions = shown?.mentions ?? []
+            } else {
+                foundLinks = []
+                shownMentions = []
+            }
+            let attributed: NSAttributedString
+            if foundLinks.isEmpty, shownMentions.isEmpty {
+                attributed = NSAttributedString(string: text, attributes: baseAttrs)
+            } else {
+                let mutable = NSMutableAttributedString(string: text, attributes: baseAttrs)
+                layout.links = foundLinks
+                for link in foundLinks {
+                    mutable.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: link.range)
                 }
-                for span in shown?.mentions ?? [] {
+                for span in shownMentions {
                     guard let mention = message.mentions.first(where: { $0.person.uuidString.lowercased() == span.account.uuidString }) else { continue }
                     // Semibold always; the accent on someone else's bubble (it fails contrast
                     // on the own bubble's ink). No wash, also when it is the user.
-                    attributed.addAttribute(.font, value: fonts.mention, range: span.range)
-                    if !own { attributed.addAttribute(.foregroundColor, value: fonts.mentionText, range: span.range) }
+                    mutable.addAttribute(.font, value: fonts.mention, range: span.range)
+                    if !own { mutable.addAttribute(.foregroundColor, value: fonts.mentionText, range: span.range) }
                     var tapped = mention
                     tapped.range = span.range
                     layout.mentions.append((span.range, tapped))
                 }
+                attributed = mutable
             }
             if !text.isEmpty { layout.attributedText = attributed }
             let maxText = maxBubble - insets.left - insets.right
@@ -718,12 +867,12 @@ nonisolated enum ChatMeasurer {
                     // The quote: a rule, the author, one or two lines of what was said.
                     let quoteText = quote.text ?? MessagesWording.originalGone
                     let quoteInner = maxText - 10
-                    let authorWidth = ceil((quote.author as NSString).size(withAttributes: [.font: fonts.quoteAuthor]).width)
+                    let authorWidth = ceil((quote.author as NSString).size(withAttributes: fonts.quoteAuthorAttrs).width)
                     let authorHeight = ceil(fonts.quoteAuthor.lineHeight)
-                    let bodyHeight = min(ceil(fonts.quote.lineHeight * 2), height(of: quoteText, font: fonts.quote, width: quoteInner))
+                    let bodyHeight = min(ceil(fonts.quote.lineHeight * 2), height(of: quoteText, attributes: fonts.quoteAttrs, width: quoteInner))
                     let bodyWidth = min(quoteInner, ceil((quoteText as NSString).boundingRect(
                         with: CGSize(width: quoteInner, height: bodyHeight + 1), options: [.usesLineFragmentOrigin, .usesFontLeading],
-                        attributes: [.font: fonts.quote], context: nil
+                        attributes: fonts.quoteAttrs, context: nil
                     ).width))
                     let quoteWidth = min(maxText, max(authorWidth, bodyWidth) + 10)
                     contentWidth = max(contentWidth, quoteWidth)
@@ -733,8 +882,7 @@ nonisolated enum ChatMeasurer {
                     top += authorHeight + 1 + bodyHeight + (text.isEmpty ? 0 : 6)
                 }
                 // A bubble is never narrower than it is tall at one line: a pill, not a dot.
-                let minWidth = ceil(fonts.body.lineHeight) + insets.top + insets.bottom - insets.left - insets.right
-                contentWidth = max(contentWidth, minWidth)
+                contentWidth = max(contentWidth, fonts.bodyMinWidth)
                 // A countdown's line under the words (chat-timer-plan §4.1): the bubble fits it.
                 let countdown = message.countdown.map { Self.countdownLine($0, fonts: fonts, maxWidth: maxText) }
                 if let countdown { contentWidth = max(contentWidth, countdown.size.width) }
@@ -771,7 +919,7 @@ nonisolated enum ChatMeasurer {
 
         if !message.reactions.isEmpty, let focus = layout.bubble ?? layout.text ?? layout.media ?? layout.card {
             let text = message.reactions.map { $0.count > 1 ? "\($0.emoji) \($0.count)" : $0.emoji }.joined(separator: "  ")
-            let size = (text as NSString).size(withAttributes: [.font: fonts.reaction])
+            let size = (text as NSString).size(withAttributes: fonts.reactionAttrs)
             let pill = CGSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
             // On the bubble's lower edge, toward the middle of the conversation.
             let x = own ? max(margin, focus.minX - 6) : min(width - margin - pill.width, focus.maxX - pill.width + 6)
@@ -822,12 +970,12 @@ nonisolated enum ChatMeasurer {
         }
         if !footerParts.isEmpty || layout.footerWaits {
             let text = footerParts.joined(separator: " · ")
-            let size = text.isEmpty ? CGSize(width: 0, height: fonts.footerStrong.lineHeight) : (text as NSString).size(withAttributes: [.font: fonts.footerStrong])
+            let size = text.isEmpty ? CGSize(width: 0, height: fonts.footerStrong.lineHeight) : (text as NSString).size(withAttributes: fonts.footerStrongAttrs)
             // The clock's room, before the words.
             let glyph = layout.footerWaits ? ChatRowLayout.footerGlyphSide(fonts) + (text.isEmpty ? 0 : ChatRowLayout.footerGlyphGap) : 0
             let room = width - leading - margin - glyph
             // Too long for one line (large text): it wraps. An action is never cut.
-            let footerHeight = size.width + 12 > room ? height(of: text, font: fonts.footerStrong, width: room) : ceil(size.height)
+            let footerHeight = size.width + 12 > room ? height(of: text, attributes: fonts.footerStrongAttrs, width: room) : ceil(size.height)
             let footerSize = CGSize(width: min(ceil(size.width) + 12, room) + glyph, height: footerHeight)
             var frame = place(footerSize, at: y + 3)
             if !own { frame.origin.x += insets.left }
@@ -845,7 +993,7 @@ nonisolated enum ChatMeasurer {
             let shown = min(message.seenBy.count, FixedChoices.messagesSeenFaces)
             let extra = message.seenBy.count - shown
             let moreText = extra > 0 ? MessagesWording.seenMore(extra) : nil
-            let moreSize = moreText.map { ($0 as NSString).size(withAttributes: [.font: fonts.footerStrong]) } ?? .zero
+            let moreSize = moreText.map { ($0 as NSString).size(withAttributes: fonts.footerStrongAttrs) } ?? .zero
             let moreGap: CGFloat = moreText == nil ? 0 : 4
             let pile = side + CGFloat(shown - 1) * step
             let stripHeight = max(side, ceil(fonts.footerStrong.lineHeight))
@@ -889,26 +1037,22 @@ nonisolated extension ChatRowLayout {
 nonisolated extension ChatMeasurer {
     /// The time's font: the footer's size in monospaced digits, so the line never jumps as it counts.
     static func countdownFont(_ fonts: ChatFonts) -> UIFont {
-        UIFont.monospacedDigitSystemFont(ofSize: fonts.footerStrong.pointSize * 1.15, weight: .semibold)
+        fonts.countdown
     }
 
     /// The line's size: the ring and the widest time it will show (fixed, so ticking never
     /// re-lays the bubble); or, settled, the record.
     static func countdownLine(_ c: ChatCountdown, fonts: ChatFonts, maxWidth: CGFloat, now: Date = Date()) -> (size: CGSize, ring: CGFloat, record: String?) {
-        let font = countdownFont(fonts)
-        let ring = ceil(font.lineHeight * 0.85)
+        let font = fonts.countdown
+        let ring = fonts.countdownRing
         if c.isRunning(at: now) || c.isNow(at: now) {
-            let widest = c.end.timeIntervalSince(c.start) >= 3600 ? "0:00:00" : "00:00"
-            let w = max(
-                ceil((widest as NSString).size(withAttributes: [.font: font]).width),
-                ceil((CountdownWording.now as NSString).size(withAttributes: [.font: font]).width)
-            )
+            let w = c.end.timeIntervalSince(c.start) >= 3600 ? fonts.countdownLongWidth : fonts.countdownShortWidth
             return (CGSize(width: min(maxWidth, ring + ChatRowLayout.countdownRingGap + w), height: ceil(font.lineHeight)), ring, nil)
         }
         let record = CountdownWording.record(c)
         let size = (record as NSString).boundingRect(
             with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: fonts.footer], context: nil
+            attributes: fonts.footerAttrs, context: nil
         )
         return (CGSize(width: min(maxWidth, ceil(size.width)), height: ceil(size.height)), ring, record)
     }
@@ -926,7 +1070,7 @@ nonisolated extension ChatMeasurer {
             var frames: [(CountdownAnswer, CGRect)] = []
             let height = max(ChatRowLayout.capsuleHeight, ceil(fonts.footerStrong.lineHeight) + 12)
             for answer in CountdownAnswer.allCases {
-                let w = ceil((CountdownWording.capsule(answer) as NSString).size(withAttributes: [.font: fonts.footerStrong]).width) + 24
+                let w = ceil((CountdownWording.capsule(answer) as NSString).size(withAttributes: fonts.footerStrongAttrs).width) + 24
                 frames.append((answer, CGRect(x: x, y: top, width: w, height: height)))
                 x += w + ChatRowLayout.capsuleGap
             }
@@ -952,7 +1096,7 @@ nonisolated extension ChatMeasurer {
         let shown = min(c.answers.count, FixedChoices.messagesSeenFaces)
         let extra = c.answers.count - shown
         let moreText = extra > 0 ? MessagesWording.seenMore(extra) : nil
-        let moreSize = moreText.map { ($0 as NSString).size(withAttributes: [.font: fonts.footerStrong]) } ?? .zero
+        let moreSize = moreText.map { ($0 as NSString).size(withAttributes: fonts.footerStrongAttrs) } ?? .zero
         let pile = side + CGFloat(shown - 1) * step
         let rowWidth = pile + (moreText == nil ? 0 : 4 + ceil(moreSize.width))
         let originX = own ? bubble.maxX - rowWidth : bubble.minX

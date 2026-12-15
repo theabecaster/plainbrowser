@@ -588,13 +588,27 @@ nonisolated enum MessagesDates {
 
     /// The day as a separator says it: Today, Yesterday, the weekday within a week, then the date.
     static func day(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        day(
+            date,
+            dayStart: calendar.startOfDay(for: date),
+            nowStart: calendar.startOfDay(for: now),
+            nowYear: calendar.component(.year, from: now),
+            calendar: calendar
+        )
+    }
+
+    /// Same as `day(_:now:calendar:)`, reusing precomputed `dayStart`, `nowStart`, and `nowYear`
+    /// when formatting many separators in one timeline pass.
+    static func day(
+        _ date: Date, dayStart: Date, nowStart: Date, nowYear: Int, calendar: Calendar = .current
+    ) -> String {
+        let days = calendar.dateComponents([.day], from: dayStart, to: nowStart).day ?? 0
         switch days {
         case ...0: return MessagesWording.today
         case 1: return MessagesWording.yesterday
         case 2...6: return weekday.string(from: date)
         default:
-            return calendar.component(.year, from: date) == calendar.component(.year, from: now)
+            return calendar.component(.year, from: date) == nowYear
                 ? monthDay.string(from: date) : full.string(from: date)
         }
     }

@@ -97,7 +97,8 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
             plan.shape = .same
             for i in new.indices {
                 let a = old[i], b = new[i]
-                let seen = ConversationViewController.seenIDs(a) != ConversationViewController.seenIDs(b)
+                let hasSeen = !a.seenFaces.isEmpty || a.seenMoreText != nil || !b.seenFaces.isEmpty || b.seenMoreText != nil
+                let seen = hasSeen && ConversationViewController.seenIDs(a) != ConversationViewController.seenIDs(b)
                 if a.height != b.height || a.cover != b.cover || seen { plan.changedInPlace.append(i) }
                 if seen { plan.seenMoved = true }
                 if (a.keyChange?.isPending == true && b.keyChange?.isPending == false) || (a.footerWaits && !b.footerWaits) {
@@ -108,10 +109,53 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         }
         if new.count > old.count, zip(old, new).allSatisfy({ $0.id == $1.id }) {
             plan.shape = .appended(from: old.count)
+            // Fast path for append (e.g. new send): `old` matches `new[0..<old.count]`, so only the
+            // appended tail can contain fresh messages. Avoid allocating a full `Set(old)` when the
+            // tail is small.
+            if !old.isEmpty {
+                let tailCount = new.count - old.count
+                if tailCount <= 8 {
+                    for i in old.count..<new.count where new[i].id.part == .message {
+                        let id = new[i].id
+                        if !old.contains(where: { $0.id == id }) {
+                            plan.freshCount += 1
+                            plan.freshNewest = id.message
+                            if case .bubble(_, let bubble) = new[i].row, bubble.message.isOwn { plan.freshOwn = id.message }
+                        }
+                    }
+                    return plan
+                }
+            }
+        } else if !old.isEmpty, !new.isEmpty {
+            // Fast path for a sliding window (e.g. 1 message arriving at the 3,000-row cap drops
+            // 1–2 rows from the top, optionally gains a leading day/time separator at `new[0]`,
+            // and appends 1–2 rows at the bottom): verify the shifted overlap without allocating
+            // and hashing a 3,000-element `Set`.
+            let oldWindow = old.prefix(8)
+            for newStart in 0..<min(2, new.count) {
+                let anchorID = new[newStart].id
+                guard let oldStart = oldWindow.firstIndex(where: { $0.id == anchorID }) else { continue }
+                let overlap = old.count - oldStart
+                let tailStart = newStart + overlap
+                let tailCount = new.count - tailStart
+                if overlap > 0, tailStart <= new.count, tailCount <= 8,
+                   zip(old[oldStart...], new[newStart..<tailStart]).allSatisfy({ $0.id == $1.id }) {
+                    for i in tailStart..<new.count where new[i].id.part == .message {
+                        let id = new[i].id
+                        if !old.contains(where: { $0.id == id }) {
+                            plan.freshCount += 1
+                            plan.freshNewest = id.message
+                            if case .bubble(_, let bubble) = new[i].row, bubble.message.isOwn { plan.freshOwn = id.message }
+                        }
+                    }
+                    return plan
+                }
+            }
         }
         // Messages that came in below the first row that stayed (an earlier page comes in above
         // it, and is not counted).
-        let kept = Set(old.lazy.map(\.id))
+        var kept = Set<ChatTimeline.RowID>(minimumCapacity: old.count)
+        for row in old { kept.insert(row.id) }
         // Where the fresh rows begin: after the first row that stayed, by id. The window always
         // holds the oldest message a screen shows (`MessagesThread` leases), so some row stays
         // through any change but one: the screen's anchor gave way (thousands came in at the

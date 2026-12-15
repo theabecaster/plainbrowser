@@ -70,22 +70,80 @@ nonisolated struct ChatTimeline: Sendable {
         messages: [ChatMessage], isGroup: Bool, now: Date, calendar: Calendar = .current,
         retrying: Set<UUID> = [], failedAgain: Set<UUID> = [], acceptName: String? = nil
     ) {
+        guard !messages.isEmpty else { return }
         rows.reserveCapacity(messages.count + messages.count / 8)
         // The user's last message that left (or tried to): its state shows under it. A failed one
         // always shows its line.
         let lastOwn = messages.lastIndex { $0.isOwn && $0.kind == .message }
         // The last message held for an accept says so in words; the ones before it show the clock.
         let lastHeld = messages.lastIndex { $0.isOwn && $0.kind == .message && $0.delivery == .waitingForAccept && $0.notDeliveredTo.isEmpty }
+
+        // Precompute `now`'s day boundary and year once, and cache the active message's calendar
+        // day interval `[dayStart, dayEnd)` + formatted day label so consecutive messages on the
+        // same day check day boundaries with two floating-point comparisons instead of two ICU
+        // `Calendar.isDate(_:inSameDayAs:)` calls per message.
+        let nowStart = calendar.startOfDay(for: now)
+        let nowYear = calendar.component(.year, from: now)
+        let firstInterval = calendar.dateInterval(of: .day, for: messages[0].date)
+        var dayStart = firstInterval?.start.timeIntervalSinceReferenceDate ?? .infinity
+        var dayEnd = firstInterval?.end.timeIntervalSinceReferenceDate ?? -.infinity
+        var dayStartDate = firstInterval?.start
+        var dayLabel: String? = nil
+        var separated = true
         var previous: ChatMessage?
-        for (index, message) in messages.enumerated() {
-            let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
-            let longSilence = previous.map { message.date.timeIntervalSince($0.date) >= FixedChoices.messagesTimeBreakSeconds } ?? false
-            let separated = newDay || longSilence
+
+        for index in messages.indices {
+            let message = messages[index]
             if separated {
+                let label: String
+                if let cached = dayLabel {
+                    label = cached
+                } else {
+                    let built = if let dayStartDate {
+                        MessagesDates.day(message.date, dayStart: dayStartDate, nowStart: nowStart, nowYear: nowYear, calendar: calendar)
+                    } else {
+                        MessagesDates.day(message.date, now: now, calendar: calendar)
+                    }
+                    dayLabel = built
+                    label = built
+                }
                 rows.append(.separator(
-                    RowID(message: message.id, part: .separator), MessagesDates.separator(message.date, now: now, calendar: calendar)
+                    RowID(message: message.id, part: .separator), "\(label) \(MessagesDates.time(message.date))"
                 ))
             }
+
+            // Look ahead once to compute whether `next` starts a new section: `nextSeparated` for
+            // `index` is identical to `separated` for `index + 1` (`isDate(_:inSameDayAs:)` is
+            // symmetric and the time gap is the same).
+            let next = index + 1 < messages.count ? messages[index + 1] : nil
+            let nextSeparated: Bool
+            var nextDayStart = dayStart
+            var nextDayEnd = dayEnd
+            var nextDayStartDate = dayStartDate
+            var nextDayLabel = dayLabel
+            if let next {
+                let nextT = next.date.timeIntervalSinceReferenceDate
+                let nextInSameDay: Bool
+                if dayStartDate != nil && nextT >= dayStart && nextT < dayEnd {
+                    nextInSameDay = true
+                } else if let interval = calendar.dateInterval(of: .day, for: next.date) {
+                    nextDayStart = interval.start.timeIntervalSinceReferenceDate
+                    nextDayEnd = interval.end.timeIntervalSinceReferenceDate
+                    nextDayStartDate = interval.start
+                    nextInSameDay = dayStartDate != nil && nextDayStart == dayStart
+                    if !nextInSameDay { nextDayLabel = nil }
+                } else {
+                    nextInSameDay = calendar.isDate(next.date, inSameDayAs: message.date)
+                    nextDayStart = .infinity
+                    nextDayEnd = -.infinity
+                    nextDayStartDate = nil
+                    nextDayLabel = nil
+                }
+                nextSeparated = !nextInSameDay || next.date.timeIntervalSince(message.date) >= FixedChoices.messagesTimeBreakSeconds
+            } else {
+                nextSeparated = true
+            }
+
             let id = RowID(message: message.id, part: .message)
             switch message.kind {
             case .notice:
@@ -93,12 +151,7 @@ nonisolated struct ChatTimeline: Sendable {
             case .keyChange:
                 rows.append(.keyChange(id, message))
             case .waiting, .message:
-                let next = index + 1 < messages.count ? messages[index + 1] : nil
                 let startsRun = separated || !Self.continues(previous, message)
-                let nextSeparated = next.map { next in
-                    !calendar.isDate(next.date, inSameDayAs: message.date)
-                        || next.date.timeIntervalSince(message.date) >= FixedChoices.messagesTimeBreakSeconds
-                } ?? true
                 let endsRun = nextSeparated || !Self.continues(message, next)
                 var status: Status?
                 if message.isOwn, let delivery = message.delivery {
@@ -122,6 +175,11 @@ nonisolated struct ChatTimeline: Sendable {
                 )))
             }
             previous = message
+            separated = nextSeparated
+            dayStart = nextDayStart
+            dayEnd = nextDayEnd
+            dayStartDate = nextDayStartDate
+            dayLabel = nextDayLabel
         }
     }
 

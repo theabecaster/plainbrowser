@@ -35,10 +35,23 @@ nonisolated enum ChatMetrics {
 
     /// One, two or three emoji and nothing else show large, with no bubble.
     static func isEmojiOnly(_ text: String) -> Bool {
-        guard !text.isEmpty, text.count <= 3 else { return false }
-        return text.allSatisfy { character in
-            character.unicodeScalars.contains { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x238C) }
+        guard let first = text.utf8.first else { return false }
+        // Fast reject for ASCII text: the only emoji starting with an ASCII byte are keycap
+        // sequences (`#`, `*`, `0`...`9` followed by combining scalars), always > 1 UTF-8 byte.
+        if first < 0x80 {
+            let isKeycapBase = (first >= 0x30 && first <= 0x39) || first == 0x23 || first == 0x2A
+            if !isKeycapBase || text.utf8.count == 1 { return false }
         }
+        var count = 0
+        for character in text {
+            count += 1
+            if count > 3 { return false }
+            let isEmoji = character.unicodeScalars.contains {
+                $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x238C)
+            }
+            if !isEmoji { return false }
+        }
+        return count > 0
     }
 }
 

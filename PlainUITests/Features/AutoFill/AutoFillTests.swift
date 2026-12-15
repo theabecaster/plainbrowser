@@ -49,8 +49,8 @@ final class AutoFillTests: XCTestCase {
         let ada = suggestion(in: app)
         XCTAssertTrue(ada.waitFor(timeout: 5), "the suggestion did not show")
         XCTAssertEqual(ada.label, "Fill address, Ada Lovelace")
-        // The keyboard's own bar is untouched.
-        XCTAssertTrue(app.buttons["Done"].exists)
+        // The keyboard's own bar is untouched (a phone's: an iPad's keyboard has no Done bar).
+        if UIDevice.current.userInterfaceIdiom == .phone { XCTAssertTrue(app.buttons["Done"].exists) }
         ada.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { self.value("First name", in: app) == "Ada" }, "the form was not filled")
         XCTAssertEqual(value("Last name", in: app), "Lovelace")
@@ -86,6 +86,7 @@ final class AutoFillTests: XCTestCase {
     /// capsule at its first show"). On the SE the card number's capsule used to land on the name
     /// on card and on Pay.
     func testTheCapsuleLeavesTheFieldAndPayClearFromItsFirstShow() throws {
+        try skipIfDuoRotation()
         let app = try launch(seed: "card")
         open("/checkout-card", in: app)
         let number = field("Card number", in: app)
@@ -393,7 +394,38 @@ final class AutoFillTests: XCTestCase {
 
     /// On a long page the keyboard and its bar cover the fields below the focused one, and a
     /// tap aimed at one of them would land on the keyboard's bar.
-    private func putKeyboardAway(_ app: XCUIApplication) {
+    private func putKeyboardAway(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // An iPad's keyboard has no Done bar, and a swipe on the page leaves it up: its own
+            // Hide key puts it away. Right after typeText it may not stay away: on the simulator
+            // XCTest types through a virtual hardware keyboard, and while UIKit settles from it,
+            // Hide can shrink the keyboard to its shortcut bar with the field still focused, and
+            // UIKit then brings the whole keyboard back by itself (no call from Plain or WebKit;
+            // traced in lane fix-autofill-private-keyboard, 2026-12-14). A tap on the page's text
+            // does not blur the field. So Hide is tapped again, up to three times, until the
+            // keyboard stays down.
+            let keyboard = app.keyboards.firstMatch
+            let hide = app.keyboards.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'hide' OR label BEGINSWITH[c] 'dismiss'")).firstMatch
+            for _ in 0..<3 {
+                guard hide.waitFor(timeout: 5) else { break }
+                hide.tap()
+                // What stays is at most the keyboard's thin bar at the bottom, clear of the fields. A bar shown only for a moment may be missed: then Hide is tapped again.
+                guard waitUntil(timeout: 5, { !keyboard.exists || keyboard.frame.height < 120 }) else { continue }
+                // A check that nothing happens: the keyboard does not come back. A slow Mac only makes it pass.
+                if !waitUntil(timeout: 3, { keyboard.exists && keyboard.frame.height >= 120 }) { return }
+            }
+            XCTFail("the keyboard stayed up after three Hide taps: \(keyboard.frame), keys \(app.keyboards.buttons.allElementsBoundByIndex.map(\.label).prefix(8))", file: file, line: line)
+            return
+        }
+        // A freshly reset simulator's keyboard first shows its slide-to-type introduction over the
+        // keys and the Done bar (iPhone 17, 2026-12-14, lane fix-autofill-private-keyboard).
+        let slide = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Speed up your typing")).firstMatch
+        // Its Continue has no identifier.
+        let close = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == %@", "Continue", "")).firstMatch
+        if slide.exists, close.exists {
+            close.tap()
+            XCTAssertTrue(slide.waitForAbsence(timeout: 5), "the keyboard's introduction stayed", file: file, line: line)
+        }
         let done = app.buttons["Done"].firstMatch
         if done.waitFor(timeout: 2) { done.tap() } else { app.webViews.firstMatch.swipeDown() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForAbsence(timeout: 5))

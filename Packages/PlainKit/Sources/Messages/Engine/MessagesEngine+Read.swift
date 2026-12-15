@@ -75,33 +75,43 @@ extension MessagesEngine {
     /// detached task that calls this: that task does not carry the round's mark, so it would
     /// wait for a round that cannot start until the one awaiting it ends.
     func publishAll() async {
-        publishRequested &+= 1
-        let mine = publishRequested
+        guard !signOutQuarantined, let s = scope else { return }
+        let key = s.key
+        s.publishRequested &+= 1
+        let mine = s.publishRequested
         // The pump runs if it does not: a task started during a round carries the round's mark
         // with it (`Task {}` inherits it) and may call this long after that round and the pump
         // ended. The mark only means "do not wait".
-        if publishPump == nil { publishPump = Task { await self.pumpPublishes() } }
+        if s.publishPump == nil {
+            s.publishPump = Self.$bound.withValue(key) {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    Task { await self.pumpPublishes() }
+                }
+            }
+        }
         if PublishRound.inside { return }
-        await withCheckedContinuation { publishWaiters.append((target: mine, done: $0)) }
+        await withCheckedContinuation { s.publishWaiters.append((target: mine, done: $0)) }
     }
 
     /// The pump of `publishAll`: rounds, one after another, until every call is covered.
     private func pumpPublishes() async {
-        while publishCovered < publishRequested {
-            let target = publishRequested
+        while let s = scope, s.publishCovered < s.publishRequested {
+            let target = s.publishRequested
             await PublishRound.$inside.withValue(true) { await publishOnce() }
-            publishCovered = target
-            let ended = publishWaiters.filter { $0.target <= target }
-            publishWaiters.removeAll { $0.target <= target }
+            guard let s = scope else { return }
+            s.publishCovered = target
+            let ended = s.publishWaiters.filter { $0.target <= target }
+            s.publishWaiters.removeAll { $0.target <= target }
             for waiter in ended { waiter.done.resume() }
         }
-        publishPump = nil
+        scope?.publishPump = nil
     }
 
     /// One round of `publishAll`: one read transaction, then its lists.
     private func publishOnce() async {
-        guard let store, let own else { return }
+        guard !signOutQuarantined, let s = scope, let startStore = s.store, let own = s.own else { return }
         if let hook = publishHook, await hook(.beforeRead) == false { return }
+        guard s.live, !signOutQuarantined, let readStore = s.store, startStore.sameLease(readStore) else { return }
         let me = own.account.uuidString
         let attachments = attachmentsFolder()
         struct Lists: Sendable {
@@ -116,7 +126,7 @@ extension MessagesEngine {
             var keyRowMissing: Set<String> = []
         }
         let waits = waitsSQL()
-        let lists = try? await store.read { db -> Lists in
+        let lists = try? await readStore.read { db -> Lists in
             var out = Lists()
             // Others' Read shows only while this account sends its own (plan §5, M18).
             let receiptsOn = try Self.readReceiptsOn(db)
@@ -161,6 +171,7 @@ extension MessagesEngine {
                         WHERE mc.conversation_id = c.id ORDER BY mc.version DESC, mc.seq DESC LIMIT 1) END AS self_acted_last,
                       m.id AS m_id, m.kind AS m_kind, m.state AS m_state, m.body AS m_body, m.card_title, m.card_caption, m.card_url, m.card_author,
                       m.card_data, m.delivered, m.read, m.client_id AS m_client,
+                      (SELECT CASE WHEN d.void = 0 THEN coalesce(d.line, 0) END FROM countdown d WHERE d.message_id = m.id) AS m_countdown_line,
                       a.account_id AS m_author
                     FROM conversation c
                     LEFT JOIN contact p ON p.id = c.peer_contact_id
@@ -233,7 +244,11 @@ extension MessagesEngine {
                     let kinds = try Int64.fetchAll(db, sql: "SELECT kind FROM attachment WHERE message_id = ? AND kind IN (0, 1)", arguments: [r["m_id"] as Int64])
                     preview = Self.hiddenText(kind: r["m_kind"], marked: lastMarked, attachments: kinds)
                 } else if hasMessage {
-                    preview = Self.previewText(kind: r["m_kind"], state: r["m_state"], body: r["m_body"], cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
+                    // A countdown's words without the line old builds read (§14 G10).
+                    let shownBody = (r["m_body"] as String?).map { body in
+                        (r["m_countdown_line"] as Int64?).map { CountdownBody.display(body, line: $0 == 0 ? nil : Int($0)) } ?? body
+                    }
+                    preview = Self.previewText(kind: r["m_kind"], state: r["m_state"], body: shownBody, cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
                 }
                 let own = (r["m_author"] as String?) == me
                 let waiting = (r["waiting"] as Int64) > 0 || (r["outgoing_request"] as Int64) == 1
@@ -334,26 +349,70 @@ extension MessagesEngine {
         // rows go, a push the extension starts reads that already (Codex code round 6).
         await writeTrustSnapshotIfNeeded()
         // Signed out meanwhile: nothing of that account goes out.
-        guard self.store === store, self.own?.account == own.account else { return }
+        guard s.live, !signOutQuarantined, startStore.sameLease(s.store) else { return }
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))
         emit(.blocked(lists.blocked))
         emit(.unsentCount(lists.unsent))
         publishPhotos(friends: lists.photos)
-        if let key = trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
+        if let key = s.trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
     }
 
-    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
-        guard let store, let own else { return ([], false, 0) }
+    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) {
+        await withSession(orElse: ([], false, 0, nil)) {
+            await loadMessages(conversationID: conversationID, limit: limit)
+        }
+    }
+
+    private func loadMessages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) {
+        guard let store, let own else { return ([], false, 0, nil) }
+        let pageSize = MessagesThread.pageSize
         let me = own.account.uuidString
+        let ownDevice = own.device
+        let accountTag = CountdownAccountTag.make(account: own.account, readingFrom: config.secrets)
+        let journalEntries: [CountdownJournalEntry]
+        if countdownWorkLive, let accountTag, !accountTag.isEmpty, let journal = countdownIntakeJournal {
+            let loaded = try? await journal.entries(for: accountTag)
+            journalEntries = loaded ?? []
+        } else {
+            journalEntries = []
+        }
         let now = nowMs
+        // Countdowns read against server time, shown on this phone's clock (chat-timer-plan §14 G2).
+        let serverNow = serverNowMs
+        let sampledNow = sampledServerNowMs
+        let wallNow = now
+        // HTTP `Date` headers have whole-second resolution, so an in-sync clock naturally differs by
+        // up to ~1 s between responses. Apply the wall-clock shift only when server and wall clocks
+        // genuinely diverge (beyond `CountdownChoices.dueWindowMs`, §13.4's 2 s tolerance) so a
+        // countdown's displayed end never jitters on every response.
+        let skewMs: UInt64 = serverNow >= wallNow ? serverNow - wallNow : wallNow - serverNow
+        let shift: Bool = skewMs > CountdownChoices.dueWindowMs
+        let wall: @Sendable (UInt64) -> UInt64 = { serverMs in
+            guard shift else { return serverMs }
+            if serverMs >= serverNow { return wallNow + (serverMs - serverNow) }
+            return wallNow - min(wallNow, serverNow - serverMs)
+        }
         let attachments = attachmentsFolder()
         let waits = waitsSQL()
-        let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
+        let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) in
             guard let conversation = try Row.fetchOne(
-                db, sql: "SELECT c.id, c.kind, \(waits) AS outgoing_request, max(c.ingest_seq, c.last_seq) AS ingest_seq, c.cleared_seq, c.hides_media FROM conversation c WHERE c.server_id = ?", arguments: [conversationID]
-            ) else { return ([], false, 0) }
+                db,
+                sql: """
+                    SELECT c.id, c.kind, c.state, \(waits) AS outgoing_request, max(c.ingest_seq, c.last_seq) AS ingest_seq, c.cleared_seq, c.hides_media,
+                      EXISTS (SELECT 1 FROM block b JOIN contact p ON p.account_id = b.account_id WHERE p.id = c.peer_contact_id) AS peer_blocked
+                    FROM conversation c WHERE c.server_id = ?
+                    """,
+                arguments: [conversationID]
+            ) else { return ([], false, 0, nil) }
+            // Comment mentions (design §2.1, rule c): a card is a mention card only in an
+            // accepted DM, not a request either way, whose peer is not blocked.
+            let mentionCards = CommentMentionRules.isMentionCard(
+                isDM: (conversation["kind"] as Int64) == 0, isAccepted: (conversation["state"] as Int64) == StoredConversationState.active.rawValue,
+                isRequest: (conversation["outgoing_request"] as Int64) == 1, senderBlocked: (conversation["peer_blocked"] as Int64) == 1
+            )
+            let namesRemoved = mentionCards ? try String.fetchSet(db, sql: "SELECT comment_id FROM comment_mention_removed") : []
             let latest: Int64 = conversation["ingest_seq"]
             let hidesMedia = (conversation["hides_media"] as Int64) == 1
             let hiddenMarks = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [conversationID])
@@ -393,7 +452,7 @@ extension MessagesEngine {
                 notices = (notices.map { ($0, 0) } + keyNotices.map { ($0, 1) })
                     .sorted { ($0.0.sortKey, $0.1) < ($1.0.sortKey, $1.1) }.map { $0.0 }
             }
-            guard !ids.isEmpty || !notices.isEmpty else { return ([], false, latest) }
+            guard !ids.isEmpty || !notices.isEmpty else { return ([], false, latest, nil) }
             let marks = ids.map { _ in "?" }.joined(separator: ",")
             let idArguments = StatementArguments(ids)
 
@@ -422,6 +481,45 @@ extension MessagesEngine {
                 if let shown: String = r["shown"] { leftOut[r["message_id"], default: []].append(shown) }
             }
             let media = try Self.attachments(of: ids, directory: attachments, in: db)
+            // Countdowns on this page (chat-timer-plan §13): the fold for each, and who the people are.
+            let countdowns = try Self.readCountdowns(
+                ids,
+                conversationRow: conversationRow,
+                me: me,
+                ownDevice: ownDevice,
+                accountTag: accountTag,
+                journalEntries: journalEntries,
+                serverNowMs: sampledNow,
+                wallNowMs: wallNow,
+                in: db
+            )
+            // Change messages (+5, cancel) on this page: drawn as a line only when their countdown's
+            // fold accepted them (§13.1); any other stays the reply it is.
+            var changes = [Int64: CountdownChange]()
+            let changeRows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT m.id, m.seq, e.kind, (SELECT t.id FROM message t JOIN contact ta ON ta.id = t.author_id
+                      WHERE t.conversation_id = m.conversation_id AND ta.account_id = e.target_sender AND t.client_id = e.target_client) AS target
+                    FROM message m JOIN contact a ON a.id = m.author_id
+                    JOIN countdown_event e ON e.account = a.account_id AND e.client_id = m.client_id
+                    WHERE m.id IN (\(marks)) AND e.kind IN (1, 2) AND m.seq IS NOT NULL
+                    """,
+                arguments: idArguments
+            )
+            if !changeRows.isEmpty {
+                let targets = try Self.readCountdowns(changeRows.compactMap { $0["target"] as Int64? }, conversationRow: conversationRow, me: me, in: db)
+                for r in changeRows {
+                    guard let target = r["target"] as Int64?, let state = targets[target]?.state,
+                          state.acceptedChanges.contains(UInt64(r["seq"] as Int64)) else { continue }
+                    changes[r["id"]] = (r["kind"] as Int64) == StoredCountdownEvent.extend.rawValue ? .extend : .cancel
+                }
+            }
+            var countdownPeople = [String: MessageItem.Sender]()
+            var countdownMembers = Set<String>()
+            if !countdowns.isEmpty {
+                (countdownPeople, countdownMembers) = try Self.countdownPeople(conversationRow: conversationRow, me: me, in: db)
+            }
             var files = [Int64: (name: String?, state: Int64)]()
             for r in try Row.fetchAll(
                 db, sql: "SELECT message_id, file_name, state FROM attachment WHERE kind = 2 AND message_id IN (\(marks))", arguments: idArguments
@@ -435,7 +533,8 @@ extension MessagesEngine {
                 for r in try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT m.id, m.client_id, m.state, m.kind, m.body, m.card_title, m.card_caption, m.card_url, a.account_id, a.handle, a.display_name
+                        SELECT m.id, m.client_id, m.state, m.kind, m.body, m.card_title, m.card_caption, m.card_url, a.account_id, a.handle, a.display_name,
+                          (SELECT d.line FROM countdown d WHERE d.message_id = m.id AND d.void = 0) AS countdown_line
                         FROM message m JOIN contact a ON a.id = m.author_id WHERE m.id IN (\(replyIDs.map { _ in "?" }.joined(separator: ",")))
                         """,
                     arguments: StatementArguments(replyIDs)
@@ -448,8 +547,10 @@ extension MessagesEngine {
                         messageID: client.uuidString,
                         sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me),
                         text: unsent ? nil : Self.previewText(
-                            kind: r["kind"], state: r["state"], body: r["body"], cardTitle: r["card_title"], cardCaption: r["card_caption"],
-                            cardURL: r["card_url"]
+                            kind: r["kind"], state: r["state"],
+                            // A countdown's words without the line old builds read (chat-timer-plan §14 T21).
+                            body: (r["body"] as String?).map { CountdownBody.display($0, line: (r["countdown_line"] as Int64?).map { Int($0) }) },
+                            cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"]
                         ),
                         isHidden: hidden
                     )
@@ -505,7 +606,7 @@ extension MessagesEngine {
                         } else {
                             content = .unsupported
                         }
-                    case .text: content = .text(body ?? "")
+                    case .text: content = .text(CountdownBody.display(body ?? "", line: countdowns[rowID]?.line))
                     case .card:
                         let extras = (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }
                         let file = files[rowID]
@@ -513,16 +614,19 @@ extension MessagesEngine {
                             content = .unsupported
                             break
                         }
-                        content = .card(
-                            MessageCard(
-                                url: url, title: r["card_title"], caption: r["card_caption"], authorName: r["card_author"], handle: extras?.handle,
-                                isVideo: extras?.video ?? false, durationSeconds: extras?.durationMs.map { Int($0 / 1000) },
-                                imageAspect: extras?.imageAspect, imageThumb: extras?.thumb,
-                                imageFile: file.flatMap { f in f.state == 2 ? f.name.flatMap { attachments?.appending(path: $0) } : nil },
-                                imageUnavailable: file.map { $0.state == 3 || $0.state == 4 } ?? false
-                            ),
-                            text: body
+                        var card = MessageCard(
+                            url: url, title: r["card_title"], caption: r["card_caption"], authorName: r["card_author"], handle: extras?.handle,
+                            isVideo: extras?.video ?? false, durationSeconds: extras?.durationMs.map { Int($0 / 1000) },
+                            imageAspect: extras?.imageAspect, imageThumb: extras?.thumb,
+                            imageFile: file.flatMap { f in f.state == 2 ? f.name.flatMap { attachments?.appending(path: $0) } : nil },
+                            imageUnavailable: file.map { $0.state == 3 || $0.state == 4 } ?? false
                         )
+                        if mentionCards, let target = CommentMentionRules.target(url: url.absoluteString, mention: extras?.cardMention) {
+                            card.commentMention = CommentMentionCard(
+                                page: target.page, nameRemoved: namesRemoved.contains(target.comment.uuidString.lowercased())
+                            )
+                        }
+                        content = .card(card, text: body.map { CountdownBody.display($0, line: countdowns[rowID]?.line) })
                     case .media:
                         let items = media[rowID] ?? []
                         content = items.isEmpty ? .unsupported : .media(items, text: body)
@@ -569,13 +673,19 @@ extension MessagesEngine {
                         )
                         : nil,
                     notDeliveredTo: isMe ? leftOut[rowID] ?? [] : [],
-                    editCount: editCount, editHistory: edits[rowID] ?? [],
+                    editCount: editCount, editHistory: (edits[rowID] ?? []).map { CountdownBody.display($0, line: countdowns[rowID]?.line) },
                     canEdit: isMe && (kind == .text || ((kind == .media || kind == .file) && !(body ?? "").isEmpty))
                         && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits
                         && now - min(now, sentAt) <= MessagesRules.editWindowMs,
                     canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
+                if state != .unsent { items[items.count - 1].countdownChange = changes[rowID] }
+                if state != .unsent, let read = countdowns[rowID] {
+                    items[items.count - 1].countdown = Self.countdownItem(
+                        read, me: me, now: serverNow, sampledNow: sampledNow, wall: wall, people: countdownPeople, members: countdownMembers
+                    )
+                }
                 if state != .unsent, r["mentions"] as String? != nil {
                     items[items.count - 1].mentions = try Self.mentionSpans(
                         stored: r["mentions"], text: body, author: r["author_id"], conversationRow: conversationRow, version: r["membership_version"], in: db
@@ -597,6 +707,15 @@ extension MessagesEngine {
                 }
                 sortKeys.append(r["sort_key"])
             }
+            // Where one page would begin: the first message at or after the page's oldest stored
+            // row (a run of photo changes counts its rows; joins, leaves and key changes count
+            // none, and those before it are left to the read). Only when there is more than a page.
+            var newestPage: String?
+            let pageRows = min(limit, pageSize)
+            if pageRows > 0, rows.count > pageRows {
+                let boundary: Int64 = rows[pageRows - 1]["sort_key"]
+                if let first = sortKeys.firstIndex(where: { $0 >= boundary }) { newestPage = items[first].id }
+            }
             // A group's faces: each member under the last message they read (group-seen). Read
             // Receipts off: nobody's (protocol §9B).
             if (conversation["kind"] as Int64) == 1, receiptsOn, !places.isEmpty {
@@ -617,9 +736,9 @@ extension MessagesEngine {
                 merged += notices[n...].map(\.item)
                 items = merged
             }
-            return (items, hasEarlier, latest)
+            return (items, hasEarlier, latest, newestPage)
         }
-        return page ?? ([], false, 0)
+        return page ?? ([], false, 0, nil)
     }
 
     /// Puts each member's face under the last message in `places` (ascending `seq`) at or before
@@ -766,18 +885,20 @@ extension MessagesEngine {
     /// the queue is read once, then the store again.
     func conversationID(forPushThread thread: String) async -> String? {
         await boot()
-        guard !thread.isEmpty, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return nil }
-        func find() async -> String? {
-            guard let store else { return nil }
-            let ids = (try? await store.read { db in
-                try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
-            }) ?? []
-            return ids.first { ID16(uuidString: $0).map { PushRef.ref(pushSecret: secret, conversation: $0) } == thread }
+        return await withSession(orElse: nil) {
+            guard !thread.isEmpty, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return nil }
+            func find() async -> String? {
+                guard let store else { return nil }
+                let ids = (try? await store.read { db in
+                    try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
+                }) ?? []
+                return ids.first { ID16(uuidString: $0).map { PushRef.ref(pushSecret: secret, conversation: $0) } == thread }
+            }
+            if let found = await find() { return found }
+            guard token != nil, session?.enrolled == true else { return nil }
+            _ = await drainQueue()
+            return await find()
         }
-        if let found = await find() { return found }
-        guard token != nil, session?.enrolled == true else { return nil }
-        _ = await drainQueue()
-        return await find()
     }
 
     /// A notification reply waiting for its conversation (kept in the store, like everything
@@ -796,22 +917,52 @@ extension MessagesEngine {
     /// a connection finds it (`adoptWaitingReplies`). False when there is no store to keep it in.
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool {
         await boot()
-        guard let store else { return false }
-        let now = nowMs
-        // Not stored: false, and the caller says the reply was not sent.
-        let kept = await store.attempt("messages.keepReply") { db -> Bool in
-            if let conversation = conversationID.flatMap(ID16.init(uuidString:)), let id = try db.conversationRowID(conversation) {
-                try Self.appendDraft(text, conversationRow: id, nowMs: now, in: db)
+        return await withSession(orElse: false) {
+            guard let store else { return false }
+            let now = nowMs
+            // Not stored: false, and the caller says the reply was not sent.
+            let kept = await store.attempt("messages.keepReply") { db -> Bool in
+                if let conversation = conversationID.flatMap(ID16.init(uuidString:)), let id = try db.conversationRowID(conversation) {
+                    try Self.appendDraft(text, conversationRow: id, nowMs: now, in: db)
+                    return true
+                }
+                guard !pushThread.isEmpty else { return false }
+                var waiting = try db.engineValue(Self.waitingRepliesKey).flatMap { try? JSONDecoder().decode([WaitingReply].self, from: $0) } ?? []
+                waiting.append(WaitingReply(thread: pushThread, text: text, at: now))
+                try db.setEngineValue(Self.waitingRepliesKey, try JSONEncoder().encode(waiting))
                 return true
             }
-            guard !pushThread.isEmpty else { return false }
-            var waiting = try db.engineValue(Self.waitingRepliesKey).flatMap { try? JSONDecoder().decode([WaitingReply].self, from: $0) } ?? []
-            waiting.append(WaitingReply(thread: pushThread, text: text, at: now))
-            try db.setEngineValue(Self.waitingRepliesKey, try JSONEncoder().encode(waiting))
-            return true
+            if kept == true { await publishAll() }
+            return kept == true
         }
-        if kept == true { await publishAll() }
-        return kept == true
+    }
+
+    /// An inline reply from a notification (notifications §5, review N3, design §14): bound to
+    /// one live session from start to finish. A notification carrying no origin account, or made
+    /// for another account, returns `.stale` at once without sending or keeping a draft.
+    func replyFromNotification(
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+    ) async -> NotificationReplyOutcome {
+        await boot()
+        return await withSession(orElse: .stale) {
+            guard let s = scope, s.live,
+                  let origin = originAccount, !origin.isEmpty,
+                  let account = s.own?.account.uuidString ?? s.stored?.accountID,
+                  origin.caseInsensitiveCompare(account) == .orderedSame
+            else { return .stale }
+            let found: String? = if let direct { direct } else { await conversationID(forPushThread: pushThread) }
+            guard s.live else { return .stale }
+            if let found {
+                let now = Date()
+                let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
+                if await send(OutgoingMessage(text: text), id: id, sentAt: now, conversationID: found) {
+                    guard s.live else { return .stale }
+                    return await sendDueNow(within: seconds) ? .sent : .queued
+                }
+            }
+            guard s.live else { return .stale }
+            return await keepNotificationReply(text, conversationID: found, pushThread: pushThread) ? .keptAsDraft(conversationID: found) : .notKept
+        }
     }
 
     /// Replies kept for a conversation not known yet become its draft once it is here (after a

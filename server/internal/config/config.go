@@ -37,6 +37,13 @@ type Config struct {
 	DatabaseURL string
 	// DBMaxConns caps the pool.
 	DBMaxConns int32
+	// CountdownPublishConcurrency caps how many countdown publish calls may
+	// hold a dedicated pooled connection across an outside APNs call (up to
+	// 10 s each) at once. Default is max(1, min(DBMaxConns/4, DBMaxConns-2))
+	// (5 at the default DBMaxConns of 20), and overrides are validated as
+	// 1 to DBMaxConns-2 so the scheduler's job-lock connection plus at least
+	// one normal query always keep headroom.
+	CountdownPublishConcurrency int
 	// RateKey keys the HMAC of source addresses (auth §11). At least 32 bytes.
 	RateKey []byte
 	// TrustProxyHeader says whether X-Real-IP is set by a trusted edge
@@ -135,12 +142,6 @@ type Config struct {
 	ReportAlertEmail string
 	// ReportAlerts are the alert mail's pace and the auto-hold rule.
 	ReportAlerts ReportAlerts
-	// ModNotices is PLAIN_MOD_NOTICES (docs/research/mod-notices-design.md
-	// §12): "off" (the default: the app's notices routes answer 404 and no
-	// push or email goes), "routes" (the four routes answer), or "all" (the
-	// routes, the account push and the ban emails). Decisions are recorded
-	// whatever it says.
-	ModNotices string
 	// Review holds App Review's sign-ins (docs/decisions.md, "App Review:
 	// the review accounts"): PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_CODE for
 	// the reviewer, PLAIN_REVIEW_TEAM_EMAIL and PLAIN_REVIEW_TEAM_CODE for
@@ -259,6 +260,18 @@ type APNs struct {
 	Key *ecdsa.PrivateKey
 }
 
+// DefaultCountdownPublishConcurrency returns the default cap on concurrent
+// countdown publish calls for a pool of maxConns:
+// max(1, min(maxConns/4, maxConns-2)) (5 at the default DBMaxConns of 20).
+// Each in-flight publish call holds one dedicated pooled connection for its
+// session advisory lock across an outside APNs call (up to 10 s), and the job
+// scheduler holds one connection for its job advisory lock, so capping publish
+// concurrency at most maxConns-2 (and a quarter of the pool by default) leaves
+// headroom for the scheduler plus normal HTTP traffic and message delivery.
+func DefaultCountdownPublishConcurrency(maxConns int32) int {
+	return max(1, min(int(maxConns)/4, int(maxConns)-2))
+}
+
 // Getenv is os.Getenv's shape, injected for tests.
 type Getenv func(string) string
 
@@ -300,6 +313,16 @@ func Load(get Getenv) (Config, error) {
 			errs = append(errs, "PLAIN_DB_MAX_CONNS must be 4 to 500")
 		} else {
 			c.DBMaxConns = int32(n)
+		}
+	}
+	maxPublish := int(c.DBMaxConns) - 2
+	c.CountdownPublishConcurrency = DefaultCountdownPublishConcurrency(c.DBMaxConns)
+	if v := get("PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxPublish {
+			errs = append(errs, fmt.Sprintf("PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY must be 1 to %d (at most PLAIN_DB_MAX_CONNS-2)", maxPublish))
+		} else {
+			c.CountdownPublishConcurrency = n
 		}
 	}
 	if v := get("PLAIN_SHUTDOWN_GRACE_S"); v != "" {
@@ -481,14 +504,6 @@ func Load(get Getenv) (Config, error) {
 		} else {
 			c.ReportAlerts.HoldReporters = n
 		}
-	}
-	switch v := strings.TrimSpace(get("PLAIN_MOD_NOTICES")); v {
-	case "", "off":
-		c.ModNotices = "off"
-	case "routes", "all":
-		c.ModNotices = v
-	default:
-		errs = append(errs, "PLAIN_MOD_NOTICES must be off, routes or all")
 	}
 	review, reviewErrs := loadReview(get, c.WebHost)
 	c.Review = review

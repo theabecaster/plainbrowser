@@ -145,6 +145,35 @@ extension Wire {
         /// The bundle hash, base64url SHA-256; the server recomputes it (`hash_mismatch`).
         public let hash: B64
         public let envelopes: [BundleEnvelope]
+        /// Countdowns, tier B (docs/messages-api.md "Countdowns", chat-timer-plan §5.3): what the
+        /// server may know of a countdown this bundle starts or changes, outside the hash. Never
+        /// the words. Absent when the bundle carries none; a server without countdowns ignores it.
+        public var countdown: CountdownStart?
+        public var countdownChange: CountdownChange?
+
+        public struct CountdownStart: Wire.Model {
+            public let key: String
+            public let durationS: UInt64
+            public init(key: String, durationS: UInt64) {
+                self.key = key
+                self.durationS = durationS
+            }
+            enum CodingKeys: String, CodingKey { case key, durationS = "duration_s" }
+        }
+
+        public struct CountdownChange: Wire.Model {
+            public let key: String
+            public let addS: UInt64?
+            public let cancel: Bool?
+            public let unsend: Bool?
+            public init(key: String, addS: UInt64? = nil, cancel: Bool? = nil, unsend: Bool? = nil) {
+                self.key = key
+                self.addS = addS
+                self.cancel = cancel
+                self.unsend = unsend
+            }
+            enum CodingKeys: String, CodingKey { case key, addS = "add_s", cancel, unsend }
+        }
 
         /// Builds the body and its hash from the hash input.
         public init(_ input: BundleHashInput) throws {
@@ -180,6 +209,7 @@ extension Wire {
         enum CodingKeys: String, CodingKey {
             case clientID = "client_id", conversationID = "conversation_id", membershipVersion = "membership_version",
                  membershipHash = "membership_hash", excluded, retractSeq = "retract_seq", hash, envelopes
+            case countdown, countdownChange = "countdown_change"
         }
     }
 

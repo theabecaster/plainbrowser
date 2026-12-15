@@ -31,6 +31,9 @@ public final class WebViewPool {
     public var onMemoryWarning: (() -> Void)?
     /// Page loads a tap on a link or form started (`noteTappedNavigation`).
     public internal(set) var tappedNavigations = 0
+    /// Back and Forward in a page on screen (the buttons, the keys, the history menu, the page's
+    /// edge swipe), never a restore: a mention row's tap waiting meanwhile gives way to them.
+    public internal(set) var historyNavigations = 0
 
     /// The size of a page pane when the tab is not attached: the shell sets it to its main pane's
     /// size. Attached tabs use their container's bounds. Desktop or mobile is decided from it when
@@ -266,6 +269,8 @@ public final class WebViewPool {
     ///     `dataStore`): its own, so profiles never share cookies or logins.
     ///   - iconDatabases: each profile's database, where its site icons are stored; nil keeps
     ///     icons in memory only.
+    ///   - iconNotices: where Clear History and Data posts the site icons' pair
+    ///     (`FaviconService.storedIconsWillClear`): `.default` in the app, a test's own center.
     ///   - allowsSyntheticPresses: whether presses a page dispatched itself count for the link
     ///     menu (`UserScripts.trustCheck`). Nil reads the launch argument (off outside UI tests);
     ///     the package tests pass true to press with `dispatchEvent`.
@@ -291,6 +296,7 @@ public final class WebViewPool {
         hiddenItems: any HiddenItemsStore = InMemoryHiddenItemsStore(),
         translator: (any PageTranslator)? = nil,
         iconDatabases: FaviconService.Databases? = nil,
+        iconNotices: NotificationCenter = .default,
         allowsSyntheticPresses: Bool? = nil,
         widePanesGetDesktop: Bool = EngineChoices.widePanesGetDesktopSites(on: UIDevice.current.userInterfaceIdiom),
         sessionCookies: @escaping (WKWebsiteDataStore) -> SessionCookieKeeper? = { AppWebsiteData.sessionCookies(for: $0) }
@@ -298,7 +304,7 @@ public final class WebViewPool {
         self.widePanesGetDesktop = widePanesGetDesktop
         self.sessionCookies = sessionCookies
         self.allowsSyntheticPresses = allowsSyntheticPresses ?? UserScripts.allowsSyntheticPresses
-        favicons = FaviconService(databases: iconDatabases)
+        favicons = FaviconService(databases: iconDatabases, notices: iconNotices)
         self.translator = translator
         self.passkeysEnabled = passkeysEnabled
         signInScripts = passkeysEnabled ? nil : SignInScripts()
@@ -2098,7 +2104,8 @@ public final class WebViewPool {
         slot.lastUse = tick()
         slots[child.id] = slot
         child.tier = .live
-        host.pool(self, didOpen: child, from: opener)
+        let ticket = gate.replaying ? gate.ticket : host.popupPaneTicket(for: opener)
+        host.pool(self, didOpen: child, from: opener, ticket: ticket)
         enforceTiers()
         return webView
     }

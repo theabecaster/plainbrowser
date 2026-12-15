@@ -225,7 +225,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Env != "dev" || c.Addr != "127.0.0.1:8080" || c.DBMaxConns != 20 || len(c.RateKey) != 32 || c.TrustProxyHeader {
+	if c.Env != "dev" || c.Addr != "127.0.0.1:8080" || c.DBMaxConns != 20 || c.CountdownPublishConcurrency != 5 || len(c.RateKey) != 32 || c.TrustProxyHeader {
 		t.Fatalf("defaults: %+v", c)
 	}
 }
@@ -530,37 +530,81 @@ func TestReportAlertSettings(t *testing.T) {
 	}
 }
 
-// PLAIN_MOD_NOTICES: unset or "off" is off, "routes" and "all" pass through
-// (surrounding space trimmed), anything else is refused by name without the
-// value, in dev and prod alike.
-func TestModNotices(t *testing.T) {
-	dev := func(v *string) map[string]string {
+func TestModNoticesVariableIsIgnored(t *testing.T) {
+	dev := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	prod := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
+	for _, base := range []map[string]string{dev, prod} {
+		if _, err := Load(env(base)); err != nil {
+			t.Fatalf("%s unset: %v", base["PLAIN_ENV"], err)
+		}
+		for _, v := range []string{"off", "routes", "all", "bad-value"} {
+			m := map[string]string{}
+			for k, x := range base {
+				m[k] = x
+			}
+			m["PLAIN_MOD_NOTICES"] = v
+			if _, err := Load(env(m)); err != nil {
+				t.Errorf("%s PLAIN_MOD_NOTICES=%q: %v", base["PLAIN_ENV"], v, err)
+			}
+		}
+	}
+}
+
+func TestCountdownPublishConcurrency(t *testing.T) {
+	base := func(extra map[string]string) map[string]string {
 		m := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
-		if v != nil {
-			m["PLAIN_MOD_NOTICES"] = *v
+		for k, v := range extra {
+			m[k] = v
 		}
 		return m
 	}
-	prod := func(v *string) map[string]string {
-		m := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
-		if v != nil {
-			m["PLAIN_MOD_NOTICES"] = *v
+	for _, tc := range []struct {
+		maxConns string
+		want     int
+	}{
+		{"", 5},
+		{"4", 1},
+		{"7", 1},
+		{"8", 2},
+		{"12", 3},
+		{"40", 10},
+	} {
+		extra := map[string]string{}
+		if tc.maxConns != "" {
+			extra["PLAIN_DB_MAX_CONNS"] = tc.maxConns
 		}
-		return m
+		c, err := Load(env(base(extra)))
+		if err != nil || c.CountdownPublishConcurrency != tc.want {
+			t.Fatalf("maxConns=%q: got %d err=%v, want %d", tc.maxConns, c.CountdownPublishConcurrency, err, tc.want)
+		}
 	}
-	str := func(s string) *string { return &s }
-	for _, build := range []func(*string) map[string]string{dev, prod} {
-		for in, want := range map[*string]string{nil: "off", str(""): "off", str("off"): "off", str("routes"): "routes", str(" all "): "all"} {
-			c, err := Load(env(build(in)))
-			if err != nil || c.ModNotices != want {
-				t.Fatalf("%v: %q %v, want %q", in, c.ModNotices, err, want)
-			}
-		}
-		for _, bad := range []string{"on", "ALL", "secret-x"} {
-			_, err := Load(env(build(&bad)))
-			if err == nil || !strings.Contains(err.Error(), "PLAIN_MOD_NOTICES") || strings.Contains(err.Error(), "secret") {
-				t.Fatalf("%q: %v", bad, err)
-			}
+	c, err := Load(env(base(map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "3"})))
+	if err != nil || c.CountdownPublishConcurrency != 3 {
+		t.Fatalf("override 3: got %d err=%v", c.CountdownPublishConcurrency, err)
+	}
+	c, err = Load(env(base(map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "18"})))
+	if err != nil || c.CountdownPublishConcurrency != 18 {
+		t.Fatalf("override 18: got %d err=%v", c.CountdownPublishConcurrency, err)
+	}
+	c, err = Load(env(base(map[string]string{"PLAIN_DB_MAX_CONNS": "4", "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "2"})))
+	if err != nil || c.CountdownPublishConcurrency != 2 {
+		t.Fatalf("override 2 with maxConns=4: got %d err=%v", c.CountdownPublishConcurrency, err)
+	}
+	for _, tc := range []struct {
+		over map[string]string
+		want string
+	}{
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "0"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "-1"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "19"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "20"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_DB_MAX_CONNS": "4", "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "3"}, "1 to 2 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_DB_MAX_CONNS": "4", "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "4"}, "1 to 2 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "many"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+	} {
+		_, err := Load(env(base(tc.over)))
+		if err == nil || !strings.Contains(err.Error(), "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY") || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: got %v, want substring %q", tc.over, err, tc.want)
 		}
 	}
 }

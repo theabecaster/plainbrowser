@@ -181,8 +181,21 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 			case mistake:
 				logNote += ": mistake: " + res.Note
 			}
-			return e.logRowIn(ctx, tx, "comments "+verb, res.Author, nil, rule, logNote)
+			if err := e.logRowIn(ctx, tx, "comments "+verb, res.Author, nil, rule, logNote); err != nil {
+				return err
+			}
+			return e.moveFields(ctx, tx, id, res, rule, silentFlag)
 		}}
+	if e.op != nil {
+		// A hold that changed nothing writes no row of its own: the op's row,
+		// in the same transaction.
+		t.Unmoved = func(ctx context.Context, tx pgx.Tx, res *comments.Result) error {
+			if err := e.recordOp(ctx, tx, "comments "+verb, nil, nil, false); err != nil {
+				return err
+			}
+			return e.moveFields(ctx, tx, id, res, rule, silentFlag)
+		}
+	}
 	var res *comments.Result
 	switch verb {
 	case "hold":
@@ -230,6 +243,26 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 		line += "  (" + res.Note + ")"
 	}
 	e.printf("%s\n", line)
+	return nil
+}
+
+// moveFields are a comment move's members of its --json object, as its
+// transaction leaves them.
+func (e *Env) moveFields(ctx context.Context, tx pgx.Tx, id ids.ID, res *comments.Result, rule *int, silent bool) error {
+	if e.op == nil {
+		return nil
+	}
+	dec, err := decisionIn(ctx, tx, res.Event, false)
+	if err != nil {
+		return err
+	}
+	var note any
+	if res.Note != "" {
+		note = res.Note
+	}
+	e.set(map[string]any{
+		"comment":  map[string]any{"id": id, "state": res.State, "rule": rule, "silent": silent, "author": res.Author},
+		"decision": dec, "note": note})
 	return nil
 }
 
@@ -283,6 +316,10 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 			e.printf("    Text: %s\n", devices.Safe(*body))
 		} else {
 			e.printf("    Text: (none)\n")
+		}
+		if err := e.printMentions(ctx, "    Mentions", `SELECT m.account_id::text, a.handle, m.s, m.l, m.name
+			FROM comment_mentions m LEFT JOIN accounts a ON a.id = m.account_id WHERE m.comment_id = $1 ORDER BY m.s`, id); err != nil {
+			return nil, err
 		}
 		return parent, nil
 	}
@@ -425,6 +462,10 @@ func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 		}
 	}
 	e.printf("Text when reported: %s\n", devices.Safe(r.Body))
+	if err := e.printMentions(ctx, "Mentions when reported", `SELECT x->>'account_id', x->>'handle', (x->>'s')::int, (x->>'l')::int, x->>'name'
+		FROM comment_reports r, jsonb_array_elements(r.mentions_copy) x WHERE r.id = $1 ORDER BY (x->>'s')::int`, r.ID); err != nil {
+		return err
+	}
 	if e.ReadOnly {
 		return nil
 	}
@@ -464,4 +505,40 @@ func (e *Env) commentReportForBan(ctx context.Context, id string, account ids.ID
 		return nil, fmt.Errorf("refused: the reported comment was not written by that account. Nothing changed")
 	}
 	return &auth.Evidence{ID: r.ID, Reporter: r.Reporter, Received: r.Created}, nil
+}
+
+// printMentions prints a comment's mentions (docs/research/comment-mentions-design.md
+// §4): each account, its handle, the range of the words it covers and the
+// name readers were shown, so a spoofed name keeps the account it targeted.
+// The query returns account id, handle, s, l and name. Nothing when none.
+func (e *Env) printMentions(ctx context.Context, label, query string, id ids.ID) error {
+	rows, err := e.Pool.Query(ctx, query, id)
+	if err != nil {
+		return err
+	}
+	type mention struct {
+		account      string
+		handle, name *string
+		s, l         int
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (mention, error) {
+		var m mention
+		err := row.Scan(&m.account, &m.handle, &m.s, &m.l, &m.name)
+		return m, err
+	})
+	if err != nil || len(list) == 0 {
+		return err
+	}
+	e.printf("%s:\n", label)
+	for _, m := range list {
+		handle, name := "deleted account", "(no name: the handle)"
+		if m.handle != nil {
+			handle = "@" + *m.handle
+		}
+		if m.name != nil {
+			name = "\u201c" + devices.Safe(*m.name) + "\u201d"
+		}
+		e.printf("  %s  %s  shown as %s  (units %d+%d)\n", handle, m.account, name, m.s, m.l)
+	}
+	return nil
 }

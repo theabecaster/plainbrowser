@@ -2,6 +2,8 @@
 import BrowserCore
 import DesignSystem
 import Messages
+import MessagesCore
+import PerfSignposts
 import Observation
 import UIKit
 
@@ -223,6 +225,49 @@ final class ChatMessageCell: UICollectionViewCell {
     private var hasSeenView = false
     /// The faces' view when this row has made one (never makes it).
     var seenViewIfLoaded: ChatSeenFacesView? { hasSeenView ? seenView : nil }
+    /// A countdown's parts (chat-timer-plan §4.1), made the first time a row has one.
+    private lazy var countdownRing: CountdownRingView = {
+        let view = CountdownRingView()
+        body.addSubview(view)
+        return view
+    }()
+    private lazy var countdownTime: UILabel = {
+        let label = UILabel()
+        label.isAccessibilityElement = false
+        body.addSubview(label)
+        return label
+    }()
+    private var countdownCapsules: [CountdownCapsule] = []
+    private var countdownFaces: [CountdownFaceView] = []
+    /// The faces sit in one button whose menu is Answers (names by answer; a recipient changes
+    /// theirs there), as the seen faces open "Seen by".
+    private lazy var answersButton: UIButton = {
+        let button = UIButton(type: .custom)
+        button.showsMenuAsPrimaryAction = true
+        button.menu = UIMenu(title: CountdownWording.answers, children: [
+            UIDeferredMenuElement.uncached { [weak self] done in done(self?.answersMenu?() ?? []) },
+        ])
+        button.accessibilityIdentifier = "chat.countdown.answers"
+        body.addSubview(button)
+        return button
+    }()
+    /// The Answers menu's items, from the conversation.
+    var answersMenu: (() -> [UIMenuElement])?
+    private lazy var countdownMore: UILabel = {
+        let label = UILabel()
+        label.textColor = Palette.inkSecondary
+        body.addSubview(label)
+        return label
+    }()
+    private var hasCountdownViews = false
+    /// The message whose capsules were showing: an answer turns them into faces in place, in a
+    /// crossfade (ui-motion §4.2: the content changes, the place does not).
+    private var capsulesShownFor: UUID?
+    /// The countdown shown, and whether its time already said "Now" (the flip plays once).
+    private(set) var countdown: ChatCountdown?
+    private var countdownSaidNow = false
+    /// What VoiceOver hears around the countdown's own words, which change as it counts (§14 A1).
+    private var spokenAround: (before: [String], after: [String])?
     /// The cover is moving between the message's size and its own (`beginCover`, `beginReveal`):
     /// a reconfigure leaves its frame to the transition.
     private var coverHeld = false
@@ -295,6 +340,12 @@ final class ChatMessageCell: UICollectionViewCell {
         }
         // A row reused as a separator or a notice never shows the last bubble's faces.
         if hasSeenView { seenView.clear() }
+        countdown = nil
+        countdownSaidNow = false
+        // A flip cut short by reuse never leaves the time invisible.
+        countdownTime.layer.removeAllAnimations()
+        countdownTime.alpha = 1
+        capsulesShownFor = nil
         // A row reused as a separator or a notice never shows the last bubble's spinner.
         footerSpinner.stopAnimating()
         footerGlyph.isHidden = true
@@ -330,6 +381,7 @@ final class ChatMessageCell: UICollectionViewCell {
 
         guard case .bubble(_, let bubble) = layout.row else {
             coverHeld = false
+            coverPending = false
             moveID = nil
             endRevealClip()
             heldChrome = []
@@ -439,6 +491,11 @@ final class ChatMessageCell: UICollectionViewCell {
                 if !moving { coverView.frame = placed(frame) }
                 coverView.setGlyphShown(true)
                 holdContent()
+                // Hold the drawn outline until the off-main covered layout arrives and `beginCover`
+                // starts the close: the cancelled reveal's completion can fire first and must not
+                // snap `coverView.frame` out to `coveredInPlace`.
+                moveID = nil
+                coverPending = true
             }
             if !coverHeld {
                 coverView.frame = placed(frame)
@@ -558,6 +615,7 @@ final class ChatMessageCell: UICollectionViewCell {
         } else if hasSeenView {
             seenView.clear()
         }
+        showCountdown(message, layout: layout, fonts: fonts, own: own)
         // A message that did not leave is dimmed: it is not in the conversation yet.
         let failed = bubble.status == .failed || bubble.status == .failedAgain
         // Lightly: its text keeps its contrast, and the red line under it says what happened.
@@ -599,6 +657,18 @@ final class ChatMessageCell: UICollectionViewCell {
         spoken.append(layout.time ?? "")
         if let footer = layout.footerSpoken ?? layout.footerText { spoken.append(footer) }
         if let seen = MessagesWording.seenBy(message.seenBy) { spoken.append(seen) }
+        // A countdown (§14 A1): where it stands and who answered; its actions are the
+        // conversation's (`ConversationViewController.countdownActions`).
+        spokenAround = nil
+        if let c = message.countdown {
+            let now = Date()
+            var after: [String] = []
+            let answers = CountdownWording.answersSpoken(c)
+            if !answers.isEmpty { after.append(answers) }
+            if let mine = c.myAnswer { after.append(CountdownWording.yourAnswer(mine)) }
+            spokenAround = (spoken, after)
+            spoken += [CountdownWording.spoken(c, at: now)] + after
+        }
         accessibilityLabel = spoken.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
     }
@@ -649,8 +719,9 @@ final class ChatMessageCell: UICollectionViewCell {
     /// outline (`holdShapeForMove`) while the cover's tint lifts off in a short crossfade
     /// (`Motion.suggestionFade`, the two contents of one place). One motion, nothing after it.
     func beginReveal() {
-        guard hasCoverView, layout?.cover != nil, !coverPending else { return }
+        guard hasCoverView, layout?.cover != nil else { return }
         coverHeld = true
+        coverPending = false
         revealing = true
         holdChrome()
         // A cover still closing (Hide Again a moment ago) opens again from where it is drawn,
@@ -1070,7 +1141,7 @@ final class ChatMessageCell: UICollectionViewCell {
     // MARK: Hit testing
 
     /// What a touch at `point` (in the cell) is on.
-    enum Part { case card, bubble, quote, footer, link(URL), mention(ChatMention), media(ChatMediaView.Part), cover, none }
+    enum Part { case card, bubble, quote, footer, link(URL), mention(ChatMention), media(ChatMediaView.Part), cover, countdownAnswer(CountdownAnswer), none }
 
     /// Where the message itself is drawn in the cell (its card, photos or bubble), as placed:
     /// what a menu about the message points at.
@@ -1096,12 +1167,19 @@ final class ChatMessageCell: UICollectionViewCell {
             if part != .none { return .media(part) }
         }
         if !quoteText.isHidden, quoteAuthor.frame.union(quoteText.frame).insetBy(dx: -10, dy: -6).contains(inBody) { return .quote }
+        // A capsule answers; its target is 44 pt tall whatever its drawn height.
+        for capsule in countdownCapsules where !capsule.isHidden {
+            let extra = max(0, (44 - capsule.frame.height) / 2)
+            if capsule.frame.insetBy(dx: -2, dy: -extra).contains(inBody) { return .countdownAnswer(capsule.answer) }
+        }
         if !textLabel.isHidden, textLabel.frame.insetBy(dx: -12, dy: -8).contains(inBody) {
             let inText = body.convert(inBody, to: textLabel)
             if let mention = mention(at: inText) { return .mention(mention) }
             if let url = link(at: inText) { return .link(url) }
             return .bubble
         }
+        // The countdown's ring, time and record are the bubble too (Neon review B #11).
+        if !countdownTime.isHidden, countdownTime.frame.union(countdownRing.frame).insetBy(dx: -12, dy: -8).contains(inBody) { return .bubble }
         return .none
     }
 
@@ -1196,6 +1274,170 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// The caption's bubble, when a message with photos has one (a lifted message shows both).
     var captionView: UIView? { layout?.media != nil && layout?.bubble != nil ? bubbleView : nil }
+
+    // MARK: Countdowns (chat-timer-plan §4.1)
+
+    private func showCountdown(_ message: ChatMessage, layout: ChatRowLayout, fonts: ChatFonts, own: Bool) {
+        let c = coverShows ? nil : message.countdown
+        countdown = c
+        guard let c, let line = layout.countdownLine else {
+            if hasCountdownViews {
+                countdownRing.isHidden = true
+                countdownTime.isHidden = true
+                countdownMore.isHidden = true
+                countdownCapsules.forEach { $0.isHidden = true }
+                countdownFaces.forEach { $0.isHidden = true }
+                answersButton.isHidden = true
+            }
+            return
+        }
+        hasCountdownViews = true
+        let ink = own ? fonts.ownText : fonts.theirText
+        let now = Date()
+        if let ring = layout.countdownRing, let time = layout.countdownTime {
+            countdownRing.isHidden = false
+            countdownRing.frame = placed(ring)
+            countdownRing.setColors(ink: ink, track: ink.withAlphaComponent(0.22))
+            countdownRing.show(c, now: now, reduceMotion: Motion.prefersCrossfade)
+            countdownTime.isHidden = false
+            countdownTime.frame = placed(time)
+            countdownTime.font = ChatMeasurer.countdownFont(fonts)
+            countdownTime.textColor = ink
+            countdownTime.textAlignment = effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
+            countdownSaidNow = c.isNow(at: now)
+            // Mid-flip (zero re-measures the row while the digits fade): the flip puts "Now" in
+            // itself, after the digits are gone.
+            if countdownTime.layer.animationKeys()?.isEmpty ?? true {
+                countdownTime.text = countdownSaidNow ? CountdownWording.now : CountdownWording.clock(c.end.timeIntervalSince(now))
+            }
+        } else {
+            countdownRing.isHidden = true
+            countdownTime.isHidden = false
+            countdownTime.frame = placed(line)
+            countdownTime.font = fonts.footer
+            countdownTime.textColor = own ? ink.withAlphaComponent(0.75) : Palette.inkSecondary
+            countdownTime.numberOfLines = 0
+            countdownTime.text = layout.countdownRecord
+        }
+        // The answers row: capsules or faces. Capsules that give way to faces on the same message
+        // fade as the faces come (`Motion.crossfadeDuration`), never pop.
+        let answered = capsulesShownFor == message.id && layout.answerCapsules.isEmpty && window != nil
+        if answered {
+            for capsule in countdownCapsules where !capsule.isHidden {
+                guard let ghost = capsule.snapshotView(afterScreenUpdates: false) else { continue }
+                ghost.frame = capsule.frame
+                body.addSubview(ghost)
+                UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
+                    ghost.alpha = 0
+                } completion: { _ in ghost.removeFromSuperview() }
+            }
+        }
+        capsulesShownFor = layout.answerCapsules.isEmpty ? nil : message.id
+        while countdownCapsules.count < layout.answerCapsules.count {
+            // Drawn here, tapped through the conversation's tap (`part(at:)`): its recognizer
+            // would cancel a button's own touch.
+            let capsule = CountdownCapsule(type: .system)
+            capsule.isUserInteractionEnabled = false
+            body.addSubview(capsule)
+            countdownCapsules.append(capsule)
+        }
+        for (i, capsule) in countdownCapsules.enumerated() {
+            guard i < layout.answerCapsules.count else {
+                capsule.isHidden = true
+                continue
+            }
+            let item = layout.answerCapsules[i]
+            capsule.isHidden = false
+            capsule.answer = item.answer
+            capsule.frame = placed(item.frame)
+            var config = UIButton.Configuration.filled()
+            config.title = CountdownWording.capsule(item.answer)
+            // Three equal choices: none looks picked before a tap (design read, Codex #2).
+            config.baseBackgroundColor = Palette.paperCard
+            config.baseForegroundColor = Palette.ink
+            config.background.strokeColor = Palette.paperHairline
+            config.background.strokeWidth = 0.5
+            config.cornerStyle = .capsule
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
+                var a = attrs
+                a.font = fonts.footerStrong
+                return a
+            }
+            capsule.configuration = config
+            capsule.accessibilityLabel = CountdownWording.answer(item.answer)
+            capsule.accessibilityIdentifier = "chat.countdown.answer.\(item.answer.rawValue)"
+        }
+        let row = layout.answerFaces.isEmpty ? nil : layout.answers.map(placed)
+        answersButton.isHidden = row == nil
+        if let row { answersButton.frame = row.insetBy(dx: 0, dy: -max(0, (44 - row.height) / 2)) }
+        while countdownFaces.count < layout.answerFaces.count {
+            let face = CountdownFaceView()
+            answersButton.addSubview(face)
+            countdownFaces.append(face)
+        }
+        for (i, face) in countdownFaces.enumerated() {
+            guard i < layout.answerFaces.count, i < c.answers.count else {
+                face.isHidden = true
+                continue
+            }
+            face.isHidden = false
+            let frame = body.convert(placed(layout.answerFaces[i].frame), to: answersButton)
+            face.frame = frame
+            face.show(c.answers[i], side: frame.width)
+        }
+        if answered, !answersButton.isHidden {
+            answersButton.alpha = 0
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) { self.answersButton.alpha = 1 }
+        } else {
+            answersButton.alpha = 1
+        }
+        countdownMore.isHidden = layout.answerMore == nil
+        if let more = layout.answerMore {
+            countdownMore.frame = placed(more)
+            countdownMore.font = fonts.footerStrong
+            countdownMore.text = layout.answerMoreText
+        }
+    }
+
+    /// Once a second while on screen (the conversation's ticker): the time moves on; at zero the
+    /// digits cross-fade to "Now" and the bubble pulses once (Reduce Motion: the cross-fade alone).
+    /// Returns true when the row reached a moment that needs a new layout (settle).
+    @discardableResult
+    func tickCountdown(now: Date) -> Bool {
+        guard let c = countdown, !countdownTime.isHidden, layout?.countdownRing != nil else { return false }
+        if Motion.prefersCrossfade, c.isRunning(at: now) { countdownRing.show(c, now: now, reduceMotion: true) }
+        // VoiceOver hears the time as it is now when it reads the bubble, not as it was.
+        if let around = spokenAround {
+            accessibilityLabel = (around.before + [CountdownWording.spoken(c, at: now)] + around.after).filter { !$0.isEmpty }.joined(separator: ", ")
+        }
+        if c.isNow(at: now) {
+            guard !countdownSaidNow else { return false }
+            countdownSaidNow = true
+            Signposts.signposter.emitEvent(Signposts.messagesCountdownZero)
+            // One announcement at zero, only for a chat on screen (§14 A1).
+            if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: CountdownWording.endedAnnouncement) }
+            // The digits go, then "Now" comes, in the same place: two words never share pixels
+            // (ui-motion §4.2; design read, Codex #1).
+            let half = Motion.crossfadeDuration / 2
+            UIView.animate(withDuration: half, delay: 0, options: [.beginFromCurrentState, .curveEaseIn]) {
+                self.countdownTime.alpha = 0
+            } completion: { _ in
+                self.countdownTime.text = CountdownWording.now
+                UIView.animate(withDuration: half, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) { self.countdownTime.alpha = 1 }
+            }
+            countdownRing.show(c, now: now, reduceMotion: Motion.prefersCrossfade)
+            flash()
+            // Zero changes what the row offers (the capsules go): measured again once.
+            return true
+        }
+        if c.isRunning(at: now) {
+            countdownTime.text = CountdownWording.clock(c.end.timeIntervalSince(now))
+            return false
+        }
+        // Past settle: the record replaces the ring.
+        return true
+    }
 
     /// The outline a hold lifts, in `liftView`: the bubble (or the card, the photos, the cover)
     /// in its own corners, with a photo's caption (they are one message) and the reactions' pill
@@ -1324,7 +1566,7 @@ final class ChatCollectionLayout: UICollectionViewLayout {
     private var tops: [CGFloat] = []
     private var heights: [CGFloat] = []
     private var total: CGFloat = 0
-    private var width: CGFloat = 0
+    private(set) var width: CGFloat = 0
     /// Room under the last row.
     static let bottomPadding: CGFloat = Spacing.s
 
@@ -1343,6 +1585,51 @@ final class ChatCollectionLayout: UICollectionViewLayout {
         total = y + footer + Self.bottomPadding
         invalidateLayout()
     }
+
+    /// The rows' heights and tops worked out already (`ChatRowsPlan`, off the main thread for a
+    /// long history): nothing here walks the rows.
+    func setLayout(heights: [CGFloat], tops: [CGFloat], rowsHeight: CGFloat, width: CGFloat) {
+        if self.width == width { before = (self.tops, self.heights) } else { forgetBefore() }
+        self.heights = heights
+        self.tops = tops
+        self.width = width
+        self.rowsHeight = rowsHeight
+        total = rowsHeight + footer + Self.bottomPadding
+        invalidateLayout()
+    }
+
+    /// Replaces heights and tops from `start` to the end in place (a send's tail on the main
+    /// thread): nothing before `start` is walked or copied.
+    func replaceTail(from start: Int, heights tailHeights: [CGFloat], width: CGFloat) {
+        forgetBefore()
+        let clamped = min(max(0, start), heights.count)
+        var y: CGFloat = clamped == 0 ? 0 : (clamped < tops.count ? tops[clamped] : rowsHeight)
+        heights.removeSubrange(clamped..<heights.count)
+        tops.removeSubrange(clamped..<tops.count)
+        for height in tailHeights {
+            tops.append(y)
+            heights.append(height)
+            y += height
+        }
+        self.width = width
+        rowsHeight = y
+        total = y + footer + Self.bottomPadding
+        invalidateLayout()
+    }
+
+    /// The first row whose bottom is past `y` (binary search), or nil past the last row.
+    func firstIndex(below y: CGFloat) -> Int? {
+        guard !heights.isEmpty else { return nil }
+        var low = 0
+        var high = heights.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if tops[mid] + heights[mid] <= y { low = mid + 1 } else { high = mid }
+        }
+        return tops[low] + heights[low] > y ? low : nil
+    }
+
+    var rowCount: Int { heights.count }
 
     private var rowsHeight: CGFloat = 0
     /// The rows' places before the last `setHeights`, until the move that follows it is laid out

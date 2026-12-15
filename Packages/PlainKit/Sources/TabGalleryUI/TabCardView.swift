@@ -29,7 +29,7 @@ final class TabCardView: UIView {
     /// The page preview, also the open/close transition's target.
     let thumbnailContainer = UIView()
     private let header = UIView()
-    private let headerMask = CALayer()
+    private let headerContent = UIView()
     private let shadowView = UIView()
     private let imageView = UIImageView()
     /// A tab with a page but no picture yet (never shown since launch): its site drawn on the
@@ -92,8 +92,12 @@ final class TabCardView: UIView {
         super.init(frame: frame)
         addSubview(body)
 
-        headerMask.backgroundColor = UIColor.black.cgColor
-        header.layer.mask = headerMask
+        // Hardware scissor-rect clip instead of `CALayer.mask` (avoids an offscreen pass per card
+        // during 120 Hz gallery scrolling). `header` carries the exact bleed margins `headerMask`
+        // used, while `headerContent` holds the row at `(0, 0)` in `body` coordinates.
+        header.clipsToBounds = true
+        header.isUserInteractionEnabled = false
+        header.addSubview(headerContent)
         body.addSubview(header)
 
         shadowView.layer.shadowOpacity = 0.16
@@ -130,16 +134,16 @@ final class TabCardView: UIView {
         blankMark.isHidden = true
         thumbnailContainer.addSubview(blankMark)
 
-        header.addSubview(faviconView)
+        headerContent.addSubview(faviconView)
 
         privateIcon.contentMode = .scaleAspectFit
         privateIcon.tintColor = Palette.privateAccent
         privateIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote)
-        header.addSubview(privateIcon)
+        headerContent.addSubview(privateIcon)
 
         titleLabel.textColor = Palette.textPrimary
         titleLabel.lineBreakMode = .byTruncatingTail
-        header.addSubview(titleLabel)
+        headerContent.addSubview(titleLabel)
 
         closeButton.addSubview(closePlate)
         closePlate.isUserInteractionEnabled = false
@@ -330,7 +334,7 @@ final class TabCardView: UIView {
     }
 
     /// How much of the title shows (0 under a covering card) and how wide the uncovered part is.
-    /// Called every frame of a scroll: it only touches alpha and a mask's width when they change.
+    /// Called every frame of a scroll: it only touches alpha and the clip frame's width when they change.
     func setHeader(titleAlpha alpha: CGFloat, visibleWidth width: CGFloat) {
         if abs(alpha - titleAlpha) > 0.01 || (alpha != titleAlpha && (alpha == 0 || alpha == 1)) {
             titleAlpha = alpha
@@ -361,10 +365,10 @@ final class TabCardView: UIView {
         }
         if abs(maskWidth - visibleWidth) > 0.5 {
             visibleWidth = maskWidth
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            headerMask.frame = CGRect(x: -Self.iconGap, y: -Self.iconGap, width: maskWidth + Self.iconGap, height: headerHeight + Self.iconGap * 2)
-            CATransaction.commit()
+            header.frame = CGRect(
+                x: -Self.iconGap, y: -Self.iconGap,
+                width: maskWidth + Self.iconGap, height: headerHeight + Self.iconGap * 2
+            )
         }
     }
 
@@ -553,7 +557,12 @@ final class TabCardView: UIView {
     private func layoutHeader() {
         let width = size.width
         let rowHeight = headerHeight - TabGalleryMetrics.headerGap
-        header.frame = CGRect(x: 0, y: 0, width: width, height: rowHeight)
+        let clipWidth = visibleWidth > 0 ? visibleWidth : width
+        header.frame = CGRect(
+            x: -Self.iconGap, y: -Self.iconGap,
+            width: clipWidth + Self.iconGap, height: headerHeight + Self.iconGap * 2
+        )
+        headerContent.frame = CGRect(x: Self.iconGap, y: Self.iconGap, width: width, height: rowHeight)
         let midY = rowHeight / 2
         let side = MetricsValues.favicon
         faviconView.frame = CGRect(x: 2, y: (midY - side / 2).rounded(), width: side, height: side)
@@ -642,9 +651,10 @@ final class TabCardView: UIView {
         onOpen?()
     }
 
-    /// Sends the card up and off the screen, then calls `completion`. After a swipe it flies on
-    /// with the release velocity, frame by frame (`CardDrag.fly`), so there is no hand-off. From a
-    /// button or menu the card is at rest and simply rises away.
+    /// Sends the card up and off the screen, shrinking slightly and fading as it rises, then calls
+    /// `completion`. After a swipe it flies on with the release velocity, frame by frame
+    /// (`CardDrag.fly`), so there is no hand-off. From a button or menu the card is at rest and
+    /// simply rises away.
     func throwAway(completion: @escaping () -> Void) {
         isLeaving = true
         isUserInteractionEnabled = false
@@ -657,6 +667,29 @@ final class TabCardView: UIView {
         // In the card's own units (it may be scaled), so the body clears the top on screen.
         let scale = max(transform.a, 0.01)
         drag.fly(to: -(bottomOnScreen + Spacing.xl) / scale, spring: Motion.cardThrowSpring, completion: completion)
+    }
+
+    /// Finishes an active close flight at once when the card leaves the window and its update link
+    /// stops firing.
+    func finishFlight() {
+        drag.finishFlight()
+    }
+
+    /// Progress of an active close flight in 0...1, or nil when not flying off (tests).
+    var closeProgressForTesting: CGFloat? { drag.closeProgress }
+
+    /// Advances an active close flight by `delta` seconds without a display (tests).
+    func stepFlightForTesting(by delta: TimeInterval = 1.0 / 120) {
+        drag.stepForTesting(by: delta)
+    }
+
+    /// Runs an active close flight to completion in 120 Hz steps, without a display (tests).
+    func settleFlightForTesting() {
+        var frames = 0
+        while drag.isFlying, frames < 600 {
+            drag.stepForTesting(by: 1.0 / 120)
+            frames += 1
+        }
     }
 
     // MARK: Accessibility

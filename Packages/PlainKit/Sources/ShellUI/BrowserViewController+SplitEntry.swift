@@ -74,10 +74,10 @@ extension BrowserViewController {
     /// starts a split, ⌘Z parts it, back to the page that was on screen, and ⇧⌘Z joins it again,
     /// as a drag's combine (Split Tabs). Over a split already on screen it only changes the other
     /// pane's page, which has no undo.
-    func openInOtherPaneFromMenu(_ id: TabID) {
+    func openInOtherPaneFromMenu(_ id: TabID, cause: PaneCause) {
         let wasSplit = isSplit
         let before = currentTab?.id
-        openInOtherPane(session.tabs.tab(id))
+        openInOtherPane(session.tabs.tab(id), cause: cause)
         guard !wasSplit, let split = session.tabs.split(of: id), split.tabs.count == 2 else { return }
         let (left, right, focused) = (split.tabs[0], split.tabs[1], split.focused)
         registerUndoSplitChange(

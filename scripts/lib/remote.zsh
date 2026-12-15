@@ -58,7 +58,7 @@ queue_script() {
 
 # Runs <command> on this Mac (the owner's) in the checkout, in its slot shared by every lane
 # (/tmp/plain-local.lock; a second, /tmp/plain-local-2.lock, with PLAIN_LOCAL_SLOTS=2), nice'd,
-# through the same queue, in arrival order. `wait` waits for a slot; `try` returns 75 at once when none is free for it. Clean up after the job: its simulators and build output.
+# through the same queue, in arrival order. `wait` waits for a slot; `try` returns 75 at once when none is free for it. Clean up after the job: shut down its simulators and remove build output.
 local_slot_run() {
   local mode=$1 cmd=$2 lane
   lane=$(remote_lane) || return 2
@@ -72,7 +72,7 @@ remote_pull() {
   rsync -az "$@" "$(host_ssh $host):plain-lanes/$lane/$src" "$dest"
 }
 
-# Removes the lane from the host. Delete your plain-* simulators there first.
+# Removes the lane from the host. Set simulators stay on the host (scripts shut them down; never delete them).
 remote_clean() {
   ssh $(host_ssh $1) "rm -rf ~/plain-lanes/$2"
 }

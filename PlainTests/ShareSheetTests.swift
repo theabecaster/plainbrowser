@@ -156,6 +156,11 @@ final class ShareSheetTests: XCTestCase {
         window.rootViewController = controller
         window.windowLevel = .alert
         window.isHidden = false
+        // A window sized like another phone overhangs the Duo's screen (466x678, 84 pt right inset) and picks up
+        // its side insets; the sheet is right to follow them, so the test cancels them: it means a phone of that size.
+        if size != nil {
+            controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: -window.safeAreaInsets.left, bottom: 0, right: -window.safeAreaInsets.right)
+        }
         self.window?.isHidden = true
         self.window = window
         await controller.loading?.value

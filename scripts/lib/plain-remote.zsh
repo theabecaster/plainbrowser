@@ -32,7 +32,7 @@
 # Waiting jobs take whichever slot frees first (polled every 20 s), in arrival order (below).
 # Bring results back with: rsync -az <ssh host>:plain-lanes/<lane>/<path> <local dest>
 # Clean up when the lane's work is done (not after each job):
-#   ssh <ssh host> 'rm -rf ~/plain-lanes/<lane>'  (and delete your plain-* sims there)
+#   ssh <ssh host> 'rm -rf ~/plain-lanes/<lane>'  (simulators are the Mac's set, scripts/sim-set.sh; never delete them)
 #   Lanes no job has used for 2 days are removed by the queue itself.
 #
 # Every job appends one line to the host's ~/plain-lanes/.queue.log (this Mac's slot:
@@ -120,9 +120,9 @@ build_index() {
 load_build_hosts
 # This Mac's slots: 1, or 2 once PLAIN_LOCAL_SLOTS=2 is set (the environment, else the main
 # checkout's scripts/local.env, one setting for every worktree). The second slot waits for that
-# switch because two jobs at once here are only safe when every job's scripts name their
-# simulators per lane and lock Device Hub, and no queue copy from before 2026-12-10 is still
-# waiting or running here (those know one slot and no checkout lock): docs/development.md.
+# switch because two jobs at once here are only safe with per-slot simulator sets
+# (scripts/lib/sim.zsh) and the Device Hub lock, and once no queue copy from before 2026-12-10 is
+# still waiting or running here (those know one slot and no checkout lock): docs/development.md.
 local_slots=${PLAIN_LOCAL_SLOTS:-}
 [[ -z $local_slots && -n $main && -f $main/scripts/local.env ]] && local_slots=$(source $main/scripts/local.env >/dev/null 2>&1; print -r -- ${PLAIN_LOCAL_SLOTS:-})
 local_slots=${local_slots:-1}
@@ -650,6 +650,14 @@ run_local() {
 if [[ $host == device || $host == duo ]]; then
   phonelock=$qtmp/plain-device.lock; phone=test; [[ $host == duo ]] && { phonelock=$qtmp/plain-duo.lock; phone=duo; }
   [[ -n $src ]] || { echo "plain-remote: device needs a git worktree" >&2; exit 2; }
+  # The phone id comes from the main checkout's local.env, never a lane copy, and the "device"
+  # host can never reach the owner's Duo (a stale PLAIN_DEVICE put a lane job on it, 2026-12-14).
+  phone_env=${PLAIN_REPO:-$HOME/plainbrowser}/scripts/local.env
+  test_id=$(sed -n 's/^PLAIN_DEVICE=\([A-Za-z0-9-]*\).*/\1/p' $phone_env | head -1)
+  duo_id=$(sed -n 's/^PLAIN_DUO_DEVICE=\([A-Za-z0-9-]*\).*/\1/p' $phone_env | head -1)
+  if [[ $host == duo ]]; then export PLAIN_DEVICE=$duo_id; else export PLAIN_DEVICE=$test_id; fi
+  if [[ -z $PLAIN_DEVICE || -z $duo_id ]]; then echo "plain-remote: $phone_env needs PLAIN_DEVICE and PLAIN_DUO_DEVICE" >&2; exit 2; fi
+  if [[ $host == device && $PLAIN_DEVICE == $duo_id ]]; then echo "plain-remote: refused, the device host points at the owner's Duo" >&2; exit 2; fi
   while true; do
     ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
     rm -f $ran

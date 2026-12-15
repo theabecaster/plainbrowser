@@ -13,6 +13,23 @@ nonisolated public struct MessagesPost: Hashable, Sendable {
     public var card: PostCard
 }
 
+/// Opening a link or post card after a wait (Info closing, a gallery gate read, paging earlier
+/// messages): the shell captures the window's side-pane intent ticket synchronously at the tap
+/// and returns this opener, so a newer pane choice wins (`BrowserCore.IntentGate`).
+@MainActor
+public struct MessagesLateOpener: Sendable {
+    public var openLink: @MainActor (URL) -> Void
+    public var openPost: @MainActor (MessagesPost) -> Void
+
+    public init(
+        openLink: @escaping @MainActor (URL) -> Void,
+        openPost: @escaping @MainActor (MessagesPost) -> Void
+    ) {
+        self.openLink = openLink
+        self.openPost = openPost
+    }
+}
+
 /// Messages: the conversation list, with conversations pushed from it (edge-swipe back). The
 /// shell shows it as a full-screen paper surface on phones and as the side pane's section on
 /// wide screens (`messages-placement.md`), and runs the post zoom through the `post…` methods.
@@ -34,6 +51,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onCoveredAgain: ((UUID, Set<UUID>) -> Void)?
     /// A link in a message, or "Open on <platform>".
     public var onOpenLink: ((URL) -> Void)?
+    /// Called synchronously at a deferred open's tap (a link or card in Info's gallery) to
+    /// capture the window's side-pane intent ticket before any wait or sheet dismissal.
+    public var takeLateOpener: (@MainActor () -> MessagesLateOpener)?
     /// Add Friends (the Passport's flow), from the header, the empty list, New Message and Add
     /// People. Nil: the empty list has no button.
     public var onAddFriend: (() -> Void)?
@@ -43,6 +63,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onShowPassport: (() -> Void)?
     /// Start Fresh on the list of a phone without the account key; without it, the Passport.
     public var onStartFresh: (() -> Void)?
+    /// Use Another Device and the Scan Code row (key-recovery-design §4): the Passport's code and
+    /// its scanner.
+    public var onUseAnotherDevice: (() -> Void)?
+    public var onScanJoinCode: (() -> Void)?
     /// A message sent from the conversation on screen has left (the moment for the one
     /// notification ask, `messages-placement.md` §8).
     public var onSendDelivered: (() -> Void)?
@@ -224,6 +248,11 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// The info sheet of the conversation on screen.
     public func showInfo() {
         guard let id = openConversation else { return }
+        // Info covers the window's field (the composer, or the address field beside the pane on
+        // the Duo's inner screen): its keyboard goes, and does not come back over a tile's hold
+        // menu (captures-6, Duo inner).
+        view.window?.endEditing(true)
+        let bridge = ChatGalleryBridge(messages: self, conversation: conversation)
         var info = ChatInfoView(
             model: model, conversation: id, onDone: { [weak self] in self?.dismiss(animated: true) },
             onGone: { [weak self] in
@@ -231,16 +260,21 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
                 self?.showList(animated: true)
             },
             moreActions: { [weak self] in self?.conversationMenuItems?(id) ?? [] },
-            onAddFriend: onAddFriend == nil ? nil : { [weak self] in self?.onAddFriend?() }
+            onAddFriend: onAddFriend == nil ? nil : { [weak self] in self?.onAddFriend?() },
+            host: bridge
         )
         // A short window opens it tall: its half held only the avatar (the Duo's inner screen).
-        // A tall one opens it to the end of Mute's section, never through a row (half height
-        // cut Mute in two on an iPhone 17: design review, 2026-12-07).
+        // A tall one opens it to the end of the gallery's first row of tiles, never through a
+        // row (lead's review, 2026-12-10: the gallery above the fold).
         let height = view.window?.bounds.height ?? view.bounds.height
         let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let fold = InfoFold()
-        // The sheet's view holds the fold through this closure (the fold holds the sheet weakly).
-        info.onFold = { y in fold.measured(y) }
+        // The sheet's view holds the fold and the bridge through these closures (the fold holds
+        // the sheet weakly).
+        info.onFold = { y in
+            _ = bridge
+            fold.measured(y)
+        }
         let host = presentSheet(
             info, detents: [fold.detent, .large()],
             opensTall: InfoSheetHeight.opensTall(inWindowOfHeight: height, accessibilityText: largeText)
@@ -275,6 +309,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     func listShowRequests() { onShowRequests?() }
     func listShowPassport() { onShowPassport?() }
     func listStartFresh() { (onStartFresh ?? onShowPassport)?() }
+    func listUseAnotherDevice() { (onUseAnotherDevice ?? onShowPassport)?() }
+    func listScanJoinCode() { (onScanJoinCode ?? onShowPassport)?() }
     var listShowsDone: Bool { style == .fullScreen }
     var listCanAddFriend: Bool { true }
     var listCanShowPassport: Bool { onShowPassport != nil }
@@ -292,6 +328,13 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     func conversation(_ conversation: ConversationViewController, openLink url: URL) {
         onOpenLink?(url)
+    }
+
+    func makeLateOpener() -> MessagesLateOpener {
+        takeLateOpener?() ?? MessagesLateOpener(
+            openLink: { [weak self] url in self?.onOpenLink?(url) },
+            openPost: { [weak self] post in self?.onOpenPost?(post) }
+        )
     }
 
     func conversationShowInfo(_ conversation: ConversationViewController) { showInfo() }
@@ -382,6 +425,24 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     // MARK: The post zoom
 
+    /// Whether `post` may still open now (after an app-link check): its chat still has the
+    /// message, not unsent or deleted, still carrying a card, and not covered by the chat's
+    /// hidden visit now.
+    public func postStillOpenable(_ post: MessagesPost) -> Bool {
+        guard let summary = model.summary(post.conversation),
+              let message = model.messages(in: post.conversation).first(where: { $0.id == post.message }),
+              message.kind == .message,
+              message.card != nil else { return false }
+        let marked = summary.hiddenMessageIDs.contains(message.id)
+        let carriesMedia = HiddenMessages.carriesMedia(message)
+        if let open = conversation, open.conversationID == post.conversation {
+            if open.hiddenState.isCovered(id: message.id, isHidden: marked, carriesMedia: carriesMedia) { return false }
+            if summary.hidesMedia, carriesMedia, !open.hiddenState.shownIDs.contains(message.id) { return false }
+            return true
+        }
+        return !(marked || (summary.hidesMedia && carriesMedia))
+    }
+
     /// Gets `message`'s card on screen, opening its conversation at it when another screen
     /// shows. False when the conversation or the message is gone: the page then fades.
     public func preparePost(conversation id: UUID, message: UUID, reveal: Bool) -> Bool {
@@ -432,6 +493,97 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var postHost: UIView { conversation?.collectionView ?? view }
     public var postCardWidth: CGFloat { conversation?.postCardWidth ?? view.bounds.width }
 }
+/// Info's gallery's way back into the chat under the sheet (`ChatGalleryHost`): the chat's visit
+/// to hidden messages, read from `ConversationViewController.hiddenState` (docs/state-rules.md,
+/// "Who else reads the visit"), and Show in Chat and a link's tap, which close Info first.
+@MainActor
+final class ChatGalleryBridge: ChatGalleryHost {
+    private weak var messages: MessagesViewController?
+    private weak var conversation: ConversationViewController?
+
+    init(messages: MessagesViewController, conversation: ConversationViewController?) {
+        self.messages = messages
+        self.conversation = conversation
+    }
+
+    /// No chat screen under Info: nothing hidden shows (all media covered, as Hide Media).
+    func galleryCoverRule() -> HiddenCoverRule {
+        conversation?.hiddenState.coverRule ?? HiddenCoverRule(hidesMedia: true)
+    }
+
+    func galleryShowAll(_ loaded: Set<UUID>) { conversation?.showAllHidden(at: nil, alsoLoaded: loaded) }
+
+    func galleryNoteFilter() -> ChatGalleryNoteFilter? {
+        guard let conversation else { return ChatGalleryNoteFilter(hidesMedia: false, known: []) }
+        let visit = conversation.hiddenVisit
+        return ChatGalleryNoteFilter(
+            hidesMedia: conversation.hidesMedia, known: [],
+            marks: visit.marks, granted: visit.grantedElsewhere, marked: visit.markedElsewhere, media: visit.mediaElsewhere
+        )
+    }
+
+    func galleryNote(_ items: [ChatGalleryCoverQuery]) {
+        conversation?.noteGalleryItems(items.map { (id: $0.message, isHidden: $0.isMarked, carriesMedia: $0.carriesMedia) })
+    }
+
+    func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>) {
+        conversation?.noteGalleryItems(
+            changed: changed.map { (id: $0.message, isHidden: $0.isMarked, carriesMedia: $0.carriesMedia) },
+            removed: removed
+        )
+    }
+
+    /// The visit's one change signal (`HiddenVisitState.revision`).
+    func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void) {
+        guard let state = conversation?.hiddenState else { return }
+        seenRevision = state.revision
+        MessagesObservation.track(self) { [weak self] in
+            guard let self, state.revision != self.seenRevision else { return }
+            self.seenRevision = state.revision
+            changed()
+        }
+    }
+
+    private var seenRevision = 0
+
+    func galleryShowInChat(_ item: ChatGalleryCoverQuery) {
+        let conversation = conversation
+        messages?.dismiss(animated: true) {
+            guard let conversation else { return }
+            // The gallery's items leave the visit once the chat has paged the message in.
+            conversation.reveal(fromGallery: item.message, finally: { conversation.noteGalleryItems([]) })
+        }
+    }
+
+    func galleryTakeOpener() -> MessagesLateOpener {
+        messages?.makeLateOpener() ?? MessagesLateOpener(openLink: { _ in }, openPost: { _ in })
+    }
+
+    func galleryOpen(
+        _ link: ChatGalleryLink, item: ChatGalleryCoverQuery, opener: MessagesLateOpener,
+        stillThere: @escaping @MainActor () async -> Bool
+    ) {
+        let conversation = conversation
+        messages?.dismiss(animated: true) {
+            guard let conversation else { return }
+            Task { @MainActor in
+                // Gone while Info closed (unsent, deleted, an edit that took the address out):
+                // nothing opens (independent review 9).
+                let there = await stillThere()
+                // Covered while Info closed (a Hide, here or from another phone, or the visit's
+                // end): nothing opens. The chat's marks as they are now decide, not the ones read
+                // when the row was tapped (independent review 6).
+                let marked = conversation.summary.map { $0.hiddenMessageIDs.contains(item.message) } ?? item.isMarked
+                guard there, !conversation.hiddenState.isCovered(id: item.message, isHidden: marked, carriesMedia: item.carriesMedia) else {
+                    conversation.noteGalleryItems([])
+                    return
+                }
+                conversation.open(fromGallery: link, message: item.message, opener: opener, finally: { conversation.noteGalleryItems([]) })
+            }
+        }
+    }
+}
+
 /// The notice's capsule: text with room around it.
 private final class NoticeLabel: UILabel {
     override var intrinsicContentSize: CGSize {
@@ -439,8 +591,9 @@ private final class NoticeLabel: UILabel {
         return CGSize(width: size.width + 28, height: size.height + 14)
     }
 }
-/// Info's first height: the end of Mute's section, measured as the sheet first lays out, plus a
-/// margin, never more than the screen allows; `InfoSheetHeight.foldBefore` until it is known.
+/// Info's first height: the end of the gallery's first row of tiles (it was Mute's section until
+/// the gallery came, 2026-12-10), measured as the sheet first lays out, plus a margin, never more
+/// than the screen allows; `InfoSheetHeight.foldBefore` until it is known.
 @MainActor
 final class InfoFold {
     static let identifier = UISheetPresentationController.Detent.Identifier("chat.info.fold")

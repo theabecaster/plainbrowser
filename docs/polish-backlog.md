@@ -21,6 +21,102 @@ New items go under "Open" or "New".
 
 ## New
 
+- **The test runner's simulator reset leaves the slide-to-type tip on (2026-12-14,
+  fix-autofill-private-keyboard):** `scripts/matrix.sh` sets `DidShowContinuousPathIntroduction` when it
+  sets up a simulator, but the reset `scripts/test.sh` uses does not, so a phone test that needs the
+  keyboard's Done bar can find the tip covering it. Set it in `scripts/lib/sim.zsh`'s reset.
+
+- **The long-chat hitch test reads the fixture, not the store (2026-12-10, chat-send-scroll,
+  Codex round 5):** `PerfTests.testLongChatScrollHitches` scrolls the made-up group with all
+  3,000 messages read (`MessagesFixtureModel`, scenario `scrollDeep`, round 9), so it never runs
+  `MessagesThread`'s reads or the ShellUI adapter's conversion (4.2 ms at 3,000 in Debug, off the
+  measured rows' path). Seed a store-backed long conversation for it.
+- **A real finger held across an arrival is not checked while it holds (2026-12-11,
+  chat-send-scroll, Codex review on 3ed2fb811):**
+  `ChatSendScrollTests.testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows` holds a drag
+  over the next message and checks only the send after it; XCUITest's press-and-hold gives no
+  look mid-gesture. The package tests check rows under the finger through the delegate calls,
+  not UIKit's own drag state. Check a row's frame during the hold, from a recording's frames.
+- **The throw tests drive the delegate, not UIKit's deceleration (2026-12-11, chat-send-scroll,
+  Codex review on c532467f0):** `ConversationPinTests` calls `scrollViewDidEndDragging(_:
+  willDecelerate: true)` and lands this screen's own move by hand, so it checks the screen's
+  state changes, not that a real throw stops when a jump takes over. A UI test that flicks and
+  then taps a quote, reading the offset after, would.
+- **The adapter cost test calls `convert` directly (2026-12-11, chat-send-scroll, Codex review
+  on 9931d0444):** `MessagesAdapterCostTests` times the conversion and checks counts; a change
+  that made `messages(in:)` convert on the main actor again, or dropped reuse, would pass. Drive
+  a `MessagesThread`'s derived hand-off through the adapter and bound the main actor's share
+  against a same-run reference.
+- **The measure-cache tests compare part of each row (2026-12-11, chat-send-scroll, Codex review
+  on c18035c3d):** `ChatMeasureCacheTests.expectSame` compares the source row and the outer
+  rectangles; nested media geometry, attributed text and footer state are not compared, and
+  hidden covers, open edit history and text-size changes are not among the cases. Compare whole
+  `ChatRowLayout` values (make it Equatable) and add those cases.
+- **The keyboard-drag UI test checks only the send after the hold (2026-12-11, chat-send-scroll,
+  Codex review on 32adceb57):** `ChatSendScrollTests` holds 1.8 s, then checks the next send; it
+  never checks that a row under the finger stayed put during the hold while messages came in.
+  Record an anchored row's frame during the hold and assert it.
+- **The send-scroll UI test measures against the field, not the composer's top (2026-12-11,
+  chat-send-scroll, Codex review on 6f6f4909e):** `ChatSendScrollTests` checks the bubble's
+  bottom against `chat.composer.field`'s top; a bubble under the composer's bar but above the
+  field passes. Give the composer an identifier XCUITest sees and compare with its top.
+
+### Tab close motion (2026-12-14, tab-close-motion)
+
+- **A split's half closing on screen has no close motion.** Closing the focused half of a split on
+  screen collapses the split through `beginPaneCollapse` (BrowserViewController+SplitEntry.swift),
+  which animates the panes' frames rather than transforms, and takes no leaving-page cover
+  (`PageCloseCovers` skips it when the split layout changes). Under Reduce Motion the collapse
+  drops its picture at once. Every other close now shrinks to `Motion.closeScale` and fades
+  (docs/ui-motion.md §3). Fix: give the collapse the cover's rise, shrink and fade over the
+  remaining page, transform and opacity only, with a crossfade under Reduce Motion. Found by Codex
+  review round 1.
+- **The "Tab closed / Reopen" toast wraps "Tab closed" onto two lines on the iPhone SE at Large
+  text.** Seen in the tab-close frame strips on `se` after a close; it predates this lane, which
+  does not touch `ShellToast` or its strings. Fix: fit the label on one line, by a tighter layout
+  or a shorter string, without truncating Reopen.
+- **Frame-strip captures under Reduce Motion never go idle at `-PlainAnimationSpeed 0.05`.** On
+  the `17-motion` matrix row, every XCUITest idle wait in `TabCloseCaptureTests` ran its full
+  ~120 s (the long press at 14 s, the Close Tab tap at 136 s, the next tap at 267 s), and the test
+  passed its 300 s allowance with no motion in the strip. Rows with normal motion go idle at once.
+  Which animation never settles under Reduce Motion is not yet known. Fix: find it (an Instruments
+  Core Animation trace on that row) and make it settle, or have captures under Reduce Motion run at
+  normal speed. Until then the Reduce Motion close (a 0.2 s `Motion.crossfade`) is covered by
+  `PageCloseCoversTests` and the strip and sidebar layout tests, not by a strip.
+- **The strip close shows a stray outlined box for about one frame.** In the iPad frame strip,
+  closing the selected tab C beside B: around the midpoint (frame 7 of 11), a second outlined box
+  with a × sits inside B's widening frame. It is not C's: everything C draws (outline, plate,
+  title, ×) lives in its `contentView`, which has already faded by then. It is most likely B's own
+  outline caught mid-relayout while B's width animates. Fix: trace what draws it (an Instruments
+  Core Animation capture of the strip close, or slowed frames with view debugging), then keep B's
+  outline in step with its frame.
+
+### Matrix tooling on test Mac 2 (2026-12-14, tab-close-motion)
+
+- **The Duo's inner rows can't be captured on test Mac 2.** `scripts/duo-fold.sh` fails to drive
+  Device Hub there with AppleScript error -1719, "Can't get menu bar 1 of process DeviceHub" (in
+  duo-fold.log). Then `scripts/matrix.sh --resizable`, the documented stand-in, shows an all-black
+  window: the capture tests find no controls ("menu.closeTab did not appear", "no hittable
+  closeTab button in gallery"), and every attachment is black. Fix: give Device Hub what it needs
+  there (an unlocked GUI session and Accessibility access for the runner, then a check), and make
+  the resizable stand-in draw the app. Until then, run duo-inner rows on this Mac's simulator slot
+  (`matrix.sh --host local --rows duo-inner`).
+- **`IPadCaptureTests.shot(_:)` captures the Duo's closed outer display when open (2026-12-14,
+  perf-batch).** `PlainUITests/Capture/IPadCaptureTests.swift` calls `attachMainScreen`, which
+  reads `XCUIScreen.main.screenshot()`. On an open iPhone Duo simulator (`duo-inner`),
+  `XCUIScreen.main` is the powered-off outer display (`2034x1398`), so `focus-20-intro` and
+  `focus-21-launch-splash` come back solid black on `duo-inner` (verified identical on `dev`
+  `cc4b76d27` and `perf-batch` `00853f1e3`). Fix: pick the largest screen from `XCUIScreen.screens`
+  (or use `attachScreens` like the other Duo-aware capture suites).
+
+### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
+
+- **Passport's found card is full screen on a phone on its side** (2026-12-11, fix-page-sheet-landscape): a SwiftUI sheet sized to its content (`.presentationDetents([.height])`), and SwiftUI has no edge-attached setting for a sheet in compact height, so it fills the screen there; its Done button closes it. Kept as is (lead). UIKit sheets sized to their content go through `fitContent` (docs/decisions.md, "Content-sized sheets stay on the bottom edge").
+
+### Holds at the accessibility sizes (2026-12-11, fix-page-sheet-landscape)
+
+- **The pill's Reload, Page Appearance and Listen: the large-content viewer and a hold menu on the same glyph** (lead, 2026-12-11). The bar's buttons with a menu dropped the viewer (`BarButton.menu`; docs/decisions.md, "Large Content Viewer"): any viewer interaction on a button or above it holds its menu back to about 1.5 s at the accessibility sizes, even one that shows no item there. The pill's three still show the viewer first (`LargeContent.show` with their own interaction in `AddressPill.swift`), so their menus are likely out of reach by touch at the accessibility sizes too. Do after bar-scroll-followup merges (it rewrites `AddressPill.swift`): the same rule, a glyph with a hold menu shows no viewer, and a one-second hold in `LargeContentViewerTests` for each.
+
 ### Keyboard sheets (2026-12-10, signin-sheet-stutter)
 
 - **Edit Profile's sheet does not move when dragged** from its header with the keyboard up (iPhone

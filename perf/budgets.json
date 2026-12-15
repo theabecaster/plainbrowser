@@ -129,6 +129,28 @@
       "slack": 8.3,
       "why": "The gallery's open in reverse: the same spring (0.3 s, bounce 0.1 since 2026-11-28; was 0.42 s), which visibly rests (within 0.5 pt) at ~0.3 s. On it the Duo read 306.4-313.4 ms over 15 device rows (2026-11-30 to 12-04, median ~308.5) and the simulator A/Bs ~300-305. Target 315: the Duo's best plus under one 120 Hz frame. Fail 390: ~25% over the Duo's median, as the gallery's open. Was 610/750, set for the old spring (device 555). Tightened 2026-12-08 from the perf log; the device pass confirms them."
     },
+    "tabCloseMs": {
+      "label": "Tab close: page or strip motion to rest (ms)",
+      "column": "Close ms",
+      "test": "PerfTests/testTabCloseHitches()",
+      "filter": ".identifier | endswith(\"OSSignpost-tab.closeMotion.duration\")",
+      "scale": 1000,
+      "target": 520,
+      "fail": 650,
+      "slack": 8.3,
+      "why": "From the close to the page cover's or strip's spring at rest (tab.closeMotion): Motion.surfaceLeaveSpring, 0.32 s with no bounce, which Core Animation reports at rest after ~0.5 s. The simulator A/B (iPhone Duo set device, iOS 27.2, 2026-12-14) read 514.3-521.6 ms, median 514.5. Target 520: that median plus under one 120 Hz frame. Fail 650: ~25% over, room for a slower phone. Set from the simulator; the device pass confirms them."
+    },
+    "cardCloseMs": {
+      "label": "Gallery card close to reflow at rest (ms)",
+      "column": "Card close ms",
+      "test": "PerfTests/testGalleryCardCloseHitches()",
+      "filter": ".identifier | endswith(\"OSSignpost-gallery.cardClose.duration\")",
+      "scale": 1000,
+      "target": 455,
+      "fail": 565,
+      "slack": 8.3,
+      "why": "From the card's close to the card gone and the cards reflowed at rest (gallery.cardClose): the card's Motion.cardThrowSpring flight (0.3 s) and Motion.cardReflow (0.3 s, bounce 0.1). The simulator A/B (iPhone Duo set device, iOS 27.2, 2026-12-14) read 449.8-449.9 ms. Target 455: that plus under one 120 Hz frame. Fail 565: ~25% over. Set from the simulator; the device pass confirms them."
+    },
     "newTabMs": {
       "label": "New Tab to keyboard at rest (ms)",
       "column": "New tab ms",
@@ -187,6 +209,42 @@
       "fail": 5,
       "slack": 1,
       "why": "The bottom bar turning into the small pill, hiding and coming back while a long local page scrolls (a TestFlight tester, 2026-12-09: the bar stuttered there). The bar moves by transform and its glass's width, frame by frame, with no animation of its own and no relayout of the page, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
+    },
+    "chatScrollHitchMsPerS": {
+      "label": "Long chat scroll hitch ratio (ms/s)",
+      "column": "Chat hitch ms/s",
+      "test": "PerfTests/testLongChatScrollHitches()",
+      "filter": ".displayName | test(\"hitch.*ratio\"; \"i\")",
+      "scale": 1,
+      "deviceOnly": true,
+      "target": 0,
+      "fail": 5,
+      "slack": 1,
+      "why": "A long group conversation with all 3,000 messages read, flicked up and down while a message comes in every 1.5 s and slides the whole window (owner, 2026-12-10: bad message scrolling shows bad quality right off the bat; Codex round 9: the gate must run the expensive case). Rows are measured off the main thread and only the rows a change touched are measured again, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
+    },
+    "closeHitchMsPerS": {
+      "label": "Tab close hitch ratio (ms/s)",
+      "column": "Close hitch ms/s",
+      "test": "PerfTests/testTabCloseHitches()",
+      "filter": ".displayName | test(\"hitch.*ratio\"; \"i\")",
+      "scale": 1,
+      "deviceOnly": true,
+      "target": 0,
+      "fail": 5,
+      "slack": 1,
+      "why": "Closing a tab from the tabs menu, and the strip on a wide window, moves pre-captured layers and transforms with no page relayout, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
+    },
+    "cardCloseHitchMsPerS": {
+      "label": "Gallery card close hitch ratio (ms/s)",
+      "column": "Card close hitch ms/s",
+      "test": "PerfTests/testGalleryCardCloseHitches()",
+      "filter": ".displayName | test(\"hitch.*ratio\"; \"i\")",
+      "scale": 1,
+      "deviceOnly": true,
+      "target": 0,
+      "fail": 5,
+      "slack": 1,
+      "why": "Closing a card in the gallery moves pre-captured layers and transforms during flight and reflow with no page relayout, so a perfect app drops nothing: target 0. Fail at 5, the page scroll's line (Apple's 2020 'good'); slack 1 ms/s. No device number yet: the ratchet starts from the first passing device row."
     }
   }
 }

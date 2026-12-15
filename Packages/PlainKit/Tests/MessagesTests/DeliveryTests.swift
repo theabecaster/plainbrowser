@@ -211,7 +211,7 @@ import Testing
         try await eventually("not delivered") { await MainActor.run { thread.message(id)?.delivery == .failed } }
         // Cancel takes it away.
         service.deleteLocally(try #require(thread.message(id)))
-        #expect(thread.message(id) == nil)
+        try await eventually("cancelled") { await MainActor.run { thread.message(id) == nil } }
         await pair.stop()
     }
 

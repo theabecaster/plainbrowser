@@ -58,15 +58,29 @@ extension XCUIApplication {
 
     /// Closes the focused address field's sheet (the start screen's, or the search sheet over a
     /// page), keyboard up: its handle (the sheet rises from the bottom) or Cancel (the bar is at
-    /// the top, the Duo's inner screen), else a tap outside. A blind tap would land on the
-    /// address bar at the top, or on a key at the bottom.
+    /// the top, the Duo's inner screen), else Command-period while the field has focus (its own
+    /// Escape; elsewhere the key is Stop), else a tap
+    /// outside. A blind tap would land on the address bar at the top, on a key at the bottom, or
+    /// in the search card: beside a side pane XCTest reports Cancel as not hittable, and the tap
+    /// outside landed in the card and left the field open (three tests on dev, 2026-12-10).
     func closeSearchSheet() {
         let close = buttons["search.close"]
         let cancel = buttons["search.cancel"]
+        let field = textFields["searchField"].firstMatch
         if close.exists, close.isHittable {
             close.tap()
         } else if cancel.exists, cancel.isHittable {
             cancel.tap()
+        } else if field.exists, field.hasKeyboardFocus {
+            // Only with the field focused: elsewhere Command-period is Stop, and would stop a
+            // page still loading (codex review, 2026-12-10).
+            typeKey(".", modifierFlags: .command)
+            if keyboards.firstMatch.waitForNonExistence(timeout: 3) { return }
+            // Beside a side pane (the Duo's inner screen) XCTest finds no hit point for Cancel,
+            // and the key and the tap outside left the field open (the row swipe's failure,
+            // 2026-12-11): Cancel's middle, through the window.
+            if cancel.exists, showsInWindow(cancel) { return tapMiddle(of: cancel) }
+            tapOutsideOverlay()
         } else {
             tapOutsideOverlay()
         }
@@ -92,6 +106,45 @@ extension XCUIApplication {
     /// A tap at `offset` in the window (`windowPoint`).
     func tapInWindow(_ offset: CGVector) {
         windowPoint(offset).tap()
+    }
+
+    /// The point at `offset` of `element`'s frame (normalized), placed through the window. On the
+    /// Duo's inner screen XCUITest computes an element's own hit point in the screen's portrait
+    /// axes and finds none (`{-1, -1}`): its `tap()` then lands nowhere, and its swipes start
+    /// from the frame's edge, on the side pane's seam.
+    func point(in element: XCUIElement, at offset: CGVector = CGVector(dx: 0.5, dy: 0.5)) -> XCUICoordinate {
+        let window = windowFrame
+        let frame = element.frame
+        return windowPoint(.zero).withOffset(CGVector(
+            dx: frame.minX + frame.width * offset.dx - window.minX,
+            dy: frame.minY + frame.height * offset.dy - window.minY
+        ))
+    }
+
+    /// `element` is there and inside the window: what `isHittable` means to these tests, without
+    /// its hit point, which the Duo's inner screen never finds (`point(in:at:)`). A view hidden
+    /// or removed leaves the hierarchy, so a closed pane's list fails it.
+    func showsInWindow(_ element: XCUIElement) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        guard !frame.isEmpty else { return false }
+        let seen = windowFrame.intersection(frame)
+        return !seen.isEmpty && seen.width >= min(frame.width, 44) && seen.height >= min(frame.height, 20)
+    }
+
+    /// A tap on the middle of `element`, through the window (`point(in:at:)`).
+    func tapMiddle(of element: XCUIElement) {
+        point(in: element).tap()
+    }
+
+    /// A swipe across a list row, inside the row and away from its edges (`point(in:at:)`):
+    /// toward the trailing edge shows its leading actions. Two fifths of the row at a moderate
+    /// speed, meant to show them without a full swipe running the first one (the tests assert
+    /// that they show).
+    func swipeRow(_ row: XCUIElement, towardTrailing: Bool) {
+        let start = point(in: row, at: CGVector(dx: towardTrailing ? 0.3 : 0.7, dy: 0.5))
+        let end = point(in: row, at: CGVector(dx: towardTrailing ? 0.7 : 0.3, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: XCUIGestureVelocity(500), thenHoldForDuration: 0)
     }
 }
 
@@ -133,10 +186,14 @@ final class IsolatedApplication: XCUIApplication {
     /// The device matrix row (scripts/matrix.sh, docs/device-matrix.md): extra launch arguments
     /// from `PLAIN_MATRIX_ARGS` (appended, never replacing the isolation argument) and the
     /// orientation from `PLAIN_MATRIX_ORIENTATION` (`landscape` or `portrait`). Unset: nothing.
+    /// The arguments go in once, as one run: a relaunch finds them already there, and an argument
+    /// the test passed itself (`-PlainInMemoryStore`) never keeps the others out. The words are
+    /// split on spaces, so each argument is one word (matrix.sh refuses others).
     private func applyMatrixRow() {
         let environment = ProcessInfo.processInfo.environment
         let extra = (environment["PLAIN_MATRIX_ARGS"] ?? "").split(separator: " ").map(String.init)
-        if !extra.isEmpty, !launchArguments.contains(extra[0]) { launchArguments += extra }
+        let applied = launchArguments.indices.contains { launchArguments.dropFirst($0).starts(with: extra) }
+        if !extra.isEmpty, !applied { launchArguments += extra }
         switch environment["PLAIN_MATRIX_ORIENTATION"] {
         case "landscape": XCUIDevice.shared.orientation = .landscapeLeft
         case "portrait": XCUIDevice.shared.orientation = .portrait
@@ -252,6 +309,50 @@ extension XCUIApplication {
         guard marker.exists, let value = marker.value as? String,
               let range = value.range(of: #"keys:\d+"#, options: .regularExpression) else { return nil }
         return Int(value[range].dropFirst(5))
+    }
+
+    /// Waits until a tab switch is running or waiting its turn: the isolation marker's `swiping:1`
+    /// (Debug builds, the ones UI tests run). False when the marker never says.
+    func waitForTabSwitchStart(timeout: TimeInterval = 10) -> Bool {
+        let marker = descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
+        let started = NSPredicate { _, _ in (marker.value as? String)?.contains("swiping:1") == true }
+        return fastWait(for: [XCTNSPredicateExpectation(predicate: started, object: nil)], timeout: timeout) == .completed
+    }
+
+    /// Waits until no tab switch runs or waits its turn: the isolation marker's `swiping:0`
+    /// (Debug builds, the ones UI tests run). False when the marker never says.
+    func waitForTabSwitchEnd(timeout: TimeInterval = 10) -> Bool {
+        let marker = descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
+        let ended = NSPredicate { _, _ in (marker.value as? String)?.contains("swiping:0") == true }
+        return fastWait(for: [XCTNSPredicateExpectation(predicate: ended, object: nil)], timeout: timeout) == .completed
+    }
+
+    /// How often the app noted `event` so far (`TestIsolation.note`, the marker's `ev:`): 0 before
+    /// the first. Nil when the build notes none (Release).
+    func noted(_ event: String) -> Int? {
+        let marker = descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
+        guard marker.exists, let value = marker.value as? String, let list = value.range(of: " ev:") else { return nil }
+        for pair in value[list.upperBound...].split(separator: ";") {
+            let parts = pair.split(separator: "=")
+            if parts.count == 2, parts[0] == event { return Int(parts[1]) }
+        }
+        return 0
+    }
+
+    /// Waits until the app has noted `event` more than `count` times: the moment itself, not a
+    /// screen that should have changed by now. `timeout` only bounds an event that never comes.
+    func waitForNote(_ event: String, after count: Int, timeout: TimeInterval = 60) -> Bool {
+        let came = NSPredicate { [unowned self] _, _ in (noted(event) ?? 0) > count }
+        return fastWait(for: [XCTNSPredicateExpectation(predicate: came, object: nil)], timeout: timeout) == .completed
+    }
+
+    /// Next Tab / Previous Tab presses that waited behind a running switch so far: the isolation
+    /// marker's `queued:N`. Nil when the build counts none.
+    var tabSwitchPressesQueued: Int? {
+        let marker = descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
+        guard marker.exists, let value = marker.value as? String,
+              let range = value.range(of: #"queued:\d+"#, options: .regularExpression) else { return nil }
+        return Int(value[range].dropFirst(7))
     }
 
     /// Types a key, as `typeKey`, and skips the test when the key never reached Plain at all. The

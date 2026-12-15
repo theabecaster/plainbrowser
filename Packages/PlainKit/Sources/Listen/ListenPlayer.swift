@@ -108,9 +108,14 @@ import PerfSignposts
         self.init(makeParts: Self.systemParts, defaults: TestIsolation.defaults)
     }
 
-    init(makeParts: @escaping @MainActor () -> Parts, defaults: UserDefaults) {
+    /// Where a page's sound (`PageAudio.began`) is heard and Listen's own is posted: `.default` in
+    /// the app, a test's own center, so a test's page sound never pauses another test's player.
+    private let notices: NotificationCenter
+
+    init(makeParts: @escaping @MainActor () -> Parts, defaults: UserDefaults, notices: NotificationCenter = .default) {
         self.makeParts = makeParts
         self.defaults = defaults
+        self.notices = notices
         rules = ListenRules(speed: defaults.object(forKey: Self.speedKey) as? Double ?? FixedChoices.listenDefaultSpeed)
     }
 
@@ -234,7 +239,7 @@ import PerfSignposts
         connectSpeech(parts.speech)
         parts.session.setEventHandler { [weak self] event in self?.audioEvent(event) }
         parts.nowPlaying.onCommand = { [weak self] command in self?.remote(command) }
-        observers.append(NotificationCenter.default.addObserver(forName: PageAudio.began, object: nil, queue: .main) { [weak self] note in
+        observers.append(notices.addObserver(forName: PageAudio.began, object: nil, queue: .main) { [weak self] note in
             // Listen's own post (it took the session) is not a page's sound.
             guard note.object == nil else { return }
             MainActor.assumeIsolated {
@@ -264,7 +269,7 @@ import PerfSignposts
                     return await session.activate(ticket)
                 }
                 // A soundtrack running (Passport's sign-up) hands the session over.
-                NotificationCenter.default.post(name: PageAudio.began, object: self)
+                notices.post(name: PageAudio.began, object: self)
             case .deactivateSession:
                 let previous = sessionChain
                 let session = parts.session

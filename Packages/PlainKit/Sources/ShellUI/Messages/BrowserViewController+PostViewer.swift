@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import FeatureUI
+import Observation
 import PerfSignposts
 import TabGalleryUI
 import UIKit
@@ -11,14 +12,28 @@ import os
 /// The post viewer's state on one browser window (docs/research/post-viewing.md): the page on
 /// screen, the one kept warm after a close, and the zoom's bookkeeping. The pages are tabs of
 /// the pool's that are in no list (`EngineTabs.makeDetachedTab`); the pool owns their web views.
-final class PostViewerShellState {
-    var rules = PostViewerState()
+final class PostViewerShellState: Observable {
+    private let registrar = ObservationRegistrar()
+    private var _rules = PostViewerState()
+    var rules: PostViewerState {
+        get {
+            registrar.access(self, keyPath: \.rules)
+            return _rules
+        }
+        set {
+            registrar.withMutation(of: self, keyPath: \.rules) { _rules = newValue }
+        }
+    }
     var view: PostViewerView?
     /// The page on screen.
     var tab: Tab?
     var post: MessagesPost?
     var content: PostViewerContent?
     var placement = PostViewerPlacement.overMessages
+    /// True when the viewer opened beside Messages in the side pane (or was carried there on
+    /// unfold), so it leaves when Messages leaves the pane. False when a late card answer opened
+    /// the viewer in `.pageArea` after Messages had already left the pane.
+    var leavesWithMessages = false
     weak var source: MessagesViewController?
     var observation: TabObservation?
     /// Watches for the page having something to show (the cover drops, the ready interval ends).
@@ -26,8 +41,23 @@ final class PostViewerShellState {
     var readyInterval: OSSignpostIntervalState?
     /// The closing zoom while a swipe down drives it.
     var closing: TabGalleryTransition?
+    /// Side-pane ticket captured when the current viewer finished opening (after any room change),
+    /// so a pop-up replay from an earlier warm lifecycle cannot predate a newer automatic close.
+    var openedTicket: IntentGate.Ticket?
+    /// True while `.closing` was started automatically by `postViewerLeavesWithMessages()`
+    /// (not by the user's explicit Close or swipe down).
+    var isClosingAutomatically = false
+    /// Side-pane ticket at the moment an automatic close started (`closePostViewer(automatic: true)`).
+    /// Only a pop-up replay whose ticket predates this marker was requested before the close.
+    var automaticCloseTicket: IntentGate.Ticket?
     /// The page closed last, alive and paused in `warmHolder` until its time is up.
     var warmTab: Tab?
+    /// True when `warmTab` came from an automatic `postViewerLeavesWithMessages()` close rather
+    /// than a person's explicit dismissal.
+    var warmClosedAutomatically = false
+    /// Opening and automatic-close ticket bounds carried onto `warmTab` from its automatic close.
+    var warmOpenedTicket: IntentGate.Ticket?
+    var warmAutomaticCloseTicket: IntentGate.Ticket?
     var warmHolder: UIView?
     var warmExpiry: Task<Void, Never>?
     /// Bumped at every open and close, so a late end of an older one is ignored.
@@ -39,6 +69,8 @@ final class PostViewerShellState {
     /// When the card was tapped: the UI test reads the tap-to-ready time (`postViewer.ready`).
     var tappedAt: ContinuousClock.Instant?
     var markers: [String: UIView] = [:]
+    /// Test hook fired when an opening or closing fade commits its phase transition.
+    var debugOnPhaseChange: ((PostViewerPhase) -> Void)?
     #endif
 }
 
@@ -58,14 +90,17 @@ extension BrowserViewController {
     /// with Messages in the side pane it takes the page area beside the chat, in a fade.
     /// - Returns: false when the card's address is not one the viewer loads.
     @discardableResult
-    func openPostViewer(_ post: MessagesPost, from controller: MessagesViewController) -> Bool {
+    func openPostViewer(
+        _ post: MessagesPost, from controller: MessagesViewController, cause: PaneCause
+    ) -> Bool {
         guard let content = PostViewerContent(post.card) else { return false }
         let state = messagesUI
         let viewer = viewerUI
+        _ = finishAutomaticPostViewerCloseIfNeeded()
         let key = PostViewerKey(message: post.message, url: content.url)
         let how = viewer.rules.open(key, now: Date())
         if how == .refused { return true }
-        let overMessages = controller === state.surface && state.isSurfaceShown
+        let overMessages = controller === state.surface && isMessagesSurfaceOpen
         let placement = PostViewerPlacement(messagesInSidePane: !overMessages)
         let signposter = Signposts.signposter
         let label = how == .reuseWarm ? "warm" : how == .replace ? "replace" : "load"
@@ -91,6 +126,9 @@ extension BrowserViewController {
                 tab = session.tabs.makeDetachedTab()
             }
             viewer.warmTab = nil
+            viewer.warmClosedAutomatically = false
+            viewer.warmOpenedTicket = nil
+            viewer.warmAutomaticCloseTicket = nil
         case .replace:
             releasePostViewerPage(viewer.tab)
             tab = session.tabs.makeDetachedTab()
@@ -105,19 +143,33 @@ extension BrowserViewController {
         viewer.post = post
         viewer.content = content
         viewer.placement = placement
+        viewer.leavesWithMessages = placement == .pageArea && isMessagesInPane
         viewer.source = controller
+        viewer.openedTicket = sidePaneUI.ticket()
         #if DEBUG
         viewer.promotedNavigations = nil
         viewer.tappedAt = .now
         postViewerMarker("postViewer.ready").accessibilityValue = "waiting"
+        debugShowWebsiteAfterOpening(generation)
+        debugWidenAfterOpening(generation)
+        debugNarrowUnderSheet(generation)
         #endif
 
         let viewerView = viewer.view ?? makePostViewerView()
         viewer.view = viewerView
         viewerView.alpha = 1
         viewerView.isHidden = false
-        viewerView.frame = postViewerFrame(placement)
+        // Over Messages it is the screen; beside the pane the chat and the bar stay in reach,
+        // for VoiceOver too.
+        viewerView.accessibilityViewIsModal = placement == .overMessages
         view.addSubview(viewerView)
+        placePostViewer(viewerView, placement)
+        // The page it covers gives up the keys (beside the chat it is under the viewer).
+        messagesTakesTheKeys()
+        // Beside the pane it starts under the whole bar: a bar the page had collapsed comes
+        // back, so no strip of the page shows between them.
+        if placement == .pageArea { revealWholeBar(.postViewer) }
+        updatePostViewerAccessibility()
         viewerView.layoutIfNeeded()
         let picture = controller.postPicture(for: post.message)
         let pageSize = viewerView.pageContainer.bounds.size
@@ -140,9 +192,18 @@ extension BrowserViewController {
 
         switch placement {
         case .pageArea:
-            // The pane gives the page area its room, as it did for a post's tab.
-            messagesMakeWayForPage()
-            viewerView.frame = postViewerFrame(placement)
+            // The pane gives the page area its room, as it did for a post's tab (gated via
+            // `LateWork` when deferred, so Full Width stays while the post viewer still opens; F6).
+            switch cause {
+            case .user:
+                givePageItsRoom(for: .post, cause: .user)
+            case .late(let ticket, let door):
+                sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {}, pane: {
+                    self.givePageItsRoom(for: .post, cause: .late(ticket, door: door))
+                })
+            }
+            viewer.openedTicket = sidePaneUI.ticket()
+            placePostViewer(viewerView, placement)
             // Beside the chat: nothing to zoom from across the divider. A fade (ui-motion §4.2).
             signposter.endInterval(Signposts.postViewerOpenFirstFrame, firstFrame)
             viewerView.alpha = 0
@@ -150,8 +211,12 @@ extension BrowserViewController {
                 viewerView.alpha = 1
             } completion: { [weak self] _ in
                 signposter.endInterval(Signposts.postViewerOpen, interval)
-                guard let self, self.viewerUI.generation == generation else { return }
+                // Ended already by a tap on the viewer (`postViewerEndOpeningNow`): nothing to do.
+                guard let self, self.viewerUI.generation == generation, self.viewerUI.rules.phase == .opening else { return }
                 self.viewerUI.rules.openEnded(landed: true)
+                #if DEBUG
+                self.viewerUI.debugOnPhaseChange?(.shown)
+                #endif
                 UIAccessibility.post(notification: .screenChanged, argument: viewerView)
             }
         case .overMessages:
@@ -199,7 +264,14 @@ extension BrowserViewController {
             viewer.rules.openEnded(landed: true)
             viewerView.isHidden = false
             view.bringSubviewToFront(viewerView)
-            UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+            // The window changed sides while the zoom ran: Messages, and the post with it,
+            // follows the layout first, so VoiceOver lands on the viewer where it now is.
+            messagesFollowLayout()
+            // Carried beside the pane, the carry has spoken already.
+            if viewer.view === viewerView, !viewerView.isHidden, viewer.placement == .overMessages {
+                UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+            }
+            return
         case .gallery:
             // Turned back to the card mid-way: the page that had begun to load goes.
             viewer.rules.openEnded(landed: false)
@@ -208,6 +280,8 @@ extension BrowserViewController {
             clearPostViewer()
             releasePostViewerPage(tab)
         }
+        // The window changed sides while the zoom ran: Messages follows the layout now.
+        messagesFollowLayout()
     }
 
     // MARK: The page
@@ -215,7 +289,7 @@ extension BrowserViewController {
     private func makePostViewerView() -> PostViewerView {
         let viewerView = PostViewerView()
         viewerView.onClose = { [weak self] in self?.closePostViewer() }
-        viewerView.onOpenAsTab = { [weak self] in self?.promotePostViewer() }
+        viewerView.onOpenAsTab = { [weak self] in self?.promotePostViewer(cause: .user) }
         viewerView.onBack = { [weak self] in
             // The full site's first page goes back to the post frame it came from.
             guard let tab = self?.messagesUI.viewer.tab, !tab.returnToPostFrame() else { return }
@@ -228,7 +302,7 @@ extension BrowserViewController {
     }
 
     /// Where the viewer sits in the window: all of it over Messages' surface, or the page area
-    /// when Messages is beside the page.
+    /// when Messages is beside the page, the whole of it, as a page fills it.
     private func postViewerFrame(_ placement: PostViewerPlacement) -> CGRect {
         switch placement {
         case .overMessages: view.bounds
@@ -236,16 +310,143 @@ extension BrowserViewController {
         }
     }
 
+    /// Places the viewer: its frame, its header's start and its place among the window's views.
+    /// Beside the pane it lies under the top bar as a page does, and the bar stays in reach
+    /// (the switcher or another tab from the bar closes the viewer: state-rules, "The post
+    /// viewer"). Its header starts below the whole bar, and its own paper fills the space above,
+    /// so a bar that collapses, tucks its strip or springs back never shows the page under the
+    /// post, nor hands it a touch.
+    private func placePostViewer(_ viewerView: PostViewerView, _ placement: PostViewerPlacement) {
+        let frame = postViewerFrame(placement)
+        if viewerView.frame != frame { viewerView.frame = frame }
+        var reserve: CGFloat?
+        if placement == .pageArea, !duo.top.band.isHidden, duo.top.band.superview === view {
+            reserve = max(0, duo.top.bandHeight.constant - frame.minY)
+        }
+        if viewerView.topReserve != reserve { viewerView.topReserve = reserve }
+        stackPostViewer(viewerView, placement)
+    }
+
+    /// Where the viewer sits among the window's views. Over Messages it is the screen: in front
+    /// of everything. Beside the pane it is the page area's, as a page: just over the pages,
+    /// under the bar's band, its strip, the bar's controls, and the pane and its divider, so
+    /// Full Width or a drag of the divider covers it as it covers the page.
+    private func stackPostViewer(_ viewerView: PostViewerView, _ placement: PostViewerPlacement) {
+        switch placement {
+        case .overMessages:
+            if view.subviews.last !== viewerView { view.bringSubviewToFront(viewerView) }
+        case .pageArea:
+            let below = panes.view
+            guard below.superview === view,
+                  let index = view.subviews.firstIndex(of: below), view.subviews.firstIndex(of: viewerView) != index + 1
+            else { return }
+            view.insertSubview(viewerView, aboveSubview: below)
+        }
+    }
+
+    /// A post shows over the chat, at rest or still fading in: when the window widens, it can go
+    /// with Messages. Its place follows the layout in every phase but its zoom (whose end carries
+    /// it) and its close (asked for already), both ways: a fold brings it over Messages whatever
+    /// its phase (`layoutPostViewer`), so an unfold must take it back (second round 8: a resize
+    /// there and back during the opening fade lost the post).
+    var postViewerCanMoveBesidePane: Bool {
+        let viewer = viewerUI
+        let phase = viewer.rules.phase
+        guard phase == .shown || phase == .opening, viewer.placement == .overMessages, messagesUI.zoom == nil,
+              let viewerView = viewer.view, viewerView.superview === view
+        else { return false }
+        return !viewerView.isHidden
+    }
+
+    /// The window widened with a post open over the chat (an unfold, an iPad resize, or either
+    /// during the card's zoom, at its end): the post goes with Messages into the page area beside
+    /// the pane, where one opened there shows (`messages-placement.md`, "Unfold with Messages
+    /// open": what was on screen is kept). The caller has already given that area its room (the
+    /// pane at its rest width, the first page focused in a split), before the layout, so nothing
+    /// waits on the resize; each layout pass places the viewer from here on (`layoutPostViewer`).
+    /// - Returns: false when there is no post over the chat to carry, or no pane to sit beside.
+    func carryPostViewerBesidePane() -> Bool {
+        guard postViewerCanMoveBesidePane, isMessagesInPane, let viewerView = viewerUI.view else { return false }
+        viewerUI.placement = .pageArea
+        viewerUI.leavesWithMessages = true
+        // Beside the pane the chat and the bar stay in reach, for VoiceOver too.
+        viewerView.accessibilityViewIsModal = false
+        updateDuoLayout()
+        placePostViewer(viewerView, .pageArea)
+        // It starts under the whole bar: a collapsed one comes back (as when one opens here).
+        revealWholeBar(.postViewer)
+        updatePostViewerAccessibility()
+        view.setNeedsLayout()
+        // VoiceOver lands on the post where it is now (the surface's leaving spoke before). Still
+        // fading in, the opening's own end speaks for it, once.
+        if viewerUI.rules.phase == .shown { UIAccessibility.post(notification: .screenChanged, argument: viewerView) }
+        return true
+    }
+
+    /// What VoiceOver reaches follows what is drawn. A post beside the pane covers its page: the
+    /// page leaves the accessibility tree while it does. A pane with the whole width covers the
+    /// post: the post leaves it then, as the pages do (`applySidePaneLayout`). Derived on every
+    /// layout pass and when the viewer goes, so nothing is left hidden after it.
+    func updatePostViewerAccessibility() {
+        let viewer = viewerUI
+        let viewerView = viewer.view
+        let beside = viewer.placement == .pageArea && viewer.rules.phase != .closed
+            && viewerView?.superview === view && viewerView?.isHidden == false
+        let underPane = beside && sidePaneUI.isRequested && duo.layout?.sidePaneTakesOver == true && !sidePaneUI.revealsPage
+        if let viewerView, viewerView.accessibilityElementsHidden != underPane { viewerView.accessibilityElementsHidden = underPane }
+        for (index, slot) in panes.slots.enumerated() {
+            let covered = beside && index == session.tabs.focusedPane
+            if slot.clip.accessibilityElementsHidden != covered { slot.clip.accessibilityElementsHidden = covered }
+        }
+    }
+
+    /// Messages left the screen beside the page (the pane shows another section, or closed): a
+    /// post beside the chat is Messages', and goes with it, as Done takes it on a phone. At rest
+    /// or still fading in, it fades as its Close does; already closing, it runs on.
+    func postViewerLeavesWithMessages() {
+        let viewer = viewerUI
+        guard viewer.placement == .pageArea, viewer.leavesWithMessages else { return }
+        switch viewer.rules.phase {
+        case .closed, .closing: return
+        case .shown: closePostViewer(automatic: true)
+        case .opening where messagesUI.zoom == nil:
+            // Still fading in beside the pane: the opening ends where it is (no new focus to
+            // speak of), and the Close fade leaves from the opacity drawn (ui-motion §4.3).
+            // Its generation moves on, so the fade-in's end does nothing.
+            viewer.rules.openEnded(landed: true)
+            closePostViewer(automatic: true)
+        case .opening:
+            dismissPostViewer()
+        }
+    }
+
     /// The window was laid out: the viewer follows its place (a fold, a divider's move).
     func layoutPostViewer() {
+        updatePostViewerAccessibility()
         let viewer = viewerUI
         guard let viewerView = viewer.view, viewerView.superview === view, messagesUI.zoom == nil else { return }
-        if viewer.placement == .pageArea, !isMessagesInPane {
-            // The pane closed: nothing holds the viewer beside it.
+        if viewer.placement == .pageArea, viewer.leavesWithMessages, !isMessagesInPane {
+            guard isMessagesSurfaceOpen else {
+                // Messages left the screen beside the page (the pane shows another section, or
+                // closed): the post goes with it (`postViewerLeavesWithMessages`). Before, it
+                // filled the window over whatever was there (second round 5).
+                return postViewerLeavesWithMessages()
+            }
+            // A fold: Messages is over the window now, and the post with it is the screen again.
             viewer.placement = .overMessages
+            viewer.leavesWithMessages = false
+            viewerView.accessibilityViewIsModal = true
+            stackPostViewer(viewerView, .overMessages)
         }
-        let frame = postViewerFrame(viewer.placement)
-        if viewerView.frame != frame { viewerView.frame = frame }
+        if viewer.placement == .pageArea {
+            // Beside the pane it follows the page area and the bar, and keeps its place in the
+            // page area's stack as views come and go (a sidebar, the tab strip).
+            placePostViewer(viewerView, .pageArea)
+        } else {
+            let frame = postViewerFrame(.overMessages)
+            if viewerView.frame != frame { viewerView.frame = frame }
+            if viewerView.topReserve != nil { viewerView.topReserve = nil }
+        }
     }
 
     /// The header follows the page, and the cover leaves once the page has something to show.
@@ -321,9 +522,17 @@ extension BrowserViewController {
         viewer.tab = nil
         viewer.post = nil
         viewer.content = nil
+        viewer.leavesWithMessages = false
+        viewer.openedTicket = nil
+        viewer.isClosingAutomatically = false
+        viewer.automaticCloseTicket = nil
         viewer.closing = nil
         viewer.view?.setCover(nil)
         viewer.view?.removeFromSuperview()
+        // The page it covered is VoiceOver's again, and gets its keys back (next turn, once the
+        // close, a tab switch or Open as Tab has put the page on screen).
+        updatePostViewerAccessibility()
+        claimKeyFocusIfFree()
     }
 
     /// The pool releases everything it held for a viewer's page.
@@ -339,10 +548,14 @@ extension BrowserViewController {
     /// Close, or a swipe down's start: the viewer shrinks back into its card (a fade when the
     /// card is gone, or beside the side pane), and its page is kept warm for a moment.
     /// - Parameter driven: a swipe drives the zoom; it does not run by itself.
-    func closePostViewer(driven: Bool = false) {
+    /// - Parameter automatic: true when Messages leaving the side pane triggered this close
+    ///   (`postViewerLeavesWithMessages`), false for an explicit user close.
+    func closePostViewer(driven: Bool = false, automatic: Bool = false) {
         let state = messagesUI
         let viewer = viewerUI
         guard let viewerView = viewer.view, let post = viewer.post, state.zoom == nil, viewer.rules.beginClose() else { return }
+        viewer.isClosingAutomatically = automatic
+        viewer.automaticCloseTicket = automatic ? sidePaneUI.ticket() : nil
         viewer.generation += 1
         let generation = viewer.generation
         let signposter = Signposts.signposter
@@ -350,7 +563,7 @@ extension BrowserViewController {
         let firstFrame = signposter.beginInterval(Signposts.postViewerCloseFirstFrame, id: signposter.makeSignpostID())
         if !driven { Haptic.close.play(in: view) }
         let surface = viewer.placement == .overMessages ? state.surface : nil
-        guard let surface, state.isSurfaceShown, let snapshot = viewerView.snapshotView(afterScreenUpdates: false) else {
+        guard let surface, isMessagesSurfaceOpen, let snapshot = viewerView.snapshotView(afterScreenUpdates: false) else {
             signposter.endInterval(Signposts.postViewerCloseFirstFrame, firstFrame)
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
                 viewerView.alpha = 0
@@ -396,9 +609,26 @@ extension BrowserViewController {
             postViewerDidClose()
         case .page:
             // The swipe let go short: the viewer is the screen again.
+            viewer.isClosingAutomatically = false
+            viewer.automaticCloseTicket = nil
             viewer.rules.closeEnded(closed: false, now: Date())
             viewer.view?.isHidden = false
         }
+        // The window changed sides while the zoom ran: Messages follows the layout now.
+        messagesFollowLayout()
+    }
+
+    /// Finishes an automatic, pane-triggered close (`postViewerLeavesWithMessages`) synchronously
+    /// and invalidates its fade completion, so a late card open or queued pop-up replay never
+    /// drops content while the fade runs. Explicit user closes are left alone.
+    @discardableResult
+    func finishAutomaticPostViewerCloseIfNeeded() -> Bool {
+        let viewer = viewerUI
+        guard viewer.rules.phase == .closing, viewer.isClosingAutomatically else { return false }
+        viewer.generation += 1
+        viewer.view?.layer.removeAllAnimations()
+        postViewerDidClose()
+        return true
     }
 
     /// The viewer rests in its card: its page pauses and waits, warm, in case the same card is
@@ -406,11 +636,22 @@ extension BrowserViewController {
     private func postViewerDidClose() {
         let viewer = viewerUI
         let tab = viewer.tab
+        let wasAutomatic = viewer.isClosingAutomatically
+        let openedTicket = viewer.openedTicket
+        let closeTicket = viewer.automaticCloseTicket
         endPostViewerReady("left")
         viewer.rules.closeEnded(closed: true, now: Date())
         clearPostViewer()
         UIAccessibility.post(notification: .screenChanged, argument: nil)
-        guard let tab, viewer.rules.warm != nil else { return releasePostViewerPage(tab) }
+        guard let tab, viewer.rules.warm != nil else {
+            viewer.warmClosedAutomatically = false
+            viewer.warmOpenedTicket = nil
+            viewer.warmAutomaticCloseTicket = nil
+            #if DEBUG
+            viewer.debugOnPhaseChange?(.closed)
+            #endif
+            return releasePostViewerPage(tab)
+        }
         // Nothing plays off screen.
         session.pool.pausePostViewerPage(tab)
         let holder = viewer.warmHolder ?? {
@@ -425,12 +666,18 @@ extension BrowserViewController {
         if holder.superview !== view { view.insertSubview(holder, at: 0) }
         session.pool.attach(tab, to: holder)
         viewer.warmTab = tab
+        viewer.warmClosedAutomatically = wasAutomatic
+        viewer.warmOpenedTicket = wasAutomatic ? openedTicket : nil
+        viewer.warmAutomaticCloseTicket = wasAutomatic ? closeTicket : nil
         viewer.warmExpiry?.cancel()
         viewer.warmExpiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(FixedChoices.postViewerWarmSeconds))
             guard !Task.isCancelled, let self else { return }
             if self.viewerUI.rules.expire(now: Date()) { self.releaseWarmPostViewerPage("expired") }
         }
+        #if DEBUG
+        viewer.debugOnPhaseChange?(.closed)
+        #endif
     }
 
     /// Memory is short, the window goes, or another card opened: the warm page goes now.
@@ -443,6 +690,9 @@ extension BrowserViewController {
         let viewer = viewerUI
         viewer.warmExpiry?.cancel()
         viewer.warmExpiry = nil
+        viewer.warmClosedAutomatically = false
+        viewer.warmOpenedTicket = nil
+        viewer.warmAutomaticCloseTicket = nil
         guard let tab = viewer.warmTab else { return }
         viewer.warmTab = nil
         Signposts.signposter.emitEvent(Signposts.postViewerWarmDrop, "\(why, privacy: .public)")
@@ -491,12 +741,58 @@ extension BrowserViewController {
 
     // MARK: Open as Tab
 
+    /// Show Website in the viewer over a chat: the page someone asked to see leaves Messages, so
+    /// the viewer's page becomes a tab first (Messages over the page closes with it; beside the
+    /// page it stays), then the website loads there. Post View itself stays inside Messages.
+    ///
+    /// The only opening a finger can reach is the fade beside the pane (over Messages the live
+    /// viewer waits hidden under its zoom): a tap there ends the opening at once, and the page
+    /// becomes a tab in the same turn. Nothing waits for a later moment, so no request can
+    /// outlive its viewer. Where the page cannot become a tab (a zoom or the switcher has the
+    /// screen), nothing loads: the website never opens inside the viewer over a chat.
+    /// - Returns: whether the website loads (in the tab it became).
+    func postFrameWillShowWebsite(_ tab: Tab, cause: PaneCause) -> Bool {
+        let viewer = viewerUI
+        guard tab === viewer.tab else { return true }
+        // Mid-fade the picture to leave from is the screen as drawn, not the viewer alone.
+        let onScreen = postViewerFadingPicture()
+        postViewerEndOpeningNow()
+        if promotePostViewer(from: onScreen, cause: cause) { return true }
+        Haptic.nothingThere.play(in: view)
+        return false
+    }
+
+    /// The viewer's fade in beside the pane ends now, where a tap asked for more of it. Only the
+    /// phase ends: the fade itself runs on from the opacity it has, so nothing jumps. Promoted,
+    /// the viewer leaves under the picture of the screen (`postViewerFadingPicture`); refused,
+    /// it finishes fading in (codex review, 2026-12-10: forcing the opacity to 1 popped).
+    private func postViewerEndOpeningNow() {
+        let viewer = viewerUI
+        guard viewer.rules.phase == .opening, messagesUI.zoom == nil, let viewerView = viewer.view, !viewerView.isHidden else { return }
+        // The fade's own end, called as its animation comes off, then does nothing.
+        viewer.rules.openEnded(landed: true)
+        UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+    }
+
+    /// The viewer still fading in beside the pane: a picture of the screen where it sits, as
+    /// drawn this frame (the page under the viewer as far as it has faded in). nil otherwise.
+    private func postViewerFadingPicture() -> UIView? {
+        let viewer = viewerUI
+        guard viewer.rules.phase == .opening, messagesUI.zoom == nil, let viewerView = viewer.view, !viewerView.isHidden,
+              viewerView.superview === view, viewerView.layer.animation(forKey: "opacity") != nil else { return nil }
+        let picture = view.resizableSnapshotView(from: viewerView.frame, afterScreenUpdates: false, withCapInsets: .zero)
+        picture?.frame = viewerView.frame
+        return picture
+    }
+
     /// "Open as Tab": the viewer's page becomes a tab of the window, with the web view it has
     /// (the pool moves it to the page's place; nothing loads, and what plays goes on playing).
     /// From here it is a tab like any other: in the list, in History, kept across a relaunch.
+    /// - Parameter onScreen: the picture the change of place leaves from, when the viewer alone
+    ///   is not what shows (its fade in had not ended); the viewer's own picture otherwise.
     /// - Returns: whether the page became a tab.
     @discardableResult
-    func promotePostViewer() -> Bool {
+    func promotePostViewer(from onScreen: UIView? = nil, cause: PaneCause) -> Bool {
         let state = messagesUI
         let viewer = viewerUI
         guard state.zoom == nil, !isShowingGallery, presentedViewController == nil,
@@ -507,13 +803,15 @@ extension BrowserViewController {
         Haptic.tap.play(in: view)
         viewer.generation += 1
         endPostViewerReady("left")
-        let placement = viewer.placement
         #if DEBUG
         let navigationsBefore = tab.navigationCount
         #endif
-        // The viewer's picture stays over the change of place for one crossfade.
-        let picture = viewerView.snapshotView(afterScreenUpdates: false)
-        picture?.frame = viewerView.frame
+        // The viewer's picture stays over the change of place for one crossfade. A picture of
+        // the viewer alone keeps its place among the views: beside the pane, under the bar and
+        // the pane, as the viewer was (`stackPostViewer`). The screen's picture is all of it.
+        let picture = onScreen ?? viewerView.snapshotView(afterScreenUpdates: false)
+        if onScreen == nil { picture?.frame = viewerView.frame }
+        let pictureUnderBar = onScreen == nil && viewer.placement == .pageArea
         viewer.tab = nil
         clearPostViewer()
         tab.onProgress = nil
@@ -524,17 +822,23 @@ extension BrowserViewController {
         // The viewer kept the page out of History; a tab's page belongs in it. A load still
         // running reports itself when it ends (`Tab.onVisit`, set by `show`).
         if !tab.showsPostFrame, !tab.isLoading, tab.loadError == nil, let url = tab.url { tab.onVisit?(url, tab.title) }
-        if placement == .overMessages, let surface = state.surface, state.isSurfaceShown {
+        // Read from the state, not from where the viewer opened: a fold since may have put it
+        // over Messages (`layoutPostViewer`).
+        if let surface = state.surface, isMessagesSurfaceOpen {
             // The tab is the screen; Messages leaves, and the bar comes back.
-            state.isSurfaceShown = false
-            surface.isShown = false
-            surface.view.isHidden = true
-            setChromeHiddenForGallery(false, animated: true)
-        } else if placement == .pageArea {
-            messagesMakeWayForPage()
+            if setMessagesOpen(false, motion: .placed, cause: cause) {
+                surface.view.isHidden = true
+                setChromeHiddenForGallery(false, animated: true)
+            }
+        } else if isMessagesInPane {
+            givePageItsRoom(for: .post, cause: cause)
         }
         if let picture {
-            view.addSubview(picture)
+            if pictureUnderBar, panes.view.superview === view {
+                view.insertSubview(picture, aboveSubview: panes.view)
+            } else {
+                view.addSubview(picture)
+            }
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
                 picture.alpha = 0
             } completion: { _ in picture.removeFromSuperview() }
@@ -542,8 +846,59 @@ extension BrowserViewController {
         #if DEBUG
         viewer.promotedNavigations = (navigationsBefore, tab.navigationCount)
         postViewerNotePromotion()
+        postViewerMarker("debug.showWebsite.picture").accessibilityValue = onScreen != nil ? "screen" : "viewer"
         #endif
         UIAccessibility.post(notification: .screenChanged, argument: nil)
+        return true
+    }
+
+    /// Promotes a viewer tab whose viewer closed automatically when Messages left the side pane
+    /// (during the fade or already resting warm), so an already-authorized pop-up replay requested
+    /// before that close can insert and show its child tab after its opener without reopening
+    /// Messages or changing the newer pane choice. Explicit user closes and fresh pop-up requests
+    /// made after the automatic close return false.
+    func adoptAutomaticallyClosedPostViewerTab(
+        _ tab: Tab, ticket: IntentGate.Ticket?, cause: PaneCause
+    ) -> Bool {
+        let viewer = viewerUI
+        guard let ticket else { return false }
+        let eligibleWindow: (opened: IntentGate.Ticket, closed: IntentGate.Ticket)
+        if viewer.rules.phase == .closing, viewer.isClosingAutomatically, tab === viewer.tab,
+           let opened = viewer.openedTicket, let closed = viewer.automaticCloseTicket {
+            eligibleWindow = (opened, closed)
+        } else if viewer.warmClosedAutomatically, tab === viewer.warmTab,
+                  let opened = viewer.warmOpenedTicket, let closed = viewer.warmAutomaticCloseTicket {
+            eligibleWindow = (opened, closed)
+        } else {
+            return false
+        }
+        guard !ticket.predates(eligibleWindow.opened), ticket.predates(eligibleWindow.closed) else { return false }
+        if viewer.rules.phase == .closing, viewer.isClosingAutomatically, tab === viewer.tab {
+            _ = finishAutomaticPostViewerCloseIfNeeded()
+        }
+        guard viewer.warmClosedAutomatically, tab === viewer.warmTab else { return false }
+        viewer.warmExpiry?.cancel()
+        viewer.warmExpiry = nil
+        viewer.warmTab = nil
+        viewer.warmClosedAutomatically = false
+        viewer.warmOpenedTicket = nil
+        viewer.warmAutomaticCloseTicket = nil
+        viewer.rules.dropWarm()
+        viewer.warmHolder?.removeFromSuperview()
+        tab.onProgress = nil
+        PostFrames.detached.remove(tab.id)
+        session.tabs.adoptDetached(tab)
+        if !session.tabs.isOfOtherProfile(tab) { show(tab) }
+        PostFrames.note(tab)
+        if !tab.showsPostFrame, !tab.isLoading, tab.loadError == nil, let url = tab.url { tab.onVisit?(url, tab.title) }
+        if let surface = messagesUI.surface, isMessagesSurfaceOpen {
+            if setMessagesOpen(false, motion: .placed, cause: cause) {
+                surface.view.isHidden = true
+                setChromeHiddenForGallery(false, animated: true)
+            }
+        } else if isMessagesInPane {
+            givePageItsRoom(for: .post, cause: cause)
+        }
         return true
     }
 
@@ -573,6 +928,106 @@ extension BrowserViewController {
     private func postViewerNotePromotion() {
         guard let navigations = viewerUI.promotedNavigations else { return }
         postViewerMarker("postViewer.promoted").accessibilityValue = navigations.before == navigations.after ? "same" : "reloaded"
+    }
+
+    /// `-PlainShowWebsiteAfter <ms>` (isolated UI test runs): the viewer's Show Website pressed
+    /// that long after a card opened it, through the button itself, once a finger could reach it
+    /// (the window's hit test finds it: beside the page during the fade, over a chat once the
+    /// zoom has landed). XCUITest waits for an idle app before a tap, so it cannot press mid-fade.
+    /// The marker `debug.showWebsite` says the viewer's phase and opacity at the press, and the form.
+    private func debugShowWebsiteAfterOpening(_ generation: Int) {
+        guard TestIsolation.isActive, let after = Self.debugNumber("-PlainShowWebsiteAfter") else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(after)))
+            for _ in 0..<500 {
+                guard let self, viewerUI.generation == generation, let viewerView = viewerUI.view, let window = view.window else { return }
+                if !viewerView.isHidden, messagesUI.zoom == nil,
+                   let button = Self.debugReachable("postFrame.open", in: viewerView, window: window) {
+                    let opacity = (viewerView.layer.presentation() ?? viewerView.layer).opacity
+                    let said = "phase=\(viewerUI.rules.phase) opacity=\(String(format: "%.2f", opacity)) "
+                        + "form=\(messagesShowsInPane ? "pane" : "surface")"
+                    button.sendActions(for: .primaryActionTriggered)
+                    postViewerMarker("debug.showWebsite").accessibilityValue = said
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+    }
+
+    /// `-PlainStartNarrow`: the window is laid out narrow (Messages over all of it) until
+    /// `-PlainWidenWhen zoom|rest` widens it, once a post opens: while the card's zoom runs, or
+    /// once the viewer is at rest (with `-PlainPaneTakesOver`, the pane left at the whole width
+    /// comes back with it). The stand-in for an unfold or an iPad resize, which a test
+    /// cannot make at a chosen moment; the layout and everything after it are the real ones.
+    static var debugNarrowLayout = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainStartNarrow")
+
+    private func debugWidenAfterOpening(_ generation: Int) {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard TestIsolation.isActive, Self.debugNarrowLayout, let index = arguments.firstIndex(of: "-PlainWidenWhen"),
+              index + 1 < arguments.count
+        else { return }
+        let atRest = arguments[index + 1] == "rest"
+        Task { [weak self] in
+            for _ in 0..<1000 {
+                guard let self, viewerUI.generation == generation else { return }
+                let zooming = messagesUI.zoom != nil
+                if atRest ? !zooming && viewerUI.rules.phase == .shown : zooming {
+                    let said = "phase=\(viewerUI.rules.phase) zoom=\(zooming ? 1 : 0)"
+                    // `-PlainPaneTakesOver`: the pane was left at the whole width before the fold.
+                    if arguments.contains("-PlainPaneTakesOver") { sidePaneUI.reconcileForLayout(takesOver: true) }
+                    Self.debugNarrowLayout = false
+                    updateDuoLayout()
+                    view.setNeedsLayout()
+                    postViewerMarker("debug.widen").accessibilityValue = said
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+    }
+
+    /// `-PlainNarrowUnderSheet` (a wide window): once a post rests beside the chat and a sheet is
+    /// up over it (its Share), the window is laid out narrow, as a fold or an iPad resize would
+    /// (a layout pass first, then Messages follows it), and the sheet goes once Messages has
+    /// followed. The marker `debug.narrow` says what was left: whether Messages is open, and the
+    /// viewer's phase. The stand-in for a fold under a sheet, which a test cannot make.
+    private func debugNarrowUnderSheet(_ generation: Int) {
+        guard TestIsolation.isActive, ProcessInfo.processInfo.arguments.contains("-PlainNarrowUnderSheet") else { return }
+        Task { [weak self] in
+            for _ in 0..<12000 {
+                guard let self, viewerUI.generation == generation else { return }
+                if viewerUI.placement == .pageArea, viewerUI.rules.phase == .shown, messagesUI.zoom == nil,
+                   presentedViewController is UIActivityViewController {
+                    Self.debugNarrowLayout = true
+                    view.setNeedsLayout()
+                    view.layoutIfNeeded()
+                    var waited = 0
+                    while isMessagesOpen, waited < 400 {
+                        try? await Task.sleep(for: .milliseconds(5))
+                        waited += 1
+                    }
+                    presentedViewController?.dismiss(animated: false)
+                    try? await Task.sleep(for: .milliseconds(300))
+                    postViewerMarker("debug.narrow").accessibilityValue = "open=\(isMessagesOpen) viewer=\(viewerUI.rules.phase)"
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+    }
+
+    /// The control named `identifier` under `root` that a finger at its center would reach.
+    private static func debugReachable(_ identifier: String, in root: UIView, window: UIWindow) -> UIControl? {
+        var stack = [root]
+        while let next = stack.popLast() {
+            if next.accessibilityIdentifier == identifier, let control = next as? UIControl, control.window === window {
+                let center = control.convert(CGPoint(x: control.bounds.midX, y: control.bounds.midY), to: window)
+                if let hit = window.hitTest(center, with: nil), hit === control || hit.isDescendant(of: control) { return control }
+            }
+            stack.append(contentsOf: next.subviews)
+        }
+        return nil
     }
 
     /// An invisible element a UI test reads a value from (isolated runs only; elsewhere a view

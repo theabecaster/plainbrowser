@@ -133,7 +133,7 @@ let package = Package(
         // Messages' engine (docs/research/messages.md §8, "The app"): the engine and its store, link
         // cards, Site Comments, summary reports, and the code the notification and share extensions
         // run. Engine layer: Foundation and ImageIO, no UIKit, no WebKit.
-        .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts", "MessagesCore", "PlainSQLite"]),
+        .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts", "MessagesCore", "PlainSQLite", "PlainShared"]),
         // Messages' protocol core (docs/messages-protocol.md, docs/messages-api.md): keys, canonical
         // bytes, seal and open, device lists, membership and the wire models, as pure code.
         // Foundation, CryptoKit and BrowserCore (TestIsolation): no UIKit, no WebKit, no Storage. Networking and storage
@@ -164,6 +164,8 @@ let package = Package(
                 "BrowserImport",
                 // Messages: the Messages screens, Site Comments and the post viewer.
                 "Messages",
+                // Comment mentions: the stored card's target a mention's tap opens.
+                "MessagesCore",
                 // Listen to Page: the voice the page sheet starts and the pill's glyph controls.
                 "Listen",
             ],
@@ -198,10 +200,15 @@ let package = Package(
         // Fixtures/PostPreviews: saved page heads and oEmbed answers per platform, read from the
         // source tree (docs/research/post-previews.md); MessagesTests reads them too.
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore", "PlainTestSupport"], exclude: ["Fixtures"]),
-        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite"]),
+        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite", "PlainShared"]),
         // The protocol vectors and wire fixtures of docs/messages-fixtures as golden tests, read
         // from the repo; state and property tests of the protocol's rules. macOS.
         .testTarget(name: "MessagesCoreTests", dependencies: ["MessagesCore", "BrowserCore"]),
+        // The countdown's state machine (docs/research/chat-timer-plan.md §13) as a pure model, its
+        // invariants, and an explorer that checks them over every interleaving to a bounded depth.
+        // Pure Swift, macOS; it later becomes the production reducer's oracle. Optimized even in
+        // debug: the explorer visits millions of states.
+        .testTarget(name: "CountdownModelTests", dependencies: ["Messages", "PlainTestSupport"], swiftSettings: [.unsafeFlags(["-O"])]),
         // People Nearby's session against a scripted radio and server, on macOS.
         .testTarget(name: "NearbyTests", dependencies: ["Nearby", "MessagesCore", "BrowserCore"]),
         // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.
@@ -254,7 +261,7 @@ let package = Package(
         .testTarget(
             name: "ShellUITests",
             // PlainSQLite: AppTabsLoadTests puts a row the session read can't decode.
-            dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages", "PlainSQLite", "WebEngine"]
+            dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages", "MessagesCore", "PlainSQLite", "WebEngine", "ContentBlocking"]
         ),
         // The gallery's geometry and flick rules run on macOS; its UIKit behavior and the 100-tab
         // scroll perf test run on an iOS simulator (xcodebuild), like the WebKit tests.

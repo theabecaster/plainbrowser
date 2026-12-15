@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/effects"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/modevents"
 )
@@ -94,6 +95,7 @@ func closeReports(ctx context.Context, tx pgx.Tx, comment ids.ID, outcome string
 	if err != nil {
 		return nil, err
 	}
+	effects.Closed(ctx, tx, len(list))
 	var out []ids.ID
 	for _, c := range list {
 		host := c.host

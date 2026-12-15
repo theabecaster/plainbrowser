@@ -9,7 +9,7 @@ import Photos
 nonisolated enum MediaSaving {
     /// - Parameter allowed: asked again after Photos' answer, just before the save: a message
     ///   covered meanwhile (Hide, the visit's end) is not saved.
-    static func save(_ file: URL, video: Bool, allowed: @MainActor @Sendable () -> Bool = { true }) async -> Bool {
+    static func save(_ file: URL, video: Bool, allowed: @MainActor @Sendable () async -> Bool = { true }) async -> Bool {
         // An isolated test run never adds to the owner's photo library.
         if TestIsolation.isActive { return await allowed() }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)

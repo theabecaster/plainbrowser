@@ -8,7 +8,7 @@ import Testing
 import UniformTypeIdentifiers
 
 /// Answers the card builder's requests from saved pages: no request leaves the test.
-final class SavedPages: URLProtocol, @unchecked Sendable {
+class SavedPages: URLProtocol, @unchecked Sendable {
     struct Answer: Sendable {
         var status = 200
         var body = Data()
@@ -16,23 +16,43 @@ final class SavedPages: URLProtocol, @unchecked Sendable {
         var delay: Duration = .zero
     }
 
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var answers: [String: Answer] = [:]
-    nonisolated(unsafe) private static var asked: [URL] = []
-    nonisolated(unsafe) private static var cookies = 0
-    /// Requests that carried a `Cookie` header, ever.
-    static var requestsWithCookies: Int { lock.withLock { cookies } }
+    final class Store: @unchecked Sendable {
+        private let lock = NSLock()
+        private var answers: [String: Answer] = [:]
+        private var asked: [URL] = []
+        private var cookies = 0
 
-    /// Sets what each address (without its query) answers, and forgets what was asked.
-    static func serve(_ routes: [String: Answer]) {
-        lock.withLock {
-            answers = routes
-            asked = []
+        var requestsWithCookies: Int { lock.withLock { cookies } }
+        var requested: [URL] { lock.withLock { asked } }
+        var requestedHosts: Set<String> { Set(requested.compactMap { $0.host() }) }
+
+        func serve(_ routes: [String: Answer]) {
+            lock.withLock {
+                answers = routes
+                asked = []
+            }
+        }
+
+        func answer(for url: URL, key: String, hadCookie: Bool) -> Answer? {
+            lock.withLock {
+                asked.append(url)
+                if hadCookie { cookies += 1 }
+                return answers[key]
+            }
         }
     }
 
-    static var requested: [URL] { lock.withLock { asked } }
-    static var requestedHosts: Set<String> { Set(requested.compactMap { $0.host() }) }
+    private static let defaultStore = Store()
+    class var store: Store { defaultStore }
+
+    /// Requests that carried a `Cookie` header, ever.
+    class var requestsWithCookies: Int { self.store.requestsWithCookies }
+
+    /// Sets what each address (without its query) answers, and forgets what was asked.
+    class func serve(_ routes: [String: Answer]) { self.store.serve(routes) }
+
+    class var requested: [URL] { self.store.requested }
+    class var requestedHosts: Set<String> { self.store.requestedHosts }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -41,12 +61,9 @@ final class SavedPages: URLProtocol, @unchecked Sendable {
         guard let url = request.url else { return }
         var key = URLComponents(url: url, resolvingAgainstBaseURL: false)
         key?.query = nil
-        let answer = Self.lock.withLock {
-            Self.asked.append(url)
-            return Self.answers[key?.string ?? ""]
-        }
         // The fetch never carries cookies (docs/research/post-previews.md, privacy).
-        if request.value(forHTTPHeaderField: "Cookie") != nil { Self.lock.withLock { Self.cookies += 1 } }
+        let hadCookie = request.value(forHTTPHeaderField: "Cookie") != nil
+        let answer = type(of: self).store.answer(for: url, key: key?.string ?? "", hadCookie: hadCookie)
         Task {
             guard let answer else {
                 self.client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)

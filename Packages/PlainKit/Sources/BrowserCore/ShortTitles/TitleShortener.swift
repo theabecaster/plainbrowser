@@ -46,6 +46,17 @@ public enum TitleShortener {
     /// The separators titles put between the page's words and the site's name, widest first.
     static let separators = [" | ", " – ", " — ", " - ", " · ", " • ", " :: ", " : ", " » ", " // ", " / ", " ~ "]
 
+    private static let unreadPrefixRegex = try! NSRegularExpression(pattern: #"^\(\d+\+?\)\s+"#)
+    private static let issueNumberRegex = try! NSRegularExpression(pattern: #"^(issue|pull request|discussion|mls|item|no\.?) ?#\s?\d+"#)
+    private static let repoOrCommunityRegex = try! NSRegularExpression(pattern: #"^(r/|u/)?[\w.-]+/[\w.-]+$|^(r|u)/[\w-]+$"#)
+    private static let bareHostRegex = try! NSRegularExpression(pattern: #"^[\w-]+(\.[a-z]{2,})+$"#)
+    private static let fillerWords: Set<Substring> = Set(FixedChoices.shortTitleFillerWords.map { Substring($0) })
+
+    private static func firstRange(of regex: NSRegularExpression, in text: String) -> Range<String.Index>? {
+        guard let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        return Range(match.range, in: text)
+    }
+
     /// The short title for a page at `url`.
     public static func shorten(_ title: String, url: URL?) -> ShortTitle {
         let path = url?.path() ?? ""
@@ -128,15 +139,24 @@ public enum TitleShortener {
             !["\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}", "\u{200E}", "\u{200F}"].contains($0)
         }))
         text = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
-        if let range = text.range(of: #"^\(\d+\+?\)\s+"#, options: .regularExpression) { text.removeSubrange(range) }
+        if text.hasPrefix("("), let range = firstRange(of: unreadPrefixRegex, in: text) { text.removeSubrange(range) }
         return text
     }
 
     /// The title cut at its separators (the separators themselves dropped).
     static func split(_ text: String) -> [String] {
         var parts = [text]
-        for separator in separators {
-            parts = parts.flatMap { $0.components(separatedBy: separator) }
+        for separator in separators where text.contains(separator) {
+            var next: [String] = []
+            next.reserveCapacity(parts.count)
+            for part in parts {
+                if part.contains(separator) {
+                    next.append(contentsOf: part.components(separatedBy: separator))
+                } else {
+                    next.append(part)
+                }
+            }
+            parts = next
         }
         return parts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
@@ -158,8 +178,8 @@ public enum TitleShortener {
            segment.allSatisfy({ $0.isASCII && ($0.isLetter || "-+#.".contains($0)) }) { return true }
         if index > 0, lower.split(separator: " ").contains(where: { $0 == "documentation" || $0 == "docs" }) { return true }
         if lower.hasPrefix("by ") { return true }
-        if lower.range(of: #"^(issue|pull request|discussion|mls|item|no\.?) ?#\s?\d+"#, options: .regularExpression) != nil { return true }
-        if index > 0, segment.range(of: #"^(r/|u/)?[\w.-]+/[\w.-]+$|^(r|u)/[\w-]+$"#, options: .regularExpression) != nil { return true }
+        if lower.utf8.contains(UInt8(ascii: "#")), firstRange(of: issueNumberRegex, in: lower) != nil { return true }
+        if index > 0, segment.utf8.contains(UInt8(ascii: "/")), firstRange(of: repoOrCommunityRegex, in: segment) != nil { return true }
         if index > 0, segment.components(separatedBy: ", ").count > 3 { return true }
         return false
     }
@@ -168,7 +188,7 @@ public enum TitleShortener {
     /// already shown elsewhere in the row.
     static func isAddress(_ segment: String) -> Bool {
         !segment.contains(" ") && !segment.contains("/")
-            && (segment.contains("@") || segment.range(of: #"^[\w-]+(\.[a-z]{2,})+$"#, options: .regularExpression) != nil)
+            && (segment.contains("@") || (segment.utf8.contains(UInt8(ascii: ".")) && firstRange(of: bareHostRegex, in: segment) != nil))
     }
 
     /// A parenthesis at the end that only sells ("(Official Music Video)", "(with Pictures)",
@@ -177,9 +197,7 @@ public enum TitleShortener {
     static func withoutFillerParenthesis(_ text: String) -> String {
         guard text.hasSuffix(")"), let open = text.range(of: " (", options: .backwards) else { return text }
         let inside = text[open.upperBound..<text.index(before: text.endIndex)].lowercased()
-        let filler = inside.contains("!") || FixedChoices.shortTitleFillerWords.contains { word in
-            inside.split(whereSeparator: { !$0.isLetter }).contains { $0 == word }
-        }
+        let filler = inside.contains("!") || inside.split(whereSeparator: { !$0.isLetter }).contains { fillerWords.contains($0) }
         guard filler else { return text }
         let head = String(text[..<open.lowerBound])
         return head.isEmpty ? text : head
@@ -273,6 +291,8 @@ struct SiteName {
         return nil
     }
 
+    private static let tldSuffixRegex = try! NSRegularExpression(pattern: #"\.[a-z]{2,4}(\.[a-z]{2})?$"#, options: [.caseInsensitive])
+
     /// The site's name for the row: "Amazon.com" reads "Amazon", "r/swift on Reddit" reads
     /// "Reddit", "Wikipedia, la enciclopedia libre" reads "Wikipedia", "Instagram photos and
     /// videos" reads "Instagram".
@@ -286,7 +306,9 @@ struct SiteName {
         if let comma = text.range(of: ", ") { text = String(text[..<comma.lowerBound]) }
         let words = text.split(separator: " ")
         if words.count > 3, let first = words.first, Self.key(String(first)) == name { text = String(first) }
-        if let dot = text.range(of: #"\.[a-z]{2,4}(\.[a-z]{2})?$"#, options: [.regularExpression, .caseInsensitive]),
+        if text.utf8.contains(UInt8(ascii: ".")),
+           let match = Self.tldSuffixRegex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           let dot = Range(match.range, in: text),
            text.distance(from: text.startIndex, to: dot.lowerBound) > 3 {
             text.removeSubrange(dot)
         }

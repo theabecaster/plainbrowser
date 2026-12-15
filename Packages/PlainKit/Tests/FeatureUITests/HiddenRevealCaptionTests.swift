@@ -63,37 +63,115 @@ struct HiddenRevealCaptionTests {
     /// Hide Again at the end of a short pane: every row that moves is drawn once. The Duo inner
     /// screen's strip showed a message twice on its way (2026-12-10): the history was laid out at
     /// its old place, where that row was off screen, so its cell left and a second one slid in.
-    @Test(arguments: [CGSize(width: 323, height: 620), CGSize(width: 402, height: 874)])
+    @Test(.timeLimit(.minutes(10)), arguments: [CGSize(width: 323, height: 620), CGSize(width: 402, height: 874)])
     func hideAgainDrawsEachMovingRowOnce(_ size: CGSize) async throws {
         // Reduce Motion covers in one frame: the 17-motion matrix row captures that path.
         try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the move runs as it does in the app, Reduce Motion off")
+        let repeats = max(1, ProcessInfo.processInfo.environment["PLAIN_HIDEAGAIN_REPEATS"].flatMap(Int.init) ?? 1)
+        for rep in 1...repeats {
+            try await runHideAgainDrawsEachMovingRowOnce(size: size, rep: rep)
+        }
+    }
+
+    private func runHideAgainDrawsEachMovingRowOnce(size: CGSize, rep: Int) async throws {
+        let clock = ContinuousClock()
+        let repStart = clock.now
         let model = MessagesFixtureModel(.hidden)
         let conversation = MessagesFixtureModel.MediaConversation.ivy
         let controller = ConversationViewController(conversation: conversation, model: model, host: CaptionHost())
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = controller
         window.isHidden = false
-        defer { withExtendedLifetime(window) {} }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            withExtendedLifetime(window) {}
+        }
         controller.view.layoutIfNeeded()
         let history = controller.collectionView
-        try await until("covers on screen") { cells(controller).contains { $0.message?.isCovered == true } }
+        let coversReady = try await until("covers on screen", prefix: "rep \(rep): ") { cells(controller).contains { $0.message?.isCovered == true } }
         // The simulator has no passcode to ask with; confirmed, as after Face ID.
         controller.hiddenVisit.confirm()
         controller.showAllHidden()
-        try await until("Show All settled") { controller.coverMovesRunning == 0 && !cells(controller).contains { $0.message?.isCovered == true } && !moving(history) }
+        let showAllReady = try await until("Show All settled", prefix: "rep \(rep): ") { controller.coverMovesRunning == 0 && !cells(controller).contains { $0.message?.isCovered == true } && !moving(history) }
         // At the end, as in the strip: Hide Again shortens the history above where it is read.
         history.contentOffset.y = max(0, history.contentSize.height - history.bounds.height)
         history.layoutIfNeeded()
         // A tenth of the speed: many drawn frames of the 0.32 s move.
         window.layer.speed = 0.1
-        controller.endHiddenVisit("hideAgain")
 
-        var twice: [String] = [], places: [UUID: Set<Int>] = [:], started = false
-        let clock = ContinuousClock(), start = clock.now, end = start.advanced(by: .seconds(30))
+        let notShownBefore = controller.measuresNotShownForTests.count
+        let onMainBefore = controller.onMainMeasuresForTests
+        let offMainBefore = controller.offMainMeasuresForTests
+
+        controller.endHiddenVisit("hideAgain")
+        let visitCovered = controller.lastCovered.count
+
+        func diag(_ phase: String) -> String {
+            let visible = cells(controller)
+            let visCovered = visible.filter { $0.message?.isCovered == true }.count
+            let rowsCover = controller.rows.filter { $0.cover != nil }.count
+            let visCoverPending = visible.filter { $0.coverPending }.count
+            let visMoveID = visible.filter { $0.moveID != nil }.count
+            let notShown = controller.measuresNotShownForTests.joined(separator: ",")
+            let notShownDelta = Array(controller.measuresNotShownForTests.dropFirst(notShownBefore))
+            let onMainDelta = controller.onMainMeasuresForTests - onMainBefore
+            let offMainDelta = controller.offMainMeasuresForTests - offMainBefore
+            let fields: [String] = [
+                "HIDEAGAIN-DIAG",
+                "rep=\(rep)",
+                "size=\(Int(size.width))x\(Int(size.height))",
+                "phase=\(phase)",
+                "measureInFlight=\(controller.measureInFlight)",
+                "measureQueued=\(controller.measureQueuedForTests)",
+                "measuresNotShown=[\(notShown)]",
+                "measuresNotShownDelta=\(notShownDelta.count)[\(notShownDelta.joined(separator: ","))]",
+                "onMain=\(controller.onMainMeasuresForTests)",
+                "onMainDelta=\(onMainDelta)",
+                "offMain=\(controller.offMainMeasuresForTests)",
+                "offMainDelta=\(offMainDelta)",
+                "coverMovesRunning=\(controller.coverMovesRunning)",
+                "layoutEpoch=\(controller.layoutEpochForTests)",
+                "inputsVersion=\(controller.inputsVersion)",
+                "mayShow=\(controller.hiddenVisit.mayShow)",
+                "showsAny=\(controller.hiddenVisit.showsAny)",
+                "visCovered=\(visCovered)",
+                "rowsCover=\(rowsCover)",
+                "visitCovered=\(visitCovered)",
+                "visCoverPending=\(visCoverPending)",
+                "visMoveID=\(visMoveID)",
+                "isShowing=\(controller.isShowing)",
+                "hasWindow=\(controller.view.window != nil)",
+                "moving=\(moving(history))",
+            ]
+            return fields.joined(separator: " ")
+        }
+
+        var snapshots: [String] = [diag("afterEnd")]
+        var dumpedSnapshots = false
+        func dumpSnapshots() {
+            guard !dumpedSnapshots else { return }
+            dumpedSnapshots = true
+            for line in snapshots { print(line) }
+        }
+
+        var twice: [String] = [], places: [UUID: Set<Int>] = [:], started = false, timedOut = false, tickedOnce = false, dumpedStuck = false
+        let start = clock.now, stuckAt = start.advanced(by: .seconds(5)), end = start.advanced(by: .seconds(30))
         while true {
-            guard clock.now < end else { Issue.record("the move never ended"); break }
+            guard clock.now < end else {
+                timedOut = true
+                dumpSnapshots()
+                print(diag("timeout"))
+                Issue.record("rep \(rep): the move never ended")
+                break
+            }
             let running = controller.coverMovesRunning > 0 || moving(history)
             started = started || running
+            if !started, !dumpedStuck, clock.now >= stuckAt {
+                dumpedStuck = true
+                dumpSnapshots()
+                print(diag("stuck5s"))
+            }
             if let shown = history.layer.presentation()?.bounds {
                 var drawn: [UUID: [CGRect]] = [:]
                 for cell in history.subviews.compactMap({ $0 as? ChatMessageCell }) where !cell.isHidden {
@@ -113,12 +191,26 @@ struct HiddenRevealCaptionTests {
             if started, !running { break }
             // The poll's interval: a few drawn frames at a tenth of the speed.
             try await tick()
+            if !tickedOnce {
+                tickedOnce = true
+                snapshots.append(diag("afterTick1"))
+            }
         }
-        #expect(started, "the move was seen running")
         // One row seen in many places on its way: the move was sampled, not only its ends.
         let mostPlaces = places.values.map(\.count).max() ?? 0
-        #expect(mostPlaces > 5, "a row was sampled moving: \(mostPlaces) drawn places")
-        #expect(twice.isEmpty, "a message drawn twice:\n\(twice.prefix(6).joined(separator: "\n"))")
+        let failed = !coversReady || !showAllReady || timedOut || !started || mostPlaces <= 5 || !twice.isEmpty
+        if failed {
+            dumpSnapshots()
+            if !started, !timedOut {
+                print(diag("end"))
+            }
+        }
+        let elapsed = clock.now - repStart
+        let secs = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        print("HIDEAGAIN-REP rep=\(rep) size=\(Int(size.width))x\(Int(size.height)) ok=\(!failed) started=\(started) secs=\(String(format: "%.2f", secs))")
+        #expect(started, "rep \(rep): the move was seen running")
+        #expect(mostPlaces > 5, "rep \(rep): a row was sampled moving: \(mostPlaces) drawn places")
+        #expect(twice.isEmpty, "rep \(rep): a message drawn twice:\n\(twice.prefix(6).joined(separator: "\n"))")
     }
 
     /// Hide Again, then the same message shown again while its cover is still closing: the
@@ -136,7 +228,9 @@ struct HiddenRevealCaptionTests {
         // A tenth of the speed: the 0.32 s close takes about 3 s.
         window.layer.speed = 0.1
         let open = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the photo shows")
+        let closeBefore = controller.coverMoveCount
         controller.endHiddenVisit("hideAgain")
+        try await until("the close starts") { controller.coverMoveCount > closeBefore }
         let closed = try #require(cell(photo.id, controller)?.layout?.cover, "the photo is covered")
         // A third of the way closed: well under way, far from its end.
         try await until("the cover is closing") {
@@ -146,6 +240,7 @@ struct HiddenRevealCaptionTests {
         let closing = try #require(cell(photo.id, controller)?.debugRevealOutline().cover, "the cover is closing")
         try #require(closing.height > closed.height + 20, "sampled mid-close: drawn \(closing), closed \(closed)")
         // The visit ended with Hide Again; a phone with no passcode shows at once.
+        let movesBefore = controller.coverMoveCount
         controller.hiddenVisit.confirm()
         controller.showHidden(photo.id)
 
@@ -157,7 +252,7 @@ struct HiddenRevealCaptionTests {
                 smallest = min(smallest, shape.height)
                 if samples.count < 12 { samples.append("\(shape)") }
             }
-            started = started || controller.coverMovesRunning > 0
+            started = started || controller.coverMoveCount > movesBefore
             if started, controller.coverMovesRunning == 0 { break }
             try await tick()
         }
@@ -181,6 +276,7 @@ struct HiddenRevealCaptionTests {
         controller.hiddenVisit.confirm()
         window.layer.speed = 0.1
         controller.showHidden(photo.id)
+        try await until("the reveal is under way") { cell(photo.id, controller)?.message?.isCovered == false && controller.coverMovesRunning > 0 }
         let before = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
         // A third of the way open: well under way, far from its end.
         try await until("the outline is opening") {
@@ -229,6 +325,7 @@ struct HiddenRevealCaptionTests {
         controller.hiddenVisit.confirm()
         window.layer.speed = 0.1
         controller.showHidden(photo.id)
+        try await until("the reveal is under way") { cell(photo.id, controller)?.message?.isCovered == false && controller.coverMovesRunning > 0 }
         let before = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
         try await until("the outline is opening") {
             guard let drawn = cell(photo.id, controller)?.debugRevealOutline().outline else { return false }
@@ -267,19 +364,21 @@ struct HiddenRevealCaptionTests {
         controller.hiddenVisit.confirm()
         window.layer.speed = 0.1
         controller.showHidden(photo.id)
+        try await until("the reveal is under way") { cell(photo.id, controller)?.message?.isCovered == false && controller.coverMovesRunning > 0 }
         let open = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
         try await until("the outline is a third open") {
             guard let drawn = cell(photo.id, controller)?.debugRevealOutline().outline else { return false }
             return drawn.height > open.height / 3 && drawn.height < open.height * 2 / 3
         }
         let opening = try #require(cell(photo.id, controller)?.debugRevealOutline().outline, "the outline is opening")
+        let movesBefore = controller.coverMoveCount
         controller.endHiddenVisit("hideAgain")
 
         var largest: CGFloat = 0, started = false
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         while clock.now < end {
             if let cover = cell(photo.id, controller)?.debugRevealOutline().cover { largest = max(largest, cover.height) }
-            started = started || controller.coverMovesRunning > 0
+            started = started || controller.coverMoveCount > movesBefore
             if started, controller.coverMovesRunning == 0 { break }
             try await tick()
         }
@@ -323,13 +422,15 @@ struct HiddenRevealCaptionTests {
 
     /// Returns as soon as `condition` holds; the deadline only guards against a hang (our own
     /// pipeline: 30 s, docs/testing.md).
-    private func until(_ what: String, _ condition: () -> Bool) async throws {
+    @discardableResult
+    private func until(_ what: String, prefix: String = "", _ condition: () -> Bool) async throws -> Bool {
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         while !condition() {
-            guard clock.now < end else { Issue.record("timed out: \(what)"); return }
+            guard clock.now < end else { Issue.record("\(prefix)timed out: \(what)"); return false }
             // The poll's interval (a measure runs off the main thread).
             try await Task.sleep(for: .milliseconds(20))
         }
+        return true
     }
 }
 

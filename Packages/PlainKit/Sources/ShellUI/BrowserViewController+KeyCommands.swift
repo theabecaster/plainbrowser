@@ -5,6 +5,7 @@ import GameController
 import PerfSignposts
 import UIKit
 import WebEngine
+import WebKit
 
 // MARK: - Keyboard shortcuts and the system's undo
 
@@ -23,6 +24,8 @@ final class GestureUIState {
     var pinchDelegate: PinchToSummarize?
     /// The Back and Forward menus as last applied, so a pass changes them only when they change.
     var historyMenus: (back: Bool, forward: Bool, forwardInBack: Bool) = (false, false, false)
+    /// While an undo or redo runs: the page that was on screen before it (`browserUndoDidAct`).
+    var pageBeforeUndo: UUID??
 }
 
 /// The UIKit side of the shortcut table (BrowserCore `KeyShortcut`).
@@ -119,6 +122,11 @@ extension BrowserViewController {
     /// opening a tab, the overview key and Escape (back to the page) act.
     func allowsShortcut(_ shortcut: KeyShortcut) -> Bool {
         guard presentedViewController == nil else { return false }
+        // Messages over the window (its full-window surface) owns the keys the page's controls
+        // would take, as a sheet does: a key never acts on a page out of sight. A key that asks
+        // for a page or the tabs is a page asked for: Messages gives way to it (`perform`;
+        // second round 11: ⌘2 changed the tab under Messages).
+        if messagesOwnsTheKeys, !shortcut.asksForAPage { return false }
         if isShowingGallery {
             switch shortcut {
             case .newTab, .newPrivateTab, .showAllTabs, .dismiss: return true
@@ -138,6 +146,9 @@ extension BrowserViewController {
         case .findNext, .findPrevious:
             // The find bar's matches, or the side pane's Find list beside the page.
             return rules.allows(shortcut) || (isSidePaneShown && sidePaneUI.controller?.findHasMatches == true)
+        case .nextTab, .previousTab:
+            // Read live: a tab slide may have started without a button update refreshing `rules`.
+            return tabsUI.swipe.isSwitchingTabs || rules.allows(shortcut, tabsInList: shortcutTabList.count)
         default:
             return rules.allows(shortcut, tabsInList: shortcutTabList.count)
         }
@@ -147,12 +158,15 @@ extension BrowserViewController {
         guard let id = command.propertyList as? String, let shortcut = KeyShortcut(identifier: id),
               allowsShortcut(shortcut) else { return }
         Signposts.signposter.emitEvent(Signposts.keyShortcut, "\(id, privacy: .public)")
+        notePersonAction()
         // Keys play no haptic (docs/ui-reference.md, "Haptics": a keyboard means a desk or stand).
         Haptic.withoutFeedback { perform(shortcut) }
     }
 
     /// Does what the control the shortcut stands for does, through the same path.
     func perform(_ shortcut: KeyShortcut) {
+        // ⌘Z gives way only if its undo brings a page (`browserUndoDidAct`).
+        if messagesOwnsTheKeys, shortcut.asksForAPage, shortcut != .undoCloseTab { givePageItsRoom(for: .outside, cause: .user) }
         switch shortcut {
         case .newTab, .newPrivateTab:
             if isShowingGallery, let shown = tabsUI.galleryTabs {
@@ -196,7 +210,7 @@ extension BrowserViewController {
             if isShowingGallery {
                 tabsUI.gallery?.searchTabs(source: "key")
             } else {
-                findOnPage()
+                findOnPage(cause: .user)
             }
         case .findNext, .findPrevious:
             let delta = shortcut == .findNext ? 1 : -1
@@ -232,7 +246,7 @@ extension BrowserViewController {
         case .actualSize:
             currentTab?.resetZoom()
         case .history:
-            showHistory()
+            showHistory(cause: .user)
         case .dismiss:
             // The open search sheet's Escape is its own (`searchKeyCommands`); here the overview.
             if isShowingGallery { tabsButtonTapped() }
@@ -246,17 +260,51 @@ extension BrowserViewController {
     /// scroll it, which WebKit does itself) while a hardware keyboard is attached, else the
     /// browser (so the system's undo finds the last close). Never takes them from a field, a
     /// page's form or a sheet. Runs on the next turn, after UIKit has settled who has them.
+    /// The browser holding them counts as free: it is only their home while no page can have
+    /// them (Messages, a post's viewer or the switcher over the page took them). Each of those
+    /// gives them back by coming here when it goes, whichever way it goes (Codex r65, second
+    /// round 24: a viewer closed by a tab switch or Open as Tab left them on the browser).
+    /// Never the page while Messages owns the keys or a post's viewer covers it: a key would act
+    /// on a page out of sight (second round 23: Space scrolled the page under a widened viewer),
+    /// nor while Post View shows over it (second round 25: its page stays attached under the
+    /// post); the browser keeps them then.
     func claimKeyFocusIfFree() {
         DispatchQueue.main.async { [weak self] in
             guard let self, view.window?.isKeyWindow == true, presentedViewController == nil,
-                  !isEditingAddress, KeyFocusProbe.current() == nil else { return }
-            if GCKeyboard.coalesced != nil, !isShowingGallery, let tab = currentTab, !session.tabs.isEmpty(tab.id),
+                  !isEditingAddress else { return }
+            let holder = KeyFocusProbe.current()
+            guard holder == nil || holder === self else { return }
+            if GCKeyboard.coalesced != nil, pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),
                let page = engineUI.reader.webView ?? session.pool.webView(for: tab), page.window != nil,
                page.becomeFirstResponder() {
                 return
             }
             becomeFirstResponder()
         }
+    }
+
+    /// Nothing over the focused page: the one test of whether a key may reach it
+    /// (`claimKeyFocusIfFree`). Over it can be the switcher, Messages (its surface, Back's zoom
+    /// into a chat), a post's viewer, or Post View (the post over the page it was tapped on,
+    /// which stays attached). The side pane with the whole width, or over a split's second
+    /// half, keeps the page out of sight by the state rules' design: that case belongs to the
+    /// "Show the page" follow-up (docs/feedback.md), not here.
+    var pageIsInSight: Bool {
+        !isShowingGallery && !messagesOwnsTheKeys && !isShowingPostViewer && currentTab?.showsPostFrame != true
+    }
+
+    /// Messages has taken the window (its full-window surface, or Back's zoom into a chat), or a
+    /// post's viewer the page area: a web page under it that holds the keys (the page, its Reader) gives them to the browser,
+    /// so a key never acts on a page out of sight (Codex r61: Return on a page's focused link
+    /// opened it under Messages). Only the browser's page: a field asked for meanwhile (⌘L
+    /// during Back's zoom, second round 22), one inside Messages and a post's viewer, which
+    /// stays on screen with Messages (its form, second round 23), keep them. Messages gone,
+    /// the page gets them back (`claimKeyFocusIfFree`).
+    func messagesTakesTheKeys() {
+        guard let holder = KeyFocusProbe.current() as? UIView,
+              sequence(first: holder, next: \.superview).contains(where: { $0 is WKWebView }) else { return }
+        if let viewer = messagesUI.viewer.view, holder.isDescendant(of: viewer) { return }
+        becomeFirstResponder()
     }
 
     // MARK: Undo Close Tab
@@ -272,6 +320,25 @@ extension BrowserViewController {
         }
         undo.setActionName(String(localized: "Close Tab"))
         claimKeyFocusIfFree()
+    }
+
+    /// The window's undo manager is about to undo or redo (a tab's close, a split's change),
+    /// however it was asked: ⌘Z (`perform`), the Edit menu, a shake, three fingers. The page on
+    /// screen now is noted, to tell afterwards what the undo did (`browserUndoDidAct`).
+    @objc func browserUndoWillAct() {
+        gestureUI.pageBeforeUndo = .some(currentTab?.id)
+    }
+
+    /// The undo is done. If it put another page on screen, that page is a page asked for, so
+    /// Messages over the window gives way, as it does for a key that asks for a page. Judged by
+    /// what the undo did, not by the way it was asked: the keys' gate alone let a shake's Undo
+    /// Close Tab reopen the tab under Messages (second round 21), and an undo that brings
+    /// nothing here (private, another profile's close, a card back in the switcher's other
+    /// list) leaves Messages where it is (Codex r61).
+    @objc func browserUndoDidAct() {
+        guard let before = gestureUI.pageBeforeUndo else { return }
+        gestureUI.pageBeforeUndo = nil
+        if messagesOwnsTheKeys, currentTab?.id != before { givePageItsRoom(for: .outside, cause: .user) }
     }
 
     /// A shake while a web view holds the keys: its own undo manager (empty outside a form) is
@@ -347,6 +414,19 @@ extension UIResponder {
 private extension Array {
     subscript(safe index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
+    }
+}
+private extension KeyShortcut {
+    /// The key brings a page or the tabs to the screen (rather than acting on the page there).
+    var asksForAPage: Bool {
+        switch self {
+        case .newTab, .newPrivateTab, .reopenClosedTab, .undoCloseTab, .openLocation, .nextTab, .previousTab,
+             .selectTab, .showAllTabs:
+            true
+        case .closeTab, .closeOtherTabs, .reload, .stop, .reloadFromOrigin, .back, .forward, .find, .findNext,
+             .findPrevious, .addFavorite, .readLater, .reader, .zoomIn, .zoomOut, .actualSize, .history, .dismiss:
+            false
+        }
     }
 }
 #endif

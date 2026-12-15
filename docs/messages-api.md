@@ -125,14 +125,37 @@ Auth §4A owns the rules. The wire:
 |---|---|---|
 | `POST /v1/account/identity` (idem) | `device_id`, `account_key`, `list` {`dl`, `sig`} (version 1, this device only), `prekeys` [{`pk`, `sig`}] (5 windows) | 200 `{"version": 1}`. First device of a new account; binds the session to `device_id`. 409 `identity_exists` if the account already has a key |
 | `POST /v1/devices` (idem) | `device_id`, `list` (current + 1, adding `device_id`; it may remove other devices in the same version, protocol §5 "Returning"), `prekeys` | 200 `{"version": n}`. A new device of an existing account, or a phone returning after its session ended; binds the session. 409 `version_conflict` with the current list. 400 `too_many_devices` when the new list holds more than 5 |
-| `POST /v1/account/identity/replace` (idem) | `device_id` (new), `account_key`, `list`, `prekeys` | 200 `{"version": n}`. Protocol §6; binds the session to the new `device_id`. 403 `reauth_required` |
+| `POST /v1/account/identity/replace` (idem) | `device_id` (new), `account_key`, `list`, `prekeys`; optional `ended` (up to 16 base64url tokens, auth §7.8) | 200 `{"version": n}`. Protocol §6; binds the session to the new `device_id`. 403 `reauth_required`. 429 `rate_limited` with `retry_after_s` after 3 replacements in 24 hours (review accounts exempt; checked before the grant is spent), unless `ended` proves this phone was the account's before the run's first, once in any 24 hours (auth §7.8). Ends every other session of the account, bound or unbound, with the reason `device_replaced`, and queues one email to the account's address (§4D) |
 | `PUT /v1/account/devices` | `list` {`dl`, `sig`} | 200 `{"version": n}`. Removals and other changes by a bound device. 409 `version_conflict` with the current list |
 | `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
 | `GET /v1/accounts/{account_id}/devices/history?after=v&limit=n` | — | 200 `{"lists": [{"dl", "sig"}]}`: lists with version > `v`, ascending, `limit` ≤ 100 (default 100). Includes lists signed by retired keys (protocol §5, §10) |
 | `POST /v1/devices/me/prekeys` | `prekeys` [{`pk`, `sig`}], 1 to 10 | 200 `{"windows_ahead": n}`. A prekey identical to a stored one is a no-op; a different one overlapping a stored window is 400 `bad_window` |
-| `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`: the APNs host of the profile the build was signed with, read by the app from that profile, not from its build configuration), `push_secret`, `filtering` (bool) | 204. A token names one install: any other device row holding the same token loses it in the same transaction |
-| `DELETE /v1/devices/me/push` | — | 204 |
+| `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`: the APNs host of the profile the build was signed with, read by the app from that profile, not from its build configuration), `push_secret`, `filtering` (bool), optional `activity_token` and `activity_tag` (countdowns, §5 "Countdowns") | 204. A token names one install: any other device row holding the same token loses it (and its activity token and tag) in the same transaction |
+| `DELETE /v1/devices/me/push` | — | 204. The activity token and tag go with the push token |
 | `GET /v1/handles/{handle}` | — | 200 `{"account_id", "handle"}`; 404 `not_found`. Exact match only. 60 lookups an hour per account |
+
+**`activity_token` and `activity_tag`** (countdowns tier B, plan `docs/research/chat-timer-plan.md`
+§5.3, §13.3): `activity_token` is the Live Activities push-to-start token from
+`Activity<CountdownActivityAttributes>.pushToStartTokenUpdates`, lowercase or uppercase hex of 16 to
+100 bytes (200 hex characters, what the push client sends). `activity_tag` is the device's opaque
+per-install `accountTag` (1 to 64 characters of `[A-Za-z0-9_-]`, computed as a truncated HMAC of the
+signed-in account ID under a 32-byte per-install Keychain secret so two devices of one account carry
+distinct tags and cannot be linked through APNs), stored per device row only (`devices.activity_tag`),
+never logged, and copied into that device's push-to-start `attributes` as `"a"`. Both have three
+states: **absent** keeps the stored value (old builds, plain token refreshes, or an unreadable
+install secret failing closed), **`null`** clears it (Live Activities turned off, Don't Allow), a
+**string** sets it. Another shape is 400 `malformed`. `activity_token` follows the device's
+`environment` (no environment of its own); `activity_tag` goes whenever `activity_token` goes:
+`activity_token: null`, an `environment` change that clears `activity_token`, `DELETE`, sign-out,
+removal, the restore step, an APNs 410 on either token, or another device row taking over the push
+token or activity token. An APNs 410 (or `BadDeviceToken`, `DeviceTokenNotForTopic`) on a
+push-to-start clears only `activity_token` and `activity_tag`, and only if the stored token is still
+the one that failed. A device with an `activity_token` and no `activity_tag` is not picked as a
+target at bundle accept (it gets the normal message push and spends no start quota); if its tag is
+cleared before the start runs, the send-time guard skips it with outcome `no_tag` and sends no push.
+The app sends both at every `pushToStartTokenUpdates` yield, at sign-in
+and at device registration (omitting both if the per-install secret cannot be read, leaving stored
+values untouched); Sign Out erases the install secret so a new sign-in registers a new tag.
 
 `GET /v1/accounts/{account_id}/devices` answers:
 
@@ -255,6 +278,40 @@ account's devices accepted, kept once per record id, numbered per account by `po
   `history_reads` from 80 % of the service's budget (operations 9.2).
 - **Deletion:** the records, the forgotten ids and the head go with the account (operations 5.1).
 
+## 4D. A new device's journey (2026-12-09, docs/research/key-recovery-design.md)
+
+**Start Fresh** (`identity/replace`, §4): limited to 3 in 24 hours per account, counted from
+`retired_account_keys` under the account lock; review accounts (`email_identities.review`) are
+exempt. One more in any 24 hours goes to a phone whose `ended` list proves it was the account's
+before the run's first Start Fresh (auth §7.8). The replacing transaction ends every other session of the account and writes one
+`start_fresh_mail` row; the minute job `start_fresh_mail` sends one text-only email ("Your Plain
+messages were reset": what happened, then three steps if it was not you; no link) to the account's address when it has one and it is not a
+review address, counted against the daily send budget. The row goes once the email is sent or
+can never be (no address, a review address, the account gone); a failed send (the budget, the mail
+provider, a restart mid-send) is tried again after 10 minutes, each wait twice the last, 9 tries
+(about 42 hours) before it is dropped and logged.
+
+**Use Another Device** (protocol §6A): a relay of bytes the server cannot open.
+
+| Method and path | Caller | Body | Answer |
+|---|---|---|---|
+| `GET /v1/account/joins/status` | any session with a handle | — | 200 `{"can_join": "ready" \| "update" \| "none"}`: `ready` when a device of the account that is not signed out reported `joins`; `update` when such devices exist and none did; `none` otherwise and for review accounts |
+| `POST /v1/account/joins` | unbound session | `{"join_id" (16 bytes), "kind" (1 iPhone, 2 iPad), "commit" (32 bytes)}` | 201 `{"expires_in_s": 600}`. A session keeps 2 live unanswered joins; a third deletes the oldest unanswered one (an answered join stays until it is read or expires). 403 `join_unavailable` for a review account, `forbidden` for a bound session. Sends `join` `{join_id, kind, expires_in_s}` to the account's streams |
+| `DELETE /v1/account/joins/{join_id}?reason=cancelled\|failed` | the registering session | — | 204. Sends `join_ended` `{join_id, reason}` |
+| `GET /v1/account/joins/live` | bound | — | 200 `{"joins": [{join_id, kind, expires_in_s}]}`: live joins not yet answered |
+| `GET /v1/account/joins/{join_id}` | bound, same account | — | 200 `{kind, commit, at_cap}`; one 404 `not_found` for expired, answered or another account's. `at_cap`: the account has 5 live devices (signed-out and dormant ones do not count: enrollment drops or evicts them) |
+| `PUT /v1/account/joins/{join_id}` | bound, a device in the current list | `{"enc" (32 bytes), "blob" (16 to 512 bytes)}` | 204 once; 409 `join_used` after. Sends `join_ended` `{join_id, "sent"}` |
+| `GET /v1/account/joins/mine/blob` | the registering session | — | 204 until one of its joins is answered, then 200 `{join_id, enc, blob}` until it enrolls, deletes it, or it expires (reading does not consume it) |
+| `PUT /v1/devices/me/joins` | bound | — | 204: this build can scan a join code |
+
+`POST /v1/devices` takes `"joins": true` too. Enrolling deletes the session's joins
+(`join_ended` `used`); a session that ends (Sign Out, an expiry, a replacement) takes its joins
+with it (`join_ended` `cancelled`, in the same transaction); `identity/replace` and account
+deletion delete the account's. Joins live 10
+minutes; every read checks the expiry and the minute job `expire_joins` deletes them. The
+`join` and `join_ended` events are ephemeral (§6 "Event stream"): a device that opens Plain later
+reads `/joins/live`.
+
 ## 5. Conversations, commits and bundles
 
 ### Endpoints
@@ -265,7 +322,7 @@ account's devices accepted, kept once per record id, numbered per account by `po
 | `GET /v1/conversations/{id}` | — | `{"id", "kind", "membership_version", "last_seq", "members": [{"account_id", "role", "state"}], "muted_until"}` |
 | `GET /v1/conversations/{id}/commits?after=v&through=w&limit=n` | — | `{"membership_version", "commits": [{"seq", "commit", "sig"}]}`, versions in (`v`, `w`], ascending, `limit` ≤ 100 (default 100); `through` optional (default: head). Kept for the conversation's life |
 | `POST /v1/conversations/{id}/commits` | `commit`, `sig`, optional `bundle` (class `control`, at the commit's `new_version`, normally a `group_meta`) | 200 `{"seq", "membership_version", "bundle_seq", "duplicate"}`; `bundle_seq` is null without a bundle |
-| `POST /v1/bundles` | a bundle object | 200 `{"seq", "accepted_at", "duplicate"}` |
+| `POST /v1/bundles` | a bundle object, optional `countdown` or `countdown_change` ("Countdowns" below) | 200 `{"seq", "accepted_at", "duplicate"}`, plus `"countdown": "accepted"` or `"skipped"` when the bundle carried a countdown member (a duplicate answers what the first accept did) |
 | `POST /v1/conversations/{id}/typing` | `membership_version`, `envelopes` (class `ephemeral`, `ct` 528 bytes) | 202. Not stored; delivered to open streams only. 1 per 3 s per device per conversation |
 | `POST /v1/conversations/{id}/accept` | — or `{"proof": {"ap", "sig"}}` (§8, optional) | 204, or 200 `{"proof": true}` when the proof was checked and is stored. Ends this account's `request` state (§8) |
 | `DELETE /v1/conversations/{id}/request` | — | 204. DM requests only (§8) |
@@ -352,6 +409,49 @@ The server recomputes it; a mismatch is 400 `hash_mismatch`.
 
 Every refusal writes nothing, so the client may change the bundle and resend with the same
 `client_id`. Steps 4 to 10 run inside the transaction below, under its locks.
+
+### Countdowns (tier B)
+
+Plan `docs/research/chat-timer-plan.md` §5.3, §14.7 amendments, §14.8 R13, R15. Two optional
+top-level members of the bundle object, beside its envelopes and outside its hash:
+
+| Member | Shape | Rides on |
+|---|---|---|
+| `countdown` | `{"key", "duration_s"}`: `key` is the countdown's `countdownKey` = base64url(SHA-256(`label("plain.countdown.v1")` ‖ conversation id ‖ sender account ‖ client id)[0:16]) (22 characters; MessagesCore `CountdownBody.key`), `duration_s` an integer 60 to 14,400 | a `message` bundle whose non-`self` envelopes are all `normal` or `ping`, not an unsend |
+| `countdown_change` | `{"key", "add_s": 300}` (+5 Min), `{"key", "cancel": true}` or `{"key", "unsend": true}`: exactly one of the three | `add_s`, `cancel`: a `message` bundle (the change message). `unsend`: the countdown sender's unsend bundle of the countdown message itself (`retract_seq` = its seq) |
+
+**Never a refusal.** The bundle is checked and accepted exactly as without them. Countdown
+metadata the server does not take is **skipped**: the answer says `"countdown": "skipped"`, nothing
+is started or changed, the message's pushes are as usual, and the client never retries it. Skipped:
+a member out of shape (not an object, a missing or extra action, a key that is not 22 base64url
+characters, `duration_s` not an integer in range, `add_s` other than 300; any JSON number is
+accepted on the wire for `duration_s` and `add_s` so a bad number never refuses the message); both
+members at once; the wrong bundle class; a start whose `key` is not the key of (this
+conversation, the sending account, this bundle's `client_id`); a change whose key names no
+countdown, or one of another conversation or another sender; `add_s` or `cancel` when the
+countdown is not running at the bundle's `accepted_at` (cancelled, replaced, unsent, or past its
+end), a fourth extension; an `unsend` of a countdown already unsent or with another `retract_seq`;
+the quotas and the breaker below. Changes apply in `seq` order:
+the conversation lock serializes them, and each is checked against the end the server holds at
+that bundle's `accepted_at`. A JSON `null` member is the same as an absent one; a member name in
+another case is unknown and ignored, as every unknown member (S20).
+
+**End.** `ends_at` = the countdown message's `accepted_at` + `duration_s` + 300 s per accepted
+extension (at most 3). A valid newer start by the same sender in the same conversation ends the
+older running one (`replaced`) even when the newer is skipped for a quota, so the Lock Screen
+follows the bubbles (a start over the 4-an-hour cap is void on the phones too and replaces nothing).
+
+**Quotas** (all skip, never refuse): 4 starts an hour per sender per conversation (rolling); 12
+started a day per sender (rolling 24 h); at most 2 running per sender; a recipient device gets at
+most 6 starts an hour (beyond that the countdown is taken without that device); no new start with
+recipients while 8,000 channels are live (Apple allows 10,000 per environment).
+
+**Fan-out.** The push-to-start goes to every device the bundle itself was addressed to, of an
+account other than the sender's, whose account would get a push for a `normal` message now
+(accepted, not muted, not blocked either way, not banned), that has both an `activity_token` and an
+`activity_tag`. For those devices the message's own push is **passive** (list only, no sound, §13);
+everyone else gets the message's push as usual. No qualifying recipient device: the countdown is
+recorded (for its changes and quotas) and nothing is sent.
 
 ### Locks and the accepting transaction
 
@@ -837,10 +937,9 @@ as on every route. Every member below is required and no other is accepted (400 
 
 The affected person's side of moderation (docs/research/mod-notices-design.md §4, §6, §7). What
 Plain did to the person's own comment or account, the rule, and an appeal; and, for a person
-who reported, whether Plain acted. The server records every decision whatever the flag says;
-the four routes below answer only while `PLAIN_MOD_NOTICES` is `routes` or `all` (default
-`off`): otherwise every one is 404 `not_found`, and the app shows no Notices row and keeps the
-ban notice's support link.
+who reported, whether Plain acted. The server records every decision, and the four routes below
+always answer (an older server without them answers 404 `not_found`, and the app shows no
+Notices row and keeps the ban notice's support link).
 
 All four take any session of the account, **banned, unbound or without a handle too**
 (`NeedBanOK`), read and write only the caller's own entries, and answer `Cache-Control:
@@ -862,7 +961,8 @@ Notice = {
   "host": "example.com" | null,                 // comment, and a comment report's site
   "text": "…" | null,        // the person's own comment text as it was; null for a ban and a report entry
   "state": "active" | "reversed" | "closed",    // closed: the author deleted the comment; a report entry is always closed
-  "restored": true | false | null,              // a reversed comment: readable again or not
+  "restored": true | false | null,              // a reversed comment: readable again now or not
+  "current": true,           // false once the target has a newer decision: an unban followed by a new ban, a restored comment held or removed again
   "outcome": "acted" | "no_action" | null,      // report entry only: "Plain acted on it." / "No rule was broken."
   "appeal": null | {"state": "waiting" | "upheld" | "reversed" | "withdrawn", "at": <ms>,
                     "answered_at": <ms> | null, "answer": "kept" | "rule" | "context" | null,
@@ -901,7 +1001,7 @@ session's), 10 a day per source address (`appeal_account`, `appeal_device`, `app
 refused or failed appeal counts toward none of these three (only toward the reads, as every
 signed-in, well-formed appeal call does).
 
-**The push** (`PLAIN_MOD_NOTICES=all`): a plain alert, not the message pipeline, for a ban, an
+**The push**: a plain alert, not the message pipeline, for a ban, an
 unban, an appeal's answer, and the reversal of a removal the person was shown: payload exactly
 `{"aps": {"alert": {"loc-key": "An update about your account"}, "mutable-content": 1}}`, collapse id
 `plain.account`, no rule, site or handle. `mutable-content` lets the app's notification extension
@@ -974,6 +1074,36 @@ Headers: `apns-push-type: alert`, `apns-collapse-id` (`m.<ref>` or `p.<ref>`), `
 for alerts, mentions and filtered pushes; 5 for passive updates), `apns-expiration` (7 days for
 alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
 
+**Countdown pushes** (tier B, §5 "Countdowns"; Apple pages read 2026-12-09, cited in
+`server/internal/countdowns` and `server/internal/apns`). Nothing in them is user content: `c` is
+the countdown key, `a` the recipient device's opaque `activity_tag`, `o` the origin (`"p"` for
+pushed), `e` the end (server Unix seconds), `z` zero reached (`0` or `1`, always present), and `w`
+the monotonic publish stamp in whole Unix seconds (`w == aps.timestamp` on every push). One stamp
+names one published `(e, z)` content, kept on the `countdowns` row (`published_e`, `published_z`,
+`published_w`): re-publishing the same `(e, z)` (including retries and starts) reuses `published_w`,
+and publishing a different `(e, z)` takes `max(now in whole seconds, published_w + 1)`.
+
+| Push | Where | Headers | `aps` |
+|---|---|---|---|
+| Push-to-start, one per target device | `/3/device/<activity_token>` on the device's environment | `apns-push-type: liveactivity`, `apns-topic: <bundle id>.push-type.liveactivity`, `apns-priority: 10`, `apns-expiration`: the end (an offline phone never starts one that is over) | `timestamp` (`w`), `event: "start"`, `content-state` `{"e": <end, Unix s>, "z": 0|1, "w": <w>}` (the current published content, allocated on first publish), `stale-date` (the end), `attributes-type: "CountdownActivityAttributes"`, `attributes` `{"c": <key>, "a": <activity_tag>, "o": "p"}`, `alert` `{"title": {"loc-key": "COUNTDOWN"}, "body": {"loc-key": "COUNTDOWN"}}` (no `sound`), `input-push-channel`: the channel |
+| Channel create, once per countdown and environment used | `POST /1/apps/<bundle id>/channels` on `api-manage-broadcast[.sandbox].push.apple.com` (2196 production, 2195 sandbox) | provider token | body `{"message-storage-policy": 1, "push-type": "LiveActivity"}`; 201 with `apns-channel-id` |
+| +5 Min | `POST /4/broadcasts/apps/<bundle id>` on the device push host (UNVERIFIED host, see `apns.go`) | `apns-channel-id`, `apns-push-type: liveactivity`, `apns-priority: 10`, `apns-expiration`: the start + 8 h | `timestamp` (`w`), `event: "update"`, `content-state` `{"e": <new end>, "z": 0, "w": <w>}`, `stale-date` |
+| Zero | same, at the end (moved by each +5; dropped at cancel, replacement, unsend, account deletion) | same | `timestamp` (`w`), `event: "update"`, `content-state` `{"e": <end>, "z": 1, "w": <w>}` (drawn "Now") |
+| End | same, 15 min after zero, or at once after a cancel, replacement or unsend | same | `timestamp` (`w`), `event: "end"`, `content-state` `{"e": <end>, "z": 0|1, "w": <w>}` (`"z": 1` when zero was reached, `0` otherwise), `dismissal-date`: now |
+| Channel delete | `DELETE /1/apps/<bundle id>/channels` with `apns-channel-id` | provider token | 204. At the start + 8 h (the sweep), or at once after the end when the sender's account is deleted |
+| Channel list | `GET /1/apps/<bundle id>/all-channels` | provider token | every 6 h (`countdown_reconcile`): a channel APNs holds that the database does not know is deleted (a crash between its creation and its row). Assumes no other server uses this bundle id |
+
+Retries: a push-to-start is sent at most once per device (a target is claimed before its push; no
+answer is not retried) and its job at most 5 times, never with under 30 s left; channel updates,
+zero, end and purges are retried until the start + 8 h (backoff 5 s, 20 s, 80 s, then every 5
+min). A banned sender's running countdowns are cancelled in the ban (their end goes at once). The
+countdown worker runs apart from the message push worker.
+
+No `alert` on any channel push. The content state is `{"e": Int, "z": Int, "w": Int}` (`z` is always
+`0` or `1`, `w` equals `aps.timestamp`): `e` is Unix seconds, so the app's `ContentState` declares
+it as a number, never a `Date` (the system decodes with a default `JSONDecoder`). Older clients
+decoding only `{c}` and `{e, z?}` ignore the extra keys `a`, `o`, and `w`.
+
 ## 14. Errors
 
 | HTTP | `error` | Where | Client does |
@@ -1036,8 +1166,11 @@ bundle (protocol §14), so the dedup key answers.
 | DM requests | 1 pending `message` bundle per sender per DM request |
 | Group requests | 5 pending per account from accounts it has not accepted |
 | Pings | 3 a minute and 10 a clock hour per sender per conversation (one message counts once; the minute is checked first and a message it lowers does not count toward the hour); the rest become `normal` (group mentions, 2026-12-09) |
+| Countdowns (tier B) | 4 starts an hour per sender per conversation, 12 a day per sender, 2 running per sender, 6 starts an hour per recipient device, 3 extensions, 8,000 live channels; all skip the countdown, never the message (§5 "Countdowns") |
 | Typing | 1 request per 3 s per device per conversation |
 | Handle lookups | 60 an hour per account |
+| Start Fresh (§4D) | 3 in 24 hours per account (review accounts exempt) |
+| Joins (§4D) | 20 registered an hour per account; blob polls 40 a minute per session; scans' reads 60 and answers 10 an hour per account; 2 live per session; 10 minutes each |
 | People Nearby (§8A) | 60 publishes, 600 resolved ids and 900 `around` asks an hour per account; 16 ids a request; a token lives 10 minutes |
 | Own profile (§4A) | blob ≤ 163,840 bytes; `GET` 120 and `PUT` 30 an hour per account |
 | Settings (§4B) | blob ≤ 65,536 bytes; `GET` 240 and `PUT` 120 an hour per account |
@@ -1095,8 +1228,11 @@ milliseconds; ids are lowercase UUID strings.
 | `POST /v1/comments/replies` | none | `host`, `parent_id`, optional `cursor` | `200` `{replies, next?}`: 20, oldest first. `404 not_found` when the parent is not readable |
 | `POST /v1/comments/get` | none | `host`, `ids`: exactly 8 distinct ids | `200` `{comments}`: the readable top-level comments of that host among them |
 | `POST /v1/comments/one` | none | `host`, `id` | `200` `{comment, parent?}` (`parent` for a reply). `404 not_found` when it is gone, hidden or a "Deleted comment" |
-| `POST /v1/comments` | bound | `id` (UUIDv7, the retry key), `host`, optional `parent_id`, optional `reply_to` (an account id), `body` | `201` the comment. A repeat with the same id, account and content answers the stored comment; any other use of the id `409 id_reused`. A used id is answered before the body or host is judged |
+| `POST /v1/comments` | bound | `id` (UUIDv7, the retry key), `host`, optional `parent_id`, optional `reply_to` (an account id), `body`, optional `mentions` (up to 5 `{account_id, s, l, name?}`, ranges in UTF-16 units of the body as sent; `research/comment-mentions-design.md` §1.1) | `201` the comment. A repeat with the same id, account and content answers the stored comment; any other use of the id `409 id_reused`. A used id is answered before the body or host is judged |
 | `DELETE /v1/comments/{id}` | bound, the author | | `204`; a repeat `204`; someone else's `403 forbidden` |
+| `DELETE /v1/comments/{id}/mention` | signed in, banned too | none | `204` always: the session's account's mention in that comment is removed if there is one (Remove My Name; `research/comment-mentions-design.md` §1.4). Works in every mode |
+| `GET /v1/comments/mentions` | signed in, banned too | none; optional query `cursor` (the `cursor` of the page before; any other query, or a bad cursor, is `400 malformed`) | `200` `{mentions, cursor, count?}`: up to 50 `{comment_id, host, author_handle, created_at}`, the comments that show this account's name as readers see them now, newest first; `cursor` is null on the last page; `count` (all of them) on the first page only. No body, page or name. Limited as the reads, per account (Your Name in Comments, `research/comment-mentions-design.md` §1.4a) |
+| `GET /v1/comments/{id}/mine` | signed in, banned too | none | `200` `{present}`: true while the comment is this account's, not deleted and still has its words; false otherwise, someone else's comment included (§2.2 step 5: settles a Delete whose answer was lost) |
 | `PUT` / `DELETE /v1/comments/{id}/like` | bound | | `200` `{like_count, liked}`; repeats change nothing |
 | `GET /v1/comments/liked` | bound | none; optional query `cursor` (the `next` of the page before; any other query is `400 malformed`) | `200` `{liked, next?}`: `liked` is up to 1,000 comment ids (top-level and replies) this account likes, newest like first; only comments still `visible`. `next` is absent on the last page. It names no host, so the read routes stay without an account (2026-12-08: likes follow the account, not the phone) |
 | `POST /v1/comments/{id}/report` | bound | `report_id` (UUIDv7), `category` (1 to 5), optional `note` | `202` `{report_id, status: "received"}`; a repeat for the same comment answers the first report's id |
@@ -1104,6 +1240,10 @@ milliseconds; ids are lowercase UUID strings.
 - **A comment:** `id`, `author` {`account_id`, `handle`}, `parent_id` (replies), `reply_to_handle`
   (replies, when set and that account exists), `body`, `created_at`, `like_count`, `reply_count`,
   `state` (`visible` or `deleted`). A `deleted` comment has no `author` and no `body`.
+  Every comment in every answer also carries `mentions` (a list, empty when none) of
+  `{account_id, handle, s, l, name?}`: friends the author mentioned, shown while the account is
+  active, not banned and not blocked either way with the author; and `read` and `one` carry a
+  top-level `"mentions": true` (an older server's answers have neither).
 - **No session on the read routes.** They never read the `Authorization` header, so a request
   with one is answered as one without. They are limited to 120 a minute per source address, in
   process memory. `replies`, `get` and `one` answer `403 comments_off` when the thread is off,

@@ -2829,6 +2829,10 @@ public enum CountdownChoices {
     /// lock timeout (`CountdownEffectLock.Failure.timedOut`, `journal.lock`, `record.lock`, or
     /// effects store lock) once the contending holder releases the lock (F9).
     public static let lockTimeoutRetryBackoff: [TimeInterval] = [0.1, 0.25, 0.5, 1, 2, 5, 15, 30]
+    /// Maximum UTF-8 byte length of a single account-tag or countdown-key filename component in
+    /// `nse/verify/<tag>.<key>.json` and `nse/marks/<tag>.<key>`, keeping every combined file name
+    /// well below the 255-byte filesystem component limit.
+    public static let nseMaxNameComponentBytes: Int = 100
 }
 
 /// Result of draining one head entry from `CountdownIntakeJournal` into SQLite.

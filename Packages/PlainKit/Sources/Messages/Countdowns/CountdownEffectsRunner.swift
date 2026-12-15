@@ -52,6 +52,13 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
     /// Undrained Can't reminder-removal evidence persisted atomically with `.tap(.out)` journal
     /// entries, replayed idempotently before `reconciled` on relaunch (F14).
     public var pendingCantRemovals: [CountdownPendingCantRemoval]
+    /// Keys that currently have durable SQLite local state rows (`countdown_local` /
+    /// `countdown_card_local`), excluding synthetic mark/consumed/goneBoot entries; used to keep
+    /// live keys during G12 NSE file sweeps (`nil` falls back to `Set(localByKey.keys)`).
+    public var localStateRowKeys: Set<String>?
+    /// True when the facts source already applied NSE removal marks to `localByKey` so the runner
+    /// does not list the mark directory a second time in the same snapshot.
+    public var nseMarksLoaded: Bool
 
     public init(
         signedInAccountTag: String? = nil, signOutOpenForAccountTag: String? = nil,
@@ -64,7 +71,9 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
         effectsGeneration: UInt64 = 0,
         accountIdentity: CountdownAccountIdentityState? = nil,
         nextRetentionBoundaryMs: UInt64? = nil,
-        pendingCantRemovals: [CountdownPendingCantRemoval] = []
+        pendingCantRemovals: [CountdownPendingCantRemoval] = [],
+        localStateRowKeys: Set<String>? = nil,
+        nseMarksLoaded: Bool = false
     ) {
         self.signedInAccountTag = signedInAccountTag; self.signOutOpenForAccountTag = signOutOpenForAccountTag
         self.isForeground = isForeground; self.readLc = readLc; self.fullReadLc = fullReadLc; self.nextLc = nextLc
@@ -83,6 +92,8 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
         }
         self.nextRetentionBoundaryMs = nextRetentionBoundaryMs
         self.pendingCantRemovals = pendingCantRemovals
+        self.localStateRowKeys = localStateRowKeys
+        self.nseMarksLoaded = nseMarksLoaded
     }
 }
 
@@ -426,6 +437,8 @@ public actor CountdownEffectsRunner {
         var nextRetentionBoundaryMs: UInt64? = nil
         /// Pending Can't reminder-removal evidence from undrained `.tap(.out)` entries (F14).
         var pendingCantRemovals: [CountdownPendingCantRemoval] = []
+        /// Keys that currently have durable local state rows (kept by G12 NSE file sweeps).
+        var durableLocalRowKeys: Set<String> = []
         var allInputs: [CountdownKeyInput] { keys.compactMap { inputsByKey[$0] } }
         var totalLiveCards: Int { Set(liveCards.map(\.id)).count }
         func input(for key: String) -> CountdownKeyInput { inputsByKey[key] ?? CountdownKeyInput(key: key) }
@@ -434,6 +447,7 @@ public actor CountdownEffectsRunner {
     private let notifications: any NotificationCenterLike, activityKit: any ActivityKitLike
     private let recordStore: any CountdownRecordStoreLike, clock: any CountdownClockLike
     private let lock: CountdownEffectLock, facts: any CountdownFactsSource
+    private let nseFiles: (any CountdownNSEFilesLike)?
     private let config: CountdownEffectsConfig, scheduleBoundaryTimer: Bool
     private let onRuleHit: (@Sendable (String) -> Void)?
 
@@ -533,11 +547,12 @@ public actor CountdownEffectsRunner {
         notifications: any NotificationCenterLike, activityKit: any ActivityKitLike,
         recordStore: any CountdownRecordStoreLike, clock: any CountdownClockLike,
         lock: CountdownEffectLock, facts: any CountdownFactsSource,
+        nseFiles: (any CountdownNSEFilesLike)? = nil,
         config: CountdownEffectsConfig = .default, scheduleBoundaryTimer: Bool = true,
         onRuleHit: (@Sendable (String) -> Void)? = nil
     ) {
         self.notifications = notifications; self.activityKit = activityKit; self.recordStore = recordStore
-        self.clock = clock; self.lock = lock; self.facts = facts
+        self.clock = clock; self.lock = lock; self.facts = facts; self.nseFiles = nseFiles
         self.config = config; self.scheduleBoundaryTimer = scheduleBoundaryTimer; self.onRuleHit = onRuleHit
     }
 
@@ -1112,6 +1127,7 @@ public actor CountdownEffectsRunner {
         // Best-effort fast record delete here; `closeSignOutIfClean` enforces verified deletion
         // before completing sign-out and keeps the intent open on failure (L2 r2 F4b).
         try? await recordStore.removeRecordsForSignOut(signOutTag: targetTag, keepingAccountTag: keepTag)
+        await deleteNSEFilesForSignOut(signOutTag: targetTag, keepingAccountTag: keepTag)
         // Remove the old account's delivered countdown notifications (tagged with `accountTagKey`)
         // off the main thread with a bounded wait, leaving non-countdown rows and other accounts'
         // rows untouched (lead ruling: mismatched-tag rows at the source).
@@ -1414,6 +1430,9 @@ public actor CountdownEffectsRunner {
             let retention = await facts.runRetentionMaintenance(sampledNowMs: sampledNow)
             if retention.didMutate {
                 snap = await captureSnapshot()
+            }
+            if let signedInTag = snap.ctx.signedInAccountTag, !signedInTag.isEmpty {
+                await sweepNSEFiles(accountTag: signedInTag, keeping: snap.durableLocalRowKeys)
             }
         }
         #if DEBUG
@@ -1922,6 +1941,14 @@ public actor CountdownEffectsRunner {
         let liveCards = await activityKit.liveActivities()
         let (revCounter, records) = await recordStore.readAll()
         let unlocked = await recordStore.isUnlocked()
+        let overlaidMarkedKeys: Set<String>
+        if !factsSnap.nseMarksLoaded, let nseFiles, let tag = factsSnap.signedInAccountTag, !tag.isEmpty {
+            overlaidMarkedKeys = await CountdownNSEFiles.offMain {
+                nseFiles.markedKeys(accountTag: tag)
+            }
+        } else {
+            overlaidMarkedKeys = []
+        }
 
         let effectiveSignOutOpen = factsSnap.signOutOpenForAccountTag ?? pendingSignOutRecoveryTags.sorted().first
         let ctx = CountdownPhoneContext(
@@ -1966,8 +1993,12 @@ public actor CountdownEffectsRunner {
                 CountdownActivityRecord.matchesAccountTag($0.accountTag, cardAccountTag: ctx.signedInAccountTag)
                     && factsSnap.deletedConversationIDs.contains($0.conversationID)
             } ?? false
+            var localState = factsSnap.localByKey[key] ?? CountdownLocalState()
+            if overlaidMarkedKeys.contains(key) {
+                localState.nseMark = true
+            }
             inputsByKey[key] = CountdownKeyInput(
-                key: key, fold: factsSnap.foldsByKey[key], local: factsSnap.localByKey[key] ?? CountdownLocalState(),
+                key: key, fold: factsSnap.foldsByKey[key], local: localState,
                 pendingRequest: pending, deliveredRow: delivered, liveCards: keyCards, record: records[key],
                 inFlightNotifications: inFlight, addCallbackPending: false,
                 redrawPendingCardIDs: redrawPendingCardIDs.intersection(Set(keyCards.map(\.id))),
@@ -1991,7 +2022,8 @@ public actor CountdownEffectsRunner {
             ctx: ctx, accountIdentity: factsSnap.accountIdentity, keys: sortedKeys, inputsByKey: inputsByKey, revCounter: revCounter,
             records: records, liveCards: liveCards, stopLcByKey: snapStopLcs,
             nextRetentionBoundaryMs: factsSnap.nextRetentionBoundaryMs,
-            pendingCantRemovals: factsSnap.pendingCantRemovals
+            pendingCantRemovals: factsSnap.pendingCantRemovals,
+            durableLocalRowKeys: factsSnap.localStateRowKeys ?? Set(factsSnap.localByKey.keys)
         )
     }
 
@@ -2062,6 +2094,10 @@ public actor CountdownEffectsRunner {
                 } else if ownership.matches(latestFacts) {
                     var currentInput = input
                     currentInput.local = latestFacts.localByKey[key] ?? CountdownLocalState()
+                    if !latestFacts.nseMarksLoaded, input.local.nseMark {
+                        currentInput.local.nseMark = true
+                    }
+                    let oldVerificationEnd = currentInput.local.verificationEndServerMs
                     var currentCtx = snap.ctx
                     currentCtx.readLc = max(currentCtx.readLc, latestFacts.readLc)
                     currentCtx.fullReadLc = max(currentCtx.fullReadLc, latestFacts.fullReadLc)
@@ -2070,11 +2106,31 @@ public actor CountdownEffectsRunner {
                     snap.ctx.readLc = currentCtx.readLc
                     snap.ctx.fullReadLc = currentCtx.fullReadLc
                     snap.ctx.nextLc = currentCtx.nextLc
-                    let rec = CountdownEffects.reconciled(currentInput, currentCtx)
+                    var rec = CountdownEffects.reconciled(currentInput, currentCtx)
                     if rec.changed {
                         if !Self.shouldSkipCreatingLocalState(
                             for: key, latestFacts: latestFacts, ctx: currentCtx, reconciled: rec
                         ) {
+                            if let oldV = oldVerificationEnd,
+                               let newV = rec.local.verificationEndServerMs,
+                               newV > oldV,
+                               let nseFiles,
+                               let tag = latestFacts.signedInAccountTag,
+                               !tag.isEmpty
+                            {
+                                let updated = await rewriteVerificationEnd(
+                                    nseFiles: nseFiles,
+                                    accountTag: tag,
+                                    key: key,
+                                    newEndServerMs: newV,
+                                    fold: currentInput.fold,
+                                    remFireServerMs: rec.local.remFireServerMs,
+                                    serverMinusWallMs: CountdownEffects.serverMinusWallMs(currentCtx)
+                                )
+                                if !updated {
+                                    rec.local.verificationEndServerMs = oldV
+                                }
+                            }
                             await facts.saveLocalState(
                                 rec.local, for: key, accountTag: latestFacts.signedInAccountTag,
                                 expectedGeneration: latestFacts.effectsGeneration
@@ -2149,6 +2205,7 @@ public actor CountdownEffectsRunner {
             // open and retry on the next pass/launch (L2 r2 F4b / #5).
             return initial
         }
+        await deleteNSEFilesForSignOut(signOutTag: signOutTag, keepingAccountTag: keepTag)
         if !CountdownAccountEffectsStore.isWildcardSignOutTag(signOutTag),
            initial.ctx.signedInAccountTag == nil || initial.ctx.signedInAccountTag == signOutTag {
             for key in initial.keys {
@@ -3339,7 +3396,17 @@ public actor CountdownEffectsRunner {
             let latestFacts = await facts.snapshot()
             if ownership.matchesSignedIn(latestFacts) {
                 var current = latestFacts.localByKey[key] ?? CountdownLocalState()
-                if !current.stopMark, !current.nseMark, current.rem != .consumed {
+                let markedNow: Bool
+                if latestFacts.nseMarksLoaded {
+                    markedNow = current.nseMark
+                } else if let nseFiles, let tag = latestFacts.signedInAccountTag, !tag.isEmpty {
+                    markedNow = current.nseMark || (await CountdownNSEFiles.offMain {
+                        nseFiles.hasMark(accountTag: tag, key: key)
+                    })
+                } else {
+                    markedNow = current.nseMark
+                }
+                if !current.stopMark, !markedNow, current.rem != .consumed {
                     CountdownEffects.recordIntent(&current, op: .remAdd(payload), fold: freshFold)
                     await facts.saveLocalState(
                         current, for: key, accountTag: latestFacts.signedInAccountTag,
@@ -3350,6 +3417,38 @@ public actor CountdownEffectsRunner {
             }
         }
         guard intentSaved else { return }
+        if let nseFiles {
+            let record = CountdownVerificationRecord(
+                accountTag: payload.accountTag,
+                key: payload.key,
+                conversationID: payload.conversationID,
+                senderID: payload.senderAccountID,
+                seq: payload.seq,
+                fireServerMs: payload.fireServerMs,
+                endServerMs: freshFold.endServerMs,
+                serverMinusWallMs: CountdownEffects.serverMinusWallMs(freshSnap.ctx) ?? 0
+            )
+            let wroteVerification = await CountdownNSEFiles.offMain {
+                do {
+                    try nseFiles.writeVerification(record)
+                    return true
+                } catch {
+                    return false
+                }
+            }
+            guard !isStopped else { return }
+            if !wroteVerification {
+                _ = await mutateLocalState(for: key, ownership: ownership) { current in
+                    CountdownEffects.recordResult(
+                        &current,
+                        result: .added(pending: false, failed: true, fired: false),
+                        byOp: true
+                    )
+                }
+                failedOpCountsThisPass[.remAdd(key), default: 0] += 1
+                return
+            }
+        }
         // Re-check ownership right after the intent write and immediately before `notifications.add`,
         // in the same actor turn as the call (zero `await` between check and call; L2 r2 F2 / B2).
         let preAddFacts = await facts.snapshot()
@@ -3383,6 +3482,9 @@ public actor CountdownEffectsRunner {
         }
         guard let savedLocal else { return }
         postInput.local = savedLocal
+        if postSnap.inputsByKey[key]?.local.nseMark == true {
+            postInput.local.nseMark = true
+        }
 
         if CountdownEffects.isPending(postInput) {
             failedOpCountsThisPass.removeValue(forKey: .remAdd(key))
@@ -3893,6 +3995,65 @@ public actor CountdownEffectsRunner {
             Signposts.signposter.endInterval(Signposts.messagesCountdownSignOut, interval); signOutInterval = nil
         } else if emitFallback {
             emitEvent(Signposts.messagesCountdownSignOut, "signOut")
+        }
+    }
+
+    private func deleteNSEFilesForSignOut(signOutTag: String, keepingAccountTag: String?) async {
+        guard let nseFiles else { return }
+        let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(signOutTag)
+        await CountdownNSEFiles.offMain {
+            if isWildcard {
+                nseFiles.deleteAll(exceptAccountTag: keepingAccountTag)
+            } else {
+                nseFiles.deleteAll(accountTag: signOutTag)
+            }
+        }
+    }
+
+    private func sweepNSEFiles(accountTag: String, keeping: Set<String>) async {
+        guard let nseFiles else { return }
+        await CountdownNSEFiles.offMain {
+            nseFiles.sweep(accountTag: accountTag, keeping: keeping)
+        }
+    }
+
+    private func rewriteVerificationEnd(
+        nseFiles: any CountdownNSEFilesLike,
+        accountTag: String,
+        key: String,
+        newEndServerMs: UInt64,
+        fold: CountdownFoldSnapshot?,
+        remFireServerMs: UInt64?,
+        serverMinusWallMs: Int64?
+    ) async -> Bool {
+        await CountdownNSEFiles.offMain {
+            var record: CountdownVerificationRecord
+            if let existing = nseFiles.verification(accountTag: accountTag, key: key) {
+                record = existing
+                record.endServerMs = newEndServerMs
+                if let serverMinusWallMs {
+                    record.serverMinusWallMs = serverMinusWallMs
+                }
+            } else if let fold, fold.held {
+                record = CountdownVerificationRecord(
+                    accountTag: accountTag,
+                    key: key,
+                    conversationID: fold.conversationID,
+                    senderID: fold.senderAccountID,
+                    seq: fold.seq,
+                    fireServerMs: remFireServerMs ?? fold.endServerMs,
+                    endServerMs: newEndServerMs,
+                    serverMinusWallMs: serverMinusWallMs ?? 0
+                )
+            } else {
+                return true
+            }
+            do {
+                try nseFiles.writeVerification(record)
+                return true
+            } catch {
+                return false
+            }
         }
     }
 

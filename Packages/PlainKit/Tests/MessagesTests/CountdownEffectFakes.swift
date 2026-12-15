@@ -368,6 +368,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     enum FakeError: Error, Equatable, Sendable { case addFailed, orphaned }
     enum QueuedCallKind: Equatable, Sendable { case add(CountdownReminderPayload), removePending([String]), removeDelivered([String]) }
 
+    typealias BeforeAddHook = @Sendable (CountdownReminderPayload) async -> Void
     typealias BeforeDeliveredHook = @Sendable () async -> Void
     typealias BeforeRemoveTaggedDeliveredHook = @Sendable (String) async -> Void
 
@@ -390,6 +391,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
         var rings = 0, firedIDs: [String] = [], droppedIDs: [String] = [], removalsSubmitted = 0, addAttempts = 0
         var removedDeliveredIdentifiers: [String] = []
         var removeDeliveredTaggedCalls: [String] = []
+        var beforeAddHook: BeforeAddHook? = nil
         var beforeDeliveredHook: BeforeDeliveredHook? = nil
         var beforeRemoveTaggedDeliveredHook: BeforeRemoveTaggedDeliveredHook? = nil
         mutating func replaceDelivered(_ row: CountdownDeliveredRowSnapshot) {
@@ -411,6 +413,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     var addAttempts: Int { state.withLock { $0.addAttempts } }
     var removedDeliveredIdentifiers: [String] { state.withLock { $0.removedDeliveredIdentifiers } }
     var removeDeliveredTaggedCalls: [String] { state.withLock { $0.removeDeliveredTaggedCalls } }
+    func setBeforeAddHook(_ hook: BeforeAddHook?) { state.withLock { $0.beforeAddHook = hook } }
     func setBeforeDeliveredHook(_ hook: BeforeDeliveredHook?) { state.withLock { $0.beforeDeliveredHook = hook } }
     func setBeforeRemoveTaggedDeliveredHook(_ hook: BeforeRemoveTaggedDeliveredHook?) {
         state.withLock { $0.beforeRemoveTaggedDeliveredHook = hook }
@@ -426,7 +429,11 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     }
 
     func add(_ payload: CountdownReminderPayload) async throws {
-        state.withLock { $0.addAttempts += 1 }
+        let hook = state.withLock { s -> BeforeAddHook? in
+            s.addAttempts += 1
+            return s.beforeAddHook
+        }
+        if let hook { await hook(payload) }
         try await calls.submit(.add(payload)) { [self] in
             try state.withLock { s in
                 if s.failAllAdds { throw FakeError.addFailed }
@@ -1617,7 +1624,8 @@ final class FakeCountdownEnvironment: @unchecked Sendable {
 
     init(
         accountTag: String? = "acctA", serverNowMs: UInt64 = 10_000_000, sampled: Bool = true,
-        config: CountdownEffectsConfig = .default, lockDirectory: URL? = nil
+        config: CountdownEffectsConfig = .default, lockDirectory: URL? = nil,
+        nseFiles: (any CountdownNSEFilesLike)? = nil
     ) {
         let clock = FakeClock(serverNowMs: serverNowMs, sampled: sampled), recordStore = FakeRecordStore()
         let notifications = FakeNotificationCenter(clock: clock, dueWindowMs: config.dueWindowMs)
@@ -1630,7 +1638,8 @@ final class FakeCountdownEnvironment: @unchecked Sendable {
         let factory: @Sendable (CountdownEffectLock) -> CountdownEffectsRunner = { lock in
             CountdownEffectsRunner(
                 notifications: notifications, activityKit: activityKit, recordStore: recordStore,
-                clock: clock, lock: lock, facts: facts, config: config, scheduleBoundaryTimer: false,
+                clock: clock, lock: lock, facts: facts, nseFiles: nseFiles,
+                config: config, scheduleBoundaryTimer: false,
                 onRuleHit: { rule in rules.withLock { $0.append(rule) } }
             )
         }

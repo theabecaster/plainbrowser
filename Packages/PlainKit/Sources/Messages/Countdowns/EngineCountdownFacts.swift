@@ -2,11 +2,11 @@ import Foundation
 import MessagesCore
 import PlainSQLite
 
-// Production `CountdownFactsSource` over `MessagesEngine`, `CountdownLocalStore`, and
-// `CountdownAccountEffectsStore` (l2-design-plan §1, §5.2, §5.4; lead rulings 2026-12-13).
-// All SQLite and file I/O runs off the main thread. L3-only facts carry the §1 L2 defaults
-// (`nseMark = false`, `historyIncomplete = false`, empty intake journal, `unlocked = true` while
-// running). Zero output calls (V5).
+// Production `CountdownFactsSource` over `MessagesEngine`, `CountdownLocalStore`,
+// `CountdownAccountEffectsStore`, and `CountdownNSEFiles` (l2-design-plan §1, §5.2, §5.4; L3c
+// NSE marks; lead rulings 2026-12-13). All SQLite and file I/O runs off the main thread.
+// `nseMark` is populated from the App Group NSE mark directory once per snapshot build. Zero
+// output calls (V5).
 
 /// Engine-backed facts source consumed by `CountdownEffectsRunner`.
 public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
@@ -71,6 +71,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     private let effectsStore: CountdownAccountEffectsStore
     private let intakeJournal: CountdownIntakeJournal?
     private let fallbackJournal: CountdownIntakeJournal
+    private let nseFiles: (any CountdownNSEFilesLike)?
     private let clock: any CountdownClockLike
     private let ensureTagSecret: Bool
     private let tapReadTimeoutSeconds: TimeInterval
@@ -100,6 +101,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         engine: MessagesEngine,
         effectsStore: CountdownAccountEffectsStore? = nil,
         intakeJournal: CountdownIntakeJournal? = nil,
+        nseFiles: (any CountdownNSEFilesLike)? = nil,
         clock: (any CountdownClockLike)? = nil,
         ensureTagSecret: Bool = true,
         tapReadTimeoutSeconds: TimeInterval = CountdownChoices.tapReadTimeoutSeconds,
@@ -113,6 +115,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             ?? engine.config.directory?.appending(path: "countdowns", directoryHint: .isDirectory)
             ?? FileManager.default.temporaryDirectory.appending(path: "plain-cd-journal-\(UUID().uuidString)", directoryHint: .isDirectory)
         self.fallbackJournal = CountdownIntakeJournal(directory: defaultDir)
+        self.nseFiles = nseFiles
         self.clock = clock ?? SystemCountdownClock(serverTime: engine.config.serverTime)
         self.ensureTagSecret = ensureTagSecret
         self.tapReadTimeoutSeconds = tapReadTimeoutSeconds
@@ -127,6 +130,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         service: MessagesService,
         effectsStore: CountdownAccountEffectsStore? = nil,
         intakeJournal: CountdownIntakeJournal? = nil,
+        nseFiles: (any CountdownNSEFilesLike)? = nil,
         clock: (any CountdownClockLike)? = nil,
         ensureTagSecret: Bool = true,
         tapReadTimeoutSeconds: TimeInterval = CountdownChoices.tapReadTimeoutSeconds,
@@ -138,6 +142,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             engine: engine,
             effectsStore: effectsStore,
             intakeJournal: intakeJournal,
+            nseFiles: nseFiles,
             clock: clock,
             ensureTagSecret: ensureTagSecret,
             tapReadTimeoutSeconds: tapReadTimeoutSeconds,
@@ -194,12 +199,21 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         let journal = await resolvedIntakeJournal()
         let journalSnapshot = try? await journal.snapshot(for: accountTag)
         let journalEntries = journalSnapshot?.entries ?? []
+        let nseMarkedKeys: Set<String>
+        if let nseFiles {
+            nseMarkedKeys = await CountdownNSEFiles.offMain {
+                nseFiles.markedKeys(accountTag: accountTag)
+            }
+        } else {
+            nseMarkedKeys = []
+        }
 
         let rawStoreResult = try? await store.read { db -> StoreReadResult in
             try Self.readStoreSnapshot(
                 ownAccount: ownAccount,
                 ownDevice: ownDevice,
                 accountTag: accountTag,
+                markedKeys: nseMarkedKeys,
                 journalEntries: journalEntries,
                 sampledServerNow: sampledServerNow,
                 wallNowMs: wallNowMs,
@@ -217,6 +231,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         let accountEffects = await effectsStore.entry(for: accountTag, nowMs: effectsNowMs)
         let signOutOpen = await effectsStore.openSignOutAccountTag(preferred: accountTag)
 
+        let durableLocalRowKeys = Set(storeResult.localByKey.keys)
         var mergedLocal = storeResult.localByKey
         for key in accountEffects.consumed.keys {
             var local = mergedLocal[key] ?? CountdownLocalState()
@@ -226,6 +241,11 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         for (key, record) in accountEffects.goneBoot where record.boot == currentBoot {
             var local = mergedLocal[key] ?? CountdownLocalState()
             local.goneBoot = record.boot
+            mergedLocal[key] = local
+        }
+        for key in nseMarkedKeys {
+            var local = mergedLocal[key] ?? CountdownLocalState()
+            local.nseMark = true
             mergedLocal[key] = local
         }
 
@@ -262,7 +282,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             effectsGeneration: effectsGen,
             accountIdentity: .signedIn(accountTag: accountTag),
             nextRetentionBoundaryMs: storeResult.nextRetentionBoundaryMs,
-            pendingCantRemovals: pendingCantRemovals
+            pendingCantRemovals: pendingCantRemovals,
+            localStateRowKeys: durableLocalRowKeys,
+            nseMarksLoaded: nseFiles != nil
         )
     }
 
@@ -535,6 +557,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         ownAccount: ID16,
         ownDevice: ID16?,
         accountTag: String,
+        markedKeys: Set<String>,
         journalEntries: [CountdownJournalEntry],
         sampledServerNow: UInt64?,
         wallNowMs: UInt64,
@@ -546,7 +569,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark")
                 .map { "\($0["conversation"] as String)/\($0["message"] as String)" }
         )
-        let localByKey = try CountdownLocalStore.readAll(accountTag: accountTag, in: db)
+        let localByKey = try CountdownLocalStore.readAll(accountTag: accountTag, markedKeys: markedKeys, in: db)
         let meta = try CountdownActionStore.readMeta(accountTag: accountTag, in: db)
         let dbNextLcFloor = try CountdownActionStore.durableNextLcFloor(accountTag: accountTag, in: db)
 

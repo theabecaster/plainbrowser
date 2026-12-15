@@ -247,3 +247,22 @@ public protocol CountdownClockLike: Sendable {
     /// `sampledServerNowMs - wallNowMs` in ms, or `nil` until sampled.
     func serverMinusWallMs() -> Int64?
 }
+
+/// Port over the App Group NSE verification records (`nse/verify/`) and removal marks (`nse/marks/`).
+/// All I/O is synchronous inside the conforming type; callers must invoke it off the main thread.
+public protocol CountdownNSEFilesLike: Sendable {
+    func writeVerification(_ record: CountdownVerificationRecord) throws
+    func readVerifications(accountTag: String) -> [CountdownVerificationRecord]
+    func verification(accountTag: String, key: String) -> CountdownVerificationRecord?
+    func writeMark(accountTag: String, key: String) throws
+    func hasMark(accountTag: String, key: String) -> Bool
+    func markedKeys(accountTag: String) -> Set<String>
+    func delete(accountTag: String, key: String)
+    func deleteAll(accountTag: String)
+    func deleteAll(exceptAccountTag: String?)
+    func sweep(accountTag: String, keeping: Set<String>)
+}
+
+public extension CountdownNSEFilesLike {
+    func deleteAll(exceptAccountTag: String?) {}
+}

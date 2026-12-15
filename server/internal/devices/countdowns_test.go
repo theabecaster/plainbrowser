@@ -1601,3 +1601,796 @@ func TestCountdownPublishStamps(t *testing.T) {
 		}
 	})
 }
+
+// countdownBundleBody builds a valid countdown message bundle body without
+// posting it, so callers can inspect or retry the exact same bundle.
+func (e *cdEnv) countdownBundleBody(conv ids.ID, memHash [32]byte, sender *cdUser, recipients []*cdUser, durationS int) (string, map[string]any) {
+	e.t.Helper()
+	clientID := ids.NewV7(e.clock.Now())
+	var encKey [32]byte
+	encKey[0] = 9
+	ct := make([]byte, 272)
+	envs := make([]protocol.Envelope, 0, 1+len(recipients))
+	envs = append(envs, protocol.Envelope{
+		Device: sender.device, Prekey: sender.prekey,
+		Class: protocol.ClassSelf, Notify: protocol.NotifyNone, Enc: encKey, CT: ct,
+	})
+	for _, r := range recipients {
+		envs = append(envs, protocol.Envelope{
+			Device: r.device, Prekey: r.prekey,
+			Class: protocol.ClassMessage, Notify: protocol.NotifyNormal, Enc: encKey, CT: ct,
+		})
+	}
+	pb := protocol.Bundle{
+		ClientID:          clientID,
+		Conversation:      conv,
+		MembershipVersion: 1,
+		MembershipHash:    memHash,
+		Envelopes:         envs,
+	}
+	if !pb.Canonical() {
+		e.t.Fatal("non-canonical test bundle")
+	}
+	bh := pb.Hash()
+	wireEnvs := make([]map[string]any, len(pb.Envelopes))
+	for i, env := range pb.Envelopes {
+		cls, ntf := "message", "normal"
+		if env.Class == protocol.ClassSelf {
+			cls, ntf = "self", "none"
+		}
+		wireEnvs[i] = map[string]any{
+			"device_id": env.Device,
+			"prekey_id": cdEnc.EncodeToString(env.Prekey[:]),
+			"class":     cls,
+			"notify":    ntf,
+			"enc":       cdEnc.EncodeToString(env.Enc[:]),
+			"ct":        cdEnc.EncodeToString(env.CT),
+		}
+	}
+	key := countdowns.Key(conv, sender.id, clientID)
+	body := map[string]any{
+		"client_id":          clientID,
+		"conversation_id":    conv,
+		"membership_version": 1,
+		"membership_hash":    cdEnc.EncodeToString(memHash[:]),
+		"excluded":           []ids.ID{},
+		"hash":               cdEnc.EncodeToString(bh[:]),
+		"envelopes":          wireEnvs,
+		"countdown":          map[string]any{"key": key, "duration_s": durationS},
+	}
+	return key, body
+}
+
+func (e *cdEnv) drainCountdowns(ctx context.Context) int {
+	e.t.Helper()
+	total := 0
+	for range 64 {
+		n, err := e.app.Devs.CountdownOnce(ctx)
+		if err != nil {
+			e.t.Fatalf("CountdownOnce: %v", err)
+		}
+		total += n
+		if n == 0 {
+			return total
+		}
+	}
+	e.t.Fatal("drainCountdowns: did not converge")
+	return total
+}
+
+func (e *cdEnv) drainPushes(ctx context.Context) int {
+	e.t.Helper()
+	total := 0
+	for range 64 {
+		n, err := e.app.Devs.PushOnce(ctx)
+		if err != nil {
+			e.t.Fatalf("PushOnce: %v", err)
+		}
+		total += n
+		if n == 0 {
+			return total
+		}
+	}
+	e.t.Fatal("drainPushes: did not converge")
+	return total
+}
+
+// TestCountdownOneRunningPerConversation verifies the one-running-countdown-
+// per-conversation rule (owner, 2026-12-14): any second start while a
+// countdown runs in the same chat is skipped (no replacement, no row, no
+// push-to-start, normal message delivery and push), starts succeed again after
+// cancel or expiry, the hourly cap still bounds start/Cancel/start loops, and
+// duplicate retries of a skipped bundle answer "skipped".
+func TestCountdownOneRunningPerConversation(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("other_member_second_start_skipped", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		aliceTok := strings.Repeat("a1", 32)
+		bobTok := strings.Repeat("b1", 32)
+		if r := e.putPush(alice, "production", map[string]any{"activity_token": aliceTok, "activity_tag": "aliceTag_1"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put alice: %d %s", r.Status, r.Raw)
+		}
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": bobTok, "activity_tag": "bobTag_1"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d %s", r.Status, r.Raw)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+
+		k1, r1 := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r1.Status != http.StatusOK || r1.Body["countdown"] != "accepted" {
+			t.Fatalf("first start: %d %s", r1.Status, r1.Raw)
+		}
+		if n, err := e.app.Devs.PushOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("PushOnce first: n=%d err=%v", n, err)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce first: n=%d err=%v", n, err)
+		}
+		e.push.Reset()
+
+		k2, r2 := e.sendCountdownBundle(conv, memHash, bob, []*cdUser{alice}, 600)
+		if r2.Status != http.StatusOK || r2.Body["countdown"] != "skipped" {
+			t.Fatalf("second start by other member: %d %s", r2.Status, r2.Raw)
+		}
+		seq2 := int64(r2.Body["seq"].(float64))
+		if n := e.count(`SELECT count(*) FROM queue_rows WHERE device_id = $1 AND conversation_id = $2 AND seq = $3 AND kind = 'envelope'`,
+			alice.device, conv, seq2); n != 1 {
+			t.Fatalf("alice envelope rows for skipped start = %d, want 1", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, k2); n != 0 {
+			t.Fatalf("skipped start inserted countdowns row: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k2); n != 0 {
+			t.Fatalf("skipped start inserted countdown_targets: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1`, k2); n != 0 {
+			t.Fatalf("skipped start inserted countdown_jobs: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_starts WHERE sender = $1`, bob.id); n != 0 {
+			t.Fatalf("skipped start logged countdown_starts: %d", n)
+		}
+		if st := e.str(`SELECT state FROM countdowns WHERE key = $1`, k1); st != "running" {
+			t.Fatalf("first countdown state = %s, want running", st)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 0 {
+			t.Fatalf("CountdownOnce after skipped start: n=%d err=%v", n, err)
+		}
+		if len(e.push.Sent()) != 0 || len(e.push.Ops()) != 0 {
+			t.Fatalf("unexpected countdown push/ops: sent=%d ops=%d", len(e.push.Sent()), len(e.push.Ops()))
+		}
+		if n, err := e.app.Devs.PushOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("PushOnce after skipped start: n=%d err=%v", n, err)
+		}
+		sent := e.push.Sent()
+		if len(sent) != 1 || sent[0].N.PushType != "alert" || sent[0].N.Token != alice.pushToken {
+			t.Fatalf("expected 1 alert push to alice, got %d", len(sent))
+		}
+		aps := cdAPS(t, sent[0].N.Payload)
+		if aps["interruption-level"] != "active" || aps["sound"] != "default" {
+			t.Fatalf("alice message push not normal active: %s", sent[0].N.Payload)
+		}
+	})
+
+	t.Run("same_sender_second_start_skipped_first_not_replaced", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("b2", 32), "activity_tag": "bobTag_2"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d %s", r.Status, r.Raw)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+
+		k1, r1 := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r1.Status != http.StatusOK || r1.Body["countdown"] != "accepted" {
+			t.Fatalf("first start: %d %s", r1.Status, r1.Raw)
+		}
+		if n, err := e.app.Devs.PushOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("PushOnce first: n=%d err=%v", n, err)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce first: n=%d err=%v", n, err)
+		}
+		e.push.Reset()
+
+		k2, r2 := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 900)
+		if r2.Status != http.StatusOK || r2.Body["countdown"] != "skipped" {
+			t.Fatalf("same-sender second start: %d %s", r2.Status, r2.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, k2); n != 0 {
+			t.Fatalf("second start inserted countdowns row: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k2); n != 0 {
+			t.Fatalf("second start inserted countdown_targets: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_starts WHERE sender = $1`, alice.id); n != 1 {
+			t.Fatalf("countdown_starts for alice = %d, want 1", n)
+		}
+		if st := e.str(`SELECT state FROM countdowns WHERE key = $1`, k1); st != "running" {
+			t.Fatalf("first countdown state = %s, want running (not replaced)", st)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'zero' AND done_at IS NULL`, k1); n != 1 {
+			t.Fatalf("first countdown zero job dropped: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'end' AND done_at IS NULL AND due_at > $2`, k1, e.clock.Now()); n != 1 {
+			t.Fatalf("first countdown end job moved up: %d", n)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 0 {
+			t.Fatalf("CountdownOnce after same-sender second start: n=%d err=%v", n, err)
+		}
+		if len(e.push.Sent()) != 0 || len(e.push.Ops()) != 0 {
+			t.Fatalf("unexpected countdown push/ops (end push or push-to-start): sent=%d ops=%d", len(e.push.Sent()), len(e.push.Ops()))
+		}
+		// k1's message push to Bob was passive, so k2's normal push is active with sound.
+		if n, err := e.app.Devs.PushOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("PushOnce after same-sender second start: n=%d err=%v", n, err)
+		}
+		sent := e.push.Sent()
+		if len(sent) != 1 || sent[0].N.PushType != "alert" || sent[0].N.Token != bob.pushToken {
+			t.Fatalf("expected 1 alert push to bob, got %d", len(sent))
+		}
+		aps := cdAPS(t, sent[0].N.Payload)
+		if aps["interruption-level"] != "active" || aps["sound"] != "default" {
+			t.Fatalf("bob message push not normal active: %s", sent[0].N.Payload)
+		}
+	})
+
+	t.Run("old_build_second_start_skipped_cleanly", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("b3", 32), "activity_tag": "bobTag_3"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d %s", r.Status, r.Raw)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+
+		k1, r1 := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r1.Status != http.StatusOK || r1.Body["countdown"] != "accepted" {
+			t.Fatalf("first start: %d %s", r1.Status, r1.Raw)
+		}
+		e.drainPushes(ctx)
+		e.drainCountdowns(ctx)
+		e.push.Reset()
+
+		// A bundle shaped exactly as builds b68-b70 send: countdown member with
+		// valid key and duration_s from the same sender who already has one running.
+		k2, body := e.countdownBundleBody(conv, memHash, alice, []*cdUser{bob}, 600)
+		r2 := e.call("POST", "/v1/bundles", alice.token, body)
+		if r2.Status != http.StatusOK || r2.Body["countdown"] != "skipped" {
+			t.Fatalf("old-build second start: %d %s", r2.Status, r2.Raw)
+		}
+		if st := e.str(`SELECT state FROM countdowns WHERE key = $1`, k1); st != "running" {
+			t.Fatalf("first countdown state = %s, want running", st)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, k2); n != 0 {
+			t.Fatalf("old-build second start inserted row: %d", n)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 0 {
+			t.Fatalf("CountdownOnce: n=%d err=%v", n, err)
+		}
+		if len(e.push.Sent()) != 0 || len(e.push.Ops()) != 0 {
+			t.Fatalf("unexpected countdown push/ops: sent=%d ops=%d", len(e.push.Sent()), len(e.push.Ops()))
+		}
+		if n, err := e.app.Devs.PushOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("PushOnce: n=%d err=%v", n, err)
+		}
+	})
+
+	t.Run("new_start_accepted_after_cancel_and_after_ends_at_passed", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		aliceTok := strings.Repeat("a4", 32)
+		bobTok := strings.Repeat("b4", 32)
+		if r := e.putPush(alice, "production", map[string]any{"activity_token": aliceTok, "activity_tag": "aliceTag_4"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put alice: %d %s", r.Status, r.Raw)
+		}
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": bobTok, "activity_tag": "bobTag_4"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d %s", r.Status, r.Raw)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+
+		// After Cancel, a new start is accepted and gets its push-to-start.
+		k1, r1 := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r1.Status != http.StatusOK || r1.Body["countdown"] != "accepted" {
+			t.Fatalf("start k1: %d %s", r1.Status, r1.Raw)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce k1 start: n=%d err=%v", n, err)
+		}
+		rc := e.sendCountdownChangeBundle(conv, memHash, alice, []*cdUser{bob}, map[string]any{"key": k1, "cancel": true})
+		if rc.Status != http.StatusOK || rc.Body["countdown"] != "accepted" {
+			t.Fatalf("cancel k1: %d %s", rc.Status, rc.Raw)
+		}
+		e.drainCountdowns(ctx)
+		e.push.Reset()
+
+		k2, r2 := e.sendCountdownBundle(conv, memHash, bob, []*cdUser{alice}, 600)
+		if r2.Status != http.StatusOK || r2.Body["countdown"] != "accepted" {
+			t.Fatalf("start k2 after cancel: %d %s", r2.Status, r2.Raw)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce k2 start: n=%d err=%v", n, err)
+		}
+		sent := e.push.Sent()
+		if len(sent) != 1 || sent[0].N.Token != aliceTok {
+			t.Fatalf("k2 push-to-start: got %d pushes, want 1 to alice", len(sent))
+		}
+		if attrs := cdAPS(t, sent[0].N.Payload)["attributes"].(map[string]any); attrs["c"] != k2 {
+			t.Fatalf("k2 push-to-start key = %v, want %s", attrs["c"], k2)
+		}
+
+		// After ends_at passes (even while k2's row still has state='running'),
+		// a new start is accepted and gets its push-to-start.
+		e.push.Reset()
+		e.clock.Advance(600 * time.Second)
+		if st := e.str(`SELECT state FROM countdowns WHERE key = $1`, k2); st != "running" {
+			t.Fatalf("k2 state before zero job = %s, want running", st)
+		}
+		k3, r3 := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r3.Status != http.StatusOK || r3.Body["countdown"] != "accepted" {
+			t.Fatalf("start k3 after ends_at passed: %d %s", r3.Status, r3.Raw)
+		}
+		e.drainCountdowns(ctx)
+		foundK3 := false
+		for _, s := range e.push.Sent() {
+			if s.N.PushType == "liveactivity" && s.N.Token == bobTok {
+				if attrs, ok := cdAPS(t, s.N.Payload)["attributes"].(map[string]any); ok && attrs["c"] == k3 {
+					foundK3 = true
+				}
+			}
+		}
+		if !foundK3 {
+			t.Fatalf("missing push-to-start to bob for k3 after k2 ends_at passed")
+		}
+	})
+
+	t.Run("hourly_cap_still_skips_fifth", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("b5", 32), "activity_tag": "bobTag_5"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d %s", r.Status, r.Raw)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+
+		for i := range countdowns.StartsPerChatHour {
+			k, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+			if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+				t.Fatalf("start %d: %d %s", i+1, r.Status, r.Raw)
+			}
+			e.drainCountdowns(ctx)
+			rc := e.sendCountdownChangeBundle(conv, memHash, alice, []*cdUser{bob}, map[string]any{"key": k, "cancel": true})
+			if rc.Status != http.StatusOK || rc.Body["countdown"] != "accepted" {
+				t.Fatalf("cancel %d: %d %s", i+1, rc.Status, rc.Raw)
+			}
+			e.drainCountdowns(ctx)
+			e.clock.Advance(time.Second)
+		}
+		e.push.Reset()
+
+		k5, r5 := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r5.Status != http.StatusOK || r5.Body["countdown"] != "skipped" {
+			t.Fatalf("5th start in hour: %d %s", r5.Status, r5.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, k5); n != 0 {
+			t.Fatalf("5th start inserted countdowns row: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k5); n != 0 {
+			t.Fatalf("5th start inserted countdown_targets: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_starts WHERE sender = $1 AND conversation_id = $2`, alice.id, conv); n != countdowns.StartsPerChatHour {
+			t.Fatalf("countdown_starts = %d, want %d", n, countdowns.StartsPerChatHour)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 0 {
+			t.Fatalf("CountdownOnce after 5th start: n=%d err=%v", n, err)
+		}
+		if len(e.push.Sent()) != 0 {
+			t.Fatalf("unexpected push-to-start on 5th start: %d", len(e.push.Sent()))
+		}
+	})
+
+	t.Run("duplicate_retry_of_skipped_bundle_answers_skipped", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		if r := e.putPush(alice, "production", map[string]any{"activity_token": strings.Repeat("a6", 32), "activity_tag": "aliceTag_6"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put alice: %d %s", r.Status, r.Raw)
+		}
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("b6", 32), "activity_tag": "bobTag_6"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d %s", r.Status, r.Raw)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+
+		k1, r1 := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r1.Status != http.StatusOK || r1.Body["countdown"] != "accepted" {
+			t.Fatalf("start k1: %d %s", r1.Status, r1.Raw)
+		}
+
+		k2, body := e.countdownBundleBody(conv, memHash, bob, []*cdUser{alice}, 600)
+		first := e.call("POST", "/v1/bundles", bob.token, body)
+		if first.Status != http.StatusOK || first.Body["duplicate"] != false || first.Body["countdown"] != "skipped" {
+			t.Fatalf("first skipped post: %d %s", first.Status, first.Raw)
+		}
+		retry1 := e.call("POST", "/v1/bundles", bob.token, body)
+		if retry1.Status != http.StatusOK || retry1.Body["duplicate"] != true || retry1.Body["countdown"] != "skipped" || retry1.Body["seq"] != first.Body["seq"] {
+			t.Fatalf("duplicate retry while running: %d %s", retry1.Status, retry1.Raw)
+		}
+		// Even after k1 is cancelled, retrying the same skipped bundle stays idempotent.
+		rc := e.sendCountdownChangeBundle(conv, memHash, alice, []*cdUser{bob}, map[string]any{"key": k1, "cancel": true})
+		if rc.Status != http.StatusOK || rc.Body["countdown"] != "accepted" {
+			t.Fatalf("cancel k1: %d %s", rc.Status, rc.Raw)
+		}
+		retry2 := e.call("POST", "/v1/bundles", bob.token, body)
+		if retry2.Status != http.StatusOK || retry2.Body["duplicate"] != true || retry2.Body["countdown"] != "skipped" || retry2.Body["seq"] != first.Body["seq"] {
+			t.Fatalf("duplicate retry after cancel: %d %s", retry2.Status, retry2.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, k2); n != 0 {
+			t.Fatalf("duplicate retry created countdowns row: %d", n)
+		}
+	})
+}
+
+// TestCountdownCardlessQuotaRows verifies that daily-cap, running-cap and
+// channel-breaker skips still insert a card-less running countdowns row (with
+// no targets, no channel, no push-to-start and normal message pushes) so the
+// server agrees with phones on which countdowns exist, the running cap counts
+// only carded rows, and +5/Cancel apply to card-less rows.
+func TestCountdownCardlessQuotaRows(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("daily_cap_inserts_cardless_row_and_blocks_other_member", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		if r := e.putPush(alice, "production", map[string]any{"activity_token": strings.Repeat("a7", 32), "activity_tag": "aliceTag_7"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put alice: %d %s", r.Status, r.Raw)
+		}
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("b7", 32), "activity_tag": "bobTag_7"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d %s", r.Status, r.Raw)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+
+		// Exhaust StartsPerDay (12) in 3 hourly rounds of StartsPerChatHour (4)
+		// start+cancel cycles so neither the hourly per-chat cap nor the per-device
+		// hourly cap nor the message sound gate interferes with the 13th start.
+		rounds := countdowns.StartsPerDay / countdowns.StartsPerChatHour
+		for round := range rounds {
+			for i := range countdowns.StartsPerChatHour {
+				k, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+				if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+					t.Fatalf("round %d start %d: %d %s", round+1, i+1, r.Status, r.Raw)
+				}
+				e.drainCountdowns(ctx)
+				rc := e.sendCountdownChangeBundle(conv, memHash, alice, []*cdUser{bob}, map[string]any{"key": k, "cancel": true})
+				if rc.Status != http.StatusOK || rc.Body["countdown"] != "accepted" {
+					t.Fatalf("round %d cancel %d: %d %s", round+1, i+1, rc.Status, rc.Raw)
+				}
+				e.drainCountdowns(ctx)
+				e.clock.Advance(time.Second)
+			}
+			e.drainPushes(ctx)
+			e.clock.Advance(65 * time.Minute)
+		}
+		e.push.Reset()
+
+		startAt := e.clock.Now()
+		k13, r13 := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r13.Status != http.StatusOK || r13.Body["countdown"] != "skipped" {
+			t.Fatalf("13th start over daily cap: %d %s", r13.Status, r13.Raw)
+		}
+		var state string
+		var endsAt, expiresAt time.Time
+		if err := e.app.Pool.QueryRow(ctx, `SELECT state, ends_at, expires_at FROM countdowns WHERE key = $1`, k13).Scan(&state, &endsAt, &expiresAt); err != nil {
+			t.Fatalf("card-less countdowns row missing for k13: %v", err)
+		}
+		if state != "running" || !endsAt.Equal(startAt.Add(600*time.Second)) || !expiresAt.Equal(startAt.Add(countdowns.Life)) {
+			t.Fatalf("k13 row = state=%s ends=%s expires=%s, want running/%s/%s",
+				state, endsAt, expiresAt, startAt.Add(600*time.Second), startAt.Add(countdowns.Life))
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_starts WHERE sender = $1 AND NOT started`, alice.id); n != 1 {
+			t.Fatalf("countdown_starts started=false count = %d, want 1", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k13); n != 0 {
+			t.Fatalf("k13 targets = %d, want 0", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1`, k13); n != 0 {
+			t.Fatalf("k13 jobs = %d, want 0", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_channels WHERE key = $1`, k13); n != 0 {
+			t.Fatalf("k13 channels = %d, want 0", n)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 0 {
+			t.Fatalf("CountdownOnce after daily-cap start: n=%d err=%v", n, err)
+		}
+		if len(e.push.Sent()) != 0 {
+			t.Fatalf("unexpected push-to-start on daily-cap start: %d", len(e.push.Sent()))
+		}
+		if n, err := e.app.Devs.PushOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("PushOnce after daily-cap start: n=%d err=%v", n, err)
+		}
+		sent := e.push.Sent()
+		if len(sent) != 1 || sent[0].N.PushType != "alert" || sent[0].N.Token != bob.pushToken {
+			t.Fatalf("expected 1 alert push to bob, got %d", len(sent))
+		}
+		if aps := cdAPS(t, sent[0].N.Payload); aps["interruption-level"] != "active" || aps["sound"] != "default" {
+			t.Fatalf("bob message push for card-less countdown not normal active: %s", sent[0].N.Payload)
+		}
+		e.push.Reset()
+
+		// While Alice's card-less countdown runs, Bob's start in the same chat is skipped.
+		kBob, rBob := e.sendCountdownBundle(conv, memHash, bob, []*cdUser{alice}, 600)
+		if rBob.Status != http.StatusOK || rBob.Body["countdown"] != "skipped" {
+			t.Fatalf("bob start while card-less runs: %d %s", rBob.Status, rBob.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, kBob); n != 0 {
+			t.Fatalf("bob start inserted countdowns row: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_starts WHERE sender = $1`, bob.id); n != 0 {
+			t.Fatalf("bob start logged countdown_starts: %d", n)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 0 {
+			t.Fatalf("CountdownOnce after bob skipped start: n=%d err=%v", n, err)
+		}
+		if n, err := e.app.Devs.PushOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("PushOnce after bob skipped start: n=%d err=%v", n, err)
+		}
+		sent = e.push.Sent()
+		if len(sent) != 1 || sent[0].N.PushType != "alert" || sent[0].N.Token != alice.pushToken {
+			t.Fatalf("expected 1 alert push to alice, got %d", len(sent))
+		}
+		if aps := cdAPS(t, sent[0].N.Payload); aps["interruption-level"] != "active" || aps["sound"] != "default" {
+			t.Fatalf("alice message push not normal active: %s", sent[0].N.Payload)
+		}
+	})
+
+	t.Run("running_cap_counts_only_carded_rows", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob, carol := e.user("alice"), e.user("bob"), e.user("carol")
+		bobTok := strings.Repeat("b8", 32)
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": bobTok, "activity_tag": "bobTag_8"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d %s", r.Status, r.Raw)
+		}
+		// Carol has no activity_token/tag, so countdowns to Carol are card-less.
+		convNC1, mhNC1 := e.createGroup(alice, carol)
+		convNC2, mhNC2 := e.createGroup(alice, carol)
+		for i, c := range []struct {
+			id ids.ID
+			mh [32]byte
+		}{{convNC1, mhNC1}, {convNC2, mhNC2}} {
+			k, r := e.sendCountdownBundle(c.id, c.mh, alice, []*cdUser{carol}, 600)
+			if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+				t.Fatalf("card-less start %d: %d %s", i+1, r.Status, r.Raw)
+			}
+			if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k); n != 0 {
+				t.Fatalf("card-less start %d targets = %d, want 0", i+1, n)
+			}
+		}
+
+		// Despite 2 running card-less rows, Alice still has her full 2-card running allowance.
+		convC1, mhC1 := e.createGroup(alice, bob)
+		convC2, mhC2 := e.createGroup(alice, bob)
+		kC1, rC1 := e.sendCountdownBundle(convC1, mhC1, alice, []*cdUser{bob}, 600)
+		if rC1.Status != http.StatusOK || rC1.Body["countdown"] != "accepted" {
+			t.Fatalf("carded start 1: %d %s", rC1.Status, rC1.Raw)
+		}
+		kC2, rC2 := e.sendCountdownBundle(convC2, mhC2, alice, []*cdUser{bob}, 600)
+		if rC2.Status != http.StatusOK || rC2.Body["countdown"] != "accepted" {
+			t.Fatalf("carded start 2: %d %s", rC2.Status, rC2.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key IN ($1, $2)`, kC1, kC2); n != 2 {
+			t.Fatalf("carded targets = %d, want 2", n)
+		}
+		e.drainCountdowns(ctx)
+		e.drainPushes(ctx)
+		e.push.Reset()
+
+		// A 3rd carded attempt hits RunningPerSender (2): answered "skipped",
+		// inserts a card-less row (no targets/jobs, normal alert push) that still
+		// blocks another member in that chat.
+		convC3, mhC3 := e.createGroup(alice, bob)
+		kOver, rOver := e.sendCountdownBundle(convC3, mhC3, alice, []*cdUser{bob}, 600)
+		if rOver.Status != http.StatusOK || rOver.Body["countdown"] != "skipped" {
+			t.Fatalf("3rd carded start over running cap: %d %s", rOver.Status, rOver.Raw)
+		}
+		if st := e.str(`SELECT state FROM countdowns WHERE key = $1`, kOver); st != "running" {
+			t.Fatalf("kOver state = %s, want running", st)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, kOver); n != 0 {
+			t.Fatalf("kOver targets = %d, want 0", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1`, kOver); n != 0 {
+			t.Fatalf("kOver jobs = %d, want 0", n)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 0 {
+			t.Fatalf("CountdownOnce after running-cap start: n=%d err=%v", n, err)
+		}
+		if n, err := e.app.Devs.PushOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("PushOnce after running-cap start: n=%d err=%v", n, err)
+		}
+		if aps := cdAPS(t, e.push.Sent()[0].N.Payload); aps["interruption-level"] != "active" || aps["sound"] != "default" {
+			t.Fatalf("bob push on running-cap start not active: %s", e.push.Sent()[0].N.Payload)
+		}
+		kBobBlocked, rBob := e.sendCountdownBundle(convC3, mhC3, bob, []*cdUser{alice}, 600)
+		if rBob.Status != http.StatusOK || rBob.Body["countdown"] != "skipped" {
+			t.Fatalf("bob start in convC3 while kOver runs: %d %s", rBob.Status, rBob.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, kBobBlocked); n != 0 {
+			t.Fatalf("bob blocked start inserted row: %d", n)
+		}
+
+		// Cancelling one carded row frees a card slot even while 3 card-less rows
+		// (2 untagged + kOver) remain running.
+		rc := e.sendCountdownChangeBundle(convC1, mhC1, alice, []*cdUser{bob}, map[string]any{"key": kC1, "cancel": true})
+		if rc.Status != http.StatusOK || rc.Body["countdown"] != "accepted" {
+			t.Fatalf("cancel kC1: %d %s", rc.Status, rc.Raw)
+		}
+		e.drainCountdowns(ctx)
+		e.push.Reset()
+
+		convC4, mhC4 := e.createGroup(alice, bob)
+		kC3, rC3 := e.sendCountdownBundle(convC4, mhC4, alice, []*cdUser{bob}, 600)
+		if rC3.Status != http.StatusOK || rC3.Body["countdown"] != "accepted" {
+			t.Fatalf("new carded start after cancel: %d %s", rC3.Status, rC3.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, kC3); n != 1 {
+			t.Fatalf("kC3 targets = %d, want 1", n)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce kC3: n=%d err=%v", n, err)
+		}
+		sent := e.push.Sent()
+		if len(sent) != 1 || sent[0].N.Token != bobTok {
+			t.Fatalf("kC3 push-to-start: got %d pushes, want 1 to bob", len(sent))
+		}
+	})
+
+	t.Run("extend_and_cancel_cardless_row_then_new_start_accepted", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		aliceTok := strings.Repeat("a9", 32)
+		bobTok := strings.Repeat("b9", 32)
+		if r := e.putPush(alice, "production", map[string]any{"activity_token": aliceTok, "activity_tag": "aliceTag_9"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put alice: %d %s", r.Status, r.Raw)
+		}
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": bobTok, "activity_tag": "bobTag_9"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d %s", r.Status, r.Raw)
+		}
+		conv1, mh1 := e.createGroup(alice, bob)
+		conv2, mh2 := e.createGroup(alice, bob)
+		conv3, mh3 := e.createGroup(alice, bob)
+
+		// Fill Alice's 2-card running allowance in conv1 and conv2 so conv3 gets a
+		// card-less row.
+		if _, r := e.sendCountdownBundle(conv1, mh1, alice, []*cdUser{bob}, 600); r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("start conv1: %d %s", r.Status, r.Raw)
+		}
+		if _, r := e.sendCountdownBundle(conv2, mh2, alice, []*cdUser{bob}, 600); r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("start conv2: %d %s", r.Status, r.Raw)
+		}
+		e.drainCountdowns(ctx)
+		e.push.Reset()
+
+		k3, r3 := e.sendCountdownBundle(conv3, mh3, alice, []*cdUser{bob}, 600)
+		if r3.Status != http.StatusOK || r3.Body["countdown"] != "skipped" {
+			t.Fatalf("card-less start in conv3: %d %s", r3.Status, r3.Raw)
+		}
+		var endsBefore time.Time
+		if err := e.app.Pool.QueryRow(ctx, `SELECT ends_at FROM countdowns WHERE key = $1`, k3).Scan(&endsBefore); err != nil {
+			t.Fatalf("read k3 ends_at: %v", err)
+		}
+
+		// +5 updates ends_at and extensions on the card-less row without queueing jobs.
+		rext := e.sendCountdownChangeBundle(conv3, mh3, alice, []*cdUser{bob}, map[string]any{"key": k3, "add_s": 300})
+		if rext.Status != http.StatusOK || rext.Body["countdown"] != "accepted" {
+			t.Fatalf("+5 on card-less row: %d %s", rext.Status, rext.Raw)
+		}
+		var endsAfter time.Time
+		var ext int
+		if err := e.app.Pool.QueryRow(ctx, `SELECT ends_at, extensions FROM countdowns WHERE key = $1`, k3).Scan(&endsAfter, &ext); err != nil {
+			t.Fatalf("read k3 after +5: %v", err)
+		}
+		if ext != 1 || !endsAfter.Equal(endsBefore.Add(300*time.Second)) {
+			t.Fatalf("after +5: ext=%d ends=%s, want 1/%s", ext, endsAfter, endsBefore.Add(300*time.Second))
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1`, k3); n != 0 {
+			t.Fatalf("k3 jobs after +5 = %d, want 0", n)
+		}
+
+		// Past the original 600s end (but before the extended 900s end), k3 still
+		// blocks another member from starting in conv3.
+		e.clock.Advance(650 * time.Second)
+		e.drainCountdowns(ctx)
+		e.push.Reset()
+		kBlocked, rBlk := e.sendCountdownBundle(conv3, mh3, bob, []*cdUser{alice}, 600)
+		if rBlk.Status != http.StatusOK || rBlk.Body["countdown"] != "skipped" {
+			t.Fatalf("bob start during extended card-less window: %d %s", rBlk.Status, rBlk.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, kBlocked); n != 0 {
+			t.Fatalf("blocked bob start inserted row: %d", n)
+		}
+
+		// Cancel ends the card-less row without queueing jobs, and a new start
+		// right after is accepted with its push-to-start.
+		rc := e.sendCountdownChangeBundle(conv3, mh3, alice, []*cdUser{bob}, map[string]any{"key": k3, "cancel": true})
+		if rc.Status != http.StatusOK || rc.Body["countdown"] != "accepted" {
+			t.Fatalf("cancel card-less row: %d %s", rc.Status, rc.Raw)
+		}
+		if st := e.str(`SELECT state FROM countdowns WHERE key = $1`, k3); st != "cancelled" {
+			t.Fatalf("k3 state after cancel = %s, want cancelled", st)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1`, k3); n != 0 {
+			t.Fatalf("k3 jobs after cancel = %d, want 0", n)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 0 {
+			t.Fatalf("CountdownOnce after cancel card-less: n=%d err=%v", n, err)
+		}
+		e.push.Reset()
+
+		kNew, rNew := e.sendCountdownBundle(conv3, mh3, bob, []*cdUser{alice}, 600)
+		if rNew.Status != http.StatusOK || rNew.Body["countdown"] != "accepted" {
+			t.Fatalf("new start after card-less cancel: %d %s", rNew.Status, rNew.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, kNew); n != 1 {
+			t.Fatalf("kNew targets = %d, want 1", n)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce kNew: n=%d err=%v", n, err)
+		}
+		sent := e.push.Sent()
+		if len(sent) != 1 || sent[0].N.Token != aliceTok {
+			t.Fatalf("kNew push-to-start: got %d pushes, want 1 to alice", len(sent))
+		}
+		if attrs := cdAPS(t, sent[0].N.Payload)["attributes"].(map[string]any); attrs["c"] != kNew {
+			t.Fatalf("kNew push-to-start key = %v, want %s", attrs["c"], kNew)
+		}
+	})
+
+	t.Run("channel_breaker_inserts_cardless_row_and_blocks_other_member", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		if r := e.putPush(alice, "production", map[string]any{"activity_token": strings.Repeat("aa", 32), "activity_tag": "aliceTag_brk"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put alice: %d %s", r.Status, r.Raw)
+		}
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("bb", 32), "activity_tag": "bobTag_brk"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d %s", r.Status, r.Raw)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+
+		// Fill countdown_channels to the breaker threshold.
+		now := e.clock.Now()
+		e.exec(`INSERT INTO countdown_channels (environment, channel_id, created_at, expires_at)
+			SELECT 'production', 'brk-' || g, $1, $2 FROM generate_series(1, $3) g`,
+			now, now.Add(countdowns.Life), countdowns.ChannelBreaker)
+
+		k1, r1 := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r1.Status != http.StatusOK || r1.Body["countdown"] != "skipped" {
+			t.Fatalf("start at channel breaker: %d %s", r1.Status, r1.Raw)
+		}
+		if st := e.str(`SELECT state FROM countdowns WHERE key = $1`, k1); st != "running" {
+			t.Fatalf("breaker k1 state = %s, want running", st)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_starts WHERE sender = $1 AND NOT started`, alice.id); n != 1 {
+			t.Fatalf("breaker countdown_starts started=false = %d, want 1", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k1); n != 0 {
+			t.Fatalf("breaker k1 targets = %d, want 0", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1`, k1); n != 0 {
+			t.Fatalf("breaker k1 jobs = %d, want 0", n)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 0 {
+			t.Fatalf("CountdownOnce after breaker start: n=%d err=%v", n, err)
+		}
+		if n, err := e.app.Devs.PushOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("PushOnce after breaker start: n=%d err=%v", n, err)
+		}
+		if aps := cdAPS(t, e.push.Sent()[0].N.Payload); aps["interruption-level"] != "active" || aps["sound"] != "default" {
+			t.Fatalf("bob push on breaker start not active: %s", e.push.Sent()[0].N.Payload)
+		}
+		e.push.Reset()
+
+		// Bob's start in the same chat is blocked while Alice's breaker-skipped row runs.
+		k2, r2 := e.sendCountdownBundle(conv, memHash, bob, []*cdUser{alice}, 600)
+		if r2.Status != http.StatusOK || r2.Body["countdown"] != "skipped" {
+			t.Fatalf("bob start while breaker card-less runs: %d %s", r2.Status, r2.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, k2); n != 0 {
+			t.Fatalf("bob start inserted countdowns row: %d", n)
+		}
+	})
+}

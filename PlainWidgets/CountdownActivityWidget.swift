@@ -267,7 +267,9 @@ private struct CountdownCapsuleStyle: ButtonStyle {
             : ink.opacity(dimmed ? 0 : (pressed ? 0.24 : 0.1))
         configuration.label
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(chosen ? CountdownColors.paper(dark: false) : ink)
+            // On Lagoon: paper text on the day Lagoon; Deep Lagoon ink on the lighter night Lagoon
+            // (paper there would read at about 1.9:1).
+            .foregroundStyle(chosen ? (dark ? CountdownColors.color(CountdownCardStyle.inkDay) : CountdownColors.paper(dark: false)) : ink)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, minHeight: 36)

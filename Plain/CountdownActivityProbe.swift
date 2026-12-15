@@ -105,7 +105,8 @@ enum CountdownActivityProbe {
         case "two": [answer, mine]
         default: [answer]
         }
-        var records: [String: CountdownActivityRecord] = [:]
+        // Next to whatever real cards' records are there: the probe adds its own, never replaces.
+        var records = CountdownActivityRecords.read()
         var started = 0
         for (index, card) in cards.enumerated() {
             let key = "probe-\(index)-\(UUID().uuidString)"

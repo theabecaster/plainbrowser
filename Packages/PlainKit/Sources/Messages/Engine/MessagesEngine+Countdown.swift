@@ -2800,7 +2800,9 @@ extension MessagesEngine {
             if let state = read.state, let origin = read.origin {
                 if state.isRunning(now: serverNow) { span = (origin.at, state.end) }
             } else if read.state == nil, read.sender == me, !read.unsent, !read.failed {
-                let at = estimatedServerMs(read.sentAtMs, serverNowMs: serverNow, wallNowMs: wallNow)
+                // On its way: the composer's question goes by the server's clock; the row shows
+                // exactly what its bubble shows (`countdownItem` counts from the tap).
+                let at = exactClock ? estimatedServerMs(read.sentAtMs, serverNowMs: serverNow, wallNowMs: wallNow) : read.sentAtMs
                 let end = at + read.durationS * 1000
                 if serverNow < end { span = (at, end) }
             }
@@ -2845,20 +2847,25 @@ extension MessagesEngine {
                 let max = CountdownCardLabel.max
                 let answer = await shortener.shorten(request.label, maxCharacters: max)
                 let short = CountdownCardLabel.validated(answer, for: request.label, max: max)
+                // The attempt is kept even when the answer is unusable (the model unavailable, too
+                // long, refused): these words are not asked again, and the card keeps the cut. Only
+                // for a message still shown: an unsend meanwhile wiped the words, so nothing of
+                // them is written back.
                 var stored = false
-                if let short, let client = ID16(uuidString: request.client) {
+                if let client = ID16(uuidString: request.client) {
                     stored = (try? await store.write { db -> Bool in
                         try db.execute(
                             sql: """
                                 UPDATE countdown SET short_label = ?, short_label_source = ?
                                 WHERE client_id = ? AND upper(sender_account) = upper(?)
+                                  AND message_id IN (SELECT id FROM message WHERE state != ?)
                                 """,
-                            arguments: [short, request.label, client.bytes, request.sender]
+                            arguments: [short, request.label, client.bytes, request.sender, StoredMessageState.unsent.rawValue]
                         )
                         return db.changesCount > 0
                     }) ?? false
                 }
-                await self?.finishCountdownShortLabel(id, stored: stored)
+                await self?.finishCountdownShortLabel(id, stored: stored && short != nil)
             }
         }
     }

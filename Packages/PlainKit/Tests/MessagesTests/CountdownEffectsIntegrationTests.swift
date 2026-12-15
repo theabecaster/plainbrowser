@@ -454,6 +454,11 @@ import Testing
         }
         let fold = await facts.snapshot().foldsByKey.values.first { $0.messageID.lowercased() == id.lowercased() }
         #expect(fold?.shortLabel == CountdownCardLabel.truncate(long))
+        // The attempt is kept: later passes never ask again for the same words.
+        _ = await facts.snapshot()
+        let busy = await ben.engine.countdownShortLabelsInFlightForTest
+        #expect(!busy)
+        #expect(model.calls.count == 1)
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)
     }

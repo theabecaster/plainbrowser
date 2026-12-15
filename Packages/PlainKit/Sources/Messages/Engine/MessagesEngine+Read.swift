@@ -129,6 +129,7 @@ extension MessagesEngine {
         // Countdowns are read against server time, shown on this phone's clock (§14 G2).
         let serverNow = serverNowMs
         let wallNow = nowMs
+        let ownAccount = own.account
         let lists = try? await readStore.read { db -> Lists in
             var out = Lists()
             // Chats that may have a running countdown: only those are folded for their row. The
@@ -344,7 +345,7 @@ extension MessagesEngine {
                 let row: Int64 = r["id"]
                 if countdownChats.contains(row) {
                     summary.runningCountdown = try Self.runningCountdown(
-                        conversationRow: row, me: own.account, serverNowMs: serverNow, wallNowMs: wallNow, in: db
+                        conversationRow: row, me: ownAccount, serverNowMs: serverNow, wallNowMs: wallNow, in: db
                     )
                 }
                 out.conversations.append(summary)

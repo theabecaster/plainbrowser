@@ -972,11 +972,13 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 // the model is asked (only for a countdown that can still show a card).
                 var shortLabel: String?
                 if CountdownCardLabel.needsShortening(label) {
-                    if let cached = m["short_label"] as String?, (m["short_label_source"] as String?) == label {
-                        shortLabel = cached
+                    if (m["short_label_source"] as String?) == label {
+                        // Asked before for these words: the model's text, or the cut if it had none.
+                        shortLabel = (m["short_label"] as String?) ?? CountdownCardLabel.truncate(label)
                     } else {
                         shortLabel = CountdownCardLabel.truncate(label)
-                        if state.terminal == nil {
+                        // Only a countdown that still runs can show a card worth the model's time.
+                        if state.terminal == nil, let now = sampledServerNow, now < state.end {
                             shortLabelRequests.append(CountdownShortLabelRequest(
                                 sender: read.sender.uuidString, client: read.client.uuidString, label: label
                             ))

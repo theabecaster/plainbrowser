@@ -424,6 +424,12 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 
     // MARK: Countdowns in the rows
 
+    /// A row prepared ahead of the scroll (prefetch) comes on screen here: its countdown starts
+    /// the ticker if a tick already stopped it while the row was off screen.
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if let row = cell as? ConversationRowCell, row.countdown != nil { startCountdownTickerIfNeeded() }
+    }
+
     /// Starts the ticker when a row with a running countdown is on screen.
     func startCountdownTickerIfNeeded() {
         guard countdownTicker == nil, viewIfLoaded?.window != nil else { return }
@@ -1142,6 +1148,8 @@ final class ConversationRowCell: UICollectionViewListCell {
         countdownRing.setColors(ink: Palette.accentOnPaper, track: Palette.accentOnPaper.withAlphaComponent(0.22))
         countdownRing.translatesAutoresizingMaskIntoConstraints = false
         let side = countdownRing.widthAnchor.constraint(equalToConstant: 12)
+        // Below required, so the stack's own zero width wins while the ring is hidden.
+        side.priority = .init(999)
         ringSide = side
         NSLayoutConstraint.activate([side, countdownRing.heightAnchor.constraint(equalTo: countdownRing.widthAnchor)])
         // Ring and digits sit in the meta row on its first baseline: the ring, as tall as the

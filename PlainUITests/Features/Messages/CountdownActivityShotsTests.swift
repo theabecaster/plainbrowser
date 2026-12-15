@@ -45,7 +45,10 @@ final class CountdownActivityShotsTests: XCTestCase {
     // MARK: Helpers
 
     private func show(_ style: String) -> XCUIApplication {
-        phase("show", extra: ["-PlainActivityProbeStyle", style])
+        let app = phase("show", extra: ["-PlainActivityProbeStyle", style])
+        let text = app.staticTexts["activity.probe"].firstMatch.label
+        XCTAssertTrue(text.contains("style=\(style)") && !text.contains("started=0") && !text.contains("live=0"), "probe show \(style): \(text)")
+        return app
     }
 
     @discardableResult
@@ -56,7 +59,8 @@ final class CountdownActivityShotsTests: XCTestCase {
         let label = app.staticTexts["activity.probe"].firstMatch
         XCTAssertTrue(label.waitFor(timeout: 30), "probe label for \(phase)")
         let done = NSPredicate { _, _ in label.exists && label.label.hasSuffix(" done") }
-        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 30)
+        let finished = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 30)
+        XCTAssertEqual(finished, .completed, "probe \(phase) did not finish")
         return app
     }
 

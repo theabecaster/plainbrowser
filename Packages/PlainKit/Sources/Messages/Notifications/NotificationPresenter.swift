@@ -3,6 +3,7 @@ import BrowserCore
 import Foundation
 import Intents
 import MessagesCore
+import PlainShared
 import UniformTypeIdentifiers
 import UserNotifications
 
@@ -26,6 +27,7 @@ public enum NotificationPresenter {
             return original
         }
         guard let environment = MessagesSharedEnvironment.current() else { return unopened(original) }
+        let startedAt = ContinuousClock.now
         let secrets = KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
         // What a killed extension left behind goes first, whatever this push is.
         NotificationPictureLoad.sweep(NotificationPictureLoad.folder)
@@ -60,18 +62,38 @@ public enum NotificationPresenter {
             isSignedOut: { processor.isSessionSignedOut },
             accountTag: accountTag
         )
-        // A cancel or a newer countdown removes the pending reminder it is about (remove-only,
-        // chat-timer-plan §14.8 R1). Best effort: a push the extension never sees removes nothing.
-        if case .show(let plan) = decision, plan.countdown != nil {
-            let center = UNUserNotificationCenter.current()
-            let pending = await center.pendingNotificationRequests()
-            let ids = CountdownNotifications.removals(for: plan, pending: pending, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))
-            if !ids.isEmpty { center.removePendingNotificationRequests(withIdentifiers: ids) }
-        }
         // Signed out while the push was opened (its fetch, its picture): badge 0 and nothing of
         // the account, as if it had come after.
         if decision != .untouched, processor.isSessionSignedOut {
             return signedOut(original)
+        }
+        // A cancel or a newer countdown marks and removes the pending reminder it is about
+        // (chat-timer-plan §13.3 "The extension's removals"): mark first, remove outside the
+        // shared effect lock, then remove again under it (or without it at the deadline).
+        if case .show(let plan) = decision, plan.countdown != nil {
+            let countdownsDirectory = CountdownIntakeJournal.directoryURL(
+                fromRecordsFileURL: CountdownActivityRecords.fileURL
+            )
+            let nseFiles = CountdownNSEFiles(directory: countdownsDirectory)
+            let lock = CountdownEffectLock(
+                lockDirectory: countdownsDirectory?.appending(path: "locks", directoryHint: .isDirectory)
+            )
+            // Keep fetch + picture + effect-lock wait within the extension's ~30 s budget
+            // (`serviceExtensionTimeWillExpire`).
+            let budget: Duration = .seconds(NotificationChoices.fetchTimeout + NotificationChoices.pictureTimeout)
+                + .milliseconds(Int64(clamping: CountdownChoices.nseEffectLockDeadlineMs))
+            await CountdownNSERemoval.remove(
+                for: plan,
+                accountTag: accountTag,
+                nseFiles: nseFiles,
+                lock: lock,
+                remover: SystemCountdownPendingReminderRemover(),
+                wallNowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)),
+                deadline: startedAt + budget
+            )
+            if processor.isSessionSignedOut {
+                return signedOut(original)
+            }
         }
         return shown
     }

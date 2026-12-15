@@ -2833,6 +2833,11 @@ public enum CountdownChoices {
     /// `nse/verify/<tag>.<key>.json` and `nse/marks/<tag>.<key>`, keeping every combined file name
     /// well below the 255-byte filesystem component limit.
     public static let nseMaxNameComponentBytes: Int = 100
+    /// Maximum time the Notification Service Extension waits for a countdown's shared effect lock
+    /// before removing without it (§13.3): the extension has about 30 s for the whole push (fetch,
+    /// picture, this); Plain holds a key's lock only around one add, so 5 s covers it and leaves
+    /// the rest of the budget.
+    public static let nseEffectLockDeadlineMs: UInt64 = 5_000
 }
 
 /// Result of draining one head entry from `CountdownIntakeJournal` into SQLite.

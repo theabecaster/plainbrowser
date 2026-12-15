@@ -6,6 +6,16 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
+private final class Locked<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func withLock<R>(_ body: (inout Value) throws -> R) rethrows -> R {
+        lock.lock(); defer { lock.unlock() }
+        return try body(&value)
+    }
+}
+
 /// Tests for L3c step A: `CountdownNSEFiles` (verification records + removal marks) and Plain's
 /// runner/facts integration (`nseMark` loading, pre-add verification write, extension rewrite,
 /// post-add mark check, G12 sweep, and Sign Out cleanup).
@@ -175,9 +185,16 @@ import Testing
         #expect(markedA == Set(["key_One-1"]))
 
         // Atomic overwrite updates the verification record in place.
-        var updated1 = record1
-        updated1.endServerMs = 40_000
-        updated1.serverMinusWallMs = 250
+        let updated1 = CountdownVerificationRecord(
+            accountTag: record1.accountTag,
+            key: record1.key,
+            conversationID: record1.conversationID,
+            senderID: record1.senderID,
+            seq: record1.seq,
+            fireServerMs: record1.fireServerMs,
+            endServerMs: 40_000,
+            serverMinusWallMs: 250
+        )
         try await CountdownNSEFiles.offMainThrowing {
             try store.writeVerification(updated1)
         }
@@ -746,5 +763,829 @@ import Testing
         #expect(benMarksAfter.isEmpty)
         #expect(otherVerifyAfter == [otherRecord])
         #expect(otherMarksAfter == Set(["kOther"]))
+    }
+}
+
+/// Tests for L3c step B: `CountdownNSERemoval` (chat-timer-plan §13.3 "The extension's removals").
+@Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownNSERemovalTests {
+    private static let accountA = "acctA"
+    private static let accountB = "acctB"
+    private static let convA = ID16(hi: 10, lo: 11)
+    private static let convB = ID16(hi: 20, lo: 21)
+    private static let senderA = ID16(hi: 30, lo: 31)
+    private static let senderB = ID16(hi: 40, lo: 41)
+    private static let nowMs: UInt64 = 10_000_000
+
+    private static func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-nse-rem-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private static func makePlan(
+        conversation: ID16? = convA,
+        countdown: CountdownPush?
+    ) -> NotificationPlan {
+        var plan = NotificationPlan(title: "Ana", body: "x", subtitle: nil, sound: false, passive: true)
+        plan.conversation = conversation
+        plan.countdown = countdown
+        return plan
+    }
+
+    private static func makeRecord(
+        accountTag: String = accountA,
+        key: String,
+        conversation: ID16 = convA,
+        sender: ID16 = senderA,
+        seq: UInt64 = 10,
+        endServerMs: UInt64 = nowMs + 600_000,
+        serverMinusWallMs: Int64 = 0
+    ) -> CountdownVerificationRecord {
+        CountdownVerificationRecord(
+            accountTag: accountTag,
+            key: key,
+            conversationID: conversation.uuidString,
+            senderID: sender.uuidString,
+            seq: seq,
+            fireServerMs: endServerMs,
+            endServerMs: endServerMs,
+            serverMinusWallMs: serverMinusWallMs
+        )
+    }
+
+    private enum RecordedEvent: Equatable, Sendable {
+        case writeMark(accountTag: String, key: String)
+        case removePending(identifiers: [String], markExistedOnDisk: Bool, lockWasHeld: Bool)
+    }
+
+    private final class RecordingNSEFiles: CountdownNSEFilesLike, @unchecked Sendable {
+        enum FakeError: Error { case markWriteFailed }
+        private let base: CountdownNSEFiles
+        private let events: Locked<[RecordedEvent]>
+        private let failMarkWrites: Locked<Bool>
+
+        init(base: CountdownNSEFiles, events: Locked<[RecordedEvent]>, failMarkWrites: Bool = false) {
+            self.base = base
+            self.events = events
+            self.failMarkWrites = Locked(failMarkWrites)
+        }
+
+        func writeVerification(_ record: CountdownVerificationRecord) throws {
+            try base.writeVerification(record)
+        }
+
+        func readVerifications(accountTag: String) -> [CountdownVerificationRecord] {
+            base.readVerifications(accountTag: accountTag)
+        }
+
+        func verification(accountTag: String, key: String) -> CountdownVerificationRecord? {
+            base.verification(accountTag: accountTag, key: key)
+        }
+
+        func writeMark(accountTag: String, key: String) throws {
+            if failMarkWrites.withLock({ $0 }) {
+                throw FakeError.markWriteFailed
+            }
+            try base.writeMark(accountTag: accountTag, key: key)
+            events.withLock { $0.append(.writeMark(accountTag: accountTag, key: key)) }
+        }
+
+        func hasMark(accountTag: String, key: String) -> Bool {
+            base.hasMark(accountTag: accountTag, key: key)
+        }
+
+        func markedKeys(accountTag: String) -> Set<String> {
+            base.markedKeys(accountTag: accountTag)
+        }
+
+        func delete(accountTag: String, key: String) {
+            base.delete(accountTag: accountTag, key: key)
+        }
+
+        func deleteAll(accountTag: String) {
+            base.deleteAll(accountTag: accountTag)
+        }
+
+        func deleteAll(exceptAccountTag: String?) {
+            base.deleteAll(exceptAccountTag: exceptAccountTag)
+        }
+
+        func sweep(accountTag: String, keeping: Set<String>) {
+            base.sweep(accountTag: accountTag, keeping: keeping)
+        }
+    }
+
+    private final class RecordingRemover: CountdownPendingReminderRemoving, @unchecked Sendable {
+        struct Call: Equatable, Sendable {
+            var identifiers: [String]
+            var markExistedOnDisk: Bool
+            var nseLockHeld: Bool
+            var otherLockHeld: Bool
+        }
+
+        private let baseFiles: CountdownNSEFiles?
+        private let checkAccountTag: String?
+        private let checkKey: String?
+        private let nseLock: CountdownEffectLock?
+        private let otherHolderActive: Locked<Bool>?
+        private let lockKey: String?
+        private let events: Locked<[RecordedEvent]>?
+        private let onCall: (@Sendable (Int, [String]) -> Void)?
+        private let recorded = Locked<[Call]>([])
+
+        init(
+            baseFiles: CountdownNSEFiles? = nil,
+            checkAccountTag: String? = nil,
+            checkKey: String? = nil,
+            nseLock: CountdownEffectLock? = nil,
+            otherHolderActive: Locked<Bool>? = nil,
+            lockKey: String? = nil,
+            events: Locked<[RecordedEvent]>? = nil,
+            onCall: (@Sendable (Int, [String]) -> Void)? = nil
+        ) {
+            self.baseFiles = baseFiles
+            self.checkAccountTag = checkAccountTag
+            self.checkKey = checkKey
+            self.nseLock = nseLock
+            self.otherHolderActive = otherHolderActive
+            self.lockKey = lockKey
+            self.events = events
+            self.onCall = onCall
+        }
+
+        func removePending(identifiers: [String]) {
+            let markPresent: Bool
+            if let baseFiles, let checkAccountTag, let checkKey {
+                markPresent = baseFiles.hasMark(accountTag: checkAccountTag, key: checkKey)
+            } else {
+                markPresent = false
+            }
+            let nseHeld = lockKey.flatMap { nseLock?.isLocked(key: $0) } ?? false
+            let otherHeld = otherHolderActive?.withLock { $0 } ?? false
+            let callIndex: Int = recorded.withLock { list in
+                list.append(Call(
+                    identifiers: identifiers,
+                    markExistedOnDisk: markPresent,
+                    nseLockHeld: nseHeld,
+                    otherLockHeld: otherHeld
+                ))
+                return list.count
+            }
+            events?.withLock {
+                $0.append(.removePending(
+                    identifiers: identifiers,
+                    markExistedOnDisk: markPresent,
+                    lockWasHeld: nseHeld
+                ))
+            }
+            onCall?(callIndex, identifiers)
+        }
+
+        var calls: [Call] { recorded.withLock { $0 } }
+    }
+
+    private final class AsyncSignal: @unchecked Sendable {
+        private struct State {
+            var signaled = false
+            var waiters: [CheckedContinuation<Void, Never>] = []
+        }
+        private let state = Locked(State())
+
+        func signal() {
+            let toResume: [CheckedContinuation<Void, Never>] = state.withLock { s in
+                s.signaled = true
+                let list = s.waiters
+                s.waiters.removeAll()
+                return list
+            }
+            for cont in toResume {
+                cont.resume()
+            }
+        }
+
+        func wait() async {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                let immediate: Bool = state.withLock { s in
+                    if s.signaled { return true }
+                    s.waiters.append(cont)
+                    return false
+                }
+                if immediate {
+                    cont.resume()
+                }
+            }
+        }
+    }
+
+    // MARK: (a) Matching Cancel Writes Mark First, Then Removes Twice
+
+    @Test func cancelWritesMarkThenRemovesTwiceMarkFirst() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let realFiles = CountdownNSEFiles(directory: tempDir)
+        let lock = CountdownEffectLock(lockDirectory: tempDir.appending(path: "locks", directoryHint: .isDirectory))
+
+        let record = Self.makeRecord(key: "k1", seq: 10, endServerMs: Self.nowMs + 60_000, serverMinusWallMs: 5_000)
+        try await CountdownNSEFiles.offMainThrowing {
+            try realFiles.writeVerification(record)
+        }
+
+        let events = Locked<[RecordedEvent]>([])
+        let recordingFiles = RecordingNSEFiles(base: realFiles, events: events)
+        let lockKey = CountdownEffectLock.lockKey(accountTag: Self.accountA, key: "k1")
+        let remover = RecordingRemover(
+            baseFiles: realFiles,
+            checkAccountTag: Self.accountA,
+            checkKey: "k1",
+            nseLock: lock,
+            lockKey: lockKey,
+            events: events
+        )
+        let cancelPlan = Self.makePlan(countdown: .change(targetKey: "k1", sender: Self.senderA, seq: 11, isCancel: true))
+
+        await CountdownNSERemoval.remove(
+            for: cancelPlan,
+            accountTag: Self.accountA,
+            nseFiles: recordingFiles,
+            lock: lock,
+            remover: remover,
+            wallNowMs: Self.nowMs,
+            deadline: ContinuousClock.now + .seconds(5)
+        )
+
+        let expectedID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "k1")
+        let timeline = events.withLock { $0 }
+        try #require(timeline.count == 3)
+        #expect(timeline[0] == .writeMark(accountTag: Self.accountA, key: "k1"))
+        #expect(timeline[1] == .removePending(identifiers: [expectedID], markExistedOnDisk: true, lockWasHeld: false))
+        #expect(timeline[2] == .removePending(identifiers: [expectedID], markExistedOnDisk: true, lockWasHeld: true))
+
+        let markOnDisk = await CountdownNSEFiles.offMain {
+            realFiles.hasMark(accountTag: Self.accountA, key: "k1")
+        }
+        #expect(markOnDisk == true)
+
+        // If writing the mark fails, both removals still execute.
+        let failDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: failDir) }
+        let failRealFiles = CountdownNSEFiles(directory: failDir)
+        try await CountdownNSEFiles.offMainThrowing {
+            try failRealFiles.writeVerification(record)
+        }
+        let failEvents = Locked<[RecordedEvent]>([])
+        let failingFiles = RecordingNSEFiles(base: failRealFiles, events: failEvents, failMarkWrites: true)
+        let failLock = CountdownEffectLock(lockDirectory: failDir.appending(path: "locks", directoryHint: .isDirectory))
+        let failRemover = RecordingRemover(
+            baseFiles: failRealFiles,
+            checkAccountTag: Self.accountA,
+            checkKey: "k1",
+            nseLock: failLock,
+            lockKey: lockKey,
+            events: failEvents
+        )
+
+        await CountdownNSERemoval.remove(
+            for: cancelPlan,
+            accountTag: Self.accountA,
+            nseFiles: failingFiles,
+            lock: failLock,
+            remover: failRemover,
+            wallNowMs: Self.nowMs,
+            deadline: ContinuousClock.now + .seconds(5)
+        )
+
+        let failCalls = failRemover.calls
+        try #require(failCalls.count == 2)
+        #expect(failCalls[0].identifiers == [expectedID])
+        #expect(failCalls[0].markExistedOnDisk == false)
+        #expect(failCalls[0].nseLockHeld == false)
+        #expect(failCalls[1].identifiers == [expectedID])
+        #expect(failCalls[1].nseLockHeld == true)
+    }
+
+    // MARK: (b) Every Mismatch Does Nothing (No Mark, No Removal)
+
+    @Test func everyMismatchDoesNothing() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+        let lock = CountdownEffectLock(lockDirectory: tempDir.appending(path: "locks", directoryHint: .isDirectory))
+        let remover = RecordingRemover()
+        let deadline = ContinuousClock.now + .seconds(5)
+
+        let endServerMs: UInt64 = Self.nowMs + 60_000
+        let serverMinusWallMs: Int64 = 5_000
+        let record = Self.makeRecord(
+            accountTag: Self.accountA,
+            key: "k1",
+            conversation: Self.convA,
+            sender: Self.senderA,
+            seq: 10,
+            endServerMs: endServerMs,
+            serverMinusWallMs: serverMinusWallMs
+        )
+        try await CountdownNSEFiles.offMainThrowing {
+            try nseFiles.writeVerification(record)
+        }
+
+        let validCancel = Self.makePlan(countdown: .change(targetKey: "k1", sender: Self.senderA, seq: 11, isCancel: true))
+
+        // Nil countdown, nil conversation, nil/empty accountTag.
+        await CountdownNSERemoval.remove(
+            for: Self.makePlan(countdown: nil), accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+        await CountdownNSERemoval.remove(
+            for: Self.makePlan(conversation: nil, countdown: .change(targetKey: "k1", sender: Self.senderA, seq: 11, isCancel: true)),
+            accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+        await CountdownNSERemoval.remove(
+            for: validCancel, accountTag: nil, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+        await CountdownNSERemoval.remove(
+            for: validCancel, accountTag: "", nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+
+        // Other account tag.
+        await CountdownNSERemoval.remove(
+            for: validCancel, accountTag: Self.accountB, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+
+        // Other conversation.
+        await CountdownNSERemoval.remove(
+            for: Self.makePlan(conversation: Self.convB, countdown: .change(targetKey: "k1", sender: Self.senderA, seq: 11, isCancel: true)),
+            accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+
+        // Other sender.
+        await CountdownNSERemoval.remove(
+            for: Self.makePlan(countdown: .change(targetKey: "k1", sender: Self.senderB, seq: 11, isCancel: true)),
+            accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+
+        // seq < record.seq and seq == record.seq.
+        await CountdownNSERemoval.remove(
+            for: Self.makePlan(countdown: .change(targetKey: "k1", sender: Self.senderA, seq: 9, isCancel: true)),
+            accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+        await CountdownNSERemoval.remove(
+            for: Self.makePlan(countdown: .change(targetKey: "k1", sender: Self.senderA, seq: 10, isCancel: true)),
+            accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+
+        // Cancel of another key.
+        await CountdownNSERemoval.remove(
+            for: Self.makePlan(countdown: .change(targetKey: "kOther", sender: Self.senderA, seq: 11, isCancel: true)),
+            accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+
+        // +5 extension (isCancel: false).
+        await CountdownNSERemoval.remove(
+            for: Self.makePlan(countdown: .change(targetKey: "k1", sender: Self.senderA, seq: 11, isCancel: false)),
+            accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+
+        // Now at exact end (wallNowMs + serverMinusWallMs == endServerMs), past end, and UInt64.max overflow check.
+        let exactEndWallMs = endServerMs - UInt64(serverMinusWallMs)
+        await CountdownNSERemoval.remove(
+            for: validCancel, accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: exactEndWallMs, deadline: deadline
+        )
+        await CountdownNSERemoval.remove(
+            for: validCancel, accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: exactEndWallMs + 1, deadline: deadline
+        )
+        await CountdownNSERemoval.remove(
+            for: validCancel, accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: UInt64.max, deadline: deadline
+        )
+
+        // No record (empty directory).
+        let emptyDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: emptyDir) }
+        let emptyFiles = CountdownNSEFiles(directory: emptyDir)
+        await CountdownNSERemoval.remove(
+            for: validCancel, accountTag: Self.accountA, nseFiles: emptyFiles, lock: lock,
+            remover: remover, wallNowMs: Self.nowMs, deadline: deadline
+        )
+
+        let marksA = await CountdownNSEFiles.offMain { nseFiles.markedKeys(accountTag: Self.accountA) }
+        let marksB = await CountdownNSEFiles.offMain { nseFiles.markedKeys(accountTag: Self.accountB) }
+        let marksEmpty = await CountdownNSEFiles.offMain { emptyFiles.markedKeys(accountTag: Self.accountA) }
+        #expect(remover.calls.isEmpty)
+        #expect(marksA.isEmpty)
+        #expect(marksB.isEmpty)
+        #expect(marksEmpty.isEmpty)
+
+        // Signed negative serverMinusWallMs: wall clock is ahead of endServerMs, but estimated server
+        // time (`wallNowMs + serverMinusWallMs`) is still strictly before endServerMs -> matches.
+        let negDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: negDir) }
+        let negFiles = CountdownNSEFiles(directory: negDir)
+        let negRecord = Self.makeRecord(
+            key: "kNeg",
+            seq: 10,
+            endServerMs: Self.nowMs,
+            serverMinusWallMs: -10_000
+        )
+        try await CountdownNSEFiles.offMainThrowing {
+            try negFiles.writeVerification(negRecord)
+        }
+        let negRemover = RecordingRemover()
+        let negCancel = Self.makePlan(countdown: .change(targetKey: "kNeg", sender: Self.senderA, seq: 11, isCancel: true))
+        await CountdownNSERemoval.remove(
+            for: negCancel, accountTag: Self.accountA, nseFiles: negFiles, lock: lock,
+            remover: negRemover, wallNowMs: Self.nowMs + 5_000, deadline: deadline
+        )
+        let negMark = await CountdownNSEFiles.offMain { negFiles.hasMark(accountTag: Self.accountA, key: "kNeg") }
+        let negExpectedID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kNeg")
+        let negCalls = negRemover.calls
+        try #require(negCalls.count == 2)
+        #expect(negCalls[0].identifiers == [negExpectedID])
+        #expect(negCalls[1].identifiers == [negExpectedID])
+        #expect(negMark == true)
+    }
+
+    // MARK: (c) Newer Countdown Marks and Removes Sender's Older Keys Only
+
+    @Test func newerCountdownMarksAndRemovesSendersOlderKeysOnly() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+        let lock = CountdownEffectLock(lockDirectory: tempDir.appending(path: "locks", directoryHint: .isDirectory))
+        let remover = RecordingRemover()
+
+        let old1 = Self.makeRecord(key: "kOld1", conversation: Self.convA, sender: Self.senderA, seq: 5, endServerMs: Self.nowMs + 60_000)
+        let old2 = Self.makeRecord(key: "kOld2", conversation: Self.convA, sender: Self.senderA, seq: 8, endServerMs: Self.nowMs + 90_000)
+        let sameNew = Self.makeRecord(key: "kNew", conversation: Self.convA, sender: Self.senderA, seq: 11, endServerMs: Self.nowMs + 120_000)
+        let higherSeq = Self.makeRecord(key: "kHigher", conversation: Self.convA, sender: Self.senderA, seq: 15, endServerMs: Self.nowMs + 120_000)
+        let alreadyEnded = Self.makeRecord(key: "kEnded", conversation: Self.convA, sender: Self.senderA, seq: 4, endServerMs: Self.nowMs - 1_000)
+        let otherSender = Self.makeRecord(key: "kOtherSender", conversation: Self.convA, sender: Self.senderB, seq: 3, endServerMs: Self.nowMs + 60_000)
+        let otherConv = Self.makeRecord(key: "kOtherConv", conversation: Self.convB, sender: Self.senderA, seq: 3, endServerMs: Self.nowMs + 60_000)
+
+        try await CountdownNSEFiles.offMainThrowing {
+            try nseFiles.writeVerification(old1)
+            try nseFiles.writeVerification(old2)
+            try nseFiles.writeVerification(sameNew)
+            try nseFiles.writeVerification(higherSeq)
+            try nseFiles.writeVerification(alreadyEnded)
+            try nseFiles.writeVerification(otherSender)
+            try nseFiles.writeVerification(otherConv)
+        }
+
+        let newerPlan = Self.makePlan(
+            conversation: Self.convA,
+            countdown: .countdown(key: "kNew", durationS: 600, senderTs: Self.nowMs, sender: Self.senderA, seq: 12)
+        )
+        await CountdownNSERemoval.remove(
+            for: newerPlan,
+            accountTag: Self.accountA,
+            nseFiles: nseFiles,
+            lock: lock,
+            remover: remover,
+            wallNowMs: Self.nowMs,
+            deadline: ContinuousClock.now + .seconds(5)
+        )
+
+        let marks = await CountdownNSEFiles.offMain { nseFiles.markedKeys(accountTag: Self.accountA) }
+        #expect(marks == Set(["kOld1", "kOld2"]))
+
+        let old1ID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kOld1")
+        let old2ID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kOld2")
+        let newID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kNew")
+        let removedIDs = remover.calls.flatMap { $0.identifiers }
+        let old1Count = removedIDs.filter { $0 == old1ID }.count
+        let old2Count = removedIDs.filter { $0 == old2ID }.count
+        let containsNewID = removedIDs.contains(newID)
+        #expect(removedIDs.count == 4)
+        #expect(old1Count == 2)
+        #expect(old2Count == 2)
+        #expect(containsNewID == false)
+    }
+
+    // MARK: (d) Shared Effect Lock Contention: Wait-Then-Locked vs Deadline Fallback
+
+    @Test func effectLockContentionWaitsThenRunsUnderLockOrFallsBackAtDeadline() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+        let lockDir = tempDir.appending(path: "locks", directoryHint: .isDirectory)
+        let holderLock = CountdownEffectLock(lockDirectory: lockDir)
+        let nseLock = CountdownEffectLock(lockDirectory: lockDir)
+
+        let record = Self.makeRecord(key: "kLock", seq: 10, endServerMs: Self.nowMs + 60_000)
+        try await CountdownNSEFiles.offMainThrowing {
+            try nseFiles.writeVerification(record)
+        }
+        let lockKey = CountdownEffectLock.lockKey(accountTag: Self.accountA, key: "kLock")
+        let expectedID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kLock")
+        let cancelPlan = Self.makePlan(countdown: .change(targetKey: "kLock", sender: Self.senderA, seq: 11, isCancel: true))
+
+        // Part 1: Another holder holds the shared flock; first removal runs immediately, second
+        // removal waits; released before the deadline -> second removal runs under the lock.
+        let holder1Acquired = AsyncSignal()
+        let releaseHolder1 = AsyncSignal()
+        let holder1Active = Locked(false)
+        let holder1Task = Task {
+            try await holderLock.withLock(key: lockKey, deadlineMs: 5_000) {
+                holder1Active.withLock { $0 = true }
+                defer { holder1Active.withLock { $0 = false } }
+                holder1Acquired.signal()
+                await releaseHolder1.wait()
+            }
+        }
+        defer {
+            releaseHolder1.signal()
+            holder1Task.cancel()
+        }
+
+        let acquired1 = try await awaitBounded("holder1 acquires shared flock", seconds: 5) {
+            await holder1Acquired.wait()
+            return true
+        }
+        #expect(acquired1 == true)
+
+        let firstRemovalSaw = AsyncSignal()
+        let remover1 = RecordingRemover(
+            baseFiles: nseFiles,
+            checkAccountTag: Self.accountA,
+            checkKey: "kLock",
+            nseLock: nseLock,
+            otherHolderActive: holder1Active,
+            lockKey: lockKey,
+            onCall: { callIndex, _ in
+                if callIndex == 1 {
+                    firstRemovalSaw.signal()
+                }
+            }
+        )
+        let nseTask1 = Task {
+            await CountdownNSERemoval.remove(
+                for: cancelPlan,
+                accountTag: Self.accountA,
+                nseFiles: nseFiles,
+                lock: nseLock,
+                remover: remover1,
+                wallNowMs: Self.nowMs,
+                deadline: ContinuousClock.now + .seconds(5)
+            )
+        }
+        defer { nseTask1.cancel() }
+
+        let sawFirst = try await awaitBounded("first removal runs while lock held", seconds: 5) {
+            await firstRemovalSaw.wait()
+            return true
+        }
+        #expect(sawFirst == true)
+
+        // Wait (bounded) until nseLock enters the lock-acquisition path and verify the second
+        // removal has not run while holder1 still owns the file lock.
+        let enteredWait = try await awaitBounded("nseLock waits on shared flock", seconds: 3) {
+            while !nseLock.isLocked(key: lockKey) {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            return true
+        }
+        #expect(enteredWait == true)
+        #expect(remover1.calls.count == 1)
+
+        // Release holder1 -> second removal acquires the lock and runs under it.
+        releaseHolder1.signal()
+        _ = try await awaitBounded("holder1 releases lock", seconds: 5) {
+            try await holder1Task.value
+            return true
+        }
+        let finished1 = try await awaitBounded("nse removal finishes after lock release", seconds: 5) {
+            await nseTask1.value
+            return true
+        }
+        #expect(finished1 == true)
+
+        let calls1 = remover1.calls
+        try #require(calls1.count == 2)
+        #expect(calls1[0].identifiers == [expectedID])
+        #expect(calls1[0].nseLockHeld == false)
+        #expect(calls1[0].otherLockHeld == true)
+        #expect(calls1[1].identifiers == [expectedID])
+        #expect(calls1[1].nseLockHeld == true)
+        #expect(calls1[1].otherLockHeld == false)
+
+        // Part 2: Held past a small injected deadline -> second removal falls back without the
+        // lock, and the whole call returns well within a bound.
+        let holder2Acquired = AsyncSignal()
+        let releaseHolder2 = AsyncSignal()
+        let holder2Active = Locked(false)
+        let holder2Task = Task {
+            try await holderLock.withLock(key: lockKey, deadlineMs: 5_000) {
+                holder2Active.withLock { $0 = true }
+                defer { holder2Active.withLock { $0 = false } }
+                holder2Acquired.signal()
+                await releaseHolder2.wait()
+            }
+        }
+        defer {
+            releaseHolder2.signal()
+            holder2Task.cancel()
+        }
+
+        let acquired2 = try await awaitBounded("holder2 acquires shared flock", seconds: 5) {
+            await holder2Acquired.wait()
+            return true
+        }
+        #expect(acquired2 == true)
+
+        let remover2 = RecordingRemover(
+            baseFiles: nseFiles,
+            checkAccountTag: Self.accountA,
+            checkKey: "kLock",
+            nseLock: nseLock,
+            otherHolderActive: holder2Active,
+            lockKey: lockKey
+        )
+        let start = ContinuousClock.now
+        let shortDeadline = start + .milliseconds(150)
+        let finished2 = try await awaitBounded("nse removal returns past short deadline", seconds: 3) {
+            await CountdownNSERemoval.remove(
+                for: cancelPlan,
+                accountTag: Self.accountA,
+                nseFiles: nseFiles,
+                lock: nseLock,
+                remover: remover2,
+                wallNowMs: Self.nowMs,
+                deadline: shortDeadline
+            )
+            return true
+        }
+        let elapsed = start.duration(to: ContinuousClock.now)
+
+        releaseHolder2.signal()
+        _ = try await awaitBounded("holder2 releases lock", seconds: 5) {
+            try await holder2Task.value
+            return true
+        }
+
+        #expect(finished2 == true)
+        #expect(elapsed < .seconds(2))
+        let calls2 = remover2.calls
+        try #require(calls2.count == 2)
+        #expect(calls2[0].identifiers == [expectedID])
+        #expect(calls2[0].nseLockHeld == false)
+        #expect(calls2[0].otherLockHeld == true)
+        #expect(calls2[1].identifiers == [expectedID])
+        #expect(calls2[1].nseLockHeld == false)
+        #expect(calls2[1].otherLockHeld == true)
+    }
+
+    // MARK: (e) End-to-End With Plain's Runner
+
+    @Test func endToEndRunnerAddThenNSECancelThenPassConsumesWithoutReAdding() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+        let lockDir = tempDir.appending(path: "locks", directoryHint: .isDirectory)
+
+        let env = FakeCountdownEnvironment(
+            accountTag: Self.accountA,
+            serverNowMs: Self.nowMs,
+            lockDirectory: lockDir,
+            nseFiles: nseFiles
+        )
+        let cancelledFold = CountdownFoldSnapshot(
+            key: "kE2E",
+            conversationID: Self.convA.uuidString,
+            messageID: "m-kE2E",
+            thread: "t1",
+            title: "Ana",
+            senderName: "Ana",
+            senderAccountID: Self.senderA.uuidString,
+            isGroup: false,
+            label: "Dinner",
+            seq: 19,
+            startServerMs: Self.nowMs - 60_000,
+            endServerMs: Self.nowMs + 600_000,
+            state: .running,
+            held: true,
+            void: false,
+            member: true,
+            deleted: false,
+            isMine: false,
+            provisional: false,
+            senderLeft: false,
+            goingNames: ["Leo"],
+            isHidden: false,
+            isMuted: false,
+            senderBlocked: false,
+            historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: Self.nowMs + 600_000, answer: .going)
+        )
+        let otherFold = CountdownFoldSnapshot(
+            key: "kKeep",
+            conversationID: Self.convB.uuidString,
+            messageID: "m-kKeep",
+            thread: "t2",
+            title: "Ben",
+            senderName: "Ben",
+            senderAccountID: Self.senderB.uuidString,
+            isGroup: false,
+            label: "Game",
+            seq: 5,
+            startServerMs: Self.nowMs - 30_000,
+            endServerMs: Self.nowMs + 700_000,
+            state: .running,
+            held: true,
+            void: false,
+            member: true,
+            deleted: false,
+            isMine: false,
+            provisional: false,
+            senderLeft: false,
+            goingNames: [],
+            isHidden: false,
+            isMuted: false,
+            senderBlocked: false,
+            historyIncomplete: false,
+            orderState: .synthetic(held: true, state: .running, endServerMs: Self.nowMs + 700_000, answer: .going)
+        )
+        env.facts.setFold(cancelledFold)
+        env.facts.setFold(otherFold)
+
+        // Pass 1: Plain's runner writes verification records and arms both reminders.
+        await env.runner.runPassAndWait()
+
+        let cancelledID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kE2E")
+        let keepID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kKeep")
+        let pendingAfterPass1 = env.notifications.pendingSnapshot().map { $0.id }
+        let verifyOnDisk = await CountdownNSEFiles.offMain {
+            nseFiles.verification(accountTag: Self.accountA, key: "kE2E")
+        }
+        #expect(env.notifications.addAttempts == 2)
+        #expect(pendingAfterPass1 == [cancelledID, keepID])
+        #expect(env.facts.localState(for: "kE2E").rem == .armed)
+        #expect(env.facts.localState(for: "kKeep").rem == .armed)
+        #expect(verifyOnDisk != nil)
+
+        // NSE receives a cancel push for `kE2E` and forwards pending removals to the shared center.
+        let nseLock = CountdownEffectLock(lockDirectory: lockDir)
+        let notifications = env.notifications
+        let forwardingRemover = RecordingRemover(onCall: { _, ids in
+            notifications.removePending(identifiers: ids)
+        })
+        let cancelPlan = Self.makePlan(
+            conversation: Self.convA,
+            countdown: .change(targetKey: "kE2E", sender: Self.senderA, seq: 20, isCancel: true)
+        )
+        await CountdownNSERemoval.remove(
+            for: cancelPlan,
+            accountTag: Self.accountA,
+            nseFiles: nseFiles,
+            lock: nseLock,
+            remover: forwardingRemover,
+            wallNowMs: env.clock.wallNowMs(),
+            deadline: ContinuousClock.now + .seconds(5)
+        )
+
+        let markAfterNSE = await CountdownNSEFiles.offMain {
+            nseFiles.hasMark(accountTag: Self.accountA, key: "kE2E")
+        }
+        let pendingAfterNSE = env.notifications.pendingSnapshot().map { $0.id }
+        let removalsAfterNSE = env.notifications.removalsSubmitted
+        #expect(markAfterNSE == true)
+        #expect(forwardingRemover.calls.count == 2)
+        #expect(pendingAfterNSE == [keepID])
+
+        // Pass 2: Plain runs before draining the cancel (fold still `.running` with `.going`).
+        // The runner sees `nseMark`, removes nothing new (nothing pending for `kE2E`, `kKeep`
+        // stays untouched), records `kE2E` as `.consumed`, and never re-adds it.
+        await env.runner.runPassAndWait()
+
+        let pendingAfterPass2 = env.notifications.pendingSnapshot().map { $0.id }
+        let stateAfterPass2 = env.facts.localState(for: "kE2E")
+        let keepStateAfterPass2 = env.facts.localState(for: "kKeep")
+        #expect(stateAfterPass2.rem == .consumed)
+        #expect(stateAfterPass2.nseMark == true)
+        #expect(keepStateAfterPass2.rem == .armed)
+        #expect(env.notifications.removalsSubmitted == removalsAfterNSE)
+        #expect(env.notifications.addAttempts == 2)
+        #expect(pendingAfterPass2 == [keepID])
+
+        // Pass 3: still never re-adds `kE2E` and still removes nothing else.
+        await env.runner.runPassAndWait()
+
+        let pendingAfterPass3 = env.notifications.pendingSnapshot().map { $0.id }
+        #expect(env.facts.localState(for: "kE2E").rem == .consumed)
+        #expect(env.notifications.removalsSubmitted == removalsAfterNSE)
+        #expect(env.notifications.addAttempts == 2)
+        #expect(pendingAfterPass3 == [keepID])
     }
 }

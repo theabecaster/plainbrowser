@@ -13,25 +13,58 @@ import UserNotifications
     static let sender = ID16(hi: 1, lo: 1)
     static let accountTag = "acctTag1"
 
-    static func pendingReminder(
-        key: String, accountTag: String? = accountTag, sender: ID16 = sender, seq: UInt64 = 10, end: UInt64 = 2_000_000
-    ) -> UNNotificationRequest {
-        let c = UNMutableNotificationContent()
-        c.userInfo = [
-            NotificationChoices.conversationKey: conversation.uuidString, CountdownNotifications.keyKey: key,
-            CountdownNotifications.senderKey: sender.uuidString, CountdownNotifications.seqKey: NSNumber(value: seq),
-            CountdownNotifications.endKey: NSNumber(value: end),
-        ]
-        let identifier = accountTag.map { CountdownNotifications.reminderID(accountTag: $0, key: key) }
-            ?? (CountdownNotifications.reminderPrefix + key)
-        return UNNotificationRequest(
-            identifier: identifier, content: c, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 600, repeats: false)
+    static func verificationRecord(
+        key: String,
+        accountTag: String = accountTag,
+        sender: ID16 = sender,
+        seq: UInt64 = 10,
+        endServerMs: UInt64 = 2_000_000,
+        serverMinusWallMs: Int64 = 0
+    ) -> CountdownVerificationRecord {
+        CountdownVerificationRecord(
+            accountTag: accountTag,
+            key: key,
+            conversationID: conversation.uuidString,
+            senderID: sender.uuidString,
+            seq: seq,
+            fireServerMs: endServerMs,
+            endServerMs: endServerMs,
+            serverMinusWallMs: serverMinusWallMs
         )
     }
 
-    /// Now, and a moment after the reminders above would fire.
+    static func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-cd-notif-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private final class RecordingPendingRemover: CountdownPendingReminderRemoving, @unchecked Sendable {
+        private let lock = NSLock()
+        private var recorded: [[String]] = []
+
+        func removePending(identifiers: [String]) {
+            lock.lock()
+            recorded.append(identifiers)
+            lock.unlock()
+        }
+
+        var calls: [[String]] {
+            lock.lock()
+            defer { lock.unlock() }
+            return recorded
+        }
+
+        func reset() {
+            lock.lock()
+            recorded.removeAll()
+            lock.unlock()
+        }
+    }
+
+    /// Wall now for tests that inspect relative durations.
     static var now: UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) }
-    static var afterFire: UInt64 { now + 700_000 }
 
     static func plan(_ countdown: CountdownPush) -> NotificationPlan {
         var p = NotificationPlan(title: "Ana", body: "x", subtitle: nil, sound: true, passive: false)
@@ -436,40 +469,144 @@ import UserNotifications
     }
     #endif
 
-    /// R1: a cancel removes only its own countdown's reminder (3-part or legacy 2-part), from the
-    /// same sender in the same chat, with a higher seq, before the stored end.
-    @Test func cancelRemovesOnlyMatching() {
-        let id1 = CountdownNotifications.reminderID(accountTag: Self.accountTag, key: "k1")
-        let pending = [Self.pendingReminder(key: "k1"), Self.pendingReminder(key: "k2")]
-        let cancel = Self.plan(.change(targetKey: "k1", sender: Self.sender, seq: 11, isCancel: true))
-        #expect(CountdownNotifications.removals(for: cancel, pending: pending, nowMs: Self.now) == [id1])
-        // Legacy 2-part pending request is also matched by userInfo key.
-        let legacyPending = [Self.pendingReminder(key: "k1", accountTag: nil)]
-        #expect(CountdownNotifications.removals(for: cancel, pending: legacyPending, nowMs: Self.now) == ["countdown.k1"])
-        // An extension never removes.
+    /// §13.3 / R1: a cancel marks and removes only its own countdown's reminder (from the same
+    /// sender in the same chat, with a higher seq, before the stored end). Legacy/unrecorded or
+    /// bare/corrupt records, +5 extensions, other keys, older seqs, after-end arrivals, and
+    /// someone else's cancel remove nothing.
+    @Test func cancelRemovesOnlyMatching() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+        let lock = CountdownEffectLock(lockDirectory: tempDir.appending(path: "locks", directoryHint: .isDirectory))
+        let remover = RecordingPendingRemover()
+
+        let baseNowMs: UInt64 = 1_400_000
+        let endServerMs: UInt64 = 2_000_000
+        let afterEndMs: UInt64 = 2_100_000
+        let deadline = ContinuousClock.now + .seconds(5)
+
+        let rec1 = Self.verificationRecord(key: "k1", seq: 10, endServerMs: endServerMs)
+        let rec2 = Self.verificationRecord(key: "k2", seq: 10, endServerMs: endServerMs)
+        try await CountdownNSEFiles.offMainThrowing {
+            try nseFiles.writeVerification(rec1)
+            try nseFiles.writeVerification(rec2)
+        }
+
+        // An extension (+5) never removes or marks.
         let extend = Self.plan(.change(targetKey: "k1", sender: Self.sender, seq: 11, isCancel: false))
-        #expect(CountdownNotifications.removals(for: extend, pending: pending, nowMs: Self.now).isEmpty)
-        // Someone else's "cancel", an older seq, or one that arrives after the end: nothing.
-        let other = Self.plan(.change(targetKey: "k1", sender: ID16(hi: 2, lo: 2), seq: 11, isCancel: true))
-        #expect(CountdownNotifications.removals(for: other, pending: pending, nowMs: Self.now).isEmpty)
-        let older = Self.plan(.change(targetKey: "k1", sender: Self.sender, seq: 9, isCancel: true))
-        #expect(CountdownNotifications.removals(for: older, pending: pending, nowMs: Self.now).isEmpty)
-        #expect(CountdownNotifications.removals(for: cancel, pending: pending, nowMs: Self.afterFire).isEmpty)
-        // A reminder missing what the check needs is never removed.
-        let bare = UNNotificationRequest(identifier: id1, content: UNNotificationContent(), trigger: nil)
-        #expect(CountdownNotifications.removals(for: cancel, pending: [bare], nowMs: Self.now).isEmpty)
+        await CountdownNSERemoval.remove(
+            for: extend, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: baseNowMs, deadline: deadline
+        )
+        #expect(remover.calls.isEmpty)
+
+        // Someone else's cancel, an older seq, a cancel of another key, or one after the end: nothing.
+        let otherSender = Self.plan(.change(targetKey: "k1", sender: ID16(hi: 2, lo: 2), seq: 11, isCancel: true))
+        await CountdownNSERemoval.remove(
+            for: otherSender, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: baseNowMs, deadline: deadline
+        )
+        let olderSeq = Self.plan(.change(targetKey: "k1", sender: Self.sender, seq: 9, isCancel: true))
+        await CountdownNSERemoval.remove(
+            for: olderSeq, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: baseNowMs, deadline: deadline
+        )
+        let otherKey = Self.plan(.change(targetKey: "kOther", sender: Self.sender, seq: 11, isCancel: true))
+        await CountdownNSERemoval.remove(
+            for: otherKey, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: baseNowMs, deadline: deadline
+        )
+        let cancel = Self.plan(.change(targetKey: "k1", sender: Self.sender, seq: 11, isCancel: true))
+        await CountdownNSERemoval.remove(
+            for: cancel, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: afterEndMs, deadline: deadline
+        )
+        let marksBeforeMatch = await CountdownNSEFiles.offMain {
+            nseFiles.markedKeys(accountTag: Self.accountTag)
+        }
+        #expect(remover.calls.isEmpty)
+        #expect(marksBeforeMatch.isEmpty)
+
+        // Matching cancel marks and removes ONLY `k1` (twice: outside lock + under lock), never `k2`.
+        let id1 = CountdownNotifications.reminderID(accountTag: Self.accountTag, key: "k1")
+        await CountdownNSERemoval.remove(
+            for: cancel, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: baseNowMs, deadline: deadline
+        )
+        let marksAfterMatch = await CountdownNSEFiles.offMain {
+            nseFiles.markedKeys(accountTag: Self.accountTag)
+        }
+        #expect(remover.calls == [[id1], [id1]])
+        #expect(marksAfterMatch == Set(["k1"]))
+
+        // Legacy/unrecorded reminder (no verification record) and a bare/corrupt verification file
+        // missing required fields are never marked or removed.
+        let bareDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: bareDir) }
+        let bareFiles = CountdownNSEFiles(directory: bareDir)
+        let verifyDir = bareDir.appending(path: "nse/verify", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: verifyDir, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: verifyDir.appending(path: "\(Self.accountTag).k1.json"))
+        remover.reset()
+        await CountdownNSERemoval.remove(
+            for: cancel, accountTag: Self.accountTag, nseFiles: bareFiles, lock: lock,
+            remover: remover, wallNowMs: baseNowMs, deadline: deadline
+        )
+        let legacyCancel = Self.plan(.change(targetKey: "kLegacyNoRecord", sender: Self.sender, seq: 11, isCancel: true))
+        await CountdownNSERemoval.remove(
+            for: legacyCancel, accountTag: Self.accountTag, nseFiles: bareFiles, lock: lock,
+            remover: remover, wallNowMs: baseNowMs, deadline: deadline
+        )
+        let bareMarks = await CountdownNSEFiles.offMain {
+            bareFiles.markedKeys(accountTag: Self.accountTag)
+        }
+        #expect(remover.calls.isEmpty)
+        #expect(bareMarks.isEmpty)
     }
 
-    /// L1: a newer countdown of the same sender in the same chat removes the older's reminder.
-    @Test func replacementRemovesOnlyOlder() {
-        let oldID = CountdownNotifications.reminderID(accountTag: Self.accountTag, key: "old")
-        let pending = [Self.pendingReminder(key: "old", seq: 10)]
-        let newer = Self.plan(.countdown(key: "new", durationS: 600, senderTs: 1, sender: Self.sender, seq: 12))
-        #expect(CountdownNotifications.removals(for: newer, pending: pending, nowMs: Self.now) == [oldID])
+    /// §13.3 / L1: a newer countdown of the same sender in the same chat marks and removes the
+    /// older countdown's reminder; an earlier countdown or someone else's removes nothing.
+    @Test func replacementRemovesOnlyOlder() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+        let lock = CountdownEffectLock(lockDirectory: tempDir.appending(path: "locks", directoryHint: .isDirectory))
+        let remover = RecordingPendingRemover()
+
+        let baseNowMs: UInt64 = 1_400_000
+        let deadline = ContinuousClock.now + .seconds(5)
+        let oldRecord = Self.verificationRecord(key: "old", seq: 10, endServerMs: 2_000_000)
+        try await CountdownNSEFiles.offMainThrowing {
+            try nseFiles.writeVerification(oldRecord)
+        }
+
         let earlier = Self.plan(.countdown(key: "new", durationS: 600, senderTs: 1, sender: Self.sender, seq: 9))
-        #expect(CountdownNotifications.removals(for: earlier, pending: pending, nowMs: Self.now).isEmpty)
+        await CountdownNSERemoval.remove(
+            for: earlier, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: baseNowMs, deadline: deadline
+        )
         let someoneElse = Self.plan(.countdown(key: "new", durationS: 600, senderTs: 1, sender: ID16(hi: 3, lo: 3), seq: 12))
-        #expect(CountdownNotifications.removals(for: someoneElse, pending: pending, nowMs: Self.now).isEmpty)
+        await CountdownNSERemoval.remove(
+            for: someoneElse, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: baseNowMs, deadline: deadline
+        )
+        let marksBeforeNewer = await CountdownNSEFiles.offMain {
+            nseFiles.markedKeys(accountTag: Self.accountTag)
+        }
+        #expect(remover.calls.isEmpty)
+        #expect(marksBeforeNewer.isEmpty)
+
+        let oldID = CountdownNotifications.reminderID(accountTag: Self.accountTag, key: "old")
+        let newer = Self.plan(.countdown(key: "new", durationS: 600, senderTs: 1, sender: Self.sender, seq: 12))
+        await CountdownNSERemoval.remove(
+            for: newer, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
+            remover: remover, wallNowMs: baseNowMs, deadline: deadline
+        )
+        let marksAfterNewer = await CountdownNSEFiles.offMain {
+            nseFiles.markedKeys(accountTag: Self.accountTag)
+        }
+        #expect(remover.calls == [[oldID], [oldID]])
+        #expect(marksAfterNewer == Set(["old"]))
     }
 
     /// S13: In, Late, Can't answer without opening Plain (`options: []`), as Reply does.

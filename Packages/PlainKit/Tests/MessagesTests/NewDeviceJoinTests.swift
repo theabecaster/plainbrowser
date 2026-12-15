@@ -6,8 +6,9 @@ import Testing
 
 /// Use Another Device on the scripted server (docs/research/key-recovery-design.md §3, §4): a phone
 /// on another Apple Account gets the account key from a signed-in device by a scan, keeps it on
-/// this device only, and enrolls; and every way that can go wrong.
-@Suite(.serialized)
+/// this device only, and enrolls; and every way that can go wrong. Each test has a time limit: a
+/// wait that never ends fails its test instead of hanging the run (test Mac 1, 2026-12-14/15).
+@Suite(.serialized, .timeLimit(.minutes(2)))
 struct NewDeviceJoinTests {
     static let base = URL(string: "https://fake.invalid")!
 
@@ -2003,12 +2004,14 @@ struct NewDeviceJoinTests {
         // Once readable, a refused delete still writes `forget-joined-key` and keeps the key until unlock.
         new.secrets.refusesRead = nil
         try await new.engine.signOut()
-        await new.engine.leavingTask?.value
+        // Each wait that cannot be cancelled is named and bounded: a step that never ends fails
+        // the test with its name (two runs hung here on test Mac 1, 2026-12-14 and 12-15).
+        try await within("the sign-out leaves", seconds: 30) { await new.engine.leavingTask?.value }
         new.secrets.refusesDelete = nil
         #expect(try new.secrets.read(.session) == nil, "the token stayed")
         #expect(try new.secrets.read(item) != nil, "a locked phone deleted the key")
         await new.engine.setActive(false)
-        await new.probe.stop()
+        try await within("the signed-out phone's probe stops", seconds: 30) { await new.probe.stop() }
 
         // The folder cannot be written: the note cannot be cleared. Before the app starts, whose
         // first event already boots it.
@@ -2018,15 +2021,16 @@ struct NewDeviceJoinTests {
         let again = await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "s", secrets: new.secrets, directory: directory, cloud: InMemorySecretStore()
         )
-        await again.engine.boot()
+        try await within("the app boots again", seconds: 30) { await again.engine.boot() }
         #expect(try new.secrets.read(item) == nil, "the joined key outlived its sign-out")
         if noteStuck {
-            #expect(await again.engine.forgetNotedJoinedKeys() == [account], "a note that stayed on disk let its account go")
+            let forgotten = try await within("the noted keys are forgotten", seconds: 30) { await again.engine.forgetNotedJoinedKeys() }
+            #expect(forgotten == [account], "a note that stayed on disk let its account go")
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
-            let remainingNoted = await again.engine.forgetNotedJoinedKeys()
+            let remainingNoted = try await within("the note goes once it can", seconds: 30) { await again.engine.forgetNotedJoinedKeys() }
             #expect(remainingNoted?.isEmpty == true, "the note stayed once it could go")
         }
-        await again.probe.stop()
+        try await within("the app's probe stops", seconds: 30) { await again.probe.stop() }
     }
 
     /// The owner removes a phone a scan let in, while that phone is locked (review final25/adv17):

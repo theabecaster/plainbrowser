@@ -57,11 +57,14 @@ extension MessagesEngine {
 
     /// `heldID`: nil for a queue row, a held envelope's id, or -1 for a parked effect applied
     /// again. `history`: a record from the account's history log (no queue, no receipts).
+    /// `replayTarget`: for a parked effect, the client id of the message it waited for.
     func applyBody(
         _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
-        keys preloadedKeys: AccountData.Keys? = nil
+        keys preloadedKeys: AccountData.Keys? = nil, replayTarget: Data? = nil
     ) async throws {
-        guard let store, let prepared = prepareApplyBody(opened, fields: fields, heldID: heldID, history: history, keys: preloadedKeys) else { return }
+        guard let store, let prepared = prepareApplyBody(
+            opened, fields: fields, heldID: heldID, history: history, keys: preloadedKeys, replayTarget: replayTarget
+        ) else { return }
         let result = try await store.write { db in try prepared.write(db) }
         await finishApplyBody(prepared, result: result, emitCommitted: true)
     }
@@ -71,7 +74,8 @@ extension MessagesEngine {
     /// `store.write` transaction and run `finishApplyBody` after commit.
     func prepareApplyBody(
         _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
-        keys preloadedKeys: AccountData.Keys? = nil, countdownAccountTag preloadedCountdownTag: String?? = nil
+        keys preloadedKeys: AccountData.Keys? = nil, countdownAccountTag preloadedCountdownTag: String?? = nil,
+        replayTarget: Data? = nil
     ) -> PreparedApply? {
         guard let s = scope, s.store != nil, let own = s.own else { return nil }
         let tag: String? = if let preloadedCountdownTag {
@@ -90,12 +94,12 @@ extension MessagesEngine {
             plainTeam: config.plainTeam,
             plainTeamKey: config.plainTeamKey
         )
-        return Self.makePreparedApply(opened, fields: fields, heldID: heldID, history: history, context: context)
+        return Self.makePreparedApply(opened, fields: fields, heldID: heldID, history: history, context: context, replayTarget: replayTarget)
     }
 
     nonisolated static func makePreparedApply(
         _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
-        context: ApplyContext
+        context: ApplyContext, replayTarget: Data? = nil
     ) -> PreparedApply {
         let own = context.own
         let now = context.now
@@ -517,9 +521,9 @@ extension MessagesEngine {
                     arguments: [messageID, conversationID, author, fields.clientID.bytes]
                 )
                 result.parked = try Row.fetchAll(
-                    db, sql: "SELECT id, effect, seq FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
+                    db, sql: "SELECT id, effect, seq, target_client_id FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
                     arguments: [conversationID, author, fields.clientID.bytes]
-                ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }
+                ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64), target: $0["target_client_id"]) }
                 result.changed = true
 
             case .reaction(let targetClient, let targetAuthor, let emoji, let remove):
@@ -772,9 +776,15 @@ extension MessagesEngine {
                 // A build before positions names only this account's messages: the reader's
                 // face goes to the newest of them (storage D4), here only.
                 var named: UInt64 = 0
-                for client in targets {
-                    // From the log, a receipt can come before its message: it waits for it.
-                    if history != nil, heldID != -1, !positioned, try db.int(
+                // A parked copy applies to the message it waited for alone: the others it names
+                // were here, or have copies of their own (one receipt naming 100 missing
+                // messages is 100 updates when they come, not 100 for each of them).
+                for client in targets where replayTarget.map({ $0 == client.bytes }) ?? true {
+                    // A receipt can come before its message: from the log, or from the queue on a
+                    // phone that has the message only in the log it has not read yet (a new
+                    // phone, one back past the queue's 30 days). It waits for it either way:
+                    // applied to nothing it is lost, since its log copy is then skipped as seen.
+                    if heldID != -1, !positioned, try db.int(
                         "SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, me, client.bytes]
                     ) == nil {
                         try park(client, author: own.account)
@@ -1064,7 +1074,7 @@ extension MessagesEngine {
                 let p = EnvelopePlaintext(header: h, headerBytes: headerBytes, body: bodyBytes, sig: sig, bucket: MessagesRules.paddingBuckets[0])
                 let again = OpenedEnvelope(plaintext: p, body: parsed, notify: h.notify, mentionRanges: MessageMentions.ranges(inBody: bodyJSON))
                 let fields = Wire.EnvelopeFields(q: 0, seq: parked.seq, at: h.senderTs, conversationID: conversation, header: h)
-                let prepared = Self.makePreparedApply(again, fields: fields, heldID: -1, history: nil, context: context)
+                let prepared = Self.makePreparedApply(again, fields: fields, heldID: -1, history: nil, context: context, replayTarget: parked.target)
                 let result = try prepared.write(db)
                 applied.append((prepared, result))
             }
@@ -1079,7 +1089,7 @@ extension MessagesEngine {
         guard let s = scope, let startStore = s.store else { return }
         for parked in effects {
             guard s.live else { return }
-            let id = parked.id
+            let id = parked.id, seq = Int64(parked.seq), target = parked.target, bytes = parked.bytes
             if let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
                let h = try? EnvelopeHeader(parsing: headerBytes), let bodyJSON = try? StrictJSON.parse(bodyBytes),
                let parsed = try? Body.parse(bodyJSON) {
@@ -1088,13 +1098,21 @@ extension MessagesEngine {
                 // Its queue row is long committed: only the effect runs (the heldID path skips the cursor).
                 do {
                     try await applyBody(
-                        again, fields: Wire.EnvelopeFields(q: 0, seq: parked.seq, at: h.senderTs, conversationID: conversation, header: h), heldID: -1
+                        again, fields: Wire.EnvelopeFields(q: 0, seq: parked.seq, at: h.senderTs, conversationID: conversation, header: h), heldID: -1,
+                        replayTarget: parked.target
                     )
                 } catch { continue }
             }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
-            // Lost, it is applied again at the next start, which sets the same effect again.
-            await writeStore.attempt("messages.parkedDone") { db -> Void in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
+            // Lost, it is applied again at the next start, which sets the same effect again. Only
+            // this row: while the effect ran, a clear may have removed it and a newly parked
+            // effect taken its id again (Codex, fix-queue-receipt-waits round 1).
+            await writeStore.attempt("messages.parkedDone") { db -> Void in
+                try db.execute(
+                    sql: "DELETE FROM pending_effect WHERE id = ? AND seq = ? AND target_client_id = ? AND effect = ?",
+                    arguments: [id, seq, target, bytes]
+                )
+            }
         }
     }
 
@@ -1105,12 +1123,12 @@ extension MessagesEngine {
             try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT p.id, p.effect, p.seq, c.server_id FROM pending_effect p JOIN conversation c ON c.id = p.conversation_id
+                    SELECT p.id, p.effect, p.seq, p.target_client_id, c.server_id FROM pending_effect p JOIN conversation c ON c.id = p.conversation_id
                     WHERE EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = p.conversation_id
                       AND m.author_id = p.target_author_id AND m.client_id = p.target_client_id)
                     ORDER BY p.seq
                     """
-            ).map { (ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)), $0["server_id"] as String) }
+            ).map { (ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64), target: $0["target_client_id"]), $0["server_id"] as String) }
         }) ?? []
         for (effect, conversation) in rows {
             guard let id = ID16(uuidString: conversation) else { continue }
@@ -1220,6 +1238,9 @@ extension MessagesEngine {
         let id: Int64
         let bytes: Data
         let seq: UInt64
+        /// The client id of the message it waited for: a receipt naming several of them is
+        /// parked once per missing one, and each copy applies to its own message alone.
+        let target: Data
     }
 
     struct ApplyResult: Sendable {

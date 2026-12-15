@@ -35,6 +35,28 @@ nonisolated public struct ChatPerson: Identifiable, Hashable, Sendable {
 }
 
 /// A conversation as the list shows it.
+/// A chat's running countdown as its list row draws it: the countdown message, its start and end
+/// on this phone's clock.
+nonisolated public struct ChatRowCountdown: Hashable, Sendable {
+    public var messageID: UUID
+    public var start: Date
+    public var end: Date
+
+    public init(messageID: UUID, start: Date, end: Date) {
+        self.messageID = messageID
+        self.start = start
+        self.end = end
+    }
+
+    public func isRunning(at now: Date) -> Bool { now < end }
+
+    /// The bubble's own countdown for the same span, so the row's ring and time are drawn by the
+    /// same code as the bubble's.
+    public var asChatCountdown: ChatCountdown {
+        ChatCountdown(key: messageID.uuidString, phase: .running, start: start, end: end, isMine: false)
+    }
+}
+
 nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     public var id: UUID
     /// A group's name, or the other person's.
@@ -81,6 +103,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     public var hiddenMessageIDs: Set<UUID> = []
     /// A group with an unread message that mentions the user or replies to them: the row's `@`.
     public var hasUnreadMention = false
+    /// The countdown running here, for the row's ring and time (owner, 2026-12-14: "show the
+    /// countdowns in the thread list"). The row shows it only while `end` is ahead.
+    public var countdown: ChatRowCountdown?
 
     public init(
         id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,

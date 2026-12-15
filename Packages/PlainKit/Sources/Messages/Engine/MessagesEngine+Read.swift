@@ -126,8 +126,23 @@ extension MessagesEngine {
             var keyRowMissing: Set<String> = []
         }
         let waits = waitsSQL()
+        // Countdowns are read against server time, shown on this phone's clock (§14 G2).
+        let serverNow = serverNowMs
+        let wallNow = nowMs
         let lists = try? await readStore.read { db -> Lists in
             var out = Lists()
+            // Chats that may have a running countdown: only those are folded for their row. The
+            // longest a countdown can run is its length plus every +5 Min; a provisional own send
+            // has no server time yet.
+            let maxExtendMs = Int64(MessagesRules.countdownMaxExtensions) * Int64(MessagesRules.countdownExtendSeconds) * 1000
+            let countdownChats = try Int64.fetchSet(
+                db,
+                sql: """
+                    SELECT DISTINCT d.conversation_id FROM countdown d JOIN message m ON m.id = d.message_id
+                    WHERE d.void = 0 AND m.state != ? AND (m.server_at IS NULL OR m.server_at + d.duration_s * 1000 + ? > ?)
+                    """,
+                arguments: [StoredMessageState.unsent.rawValue, maxExtendMs, Int64(clamping: serverNow)]
+            )
             // Others' Read shows only while this account sends its own (plan §5, M18).
             let receiptsOn = try Self.readReceiptsOn(db)
             out.blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
@@ -326,6 +341,12 @@ extension MessagesEngine {
                     }
                 }
                 summary.keyChanged = keyChanged[r["id"]] ?? []
+                let row: Int64 = r["id"]
+                if countdownChats.contains(row) {
+                    summary.runningCountdown = try Self.runningCountdown(
+                        conversationRow: row, me: own.account, serverNowMs: serverNow, wallNowMs: wallNow, in: db
+                    )
+                }
                 out.conversations.append(summary)
                 if waiting, let peer, !isGroup {
                     out.requests.append(FriendRequest(

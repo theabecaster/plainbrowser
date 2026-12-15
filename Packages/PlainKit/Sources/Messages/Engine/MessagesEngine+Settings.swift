@@ -716,14 +716,16 @@ extension MessagesEngine {
             try db.setEngineValue("settings.record", data)
             try db.setEngineValue("settings.restored", Data([1]))
         }
-        let applied = await applySettings(shown)
+        let applied = await applySettings(shown, pendingSeen: pending)
         return stored != nil && applied
     }
 
     /// Applies a record to the store: every value, for the conversations this device holds. Run
     /// again when a conversation arrives. False when its transaction failed (nothing applied).
+    /// - Parameter pendingSeen: the pending operations the caller put on top of `record`, as it
+    ///   read them; the hides and unhides noted since go on top in the transaction.
     @discardableResult
-    func applySettings(_ record: [String: Any]) async -> Bool {
+    func applySettings(_ record: [String: Any], pendingSeen: [SettingsOp]) async -> Bool {
         guard let store else { return false }
         let recordData = Self.settingsData(record)
         let wasOn = await readReceiptsOn()
@@ -738,15 +740,26 @@ extension MessagesEngine {
             // on while a sync or an arriving conversation applied the record) was written over,
             // and stayed so until the next sync (lane flaky-load). Applying them twice gives the
             // same record, except a hidden mark at the record's limit (one freed by a later unhide
-            // would get in on the second pass), so marks stay as the caller settled them. Open: a
-            // hide noted after the caller's read is still mirrored away until the next sync; a
-            // replay needs the phone-only hides in the same ordered history (Codex round 3).
+            // would get in on the second pass), so marks stay as the caller settled them: only the
+            // hides and unhides noted after the caller's read go on top, once. Before, those were
+            // mirrored away until the next sync: an unhide made while a sync applied its record
+            // showed the message hidden again for a round trip (lane ci-green-2, 2026-12-15).
             var record = Self.settingsJSON(recordData)
             let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
             for op in pending {
                 if case .hideMessage = op { continue }
                 if case .galleryPin = op { continue }
                 Self.apply(op, to: &record)
+            }
+            // A hide noted since that the record has no room for stays on this phone
+            // (`local_only`), as `setHidden` keeps one past the limit; a later unhide takes it.
+            var keptHere: [String: (conversation: String, message: String)] = [:]
+            for op in Self.notedSince(pendingSeen, now: pending) {
+                guard case .hideMessage(let conversation, let message, let on) = op else { continue }
+                Self.apply(op, to: &record)
+                let inRecord = (((record["hidden"] as? [String: Any])?[conversation] as? [String]) ?? []).contains(message)
+                let key = conversation + "/" + message
+                if on, !inRecord { keptHere[key] = (conversation, message) } else { keptHere[key] = nil }
             }
             let receipts = (record["read_receipts"] as? Bool) ?? true
             let pins = (record["pins"] as? [String]) ?? []
@@ -766,6 +779,12 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET marked_unread = 1 WHERE server_id = ?", arguments: [c])
             }
             var hiddenChanged = try Self.applyHidden(hidesMedia: hidesMedia, marks: hiddenMarks, in: db)
+            for (conversation, message) in keptHere.values {
+                try db.execute(
+                    sql: "INSERT OR IGNORE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [conversation, message]
+                )
+                hiddenChanged.insert(conversation)
+            }
             let galleryPins = ((record["gallery_pins"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
             let galleryPinTimes = Self.galleryPinTimes(in: record)
             hiddenChanged.formUnion(try Self.applyGalleryPins(galleryPins, times: galleryPinTimes, pending: pending, in: db))
@@ -904,7 +923,14 @@ extension MessagesEngine {
         guard !missing.isEmpty || !localPins.isEmpty else { return true }
         guard let store else { return false }
         return await store.attempt("messages.keepOverflow") { db -> Void in
-            for mark in missing {
+            // An unhide noted since `ops` were read wins over their hide: the phone-only mark is
+            // not made again after it was taken away (Codex round 2 on ci-green-2 slice B).
+            let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+            var since: [String: Bool] = [:]
+            for op in Self.notedSince(ops, now: pending) {
+                if case .hideMessage(let c, let m, let on) = op { since[c + "/" + m] = on }
+            }
+            for mark in missing where since[mark.conversation + "/" + mark.message] != false {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [mark.conversation, mark.message]
                 )
@@ -964,9 +990,25 @@ extension MessagesEngine {
             guard let data = data ?? nil else { return }
             lastSettings = Self.settingsJSON(data)
         }
+        // The pending list first: a sync that adopts a newer record meanwhile has set
+        // `lastSettings` by the time it is read below.
+        let pending = await pendingSettings()
         guard var record = lastSettings else { return }
-        for op in await pendingSettings() { Self.apply(op, to: &record) }
-        await applySettings(record)
+        for op in pending { Self.apply(op, to: &record) }
+        await applySettings(record, pendingSeen: pending)
+    }
+
+    /// The operations of `now` (the pending list as stored) that were not in `seen` (the list as
+    /// read earlier): the list loses written operations from its front and gains new ones at its
+    /// end, so what `seen` ends with and `now` begins with is the part both hold. The longest such
+    /// overlap is taken: a new operation equal to an old one may count as seen, which leaves it to
+    /// the next sync, as before.
+    nonisolated static func notedSince(_ seen: [SettingsOp], now: [SettingsOp]) -> ArraySlice<SettingsOp> {
+        for overlap in stride(from: min(seen.count, now.count), through: 0, by: -1)
+        where now.prefix(overlap).elementsEqual(seen.suffix(overlap)) {
+            return now.dropFirst(overlap)
+        }
+        return now[...]
     }
 
     // MARK: Read Receipts (M18)

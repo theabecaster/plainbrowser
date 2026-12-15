@@ -37,6 +37,8 @@ import Testing
         await pair.ben.engine.setHidden(false, messageID: second, conversationID: c)
         await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c)
         try await eventually("unhidden") { await pair.ben.probe.conversations.first { $0.id == c }?.preview == "another secret" }
+        // Both unhides were written when they returned: a settings sync applying its record
+        // meanwhile no longer puts the first one's mark back (`anUnhideNotedWhileARecordAppliesIsKept`).
         #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == reply }?.reply?.isHidden == false)
         await pair.stop()
     }
@@ -74,12 +76,121 @@ import Testing
         await pair.server.fail("/account/settings", times: 1_000)
         #expect(await pair.ben.engine.setHidesMedia(true, conversationID: c))
         // The record as a caller that read the pending list before the change would apply it.
-        await pair.ben.engine.applySettings([:])
+        await pair.ben.engine.applySettings([:], pendingSeen: [])
         let store = try #require(await pair.ben.engine.store)
         let server = try #require(ID16(uuidString: c)).uuidString
         let hides = try await store.read { db in try db.int("SELECT hides_media FROM conversation WHERE server_id = ?", [server]) }
         #expect(hides == 1)
         await pair.stop()
+    }
+
+    /// A sync reads the pending list, then applies the account's record with it on top. An
+    /// unhide noted in between was written over: the message showed hidden again until the next
+    /// sync's round trip (`aMarkCovers…` and CommentMentions test39 read it so under load; lane
+    /// ci-green-2). Only the hides and unhides noted since the caller's read go on top, once.
+    @Test func anUnhideNotedWhileARecordAppliesIsKept() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        let secret = await pair.ana.send("the secret", in: c)
+        try await eventually("ben has it") { await pair.ben.texts(in: c) == ["the secret"] }
+        #expect(await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c))
+        try await pair.ben.engine.closeForTest()
+        await pair.server.fail("/account/settings", times: 1_000)
+        let store = try #require(await pair.ben.engine.store)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [secret]) } == 1)
+        // Another phone's mark in the record: the apply must mirror it (it ran, and not as a no-op).
+        let elsewhere = ID16.random().uuidString
+        // The sync's read of the pending list, then the unhide, then its record (still with the mark).
+        let seen = await pair.ben.engine.pendingSettings()
+        #expect(await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c))
+        try #require(await pair.ben.engine.applySettings(["hidden": [c: [secret, elsewhere]]], pendingSeen: seen))
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [elsewhere]) } == 1)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [secret]) } == 0, "the unhide noted after the sync's read stays")
+        // A hide noted the same way stays too.
+        let seenAgain = await pair.ben.engine.pendingSettings()
+        #expect(await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c))
+        try #require(await pair.ben.engine.applySettings(["hidden": [String: Any]()], pendingSeen: seenAgain))
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [elsewhere]) } == 0)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [secret]) } == 1, "the hide noted after the sync's read stays")
+        await pair.stop()
+    }
+
+    /// The record the sync applies is full (another phone took the last place) and a hide is
+    /// noted after the sync read the pending list: the record cannot take it, so it stays on this
+    /// phone (`local_only`), never dropped (Codex round 1 on ci-green-2 slice B).
+    @Test func aHideNotedWhileAFullRecordAppliesStaysOnThisPhone() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        let secret = await pair.ana.send("the secret", in: c)
+        try await eventually("ben has it") { await pair.ben.texts(in: c) == ["the secret"] }
+        try await pair.ben.engine.closeForTest()
+        await pair.server.fail("/account/settings", times: 1_000)
+        let store = try #require(await pair.ben.engine.store)
+        let full = ID16.random().uuidString
+        let others = (0..<FixedChoices.messagesHiddenSyncedMarks).map { _ in ID16.random().uuidString }
+        let seen = await pair.ben.engine.pendingSettings()
+        #expect(await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c))
+        try #require(await pair.ben.engine.applySettings(["hidden": [full: others]], pendingSeen: seen))
+        #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [secret]) } == 1, "kept on this phone")
+        #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == secret }?.isHidden == true)
+        // Unhidden after that, before the next sync applies: gone here too.
+        let seenAgain = await pair.ben.engine.pendingSettings()
+        #expect(await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c))
+        try #require(await pair.ben.engine.applySettings(["hidden": [full: others]], pendingSeen: seenAgain))
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [secret]) } == 0)
+        await pair.stop()
+    }
+
+    /// A sync whose written record could not take a hide keeps it on this phone (`keepOverflow`),
+    /// from the pending list it read. An unhide noted since wins: the mark is not made again
+    /// after the person took it away (Codex round 2 on ci-green-2 slice B).
+    @Test func anUnhideNotedBeforeTheOverflowIsKeptWins() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        let secret = await pair.ana.send("the secret", in: c)
+        try await eventually("ben has it") { await pair.ben.texts(in: c) == ["the secret"] }
+        try await pair.ben.engine.closeForTest()
+        await pair.server.fail("/account/settings", times: 1_000)
+        let store = try #require(await pair.ben.engine.store)
+        #expect(await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c))
+        let written = await pair.ben.engine.pendingSettings()
+        #expect(await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c))
+        // The record as written by the sync that read `written`: full, without the hide.
+        #expect(await pair.ben.engine.keepOverflow(written, missingFrom: ["hidden": [String: Any]()]))
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [secret]) } == 0)
+        await pair.stop()
+    }
+
+    /// A hide and its unhide both noted after a sync read the pending list, then the sync applies
+    /// a full record: the hide is not kept (Codex round 2 on ci-green-2 slice B).
+    @Test func aHideAndItsUnhideNotedWhileAFullRecordAppliesLeaveNoMark() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        let secret = await pair.ana.send("the secret", in: c)
+        try await eventually("ben has it") { await pair.ben.texts(in: c) == ["the secret"] }
+        try await pair.ben.engine.closeForTest()
+        await pair.server.fail("/account/settings", times: 1_000)
+        let store = try #require(await pair.ben.engine.store)
+        let full = ID16.random().uuidString
+        let others = (0..<FixedChoices.messagesHiddenSyncedMarks).map { _ in ID16.random().uuidString }
+        let seen = await pair.ben.engine.pendingSettings()
+        #expect(await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c))
+        #expect(await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c))
+        try #require(await pair.ben.engine.applySettings(["hidden": [full: others]], pendingSeen: seen))
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [secret]) } == 0)
+        await pair.stop()
+    }
+
+    @Test func notedSinceTakesWhatTheListGainedAfterTheRead() {
+        typealias Op = MessagesEngine.SettingsOp
+        let a = Op.pin("a", true), b = Op.mark("b", true), c = Op.hideMessage("c", "m", false), d = Op.hideMessage("c", "n", true)
+        #expect(Array(MessagesEngine.notedSince([a, b], now: [a, b, c])) == [c])
+        // `a` was written and left the front meanwhile.
+        #expect(Array(MessagesEngine.notedSince([a, b], now: [b, c, d])) == [c, d])
+        // Everything read was written: all of it is new.
+        #expect(Array(MessagesEngine.notedSince([a, b], now: [c])) == [c])
+        #expect(Array(MessagesEngine.notedSince([], now: [c, d])) == [c, d])
+        #expect(MessagesEngine.notedSince([a, b], now: [a, b]).isEmpty)
     }
 
     @Test func aHideAgainOnAFullRecordKeepsTheMark() {
@@ -103,10 +214,10 @@ import Testing
         await pair.ben.engine.keepOverflow([.hideMessage(c, first, true)], missingFrom: ["hidden": [String: Any]()])
         let store = try #require(await pair.ben.engine.store)
         #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [first]) } == 1)
-        await pair.ben.engine.applySettings(["hidden": [String: Any]()])
+        await pair.ben.engine.applySettings(["hidden": [String: Any]()], pendingSeen: [])
         #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == first }?.isHidden == true)
         // Another phone marks it too, with room: the mark is the account's now.
-        await pair.ben.engine.applySettings(["hidden": [c: [first]]])
+        await pair.ben.engine.applySettings(["hidden": [c: [first]]], pendingSeen: [])
         #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [first]) } == 0)
         await pair.stop()
     }
@@ -125,7 +236,7 @@ import Testing
         let localOnly = try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [first]) }
         #expect(localOnly == 1)
         // A record from the account keeps it.
-        await pair.ben.engine.applySettings(["hidden": [String: Any]()])
+        await pair.ben.engine.applySettings(["hidden": [String: Any]()], pendingSeen: [])
         #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == first }?.isHidden == true)
         await pair.stop()
     }

@@ -689,8 +689,10 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         let tags: [String]
         do {
             tags = try fm.contentsOfDirectory(atPath: photosURL.path)
-        } catch {
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             // Only a folder confirmed absent is done; any other failure is retried.
+            return
+        } catch {
             if Self.isFileNotFoundError(error) { return }
             throw SignOutDeleteError.readFailed
         }

@@ -290,6 +290,20 @@ import Testing
         #expect(env.recordStore.record(for: "k1")?.rev == rev)
     }
 
+    /// No photo was ever written (no photos folder): Sign Out still completes.
+    @Test func signOutWithNoPhotoFolderCompletes() async throws {
+        let dir = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "countdowns.json")
+        let store = SystemCountdownRecordStore(url: url)
+        try await store.write(revCounter: 1, records: ["k1": Self.content(tag: "tagA", key: "k1", photo: nil)])
+        #expect(!FileManager.default.fileExists(atPath: try #require(store.photosURL).path))
+        try await store.removeRecordsForSignOut(signOutTag: "tagA", keepingAccountTag: nil)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        // And with no records file either.
+        try await store.removeRecordsForSignOut(signOutTag: "tagA", keepingAccountTag: nil)
+    }
+
     /// A photo left behind with no record (a crash between files) still leaves at sign-out.
     @Test func signOutRemovesAnOrphanPhotoWithNoRecordsFile() async throws {
         let dir = try Self.folder()

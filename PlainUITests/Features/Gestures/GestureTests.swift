@@ -220,8 +220,7 @@ final class GestureTests: XCTestCase {
         app.go(to: server.address("/a"), heading: "Page A")
         try newTabWithKeys(app, to: "/b", heading: "Page B")
 
-        let tabs = app.buttons["tabs"].firstMatch
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let closeAll = app.buttons["menu.closeAllTabs"]
         XCTAssertTrue(closeAll.waitFor(timeout: 3), "Close All is in the tabs menu")
         XCTAssertEqual(closeAll.label, "Close All 2 Tabs")
@@ -332,9 +331,7 @@ final class GestureTests: XCTestCase {
         let app = try launch(["-PlainTestSummaries", "-PlainInMemoryStore"])
         try XCTSkipUnless(app.windows.firstMatch.frame.width >= 750, "two panes don't fit this screen upright")
         app.go(to: server.address("/pinch-article"), heading: "Pinch Article")
-        let tabs = app.buttons["tabs"].firstMatch
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3), "New Tab is in the tabs menu")
         newTab.tap()
@@ -349,7 +346,7 @@ final class GestureTests: XCTestCase {
         let first = app.webViews.staticTexts["Pinch Article"]
         let second = app.webViews.staticTexts["The Quiet Page"]
         wait({ first.exists && second.exists && first.frame.maxX <= second.frame.minX }, timeout: 10, "the two pages side by side")
-        wait({ (pill.value as? String)?.hasSuffix("/article") == true }, "the second pane has the focus")
+        wait({ pill.addressShown?.hasSuffix("/article") == true }, "the second pane has the focus")
         // Reader's check of both pages.
         pause(1.5)
         return app
@@ -362,7 +359,7 @@ final class GestureTests: XCTestCase {
         let app = try launchSplitOfTwoArticles()
         app.webViews.staticTexts["Pinch Article"].tap()
         let pill = app.buttons["addressPill"].firstMatch
-        wait({ (pill.value as? String)?.hasSuffix("/pinch-article") == true }, "the tapped pane has the focus")
+        wait({ pill.addressShown?.hasSuffix("/pinch-article") == true }, "the tapped pane has the focus")
         let area = app.webViews.images["Pinch area"]
         XCTAssertTrue(area.waitFor(timeout: 3))
         XCTAssertLessThan(area.frame.maxX, app.windows.firstMatch.frame.midX + 40, "the pinch area is in the first pane")
@@ -420,7 +417,7 @@ final class GestureTests: XCTestCase {
         )
         app.waitForPage("Opener Page")
         XCTAssertTrue(app.webViews.links["Open B in a new tab"].isHittable, "the opener takes touches at once")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let one = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1 tab"), object: gallery)
@@ -462,9 +459,7 @@ final class GestureTests: XCTestCase {
             app.waitForPage("Page A")
         }
         // Two tabs, the second on screen: the previous tab is a swipe to the left on the bar.
-        let tabs = app.buttons["tabs"].firstMatch
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()

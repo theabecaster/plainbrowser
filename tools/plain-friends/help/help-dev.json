@@ -587,7 +587,7 @@
     "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (lo normal), After 1 Week o Never."
    },
    "body": {
-    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold Tabs, then Archived Tabs.",
+    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs.",
     "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (lo normal), After 1 Week o Never."
    },
    "changed": []
@@ -656,12 +656,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold Tabs, then Archived Tabs, and tap one to open it again.",
-    "es": "Las pestañas que no abres en un día pasan al archivo (puedes elegir más tiempo). Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
+    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.",
+    "es": "Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "body": {
-    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold Tabs, then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete.",
-    "es": "Las pestañas que no abres en un día pasan al archivo (puedes elegir más tiempo). Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
+    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete.",
+    "es": "Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "changed": []
   },
@@ -1268,8 +1268,8 @@
     ]
    },
    "context": {
-    "en": "Tabs button menu: close one tab, the others, or all of them at once.",
-    "es": "Menú del botón Tabs: cierra una pestaña, las demás o todas a la vez."
+    "en": "Tabs menu: close one tab, the others, or all of them at once.",
+    "es": "Menú de pestañas: cierra una pestaña, las demás o todas a la vez."
    },
    "asks": {
     "en": [
@@ -1295,12 +1295,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Touch and hold Tabs, then Close All (it names the count, like Close All 5 Tabs). Plain asks first. Then a notice says Tabs closed, and Reopen brings them back.",
-    "es": "Mantén pulsado Tabs y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera. Para cerrar solo la pestaña actual, mantén pulsado Tabs y toca Close Tab. En el selector, mantén pulsada una tarjeta para ver su menú."
+    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then Close All (it names the count, like Close All 5 Tabs). Plain asks first. Then a notice says Tabs closed, and Reopen brings them back.",
+    "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera. Para cerrar solo la pestaña actual, mantenlo pulsado igual y toca Close Tab. En el selector, mantén pulsada una tarjeta para ver su menú."
    },
    "body": {
-    "en": "Touch and hold Tabs, then Close All (it names the count, like Close All 5 Tabs). Plain asks first. Then a notice says Tabs closed, and Reopen brings them back.\n\nThe tab switcher's More has Close All Tabs too (Close All Private Tabs in the private list). To keep the tab you're on, pick Close Other Tabs (it says how many) in the same menu.\n\nTo close only the tab you're on, touch and hold Tabs, then Close Tab. In the tab switcher, touch and hold a card for Open in Other Pane, Copy Link, Share, Close Tab and Close Other Tabs (it says how many).",
-    "es": "Mantén pulsado Tabs y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera. Para cerrar solo la pestaña actual, mantén pulsado Tabs y toca Close Tab. En el selector, mantén pulsada una tarjeta para ver su menú."
+    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then Close All (it names the count, like Close All 5 Tabs). Plain asks first. Then a notice says Tabs closed, and Reopen brings them back.\n\nThe tab switcher's More has Close All Tabs too (Close All Private Tabs in the private list). To keep the tab you're on, pick Close Other Tabs (it says how many) in the same menu.\n\nTo close only the tab you're on, hold it the same way, then Close Tab. In the tab switcher, touch and hold a card for Open in Other Pane, Copy Link, Share, Close Tab and Close Other Tabs (it says how many).",
+    "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera. Para cerrar solo la pestaña actual, mantenlo pulsado igual y toca Close Tab. En el selector, mantén pulsada una tarjeta para ver su menú."
    },
    "changed": []
   },
@@ -2820,7 +2820,7 @@
     "es": "Sí, con iCloud activado para Plain: tus favoritos, lista de lectura, perfiles, el último mes de historial y tus pestañas abiertas se sincronizan. On Other Devices también está en More del selector de pestañas."
    },
    "body": {
-    "en": "Yes, with iCloud on for Plain: your favorites, reading list, profiles, the last month of history and your open tabs sync through your own iCloud account.\n\nAnother device's tabs are under On Other Devices: touch and hold Tabs. Private tabs never sync. Plain has no switch for it: turn iCloud off for Plain in your iPhone's Settings app.\n\nOn Other Devices is also in the tab switcher's More. Tap a page to open it in a new tab here. If Plain says iCloud is full, see iCloud is full, so Plain can't sync.",
+    "en": "Yes, with iCloud on for Plain: your favorites, reading list, profiles, the last month of history and your open tabs sync through your own iCloud account.\n\nAnother device's tabs are under On Other Devices: touch and hold More (Tabs on iPad and the unfolded Duo). Private tabs never sync. Plain has no switch for it: turn iCloud off for Plain in your iPhone's Settings app.\n\nOn Other Devices is also in the tab switcher's More. Tap a page to open it in a new tab here. If Plain says iCloud is full, see iCloud is full, so Plain can't sync.",
     "es": "Sí, con iCloud activado para Plain: tus favoritos, lista de lectura, perfiles, el último mes de historial y tus pestañas abiertas se sincronizan. On Other Devices también está en More del selector de pestañas."
    },
    "changed": []
@@ -3739,12 +3739,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places.",
-    "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. Arriba están Back, Forward, Copy Link y Reload; luego lo que puedes hacer con la página, y abajo History, Reading List, Favorites y Settings."
+    "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places. On iPhone, touch and hold More for the tabs menu.",
+    "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. En el iPhone, mantén pulsado More para el menú de pestañas. Arriba están Back, Forward, Copy Link y Reload; luego lo que puedes hacer con la página, y abajo History, Reading List, Favorites y Settings."
    },
    "body": {
-    "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places.\n\nAt the top: Back, Forward, the site's name, Copy Link and Reload. Then Find, Reader, Summarize or Translate, and Share. Then Favorite, Read Later, Send and Comments; Listen to Page, Site Settings and, on a PDF, Save PDF to Files. Below: Leave Private on a private tab, Downloads while one is listed, and New Tab on iPhone. Last come History, Reading List, Favorites and Settings. Each shows only where it works.",
-    "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. Arriba están Back, Forward, Copy Link y Reload; luego lo que puedes hacer con la página, y abajo History, Reading List, Favorites y Settings."
+    "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places. On iPhone, touch and hold More for the tabs menu.\n\nAt the top: Back, Forward, the site's name, Copy Link and Reload. Then Find, Reader, Summarize or Translate, and Share. Then Favorite, Read Later, Send and Comments; Listen to Page, Site Settings and, on a PDF, Save PDF to Files. Below: Leave Private on a private tab, Downloads while one is listed, and New Tab and All Tabs on iPhone. Last come History, Reading List, Favorites and Settings. Each shows only where it works.",
+    "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. En el iPhone, mantén pulsado More para el menú de pestañas. Arriba están Back, Forward, Copy Link y Reload; luego lo que puedes hacer con la página, y abajo History, Reading List, Favorites y Settings."
    },
    "changed": []
   },
@@ -3933,12 +3933,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.",
-    "es": "Mantén pulsado Tabs y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More. En iPad y en el Duo abierto la barra tiene un botón +. En el selector de pestañas, toca +."
+    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.",
+    "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More. En iPad y en el Duo abierto la barra tiene un botón +. En el selector de pestañas, toca +."
    },
    "body": {
-    "en": "Touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.\n\nTyping an address over a page opens it in the same tab.\n\nOn iPad and the unfolded Duo the bar has a + button for it. In the tab switcher, tap +.",
-    "es": "Mantén pulsado Tabs y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More. En iPad y en el Duo abierto la barra tiene un botón +. En el selector de pestañas, toca +."
+    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.\n\nTyping an address over a page opens it in the same tab.\n\nOn iPad and the unfolded Duo the bar has a + button for it. In the tab switcher, tap +.",
+    "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More. En iPad y en el Duo abierto la barra tiene un botón +. En el selector de pestañas, toca +."
    },
    "changed": []
   },
@@ -5754,12 +5754,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Touch and hold Tabs, then New Private Tab. Or open your tabs and tap Private at the top.",
-    "es": "Mantén pulsado Tabs y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas. En la pantalla de inicio de una pestaña nueva, toca Private Tab. Para abrir un enlace en privado, mantenlo pulsado y toca Open in Private Tab."
+    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then New Private Tab. Or open your tabs and tap Private at the top.",
+    "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas. En la pantalla de inicio de una pestaña nueva, toca Private Tab."
    },
    "body": {
-    "en": "Touch and hold Tabs, then New Private Tab. Or open your tabs and tap Private at the top.\n\nPlain keeps no history of private tabs, and their site data goes when they close. When you leave Plain, private tabs lock and say Private Browsing is Locked. Tap Unlock with Face ID (or Touch ID, or Optic ID, as your iPhone has). Your passcode works too. There's no setting for the lock. Leave Private takes you back.\n\nOn a new tab's start screen, tap Private Tab. To open a link privately, touch and hold it and tap Open in Private Tab; that shows only in regular tabs. On a private tab's start screen, Leave Private goes back.",
-    "es": "Mantén pulsado Tabs y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas. En la pantalla de inicio de una pestaña nueva, toca Private Tab. Para abrir un enlace en privado, mantenlo pulsado y toca Open in Private Tab."
+    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then New Private Tab. Or open your tabs and tap Private at the top.\n\nPlain keeps no history of private tabs, and their site data goes when they close. When you leave Plain, private tabs lock and say Private Browsing is Locked. Tap Unlock with Face ID (or Touch ID, or Optic ID, as your iPhone has). Your passcode works too. There's no setting for the lock. Leave Private takes you back.\n\nOn a new tab's start screen, tap Private Tab. To open a link privately, touch and hold it and tap Open in Private Tab; that shows only in regular tabs. On a private tab's start screen, Leave Private goes back.",
+    "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas. En la pantalla de inicio de una pestaña nueva, toca Private Tab."
    },
    "changed": []
   },
@@ -6294,12 +6294,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Right after you close a tab, a notice says Tab closed. Tap Reopen in it. Later, touch and hold Tabs, then Reopen Closed Tab.",
-    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado Tabs y toca Reopen Closed Tab. También: Reopen Tab en la pantalla de inicio, o la fila de la pestaña cerrada al tocar la barra de direcciones."
+    "en": "Right after you close a tab, a notice says Tab closed. Tap Reopen in it. Later, touch and hold More (Tabs on iPad and the unfolded Duo), then Reopen Closed Tab.",
+    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Reopen Closed Tab. También: Reopen Tab en la pantalla de inicio, o la fila de la pestaña cerrada al tocar la barra de direcciones."
    },
    "body": {
-    "en": "Right after you close a tab, a notice says Tab closed. Tap Reopen in it. Later, touch and hold Tabs, then Reopen Closed Tab.\n\nPrivate tabs don't come back once closed.\n\nOn a new tab's start screen, tap Reopen Tab. Or tap the address bar: a closed tab shows as a row with a back arrow and its name. Tap it to bring it back.",
-    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado Tabs y toca Reopen Closed Tab. También: Reopen Tab en la pantalla de inicio, o la fila de la pestaña cerrada al tocar la barra de direcciones."
+    "en": "Right after you close a tab, a notice says Tab closed. Tap Reopen in it. Later, touch and hold More (Tabs on iPad and the unfolded Duo), then Reopen Closed Tab.\n\nPrivate tabs don't come back once closed.\n\nOn a new tab's start screen, tap Reopen Tab. Or tap the address bar: a closed tab shows as a row with a back arrow and its name. Tap it to bring it back.",
+    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Reopen Closed Tab. También: Reopen Tab en la pantalla de inicio, o la fila de la pestaña cerrada al tocar la barra de direcciones."
    },
    "changed": []
   },
@@ -7790,7 +7790,7 @@
     "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha la opción está atenuada. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan."
    },
    "body": {
-    "en": "In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.\n\nIn a narrow window the row is dimmed: This screen is too narrow for a tab list. Your tabs are then one swipe up on the address bar, or a tap on Tabs.\n\nAbove: touch and hold a tab for Open in Other Pane (only where two pages fit) or Close Tab.\n\nLeft or Right: the sidebar has New Tab, Private, All Tabs and More. In Private, New Tab reads New Private Tab. Show Titles or Hide Titles switches the names. Tap Hide Sidebar in the bar to put it away, and Show Sidebar to bring it back.",
+    "en": "In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.\n\nIn a narrow window the row is dimmed: This screen is too narrow for a tab list. Your tabs are then one swipe up on the address bar, or a tap on Tabs where the bar has it.\n\nAbove: touch and hold a tab for Open in Other Pane (only where two pages fit) or Close Tab.\n\nLeft or Right: the sidebar has New Tab, Private, All Tabs and More. In Private, New Tab reads New Private Tab. Show Titles or Hide Titles switches the names. Tap Hide Sidebar in the bar to put it away, and Show Sidebar to bring it back.",
     "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha la opción está atenuada. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan."
    },
    "changed": []
@@ -7849,8 +7849,8 @@
     ]
    },
    "context": {
-    "en": "Tabs button: see all your open pages and close or find them.",
-    "es": "Botón Tabs: ve todas tus páginas abiertas, ciérralas o búscalas."
+    "en": "Tab switcher: see all your open pages and close or find them.",
+    "es": "Selector de pestañas: ve todas tus páginas abiertas, ciérralas o búscalas."
    },
    "asks": {
     "en": [
@@ -7876,27 +7876,29 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Tap Tabs (the two squares in the bar), or swipe up on the address bar. To close a tab there, swipe its card up or tap its ×.",
-    "es": "Toca Tabs (los dos cuadrados) o desliza hacia arriba la barra de direcciones. Para cerrar una pestaña, desliza su tarjeta hacia arriba. More › Search Tabs busca por título o dirección. Mantén pulsada una tarjeta para ver su menú."
+    "en": "Swipe up on the address bar. On iPhone, More also has All Tabs; on iPad and the unfolded Duo, tap Tabs (the two squares in the bar). To close a tab there, swipe its card up or tap its ×.",
+    "es": "Desliza hacia arriba la barra de direcciones. En el iPhone, More también tiene All Tabs; en iPad y en el Duo abierto, toca Tabs (los dos cuadrados). Para cerrar una pestaña, desliza su tarjeta hacia arriba. More › Search Tabs busca por título o dirección. Mantén pulsada una tarjeta para ver su menú."
    },
    "body": {
-    "en": "Tap Tabs (the two squares in the bar), or swipe up on the address bar. To close a tab there, swipe its card up or tap its ×.\n\nSwipe the address bar left or right to go to the next tab. The switcher's More has Search Tabs, Reopen Closed Tab, Archived Tabs, On Other Devices and Close All Tabs.\n\nTouch and hold Tabs for Previous Tab, Next Tab and Show All Tabs. In the switcher, More › Search Tabs lets you type part of a tab's title or address. Touch and hold a card for its own menu.",
-    "es": "Toca Tabs (los dos cuadrados) o desliza hacia arriba la barra de direcciones. Para cerrar una pestaña, desliza su tarjeta hacia arriba. More › Search Tabs busca por título o dirección. Mantén pulsada una tarjeta para ver su menú."
+    "en": "Swipe up on the address bar. On iPhone, More also has All Tabs; on iPad and the unfolded Duo, tap Tabs (the two squares in the bar). To close a tab there, swipe its card up or tap its ×.\n\nSwipe the address bar left or right to go to the next tab. The switcher's More has Search Tabs, Reopen Closed Tab, Archived Tabs, On Other Devices and Close All Tabs.\n\nTouch and hold More (Tabs on iPad and the unfolded Duo) for Previous Tab, Next Tab and Show All Tabs. In the switcher, More › Search Tabs lets you type part of a tab's title or address. Touch and hold a card for its own menu.",
+    "es": "Desliza hacia arriba la barra de direcciones. En el iPhone, More también tiene All Tabs; en iPad y en el Duo abierto, toca Tabs (los dos cuadrados). Para cerrar una pestaña, desliza su tarjeta hacia arriba. More › Search Tabs busca por título o dirección. Mantén pulsada una tarjeta para ver su menú."
    },
    "changed": []
   },
   {
    "id": "tabs-menu",
-   "title": "The Tabs button's menu",
+   "title": "The tabs menu",
    "titles": {
-    "en": "The Tabs button's menu",
-    "es": "El menú del botón Tabs"
+    "en": "The tabs menu",
+    "es": "El menú de pestañas"
    },
    "keys": {
     "en": [
      "tabs menu",
      "hold tabs",
      "long press tabs",
+     "hold more",
+     "long press more",
      "previous tab",
      "next tab",
      "show all tabs",
@@ -7919,6 +7921,7 @@
     "es": [
      "menú de pestañas",
      "mantener pulsado pestañas",
+     "mantener pulsado more",
      "pestaña anterior",
      "pestaña siguiente",
      "cerrar pestaña",
@@ -7933,8 +7936,8 @@
     ]
    },
    "context": {
-    "en": "Touch and hold Tabs: shortcuts for new, previous, next and close.",
-    "es": "Mantén presionado Tabs: atajos para nueva, anterior, siguiente y cerrar."
+    "en": "Touch and hold More (Tabs on iPad): shortcuts for new, previous, next and close.",
+    "es": "Mantén presionado More (Tabs en iPad): atajos para nueva, anterior, siguiente y cerrar."
    },
    "asks": {
     "en": [
@@ -7960,12 +7963,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Touch and hold Tabs in the bar. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close Other Tabs (it says how many) and Close All.",
-    "es": "Mantén pulsado Tabs en la barra. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close Other Tabs y Close All. Close Tab cierra la pestaña en la que estás."
+    "en": "Touch and hold More in the bar on iPhone, or Tabs on iPad and the unfolded Duo. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close Other Tabs (it says how many) and Close All.",
+    "es": "Mantén pulsado More en la barra del iPhone, o Tabs en iPad y en el Duo abierto. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close Other Tabs y Close All. Close Tab cierra la pestaña en la que estás."
    },
    "body": {
-    "en": "Touch and hold Tabs in the bar. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close Other Tabs (it says how many) and Close All.\n\nPrevious Tab and Next Tab do what swiping the address bar right or left does. Show All Tabs is the same as swiping up on the bar. Close Tab closes the tab you're on.\n\nTabs from your other devices are listed under On Other Devices. Each item shows only where it works.",
-    "es": "Mantén pulsado Tabs en la barra. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close Other Tabs y Close All. Close Tab cierra la pestaña en la que estás."
+    "en": "Touch and hold More in the bar on iPhone, or Tabs on iPad and the unfolded Duo. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close Other Tabs (it says how many) and Close All.\n\nPrevious Tab and Next Tab do what swiping the address bar right or left does. Show All Tabs is the same as swiping up on the bar. Close Tab closes the tab you're on.\n\nTabs from your other devices are listed under On Other Devices. Each item shows only where it works.",
+    "es": "Mantén pulsado More en la barra del iPhone, o Tabs en iPad y en el Duo abierto. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close Other Tabs y Close All. Close Tab cierra la pestaña en la que estás."
    },
    "changed": []
   },

@@ -24,7 +24,7 @@ final class ProfilesTests: XCTestCase {
 
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         return gallery
@@ -182,7 +182,7 @@ final class ProfilesTests: XCTestCase {
     }()
 
     private func tabsValue(_ app: XCUIApplication) -> String {
-        app.buttons["tabs"].firstMatch.value as? String ?? ""
+        app.barTabCount()
     }
 
     private func card(_ gallery: XCUIElement, _ title: String) -> XCUIElement {

@@ -31,7 +31,10 @@ control Every bar control | Collapsed pill - how it looks or moves, not somethin
 control The phone bar | Back - Back and Forward need no help article
 control The phone bar | Forward - Back and Forward need no help article
 control The phone bar | While a finger is on the bar - how it looks or moves, not something a person asks about
-control The phone bar | Tabs, More = tab-switcher, more-menu
+control The phone bar | Messages, More = messages, more-menu
+control The phone bar | The grabber = tab-switcher
+control The phone bar | More's hold = tabs-menu
+control The phone bar | The taught swipe up = tab-switcher
 control The phone bar | New Tab = new-tab
 control The phone bar | The pill - how it looks or moves, not something a person asks about
 control The phone bar | A host too long for the pill - how it looks or moves, not something a person asks about
@@ -39,6 +42,7 @@ control The phone bar | Gestures, haptics = tab-switcher
 control The phone bar | VoiceOver - VoiceOver and layout detail; no question of its own
 control The phone bar | Start - how it looks or moves, not something a person asks about
 control 4. The page sheet | Reload - Reload needs no help article
+control 4. The page sheet | Show All Tabs = tab-switcher
 control 4. The page sheet | Find on Page = find-on-page
 control 4. The page sheet | Show / Hide Reader = reader
 control 4. The page sheet | Summarize Page = summarize

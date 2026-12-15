@@ -283,6 +283,20 @@ extension XCUIApplication {
         #endif
     }
 
+    /// Ends the app so its next launch opens to the last tab, as a person's would: it leaves the
+    /// foreground first (`leaveForAnotherApp`), which writes the launch hint and its picture, and
+    /// only then is terminated. `terminate()` alone kills it in the foreground with no hint, and
+    /// the next launch opens to search with the keyboard up over the last page (`LaunchRules`).
+    func terminateKeepingLastTab() {
+        Self.leaveForAnotherApp()
+        _ = wait(for: .runningBackground, timeout: 5)
+        // The picture's snapshot (`LaunchMemory.snapshotTimeout`, 2 s) and its write. The sleep
+        // stays on purpose: the write has no sign the runner can read, and the product's own
+        // limit bounds it (docs/testing.md, "A product's own time limit is a deadline too").
+        Thread.sleep(forTimeInterval: 3)
+        terminate()
+    }
+
     /// Waits until the app reports its database open, migrated and attached: the isolation
     /// marker's value gains `store:ready`. Reads the marker only and drives no UI, so it holds in
     /// every layout.
@@ -412,7 +426,7 @@ extension XCUIApplication {
             buttons["newTab"].firstMatch.press(forDuration: 1)
             item = buttons[toPrivate ? "newTabMenu.private" : "newTabMenu.regular"]
         } else {
-            buttons["tabs"].firstMatch.press(forDuration: 1)
+            openTabsMenu()
             item = buttons[toPrivate ? "menu.newPrivateTab" : "menu.newTab"]
         }
         XCTAssertTrue(item.waitFor(timeout: 3), "the other kind of tab is offered", file: file, line: line)

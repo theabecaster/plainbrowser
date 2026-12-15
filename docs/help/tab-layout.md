@@ -11,7 +11,7 @@ changed: {}
 ---
 In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.
 
-In a narrow window the row is dimmed: This screen is too narrow for a tab list. Your tabs are then one swipe up on the address bar, or a tap on Tabs.
+In a narrow window the row is dimmed: This screen is too narrow for a tab list. Your tabs are then one swipe up on the address bar, or a tap on Tabs where the bar has it.
 
 Above: touch and hold a tab for Open in Other Pane (only where two pages fit) or Close Tab.
 

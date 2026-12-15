@@ -46,6 +46,34 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Delete my copy too (owner, 2026-12-10):** when a person deletes the Plain Team chat, Plain Team deletes its copy too: the reading log, the AI thread and the device details kept with it, at once. Its backup may hold them up to 7 days longer, as the account-delete sentence says. Blocking alone deletes nothing. Built on branch `tfd-forget` (docs/decisions.md, "Deleting the Plain Team chat deletes Plain Team's copy"). The privacy sentence about deleting the chat awaits his approval: docs/research/team-assistant-next.md §3, draft 5.
 - **Embeddings retrieval, on dev first (owner, 2026-12-10):** approved "Yes, on dev first", behind PLAIN_TEAM_RETRIEVAL=bm25|embed. Dev uses embed; production stays bm25 until he sees the fresh-set number. The cost counts inside the existing dev limit. A fresh, unseen set of at least 300 questions, locked by hash, is measured once at the end. docs/decisions.md, "Plain Team's retrieval".
 - **The assistant knows the whole app (owner, 2026-12-10):** "the assistant must know details about the UI and functionality of the app and answer users questions properly on how to use the app etc plus all the other features i asked you for the assistant". This means: the help covers every user-facing feature and screen of the current app (where each thing is, the exact control names, the steps), mapped from the code; retrieval is measured (the needed article is among the 3 sent) and gated; and every feature gets "how do I" and "where is" eval cases in English and Spanish. Being built on branch `team-friend-design`.
+- **The bottom bar on regular iPhones feels overloaded (owner, 2026-12-11):** "on regular non duo
+  devices the bottom bar seems to overloaded, needs a redesign to feel more plain, but i also don't
+  want to remove the messages as i think that a major feature that needs a way to go into it easy,
+  so i like it down there. maybe the tab switcher toggle since you can already go by swiping up the
+  bar, but that also needs to somehow be designed to be intuitive, i showed it to a friend and he
+  had no idea swiping the bar would open the tab switcher. do this and beware some work was done
+  recently to fix that animation transition for that bar on those phones so do not break it with
+  the redesign ensure it is smooth at all times, look at git if you want or the lane that takes
+  care of it to not make the same mistakes that caused the issue that was fixed, also don't regress
+  the experience on the duo outer and inner screens or ipad (any other screen type)." The owner
+  picked variant B (2026-12-11): "b with the grabber in the bar and no tab count while in the
+  regular website". In progress on branch `phone-bar-plain-b`: Tabs leaves the phone bar (Back,
+  the pill, Messages, More), on pages and Start; a small grabber inside the pill's glass is the
+  visible sign that the bar pulls up to the switcher (it draws only, no band, no page given up);
+  no tab count is drawn (VoiceOver hears it on the address); More's hold is the tabs menu; the
+  page sheet gets Show All Tabs beside New Tab; the page answers the swipe up from its first
+  points; a quiet taught motion shows the swipe at most three times, right after you open
+  another tab, never after a swipe. The Duo's screens, regular iPad windows and the sidebar
+  layouts are unchanged (docs/decisions.md, "The phone bar's grabber").
+  Left for later (Codex, 2026-12-15, polish): `PhoneBarGrabberTests` checks the bar log's
+  lift/rest pairing, not the page's drawn transform; `PillGrabberTests` sets the grabber's fade
+  itself instead of driving it through the bar's collapse.
+  Owed capture (2026-12-15): matrix row `ipad-pro-third` (the compact iPad window that keeps the
+  phone bar and the grabber) did not capture on test Mac 1, on B or on dev: "the window is
+  (1376.0, 1032.0), not the matrix row's (440.0, 980.0): its shots would show another layout"
+  (IsolatedApplication.swift:250; the resize to 440x980 did not take). Rerun
+  `scripts/matrix.sh --rows ipad-pro-third` with `CaptureTests` and `GrabberCaptureTests` once the
+  window resize works. Row `duo-inner` captured on both sides: the Duo's bar is dev's.
 
 - **Countdown replace: the Live Activity should change in place (owner, 2026-12-15; split out of
   lane `fix-countdown-blocked-state`):** "if you send a new message with a countdown and you had

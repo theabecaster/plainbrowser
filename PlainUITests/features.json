@@ -109,10 +109,18 @@
         "Packages/PlainKit/Sources/ShellUI/ShellToast.swift",
         "Packages/PlainKit/Sources/ShellUI/MenuReportingButton.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TopWalk.swift",
+        "Packages/PlainKit/Sources/ShellUI/PillGrabber.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Grabber.swift",
+        "Packages/PlainKit/Sources/ShellUI/SwitcherHint.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserRootView.swift",
+        "Packages/PlainKit/Sources/BrowserCore/SwitcherHintRecord.swift",
+        "Packages/PlainKit/Sources/PerfSignposts/Signposts+PhoneBar.swift",
         "Packages/PlainKit/Sources/BrowserCore/ControlRules.swift"
       ],
       "classes": [
         "ShellTests",
+        "PhoneBarGrabberTests",
+        "GrabberCaptureTests",
         "StateRulesTests",
         "HapticsTests",
         "WindowControlsTests",
@@ -409,7 +417,8 @@
       ],
       "classes": [
         "WebContentTests",
-        "IframeLinkMenuTests"
+        "IframeLinkMenuTests",
+        "RelaunchLinkHoldTests"
       ]
     },
     "blocking": {

@@ -381,7 +381,9 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         guard let tab, let pool else { return nil }
-        return pool.openChild(configuration: configuration, from: tab)
+        return pool.openChild(
+            configuration: configuration, from: tab, byLinkTap: navigationAction.navigationType == .linkActivated
+        )
     }
 
     func webViewDidClose(_ webView: WKWebView) {
@@ -396,6 +398,16 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     ) async -> UIContextMenuConfiguration? {
         guard let tab, let pool else { return nil }
         return await pool.contextMenuConfiguration(for: elementInfo.linkURL, in: tab)
+    }
+
+    func webView(_ webView: WKWebView, contextMenuWillPresentForElement elementInfo: WKContextMenuElementInfo) {
+        guard let tab, let pool else { return }
+        pool.host?.tab(tab, linkMenuShown: true)
+    }
+
+    func webView(_ webView: WKWebView, contextMenuDidEndForElement elementInfo: WKContextMenuElementInfo) {
+        guard let tab, let pool else { return }
+        pool.host?.tab(tab, linkMenuShown: false)
     }
 
     func webView(

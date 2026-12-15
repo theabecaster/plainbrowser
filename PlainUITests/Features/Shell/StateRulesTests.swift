@@ -94,7 +94,7 @@ final class StateRulesTests: XCTestCase {
     private func openSwitcherFromTheBar(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         if barIsOnTop(app) {
             swipeUpOpensNothing(app, "a top bar has no swipe up", file: file, line: line)
-            app.buttons["tabs"].tap()
+            app.openSwitcher()
         } else {
             app.buttons["addressPill"].swipeUp(velocity: .fast)
         }
@@ -102,9 +102,7 @@ final class StateRulesTests: XCTestCase {
 
     /// Picks an item from the tabs slot's long-press menu.
     private func tabsMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2), file: file, line: line)
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu(file: file, line: line)
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
         XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu", file: file, line: line)
         action.tap()
@@ -173,7 +171,7 @@ final class StateRulesTests: XCTestCase {
         let app = try launch()
         closeSearch(app)
         XCTAssertTrue(app.otherElements["emptyTab"].exists || app.buttons["start.privateTab"].exists)
-        XCTAssertFalse(app.buttons["tabs"].exists, "nothing to switch to and already in a new tab")
+        XCTAssertFalse(app.tabsButton.exists, "nothing to switch to and already in a new tab")
         if barIsOnTop(app) {
             for name in ["back", "forward"] {
                 let button = app.buttons[name]
@@ -227,7 +225,8 @@ final class StateRulesTests: XCTestCase {
 
         // The row on screen, left to right. VoiceOver's own order is not readable here: the test
         // tree lists the pill before Back, and VoiceOver sorts by place (to check on a device).
-        let row = ["back", "forward", "addressPill", "tabs", "more"]
+        // Tabs is the grabber on the pill's top edge, not in the row (2026-12-11).
+        let row = ["back", "forward", "addressPill", "more"]
         let frames = row.map { app.buttons[$0].firstMatch.frame }
         for (left, right) in zip(frames, frames.dropFirst()) {
             XCTAssertLessThanOrEqual(left.maxX, right.minX + 1, "the row in order: \(row)")
@@ -281,6 +280,15 @@ final class StateRulesTests: XCTestCase {
         return Array(recent.suffix(max(0, min(after - before, recent.count))))
     }
 
+    /// Two tabs now: the slot is Tabs, or on the phone bar (no Tabs button) the address says so.
+    private func assertTwoTabs(_ app: XCUIApplication, phoneBar: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        if phoneBar {
+            XCTAssertEqual(app.barTabCount(), "2 tabs", "two tabs now", file: file, line: line)
+        } else {
+            XCTAssertEqual(app.tabsButton.label, "Tabs", "two tabs now", file: file, line: line)
+        }
+    }
+
     private func barLog(_ log: XCUIElement) -> (count: Int, recent: [String]) {
         let parts = (log.value as? String ?? "0").split(separator: " ", maxSplits: 1)
         let count = parts.first.flatMap { Int($0) } ?? 0
@@ -289,10 +297,11 @@ final class StateRulesTests: XCTestCase {
     }
 
     /// The phone bar (every iPhone but the Duo; owner, 2026-11-29): one row, Back, the pill, then
-    /// Tabs and More, with no "+" and no empty Forward slot. Forward joins Back's capsule while
-    /// there is somewhere forward, and only the pill's leading end moves for it: Back, Tabs and
-    /// More keep their frames. New Tab is the page sheet's first tab chip and the tabs menu's
-    /// first item.
+    /// Messages and More, with no "+" and no empty Forward slot; Tabs is the grabber inside the
+    /// pill (owner, 2026-12-11; lead, variant B), with no element of its own: the address carries
+    /// the tab count. Forward joins Back's capsule while there is somewhere forward, and only the
+    /// pill's leading end moves for it: Back and More keep their frames. New Tab is the page
+    /// sheet's first tab chip and the tabs menu's first item.
     func testPhoneBarIsOneRowAndForwardJoinsBack() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -300,7 +309,7 @@ final class StateRulesTests: XCTestCase {
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 3))
         let window = app.windows.firstMatch.frame
-        let back = app.buttons["back"].firstMatch, tabs = app.buttons["tabs"].firstMatch
+        let back = app.buttons["back"].firstMatch
         let pill = app.buttons["addressPill"], forward = app.buttons["forward"].firstMatch
         XCTAssertTrue(back.waitFor(timeout: 3))
         // The Duo keeps its own bars: the top bar (the pill high on a wide window), or the
@@ -313,15 +322,16 @@ final class StateRulesTests: XCTestCase {
         pause(0.8)
         XCTAssertFalse(app.buttons["newTab"].exists, "no + in the phone bar")
         XCTAssertFalse(forward.exists, "no Forward, and no slot for it, with nowhere forward")
-        let rest = (back: back.frame, pill: pill.frame, tabs: tabs.frame, more: more.frame)
-        for frame in [rest.back, rest.tabs, rest.more] {
+        let rest = (back: back.frame, pill: pill.frame, more: more.frame)
+        for frame in [rest.back, rest.more] {
             XCTAssertEqual(frame.midY, rest.pill.midY, accuracy: 2, "one row")
             XCTAssertGreaterThanOrEqual(frame.width, 44, "a 44 pt target")
             XCTAssertGreaterThanOrEqual(frame.height, 44, "a 44 pt target")
         }
         XCTAssertLessThan(rest.back.maxX, rest.pill.minX + 1, "Back, then the pill")
-        XCTAssertLessThan(rest.pill.maxX, rest.tabs.minX + 1, "the pill, then Tabs")
-        XCTAssertLessThan(rest.tabs.maxX, rest.more.minX + 1, "Tabs, then More")
+        XCTAssertLessThan(rest.pill.maxX, rest.more.minX + 1, "the pill, then More")
+        XCTAssertFalse(app.tabsButton.exists, "no Tabs button: the grabber in the pill stands for it")
+        XCTAssertTrue((pill.value as? String ?? "").hasSuffix("1 tab"), "the address carries the tab count")
         XCTAssertFalse(back.isEnabled, "Back stays, dimmed")
 
         // Somewhere forward: the link's page, then Back.
@@ -335,7 +345,6 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(pill.waitForStableFrame(), "the bar settled")
         XCTAssertTrue(forward.waitForStableFrame(), "Forward settled")
         XCTAssertEqual(back.frame, rest.back, "Back never moves")
-        XCTAssertEqual(tabs.frame, rest.tabs, "Tabs never moves")
         XCTAssertEqual(more.frame, rest.more, "More never moves")
         XCTAssertEqual(forward.frame.minX, rest.back.maxX, accuracy: 1, "Forward sits beside Back")
         XCTAssertGreaterThanOrEqual(forward.frame.width, 44)
@@ -351,19 +360,24 @@ final class StateRulesTests: XCTestCase {
         XCTAssertEqual(pill.frame, rest.pill, "the pill is back where it rested")
         XCTAssertEqual(back.frame, rest.back)
 
-        // New Tab's places without the "+": the page sheet's chip, first among the tab chips.
+        // New Tab's places without the "+": the page sheet's chip, first in the tabs' own row
+        // (New Tab, then Show All Tabs, where the grabber stands for Tabs), above the places.
         more.tap()
         let chip = app.buttons["more.newTab"]
         XCTAssertTrue(chip.waitFor(timeout: 3), "the page sheet has New Tab")
         XCTAssertEqual(chip.label, "New Tab")
-        XCTAssertLessThan(chip.frame.minX, app.buttons["menu.history"].frame.minX, "New Tab comes first")
+        let allTabs = app.buttons["more.allTabs"]
+        XCTAssertTrue(allTabs.exists, "the page sheet has Show All Tabs")
+        XCTAssertLessThan(chip.frame.minX, allTabs.frame.minX, "New Tab comes first")
+        XCTAssertEqual(chip.frame.midY, allTabs.frame.midY, accuracy: 2, "one row")
+        XCTAssertLessThan(chip.frame.maxY, app.buttons["menu.history"].frame.minY, "the tabs' row above the places")
         chip.tap()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 3), "the chip opens a new tab with its field")
         app.submit(server.address("/c"))
         app.waitForPage("Page C")
-        // And the tabs menu's first item.
-        tabs.press(forDuration: 1)
+        // And the tabs menu's first item: More's hold, where the grabber in the pill stands for Tabs.
+        more.press(forDuration: 1)
         XCTAssertTrue(app.buttons["menu.newTab"].waitFor(timeout: 3), "the tabs menu has New Tab")
         XCTAssertLessThan(app.buttons["menu.newTab"].frame.minY, app.buttons["menu.newPrivateTab"].frame.minY, "first in the menu")
     }
@@ -392,7 +406,10 @@ final class StateRulesTests: XCTestCase {
         // The Duo's outer screen: the system's vertical bar holds the buttons, the row the pill.
         try XCTSkipIf(order == ["address"], "the system's vertical bar orders its own buttons")
         let newTab = order.contains("newTab") ? ["newTab"] : []
-        XCTAssertEqual(order, ["back", "forward", "address", "tabs"] + newTab + ["more"], "VoiceOver's order: \(order)")
+        // The phone bar has no Tabs element: the grabber in the pill draws only (the address
+        // carries the tab count).
+        let tabs = order.contains("tabs") ? ["tabs"] : []
+        XCTAssertEqual(order, ["back", "forward", "address"] + tabs + newTab + ["more"], "VoiceOver's order: \(order)")
     }
 
     /// One page tab: the slot is Tabs, and a tap opens the switcher the swipe up opens, with the
@@ -401,9 +418,13 @@ final class StateRulesTests: XCTestCase {
         let app = try launch()
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        XCTAssertEqual(tabs.label, "Tabs")
+        // The phone bar has no Tabs button (the grabber in the pill stands for it): its way in is
+        // the page sheet's Show All Tabs (`openSwitcher`).
+        let phoneBar = app.hasPhoneBar()
+        if !phoneBar {
+            XCTAssertTrue(app.tabsButton.waitFor(timeout: 2))
+            XCTAssertEqual(app.tabsButton.label, "Tabs")
+        }
         // Forward stays out of the phone bar until there is somewhere forward; the Duo's vertical
         // bar and the wide top bar show it dimmed.
         let forward = app.buttons["forward"]
@@ -415,7 +436,7 @@ final class StateRulesTests: XCTestCase {
         }
         XCTAssertTrue(app.buttons["back"].exists, "Back stays, dimmed")
 
-        tabs.tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3), "the tap reaches the switcher with one tab")
         XCTAssertTrue(waitForTabCount(gallery, 1))
@@ -427,8 +448,8 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 2) && field.hasKeyboardFocus, "the + opens a new tab's search field")
         app.submit(server.address("/b"))
         app.waitForPage("Page B")
-        XCTAssertEqual(app.buttons["tabs"].label, "Tabs")
-        app.buttons["tabs"].tap()
+        assertTwoTabs(app, phoneBar: phoneBar)
+        app.openSwitcher()
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         XCTAssertTrue(waitForTabCount(gallery, 2))
     }
@@ -463,7 +484,7 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         app.submit(server.address("/b"))
         app.waitForPage("Page B")
-        XCTAssertEqual(app.buttons["tabs"].label, "Tabs", "two tabs now")
+        assertTwoTabs(app, phoneBar: app.hasPhoneBar())
     }
 
     /// One page tab: swiping its card up closes it and lands on the start screen with no tabs, at
@@ -486,7 +507,7 @@ final class StateRulesTests: XCTestCase {
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "at rest, keyboard down")
 
         // No tab left: nothing to show, the swipe up bumps.
-        XCTAssertFalse(app.buttons["tabs"].exists)
+        XCTAssertFalse(app.tabsButton.exists)
         swipeUpOpensNothing(app, "no tab")
     }
 
@@ -500,7 +521,7 @@ final class StateRulesTests: XCTestCase {
         tabsMenu(app, pick: "New Tab")
         keepNewTabAndCloseSearch(app)
         // The tabs menu on an empty tab has New Tab: another tab, not this one again.
-        app.buttons["tabs"].press(forDuration: 1.0)
+        app.openTabsMenu()
         XCTAssertTrue(app.buttons["menu.newTab"].waitFor(timeout: 3))
         XCTAssertTrue(app.buttons["menu.newPrivateTab"].exists)
         XCTAssertTrue(app.buttons["menu.closeTab"].exists, "an empty tab closes like any tab")
@@ -508,7 +529,7 @@ final class StateRulesTests: XCTestCase {
         // The menu fades out before Tabs takes the tap.
         pause(0.5)
         // The switcher: Page A and the New Tab card.
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         XCTAssertTrue(waitForTabCount(gallery, 2), "the empty tab is a card; found \(String(describing: gallery.value))")
@@ -517,7 +538,7 @@ final class StateRulesTests: XCTestCase {
         // The gallery's + adds a tab beside the empty one.
         app.buttons["galleryNewTab"].tap()
         closeSearch(app)
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         XCTAssertTrue(waitForTabCount(gallery, 3))
         // Back to the New Tab on screen (⌘⇧\ again), then Page A with ⌘1, the list's first tab
@@ -527,7 +548,7 @@ final class StateRulesTests: XCTestCase {
         try app.typeKeyReachingPlain("1", modifierFlags: .command)
         app.waitForPage("Page A")
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         XCTAssertTrue(waitForTabCount(gallery, 3), "both empty tabs stay")
         // Closing an empty card: one tab fewer, and no Reopen (nothing to bring back).
@@ -564,7 +585,7 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 5), "the empty tab came back on screen")
         let field = app.textFields["searchField"]
         if field.exists, field.hasKeyboardFocus { closeSearch(app) }
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         XCTAssertTrue(waitForTabCount(gallery, 2), "Page A and the empty tab; found \(String(describing: gallery.value))")
@@ -613,7 +634,7 @@ final class StateRulesTests: XCTestCase {
         tabsMenu(app, pick: "New Private Tab")
         app.submit(server.address("/c"))
         app.waitForPage("Page C")
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         XCTAssertTrue(waitForTabCount(gallery, 2), "the private list: \(String(describing: gallery.value))")
@@ -635,7 +656,7 @@ final class StateRulesTests: XCTestCase {
         app.waitForPage("Page B")
         tabsMenu(app, pick: "New Tab")
         keepNewTabAndCloseSearch(app)
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         XCTAssertTrue(waitForTabCount(gallery, 1), "opens on the regular list: the empty tab's card")

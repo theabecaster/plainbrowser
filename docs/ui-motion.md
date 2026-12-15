@@ -19,7 +19,8 @@ Tests: `DesignSystemTests/GlyphTests.swift`, `DesignSystemTests/MotionKindsTests
 1. **One symbol, one meaning.** The same action shows the same symbol in a menu, a swipe, a
    button and a row. A symbol Plain already uses for something else is taken.
 2. **Motion says what happened.** Things move from where they were to where they now are. A move
-   that only decorates is cut.
+   that only decorates is cut. One named exception, capped: the taught swipe up (§4.6), which
+   shows what a gesture will do before it happened.
 3. **Nothing waits for motion.** Every animation can be interrupted and picked up from where it is
    drawn. Input is never blocked.
 4. **No bounce unless something earned it:** a finger's flick, or a celebration (§3.6).
@@ -166,6 +167,8 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Shared element: a bubble into the viewer, a card into its tab, a row into its card | `Motion.zoomSpring` (a tap: Core Animation; a swipe's release: sampled each frame from the finger's pace) | spring 0.3 s, bounce 0.1 | The tab gallery's zoom: every zoom in Plain lands the same way |
 | A swipe to dismiss that did not commit | `Motion.zoomReturn` (= `cardReturn`) | spring 0.32 s, bounce 0.12 | The finger's momentum earns the slight give |
 | A finger moving something 1:1 | no token: set the values in the gesture's update, with no animation | none | Nothing runs between the finger and the thing. The release then starts its springs at the finger's pace and sets them frame by frame (`SpringDriver`, `SwitcherSettle`). An animation per update (the old `Motion.tracking`) trailed the finger by 30-40 ms at an uneven pace (docs/research/tab-gallery-feel.md) |
+| The swipe up's first points on the phone bar, before the pan begins | no token: the swipe's own pose (`SwitcherPreview`, `SwitcherSwipe.pose`) set as the finger moves, from 3 pt up (`FixedChoices.barPreLiftStart`); back on `cardReturn` if it was not a swipe | none | The page answers the first movement, and the swipe takes it from the same place (2026-12-11) |
+| The taught swipe up (§4.6) | the swipe's own transition with no finger: to `switcherHintProgress` (0.16 of the way to the card) over `switcherHintRise` (0.32 s, ease out), back on the swipe's own return | about 0.65 s in all | A finger's pace up, a missed swipe's return down |
 | A press on something that answers on release | `Motion.pressScale` on `quick` | 0.97 | Feedback, not a bounce |
 | A pulse on the thing the screen jumped to | `Motion.pulseScale`, out on `quick`, back on `zoomReturn` | 1.04 | Once, never a loop |
 | A Plain Team device card after Share or Not Now (`TeamDeviceCardView`) | the rows and buttons out on `stepFadeOut`, then the capsule in over `crossfadeDuration`; the bubble and the rows below close up on `content` | 0.08 s, then 0.2 s; the spring 0.32 s | The card folds where it is, nothing slides; Reduce Motion: the chat crossfades it all (`Motion.crossfade`) |
@@ -266,6 +269,47 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
 
 Never decorative: no haptic for a crossfade, a scroll, a symbol effect or a list insert.
+
+### 4.6 The taught swipe up (the named exception to principle 2)
+
+The phone bar's swipe up has no button beside it any more (owner, 2026-12-11; docs/state-rules.md,
+"The phone bar"), and a friend shown the bar "had no idea swiping the bar would open the tab
+switcher". So the first times there is somewhere to switch to, Plain shows the gesture's own first
+points once: the page starts toward its card, 0.16 of the way (`switcherHintProgress`, about 56 pt
+of finger on an iPhone 17), the bar fading with it as under a finger, and settles back as a swipe
+let go early does (`SwitcherHint`). It is the swipe's own transition with no finger
+(`TabSwipe.playHint` drives `trackGallery` and `releaseGallery`), so the switcher is built behind
+the page and its ground and the cards' edges show as the page lifts: what the lift leads to is
+on screen (lead, 2026-12-11: a bare gap teaches nothing). It stays well short of the commit line
+(0.3), so it never arms and never plays the threshold haptic. Form and motion only, never words.
+
+- **Cap:** at most `FixedChoices.switcherHintMaxShows` (3) times in all, once per launch, and never
+  again once a swipe up has opened the switcher (`SwitcherHintRecord`).
+- **When (lead, 2026-12-11: never at a moment the person did not choose):** only right after the
+  person's own act, every way they make another tab in this launch: Open in Background, Open in
+  New Tab, New Tab (the sheet, the hold menu, the keyboard, the swipe past the last tab) and a link
+  their tap opens in a new tab (`target=_blank`). Tabs restored at launch, synced or opened by a
+  page by itself never arm it. Its one moment is `switcherHintSettle` (0.3 s) after the act is
+  over. A tab put behind: once the act's menu has gone (`switcherHintWindow`, 1.5 s, for it to
+  go). A tab brought to the front: once that tab's first page has loaded, however long the load
+  takes (a slow network must not cost the lesson; the quiet-screen check protects the person), and
+  once a New Tab's sheet has finished closing into the pill (its spring's last frames can run past
+  a fast load; the bar's gestures wait for them too, within `switcherHintWindow`); a failed load
+  skips it. The arming lasts through a New Tab's field,
+  typing and go, and the touches of the act (typing, a suggestion, a favourite) never skip it.
+  Leaving that tab, closing it or opening the switcher first skips it. It starts then only
+  on a quiet screen (`SwitcherHintMoment`): no finger anywhere on the screen, no scroll or glide,
+  no sheet, menu, keyboard or switcher, the bar expanded and still, the page loaded. Otherwise it
+  skips, and never waits to start later: the next tab the person opens is the next try. A touch
+  between the act and the moment skips it. The act's toast stays on screen over it.
+- **Never costs a touch:** a touch while it plays lands the page at rest, takes the switcher away
+  and brings the bar back whole in that frame, before UIKit picks the touch's view
+  (`BrowserRootView`, `TabSwipe.yieldHint`). The touch is the page's as if nothing had played: a
+  hold on a link opens the link's menu, from the motion's first frame to its last.
+- **Never:** under Reduce Motion or VoiceOver; in UI tests and perf runs unless `-PlainSwitcherHint`.
+- Signposts: `tab.switcherHint` (the run), `tab.switcherHintSkip` (why one did not run); the
+  switcher's own `gallery.show` and `gallery.showFirstFrame` (source `hint`) measure the hitch of
+  building it behind the page.
 
 ## 5. Performance
 

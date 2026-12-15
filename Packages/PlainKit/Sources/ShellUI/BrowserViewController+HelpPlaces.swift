@@ -565,7 +565,7 @@ extension BrowserViewController: HelpPlaceOpening {
     }
 
     /// The switcher, its Private side (the side pulsing once it shows), Archived Tabs, or the
-    /// tabs button's menu with Reopen Closed Tab marked.
+    /// tabs menu with Reopen Closed Tab marked (the Tabs button's, or More's on the phone bar).
     private func openTabsPlace(_ place: HelpPlace, generation: Int) {
         switch place {
         case .tabsArchived:
@@ -573,7 +573,12 @@ extension BrowserViewController: HelpPlaceOpening {
             let destination = presentedViewController
             afterPlaceSettles(generation) { [weak self] in self?.noteShown(place, on: destination, generation: generation) }
         case .tabsMenu:
-            guard let tabs = Self.findView("tabs", in: view) as? UIButton, Self.isOnScreen(tabs) else {
+            // The phone bar has no Tabs button: More's hold is the tabs menu there (the grabber
+            // stands for Tabs; docs/decisions.md, "The phone bar's grabber").
+            let holder: UIButton? = rules.tabsSlotIsGrabber && usesSingleRow
+                ? buttonBar.button(.more)
+                : Self.findView("tabs", in: view) as? UIButton
+            guard let tabs = holder, Self.isOnScreen(tabs) else {
                 Haptic.nothingThere.play(in: view)
                 return finishPlace(.missing, generation: generation, detail: "openTabsPlace #1")
             }

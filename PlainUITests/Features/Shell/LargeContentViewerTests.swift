@@ -38,12 +38,22 @@ final class LargeContentViewerTests: XCTestCase {
         app.waitForPage("Page B")
         pause(1)
 
-        // More has no menu: lifting on it after the hold opens it, as a tap would.
+        // More without a menu: lifting on it after the hold opens it, as a tap would. On the phone
+        // bar More's hold is the tabs menu (below), so there a tap opens it.
+        let phoneBar = app.hasPhoneBar()
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 3))
-        mark("more")
-        more.press(forDuration: 2.0)
-        XCTAssertTrue(app.buttons["menu.share"].waitFor(timeout: 3), "lifting on More opens it")
+        if phoneBar {
+            more.tap()
+        } else {
+            mark("more")
+            more.press(forDuration: 2.0)
+        }
+        let share = app.buttons["menu.share"]
+        XCTAssertTrue(share.waitFor(timeout: 3), "More opens")
+        // The sheet settles first: a tap above it while it still rises lands on its header (the
+        // address, which opens the field) on the smallest phones at this text size.
+        XCTAssertTrue(share.waitForStableFrame(), "the page sheet settled")
         attachMainScreen("more-after-hold")
         dismissMenu(app)
 
@@ -84,9 +94,8 @@ final class LargeContentViewerTests: XCTestCase {
         app.waitForPage("Page A")
 
         // Tabs: the hold opens its menu.
-        let tabs = app.buttons["tabs"].firstMatch
         mark("tabs")
-        tabs.press(forDuration: 2.5)
+        app.openTabsMenu(holdFor: 2.5)
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         XCTAssertTrue(newPrivate.waitFor(timeout: 3), "the tabs menu opens")
         attachMainScreen("tabs-menu")
@@ -147,8 +156,9 @@ final class LargeContentViewerTests: XCTestCase {
         dismissMenu(app)
         XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "the hold did not go back")
 
-        let tabs = app.buttons["tabs"].firstMatch
-        try XCTSkipUnless(tabs.exists, "no Tabs button on this bar")
+        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
+        let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
+        XCTAssertTrue(tabs.waitFor(timeout: 3), "the tabs menu's button is on the bar")
         mark("tabs-1s")
         tabs.press(forDuration: 1.0)
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
@@ -166,7 +176,7 @@ final class LargeContentViewerTests: XCTestCase {
         let app = try launch(["-PlainUITestNoMenuDrag"])
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
         XCTAssertTrue(card.waitFor(timeout: 3))

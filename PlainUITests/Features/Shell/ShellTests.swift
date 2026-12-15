@@ -43,7 +43,7 @@ final class ShellTests: XCTestCase {
 
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 2))
-        XCTAssertEqual(pill.value as? String, "http://" + server.address("/a"))
+        XCTAssertEqual(pill.addressShown, "http://" + server.address("/a"))
         XCTAssertFalse(app.textFields["searchField"].exists, "the field should rest as the pill after submit")
     }
 
@@ -64,7 +64,7 @@ final class ShellTests: XCTestCase {
         XCTAssertTrue(row.waitFor(timeout: 5), "history suggestion for page A did not show")
         row.tap()
         app.waitForPage("Page A")
-        XCTAssertEqual(app.buttons["addressPill"].value as? String, "http://" + server.address("/a"))
+        XCTAssertEqual(app.buttons["addressPill"].addressShown, "http://" + server.address("/a"))
     }
 
     func testBackAndForward() throws {
@@ -78,7 +78,7 @@ final class ShellTests: XCTestCase {
         XCTAssertTrue(back.waitFor(timeout: 2))
         back.tap()
         app.waitForPage("Page A")
-        XCTAssertEqual(app.buttons["addressPill"].value as? String, "http://" + server.address("/a"))
+        XCTAssertEqual(app.buttons["addressPill"].addressShown, "http://" + server.address("/a"))
 
         let forward = app.buttons["forward"]
         XCTAssertTrue(forward.isEnabled)

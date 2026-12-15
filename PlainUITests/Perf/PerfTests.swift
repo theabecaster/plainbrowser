@@ -270,17 +270,19 @@ final class PerfTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         // The tabs slot's long-press menu (in every layout: the outer bottom bar, the inner top
         // bar), then its New Tab by identifier: a label match could find another "New Tab".
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
         XCTAssertTrue(field.waitFor(timeout: 2))
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 10))
-        // Two tabs: the slot is Tabs, so a tap opens the gallery (docs/state-rules.md §3).
-        let tabs = app.buttons["tabs"]
-        guard tabs.waitFor(timeout: 3), tabs.label == "Tabs" else {
-            XCTFail("setup did not reach two tabs; the tabs slot reads \(tabs.label)")
+        // Two tabs: the slot is Tabs, so a tap opens the gallery (docs/state-rules.md §3); the
+        // phone bar has no Tabs button and its address carries the count.
+        let tabs = app.tabsButton
+        let twoTabs = app.hasPhoneBar() ? app.barTabCount() == "2 tabs" : tabs.waitFor(timeout: 3) && tabs.label == "Tabs"
+        guard twoTabs else {
+            XCTFail("setup did not reach two tabs; the bar reads \(app.barTabCount())")
             throw SetupFailed()
         }
         return app
@@ -301,8 +303,9 @@ final class PerfTests: XCTestCase {
         )
         let gallery = app.scrollViews["tabGallery"]
         let done = app.buttons["galleryDone"]
+        let phoneBar = app.hasPhoneBar()
         measure(metrics: [metric, firstFrame], options: options) {
-            app.buttons["tabs"].tap()
+            app.openSwitcherDirectly(phoneBar: phoneBar)
             // The cards' scroll view exists from the first frame, but the gallery's bar (Done)
             // fades in over the zoom's second half: until then Done is not on screen, and a tap
             // finds no match. Wait out the zoom without querying the app (a query costs its main
@@ -527,8 +530,9 @@ final class PerfTests: XCTestCase {
         )
         let gallery = app.scrollViews["tabGallery"]
         var target = (card: "Plain Test A", heading: "Page A")
+        let phoneBar = app.hasPhoneBar()
         measure(metrics: [metric, firstFrame], options: options) {
-            app.buttons["tabs"].tap()
+            app.openSwitcherDirectly(phoneBar: phoneBar)
             // The cards move until the zoom settles: a tap before then can land on the wrong one.
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.galleryZoomWait)
             XCTAssertTrue(app.buttons["galleryDone"].waitForExistence(timeout: 3), "the gallery did not open")
@@ -609,8 +613,9 @@ final class PerfTests: XCTestCase {
         }
         let done = app.buttons["galleryDone"]
         let gallery = app.scrollViews["tabGallery"]
+        let phoneBar = app.hasPhoneBar()
         measure(metrics: [XCTMemoryMetric(application: app)], options: options) {
-            app.buttons["tabs"].tap()
+            app.openSwitcherDirectly(phoneBar: phoneBar)
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.galleryZoomWait)
             XCTAssertTrue(done.waitForExistence(timeout: 3), "the gallery did not open")
             done.tap()
@@ -694,7 +699,8 @@ final class PerfTests: XCTestCase {
     private func ensureOpenTabs(
         _ target: Int, in app: XCUIApplication, server: TestServer, openTabs: inout Int, pageIndex: inout Int
     ) -> [String] {
-        let tabs = app.buttons["tabs"]
+        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
+        let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
         let field = app.textFields["searchField"]
         let focused = NSPredicate(format: "hasKeyboardFocus == true")
         var opened: [String] = []
@@ -751,7 +757,8 @@ final class PerfTests: XCTestCase {
         ]
         let options = self.options
         options.invocationOptions = [.manuallyStart, .manuallyStop]
-        let tabs = app.buttons["tabs"]
+        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
+        let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
         let strip = app.otherElements["tabStrip"]
         // The strip exists only on wide windows (iPad, the Duo's inner screen); launchWithTwoTabs
         // leaves two page tabs open, so the strip is already present when the window is wide.
@@ -833,7 +840,10 @@ final class PerfTests: XCTestCase {
         ]
         let options = self.options
         options.invocationOptions = [.manuallyStart, .manuallyStop]
-        let tabs = app.buttons["tabs"]
+        // The bar's way to the switcher with no sheet on the way (`openSwitcherDirectly`); More
+        // stands on the phone bar where Tabs would.
+        let phoneBar = app.hasPhoneBar()
+        let tabs = phoneBar ? app.buttons["more"].firstMatch : app.tabsButton
         let gallery = app.scrollViews["tabGallery"]
         let done = app.buttons["galleryDone"]
         let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard")
@@ -854,7 +864,7 @@ final class PerfTests: XCTestCase {
                 stopMeasuring()
                 return
             }
-            tabs.tap()
+            app.openSwitcherDirectly(phoneBar: phoneBar)
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.galleryZoomWait)
             guard done.waitForExistence(timeout: 3) else {
                 XCTFail("testGalleryCardCloseHitches: the gallery did not open")
@@ -928,7 +938,7 @@ final class PerfTests: XCTestCase {
             _ = XCTWaiter().wait(for: [hittable], timeout: 3)
         }
         if app.barHasNewTab { return plus.tap() }
-        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        app.openTabsMenu()
         let item = app.buttons["menu.newTab"]
         guard item.waitForExistence(timeout: 3) else {
             return XCTFail("the tabs menu did not open (the bar's +: exists \(plus.exists), hittable \(plus.exists && plus.isHittable))")

@@ -4,6 +4,35 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The bottom bar on regular iPhones feels overloaded (owner, 2026-12-11):** "on regular non duo
+  devices the bottom bar seems to overloaded, needs a redesign to feel more plain, but i also don't
+  want to remove the messages as i think that a major feature that needs a way to go into it easy,
+  so i like it down there. maybe the tab switcher toggle since you can already go by swiping up the
+  bar, but that also needs to somehow be designed to be intuitive, i showed it to a friend and he
+  had no idea swiping the bar would open the tab switcher. do this and beware some work was done
+  recently to fix that animation transition for that bar on those phones so do not break it with
+  the redesign ensure it is smooth at all times, look at git if you want or the lane that takes
+  care of it to not make the same mistakes that caused the issue that was fixed, also don't regress
+  the experience on the duo outer and inner screens or ipad (any other screen type)." The owner
+  picked variant B (2026-12-11): "b with the grabber in the bar and no tab count while in the
+  regular website". In progress on branch `phone-bar-plain-b`: Tabs leaves the phone bar (Back,
+  the pill, Messages, More), on pages and Start; a small grabber inside the pill's glass is the
+  visible sign that the bar pulls up to the switcher (it draws only, no band, no page given up);
+  no tab count is drawn (VoiceOver hears it on the address); More's hold is the tabs menu; the
+  page sheet gets Show All Tabs beside New Tab; the page answers the swipe up from its first
+  points; a quiet taught motion shows the swipe at most three times, right after you open
+  another tab, never after a swipe. The Duo's screens, regular iPad windows and the sidebar
+  layouts are unchanged (docs/decisions.md, "The phone bar's grabber").
+  Left for later (Codex, 2026-12-15, polish): `PhoneBarGrabberTests` checks the bar log's
+  lift/rest pairing, not the page's drawn transform; `PillGrabberTests` sets the grabber's fade
+  itself instead of driving it through the bar's collapse.
+  Owed capture (2026-12-15): matrix row `ipad-pro-third` (the compact iPad window that keeps the
+  phone bar and the grabber) did not capture on test Mac 1, on B or on dev: "the window is
+  (1376.0, 1032.0), not the matrix row's (440.0, 980.0): its shots would show another layout"
+  (IsolatedApplication.swift:250; the resize to 440x980 did not take). Rerun
+  `scripts/matrix.sh --rows ipad-pro-third` with `CaptureTests` and `GrabberCaptureTests` once the
+  window resize works. Row `duo-inner` captured on both sides: the Duo's bar is dev's.
+
 - **Countdown replace: the Live Activity should change in place (owner, 2026-12-15; split out of
   lane `fix-countdown-blocked-state`):** "if you send a new message with a countdown and you had
   already sent one that's still running it simply replaces it and it's not a new activity at that

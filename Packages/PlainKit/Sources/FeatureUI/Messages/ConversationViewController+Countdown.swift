@@ -197,7 +197,7 @@ extension ConversationViewController {
         for cell in collectionView.visibleCells {
             guard let cell = cell as? ChatMessageCell, let c = cell.countdown else { continue }
             touched += 1
-            if cell.tickCountdown(now: now) { remeasure = true }
+            if cell.tickCountdown(now: now, held: menuMessage != nil && cell.message?.id == menuMessage) { remeasure = true }
             if c.isRunning(at: now) || c.isNow(at: now) { counting = true }
             #if DEBUG
             if cell.message?.id == holdProbeMessage { holdProbeTicks += 1 }
@@ -230,7 +230,7 @@ extension ConversationViewController {
         guard Self.holdProbeOn, let id = holdProbeMessage else { return }
         let visible = collectionView.visibleCells.lazy.compactMap { $0 as? ChatMessageCell }.first { $0.message?.id == id }
         let cell = visible ?? holdProbeCell
-        let value = "visible \(visible != nil ? 1 : 0) ticks \(holdProbeTicks) menu \(menuMessage == id ? 1 : 0) "
+        let value = "visible \(visible != nil ? 1 : 0) ticks \(holdProbeTicks) menu \(menuMessage == id ? 1 : 0) landed \(menuLandings) "
             + (cell?.countdownHoldProbe() ?? "time none")
         var windows: [UIWindow] = []
         for window in [view.window, cell?.liftView.window].compactMap(\.self) where !windows.contains(where: { $0 === window }) {

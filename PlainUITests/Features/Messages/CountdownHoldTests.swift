@@ -8,7 +8,8 @@ import XCTest
 ///
 /// The app reports what the held message's time shows (`-PlainHoldProbe`, `plainHoldProbe`):
 /// whether it lifted with the message and sits inside its outline, its words, its opacity and
-/// where it is drawn on the screen; the test reads the screen there too.
+/// where it is drawn on the screen (under the menu, in the system's mirror of the lifted
+/// message); the test reads the screen there too.
 ///
 /// With `PLAIN_CAPTURE=1`, `testCaptureHeldCountdowns` holds a countdown of every kind and state
 /// (`-PlainMessagesDesign countdownKinds`), with shots at rest, lifted, 2 s and 5 s into the menu,
@@ -33,8 +34,11 @@ final class CountdownHoldTests: XCTestCase {
         let rest = ana.frame
 
         hold(ana, own: false, in: app, showing: "chat.menu.countdown.in")
+        // The menu's items show before the system's lift has ended, and nothing reports its end:
+        // the place is read once the lifted message stands still.
+        pause(0.8)
         // Up: the lift's own motion has ended (the probe reads the drawn opacity, not the model's).
-        let first = try XCTUnwrap(probe(in: app, until: { $0.menu && $0.lifted && $0.seconds != nil }), "the probe reads the held countdown")
+        let first = try XCTUnwrap(probe(in: app, until: { $0.menu && $0.seconds != nil }), "the probe reads the held countdown")
         XCTAssertTrue(first.inLift, "the time lifts with the message: \(first.raw)")
         XCTAssertTrue(first.inPath, "the time is inside the lifted outline: \(first.raw)")
         XCTAssertGreaterThan(first.alpha, 0.95, "the time is drawn: \(first.raw)")
@@ -59,7 +63,7 @@ final class CountdownHoldTests: XCTestCase {
         XCTAssertGreaterThan(difference(shotFirst, shotLater, in: later.frame), 1, "the drawn time changed: \(first.raw) then \(later.raw)")
 
         closeMenu(in: app)
-        let landed = try XCTUnwrap(probe(in: app, timeout: 5, until: { !$0.menu && !$0.lifted }), "the message lands")
+        let landed = try XCTUnwrap(probe(in: app, timeout: 5, until: { !$0.menu && $0.landed > first.landed && !$0.mirror }), "the message lands")
         XCTAssertTrue(landed.inLift, "the time is part of the message in its row: \(landed.raw)")
         XCTAssertTrue(rest.insetBy(dx: -1, dy: -1).contains(landed.frame), "the time is back on the row: \(landed.raw) in \(rest)")
         let shotLanded = XCUIScreen.main.screenshot().image
@@ -181,7 +185,8 @@ final class CountdownHoldTests: XCTestCase {
 
     struct Probe {
         let raw: String
-        let menu: Bool, lifted: Bool, inLift: Bool, inPath: Bool
+        let menu: Bool, mirror: Bool, inLift: Bool, inPath: Bool
+        let landed: Int
         let alpha: Double
         let frame: CGRect
         let text: String
@@ -205,7 +210,8 @@ final class CountdownHoldTests: XCTestCase {
             let f = words[(frameAt + 1)...(frameAt + 4)].compactMap(Double.init)
             guard f.count == 4 else { return nil }
             menu = value("menu") == "1"
-            lifted = value("lifted") == "1"
+            mirror = value("mirror") == "1"
+            landed = Int(value("landed") ?? "") ?? 0
             inLift = value("inLift") == "1"
             inPath = value("inPath") == "1"
             alpha = Double(value("alpha") ?? "") ?? 0

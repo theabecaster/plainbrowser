@@ -532,7 +532,7 @@ for row in $rows; do
       (( ${#displays} )) || displays=("")
     fi
     n=0
-    for display in $displays; do
+    for display in "${displays[@]}"; do
       n=$(( n + 1 ))
       file=$dir/run.mp4 log=$dir/rec.log
       [[ -n $display ]] && file=$dir/run-$n.mp4 log=$dir/rec-$n.log
@@ -541,7 +541,7 @@ for row in $rows; do
       background+=($!)
     done
     for i in {1..40}; do
-      grep -qs "Recording started" $dir/rec*.log && break
+      cat $dir/rec*.log(N) /dev/null | grep -q "Recording started" && break
       sleep 0.25
     done
     /usr/bin/python3 -c 'import time; print("%.3f" % time.time())' >$dir/run-t0.txt

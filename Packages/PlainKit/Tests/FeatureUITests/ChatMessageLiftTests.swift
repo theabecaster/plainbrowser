@@ -172,6 +172,21 @@ import UIKit
         menu.isHidden = true
     }
 
+    /// Zero reached while the message is held in its menu: the time turns to "Now" and the
+    /// bubble does not pulse (the menu shows it cut to its outline at rest).
+    @Test func zeroUnderTheMenuFlipsWithoutAPulse() throws {
+        var theirs = ChatMessage(id: MessagesFixtureModel.id(861), sender: ivy, isOwn: false, text: "On in 1 min", date: date)
+        theirs.countdown = countdown(mine: false)
+        let cell = try #require(try cells([theirs], isGroup: false).first)
+        let chat = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        chat.addSubview(cell)
+        chat.isHidden = false
+        let end = try #require(theirs.countdown?.end)
+        #expect(cell.tickCountdown(now: end.addingTimeInterval(0.5), held: true))
+        #expect(cell.bubbleView.transform == .identity, "no pulse under the menu")
+        chat.isHidden = true
+    }
+
     /// A row reused for a day line, then for a message again, shows its message.
     @Test func aReusedRowShowsItsMessageAgain() throws {
         let message = ChatMessage(id: MessagesFixtureModel.id(831), sender: ivy, isOwn: false, text: "hi", date: date)

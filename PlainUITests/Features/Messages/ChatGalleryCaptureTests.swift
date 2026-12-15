@@ -66,15 +66,15 @@ final class ChatGalleryCaptureTests: XCTestCase {
         pause(1)
         // The newest cover on screen: a photo in Ivy's chat.
         let area = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110)
-        // The newest whose middle is above the composer. Tapped at its frame in the window: on the
-        // Duo's inner screen `isHittable` and an element's own tap missed (captures-6, -7).
+        // The newest whose middle is above the composer.
         let composer = app.descendants(matching: .any)["chat.composer.field"].firstMatch
         let floor = composer.exists && !composer.frame.isEmpty ? composer.frame.minY : area.maxY
         let onScreen = covers.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty && area.intersects($0.frame) && $0.frame.midY < floor }
         // The precondition the captures show (review code-11): one cover tapped, and it shows.
         let before = covers.count
         let cover = try XCTUnwrap(onScreen.max(by: { $0.frame.minY < $1.frame.minY }), "a cover on screen to show")
-        tapAtFrame(app, cover)
+        // XCUITest taps an element at its accessibility activation point, which ChatMessageCell sets to the bubble; the cover's element spans the whole row and a touch on the row's empty half does nothing.
+        cover.tap()
         let fewer = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in covers.count < before }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [fewer], timeout: 10), .completed, "the tapped cover shows its message")
         pause(1.5)

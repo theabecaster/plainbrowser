@@ -727,7 +727,7 @@ final class PageSheetController: UIViewController {
             "Send in Plain": String(localized: "Send"), "Site Comments": String(localized: "Comments"),
             "Open in Other Pane": String(localized: "Other Pane"), "Swap Panes": String(localized: "Swap"),
             "Show Side Pane": String(localized: "Side Pane"), "Hide Side Pane": String(localized: "Side Pane"),
-            "Other Windows": String(localized: "Windows"),
+            "Other Windows": String(localized: "Windows"), "Show All Tabs": String(localized: "All Tabs"),
         ]
         return captions[title] ?? title
     }

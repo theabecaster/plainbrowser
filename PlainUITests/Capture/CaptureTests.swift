@@ -226,7 +226,7 @@ final class CaptureTests: XCTestCase {
         let sites = ["en.wikipedia.org/wiki/Web_browser", "news.ycombinator.com", "www.apple.com/iphone/", "github.com/WebKit/WebKit"]
         for (index, site) in sites.enumerated() {
             if index > 0 {
-                app.buttons["tabs"].press(forDuration: 1)
+                app.openTabsMenu()
                 app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
             }
             if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].tap() }
@@ -237,7 +237,7 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("t1-page")
 
         // Gallery from the tabs button, then back with a card.
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         pause(1.5)
         attachEveryScreen("t2-gallery")
         let cards = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard")
@@ -264,7 +264,7 @@ final class CaptureTests: XCTestCase {
             )
             pause(1.5)
         } else {
-            app.buttons["tabs"].tap()
+            app.openSwitcher()
             pause(1.2)
         }
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3), "the gallery is open")
@@ -280,7 +280,7 @@ final class CaptureTests: XCTestCase {
         field.typeText("en.wikipedia.org/wiki/Private_browsing\n")
         pause(4)
         attachEveryScreen("t5-private-page")
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         pause(1.5)
         attachEveryScreen("t6-private-gallery")
         app.buttons["galleryRegular"].tap()
@@ -372,7 +372,7 @@ final class CaptureTests: XCTestCase {
         app.buttons["galleryDone"].tap()
         pause(1.5)
 
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show All Tabs'")).firstMatch.tap()
         pause(1.5)
         app.buttons["galleryNewTab"].tap()
@@ -409,7 +409,7 @@ final class CaptureTests: XCTestCase {
         pause(2)
         attachEveryScreen("s3-one-page")
         // The start screen while typing: before (empty field) and after (a query with rows).
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         pause(1.2)
         attachEveryScreen("s7a-start-typing-before")
@@ -421,13 +421,13 @@ final class CaptureTests: XCTestCase {
         // Back to the page: the empty tab goes away when left.
         app.buttons["addressPill"].swipeRight(velocity: .fast)
         pause(1.5)
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         pause(1)
         attachEveryScreen("s3b-one-page-tabs-menu")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         field.typeText(server.address("/b") + "\n")
         pause(2)
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         field.typeText(server.address("/c") + "\n")
         pause(2)
@@ -444,21 +444,21 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("s5-loading")
         pause(8)
 
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch.tap()
         field.typeText(server.address("/b") + "\n")
         pause(2)
         attachEveryScreen("s6-private")
 
         // Something closed: the start screen offers it back, with the archive.
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         pause(0.8)
         app.closeSearchSheet()
         pause(0.8)
         app.buttons["addressPill"].swipeRight(velocity: .fast)
         pause(1.5)
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch.tap()
         pause(1)
         app.buttons["more"].tap()
@@ -466,7 +466,7 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("s8a-more-with-closed")
         app.tapOutsideOverlay()
         pause(0.8)
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         pause(0.8)
         app.closeSearchSheet()
@@ -489,14 +489,14 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 5))
         for (index, path) in ["/a", "/b", "/c"].enumerated() {
             if index > 0 {
-                app.buttons["tabs"].press(forDuration: 1)
+                app.openTabsMenu()
                 app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
             }
             if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].tap() }
             field.typeText(server.address(path) + "\n")
             pause(2.5)
         }
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         pause(1.5)
         attachEveryScreen("cc-gallery-\(name)")
         app.scrollViews["tabGallery"].swipeRight(velocity: .fast)
@@ -510,7 +510,7 @@ final class CaptureTests: XCTestCase {
         pause(1)
         field.typeText(server.address("/a") + "\n")
         pause(2.5)
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         pause(1.5)
         attachEveryScreen("cc-private-\(name)")
     }
@@ -595,15 +595,15 @@ final class CaptureTests: XCTestCase {
 
             // A new tab beside the page: its start screen with the keyboard down, then the gallery
             // (an empty tab leaves it, docs/state-rules.md). The tabs button sits under the keyboard.
-            app.buttons["tabs"].press(forDuration: 1)
+            app.openTabsMenu()
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
             pause(1)
             let start = app.otherElements["emptyTab"]
             if start.exists { start.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap() }
             pause(1)
             attachEveryScreen("p4-start-keyboard-down-\(name)")
-            if app.buttons["tabs"].waitFor(timeout: 2), app.buttons["tabs"].isHittable {
-                app.buttons["tabs"].tap()
+            if app.tabsButton.waitFor(timeout: 2), app.tabsButton.isHittable {
+                app.openSwitcher()
             } else {
                 app.buttons["addressPill"].swipeUp(velocity: .fast)
             }
@@ -666,7 +666,7 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("p6-failed")
 
         // Two cards in the switcher.
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         pause(0.8)
         field.typeText(server.address("/b") + "\n")
@@ -681,7 +681,7 @@ final class CaptureTests: XCTestCase {
                 withVelocity: .slow, thenHoldForDuration: 1.5
             )
         } else {
-            app.buttons["tabs"].tap()
+            app.openSwitcher()
         }
         XCTAssertTrue(app.buttons["galleryNewTab"].waitFor(timeout: 3), "the switcher is open")
         pause(1.5)
@@ -867,11 +867,10 @@ final class CaptureTests: XCTestCase {
         menuShot("menu-1-readerable")
         open("/french", "Le marché du samedi")
         menuShot("menu-2-foreign")
-        let tabs = app.buttons["tabs"]
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         open("/b", "Page B")
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch.tap()
         pause(1)
         open("/french-article", "La page tranquille")
@@ -930,7 +929,7 @@ final class CaptureTests: XCTestCase {
         let done = app.buttons["Done"].firstMatch
         if done.exists { done.tap() } else { app.swipeDown(velocity: .fast) }
         pause(1.5)
-        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        app.openTabsMenu()
         let archive = app.buttons["menu.archivedTabs"]
         if archive.waitFor(timeout: 3) {
             archive.tap()
@@ -996,7 +995,7 @@ final class CaptureTests: XCTestCase {
         options.iterationCount = 5
         options.invocationOptions = [.manuallyStart, .manuallyStop]
         measure(metrics: [load, XCTClockMetric()], options: options) {
-            app.buttons["tabs"].firstMatch.press(forDuration: 1)
+            app.openTabsMenu()
             let item = app.buttons["menu.archivedTabs"]
             XCTAssertTrue(item.waitFor(timeout: 3))
             startMeasuring()
@@ -1140,12 +1139,12 @@ extension CaptureTests {
         try prepareEmptyTab()
         let app = emptyTabLaunch()
         emptyTabGo(app, to: "/a", heading: "Page A")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3))
         app.buttons["galleryNewTab"].tap()
         emptyTabCloseSheet(app)
         Thread.sleep(forTimeInterval: 1.5)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(emptyTabNewTabCard(app).waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 1.5)
         emptyTabNewTabCard(app).tap()
@@ -1176,12 +1175,12 @@ extension CaptureTests {
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
         emptyTabGo(app, to: "/a", heading: "Page A")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3))
         app.buttons["galleryNewTab"].tap()
         app.textFields["searchField"].typeText("x")
         emptyTabCloseSheet(app)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let page = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label BEGINSWITH 'Plain Test A'")).firstMatch
         XCTAssertTrue(page.waitFor(timeout: 3))
@@ -1197,7 +1196,7 @@ extension CaptureTests {
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitFor(timeout: 10))
         Thread.sleep(forTimeInterval: 2)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(emptyTabNewTabCard(app).waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 2)
         emptyTabNewTabCard(app).tap()
@@ -1211,12 +1210,12 @@ extension CaptureTests {
         let app = emptyTabLaunch()
         emptyTabGo(app, to: "/a", heading: "Page A")
         for _ in 0..<3 {
-            app.buttons["tabs"].firstMatch.tap()
+            app.openSwitcher()
             XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3))
             app.buttons["galleryNewTab"].tap()
             emptyTabCloseSheet(app)
         }
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(emptyTabNewTabCard(app).waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 2)
     }
@@ -1230,7 +1229,7 @@ extension CaptureTests {
         app.tapNewTabOfOtherKind(toPrivate: true)
         emptyTabCloseSheet(app)
         Thread.sleep(forTimeInterval: 1.5)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(emptyTabNewTabCard(app, private: true).waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 1.5)
         emptyTabNewTabCard(app, private: true).tap()
@@ -1291,7 +1290,7 @@ extension CaptureTests {
         app.textFields["searchField"].typeText(server.address("/c") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page C"].waitFor(timeout: 10))
         pause(0.5)
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        app.openTabsMenu()
         XCTAssertTrue(app.buttons["menu.closeAllTabs"].waitFor(timeout: 3))
         pause(0.6)
         attachMainScreen("gestures-tabsmenu")
@@ -1386,7 +1385,11 @@ extension CaptureTests {
         // The other kind's menu: the long press on "+" (the Duo), or the tabs menu (a phone,
         // whose bar has no "+").
         XCTAssertTrue(app.buttons["more"].firstMatch.waitFor(timeout: 2))
-        (app.barHasNewTab ? app.buttons["newTab"] : app.buttons["tabs"]).firstMatch.press(forDuration: 1)
+        if app.barHasNewTab {
+            app.buttons["newTab"].firstMatch.press(forDuration: 1)
+        } else {
+            app.openTabsMenu()
+        }
         pause(0.8)
         newTabShot("nt-2-plus-menu")
         // Close the menu without choosing: a tap on the page, far from the menu on every screen.
@@ -1459,9 +1462,9 @@ extension CaptureTests {
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
         pause(1)
-        let tabs = app.buttons["tabs"].firstMatch
-        if tabs.waitFor(timeout: 3), tabs.isHittable {
-            tabs.press(forDuration: 1.0)
+        let tabs = app.tabsButton
+        if app.hasPhoneBar() || tabs.isHittable {
+            app.openTabsMenu()
             pause(1.2)
             attachMainScreen("otherdevices-tabsmenu")
             let pad = app.buttons["otherDevice.0"]
@@ -1475,7 +1478,7 @@ extension CaptureTests {
         }
         // The switcher's More menu.
         for _ in 0..<2 where !app.scrollViews["tabGallery"].exists {
-            if tabs.exists, tabs.isHittable { tabs.tap() }
+            if app.hasPhoneBar(timeout: 0) || (tabs.exists && tabs.isHittable) { app.openSwitcher() }
             _ = app.scrollViews["tabGallery"].waitFor(timeout: 3)
         }
         let more = app.buttons["galleryMenu"].firstMatch
@@ -1670,7 +1673,7 @@ extension CaptureTests {
         attachEveryScreen("strip-3-overflow-middle")
 
         // The gallery over a dense grid: its bar on a paper ground.
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 5))
         pause(2)
         attachEveryScreen("strip-4-gallery")

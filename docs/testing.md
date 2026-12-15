@@ -100,7 +100,7 @@ Macs".
 
 The Check plan names one test per flow, the fastest that proves it: launch, the intro, relaunch,
 type and go, back and forward, suggestions, the bars, pull to refresh, the address field, the
-switcher, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
+switcher, the phone bar's grabber, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
 and the private lock, the search sheet, Reader, the reading list's offline copy, downloads, the
 blocked page, import, History, Appearance, the edge swipe back, and a link from another app.
 
@@ -152,6 +152,16 @@ runner's maximum test allowance: 300 s for `test.sh`, 600 s for `matrix.sh`) to 
 stopped by the idle guard is a FAIL and is never retried. The retry run in `scripts/test.sh` is
 guarded too, a stopped warm-up in `scripts/matrix.sh` fails its row, and `scripts/check.sh`
 forwards `PLAIN_XCODEBUILD_IDLE`.
+
+## The switcher and the tabs menu in UI tests
+
+Every UI test reaches the switcher and the tabs menu through `UITestSupport.swift`: `openSwitcher`,
+`openTabsMenu`, `pickInTabsMenu`, `barTabCount`, and `tabsButton` for tests about the button
+itself. The phone bar has no Tabs button (the grabber in the pill stands for it), so the helpers
+take the bar's own way in: the page sheet's Show All Tabs and More's hold there, Tabs elsewhere.
+A change to the bar's way in changes these helpers, not the tests (lane phone-bar-plain,
+2026-12-11). The perf runs open the switcher with `openSwitcherDirectly`, which keeps a sheet out
+of the measured transition.
 
 ## Writing tests that survive load
 

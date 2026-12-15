@@ -372,7 +372,7 @@ extension BrowserViewController {
     }
 
     /// The keyboard is up (a page's form): the card never shows over it.
-    private var isKeyboardShowing: Bool {
+    var isKeyboardShowing: Bool {
         let keyboard = view.keyboardLayoutGuide.layoutFrame
         return keyboard.height > view.safeAreaInsets.bottom + 1
     }

@@ -132,7 +132,7 @@ final class SidePaneTests: XCTestCase {
         app.go(to: server.address("/a"), heading: "Page A")
         // The tabs menu's New Window (the link menu's Open in New Window is the same request; its
         // live preview keeps XCTest waiting for idle, so it is checked in LinkMenuRulesTests).
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        app.openTabsMenu()
         let open = app.buttons["menu.newWindow"]
         try XCTSkipUnless(open.waitFor(timeout: 3), "the system takes no new window here")
         open.tap()
@@ -160,7 +160,7 @@ final class SidePaneTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        app.openTabsMenu()
         XCTAssertTrue(app.buttons["menu.newWindow"].waitFor(timeout: 3))
         // Held for an outside capture: the tabs menu with New Window
         pause(4)

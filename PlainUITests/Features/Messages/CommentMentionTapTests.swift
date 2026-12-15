@@ -113,7 +113,7 @@ final class CommentMentionTapTests: XCTestCase {
         closeSheet(app)
         expectPage(app)
         attachEveryScreen("cold-page")
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let cards = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard")
         XCTAssertTrue(waitUntil(timeout: 10) { cards.count == 1 }, "the fallback tab took the page")
     }
@@ -224,7 +224,7 @@ final class CommentMentionTapTests: XCTestCase {
     func test30_test33_aWarmTapGivesWayThroughTheSwitcher() throws {
         let app = launch(thread: "shared", later: true)
         app.go(to: server.address("/a"), heading: "Page A")
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 10), "the switcher is up")
         tapRow()
         XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens")
@@ -235,7 +235,7 @@ final class CommentMentionTapTests: XCTestCase {
         closeSheet(app)
         expectPage(app)
         // A new tab: Page A's is still there behind it.
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let cards = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard")
         XCTAssertTrue(waitUntil(timeout: 10) { cards.count == 2 }, "two tabs: the one there was and the new one")
     }
@@ -248,7 +248,7 @@ final class CommentMentionTapTests: XCTestCase {
         // The switcher's Private side: the tabs menu is a long press, which the bar's large content
         // viewer takes at the accessibility text sizes (the 17-ax3 row), so it is not a way there
         // on every row.
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let toPrivate = app.buttons["galleryPrivate"].firstMatch
         XCTAssertTrue(toPrivate.waitFor(timeout: 10), "the switcher is up")
         toPrivate.tap()
@@ -324,7 +324,7 @@ final class CommentMentionTapTests: XCTestCase {
         try skipUnlessAWideWindowIsPossible()
         let app = launch(thread: "shared", later: true)
         app.go(to: server.address("/a"), heading: "Page A")
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        app.openTabsMenu()
         let open = app.buttons["menu.newWindow"].firstMatch
         try XCTSkipUnless(open.waitFor(timeout: 3), "the system takes no new window here")
         open.tap()
@@ -349,7 +349,7 @@ final class CommentMentionTapTests: XCTestCase {
         XCTAssertTrue(first.waitFor(timeout: 3), "the first window is in the list")
         first.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitFor(timeout: 10), "the first window came forward with its page")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let cards = app.descendants(matching: .any).matching(identifier: "tabCard")
         XCTAssertTrue(waitUntil(timeout: 10) { cards.count == 1 }, "the first window has its one tab, none for the card")
         attachEveryScreen("windows-first")

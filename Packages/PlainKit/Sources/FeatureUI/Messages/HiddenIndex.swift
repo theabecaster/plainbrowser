@@ -228,23 +228,9 @@ nonisolated struct HiddenIndex {
         guard old[start + overlap - 1].id == raw[overlap - 1].id else { return nil }
         var step = Step(dropped: start, overlap: overlap)
         step.removed = old[..<start].map(\.id) + old[(start + overlap)...].map(\.id)
-        // A row shown as the model has it follows the model by itself: only what hiding reads
-        // makes it change.
-        for index in 0..<overlap {
-            let was = old[start + index], now = raw[index]
-            guard was.id == now.id else { return nil }
-            if !Self.sameHiding(was, now) { step.changed.append(index) }
-        }
-        // One shown otherwise is made again from any change of it.
-        if !patches.isEmpty {
-            var flagged = Set(step.changed)
-            for id in patches.keys {
-                let index = place[id]! - base - start
-                guard index >= 0, index < overlap, !flagged.contains(index), old[start + index] != raw[index] else { continue }
-                flagged.insert(index)
-                step.changed.append(index)
-            }
-        }
+        let patched = patches.keys.lazy.map { [place, base] in place[$0]! - base - start }
+        guard let changed = Self.changedRows(old, from: start, raw, overlap: overlap, patched: patched) else { return nil }
+        step.changed = changed
         let removed = Set(step.removed)
         var added = Set<UUID>()
         for index in overlap..<raw.count {
@@ -256,13 +242,41 @@ nonisolated struct HiddenIndex {
         return step
     }
 
-    /// What `HiddenVisit` reads of a message to judge it and the replies quoting it, and what
-    /// `HiddenMessages.isCoveredQuote` reads of its quote.
-    private static func sameHiding(_ a: ChatMessage, _ b: ChatMessage) -> Bool {
-        a.isHidden == b.isHidden && a.kind == b.kind
-            && HiddenMessages.carriesMedia(a) == HiddenMessages.carriesMedia(b)
-            && a.quote?.messageID == b.quote?.messageID && a.quote?.isHidden == b.quote?.isHidden
-            && a.quote?.text == b.quote?.text
+    /// The rows of `raw[..<overlap]` that changed from `old[start...]`, the same messages in the
+    /// same order (nil when they are not). A row shown as the model has it follows the model by
+    /// itself: only what hiding reads of it makes it change (its mark, kind, media, and its
+    /// quote's target, mark and words, as `HiddenVisit.isHidden` and `HiddenMessages.isCoveredQuote`
+    /// read them). A row shown otherwise (`patched`: its index in `raw`) is made again from any
+    /// change. Read in place, never copied: a message is a large value, and copying thousands of
+    /// them per change would cost what the history holds.
+    private static func changedRows(
+        _ old: [ChatMessage], from start: Int, _ raw: [ChatMessage], overlap: Int, patched: some Sequence<Int>
+    ) -> [Int]? {
+        old.withUnsafeBufferPointer { old in
+            raw.withUnsafeBufferPointer { raw in
+                guard let was = old.baseAddress.map({ $0 + start }), let now = raw.baseAddress else { return overlap == 0 ? [] : nil }
+                var changed: [Int] = []
+                for index in 0..<overlap {
+                    let a = was + index, b = now + index
+                    guard a.pointee.id == b.pointee.id else { return nil }
+                    if a.pointee.isHidden != b.pointee.isHidden || a.pointee.kind != b.pointee.kind
+                        || a.pointee.media.isEmpty != b.pointee.media.isEmpty
+                        || (a.pointee.file == nil) != (b.pointee.file == nil) || (a.pointee.card == nil) != (b.pointee.card == nil)
+                        || a.pointee.quote?.messageID != b.pointee.quote?.messageID || a.pointee.quote?.isHidden != b.pointee.quote?.isHidden
+                        || a.pointee.quote?.text != b.pointee.quote?.text {
+                        changed.append(index)
+                    }
+                }
+                var flagged: Set<Int>?
+                for index in patched where index >= 0 && index < overlap {
+                    if flagged == nil { flagged = Set(changed) }
+                    guard !flagged!.contains(index), (was + index).pointee != (now + index).pointee else { continue }
+                    flagged!.insert(index)
+                    changed.append(index)
+                }
+                return changed
+            }
+        }
     }
 
     /// The kept parts follow `step`: the rows that went leave every set, new ones get a place.

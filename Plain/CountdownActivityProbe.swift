@@ -1,0 +1,144 @@
+#if DEBUG && canImport(ActivityKit) && os(iOS)
+import Foundation
+import Messages
+import PlainShared
+import UIKit
+
+/// DEBUG-only device probe for countdown Live Activities (`-PlainActivityProbe <phase>`).
+/// Exercises `SystemActivityKit` over `CountdownActivityKitCore` directly with no account,
+/// no server, and no Messages state.
+enum CountdownActivityProbe {
+    static let argument = "-PlainActivityProbe"
+    static let accountTag = "probe"
+    static let labelIdentifier = "activity.probe"
+
+    static func requestedPhase(in arguments: [String]) -> String? {
+        guard let index = arguments.firstIndex(of: argument),
+              arguments.indices.contains(index + 1)
+        else { return nil }
+        return arguments[index + 1]
+    }
+
+    static func run(phase: String) async -> String {
+        switch phase {
+        case "start":
+            return await runStart()
+        case "check":
+            return await runCheck()
+        case "end":
+            return await runEnd()
+        default:
+            return "phase=\(phase) error=unknownPhase done"
+        }
+    }
+
+    private static func runStart() async -> String {
+        let kit = SystemActivityKit(clock: nil, recordStore: nil)
+        let wallNowMs = CountdownActivityMapping.milliseconds(fromUnixSeconds: Date().timeIntervalSince1970)
+        let endServerMs = wallNowMs + 150_000
+        let staleWallMs = endServerMs
+        let wallPlus = wallNowMs.addingReportingOverflow(999)
+        let wallSecCeil = Int64(clamping: (wallPlus.overflow ? UInt64.max : wallPlus.partialValue) / 1_000)
+        let stampAdd = wallSecCeil.addingReportingOverflow(60)
+        let verificationStamp = stampAdd.overflow ? Int64.max : stampAdd.partialValue
+
+        let request = CountdownActivityStartRequest(
+            accountTag: accountTag,
+            key: "probe-\(UUID().uuidString)",
+            endServerMs: endServerMs,
+            staleWallMs: staleWallMs,
+            initialStamp: verificationStamp - 1,
+            startIntentID: UUID().uuidString
+        )
+
+        do {
+            let started = try await kit.start(request)
+            let verifyContent = CountdownCardContent(
+                endServerMs: endServerMs,
+                zero: false,
+                stamp: verificationStamp
+            )
+            let readback = try await kit.update(
+                cardID: started.id,
+                content: verifyContent,
+                staleWallMs: staleWallMs,
+                timestampSeconds: verificationStamp
+            )
+            let verified = readback?.content.stamp == verificationStamp
+            let live = await probeLiveCount(in: kit)
+            return "phase=start verified=\(verified) live=\(live) done"
+        } catch {
+            let live = await probeLiveCount(in: kit)
+            return "phase=start verified=false live=\(live) error=\(error.localizedDescription) done"
+        }
+    }
+
+    private static func runCheck() async -> String {
+        let kit = SystemActivityKit(clock: nil, recordStore: nil)
+        let live = await probeLiveCount(in: kit)
+        return "phase=check live=\(live) done"
+    }
+
+    private static func runEnd() async -> String {
+        let kit = SystemActivityKit(clock: nil, recordStore: nil)
+        let probeCards = await kit.liveActivities().filter { $0.accountTag == accountTag }
+        let endStamp = Int64(ceil(Date().timeIntervalSince1970)) + 61
+        for card in probeCards {
+            try? await kit.end(cardID: card.id, timestampSeconds: endStamp)
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        var live = await probeLiveCount(in: kit)
+        while live > 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(250))
+            live = await probeLiveCount(in: kit)
+        }
+        return "phase=end live=\(live) done"
+    }
+
+    private static func probeLiveCount(in kit: SystemActivityKit) async -> Int {
+        await kit.liveActivities().filter { $0.accountTag == accountTag }.count
+    }
+}
+
+final class CountdownActivityProbeViewController: UIViewController {
+    private let phase: String
+    private let label = UILabel()
+    private var started = false
+
+    init(phase: String) {
+        self.phase = phase
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        label.accessibilityIdentifier = CountdownActivityProbe.labelIdentifier
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
+        label.text = "phase=\(phase) running"
+        label.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+            label.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+        ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !started else { return }
+        started = true
+        let phase = self.phase
+        Task { [weak self] in
+            let result = await CountdownActivityProbe.run(phase: phase)
+            self?.label.text = result
+        }
+    }
+}
+#endif

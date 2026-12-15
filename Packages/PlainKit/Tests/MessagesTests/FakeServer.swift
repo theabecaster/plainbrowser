@@ -292,6 +292,8 @@ actor FakeServer: MessagesTransport {
     var nowMs: @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
     /// The server's clock follows the test's (an attachment's 30 days pass with it).
     func useClock(_ clock: TestClock) { nowMs = { clock.now } }
+    /// The server's clock follows an arbitrary millisecond provider.
+    func useNow(_ now: @escaping @Sendable () -> UInt64) { nowMs = now }
     /// How long a finalized attachment lives (api §9: 30 days). Tests shorten it rather than
     /// move the clock by weeks, which would also age every prekey.
     var attachmentLife: UInt64 = 30 * 86_400_000

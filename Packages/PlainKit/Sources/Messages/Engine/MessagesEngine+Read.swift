@@ -490,6 +490,7 @@ extension MessagesEngine {
                 accountTag: accountTag,
                 journalEntries: journalEntries,
                 serverNowMs: sampledNow,
+                wallNowMs: wallNow,
                 in: db
             )
             // Change messages (+5, cancel) on this page: drawn as a line only when their countdown's

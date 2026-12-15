@@ -105,9 +105,10 @@ final class CountdownTests: XCTestCase {
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         XCTAssertTrue(list.waitFor(timeout: 30))
         if app.keyboards.firstMatch.exists { app.closeSearchSheet() }
-        let time = app.descendants(matching: .any)["conversationRowCountdown"].firstMatch
-        XCTAssertTrue(time.waitFor(timeout: 10), "a row shows its countdown")
-        XCTAssertTrue(time.label.contains(":"), "the time left: \(time.label)")
+        // The row is one accessibility element; its label says the countdown in place of the time.
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Countdown,")).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "a row shows its countdown")
         shot("countdown-list-row")
     }
 

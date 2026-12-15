@@ -790,8 +790,11 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 			WHERE key = $1 AND kind = 'end' AND done_at IS NULL`, handedFrom, now); err != nil {
 			return nil, "", err
 		}
+		// The stamp floor goes up by one at each hand-off, so a chain of
+		// replaces (A by B by C) keeps every push above the last one the
+		// moved cards took.
 		if _, err := tx.Exec(ctx, `UPDATE countdowns SET inherits = $2,
-				published_w = (SELECT published_w FROM countdowns WHERE key = $2)
+				published_w = (SELECT published_w + 1 FROM countdowns WHERE key = $2)
 			WHERE key = $1`, st.Key, handedFrom); err != nil {
 			return nil, "", err
 		}
@@ -847,15 +850,19 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 
 // handOffCountdownChannel decides whether the replaced countdown from's
 // channel can go to its replacement (owner, 2026-12-15): only when every
-// phone that holds from's card can follow it, since a channel push reaches
+// phone that may hold from's card can follow it, since a channel push reaches
 // every card on it. from's start job finished, every channel of from exists
-// at APNs and has not ended, and every device its start reached registered
-// activity_in_place (b77 on) and is among candidates (the new countdown's
-// fan-out: still accepted, not muted, not blocked). It returns the devices
-// holding from's card, or nil (from ends as before and the new countdown
-// starts its own cards). It changes nothing: applyCountdown moves the channel
-// only once the new countdown is sure to have cards. Runs in applyCountdown's
-// transaction after endCountdown(from), holding from's row lock.
+// at APNs and has not ended, every device its start may have reached (sent,
+// or no answer: APNs may have delivered it) registered activity_in_place
+// (b77 on) and is among candidates (the new countdown's fan-out: still
+// accepted, not muted, not blocked), and no publisher of from is in flight
+// (its publish lock is free now and held to the end of this transaction;
+// taken without waiting, since this transaction already holds countdown rows
+// that publishers lock after it). It returns the devices that may hold from's
+// card, or nil (from ends as before and the new countdown starts its own
+// cards). It changes nothing else: applyCountdown moves the channel. Runs in
+// applyCountdown's transaction after endCountdown(from), holding from's row
+// lock.
 func handOffCountdownChannel(ctx context.Context, tx pgx.Tx, from string, candidates []ids.ID) ([]ids.ID, error) {
 	var ok bool
 	if err := tx.QueryRow(ctx, `SELECT
@@ -863,15 +870,26 @@ func handOffCountdownChannel(ctx context.Context, tx pgx.Tx, from string, candid
 			AND NOT EXISTS (SELECT 1 FROM countdowns WHERE key = $1 AND published_end)
 			AND EXISTS (SELECT 1 FROM countdown_channels WHERE key = $1)
 			AND NOT EXISTS (SELECT 1 FROM countdown_channels WHERE key = $1 AND (channel_id IS NULL OR ended_at IS NOT NULL))
+			AND NOT EXISTS (SELECT 1 FROM countdown_targets WHERE key = $1 AND outcome = 'sending')
 			AND NOT EXISTS (SELECT 1 FROM countdown_targets t LEFT JOIN devices d ON d.device_id = t.device_id
-				WHERE t.key = $1 AND t.sent_at IS NOT NULL AND (NOT coalesce(d.activity_in_place, false) OR NOT coalesce(t.device_id = ANY($2), false)))`,
+				WHERE t.key = $1 AND (t.sent_at IS NOT NULL OR t.outcome = 'no_answer')
+				  AND (NOT coalesce(d.activity_in_place, false) OR NOT coalesce(t.device_id = ANY($2), false)))`,
 		from, candidates).Scan(&ok); err != nil {
 		return nil, fmt.Errorf("countdown hand-off check: %w", err)
 	}
 	if !ok {
 		return nil, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT device_id FROM countdown_targets WHERE key = $1 AND sent_at IS NOT NULL ORDER BY device_id`, from)
+	var free bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1, hashtext($2::text))`,
+		db.AdvisoryClassCountdownPublish, from).Scan(&free); err != nil {
+		return nil, fmt.Errorf("countdown hand-off publish lock: %w", err)
+	}
+	if !free {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT device_id FROM countdown_targets
+		WHERE key = $1 AND (sent_at IS NOT NULL OR outcome = 'no_answer') ORDER BY device_id`, from)
 	if err != nil {
 		return nil, fmt.Errorf("countdown hand-off targets: %w", err)
 	}

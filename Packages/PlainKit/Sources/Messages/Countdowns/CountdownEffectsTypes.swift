@@ -1073,7 +1073,8 @@ struct CountdownKeyInput: Hashable, Sendable {
     /// not ended here (`CountdownEffects.handoff`; owner, 2026-12-15).
     var handoffCardID: String? = nil
     /// On the countdown that replaced another: that one's card, which changes in place to this
-    /// one instead of a new card starting (`CountdownEffects.handoff`).
+    /// one instead of a new card starting (`CountdownEffects.handoff`): Plain moves a local one,
+    /// the server a pushed one.
     var inheritedCard: CountdownCardSnapshot? = nil
 }
 
@@ -1107,7 +1108,7 @@ struct CountdownDesired: Hashable, Sendable {
     var needRecord: Bool = false
     /// A local card starts (§13.4 row 2).
     var start: Bool = false
-    /// The replaced countdown's card changes in place to this one (owner, 2026-12-15).
+    /// The replaced countdown's local card changes in place to this one (owner, 2026-12-15).
     var retarget: CountdownCardSnapshot?
 }
 

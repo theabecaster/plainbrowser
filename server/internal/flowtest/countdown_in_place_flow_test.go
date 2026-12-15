@@ -198,3 +198,46 @@ func TestCountdownReplaceFallsBackWhenAPhoneIsOlder(t *testing.T) {
 		t.Fatalf("in-place update: %d", len(bc))
 	}
 }
+
+// Replaces that come faster than the worker (B and C before it runs again)
+// still move the one card: the floor goes up at each hand-off, so the last
+// countdown's update is above every stamp the card took.
+func TestCountdownReplaceChainBeforeTheWorkerRuns(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+	e.registerActivityBuild(btok, 0x20, "production", true, true)
+
+	_, k1, _ := c.start(ana, atok, 600)
+	e.cdRun()
+	var w1 int64
+	if err := e.app.Pool.QueryRow(t.Context(), `SELECT published_w FROM countdowns WHERE key = $1`, k1).Scan(&w1); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = c.start(ana, atok, 700)
+	_, _, _ = c.start(ana, atok, 800)
+	_, k4, _ := c.start(ana, atok, 900)
+	e.cdRun()
+	if n := len(e.laPushes()); n != 1 {
+		t.Fatalf("%d push-to-starts", n)
+	}
+	bc := e.chanOps("broadcast")
+	if len(bc) != 1 {
+		t.Fatalf("%d broadcasts, want the last countdown's one update", len(bc))
+	}
+	cs := apsOf(t, bc[0].B.Payload)["content-state"].(map[string]any)
+	if cs["k"] != k4 {
+		t.Fatalf("update names %v, want the last countdown", cs["k"])
+	}
+	if w, _ := cs["w"].(float64); int64(w) <= w1+3 {
+		t.Fatalf("stamp %v not above the floor %d + 3 hand-offs", cs["w"], w1)
+	}
+	if e.count(`SELECT count(*) FROM countdown_channels WHERE key = $1`, k4) != 1 {
+		t.Fatal("the channel is not the last countdown's")
+	}
+}

@@ -424,17 +424,20 @@ public enum CountdownEffects {
             && totalLiveCards < cfg.maxActivities
     }
 
-    /// The card a replaced countdown `a` hands to `b`, the sender's countdown that replaced it,
-    /// so the same Live Activity changes in place to `b` (owner, 2026-12-15: "it's not a new
-    /// activity at that point just update the one we had running with the new values"), or nil
-    /// when the card ends as before. Both held, `b` running with no card of its own, neither
-    /// stopped, left, deleted or blocked, and `b` keeping a card of that origin. A pushed card
-    /// goes first (the server moves its channel to `b`), else a verified local one.
+    /// The card a replaced countdown `a` hands to `b`, the sender's countdown that replaced it
+    /// (directly, or through others replaced in turn), so the same Live Activity changes in place
+    /// to `b` (owner, 2026-12-15: "it's not a new activity at that point just update the one we
+    /// had running with the new values"), or nil when the card ends as before. Both held, `b`
+    /// running with no card of its own, neither stopped, left, deleted or blocked, and `b` keeping
+    /// a card of that origin. A pushed card goes first: Plain keeps it and the server moves it
+    /// (its channel goes to `b` and one update names `b`), or ends it where it cannot (then `b`'s
+    /// own pushed card comes, and this one is no longer handed). Else a verified local card, which
+    /// Plain moves itself (`cardRetarget`).
     static func handoff(
         from a: CountdownKeyInput, to b: CountdownKeyInput, _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> CountdownCardSnapshot? {
         guard signedIn(ctx),
-              let fa = a.fold, fa.held, fa.state == .replaced, fa.replacedByKey == b.key, a.key != b.key,
+              let fa = a.fold, fa.held, fa.state == .replaced, fa.replacedByKey != nil, a.key != b.key,
               let fb = b.fold, fb.held, running(fb, ctx),
               fa.conversationID == fb.conversationID, fa.senderAccountID == fb.senderAccountID,
               !CountdownOrder.stopActive(local: a.local), !CountdownOrder.stopActive(local: b.local),
@@ -566,8 +569,7 @@ public enum CountdownEffects {
         }
 
         let mine = cardsForSignedInAccount(input, ctx)
-        // A card started for this countdown goes before one moved to it in place, so where a
-        // server falls back to end + start the new card stays (the old one's end push ends the other).
+        // A card started for this countdown goes before one moved to it in place.
         let pushed = mine.filter(\.isPushed).sorted {
             ($0.startKey == input.key) != ($1.startKey == input.key) ? $0.startKey == input.key : $0.id < $1.id
         }
@@ -603,11 +605,13 @@ public enum CountdownEffects {
             appendEnd(c.id, CountdownEffectsRule.cardUnverifiedEnded)
         }
 
-        if mine.isEmpty, let inherited = input.inheritedCard {
+        // A replaced countdown's local card moves here; a pushed one waits for its server's update
+        // (this countdown's record is written first, so the moved card shows it at once).
+        if mine.isEmpty, let inherited = input.inheritedCard, !inherited.isPushed {
             d.retarget = inherited
         }
         d.start = cardStartable(input, totalLiveCards: totalLiveCards, ctx, cfg)
-        d.needRecord = held && (!mine.isEmpty || d.start || d.retarget != nil)
+        d.needRecord = held && (!mine.isEmpty || d.start || input.inheritedCard != nil)
         return d
     }
 

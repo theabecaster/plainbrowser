@@ -722,8 +722,7 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
                 guard var card = s.cardsByID[cardID] else { return (nil, []) }
                 var events: [CountdownActivityEvent] = []
                 if timestampSeconds >= card.appliedStamp {
-                    // Plain rewrites a pushed card's content only to move it in place (a replace).
-                    if !card.isPushed || content.shownKey != card.content.shownKey { card.content = content }
+                    if !card.isPushed { card.content = content }
                     card.key = card.content.shownKey ?? card.startKey
                     card.appliedStamp = timestampSeconds
                     if let staleWallMs { card.staleWallMs = staleWallMs }
@@ -794,7 +793,8 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
         let wallNow = clock.wallNowMs()
         withLockedEmission { s in
             var events: [CountdownActivityEvent] = []
-            for (id, existing) in s.cardsByID where existing.isPushed && existing.key == key && content.stamp >= existing.appliedStamp {
+            // A channel is the countdown its cards started for (`attributes.c`), whatever they show.
+            for (id, existing) in s.cardsByID where existing.isPushed && existing.startKey == key && content.stamp >= existing.appliedStamp {
                 if end {
                     s.cardsByID.removeValue(forKey: id)
                     events.append(.stateChanged(cardID: id, key: key, dismissedOrEnded: true))

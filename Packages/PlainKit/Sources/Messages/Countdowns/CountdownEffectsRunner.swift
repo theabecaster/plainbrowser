@@ -2025,9 +2025,17 @@ public actor CountdownEffectsRunner {
         }
         // A replaced countdown's card that changes in place to the countdown that replaced it
         // (owner, 2026-12-15): marked on both inputs from this one snapshot, so the replaced one
-        // never ends it and the new one never starts a second card.
+        // never ends it and the new one never starts a second card. Several replaces read in one
+        // snapshot (A by B by C) hand A's card to the last, the one that runs.
         for key in sortedKeys {
-            guard let a = inputsByKey[key], let to = a.fold?.replacedByKey, let b = inputsByKey[to], b.inheritedCard == nil,
+            guard let a = inputsByKey[key], var to = a.fold?.replacedByKey else { continue }
+            var chain: Set<String> = [key]
+            while chain.count < 32, let f = inputsByKey[to]?.fold, f.state == .replaced, let next = f.replacedByKey,
+                  !chain.contains(to), !chain.contains(next) {
+                chain.insert(to)
+                to = next
+            }
+            guard let b = inputsByKey[to], b.inheritedCard == nil,
                   let card = CountdownEffects.handoff(from: a, to: b, ctx, config)
             else { continue }
             inputsByKey[key]?.handoffCardID = card.id
@@ -3319,13 +3327,12 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Locked in-place move of a replaced countdown's card to `key`, the sender's countdown that
-    /// replaced it (owner, 2026-12-15): one update of the SAME activity to the new end, zero off
-    /// and the pointer `k`, never an end and a start. A local card takes a fresh verification
-    /// stamp (verified as a start is); a pushed card takes its applied stamp + 1, so the server's
-    /// own update for the move (a higher stamp) still lands after it. Then the card's tracking
-    /// moves from `fromKey` to `key`. A card that is gone, or that a newer push moved elsewhere,
-    /// is left to the ordinary rules (the next pass ends or starts as before).
+    /// Locked in-place move of a replaced countdown's local card to `key`, the sender's countdown
+    /// that replaced it (owner, 2026-12-15): one update of the SAME activity to the new end, zero
+    /// off and the pointer `k`, never an end and a start. It takes a fresh verification stamp
+    /// (verified as a start is). Then the card's tracking moves from `fromKey` to `key`. A card
+    /// that is gone is left to the ordinary rules (the next pass ends or starts as before). Pushed
+    /// cards are never moved here: their server moves them (`CountdownEffects.handoff`).
     private func executeCardRetargetUnderLock(
         key: String, fromKey: String, cardID: String, rule: String, ownership: OpOwnership
     ) async {
@@ -3333,20 +3340,15 @@ public actor CountdownEffectsRunner {
         let freshSnap = await captureSnapshot()
         guard !isStopped, ownership.matchesSignedIn(freshSnap.ctx),
               let input = freshSnap.inputsByKey[key], let card = input.inheritedCard,
-              card.id == cardID, card.key == fromKey, card.accountTag == ownership.accountTag,
+              card.id == cardID, card.key == fromKey, card.accountTag == ownership.accountTag, !card.isPushed,
               let fold = input.fold
         else { return }
         let ctx = freshSnap.ctx
-        let stamp: Int64
-        if card.isPushed {
-            stamp = card.appliedStamp == Int64.max ? Int64.max : card.appliedStamp + 1
-        } else {
-            let wallPlus = ctx.wallNowMs.addingReportingOverflow(999)
-            let wallSecCeil = Int64(clamping: (wallPlus.overflow ? UInt64.max : wallPlus.partialValue) / 1_000)
-            let fresh = wallSecCeil.addingReportingOverflow(config.stampMarginSeconds)
-            let verification = fresh.overflow ? Int64.max : fresh.partialValue
-            stamp = max(verification, card.content.stamp == Int64.max ? Int64.max : card.content.stamp + 1)
-        }
+        let wallPlus = ctx.wallNowMs.addingReportingOverflow(999)
+        let wallSecCeil = Int64(clamping: (wallPlus.overflow ? UInt64.max : wallPlus.partialValue) / 1_000)
+        let fresh = wallSecCeil.addingReportingOverflow(config.stampMarginSeconds)
+        let verification = fresh.overflow ? Int64.max : fresh.partialValue
+        let stamp = max(verification, card.content.stamp == Int64.max ? Int64.max : card.content.stamp + 1)
         let content = CountdownCardContent(
             endServerMs: fold.endServerMs, zero: false, stamp: stamp, shownKey: key == card.startKey ? nil : key
         )
@@ -3365,12 +3367,12 @@ public actor CountdownEffectsRunner {
         }
         guard !isStopped else { return }
         guard let readback, readback.key == key else {
-            // Gone, or a newer push points it elsewhere: the ordinary rules take it from here.
+            // Gone: the ordinary rules take it from here.
             failedOpCountsThisPass[.cardRetarget(cardID), default: 0] += 1
             return
         }
         failedOpCountsThisPass.removeValue(forKey: .cardRetarget(cardID))
-        let verified = !readback.isPushed && readback.content.stamp == stamp
+        let verified = readback.content.stamp == stamp
         lastDrawnByCardID[cardID] = LastDrawnKey(recordRev: readback.drawn?.rev ?? recordRev, stamp: readback.content.stamp)
         let postSnap = await captureSnapshot()
         guard ownership.matchesSignedIn(postSnap.ctx) else { return }

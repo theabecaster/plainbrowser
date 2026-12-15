@@ -543,16 +543,21 @@ extension MessagesEngine {
                 // from the list (an unhide undone; Codex on ci-green-2 slice B).
                 let written = Self.settingsData(record), writtenGeneration = Self.generation(record)
                 let stored = await pendingStore.attempt("messages.settingsWritten") { db -> Bool in
+                    // A newer record stored here (this sync built on an older one): nothing written
+                    // leaves the list and nothing is adopted; the next sync writes on top of it.
+                    let held = try db.engineValue("settings.record").map { Self.generation(Self.settingsJSON($0)) } ?? 0
+                    guard held <= writtenGeneration else { return false }
                     var now = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
                     now.removeFirst(min(count, now.count))
                     try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))
-                    let held = try db.engineValue("settings.record").map { Self.generation(Self.settingsJSON($0)) } ?? 0
-                    guard held <= writtenGeneration else { return false }
                     try db.setEngineValue("settings.record", written)
                     return true
                 }
-                // The cache follows only a record that was stored: a newer one held on disk stays
-                // the one adoption compares with (Codex round 2 on slice B2).
+                if stored == false {
+                    // The cache is read again from the newer stored record (Codex rounds 2-3 on B2).
+                    if scope === s { s.lastSettings = nil }
+                    return false
+                }
                 if stored == true, scope === s, Self.generation(s.lastSettings ?? [:]) <= writtenGeneration { s.lastSettings = record }
                 #if DEBUG
                 await afterSettingsWrittenForTests?()

@@ -1,13 +1,13 @@
 ---
 title: If your account was closed or a comment removed
 title_es: Si cerraron tu cuenta o borraron un comentario
-keys: { en: [banned, ban, appeal, account closed, suspended, comment removed, comment hidden, unfair, who reported me, unban, send appeal, ask for a review, think it's a mistake, what did plain get wrong], es: [baneado, apelar, apelación, cuenta cerrada, comentario borrado, comentario oculto, quién me denunció, es un error] }
+keys: { en: [banned, ban, appeal, account closed, suspended, comment removed, comment hidden, unfair, who reported me, unban, send appeal, ask for a review, think it's a mistake, what did plain get wrong, why was my comment removed], es: [baneado, apelar, apelación, cuenta cerrada, comentario borrado, comentario oculto, quién me denunció, es un error, que la revisen, pedir revisión, revisar mi cuenta] }
 place: none
 kind: about
 since: 2612091530
 changed: {}
 ---
-For a comment, open Passport › Notices and tap Appeal on its entry. Write what Plain got wrong in the field and tap the arrow at its end. For a closed account, tap Think it's a mistake? Ask for a Review on that screen.
+For a comment, open Passport › Notices: its entry names the rule. Tap Appeal, write what Plain got wrong and tap the arrow at the field's end. For a closed account, tap Think it's a mistake? Ask for a Review: it opens Plain's support page.
 
 If Plain closed your account, that screen says Your account was closed, with the Reason: the rule it broke. A person reads every appeal. The answer shows on the same entry, one appeal for each decision.
 

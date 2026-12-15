@@ -393,6 +393,9 @@ type teamFixture struct {
 	f     *Friend
 	ctx   context.Context
 	cfg   TeamConfig
+	// noLog: questions go without "log": true (the phone has not shown the notice yet), so
+	// their flags are metadata-only rows.
+	noLog bool
 }
 
 // wednesday 10:00 UTC.

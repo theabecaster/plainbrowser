@@ -84,7 +84,6 @@ func forgetRaceFixture(t *testing.T) (*teamFixture, *forgetAnswerer, *forgetHelp
 		t.Fatal(err)
 	}
 	fx.team.ai = assistAdapter{s}
-	chatRead(fx)
 	return fx, ans, help
 }
 
@@ -188,7 +187,6 @@ func TestTeamForgetBeforeTheCallCallsNothing(t *testing.T) {
 func pendingReply(t *testing.T) (*teamFixture, *testPerson, outboxRow) {
 	t.Helper()
 	fx := newTeamFixture(t)
-	chatRead(fx)
 	p := fx.fs.person()
 	fx.dm(p)
 	if err := fx.deliver(p, logBody(proto.NewV4().String(), "how do I zoom", "Pinch the page.", fx.clock.now().Unix())); err != nil {

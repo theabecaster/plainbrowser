@@ -112,11 +112,8 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	}
 	defer db.Close()
 	gate := aiGate(getenv)
-	// The commands read chats only under the approved policy, as the bot
-	// (chatReadFromEnv); otherwise reading counts as off.
-	chatRead, _ := chatReadFromEnv(getenv)
-	t := newTeam(TeamConfig{DBPath: path, AIOff: getenv("PLAIN_TEAM_AI") == "off" || gate.gated(), ReplicaMetrics: replicaMetrics(getenv), HelpDir: getenv("PLAIN_TEAM_HELP_DIR"),
-		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}, ChatRead: chatRead}, db, nil, nil, nil)
+	t := newTeam(TeamConfig{DBPath: path, AIOff: gate.gated(), ReplicaMetrics: replicaMetrics(getenv), HelpDir: getenv("PLAIN_TEAM_HELP_DIR"),
+		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}}, db, nil, nil, nil)
 	out := &cliOut{w: stdout, json: c.flags["json"] == "1"}
 	switch cmd {
 	case "status":
@@ -509,9 +506,10 @@ func (t *Team) cmdNewDevice(o *cliOut) error {
 	return nil
 }
 
-// chatReadPolicy is the "Updated" date of the first privacy policy version
-// that holds the owner's reading-log sentences, as YYYY-MM-DD; "" while none
-// does, and then production can never read chats. When the owner's
+// chatReadPolicy is the "Updated" date of the privacy policy version that
+// holds the owner's reading-log sentences, as YYYY-MM-DD. Reading is always on
+// (lead ruling 2026-12-15: no switch); this is data the tests hold to the
+// published policy. When the owner's
 // sentences land in docs/privacy.md and server/internal/web/privacy.md, set
 // it to that policy's date in the same commit; the sentences must carry
 // chatReadMarker (TestChatReadPolicyFollowsThePublishedPolicy holds the
@@ -522,33 +520,6 @@ var chatReadPolicy = "2026-12-15"
 // 2026-12-11: "... go encrypted to Plain Team, kept 30 days for him."). If the
 // wording changes, change the marker with chatReadPolicy.
 const chatReadMarker = "kept 30 days for him"
-
-// chatReadFromEnv is PLAIN_TEAM_CHAT_READ. Off needs nothing. On, the dev bot
-// (PLAIN_TEAM_ENV=dev, for Plain Dev testing; TestFlight builds use
-// production) reads as it is; production reads only under an approved
-// policy version, with PLAIN_TEAM_CHAT_READ_POLICY naming its date
-// (docs/messages-prod-deploy.md §11).
-func chatReadFromEnv(getenv func(string) string) (bool, error) {
-	switch getenv("PLAIN_TEAM_CHAT_READ") {
-	case "", "off":
-		return false, nil
-	case "on":
-	default:
-		return false, errors.New("PLAIN_TEAM_CHAT_READ is on or off")
-	}
-	if assist.IsDevEnv(getenv("PLAIN_TEAM_ENV")) {
-		return true, nil
-	}
-	if chatReadPolicy == "" {
-		return false, errors.New("PLAIN_TEAM_CHAT_READ=on: no policy version this build ships with describes the reading " +
-			"log yet, so production cannot read chats (only the dev bot, PLAIN_TEAM_ENV=dev, can)")
-	}
-	if p := strings.TrimSpace(getenv("PLAIN_TEAM_CHAT_READ_POLICY")); p != chatReadPolicy {
-		return false, fmt.Errorf("PLAIN_TEAM_CHAT_READ=on needs PLAIN_TEAM_CHAT_READ_POLICY=%s, the date of the approved "+
-			"policy that describes the reading log (got %q)", chatReadPolicy, p)
-	}
-	return true, nil
-}
 
 // teamConfigFromEnv reads the host variables (docs/messages-prod-deploy.md,
 // "Plain Team"). Values are never printed.
@@ -589,15 +560,16 @@ func teamConfigFromEnv(path string, getenv func(string) string) (TeamConfig, err
 		return cfg, err
 	}
 	cfg.Mail = MailConfig{Key: getenv("PLAIN_TEAM_MAIL_KEY"), To: getenv("PLAIN_TEAM_MAIL_TO"), Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}
-	switch v := getenv("PLAIN_TEAM_AI"); v {
-	case "", "on":
-	case "off":
-		cfg.AIOff = true
-	default:
-		return cfg, errors.New("PLAIN_TEAM_AI is on or off")
-	}
-	if cfg.ChatRead, err = chatReadFromEnv(getenv); err != nil {
-		return cfg, err
+	// No off switch (lead ruling 2026-12-15): production needs its provider
+	// and key (the model defaults by provider), and refuses to start without
+	// them; the dev bot may run without (its questions get the phone's answers).
+	if !assist.IsDevEnv(getenv("PLAIN_TEAM_ENV")) {
+		for _, k := range []string{"PLAIN_TEAM_AI_PROVIDER", "PLAIN_TEAM_AI_KEY"} {
+			need(k)
+		}
+		if len(missing) > 0 {
+			return cfg, fmt.Errorf("missing: %s", strings.Join(missing, ", "))
+		}
 	}
 	if v := replicaMetrics(getenv); v != "" {
 		if !strings.HasPrefix(v, "http://127.0.0.1:") && !strings.HasPrefix(v, "http://localhost:") {

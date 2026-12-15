@@ -131,7 +131,6 @@ func TestAIGate(t *testing.T) {
 			g.retrieval(t, "bm25", 0.5, "old")
 			g.env["PLAIN_TEAM_ENV"] = "dev"
 		}, aiGateDev, ""},
-		{"kill switch", func(t *testing.T, g *gateFixture) { g.env["PLAIN_TEAM_AI"] = "off" }, aiGateOff, ""},
 		{"no key", func(t *testing.T, g *gateFixture) { delete(g.env, "PLAIN_TEAM_AI_KEY") }, aiGateNoKey, ""},
 	}
 	for _, c := range cases {
@@ -189,11 +188,6 @@ func TestTeamCheckConfig(t *testing.T) {
 	if code, _, _ = run(g); code != 1 {
 		t.Fatalf("under the bar: %d", code)
 	}
-	g.env["PLAIN_TEAM_AI"] = "off"
-	if code, out, _ = run(g); code != 0 || !strings.Contains(out, "PLAIN_TEAM_AI=off") {
-		t.Fatalf("off: %d %q", code, out)
-	}
-	delete(g.env, "PLAIN_TEAM_AI")
 	g.env["PLAIN_TEAM_ENV"] = "dev"
 	if code, out, _ = run(g); code != 0 || !strings.Contains(out, "dev, not gated") {
 		t.Fatalf("dev: %d %q", code, out)

@@ -4,7 +4,7 @@
 
 FROM golang:1.27-bookworm AS build
 # plainteam selects plain-team's main; the AI layer (tools/plain-friends/assist)
-# is always linked, and PLAIN_TEAM_AI=off or no key keeps it from calling out.
+# is always linked; production needs its key (the bot refuses to start without it), and the AI gate keeps it from calling out until the eval records pass.
 ARG TAGS=plainteam
 WORKDIR /src
 COPY go.mod go.sum ./

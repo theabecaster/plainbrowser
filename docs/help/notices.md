@@ -1,7 +1,7 @@
 ---
-title: Notices from Plain
-title_es: Avisos de Plain
-keys: { en: [notices, notice, account closed, comment hidden, comment removed, report reviewed, decision reversed, plain removed my comment, plain closed my account, why was my comment removed, notification about my account, show], es: [avisos, aviso, cuenta cerrada, comentario oculto, comentario borrado, reporte revisado, decisión revertida, por qué borraron mi comentario] }
+title: Notices: what Plain did, and the rule
+title_es: Avisos: qué hizo Plain y la regla
+keys: { en: [notices, notice, account closed, report reviewed, decision reversed, plain closed my account], es: [avisos de plain, cuenta cerrada, comentario oculto, comentario borrado, reporte revisado, decisión revertida, por qué borraron mi comentario] }
 place: none
 kind: howto
 since: 2612091530

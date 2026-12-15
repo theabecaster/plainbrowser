@@ -56,17 +56,13 @@ type TeamConfig struct {
 	Secret    string // PLAIN_TEAM_SECRET, 32 bytes base64url
 	Keys      *teamKeys
 	Mail      MailConfig
-	AIOff     bool // PLAIN_TEAM_AI=off, or the production AI gate (team_aigate.go): the assistant is never called
+	AIOff     bool // the production AI gate is shut (team_aigate.go): the assistant is never called
 	// ReplicaMetrics is Litestream's metrics URL (PLAIN_TEAM_REPLICA_METRICS,
 	// set by deploy/start.sh); "" when the state is not replicated.
 	ReplicaMetrics string
 	// HelpDir holds the shipped help bundles (PLAIN_TEAM_HELP_DIR): place
 	// ids newer than the built-in catalog.
 	HelpDir string
-	// ChatRead is PLAIN_TEAM_CHAT_READ=on: the owner reads and answers every
-	// chat (team_chats.go). Off (the default) keeps no reading log, refuses
-	// the chats commands and tells the app nothing new.
-	ChatRead bool
 }
 
 // The fixed lines (§2.2, §9.6), in Plain Team's casual voice (owner, 2026-12-10); the

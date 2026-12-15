@@ -19,7 +19,7 @@ type assistAdapter struct{ s *assist.Service }
 func newAssistant(db *sql.DB, cfg TeamConfig, _ func(string) string) (Assistant, error) {
 	c := assist.ConfigFromEnv()
 	if cfg.AIOff {
-		c.Off = true // PLAIN_TEAM_AI=off: never call the provider
+		c.Off = true // the production AI gate is shut (team_aigate.go): never call the provider
 	}
 	// The safety identifier's key, derived from the bot's secret; the secret
 	// itself never reaches the assistant.
@@ -39,8 +39,8 @@ func newAssistant(db *sql.DB, cfg TeamConfig, _ func(string) string) (Assistant,
 // assistWorkers is the assistant's call cap from the host variables.
 func assistWorkers() int { return assist.ConfigFromEnv().Workers() }
 
-// statusOfAssistant is the assistant's status; off is the bot's own off
-// (PLAIN_TEAM_AI=off, or the production AI gate, team_aigate.go).
+// statusOfAssistant is the assistant's status; off is the production AI
+// gate shut (team_aigate.go).
 func statusOfAssistant(ctx context.Context, db *sql.DB, off bool) (any, error) {
 	c := assist.ConfigFromEnv()
 	if off {

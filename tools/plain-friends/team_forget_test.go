@@ -78,7 +78,6 @@ func sameHeld(a, b map[string]int64) bool { return fmt.Sprint(a) == fmt.Sprint(b
 // the chat; a repeat is harmless.
 func TestTeamForgetDeletesThatAccountsChat(t *testing.T) {
 	fx, ans, s := deviceFixture(t, true)
-	chatRead(fx)
 	p, q := fx.fs.person(), fx.fs.person()
 	forgetHeld(t, fx, ans, p)
 	forgetHeld(t, fx, ans, q)
@@ -135,30 +134,11 @@ func TestTeamForgetDeletesThatAccountsChat(t *testing.T) {
 	}
 }
 
-// With reading off the notice is still honoured: whatever is held goes.
-func TestTeamForgetWithReadingOff(t *testing.T) {
-	fx, ans, _ := deviceFixture(t, true)
-	chatRead(fx)
-	p := fx.fs.person()
-	forgetHeld(t, fx, ans, p)
-	fx.cfg.ChatRead, fx.team.cfg.ChatRead = false, false
-	if err := fx.deliver(p, forgetBody); err != nil {
-		t.Fatal(err)
-	}
-	after := held(fx, p)
-	for _, k := range []string{"chat_log", "assist_turns", "assist_asks", "outbox_words"} {
-		if after[k] != 0 {
-			t.Errorf("reading off kept %d %s", after[k], k)
-		}
-	}
-}
-
 // Only the authenticated sender's own chat: a body that names another account,
 // a header that does not match its DM, or a body that does not read deletes
 // nothing.
 func TestTeamForgetForeignOrForged(t *testing.T) {
 	fx, ans, s := deviceFixture(t, true)
-	chatRead(fx)
 	p, q := fx.fs.person(), fx.fs.person()
 	forgetHeld(t, fx, ans, p)
 	forgetHeld(t, fx, ans, q)

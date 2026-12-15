@@ -15,8 +15,7 @@ package main
 //     an AI answer.
 //
 // Where it goes:
-//   - reading on (PLAIN_TEAM_CHAT_READ=on) and the question is in the
-//     reading log: its row there gets the flag, the reason and the answer's
+//   - the question is in the reading log: its row there gets the flag, the reason and the answer's
 //     metadata. It lives and dies with the row: 30 days, the account's
 //     deletion, "delete my copy too".
 //   - otherwise: a flag_log row with metadata only (when, the flag and
@@ -151,7 +150,7 @@ type AssistFlagMeta = assist.FlagMeta
 // while reading is on and the row is there, else as a metadata-only row.
 func (t *Team) flag(x execer, account, qid, flag, reason, meta string) error {
 	now := t.ms()
-	if t.cfg.ChatRead && qid != "" {
+	if qid != "" {
 		res, err := x.Exec(`UPDATE chat_log SET
 			flag = CASE WHEN flag = '' THEN ? ELSE flag || ',' || ? END,
 			reason = CASE WHEN reason = '' THEN ? ELSE reason || ',' || ? END,
@@ -262,10 +261,8 @@ var reFlagID = regexp.MustCompile(`^([cm])([1-9][0-9]{0,17})$`)
 func (t *Team) flagRows(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, limit int) ([]flagRow, error) {
-	query := `SELECT 'm' || id, flag, reason, '', at, meta FROM flag_log`
-	if t.cfg.ChatRead {
-		query += ` UNION ALL SELECT 'c' || id, flag, reason, account, flag_at, flag_meta FROM chat_log WHERE flag != ''`
-	}
+	query := `SELECT 'm' || id, flag, reason, '', at, meta FROM flag_log` +
+		` UNION ALL SELECT 'c' || id, flag, reason, account, flag_at, flag_meta FROM chat_log WHERE flag != ''`
 	rows, err := q.Query(`SELECT * FROM (`+query+`) ORDER BY 5 DESC, 1 DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -297,10 +294,8 @@ func (t *Team) cmdFlags(o *cliOut, c cliArgs) error {
 	if err := t.flagPrune(); err != nil {
 		return err
 	}
-	if t.cfg.ChatRead {
-		if err := t.chatPrune(); err != nil {
-			return err
-		}
+	if err := t.chatPrune(); err != nil {
+		return err
 	}
 	tx, err := t.db.Begin()
 	if err != nil {
@@ -375,16 +370,11 @@ func (t *Team) cmdEval(o *cliOut, c cliArgs) error {
 	if m == nil {
 		return fmt.Errorf("%q is not a flag id (c<n> or m<n>, as flags shows)", c.pos[2])
 	}
-	if m[1] == "c" && !t.cfg.ChatRead {
-		return errors.New("reading chats is off (PLAIN_TEAM_CHAT_READ=on turns it on): only m flags")
-	}
 	if err := t.flagPrune(); err != nil {
 		return err
 	}
-	if t.cfg.ChatRead {
-		if err := t.chatPrune(); err != nil {
-			return err
-		}
+	if err := t.chatPrune(); err != nil {
+		return err
 	}
 	n, _ := strconv.ParseInt(m[2], 10, 64)
 	tx, err := t.db.Begin()

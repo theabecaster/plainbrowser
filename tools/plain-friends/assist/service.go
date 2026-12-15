@@ -21,7 +21,7 @@ type Config struct {
 	Provider string // PLAIN_TEAM_AI_PROVIDER: openai, anthropic, gemini; "" means layer 2 is off
 	Model    string // PLAIN_TEAM_AI_MODEL; "" means the provider's default model (prices.go)
 	Key      string // PLAIN_TEAM_AI_KEY
-	Off      bool   // PLAIN_TEAM_AI=off: the kill switch
+	Off      bool   // the bot's production AI gate is shut (team_aigate.go), or a zero daily budget: no calls
 	HelpDir  string // PLAIN_TEAM_HELP_DIR: help-<build>.json per shipped build
 	// Dev is PLAIN_TEAM_ENV=dev, exactly: the dev server's bot. Only then does a
 	// build with no help of its own (a Plain Dev build) get help-dev.json, the
@@ -103,7 +103,6 @@ func ConfigFromEnv() Config {
 		Provider: strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_PROVIDER")),
 		Model:    strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_MODEL")),
 		Key:      strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_KEY")),
-		Off:      strings.EqualFold(strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI")), "off"),
 		HelpDir:  strings.TrimSpace(os.Getenv("PLAIN_TEAM_HELP_DIR")),
 		Dev:      IsDevEnv(os.Getenv("PLAIN_TEAM_ENV")),
 	}
@@ -297,7 +296,7 @@ const (
 
 // Status is for `plain-team status --json` (§8.4).
 type Status struct {
-	State           string `json:"state"` // "on", "off" (kill switch), "unset" (no provider)
+	State           string `json:"state"` // "on", "off" (the production AI gate shut, or a zero budget), "unset" (no provider)
 	Provider        string `json:"provider"`
 	Model           string `json:"model"`
 	SpendTodayCents int64  `json:"spend_today_cents"` // settled plus reserved, rounded up
@@ -391,7 +390,7 @@ func (s *Service) releasesFor(h *Help, b int64, fixture bool, articles []Article
 // database (driver modernc.org/sqlite). Open the database with a busy timeout
 // (for example "?_pragma=busy_timeout(5000)"), so the service's write
 // transactions wait for the bot core's instead of failing. With no provider,
-// or the kill switch, Handle sends nothing.
+// or the AI gate shut (Off), Handle sends nothing.
 func New(db *sql.DB, cfg Config, now func() time.Time) (*Service, error) {
 	if now == nil {
 		now = time.Now

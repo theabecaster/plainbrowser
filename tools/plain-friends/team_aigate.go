@@ -27,7 +27,6 @@ const defaultEvalDir = "/usr/local/share/plain-team/eval"
 // AI gate states.
 const (
 	aiGateDev   = "dev"    // PLAIN_TEAM_ENV=dev: never gated
-	aiGateOff   = "off"    // PLAIN_TEAM_AI=off: the kill switch
 	aiGateNoKey = "no_key" // no PLAIN_TEAM_AI_KEY: the AI cannot run
 	aiGateOpen  = "on"     // production, every record passes
 	aiGateShut  = "gated"  // production would run the AI; a record is missing or fails
@@ -53,8 +52,6 @@ func (v aiGateVerdict) line() string {
 	switch v.State {
 	case aiGateDev:
 		return "AI gate: dev, not gated"
-	case aiGateOff:
-		return "AI gate: PLAIN_TEAM_AI=off, the AI is off"
 	case aiGateNoKey:
 		return "AI gate: no PLAIN_TEAM_AI_KEY, the AI is off"
 	case aiGateOpen:
@@ -80,9 +77,6 @@ func aiGate(getenv func(string) string) aiGateVerdict {
 	switch {
 	case assist.IsDevEnv(getenv("PLAIN_TEAM_ENV")):
 		v.State = aiGateDev
-		return v
-	case strings.EqualFold(trim("PLAIN_TEAM_AI"), "off"):
-		v.State = aiGateOff
 		return v
 	case trim("PLAIN_TEAM_AI_KEY") == "":
 		v.State = aiGateNoKey

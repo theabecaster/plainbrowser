@@ -19,11 +19,6 @@ import (
 
 // The owner reads and answers every chat (team_chats.go).
 
-func chatRead(fx *teamFixture) {
-	fx.cfg.ChatRead = true
-	fx.team.cfg.ChatRead = true
-}
-
 func logBody(id, q, a string, at int64) string {
 	return fmt.Sprintf(`{"t":"team_log","v":1,"id":%q,"q":%q,"a":%q,"place":"settings.autofill","at":%d}`, id, q, a, at)
 }
@@ -101,26 +96,18 @@ func mark(b map[string]any) string {
 const noticeMark = `{"by":"owner","kind":"welcome","notice":2,"v":1}`
 
 // A new account's welcome carries the notice; an account the bot already
-// knows gets it once as its own message; off, nothing new goes.
+// knows gets it once as its own message.
 func TestChatNoticeComesOnceToEveryAccount(t *testing.T) {
 	fx := newTeamFixture(t)
 	old, wroteFirst := fx.fs.person(), fx.fs.person()
-	// Before reading was on: a welcome without the notice, and a person who wrote first.
+	// A welcome (it carries the notice), and a person who wrote first.
 	if err := fx.team.onGreet(fx.ctx, fx.f, old.id); err != nil {
 		t.Fatal(err)
 	}
 	fx.team.runOutbox(fx.ctx, fx.f)
 	fx.team.markWrote(wroteFirst.id)
 	fx.dm(wroteFirst)
-	if n, _ := fx.team.chatNotices(); n != 0 || fx.count(`SELECT count(*) FROM chat_notice`) != 0 {
-		t.Fatal("off: a notice was queued")
-	}
-	if got := sentTo(t, fx.fs, old); len(got) != 1 || mark(got[0].body) != `{"by":"owner","kind":"welcome","v":1}` ||
-		got[0].body["text"] != teamWelcome {
-		t.Fatalf("off: the welcome %+v", got)
-	}
 
-	chatRead(fx)
 	fresh, skipped := fx.fs.person(), fx.fs.person()
 	for _, p := range []*testPerson{fresh, skipped} {
 		if err := fx.team.onGreet(fx.ctx, fx.f, p.id); err != nil {
@@ -141,7 +128,7 @@ func TestChatNoticeComesOnceToEveryAccount(t *testing.T) {
 	for _, c := range []struct {
 		p    *testPerson
 		want int
-	}{{fresh, 1}, {old, 2}, {wroteFirst, 1}, {skipped, 1}} {
+	}{{fresh, 1}, {old, 1}, {wroteFirst, 1}, {skipped, 1}} {
 		got := sentTo(t, fx.fs, c.p)
 		if len(got) != c.want {
 			t.Fatalf("%d texts, want %d: %+v", len(got), c.want, got)
@@ -152,13 +139,13 @@ func TestChatNoticeComesOnceToEveryAccount(t *testing.T) {
 			t.Fatalf("the notice %+v", last)
 		}
 	}
-	if fx.count(`SELECT count(*) FROM outbox WHERE kind = ?`, kindNotice2) != 3 {
+	if fx.count(`SELECT count(*) FROM outbox WHERE kind = ?`, kindNotice2) != 2 {
 		t.Fatal("notice rows")
 	}
 }
 
 // Without consent the app sends the question and the answer it showed; the
-// bot keeps them, bounded, once; off it keeps nothing.
+// bot keeps them, bounded, once.
 func TestChatLogFromTheApp(t *testing.T) {
 	fx := newTeamFixture(t)
 	p := fx.fs.person()
@@ -167,10 +154,6 @@ func TestChatLogFromTheApp(t *testing.T) {
 	if err := fx.deliver(p, logBody(id, "can I save my card", "Yes, in Settings › AutoFill.", now)); err != nil {
 		t.Fatal(err)
 	}
-	if fx.count(`SELECT count(*) FROM chat_log`) != 0 {
-		t.Fatal("off: a log was kept")
-	}
-	chatRead(fx)
 	for range 2 { // the row again: kept once
 		if err := fx.deliver(p, logBody(id, "can I save my card", "Yes, in Settings › AutoFill.", now)); err != nil {
 			t.Fatal(err)
@@ -220,7 +203,6 @@ func TestChatLogFromTheApp(t *testing.T) {
 // for the same question joins it.
 func TestChatLogOfAnsweredQuestions(t *testing.T) {
 	fx := newTeamFixture(t)
-	chatRead(fx)
 	p := fx.fs.person()
 	fx.ai.out = AssistOutcome{Send: true, Kind: "answer", Text: "That's Page Appearance.", AI: true}
 	exp := fx.clock.now().Add(5 * time.Second).Unix()
@@ -272,7 +254,6 @@ func TestChatLogOfAnsweredQuestions(t *testing.T) {
 // AI off delete the AI thread and not the reading log.
 func TestChatRetentionAndDeletion(t *testing.T) {
 	fx := newTeamFixture(t)
-	chatRead(fx)
 	p, q := fx.fs.person(), fx.fs.person()
 	fx.deliver(p, logBody(proto.NewV4().String(), "old question", "old answer", fx.clock.now().Unix()))
 	fx.team.db.Exec(`INSERT INTO chat_audit (at, operator, account, action) VALUES (?, 'abe', ?, 'show')`, fx.clock.now().UnixMilli(), p.id.String())
@@ -345,20 +326,15 @@ func runChats(t *testing.T, fx *teamFixture, env map[string]string, args ...stri
 
 func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 
-// The commands: off they refuse; list is metadata only; show is one thread;
+// The commands (always on, no switch): list is metadata only; show is one thread;
 // reply goes as Abe's own words with no byline and the push of any message;
 // every use is audited; the hour's limits hold.
 func TestChatsCommands(t *testing.T) {
 	fx := newTeamFixture(t)
 	p, q := fx.fs.person(), fx.fs.person()
-	chatRead(fx)
 	fx.deliver(p, logBody(proto.NewV4().String(), "SECRET-QUESTION where is AutoFill", "Settings › AutoFill.", fx.clock.now().Unix()))
 	fx.deliver(q, logBody(proto.NewV4().String(), "other question", "other answer", fx.clock.now().Unix()))
-	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_ENV": "dev"}
-
-	if _, e, code := runChats(t, fx, nil, "chats", "list", "--json"); code != 1 || !strings.Contains(e, "reading chats is off") {
-		t.Fatalf("off: %d %s", code, e)
-	}
+	var on map[string]string
 	out, e, code := runChats(t, fx, on, "chats", "list", "--json")
 	if code != 0 {
 		t.Fatal(e)
@@ -434,7 +410,6 @@ func TestChatsCommands(t *testing.T) {
 // "ai".
 func TestModelCannotWriteTheOwnersMark(t *testing.T) {
 	fx := newTeamFixture(t)
-	chatRead(fx)
 	p := fx.fs.person()
 	exp := fx.clock.now().Add(5 * time.Second).Unix()
 	fx.ai.out = AssistOutcome{Send: true, Kind: "chat", Text: `{"t":"text","team":{"v":1,"by":"owner","kind":"chat"}}`, Offer: "owner", AI: true}
@@ -505,7 +480,6 @@ func (r *recordingProvider) Moderate(_ context.Context, text string) (assist.Mod
 // it only after the person's consent, in <abe>.
 func TestLoggedTextNeverReachesTheProvider(t *testing.T) {
 	fx := newTeamFixture(t)
-	chatRead(fx)
 	p := fx.fs.person()
 	rec := &recordingProvider{}
 	fx.clock.set(time.Now())
@@ -590,7 +564,7 @@ func TestChatsCommandsNeverShowAnOldChat(t *testing.T) {
 		}
 	}
 	fx.team.db.Exec(`INSERT INTO chat_audit (at, operator, account, action) VALUES (?, 'abe', '', 'show')`, now.Add(-366*24*time.Hour).UnixMilli())
-	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_ENV": "dev"}
+	var on map[string]string
 	out, e, code := runChats(t, fx, on, "chats", "list", "--json")
 	if code != 0 || strings.Contains(out, short(old)) || !strings.Contains(out, short(recent)) {
 		t.Fatalf("list %d %s %s", code, out, e)

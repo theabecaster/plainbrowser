@@ -20,9 +20,7 @@ import (
 func flagBot(t *testing.T, read bool) (*teamFixture, *evalAnswerer, *testPerson) {
 	t.Helper()
 	fx := newTeamFixture(t)
-	if read {
-		chatRead(fx)
-	}
+	fx.noLog = !read
 	ans := &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: "They're in Favorites."}}
 	flagAssistant(t, fx, ans, nil)
 	p := fx.fs.person()
@@ -59,7 +57,7 @@ func flagAssistant(t *testing.T, fx *teamFixture, ans *evalAnswerer, mod assist.
 func flagAsk(t *testing.T, fx *teamFixture, p *testPerson, text string) string {
 	t.Helper()
 	id := proto.NewV4().String()
-	if err := fx.deliver(p, loggedQuestion(id, text, fx.clock.now().Add(5*time.Second).Unix(), true)); err != nil {
+	if err := fx.deliver(p, loggedQuestion(id, text, fx.clock.now().Add(5*time.Second).Unix(), !fx.noLog)); err != nil {
 		t.Fatal(err)
 	}
 	for fx.team.answerOne(fx.ctx) {
@@ -110,7 +108,7 @@ func wantMeta(t *testing.T, raw string) assist.FlagMeta {
 }
 
 // (a) A reply the checks refuse is flagged with the check's category: on its
-// reading-log row with reading on, as metadata only with reading off.
+// reading-log row when the question is in it, as metadata only when it is not.
 func TestFlagRefusedReply(t *testing.T) {
 	for _, read := range []bool{true, false} {
 		t.Run(fmt.Sprint("read ", read), func(t *testing.T) {
@@ -153,6 +151,7 @@ func TestFlagModeration(t *testing.T) {
 
 func flagModeration(t *testing.T, frac time.Duration) {
 	fx := newTeamFixture(t)
+	fx.noLog = true // outside the reading log: metadata-only flags
 	mod := &flagModerator{}
 	flagAssistant(t, fx, &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: "They're in Favorites."}}, mod)
 	fx.clock.add(frac)
@@ -274,7 +273,7 @@ func TestFlagSendToAbe(t *testing.T) {
 	}
 }
 
-// With reading off the flag row holds no words and no account: the table
+// A question outside the reading log (asked before the notice showed): its flag row holds no words and no account: the table
 // has no column for them, and no row holds the question, the answer or the
 // account id. Eval questions are never flagged.
 func TestFlagOffHoldsNoText(t *testing.T) {
@@ -311,7 +310,7 @@ func TestFlagOffHoldsNoText(t *testing.T) {
 		}
 	}
 	if n := fx.count(`SELECT count(*) FROM chat_log`); n != 0 {
-		t.Fatalf("reading off kept %d turns", n)
+		t.Fatalf("the log kept %d turns of questions outside it", n)
 	}
 }
 
@@ -368,16 +367,16 @@ func TestFlagExpiry(t *testing.T) {
 }
 
 // The commands: flags lists metadata only, audited; a reading-log flag shows
-// only while reading is on. eval add-from drafts a case with metadata only
+// beside the metadata-only ones. eval add-from drafts a case with metadata only
 // and an empty question, never the person's words (the cases are in a public
 // repository), in the right file, appends it with the file's next id under
-// --cases, refuses a reading-log flag while reading is off, and is audited.
+// --cases, and is audited.
 func TestFlagCommands(t *testing.T) {
 	fx, ans, p := flagBot(t, true)
-	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on", "PLAIN_TEAM_ENV": "dev"}
+	var on map[string]string
 	ans.reply.Text = "Go to https://evil.example.com now."
 	refused := flagAsk(t, fx, p, "SECRET Ana López here, my ex keeps reading my chats, where are my favorites, mail me at ana@example.com")
-	fx.cfg.ChatRead, fx.team.cfg.ChatRead = false, false
+	fx.noLog = true
 	ans.reply.Text = "They're in Favorites."
 	flagAsk(t, fx, p, "where are my favorites")
 	flagAsk(t, fx, p, "that's wrong")
@@ -404,20 +403,11 @@ func TestFlagCommands(t *testing.T) {
 	if strings.Contains(out, "SECRET") || strings.Contains(out, p.id.String()) || strings.Contains(out, "evil") {
 		t.Fatalf("flags is more than metadata: %s", out)
 	}
-	// Reading off: only the metadata rows.
-	out, _, code = runChats(t, fx, nil, "flags", "--json")
-	if code != 0 || strings.Contains(out, cID) || !strings.Contains(out, mID) {
-		t.Fatalf("off: %s", out)
-	}
-	if fx.count(`SELECT count(*) FROM chat_audit WHERE action = 'flags'`) != 2 ||
+	if fx.count(`SELECT count(*) FROM chat_audit WHERE action = 'flags'`) != 1 ||
 		fx.count(`SELECT count(*) FROM chat_audit WHERE action = 'flags' AND operator = 'abe'`) != 1 {
 		t.Fatal("flags is not audited")
 	}
 
-	// add-from a reading-log flag: refused while reading is off.
-	if _, e, code := runChats(t, fx, nil, "eval", "add-from", cID); code != 1 || !strings.Contains(e, "reading chats is off") {
-		t.Fatalf("off: %d %s", code, e)
-	}
 	out, e, code = runChats(t, fx, on, "eval", "add-from", cID, "--json", "--operator", "abe")
 	if code != 0 {
 		t.Fatal(e)

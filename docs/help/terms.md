@@ -1,7 +1,7 @@
 ---
 title: Plain's rules, in plain words
 title_es: Las reglas de Plain, en palabras simples
-keys: { en: [rules, terms, terms of use, allowed, age, how old, community guidelines, copying, copyright, explicit, nudity, site comments rules], es: [reglas, términos, edad, qué está permitido, copiar, contenido explícito, desnudos] }
+keys: { en: [rules, terms, terms of use, allowed, age, how old, community guidelines, copying, copyright, explicit, nudity], es: [reglas, términos, edad, qué está permitido, copiar, contenido explícito, desnudos] }
 place: none
 kind: privacy
 since: 2612091530

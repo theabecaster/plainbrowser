@@ -507,12 +507,11 @@ func TestConfigFromEnv(t *testing.T) {
 	t.Setenv("PLAIN_TEAM_AI_PROVIDER", "anthropic")
 	t.Setenv("PLAIN_TEAM_AI_MODEL", "")
 	t.Setenv("PLAIN_TEAM_AI_KEY", "secret-key")
-	t.Setenv("PLAIN_TEAM_AI", "OFF")
 	t.Setenv("PLAIN_TEAM_HELP_DIR", "/help")
 	t.Setenv("PLAIN_TEAM_AI_DAILY_USD", "0.25")
 	t.Setenv("PLAIN_TEAM_AI_MONTHLY_USD", "not a number")
 	c := ConfigFromEnv()
-	if c.Provider != "anthropic" || c.Key != "secret-key" || !c.Off || c.HelpDir != "/help" || c.DailyUSD != 0.25 || c.MonthlyUSD != 0 {
+	if c.Provider != "anthropic" || c.Key != "secret-key" || c.Off || c.HelpDir != "/help" || c.DailyUSD != 0.25 || c.MonthlyUSD != 0 {
 		t.Fatalf("%+v", c)
 	}
 	if strings.Contains(c.String(), "secret-key") || strings.Contains(fmt.Sprint(c), "secret-key") {

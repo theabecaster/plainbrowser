@@ -1,7 +1,7 @@
 ---
 title: Messages on a new iPhone
 title_es: Messages en un iPhone nuevo
-keys: { en: [new phone, new iphone, new ipad, setting up, looking for your messages, messages missing, lost messages, start fresh, restore messages, reinstall, too many devices, try again, device limit, use another device, scan this code, scan code, let another iphone in, allow, old phone], es: [teléfono nuevo, iphone nuevo, mensajes perdidos, empezar de cero, reinstalar, demasiados dispositivos, otro dispositivo, escanear código, teléfono viejo] }
+keys: { en: [new phone, new iphone, new ipad, setting up, looking for your messages, messages missing, lost messages, start fresh, restore messages, reinstall, too many devices, try again, device limit, use another device, scan this code, scan code, let another iphone in, allow, old phone], es: [teléfono nuevo, iphone nuevo, setting up messages, no avanza, mensajes perdidos, empezar de cero, reinstalar, demasiados dispositivos, otro dispositivo, escanear código, teléfono viejo] }
 place: passport
 kind: howto
 since: 2612091530

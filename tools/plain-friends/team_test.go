@@ -50,7 +50,7 @@ func TestTeamWelcomeOnceWithExactWords(t *testing.T) {
 		t.Fatalf("text %q", w["text"])
 	}
 	team, _ := json.Marshal(w["team"])
-	if string(team) != `{"by":"owner","kind":"welcome","v":1}` {
+	if string(team) != `{"by":"owner","kind":"welcome","notice":2,"v":1}` {
 		t.Fatalf("team member %s", team)
 	}
 	if bodies[0]["t"] != "profile" || bodies[0]["name"] != "Plain Team" {
@@ -395,12 +395,12 @@ func TestTeamQuestionDropped(t *testing.T) {
 	if len(fx.ai.asked) != 1 || fx.count(`SELECT count(*) FROM outbox`) != 0 {
 		t.Fatalf("an expired question was asked: %d", len(fx.ai.asked))
 	}
-	fx.team.cfg.AIOff = true // the kill switch
+	fx.team.cfg.AIOff = true // the production AI gate shut
 	fx.deliver(p, question(proto.NewV4().String(), fx.clock.now().Add(5*time.Second).Unix()))
 	for fx.team.answerOne(fx.ctx) {
 	}
 	if len(fx.ai.asked) != 1 || fx.count(`SELECT count(*) FROM outbox`) != 0 {
-		t.Fatal("sent or asked with the kill switch on")
+		t.Fatal("sent or asked with the AI gate shut")
 	}
 }
 
@@ -910,11 +910,26 @@ func TestTeamBindsOwnDeviceAfterLostVolume(t *testing.T) {
 func TestTeamConfigFromEnv(t *testing.T) {
 	s := func() string { return base64.RawURLEncoding.EncodeToString(randSeed()) }
 	env := map[string]string{"PLAIN_TEAM_ACCOUNT_ID": proto.NewV4().String(), "PLAIN_TEAM_SECRET": s(),
-		"PLAIN_TEAM_ACCOUNT_KEY_SEED": s(), "PLAIN_TEAM_DEVICE_KEY_SEED": s(), "PLAIN_TEAM_PREKEY_SEED": s(), "PLAIN_TEAM_AI": "off",
-		"PLAIN_TEAM_BUCKET_NAME": "b"}
+		"PLAIN_TEAM_ACCOUNT_KEY_SEED": s(), "PLAIN_TEAM_DEVICE_KEY_SEED": s(), "PLAIN_TEAM_PREKEY_SEED": s(),
+		"PLAIN_TEAM_AI_PROVIDER": "openai", "PLAIN_TEAM_AI_MODEL": "m", "PLAIN_TEAM_AI_KEY": "k", "PLAIN_TEAM_BUCKET_NAME": "b"}
 	cfg, err := teamConfigFromEnv("/x", func(k string) string { return env[k] })
-	if err != nil || !cfg.AIOff || cfg.ReplicaMetrics != "http://127.0.0.1:9090/metrics" || cfg.Server != "https://api.plainbrowser.com" || cfg.Mail.Daily != 2 {
+	if err != nil || cfg.AIOff || cfg.ReplicaMetrics != "http://127.0.0.1:9090/metrics" || cfg.Server != "https://api.plainbrowser.com" || cfg.Mail.Daily != 2 {
 		t.Fatalf("%+v %v", cfg, err)
+	}
+	// No off switch: production refuses to start without its provider or key, and names it;
+	// the dev bot may run without them.
+	for _, k := range []string{"PLAIN_TEAM_AI_PROVIDER", "PLAIN_TEAM_AI_KEY"} {
+		v := env[k]
+		delete(env, k)
+		if _, err := teamConfigFromEnv("/x", func(k string) string { return env[k] }); err == nil || !strings.Contains(err.Error(), k) {
+			t.Fatalf("without %s: %v", k, err)
+		}
+		env["PLAIN_TEAM_ENV"] = "dev"
+		if _, err := teamConfigFromEnv("/x", func(k string) string { return env[k] }); err != nil {
+			t.Fatalf("dev without %s: %v", k, err)
+		}
+		delete(env, "PLAIN_TEAM_ENV")
+		env[k] = v
 	}
 	delete(env, "PLAIN_TEAM_SECRET")
 	if _, err := teamConfigFromEnv("/x", func(k string) string { return env[k] }); err == nil || !strings.Contains(err.Error(), "PLAIN_TEAM_SECRET") {

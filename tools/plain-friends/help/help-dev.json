@@ -422,7 +422,8 @@
      "send appeal",
      "ask for a review",
      "think it's a mistake",
-     "what did plain get wrong"
+     "what did plain get wrong",
+     "why was my comment removed"
     ],
     "es": [
      "baneado",
@@ -432,18 +433,21 @@
      "comentario borrado",
      "comentario oculto",
      "quién me denunció",
-     "es un error"
+     "es un error",
+     "que la revisen",
+     "pedir revisión",
+     "revisar mi cuenta"
     ]
    },
    "place": null,
    "kind": "about",
    "since": 2612091530,
    "answer": {
-    "en": "For a comment, open Passport › Notices and tap Appeal on its entry. Write what Plain got wrong in the field and tap the arrow at its end. For a closed account, tap Think it's a mistake? Ask for a Review on that screen.",
+    "en": "For a comment, open Passport › Notices: its entry names the rule. Tap Appeal, write what Plain got wrong and tap the arrow at the field's end. For a closed account, tap Think it's a mistake? Ask for a Review: it opens Plain's support page.",
     "es": "Para un comentario, abre Passport › Notices y toca Appeal en su entrada. Escribe qué hizo mal Plain y toca la flecha. Con una cuenta cerrada, toca Think it's a mistake? Ask for a Review. Una persona lee cada apelación y la respuesta aparece en la misma entrada."
    },
    "body": {
-    "en": "For a comment, open Passport › Notices and tap Appeal on its entry. Write what Plain got wrong in the field and tap the arrow at its end. For a closed account, tap Think it's a mistake? Ask for a Review on that screen.\n\nIf Plain closed your account, that screen says Your account was closed, with the Reason: the rule it broke. A person reads every appeal. The answer shows on the same entry, one appeal for each decision.\n\nI can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.",
+    "en": "For a comment, open Passport › Notices: its entry names the rule. Tap Appeal, write what Plain got wrong and tap the arrow at the field's end. For a closed account, tap Think it's a mistake? Ask for a Review: it opens Plain's support page.\n\nIf Plain closed your account, that screen says Your account was closed, with the Reason: the rule it broke. A person reads every appeal. The answer shows on the same entry, one appeal for each decision.\n\nI can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.",
     "es": "Para un comentario, abre Passport › Notices y toca Appeal en su entrada. Escribe qué hizo mal Plain y toca la flecha. Con una cuenta cerrada, toca Think it's a mistake? Ask for a Review. Una persona lee cada apelación y la respuesta aparece en la misma entrada."
    },
    "changed": []
@@ -3781,6 +3785,8 @@
     "es": [
      "teléfono nuevo",
      "iphone nuevo",
+     "setting up messages",
+     "no avanza",
      "mensajes perdidos",
      "empezar de cero",
      "reinstalar",
@@ -4302,29 +4308,22 @@
   },
   {
    "id": "notices",
-   "title": "Notices from Plain",
+   "title": "Notices: what Plain did, and the rule",
    "titles": {
-    "en": "Notices from Plain",
-    "es": "Avisos de Plain"
+    "en": "Notices: what Plain did, and the rule",
+    "es": "Avisos: qué hizo Plain y la regla"
    },
    "keys": {
     "en": [
      "notices",
      "notice",
      "account closed",
-     "comment hidden",
-     "comment removed",
      "report reviewed",
      "decision reversed",
-     "plain removed my comment",
-     "plain closed my account",
-     "why was my comment removed",
-     "notification about my account",
-     "show"
+     "plain closed my account"
     ],
     "es": [
-     "avisos",
-     "aviso",
+     "avisos de plain",
      "cuenta cerrada",
      "comentario oculto",
      "comentario borrado",
@@ -7252,7 +7251,8 @@
     "es": [
      "comentarios",
      "comentar",
-     "comentarios del sitio"
+     "comentarios del sitio",
+     "comentario que escribí"
     ]
    },
    "place": "page.comments",
@@ -7930,8 +7930,7 @@
      "copying",
      "copyright",
      "explicit",
-     "nudity",
-     "site comments rules"
+     "nudity"
     ],
     "es": [
      "reglas",

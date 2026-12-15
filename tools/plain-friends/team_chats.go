@@ -1,8 +1,8 @@
 package main
 
 // The owner reads and answers every Plain Team chat (option A, owner,
-// 2026-12-10; docs/research/team-assistant-next.md §3), behind
-// PLAIN_TEAM_CHAT_READ=on (off by default).
+// 2026-12-10; docs/research/team-assistant-next.md §3). Always on: no switch
+// (lead ruling 2026-12-15).
 //
 //   - The notice comes first. The welcome says "I read this chat too, and I
 //     might jump in" and carries "notice": 2 in its mark. New accounts get it
@@ -73,18 +73,13 @@ const (
 // notice 2.
 func (t *Team) welcomeBody() []byte {
 	team := map[string]any{"v": 1, "by": "owner", "kind": "welcome"}
-	if t.cfg.ChatRead {
-		team["notice"] = chatNotice
-	}
+	team["notice"] = chatNotice
 	return mustJSON(map[string]any{"t": "text", "text": teamWelcome, "team": team})
 }
 
 // noteWelcomed records that account's welcome carries the notice, so no
 // second one goes (unless that welcome is never sent: chatNotices).
 func (t *Team) noteWelcomed(account proto.ID) error {
-	if !t.cfg.ChatRead {
-		return nil
-	}
 	_, err := t.db.Exec(`INSERT INTO chat_notice (account, key, at) VALUES (?, ?, ?) ON CONFLICT (account) DO NOTHING`,
 		account.String(), "welcome-"+account.String(), t.ms())
 	return err
@@ -95,9 +90,6 @@ func (t *Team) noteWelcomed(account proto.ID) error {
 // notice was never sent (they wrote first, or it failed). At most
 // chatNoticeBatch a pass; each account once.
 func (t *Team) chatNotices() (int, error) {
-	if !t.cfg.ChatRead {
-		return 0, nil
-	}
 	rows, err := t.db.Query(`SELECT a FROM (SELECT account a FROM outbox WHERE kind = 'welcome' UNION SELECT account FROM wrote)
 		WHERE a NOT IN (SELECT account FROM chat_notice)
 		UNION SELECT n.account FROM chat_notice n JOIN outbox o ON o.key = n.key
@@ -196,9 +188,6 @@ func (t *Team) overLogLimit(q interface {
 // onLog keeps a team_log: a question answered on the phone and the answer it
 // showed. Off: dropped unread.
 func (t *Team) onLog(f *Friend, in *Incoming) error {
-	if !t.cfg.ChatRead {
-		return nil
-	}
 	e, err := parseLog(in.Raw, t.now())
 	if err != nil {
 		return skip("team_log: malformed " + err.Error())
@@ -234,7 +223,7 @@ func (t *Team) onLog(f *Friend, in *Incoming) error {
 // notice); its answer joins it when it is sent (logAnswer). Eval questions
 // are never kept.
 func (t *Team) logQuestion(in *Incoming, q *teamQBody, eval bool) error {
-	if !t.cfg.ChatRead || eval || q.Log == nil || !*q.Log {
+	if eval || q.Log == nil || !*q.Log {
 		return nil
 	}
 	account := in.Header.SenderAccount.String()
@@ -254,9 +243,6 @@ func (t *Team) logQuestion(in *Incoming, q *teamQBody, eval bool) error {
 // transaction that queues it: "ai" for the model's own words, "automatic"
 // for a fixed line. Not when the phone already said what it showed instead.
 func (t *Team) logAnswer(tx *sql.Tx, account, qid, text, place string, ai bool) error {
-	if !t.cfg.ChatRead {
-		return nil
-	}
 	role := "automatic"
 	if ai {
 		role = "ai"
@@ -408,9 +394,6 @@ func (t *Team) audit(tx *sql.Tx, operator, account, action string, perHour int64
 func (t *Team) cmdChats(o *cliOut, c cliArgs) error {
 	if len(c.pos) < 2 {
 		return errors.New("chats list | show <account> | reply <account> --text <base64url> [--operator <name>]")
-	}
-	if !t.cfg.ChatRead {
-		return errors.New("reading chats is off (PLAIN_TEAM_CHAT_READ=on turns it on)")
 	}
 	if err := t.chatPrune(); err != nil {
 		return err

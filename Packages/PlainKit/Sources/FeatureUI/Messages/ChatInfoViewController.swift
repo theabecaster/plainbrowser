@@ -3911,18 +3911,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let y = max(pin, top)
         tabsBar.frame = CGRect(x: 0, y: y, width: collectionView.bounds.width, height: ChatGalleryTabsBar.height)
         tabsBar.setStuck(y > pin + 0.5)
-        if tabsBar.isHeading { alignHeading() }
-    }
-
-    /// The one kind's heading starts where the gallery's month headers do: read from a header on
-    /// screen (its text's own frame), so both follow the list's one inset on every width.
-    private func alignHeading() {
-        for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
-            guard let header = collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: indexPath),
-                  !header.isHidden, let label = ChatGalleryTabsBar.textLabel(in: header), label.bounds.width > 0 else { continue }
-            tabsBar.headingLeading = label.convert(CGPoint.zero, to: tabsBar).x
-            return
-        }
     }
 
     /// Info's first height ends one row of tiles under the tabs (lead's review, 2026-12-10).
@@ -6843,23 +6831,8 @@ final class ChatGalleryTabsBar: UIView {
     private(set) var tabs: [ChatGalleryTab] = ChatGalleryTab.allCases
     private let control = UISegmentedControl(items: ChatGalleryTab.allCases.map(MessagesWording.galleryTab))
     private let heading = UIListContentView(configuration: ChatInfoViewController.headerContent(title: nil, mediaLeading: false))
-    /// The label a list header draws its text with (the first with text, depth first).
-    static func textLabel(in view: UIView) -> UILabel? {
-        for sub in view.subviews {
-            if let label = sub as? UILabel, !(label.text ?? "").isEmpty { return label }
-            if let found = textLabel(in: sub) { return found }
-        }
-        return nil
-    }
-
     /// One kind alone: the heading shows, not the switcher.
-    var isHeading: Bool { !heading.isHidden && control.isHidden }
-    var isHeadingForTest: Bool { isHeading }
-    /// Where the heading's text starts: the month headers' text (`alignHeading`); until one has
-    /// been on screen, the switcher's inset.
-    var headingLeading: CGFloat? {
-        didSet { if headingLeading != oldValue { setNeedsLayout() } }
-    }
+    var isHeadingForTest: Bool { !heading.isHidden && control.isHidden }
     private let hairline = UIView()
     private let ground = UIView()
 
@@ -6905,15 +6878,7 @@ final class ChatGalleryTabsBar: UIView {
             CGSize(width: bounds.width - inset * 2, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
         ).height)
-        // Laid out at the inset first, so its label's place in it is known; then its text is
-        // moved to start at `headingLeading` (the month headers' text).
         heading.frame = CGRect(x: inset, y: bounds.height - headingHeight, width: bounds.width - inset * 2, height: headingHeight)
-        if let target = headingLeading, !heading.isHidden {
-            heading.layoutIfNeeded()
-            let own = Self.textLabel(in: heading).map { $0.convert(CGPoint.zero, to: self).x } ?? inset
-            heading.frame.origin.x += target - own
-            heading.frame.size.width = bounds.width - heading.frame.minX - inset
-        }
         hairline.frame = CGRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5)
     }
 

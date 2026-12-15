@@ -20,7 +20,7 @@ final class CountdownActivityShotsTests: XCTestCase {
     private func presentations(in appearances: [XCUIDevice.Appearance]) throws {
         // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone).
         let styles = ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
-            ?? ["answer", "mine", "long", "now", "two"]
+            ?? ["answer", "mine", "alone", "long", "now", "two"]
         for appearance in appearances {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .dark ? "dark" : "light"
@@ -48,9 +48,10 @@ final class CountdownActivityShotsTests: XCTestCase {
                 top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
                 settle(2)
                 // The system's first-card question sits under the card until answered.
+                // Answering it plays the system's own highlight on the card: let it settle.
                 for title in ["Always Allow", "Allow"] where springboard.buttons[title].firstMatch.exists {
                     springboard.buttons[title].firstMatch.tap()
-                    settle(1.5)
+                    settle(4)
                 }
                 shot("\(style)-\(mode)-lock")
                 let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))

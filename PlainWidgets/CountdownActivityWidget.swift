@@ -95,7 +95,11 @@ private struct CountdownLockView: View {
                     .frame(width: 44, height: 44)
                 CountdownTitle(record: record, onIsland: false, lines: 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                // The time keeps its own width (the system's timer text otherwise reaches for all
+                // the room it can), so the title takes everything up to it.
                 CountdownTime(record: record, state: state, onIsland: false, style: .lock)
+                    .fixedSize()
+                    .layoutPriority(1)
             }
             if let record, record.canAnswer, state.z != 1 {
                 CountdownButtons(record: record, accountTag: accountTag, onIsland: false)

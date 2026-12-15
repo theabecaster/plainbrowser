@@ -130,6 +130,7 @@ enum CountdownActivityProbe {
         )
         let cards: [Card] = switch style {
         case "mine": [mine]
+        case "alone": [Card(label: "On in 20 min", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 19 * 60 + 12, zero: false)]
         case "long": [long]
         case "now": [Card(label: "I'm on", short: nil, sender: "Ana", mine: false, going: [], answer: "late", seconds: 1, zero: true)]
         case "two": [answer, mine]

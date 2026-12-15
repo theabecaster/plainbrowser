@@ -6,7 +6,11 @@ import UIKit
 /// The load-progress bar along the URL pill's bottom edge (Brand/identity.md): mint to blue,
 /// ending in a coral tip. It shows only while the page loads (docs/ui-reference.md, Chrome).
 ///
-/// Progress moves a full-width gradient with a transform, so an update never relayouts.
+/// Progress moves a full-width gradient with a transform, so an update never relayouts. Each move
+/// is a Core Animation spring (`Motion.quickSpring`): the render server draws it, and a new load's
+/// `removeAllAnimations` ends it with its stop reported. As a SwiftUI `Animation` UIKit stepped
+/// it on the main thread, and a move cut that way never reported its stop: UIKit kept it as
+/// running, and UI tests waited 60 s after a Back or a new tab (ci-green-2, 2026-12-15).
 final class ProgressBar: UIView {
     private let fill = GradientView()
     private(set) var progress: Double = 0
@@ -72,7 +76,7 @@ final class ProgressBar: UIView {
             alpha = 1
             applyProgress()
         } else {
-            Motion.animate(Motion.quick, changes: { self.applyProgress() })
+            Motion.animate(spring: Motion.quickSpring, changes: { self.applyProgress() })
         }
     }
 
@@ -91,7 +95,7 @@ final class ProgressBar: UIView {
         guard alpha > 0 else { return }
         progress = 1
         let load = generation
-        Motion.animate(Motion.quick, changes: { self.applyProgress() }) {
+        Motion.animate(spring: Motion.quickSpring, changes: { self.applyProgress() }) {
             guard load == self.generation else { return }
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.allowUserInteraction]) {
                 self.alpha = 0

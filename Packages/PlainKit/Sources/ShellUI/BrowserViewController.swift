@@ -771,7 +771,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard pillOnBar != nil, beside != buttonBar.isBesidePill, !isApplyingEditingLayout, !sheetUI.isLaidOutOpen else { return }
         updatePillRestConstraint()
         guard view.window != nil else { return }
-        Motion.animate(Motion.reflow) { self.view.layoutIfNeeded() }
+        // A Core Animation spring (same curve): as a SwiftUI animation UIKit stepped it and kept
+        // its state open when a tab change cut it, and UI tests waited 60 s (ci-green-2 idle probe).
+        Motion.animate(spring: Motion.reflowSpring) { self.view.layoutIfNeeded() }
     }
 
     override public func viewSafeAreaInsetsDidChange() {

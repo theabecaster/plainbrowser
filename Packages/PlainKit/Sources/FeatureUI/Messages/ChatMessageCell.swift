@@ -805,17 +805,27 @@ final class ChatMessageCell: UICollectionViewCell {
         #endif
         // The wait is counted in the label's own layer time, the clock the outline's spring runs
         // on: a `UIView.animate` delay passes in wall time, so a window slowed for frame strips
-        // (`-PlainAnimationSpeed`) showed the words long before the outline held them.
+        // (`-PlainAnimationSpeed`) showed the words long before the outline held them. And it
+        // counts from the same moment as the spring: the group has no begin time of its own, so
+        // Core Animation starts it when the transaction commits, as it starts the spring. Timed
+        // from "now", the rest of the layout pass ran before the commit and the words came in
+        // that much early, cut by the outline's edge (HiddenRevealCaptionTests, FLAKY under load).
         let layer = textLabel.layer
         layer.removeAnimation(forKey: "opacity")
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = Float(textLabel.alpha)
         fade.duration = Motion.suggestionFade
-        fade.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+        fade.beginTime = delay
         fade.fillMode = .backwards
         fade.timingFunction = CAMediaTimingFunction(name: .linear)
-        layer.add(fade, forKey: "opacity")
+        let group = CAAnimationGroup()
+        group.animations = [fade]
+        group.duration = delay + Motion.suggestionFade
+        layer.add(group, forKey: "opacity")
+        #if DEBUG
+        Self.afterCaptionHoldForTests?()
+        #endif
     }
 
     /// The caption's words are drawn, or their fade has begun.
@@ -1011,6 +1021,9 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// Each caption hold of this row, as set up (`HiddenRevealCaptionTests`).
     var debugCaptionHolds: [String] = []
+    /// Runs right after a caption hold is set up, in the same layout pass (tests: the main
+    /// thread's other work before the commit).
+    static var afterCaptionHoldForTests: (() -> Void)?
 
     /// A photo's caption as drawn now: its lines (`captionLines`), their opacity, and the opening outline it shows
     /// through (nil once the outline is gone), all in `liftView`'s space (`HiddenRevealCaptionTests`).

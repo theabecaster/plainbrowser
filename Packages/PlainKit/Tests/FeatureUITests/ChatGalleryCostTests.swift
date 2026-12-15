@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import PlainTestSupport
 import Testing
 @testable import FeatureUI
 #if os(iOS)
@@ -21,6 +22,8 @@ import UIKit
     /// included) stay under 8.3 ms.
     @MainActor @Test(arguments: [7, 8] as [UInt64])
     func aHeldTapAndAReadAgainStayUnderAFrameOnTheLargeGallery(_ seed: UInt64) async throws {
+        let restoreClock = try GalleryWorkClock.install()
+        defer { restoreClock() }
         var random = SplitMix(seed: seed &* 0x2545_f491)
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -375,6 +378,8 @@ import UIKit
     /// incremental notes keep every landing, pin move, and held action under 8.3 ms of main-thread
     /// CPU with zero whole-list passes on main (review round 2, 3.5).
     @MainActor @Test func aHeldTapAndAReadAgainStayUnderAFrameWithHideMedia() async throws {
+        let restoreClock = try GalleryWorkClock.install()
+        defer { restoreClock() }
         var random = SplitMix(seed: 0x2545_f499)
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -642,6 +647,8 @@ import UIKit
     /// configuration) from UIKit's presentation/commit CPU without double-counting nested phases
     /// or doing O(items) work on main.
     @MainActor @Test func deferredViewerOpenMeasuresOwnAndPresentCPUWithoutPerItemWork() async throws {
+        let restoreClock = try GalleryWorkClock.install()
+        defer { restoreClock() }
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
         let host = StubHost()
@@ -938,6 +945,8 @@ import UIKit
     /// After the first gallery page lands and the run loop idles, all 5 viewer warm-up slices run
     /// within the 2 ms CPU budget once per Info lifetime, and later page landings do not restart it.
     @MainActor @Test func viewerWarmUpRunsOnceInIdleSlicesUnderBudgetAndNotOnLaterPages() async throws {
+        let restoreClock = try GalleryWorkClock.install()
+        defer { restoreClock() }
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
         let host = StubHost()
@@ -1249,5 +1258,30 @@ private final class StubViewerSource: MediaViewerSource {
     func viewerHide(_ item: MediaViewerItem?) {}
     func viewerSay(_ text: String) {}
     func viewerSetChrome(visible: Bool) {}
+}
+
+/// The gallery's cost samples (holds, landings, pin moves, the viewer's open, warm-up slices) in
+/// work, not CPU time: the main thread's retired instructions read at `perNanosecond`
+/// instructions a nanosecond, so the 8.3 ms frame and the 2 ms slice budgets keep their meaning
+/// and hold on a loaded Mac, where CPU time of the same work grew 2-3x and the budgets failed
+/// (under a compile beside them: a hold 2 in 20 runs, the Hide Media landing 4, a warm-up slice 3;
+/// ci-green-2, 2026-12-15). Why 4.5: these paths run at about 2.6 (holds) to 4.75 (landings)
+/// instructions a nanosecond on test Mac 2. At 4.5 the head's worst landing reads 6.1-6.9 ms
+/// (27-31 million instructions), its worst hold 1.2-2.7 ms, a month's rollover 4.6 ms, a warm-up
+/// slice 1.1 ms; the code before a landing applied one snapshot built off main (f3978725c^, 3
+/// runs) reads 13.9-14.0 ms for a landing, 9.3 ms for a rollover and up to 9.5 ms for a hold,
+/// and fails.
+enum GalleryWorkClock {
+    static let perNanosecond = 4.5
+
+    /// Installs the clock; returns what takes it away.
+    static func install() throws -> () -> Void {
+        try #require(ThreadInstructions.now() != nil, "this host counts a thread's instructions")
+        let rate = perNanosecond
+        ChatInfoViewController.workClockForTests = {
+            .nanoseconds(Int64((ThreadInstructions.now() ?? 0) * 1e6 / rate))
+        }
+        return { ChatInfoViewController.workClockForTests = nil }
+    }
 }
 #endif

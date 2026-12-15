@@ -2644,8 +2644,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #endif
     }
 
+    #if DEBUG
+    /// Tests: what the gallery's own cost samples read in place of the thread's CPU time (the
+    /// cost tests count the thread's instructions, which a loaded Mac does not move).
+    nonisolated(unsafe) static var workClockForTests: (@Sendable () -> Duration)?
+    #endif
+
     /// The calling thread's own CPU time so far.
     nonisolated static func threadCPU() -> Duration {
+        #if DEBUG
+        if let clock = workClockForTests { return clock() }
+        #endif
         var time = timespec()
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
         return .seconds(time.tv_sec) + .nanoseconds(time.tv_nsec)

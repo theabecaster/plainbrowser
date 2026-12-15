@@ -15,8 +15,48 @@ struct MessagesAdapterTests {
     /// A flag set from a main-actor task (main-actor isolated, so a `@Sendable` closure may hold it).
     @MainActor private final class MainFlag { var value = false }
 
-    private func until(_ condition: @MainActor () -> Bool) async {
-        for _ in 0..<300 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    /// Returns as soon as `condition` holds; the deadline only guards against a hang (our own
+    /// pipeline: 30 s, docs/testing.md; a 3 s guard ran out on a loaded Mac), and a wait that
+    /// runs out says where it was.
+    private func until(fileID: String = #fileID, line: Int = #line, _ condition: @MainActor () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        if !condition() { Issue.record("the wait at \(fileID):\(line) ran out after 30 s") }
+    }
+
+    /// The countdown state's clock, moved by the test: its timer's waits end when it passes them,
+    /// or when their task is cancelled (a timer the model replaced), and `end` lets the rest go.
+    @MainActor private final class CountdownClock {
+        var now = Date()
+        private var waiting: [UUID: (until: Date, resume: CheckedContinuation<Void, Never>)] = [:]
+        func waits(until date: Date) -> Bool { waiting.values.contains { $0.until >= date } }
+
+        func wait(_ seconds: TimeInterval) async {
+            let until = now.addingTimeInterval(seconds), id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    if Task.isCancelled { continuation.resume() } else { waiting[id] = (until, continuation) }
+                }
+            } onCancel: {
+                Task { @MainActor in self.waiting.removeValue(forKey: id)?.resume.resume() }
+            }
+        }
+
+        func advance(by seconds: TimeInterval) {
+            now = now.addingTimeInterval(seconds)
+            let due = waiting.filter { $0.value.until <= now }
+            for (id, waiter) in due {
+                waiting[id] = nil
+                waiter.resume.resume()
+            }
+        }
+
+        /// Lets every wait still held go (the end of the test).
+        func end() {
+            let all = waiting.values
+            waiting = [:]
+            for waiter in all { waiter.resume.resume() }
+        }
     }
 
     /// Send in Plain to 5 or more chats: each message is seen leaving, not "Waiting to send"
@@ -141,6 +181,10 @@ struct MessagesAdapterTests {
         let backend = PreviewBackend(signedIn: true)
         let service = MessagesService(backend: backend)
         let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        let clock = CountdownClock()
+        model.countdownNow = { clock.now }
+        model.countdownWait = { await clock.wait($0) }
+        defer { clock.end() }
         await until { !model.conversations.isEmpty }
         let chat = try #require(model.conversations.first?.id)
         let chatID = chat.uuidString.lowercased()
@@ -160,16 +204,24 @@ struct MessagesAdapterTests {
         #expect(model.canStartCountdown(in: chat) == true)
 
         // A running countdown that expires by time re-enables `canStartCountdown` via its timer
-        // and notifies `@Observable` observers without any new message arriving.
-        await backend.setRunningCountdownEndForTests(Date().addingTimeInterval(0.25), in: chatID)
+        // and notifies `@Observable` observers without any new message arriving. Its end is the
+        // test's clock's (the preview's store keeps it while the real one has not reached it).
+        // Earlier timers' waits end first (cancelled, they do nothing).
+        clock.advance(by: 120)
+        let end = clock.now.addingTimeInterval(60)
+        await backend.setRunningCountdownEndForTests(end, in: chatID)
         await until { !model.canStartCountdown(in: chat) }
         #expect(model.canStartCountdown(in: chat) == false)
+        await until { clock.waits(until: end) }
+        #expect(clock.waits(until: end), "the end timer waits for the countdown's end")
         let woke = MainFlag()
         withObservationTracking {
             _ = model.canStartCountdown(in: chat)
         } onChange: {
             Task { @MainActor in woke.value = true }
         }
+        #expect(model.canStartCountdown(in: chat) == false, "still running before its end")
+        clock.advance(by: 61)
         await until { woke.value && model.canStartCountdown(in: chat) }
         #expect(woke.value == true)
         #expect(model.canStartCountdown(in: chat) == true)

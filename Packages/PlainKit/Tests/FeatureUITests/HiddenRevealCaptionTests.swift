@@ -237,14 +237,20 @@ struct HiddenRevealCaptionTests {
             guard let drawn = cell(photo.id, controller)?.debugRevealOutline().cover else { return false }
             return drawn.height < open.height - (open.height - closed.height) / 3
         }
+        // The drawn moves held still from the sample to the show: on a loaded Mac the close went
+        // on for more frames than the room below allows before the show was applied (FLAKY in the
+        // merge gate of 2026-12-15). The show still lands mid-close, where the cover is drawn.
+        let held = holdTime(window)
         let closing = try #require(cell(photo.id, controller)?.debugRevealOutline().cover, "the cover is closing")
         try #require(closing.height > closed.height + 20, "sampled mid-close: drawn \(closing), closed \(closed)")
         // The visit ended with Hide Again; a phone with no passcode shows at once.
         let movesBefore = controller.coverMoveCount
         controller.hiddenVisit.confirm()
         controller.showHidden(photo.id)
+        try await until("the reveal starts") { controller.coverMoveCount > movesBefore }
+        resumeTime(window, from: held, speed: 0.1)
 
-        var smallest = CGFloat.infinity, samples: [String] = [], started = false
+        var smallest = CGFloat.infinity, samples: [String] = [], started = false, outlinesSeen = 0
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         while clock.now < end {
             let drawn = cell(photo.id, controller)?.debugRevealOutline()
@@ -252,11 +258,13 @@ struct HiddenRevealCaptionTests {
                 smallest = min(smallest, shape.height)
                 if samples.count < 12 { samples.append("\(shape)") }
             }
+            if drawn?.outline != nil { outlinesSeen += 1 }
             started = started || controller.coverMoveCount > movesBefore
             if started, controller.coverMovesRunning == 0 { break }
             try await tick()
         }
         #expect(started, "the reveal was seen running")
+        #expect(outlinesSeen > 0, "the reveal's outline was drawn and sampled after the show")
         // The move ended, as a move: none running, the outline gone (Codex round 40).
         #expect(controller.coverMovesRunning == 0, "the reveal never ended")
         #expect(cell(photo.id, controller)?.debugRevealOutline().outline == nil, "the outline is gone once it ends")
@@ -284,12 +292,17 @@ struct HiddenRevealCaptionTests {
             return drawn.height > before.height / 3
         }
         try #require(controller.coverMovesRunning > 0, "sampled mid-reveal")
+        // The drawn reveal held still until the edit is laid out: on a loaded Mac the edit took
+        // longer than the rest of the opening, which then ended at the old size first (FLAKY in
+        // the merge gate of 2026-12-15). The edit still lands mid-reveal.
+        let held = holdTime(window)
         // The outline as drawn just before the edit: the first sample after it must follow on
         // from here, not snap (Codex round 54).
         let beforeEdit = cell(photo.id, controller)?.debugRevealOutline().outline
         _ = await model.edit(photo.id, text: "The view from the top, and the long way down the ridge to the lake after", mentions: [], in: conversation)
         try await until("the edit is laid out") { (cell(photo.id, controller)?.debugRevealOutline().content?.height ?? 0) > before.height + 10 }
         let target = try #require(cell(photo.id, controller)?.debugRevealOutline().content)
+        resumeTime(window, from: held, speed: 0.1)
 
         var last: CGRect? = beforeEdit, jumps: [String] = [], ended = false
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
@@ -416,6 +429,24 @@ struct HiddenRevealCaptionTests {
     }
 
     /// A few drawn frames at a tenth of the speed: the interval of the frame-by-frame polls.
+    /// Holds the window's drawn time still: every move stops where it is drawn. Returns the
+    /// moment held, for `resumeTime`.
+    private func holdTime(_ window: UIWindow) -> CFTimeInterval {
+        let layer = window.layer
+        let held = layer.convertTime(CACurrentMediaTime(), from: nil)
+        layer.speed = 0
+        layer.timeOffset = held
+        return held
+    }
+
+    /// Lets the window's drawn time go on from `held`, at `speed`.
+    private func resumeTime(_ window: UIWindow, from held: CFTimeInterval, speed: Float) {
+        let layer = window.layer
+        layer.speed = speed
+        layer.timeOffset = held
+        layer.beginTime = CACurrentMediaTime()
+    }
+
     private func tick() async throws {
         try await Task.sleep(for: .milliseconds(5))
     }

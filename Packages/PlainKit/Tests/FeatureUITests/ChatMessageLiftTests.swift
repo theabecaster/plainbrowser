@@ -148,13 +148,15 @@ import UIKit
         let parts = try #require(cell.countdownPartsForTest)
         let home = try #require(cell.liftView.superview)
         let timeFrame = parts.time.frame
-        #expect(parts.ring.isFilling, "the ring fills on screen")
+        // Under Reduce Motion the ring steps by the minute and never animates (§14 A3).
+        let fills = !UIAccessibility.isReduceMotionEnabled
+        #expect(parts.ring.isFilling == fills, "the ring fills on screen")
 
         let menu = UIWindow(frame: chat.frame)
         menu.isHidden = false
         menu.addSubview(cell.liftView)
         #expect(parts.time.window === menu)
-        #expect(parts.ring.isFilling, "the ring goes on filling in the menu's window")
+        #expect(parts.ring.isFilling == fills, "the ring goes on filling in the menu's window")
         let now = Date()
         cell.tickCountdown(now: now)
         let first = parts.time.text
@@ -166,7 +168,7 @@ import UIKit
 
         home.addSubview(cell.liftView)
         #expect(cell.liftView.frame == home.bounds)
-        #expect(parts.time.window === chat && parts.ring.isFilling)
+        #expect(parts.time.window === chat && parts.ring.isFilling == fills)
         #expect(parts.time.frame == timeFrame)
         chat.isHidden = true
         menu.isHidden = true

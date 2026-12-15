@@ -38,37 +38,45 @@ final class CountdownHoldTests: XCTestCase {
         // the place is read once the lifted message stands still.
         pause(0.8)
         // Up: the lift's own motion has ended (the probe reads the drawn opacity, not the model's).
-        let first = try XCTUnwrap(probe(in: app, until: { $0.menu && $0.seconds != nil }), "the probe reads the held countdown")
+        let first = try XCTUnwrap(
+            probe(in: app, until: { $0.menu && $0.mirror && $0.seconds != nil }),
+            "the probe reads the held countdown in the system's mirror of the lifted message"
+        )
         XCTAssertTrue(first.inLift, "the time lifts with the message: \(first.raw)")
         XCTAssertTrue(first.inPath, "the time is inside the lifted outline: \(first.raw)")
         XCTAssertGreaterThan(first.alpha, 0.95, "the time is drawn: \(first.raw)")
-        let shotFirst = XCUIScreen.main.screenshot().image
-        attach(shotFirst, "held-countdown-first")
-        XCTAssertGreaterThan(ink(in: first.frame, of: shotFirst), 0.25, "the time shows on the lifted bubble: \(first.raw)")
+        let shotFirst = activeShot(app)
+        if let shotFirst {
+            attach(shotFirst, "held-countdown-first")
+            XCTAssertGreaterThan(ink(in: first.frame, of: shotFirst), 0.25, "the time shows on the lifted bubble: \(first.raw)")
+        }
 
         // Two ticks later, under the same menu.
         let seconds = try XCTUnwrap(first.seconds)
         let later = try XCTUnwrap(
-            probe(in: app, timeout: 8, until: { $0.menu && ($0.seconds ?? .max) <= seconds - 2 }),
+            probe(in: app, timeout: 8, until: { $0.menu && $0.mirror && ($0.seconds ?? .max) <= seconds - 2 }),
             "the time counts down under the menu (from \(first.raw))"
         )
-        let shotLater = XCUIScreen.main.screenshot().image
-        attach(shotLater, "held-countdown-later")
+        let shotLater = activeShot(app)
         XCTAssertTrue(later.inLift && later.inPath, "still in the lifted message: \(later.raw)")
         XCTAssertGreaterThan(later.alpha, 0.95, "still drawn: \(later.raw)")
         XCTAssertEqual(later.frame.minX, first.frame.minX, accuracy: 0.5, "the time stays in place: \(first.raw) then \(later.raw)")
         XCTAssertEqual(later.frame.minY, first.frame.minY, accuracy: 0.5, "the time stays in place: \(first.raw) then \(later.raw)")
         XCTAssertEqual(later.frame.width, first.frame.width, accuracy: 0.5, "the time keeps its width: \(first.raw) then \(later.raw)")
-        XCTAssertGreaterThan(ink(in: later.frame, of: shotLater), 0.25, "the time still shows: \(later.raw)")
-        XCTAssertGreaterThan(difference(shotFirst, shotLater, in: later.frame), 1, "the drawn time changed: \(first.raw) then \(later.raw)")
+        if let shotFirst, let shotLater {
+            attach(shotLater, "held-countdown-later")
+            XCTAssertGreaterThan(ink(in: later.frame, of: shotLater), 0.25, "the time still shows: \(later.raw)")
+            XCTAssertGreaterThan(difference(shotFirst, shotLater, in: later.frame), 1, "the drawn time changed: \(first.raw) then \(later.raw)")
+        }
 
         closeMenu(in: app)
         let landed = try XCTUnwrap(probe(in: app, timeout: 5, until: { !$0.menu && $0.landed > first.landed && !$0.mirror }), "the message lands")
         XCTAssertTrue(landed.inLift, "the time is part of the message in its row: \(landed.raw)")
         XCTAssertTrue(rest.insetBy(dx: -1, dy: -1).contains(landed.frame), "the time is back on the row: \(landed.raw) in \(rest)")
-        let shotLanded = XCUIScreen.main.screenshot().image
-        attach(shotLanded, "held-countdown-landed")
-        XCTAssertGreaterThan(ink(in: landed.frame, of: shotLanded), 0.25, "the time shows in the row: \(landed.raw)")
+        if let shotLanded = activeShot(app) {
+            attach(shotLanded, "held-countdown-landed")
+            XCTAssertGreaterThan(ink(in: landed.frame, of: shotLanded), 0.25, "the time shows in the row: \(landed.raw)")
+        }
         XCTAssertTrue(capsule.exists, "the answers stayed in the row")
     }
 
@@ -94,14 +102,22 @@ final class CountdownHoldTests: XCTestCase {
             ("Pizza in 20", "1to1-theirs-replaced", false),
         ] {
             guard let row = row(saying: text, in: app) else {
-                print("hold-mark skipped \(name)")
+                XCTFail("no message saying \(text) for \(name)")
                 continue
             }
             capture(row, name, own: own, menuFor: 5, in: app)
         }
         // The hidden one: its cover lifts, nothing of the countdown shows.
-        if let hidden = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", "Hidden")).allElementsBoundByIndex.last {
-            capture(hidden, "1to1-theirs-hidden", own: false, menuFor: 2, in: app)
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        let cover = app.descendants(matching: .any).matching(identifier: "chat.cover").firstMatch
+        for _ in 0..<4 where !(cover.exists && cover.isHittable) {
+            history.swipeUp(velocity: .slow)
+            pause(0.8)
+        }
+        if cover.exists {
+            capture(cover, "1to1-theirs-hidden", own: false, menuFor: 2, in: app)
+        } else {
+            XCTFail("no hidden message's cover")
         }
         app.terminate()
 
@@ -117,7 +133,7 @@ final class CountdownHoldTests: XCTestCase {
             ("Pizza in 20", "group-theirs-replaced", false),
         ] {
             guard let row = row(saying: text, in: app) else {
-                print("hold-mark skipped \(name)")
+                XCTFail("no message saying \(text) for \(name)")
                 continue
             }
             capture(row, name, own: own, menuFor: name.contains("running") ? 5 : 2.5, in: app)
@@ -238,6 +254,20 @@ final class CountdownHoldTests: XCTestCase {
     }
 
     // MARK: Reading the screen
+
+    /// The screen the app is on: on an open Duo the main screen is the outer one, dark; the
+    /// app's window has the size of the one it is on (points), in the scene's space the probe uses.
+    /// Nil when no screen's shot is upright at the window's size (the open Duo's inner screen
+    /// comes sideways): the screen's checks are then left to the probe's.
+    private func activeShot(_ app: XCUIApplication) -> UIImage? {
+        let window = app.windows.firstMatch.frame.size
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot().image
+            if abs(image.size.width - window.width) < 2, abs(image.size.height - window.height) < 2 { return image }
+        }
+        print("hold-probe: no upright shot at \(window); the screen is not read")
+        return nil
+    }
 
     /// The spread of light under `rect` (points), 0 to 1: dark words on a light bubble, or light
     /// on dark, read high; a bare plate or a blur reads low.

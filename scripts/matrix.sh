@@ -320,10 +320,24 @@ summary=$out/summary.txt
 note() { print -r -- "$*" | tee -a $summary; }
 
 background=()
+recorders=()
+# Ends the row's recordings: `simctl io recordVideo` writes its file on SIGINT; one that is still
+# going 30 s later is killed.
+stop_recorders() {
+  local pid i
+  for pid in $recorders; do kill -INT $pid 2>/dev/null || true; done
+  for pid in $recorders; do
+    for i in {1..30}; do kill -0 $pid 2>/dev/null || break; sleep 1; done
+    kill -0 $pid 2>/dev/null && kill -9 $pid 2>/dev/null
+    wait $pid 2>/dev/null || true
+  done
+  recorders=()
+}
 duo_open=""
 duo_open_udid=""
 cleanup() {
   local pid u state=""
+  stop_recorders
   for pid in $background; do kill $pid 2>/dev/null || true; done
   for u in $SIM_SET_USED; do
     pkill -f "appResize start --device $u" 2>/dev/null || true
@@ -527,8 +541,9 @@ for row in $rows; do
     # Every screen of the Duo (its displays' ids in `simctl io enumerate`), else the one screen.
     displays=("")
     if [[ $type == iPhone-Duo ]]; then
-      displays=(${(u)${(f)"$(with_timeout 60 xcrun simctl io $udid enumerate 2>/dev/null \
-        | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' | grep -v $udid)"}})
+      ids=$({ with_timeout 60 xcrun simctl io $udid enumerate 2>/dev/null \
+        | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' | grep -v $udid; } || true)
+      displays=(${(u)${(f)ids}})
       (( ${#displays} )) || displays=("")
     fi
     n=0
@@ -538,12 +553,13 @@ for row in $rows; do
       [[ -n $display ]] && file=$dir/run-$n.mp4 log=$dir/rec-$n.log
       xcrun simctl io $udid recordVideo --codec=h264 --force ${display:+--display=$display} $file >$log 2>&1 &
       recorders+=($!)
-      background+=($!)
     done
+    started=0
     for i in {1..40}; do
-      cat $dir/rec*.log(N) /dev/null | grep -q "Recording started" && break
+      cat $dir/rec*.log(N) /dev/null | grep -q "Recording started" && { started=1; break; }
       sleep 0.25
     done
+    (( started )) || note "$id: the recording did not start (see $id/rec*.log)"
     /usr/bin/python3 -c 'import time; print("%.3f" % time.time())' >$dir/run-t0.txt
   fi
   if (( warmup_rc == 124 )); then
@@ -566,14 +582,15 @@ for row in $rows; do
       failed=1
     fi
   fi
-  for pid in $recorders; do kill -INT $pid 2>/dev/null || true; done
-  for pid in $recorders; do
-    for i in {1..30}; do kill -0 $pid 2>/dev/null || break; sleep 1; done
-    kill -9 $pid 2>/dev/null || true
-    background=(${background:#$pid})
-  done
+  stop_recorders
   # A display that recorded nothing (an id that was no screen) leaves an empty file.
-  (( ${#recorders} )) && for file in $dir/run*.mp4(N); do [[ -s $file ]] || rm -f $file; done
+  if (( record )); then
+    for file in $dir/run*.mp4(N); do [[ -s $file ]] || rm -f $file; done
+    if [[ -z $(print -l $dir/run*.mp4(N)) ]]; then
+      note "$id: no recording was saved"
+      failed=1
+    fi
+  fi
   if [[ -n $extra ]]; then
     if [[ -n $resize_pid ]]; then
       kill $resize_pid 2>/dev/null || true

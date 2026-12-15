@@ -197,7 +197,7 @@ extension ConversationViewController {
         for cell in collectionView.visibleCells {
             guard let cell = cell as? ChatMessageCell, let c = cell.countdown else { continue }
             touched += 1
-            if cell.tickCountdown(now: now, held: menuMessage != nil && cell.message?.id == menuMessage) { remeasure = true }
+            if cell.tickCountdown(now: now, held: heldMessage != nil && cell.message?.id == heldMessage) { remeasure = true }
             if c.isRunning(at: now) || c.isNow(at: now) { counting = true }
             #if DEBUG
             if cell.message?.id == holdProbeMessage { holdProbeTicks += 1 }

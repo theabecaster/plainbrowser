@@ -510,6 +510,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var hiddenIndexStale = true
     /// The message whose menu is open: it closes if the message covers.
     var menuMessage: UUID?
+    /// The message a hold lifted, from the press until it has landed (or the press was let go):
+    /// the system shows it cut to its outline all that time (`heldMessage`).
+    private var menuHeldMessage: UUID?
+    /// The message the system holds lifted now, from the press until it has landed.
+    var heldMessage: UUID? { menuHoldsRows ? menuHeldMessage : nil }
     /// Rows whose cover moves with the next layout: closing over the message (true), or opening
     /// off it (false).
     var coverMoves: [UUID: Bool] = [:]
@@ -4388,6 +4393,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         focusedAtPress = composer.textView.isFirstResponder
         menuMessage = message.id
+        menuHeldMessage = message.id
         #if DEBUG
         holdProbeMessage = message.id
         holdProbeTicks = 0

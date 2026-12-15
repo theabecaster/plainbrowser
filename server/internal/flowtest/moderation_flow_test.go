@@ -908,9 +908,9 @@ func TestBanNotes(t *testing.T) {
 
 // reconcile_bans: the database is the truth about banned/ objects outside a
 // restore. A stale PUT or DELETE that lands after a later ban or unban (an
-// attempt that stalled after its fence) is put right; a deleted account's
-// object that may be its ban's only record is never removed, and a deleted
-// account without tombstones never gets one written.
+// attempt that stalled after its fence) is put right where the database
+// records the ban; a deleted account without tombstones, whose object may be
+// its ban's only record, is never touched.
 func TestBanObjectsReconcile(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -1050,11 +1050,13 @@ func TestBanObjectsReconcile(t *testing.T) {
 	newID := func() ids.ID { e.clock.Advance(time.Millisecond); return ids.NewV7(e.clock.Now()) }
 	kept := map[ids.ID][]byte{}
 	keep := func(id ids.ID, raw []byte) { _ = e.bucket.Put(ctx, key(id), raw); kept[id] = raw }
-	// a. Banned, then unbanned; the ban's object came back: it goes.
+	// a. Banned, then unbanned, the ban's object back: the database cannot
+	// tell it from a standing ban's only record (times run out of order, a
+	// restore records no unban), so it stays.
 	unbanned := newID()
 	sanction(unbanned, "ban", 2, t1)
 	sanction(unbanned, "unban", nil, t2)
-	_ = e.bucket.Put(ctx, key(unbanned), obj(unbanned, t1, 2))
+	keep(unbanned, obj(unbanned, t1, 2))
 	// b. A ban with no method to tag: its object stays.
 	zeroTag := newID()
 	sanction(zeroTag, "ban", 6, t1)
@@ -1082,10 +1084,12 @@ func TestBanObjectsReconcile(t *testing.T) {
 	garbled := newID()
 	sanction(garbled, "unban", nil, t2)
 	keep(garbled, []byte(`{"v":1,`))
-	// h. Tombstones and a ban, the object lost: written from the database.
+	// h. Tombstones and a ban, the object lost: written from the database,
+	// from the ban sanction inserted last (its time was read earlier).
 	tag := bytes.Repeat([]byte{0x5A}, 32)
 	stoned := newID()
 	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3)`, tag, stoned, t1)
+	sanction(stoned, "ban", 9, t2)
 	sanction(stoned, "ban", 4, t1)
 	// i. Tombstones and no sanction, no object: nothing to rebuild it from.
 	unrecorded := newID()
@@ -1096,9 +1100,6 @@ func TestBanObjectsReconcile(t *testing.T) {
 	sanction(lost, "ban", 5, t1)
 	before = record()
 	e.run("reconcile_bans")
-	if e.bucket.Has(key(unbanned)) {
-		t.Fatal("a deleted account's object older than its unban stayed")
-	}
 	for id, raw := range kept {
 		if !e.bucket.Has(key(id)) || !bytes.Equal(get(id), raw) {
 			t.Fatalf("a deleted account's object that may be its only record changed: %s", id)
@@ -1121,7 +1122,10 @@ func TestBanObjectsReconcile(t *testing.T) {
 
 	// 6. The bucket down, for a listing, a read and a delete: the run fails
 	// and nothing changes; the next run finishes the work.
-	_ = e.bucket.Put(ctx, key(unbanned), obj(unbanned, t1, 2))
+	e.mustOps("unban", ana.account.String())
+	stale := encode(object{V: 1, AccountID: ana.account.String(), At: 1, Rule: 5})
+	_ = e.bucket.Put(ctx, key(ana.account), stale)
+	before = record()
 	for _, op := range []string{"list", "get", "delete"} {
 		e.bucket.Fail = func(o, k string) error {
 			if o == op {
@@ -1131,12 +1135,36 @@ func TestBanObjectsReconcile(t *testing.T) {
 		}
 		err := e.app.Jobs.RunNow(ctx, "reconcile_bans")
 		e.bucket.Fail = nil
-		if err == nil || !e.bucket.Has(key(unbanned)) || record() != before {
+		if err == nil || !bytes.Equal(get(ana.account), stale) || record() != before {
 			t.Fatalf("a run with %s failing: %v", op, err)
 		}
 	}
+	// Reads that keep failing end the run after three.
+	for i := 0; i < 3; i++ {
+		id := newID()
+		e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3)`, bytes.Repeat([]byte{byte(0x70 + i)}, 32), id, t1)
+		_ = e.bucket.Put(ctx, key(id), obj(id, t1, 1))
+	}
+	e.bucket.Calls = nil
+	e.bucket.Fail = func(o, k string) error {
+		if o == "get" {
+			return errors.New("bucket down")
+		}
+		return nil
+	}
+	err := e.app.Jobs.RunNow(ctx, "reconcile_bans")
+	e.bucket.Fail = nil
+	gets := 0
+	for _, c := range e.bucket.Calls {
+		if strings.HasPrefix(c, "get ") {
+			gets++
+		}
+	}
+	if err == nil || gets != 3 {
+		t.Fatalf("a failing bucket: %d reads, %v", gets, err)
+	}
 	e.run("reconcile_bans")
-	if e.bucket.Has(key(unbanned)) {
+	if e.bucket.Has(key(ana.account)) {
 		t.Fatal("the next run did not finish the work")
 	}
 }

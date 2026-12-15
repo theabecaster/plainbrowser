@@ -34,14 +34,13 @@ import (
 //     is; a missing one is written from the tombstones, with the rule and time
 //     of its latest ban sanction (the restore reads only a deleted account's
 //     tags). With no ban sanction left there is nothing to write it from.
-//   - The account is deleted and has no tombstones: nothing is ever written
-//     (a sanction alone does not prove a ban stands: a restore and an unban
-//     of a missing object record no unban). An object goes only when the
-//     latest sanction (by insertion, the order the locked commands ran in) is
-//     an unban whose time is after the object's ban: a stale write from before
-//     that unban. Otherwise (no sanction, an object that does not parse, one
-//     not older than the unban, as after a restore) the object may be the
-//     ban's only record and stays.
+//   - The account is deleted and has no tombstones: the object, present or
+//     missing, is left as it is. The database cannot tell: a ban with no
+//     method to tag has no tombstones and its object may be its only record;
+//     a sanction alone proves nothing (a restore and an unban of a missing
+//     object record no unban, and a command's time is read before its lock,
+//     so times can run out of order). plain-server status shows such an
+//     object and the owner settles it.
 //
 // The run reads the database's side for every account at once and fetches
 // only the objects that exist; an account whose object looks wrong then takes
@@ -70,8 +69,6 @@ type banState struct {
 	bannedAt *time.Time
 	rule     int
 	stones   int
-	lastKind string // the latest sanction's kind, by insertion; "" for none
-	lastAt   time.Time
 }
 
 // banObjectState is the bucket's side.
@@ -94,15 +91,9 @@ func decideBan(st banState, o banObjectState) banAction {
 			return banLeave
 		}
 		return banPut
-	case st.stones > 0:
-		if o.present {
-			return banLeave
-		}
+	case st.stones > 0 && !o.present:
 		return banPut
 	default:
-		if o.parses && st.lastKind == "unban" && st.lastAt.UnixMilli() > o.at {
-			return banDelete
-		}
 		return banLeave
 	}
 }
@@ -146,6 +137,9 @@ func (s *Service) ReconcileBans(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, err)
 			break
+		}
+		if st := states[id]; !st.exists && st.stones == 0 {
+			continue // a deleted account with no tombstones: left as it is
 		}
 		o, err := s.readBanObject(ctx, id, present[id])
 		if err == nil && decideBan(states[id], o) != banLeave {
@@ -221,24 +215,7 @@ func readBanStates(ctx context.Context, q db.Querier, list []ids.ID) (map[ids.ID
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = q.Query(ctx, `SELECT DISTINCT ON (account_id) account_id, kind, at FROM sanctions WHERE account_id = ANY($1)
-		ORDER BY account_id, id DESC`, list)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var id ids.ID
-		var kind string
-		var at time.Time
-		if err := rows.Scan(&id, &kind, &at); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		st := out[id]
-		st.lastKind, st.lastAt = kind, at
-		out[id] = st
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // readBanObject reads one account's object, when there is one.

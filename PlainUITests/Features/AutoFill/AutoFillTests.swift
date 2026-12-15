@@ -396,18 +396,24 @@ final class AutoFillTests: XCTestCase {
     /// tap aimed at one of them would land on the keyboard's bar.
     private func putKeyboardAway(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         if UIDevice.current.userInterfaceIdiom == .pad {
-            // An iPad's keyboard has no Done bar, and a swipe on the page leaves it up. Its Hide
-            // key is no good after typeText: on the simulator XCTest types through a virtual
-            // hardware keyboard, and while UIKit still counts it as attached, Hide only shrinks
-            // the keyboard to its shortcut bar with the field still focused; UIKit brings the
-            // whole keyboard back once it settles (2 in 4 runs under load, traced in lane
-            // fix-autofill-private-keyboard). A tap on the page's own text outside the fields
-            // blurs the field, as a person does, and with no field focused nothing brings the
-            // keyboard back.
-            let heading = ["Payment", "Shipping", "Contact", "Checkout"].lazy.map { app.webViews.staticTexts.matching(NSPredicate(format: "label ==[c] %@", $0)).firstMatch }.first { $0.exists && $0.isHittable }
-            guard let heading else { XCTFail("no heading of the page is clear of the keyboard to tap", file: file, line: line); return }
-            heading.tap()
-            XCTAssertTrue(app.keyboards.firstMatch.waitForAbsence(timeout: 5), "the keyboard stayed up: \(app.keyboards.firstMatch.frame)", file: file, line: line)
+            // An iPad's keyboard has no Done bar, and a swipe on the page leaves it up: its own
+            // Hide key puts it away. Right after typeText it may not stay away: on the simulator
+            // XCTest types through a virtual hardware keyboard, and while UIKit settles from it,
+            // Hide can shrink the keyboard to its shortcut bar with the field still focused, and
+            // UIKit then brings the whole keyboard back by itself (no call from Plain or WebKit;
+            // traced in lane fix-autofill-private-keyboard, 2026-12-14). A tap on the page's text
+            // does not blur the field. So Hide is tapped again when the keyboard comes back.
+            let keyboard = app.keyboards.firstMatch
+            let hide = app.keyboards.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'hide' OR label BEGINSWITH[c] 'dismiss'")).firstMatch
+            for _ in 0..<3 {
+                XCTAssertTrue(hide.waitFor(timeout: 5), "no key puts the keyboard away: \(app.keyboards.buttons.allElementsBoundByIndex.map(\.label))", file: file, line: line)
+                hide.tap()
+                // What stays is at most the keyboard's thin bar at the bottom, clear of the fields.
+                XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists || keyboard.frame.height < 120 }, "the keyboard stayed up: \(keyboard.frame)", file: file, line: line)
+                // A check that nothing happens: the keyboard does not come back. A slow Mac only makes it pass.
+                if !waitUntil(timeout: 3, { keyboard.exists && keyboard.frame.height >= 120 }) { return }
+            }
+            XCTFail("the keyboard came back after each of three Hide taps: \(keyboard.frame)", file: file, line: line)
             return
         }
         let done = app.buttons["Done"].firstMatch

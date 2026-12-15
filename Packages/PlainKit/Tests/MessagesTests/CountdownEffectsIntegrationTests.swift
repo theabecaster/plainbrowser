@@ -8975,15 +8975,15 @@ import Testing
         func key(_ id: String) throws -> String {
             CountdownBody.key(conversation: convID16, sender: anaAccountID, clientID: try #require(ID16(uuidString: id)))
         }
-        func acked(_ k: String) async -> Bool {
-            let snap = await facts.snapshot()
-            guard let fold = snap.foldsByKey[k] else { return false }
-            return !fold.provisional && fold.seq > 0 && (await server.queuedEnvelopes("ana")) == 0
-        }
 
         let firstID = await sendCountdown(ana, "First", seconds: 1200, in: conversationID)
         let firstKey = try key(firstID)
-        try await eventually("the first acks") { await acked(firstKey) }
+        try await eventually("the first acks") {
+            let snap = await facts.snapshot()
+            guard let fold = snap.foldsByKey[firstKey] else { return false }
+            let queued = await server.queuedEnvelopes("ana")
+            return !fold.provisional && fold.seq > 0 && queued == 0
+        }
         await runner.runPassAndWait()
         _ = await runner.waitUntilSettled(within: 10)
         #expect(activityKit.liveSnapshot().map(\.key) == [firstKey])
@@ -8991,7 +8991,12 @@ import Testing
 
         let secondID = await sendCountdown(ana, "Second", seconds: 600, in: conversationID)
         let secondKey = try key(secondID)
-        try await eventually("the second acks") { await acked(secondKey) }
+        try await eventually("the second acks") {
+            let snap = await facts.snapshot()
+            guard let fold = snap.foldsByKey[secondKey] else { return false }
+            let queued = await server.queuedEnvelopes("ana")
+            return !fold.provisional && fold.seq > 0 && queued == 0
+        }
         try await eventually("Ben has both") {
             let items = await ben.engine.messages(conversationID: conversationID, limit: 200).items
             return items.contains { $0.id == secondID } && items.contains { $0.id == firstID }

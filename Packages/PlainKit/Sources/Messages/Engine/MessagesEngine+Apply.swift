@@ -709,6 +709,19 @@ extension MessagesEngine {
                     device: (message["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: targetClient
                 ))
                 try Self.eraseMessage(message["id"], in: db)
+                // Record the retract's server `seq` on any countdown row so the one-running-per-chat
+                // rule (owner, 2026-12-14) knows whether the unsend happened before or after a later
+                // countdown. Keeping the smallest seq makes duplicate deliveries deterministic.
+                if fields.seq > 0 {
+                    try db.execute(
+                        sql: """
+                            UPDATE countdown SET unsent_seq = CASE WHEN unsent_seq IS NULL OR unsent_seq > ? THEN ? ELSE unsent_seq END
+                            WHERE message_id = ?
+                            """,
+                        arguments: [Int64(fields.seq), Int64(fields.seq), message["id"]]
+                    )
+                    if db.changesCount > 0 { result.countdownTouched = true }
+                }
                 if !wasUnsent { result.removed[fields.conversationID, default: []].append(targetClient) }
                 result.erased = true
                 try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])

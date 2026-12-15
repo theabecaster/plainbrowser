@@ -173,6 +173,42 @@ struct CountdownViewTests {
         #expect(controller.countdownTicker == nil)
         #expect(model.messagesReadCounts[conversation, default: 0] == readsBeforeShow)
     }
+
+    /// Owner, 2026-12-14: the composer disables Hold Send presets and `+ › Countdown` while any
+    /// countdown is running in the chat, and re-enables them when that countdown is cancelled.
+    @Test func composerHidesCountdownOptionsWhileOneRuns() async {
+        let model = MessagesFixtureModel(.populated)
+        let conversation = MessagesFixtureModel.Conversation.ana
+        let host = CountdownTestHost()
+        let controller = ConversationViewController(conversation: conversation, model: model, host: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.isHidden = false
+        defer {
+            controller.isSurfaceShown = false
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.view.layoutIfNeeded()
+        controller.isSurfaceShown = true
+
+        #expect(model.canStartCountdown(in: conversation) == true)
+        #expect(controller.composer.countdownsAllowed == true)
+
+        let id = model.send(text: "On in 10", mentions: [], card: nil, replyingTo: nil, countdown: 600, in: conversation)
+        for _ in 0..<100 where controller.composer.countdownsAllowed {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.canStartCountdown(in: conversation) == false)
+        #expect(controller.composer.countdownsAllowed == false)
+
+        model.changeCountdown(.cancel, on: id, in: conversation)
+        for _ in 0..<100 where !controller.composer.countdownsAllowed {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.canStartCountdown(in: conversation) == true)
+        #expect(controller.composer.countdownsAllowed == true)
+    }
 }
 
 @MainActor

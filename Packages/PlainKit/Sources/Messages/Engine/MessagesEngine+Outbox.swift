@@ -857,6 +857,18 @@ extension MessagesEngine {
                         )
                     }
                 }
+                // An own conversation-wide unsend the server took gives any countdown row its
+                // retract `seq` right away, before the self-copy arrives (same settle rule as
+                // edits and `countdown_event`).
+                if let message, item.kind == .unsend, item.content.audience != .account, seq > 0 {
+                    try db.execute(
+                        sql: """
+                            UPDATE countdown SET unsent_seq = CASE WHEN unsent_seq IS NULL OR unsent_seq > ? THEN ? ELSE unsent_seq END
+                            WHERE message_id = ?
+                            """,
+                        arguments: [Int64(seq), Int64(seq), message]
+                    )
+                }
                 if item.kind == .message, seq > 0, let own = ownAccount {
                     try Self.settleCountdownEvent(client: item.clientID, account: own, seq: seq, at: known ? serverAt : nil, in: db)
                 }

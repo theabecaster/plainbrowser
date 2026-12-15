@@ -3,6 +3,7 @@ import BrowserCore
 import FeatureUI
 import Foundation
 @testable import Messages
+import Observation
 @testable import ShellUI
 import Testing
 
@@ -10,6 +11,8 @@ import Testing
 /// (docs/research/messages-review-2026-12-06.md §4).
 @MainActor
 struct MessagesAdapterTests {
+    private final class Flag { var value = false }
+
     private func until(_ condition: @MainActor () -> Bool) async {
         for _ in 0..<300 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
     }
@@ -114,6 +117,52 @@ struct MessagesAdapterTests {
         #expect(afterBothClosed.contains { !$0.visible }, "closing the last screen did not tell the backend the chat is invisible")
         let typingAfterBothClosed = await backend.typingCallsForTests.filter { $0.conversationID == chatID }
         #expect(typingAfterBothClosed.contains { !$0.typing }, "closing the last screen did not clear typing")
+    }
+
+    /// Owner, 2026-12-14: `canStartCountdown(in:)` is false while any countdown runs in that chat
+    /// (including an own provisional send) and flips back to true when the countdown is cancelled
+    /// or ends by time.
+    @Test func canStartCountdownTracksRunningCancelAndExpiry() async throws {
+        let backend = PreviewBackend(signedIn: true)
+        let service = MessagesService(backend: backend)
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        await until { !model.conversations.isEmpty }
+        let chat = try #require(model.conversations.first?.id)
+        let chatID = chat.uuidString.lowercased()
+        model.setVisible(true, conversation: chat)
+        defer { model.setVisible(false, conversation: chat) }
+
+        #expect(model.canStartCountdown(in: chat) == true)
+
+        // Another countdown running in this chat disables starting a new one.
+        await backend.setRunningCountdownEndForTests(Date().addingTimeInterval(60), in: chatID)
+        await until { !model.canStartCountdown(in: chat) }
+        #expect(model.canStartCountdown(in: chat) == false)
+
+        // Cancelling it re-enables starting a new one.
+        await backend.setRunningCountdownEndForTests(nil, in: chatID)
+        await until { model.canStartCountdown(in: chat) }
+        #expect(model.canStartCountdown(in: chat) == true)
+
+        // A running countdown that expires by time re-enables `canStartCountdown` via its timer
+        // and notifies `@Observable` observers without any new message arriving.
+        await backend.setRunningCountdownEndForTests(Date().addingTimeInterval(0.25), in: chatID)
+        await until { !model.canStartCountdown(in: chat) }
+        #expect(model.canStartCountdown(in: chat) == false)
+        let woke = Flag()
+        withObservationTracking {
+            _ = model.canStartCountdown(in: chat)
+        } onChange: {
+            Task { @MainActor in woke.value = true }
+        }
+        await until { woke.value && model.canStartCountdown(in: chat) }
+        #expect(woke.value == true)
+        #expect(model.canStartCountdown(in: chat) == true)
+
+        // Sending this device's own countdown immediately blocks starting a second one in the
+        // same frame (provisional).
+        _ = model.send(text: "On in 5", mentions: [], card: nil, replyingTo: nil, countdown: 300, in: chat)
+        #expect(model.canStartCountdown(in: chat) == false)
     }
 }
 #endif

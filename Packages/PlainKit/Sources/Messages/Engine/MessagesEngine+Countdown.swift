@@ -173,6 +173,7 @@ extension MessagesEngine {
         var origin: CountdownTimeline.Origin?
         var sentAtMs: UInt64
         var unsent: Bool
+        var failed: Bool = false
         var state: CountdownTimeline.State?
         /// This account's shown answer derived via `CountdownOrder.selection`.
         var myAnswer: CountdownAnswer?
@@ -203,78 +204,121 @@ extension MessagesEngine {
         let rows = try Row.fetchAll(
             db,
             sql: """
-                SELECT d.message_id, d.sender_account, d.client_id, d.duration_s, d.line, m.seq, m.server_at, m.sent_at, m.state, c.server_id
+                SELECT d.message_id, d.sender_account, d.client_id, d.duration_s, d.line, d.unsent_seq, m.seq, m.server_at, m.sent_at, m.state, c.server_id
                 FROM countdown d JOIN message m ON m.id = d.message_id JOIN conversation c ON c.id = d.conversation_id
                 WHERE d.void = 0 AND d.message_id IN (\(marks))
                 """,
             arguments: StatementArguments(messageIDs)
         )
         guard !rows.isEmpty else { return [:] }
-        // Every non-void countdown of the senders here, for the hourly cap and replacement (§13.1).
-        var bySender = [String: [(seq: UInt64, at: UInt64, message: Int64)]]()
+        struct CountdownTargetKey: Hashable {
+            let sender: String
+            let client: Data
+        }
+        // Every acked change event (+5 / cancel) in this chat, grouped by target countdown, so
+        // `CountdownTimeline.voided` can fold each earlier countdown up to a later countdown's `seq`.
+        var changeEventsByTarget = [CountdownTargetKey: [CountdownTimeline.Event]]()
+        var maxAckedSeq: UInt64 = 0
+        var ackedMaxAt: UInt64 = 0
+        for e in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT account, target_sender, target_client, kind, seq, at FROM countdown_event
+                WHERE conversation_id = ? AND kind IN (?, ?) AND seq IS NOT NULL AND at IS NOT NULL
+                """,
+            arguments: [conversationRow, StoredCountdownEvent.extend.rawValue, StoredCountdownEvent.cancel.rawValue]
+        ) {
+            guard let account = ID16(uuidString: e["account"]),
+                  let kind = StoredCountdownEvent(rawValue: e["kind"]),
+                  let targetClient = e["target_client"] as Data?
+            else { continue }
+            let eventSeq = UInt64(e["seq"] as Int64)
+            let eventAt = UInt64(e["at"] as Int64)
+            if eventSeq > maxAckedSeq { maxAckedSeq = eventSeq }
+            if eventAt > ackedMaxAt { ackedMaxAt = eventAt }
+            let k: CountdownTimeline.Kind = kind == .extend ? .extend : .cancel
+            let key = CountdownTargetKey(sender: e["target_sender"], client: targetClient)
+            changeEventsByTarget[key, default: []].append(.init(seq: eventSeq, at: eventAt, account: account, kind: k))
+        }
+        // Every acked non-void countdown of this chat (all senders), combined with its change and
+        // unsend events for the one-running-per-chat rule (owner, 2026-12-14) and hourly cap (§14 L3).
+        var ackedEntries: [CountdownTimeline.Entry] = []
+        var ackedSeqToMessage = [UInt64: Int64]()
         for r in try Row.fetchAll(
             db,
             sql: """
-                SELECT d.sender_account, d.message_id, m.seq, m.server_at FROM countdown d JOIN message m ON m.id = d.message_id
+                SELECT d.message_id, d.sender_account, d.client_id, d.duration_s, d.unsent_seq, m.seq, m.server_at, m.state
+                FROM countdown d JOIN message m ON m.id = d.message_id
                 WHERE d.conversation_id = ? AND d.void = 0 AND m.seq IS NOT NULL AND m.server_at IS NOT NULL
                 """,
             arguments: [conversationRow]
         ) {
-            bySender[r["sender_account"], default: []].append((UInt64(r["seq"] as Int64), UInt64(r["server_at"] as Int64), r["message_id"]))
+            guard let sender = ID16(uuidString: r["sender_account"]), let clientData = r["client_id"] as Data? else { continue }
+            let messageID: Int64 = r["message_id"]
+            let seq = UInt64(r["seq"] as Int64)
+            let at = UInt64(r["server_at"] as Int64)
+            let durationS = UInt64(r["duration_s"] as Int64)
+            let unsent = (r["state"] as Int64) == StoredMessageState.unsent.rawValue
+            let unsentSeq = (r["unsent_seq"] as Int64?).map(UInt64.init)
+            if seq > maxAckedSeq { maxAckedSeq = seq }
+            if at > ackedMaxAt { ackedMaxAt = at }
+            var events = changeEventsByTarget[CountdownTargetKey(sender: r["sender_account"], client: clientData)] ?? []
+            if unsent, let unsentSeq {
+                if unsentSeq > maxAckedSeq { maxAckedSeq = unsentSeq }
+                events.append(.init(seq: unsentSeq, at: UInt64.max, account: sender, kind: .unsend))
+            }
+            // A legacy unsent row (before `countdown.unsent_seq` existed) or an own unsend still in
+            // flight has `unsent == true` and `unsentSeq == nil`; `unsentWithoutSeq: true` treats
+            // it as unsent before any later countdown so it never blocks one.
+            ackedEntries.append(CountdownTimeline.Entry(
+                seq: seq, at: at, durationS: durationS, sender: sender, events: events, unsentWithoutSeq: unsent && unsentSeq == nil
+            ))
+            ackedSeqToMessage[seq] = messageID
         }
-        var capped = Set<Int64>()
-        for (_, list) in bySender {
-            let over = CountdownTimeline.overCap(list.map { ($0.seq, $0.at) })
-            for c in list where over.contains(c.seq) { capped.insert(c.message) }
+        var voided = Set<Int64>()
+        for seq in CountdownTimeline.voided(ackedEntries) {
+            if let messageID = ackedSeqToMessage[seq] { voided.insert(messageID) }
         }
-        // Apply the same per-chat hourly cap to provisional (unacked) countdowns in outbox send
-        // order (`m.id ASC`) across both acked and unacked sends so an over-cap countdown never
-        // starts a card or provisional bubble only to vanish on ack.
-        var unackedBySender = [String: [(message: Int64, sentAt: UInt64)]]()
-        for r in try Row.fetchAll(
+        // Apply the same combined rule (one running per chat + per-sender hourly cap) to
+        // provisional (unacked) countdowns in outbox send order (`m.id ASC`) after all acked
+        // countdowns, so a provisional second start while one runs (or over cap) never shows a
+        // ring or card that vanishes on ack.
+        let unackedRows = try Row.fetchAll(
             db,
             sql: """
-                SELECT d.sender_account, d.message_id, m.sent_at FROM countdown d JOIN message m ON m.id = d.message_id
+                SELECT d.message_id, d.sender_account, d.duration_s, m.sent_at, m.state
+                FROM countdown d JOIN message m ON m.id = d.message_id
                 WHERE d.conversation_id = ? AND d.void = 0 AND (m.seq IS NULL OR m.server_at IS NULL) AND m.state != ?
                 ORDER BY m.id ASC
                 """,
             arguments: [conversationRow, StoredMessageState.failed.rawValue]
-        ) {
-            unackedBySender[r["sender_account"], default: []].append((r["message_id"], UInt64(r["sent_at"] as Int64)))
-        }
-        if !unackedBySender.isEmpty {
-            func unackedAtMs(_ sentAt: UInt64) -> UInt64 {
-                guard let serverNowMs, let wallNowMs else { return sentAt }
-                if wallNowMs >= sentAt {
-                    let age = wallNowMs - sentAt
-                    return serverNowMs > age ? serverNowMs - age : 0
-                } else {
-                    let ahead = sentAt - wallNowMs
-                    let (sum, overflow) = serverNowMs.addingReportingOverflow(ahead)
-                    return overflow ? UInt64.max : sum
-                }
-            }
-            // The server caps by acceptance time, and an unacked row cannot be accepted before now.
+        )
+        if !unackedRows.isEmpty {
+            // The server judges by acceptance time, and an unacked row cannot be accepted before now.
             let nowFloor = serverNowMs ?? wallNowMs ?? 0
-            for (sender, unackedList) in unackedBySender {
-                let acked = bySender[sender] ?? []
-                var combined = acked.map { (seq: $0.seq, at: $0.at) }
-                var nextSeq = (acked.map(\.seq).max() ?? 0) &+ 1
-                var floorAt = max(acked.map(\.at).max() ?? 0, nowFloor)
-                var syntheticToMessage: [(seq: UInt64, message: Int64)] = []
-                syntheticToMessage.reserveCapacity(unackedList.count)
-                for item in unackedList {
-                    let at = max(unackedAtMs(item.sentAt), floorAt)
-                    floorAt = at
-                    let synthSeq = nextSeq
-                    nextSeq &+= 1
-                    combined.append((seq: synthSeq, at: at))
-                    syntheticToMessage.append((seq: synthSeq, message: item.message))
-                }
-                let over = CountdownTimeline.overCap(combined)
-                for entry in syntheticToMessage where over.contains(entry.seq) {
-                    capped.insert(entry.message)
-                }
+            var combined = ackedEntries
+            var nextSeq = maxAckedSeq &+ 1
+            var floorAt = max(ackedMaxAt, nowFloor)
+            var syntheticToMessage: [(seq: UInt64, message: Int64)] = []
+            syntheticToMessage.reserveCapacity(unackedRows.count)
+            for r in unackedRows {
+                guard let sender = ID16(uuidString: r["sender_account"]) else { continue }
+                let messageID: Int64 = r["message_id"]
+                let durationS = UInt64(r["duration_s"] as Int64)
+                let sentAt = UInt64(r["sent_at"] as Int64)
+                let unsent = (r["state"] as Int64) == StoredMessageState.unsent.rawValue
+                let at = max(Self.estimatedServerMs(sentAt, serverNowMs: serverNowMs, wallNowMs: wallNowMs), floorAt)
+                floorAt = at
+                let synthSeq = nextSeq
+                nextSeq &+= 1
+                combined.append(CountdownTimeline.Entry(
+                    seq: synthSeq, at: at, durationS: durationS, sender: sender, events: [], unsentWithoutSeq: unsent
+                ))
+                syntheticToMessage.append((seq: synthSeq, message: messageID))
+            }
+            let combinedVoid = CountdownTimeline.voided(combined)
+            for entry in syntheticToMessage where combinedVoid.contains(entry.seq) {
+                voided.insert(entry.message)
             }
         }
         let meID = ID16(uuidString: me)
@@ -282,11 +326,13 @@ extension MessagesEngine {
         var out = [Int64: CountdownRead]()
         for r in rows {
             let messageID: Int64 = r["message_id"]
-            guard !capped.contains(messageID), let sender = ID16(uuidString: r["sender_account"]), let client = ID16(blob: r["client_id"] as Data),
+            guard !voided.contains(messageID), let sender = ID16(uuidString: r["sender_account"]), let client = ID16(blob: r["client_id"] as Data),
                   let conversationServer = ID16(uuidString: r["server_id"])
             else { continue }
             let duration = UInt64(r["duration_s"] as Int64)
-            let unsent = (r["state"] as Int64) == StoredMessageState.unsent.rawValue
+            let stateRaw: Int64 = r["state"]
+            let unsent = stateRaw == StoredMessageState.unsent.rawValue
+            let failed = stateRaw == StoredMessageState.failed.rawValue
             let key = CountdownBody.key(conversation: conversationServer, sender: sender, clientID: client)
             let actions: [CountdownActionRecord]
             let cutLc: Int64?
@@ -305,8 +351,8 @@ extension MessagesEngine {
             var read = CountdownRead(
                 key: key, messageID: messageID,
                 conversationRow: conversationRow, conversationServerID: r["server_id"], sender: sender, client: client, durationS: duration,
-                line: (r["line"] as Int64?).map(Int.init), origin: nil, sentAtMs: UInt64(r["sent_at"] as Int64), unsent: unsent, state: nil,
-                myAnswer: nil, orderFold: nil, actions: actions, cutLc: cutLc, journalEntries: keyJournalEntries
+                line: (r["line"] as Int64?).map(Int.init), origin: nil, sentAtMs: UInt64(r["sent_at"] as Int64), unsent: unsent, failed: failed,
+                state: nil, myAnswer: nil, orderFold: nil, actions: actions, cutLc: cutLc, journalEntries: keyJournalEntries
             )
             if let seq = r["seq"] as Int64?, let at = r["server_at"] as Int64? {
                 let origin = CountdownTimeline.Origin(seq: UInt64(seq), at: UInt64(at), durationS: duration, sender: sender)
@@ -350,11 +396,15 @@ extension MessagesEngine {
                         fromThisDevice: fromThisDevice
                     ))
                 }
-                // A newer non-void countdown of the same sender replaces it (§13.1).
-                for other in bySender[sender.uuidString] ?? [] where other.seq > UInt64(seq) && !capped.contains(other.message) {
-                    events.append(.init(seq: other.seq, at: other.at, account: sender, kind: .replacedBy))
+                // Same-sender replacement (§14 L1) was removed on 2026-12-14: one running
+                // countdown per chat makes a newer countdown while one runs void instead of
+                // replacing the earlier one.
+                if unsent {
+                    // Use the stored retract `seq` when present so events before it fold in server
+                    // order; legacy rows without `unsent_seq` still end the fold at `UInt64.max`.
+                    let unsendSeq = (r["unsent_seq"] as Int64?).map(UInt64.init).flatMap { $0 > UInt64(seq) ? $0 : nil } ?? UInt64.max
+                    events.append(.init(seq: unsendSeq, at: UInt64.max, account: sender, kind: .unsend))
                 }
-                if unsent { events.append(.init(seq: UInt64.max, at: UInt64.max, account: sender, kind: .unsend)) }
                 let state = CountdownTimeline.fold(origin, events: events, ownAccount: meID)
                 read.state = state
                 var countedEventSeqs = Set<UInt64>()
@@ -2657,28 +2707,99 @@ extension MessagesEngine {
         return (people, members)
     }
 
+    /// Maps a local wall-clock `sent_at` timestamp (ms) onto server time using the current
+    /// `(serverNowMs, wallNowMs)` offset, for provisional countdown cap and running checks.
+    nonisolated static func estimatedServerMs(_ sentAt: UInt64, serverNowMs: UInt64?, wallNowMs: UInt64?) -> UInt64 {
+        guard let serverNowMs, let wallNowMs else { return sentAt }
+        if wallNowMs >= sentAt {
+            let age = wallNowMs - sentAt
+            return serverNowMs > age ? serverNowMs - age : 0
+        } else {
+            let ahead = sentAt - wallNowMs
+            let (sum, overflow) = serverNowMs.addingReportingOverflow(ahead)
+            return overflow ? UInt64.max : sum
+        }
+    }
+
     /// How many countdowns this account sent in this chat in the last hour, and in the last 24
-    /// hours across chats, from the store (unsent ones count: the fold counts them, §14.8 R12):
-    /// the sender's own caps (R20).
+    /// hours across chats, from the store (unsent ones count: the fold counts them, §14.8 R12;
+    /// void ones do not count toward the chat's hourly cap, owner 2026-12-14): the sender's own
+    /// caps (R20).
     func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return (0, 0) }
-        let now = Int64(nowMs)
+        let wallNow = nowMs
+        let serverNow = serverNowMs
         return (try? await store.read { db -> (Int, Int) in
             let me = own.account.uuidString
             let day = try db.int(
                 "SELECT count(*) FROM countdown d JOIN message m ON m.id = d.message_id WHERE d.sender_account = ? AND d.void = 0 AND m.sent_at > ?",
-                [me, now - Int64(MessagesRules.dayMs)]
+                [me, Int64(wallNow) - Int64(MessagesRules.dayMs)]
             ) ?? 0
-            let row = try db.conversationRowID(conversation) ?? -1
-            let hour = try db.int(
-                """
-                SELECT count(*) FROM countdown d JOIN message m ON m.id = d.message_id
-                WHERE d.sender_account = ? AND d.void = 0 AND d.conversation_id = ? AND m.sent_at > ?
-                """,
-                [me, row, now - Int64(MessagesRules.countdownCapWindowMs)]
-            ) ?? 0
-            return (Int(hour), Int(day))
+            guard let row = try db.conversationRowID(conversation) else { return (0, Int(day)) }
+            let ids = try Int64.fetchAll(
+                db,
+                sql: "SELECT message_id FROM countdown WHERE conversation_id = ? AND void = 0",
+                arguments: [row]
+            )
+            guard !ids.isEmpty else { return (0, Int(day)) }
+            let reads = try Self.readCountdowns(
+                ids, conversationRow: row, me: me, serverNowMs: serverNow, wallNowMs: wallNow, in: db
+            )
+            let hourCutoffServer = serverNow >= MessagesRules.countdownCapWindowMs ? serverNow - MessagesRules.countdownCapWindowMs : 0
+            let hourCutoffWall = wallNow >= MessagesRules.countdownCapWindowMs ? wallNow - MessagesRules.countdownCapWindowMs : 0
+            var hour = 0
+            for read in reads.values where read.sender == own.account && !read.failed {
+                if let origin = read.origin {
+                    if origin.at > hourCutoffServer { hour += 1 }
+                } else if read.sentAtMs > hourCutoffWall {
+                    hour += 1
+                }
+            }
+            return (hour, Int(day))
         }) ?? (0, 0)
+    }
+
+    /// Wall-clock end time of any non-void countdown currently running in `conversationID` by
+    /// server time (any sender, including this device's own provisional unacked countdown), or
+    /// `nil` when none is running (owner, 2026-12-14).
+    func runningCountdownEnd(conversationID: String) async -> Date? {
+        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return nil }
+        let serverNow = serverNowMs
+        let wallNow = nowMs
+        let skewMs: UInt64 = serverNow >= wallNow ? serverNow - wallNow : wallNow - serverNow
+        let shift = skewMs > CountdownChoices.dueWindowMs
+        let wall: @Sendable (UInt64) -> UInt64 = { serverMs in
+            guard shift else { return serverMs }
+            if serverMs >= serverNow { return wallNow + (serverMs - serverNow) }
+            return wallNow - min(wallNow, serverNow - serverMs)
+        }
+        return (try? await store.read { db -> Date? in
+            guard let row = try db.conversationRowID(conversation) else { return nil }
+            let ids = try Int64.fetchAll(
+                db,
+                sql: "SELECT message_id FROM countdown WHERE conversation_id = ? AND void = 0",
+                arguments: [row]
+            )
+            guard !ids.isEmpty else { return nil }
+            let reads = try Self.readCountdowns(
+                ids, conversationRow: row, me: own.account.uuidString, serverNowMs: serverNow, wallNowMs: wallNow, in: db
+            )
+            var latestEndServerMs: UInt64?
+            for read in reads.values {
+                if let state = read.state {
+                    if state.isRunning(now: serverNow) {
+                        latestEndServerMs = max(latestEndServerMs ?? 0, state.end)
+                    }
+                } else if read.sender == own.account, !read.unsent, !read.failed {
+                    let at = Self.estimatedServerMs(read.sentAtMs, serverNowMs: serverNow, wallNowMs: wallNow)
+                    let end = at + read.durationS * 1000
+                    if serverNow < end {
+                        latestEndServerMs = max(latestEndServerMs ?? 0, end)
+                    }
+                }
+            }
+            return latestEndServerMs.map { Date(timeIntervalSince1970: TimeInterval(wall($0)) / 1000) }
+        }).flatMap { $0 }
     }
 }
 

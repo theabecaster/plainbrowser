@@ -898,6 +898,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     // MARK: Model
 
+    func refreshComposerCountdowns(for summary: ChatSummary? = nil) {
+        guard let summary = summary ?? self.summary else { return }
+        let countdowns = !summary.isReadOnly && !summary.isWaitingForAccept && model.canStartCountdown(in: conversationID)
+        if composer.countdownsAllowed != countdowns { composer.countdownsAllowed = countdowns }
+    }
+
     private func modelChanged() {
         #if DEBUG
         let started = ContinuousClock.now
@@ -913,10 +919,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         titleButton.show(summary, animated: viewIfLoaded?.window != nil)
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
-        // Countdowns only in a chat that can take them: not a request, not read-only, within the
-        // sender's own caps (chat-timer-plan §4.1, §14.8 R20).
-        let countdowns = !summary.isReadOnly && !summary.isWaitingForAccept && model.canStartCountdown(in: conversationID)
-        if composer.countdownsAllowed != countdowns { composer.countdownsAllowed = countdowns }
+        // Countdowns only in a chat that can take them: not a request, not read-only, no
+        // countdown running now (owner, 2026-12-14), and within the sender's caps (§4.1, §14.8 R20).
+        refreshComposerCountdowns(for: summary)
         // A DM whose other side's key change waits: what is sent waits too, and the field says
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)

@@ -205,6 +205,7 @@ extension ConversationViewController {
             animateNextLayout = true
             measure(shownMessages(), width: columnWidth)
         }
+        refreshComposerCountdowns()
         // Nothing on screen counts: the ticker stops; a scroll or a change starts it again
         // (`startCountdownTickerIfNeeded` / `updateCountdownTicker`), never the whole history read
         // every second (code review 22).

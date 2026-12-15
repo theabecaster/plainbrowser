@@ -15515,6 +15515,35 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
   - **Reason:** deriving `w` directly from `now.Unix()` broke §13.4's one-stamp-one-content
     invariant when two distinct contents were published within the same second, and caused retries
     to mint new stamps for unchanged content.
+- **One running countdown per chat (owner, 2026-12-14).**
+  - **Reason (owner):** "if the group chat or DM already has one running then you can't start a new
+    one till that one is done."
+  - **Rule (replaces L1's same-sender replacement):** walk every countdown of the chat (all
+    senders) in server `seq` order in one combined pass (`CountdownTimeline.voided(_:)`). A
+    countdown `C` is void (shown and treated as an ordinary message: no ring, no Live Activity
+    card, no reminder, no answers) when any earlier non-void countdown `P` in the same chat is
+    still running at `C`'s server `at`, judged by `P`'s fold over only `P`'s events with
+    `seq < C.seq` (`terminal == nil && C.at < P.end`; extensions, cancels, and unsends with
+    `seq < C.seq` count, later ones do not). The retract envelope's `seq` is persisted additively
+    on `countdown.unsent_seq` (`m22.countdown-unsent-seq`); legacy unsent rows without a stored
+    `unsent_seq` count as unsent before `C` (not blocking). The same combined rule runs
+    provisionally over unacked own sends in outbox order (`m.id ASC`) so a provisional second start
+    never flashes a ring or card that vanishes on ack. Same-sender `.replacedBy` events are no
+    longer produced by the engine (the `.replacedBy`/`.replaced` cases stay so old stored data and
+    the model still compile).
+  - **Composer:** `canStartCountdown(in:)` returns `false` while any non-void countdown in that
+    chat (any sender, including this device's own provisional send) is running by server time,
+    hiding hold-Send presets and `+ › Countdown`, and re-evaluates automatically when the running
+    countdown ends, is cancelled, or is unsent.
+  - **Why the 4-per-hour cap stays:** even with one running countdown at a time, without the
+    per-sender hourly cap (§14 L3) a sender could Cancel and start again repeatedly and push a new
+    Live Activity card to every member each time. Void countdowns (by either rule) count toward
+    neither rule afterwards: they never block a later countdown and never burn the hourly cap.
+  - **Old builds (b68–b70):** builds shipped before this rule still run L1 (same-sender
+    replacement; two different senders can both run in one chat). If an old or modified client
+    sends a second countdown while one is running, b68–b70 may render it as a countdown (or
+    replace the same sender's earlier one), while updated builds and the server treat it as an
+    ordinary message showing its compatibility `⏱` line.
 
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 

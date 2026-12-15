@@ -181,6 +181,9 @@ struct ExplorerTests {
             cfg.lateStartGetsStoredEnd = lateStart
             cfg.senderPhone = variant == 2
             cfg.strayStart = true
+            // Same-sender replacement was removed on 2026-12-14 (one running countdown per chat;
+            // a second while one runs is void instead of replacing it); keep the model compiling.
+            cfg.senderEvents = Set(SenderEvent.allCases).subtracting([.replace])
             cfg.tapValues = [.inn, .late, .cant, .none]
             cfg.budget = Self.walkBudget
             for (seedName, seed, prefix) in Explorer.seeds(cfg) {
@@ -249,7 +252,9 @@ struct ExplorerTests {
             var cfg = Config()
             cfg.modified = m
             cfg.families = [.tick, .sender, .deliver, .start, .content, .tap, .appStep, .fast, .fire, .crash, .launch]
-            cfg.senderEvents = m == .encryptedOnlyChanges ? [.extend, .cancel, .replace] : [.extend, .cancel]
+            // Same-sender replacement was removed on 2026-12-14 (one running countdown per chat;
+            // a second while one runs is void instead of replacing it); keep the model compiling.
+            cfg.senderEvents = [.extend, .cancel]
             cfg.tapValues = [.inn, .cant]
             cfg.individualDelivery = false
             cfg.phoneOneFull = false
@@ -295,7 +300,8 @@ struct ExplorerTests {
             }
             var all = cfg
             all.families = Set(Family.allCases)
-            all.senderEvents = Set(SenderEvent.allCases)
+            // Same-sender replacement was removed on 2026-12-14 (one running countdown per chat).
+            all.senderEvents = Set(SenderEvent.allCases).subtracting([.replace])
             all.tapValues = [.inn, .late, .cant, .none]
             all.memberEvents = Set(MemberEvent.allCases)
             all.individualDelivery = true

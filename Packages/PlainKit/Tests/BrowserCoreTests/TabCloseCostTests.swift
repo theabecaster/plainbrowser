@@ -68,6 +68,9 @@ import Testing
             store.split(windowID, showing: ids[499])
             _ = store.open(URL(string: "https://child.example/")!, in: windowID, opener: ids[498], inBackground: true)
             store.select(ids[0])
+            let i1 = store.windows[0].tabIDs.firstIndex(of: ids[498])
+            let i2 = store.windows[0].tabIDs.firstIndex(of: ids[499])
+            #expect(i1 != nil && i2 != nil && i2 != i1! + 1, "parked split must remain unseated")
             let batch = Array(ids.prefix(200))
             let start = ContinuousClock.now
             store.close(batch)

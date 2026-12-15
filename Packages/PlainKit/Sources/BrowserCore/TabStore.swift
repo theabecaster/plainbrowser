@@ -1672,7 +1672,7 @@ public final class TabStore {
             var hasDuplicateInList = false
             var lastByProfile: [ProfileID: Int] = [:]
             for tabID in window.tabIDs {
-                if nodeOfTab[tabID] != nil {
+                if nodeOfTab[tabID] != nil || windowOfTab[tabID] != window.id {
                     hasDuplicateInList = true
                     break
                 }
@@ -1690,7 +1690,7 @@ public final class TabStore {
             if !hasDuplicateInList {
                 var lastPrivate = -1
                 for tabID in window.privateTabIDs {
-                    if nodeOfTab[tabID] != nil {
+                    if nodeOfTab[tabID] != nil || windowOfTab[tabID] != window.id {
                         hasDuplicateInList = true
                         break
                     }

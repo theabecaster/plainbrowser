@@ -458,3 +458,16 @@ way a Live Activity's time moves with no update:
 - `.offset(to:allowedFields: [.hour, .minute], maxFieldCount: 2)`: "1 hour, 4 minutes" too.
 - There is no "1h" / "04m" form, and a view cannot change format by itself when the time crosses
   an hour: it keeps the format it was drawn with until the app or a push redraws it.
+
+## A Live Activity that renders blank on a device (checked 2026-12-15, iPhone 14 Pro, iOS 27.2)
+
+- `.fixedSize()` on `Text(timerInterval:)` inside the Lock Screen view made the whole card draw
+  as an empty background on the device (the Dynamic Island views of the same activity drew), while
+  the simulator drew it correctly. The system's timer text reaches for all the width it can; fixed
+  at its ideal size it appears to overflow what the Lock Screen allows, and the system then draws
+  nothing. Sizing the time by a hidden template of its widest form ("0:00:00") with the timer
+  overlaid draws correctly on both.
+- `GeometryReader` and `ViewThatFits` in the compact trailing region on a narrow island (the
+  iPhone Duo's outer screen, simulator) left the island empty or cut the time; a fixed size with
+  `minimumScaleFactor` draws it whole.
+- Device checks of a card's look are not optional: a simulator can draw a card a device will not.

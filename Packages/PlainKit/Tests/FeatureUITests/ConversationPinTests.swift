@@ -1918,11 +1918,13 @@ import UIKit
         let screen = try await open(history(260))
         let controller = screen.controller
         // Hide Media's own measure shows first (a measure the barrier below must not take for the
-        // arrival's: the suites at 17d85fdce held it and saw neither message).
+        // arrival's: the suites at 17d85fdce held it and saw neither message). A history with no
+        // media shows the same with Hide Media on, and is not measured again (`HiddenPatch`): then
+        // there is none to wait for, once the screen has taken the change.
         var hideMediaShown = false
         controller.onRowsShownForTests = { _ in hideMediaShown = true }
         screen.model.setHidesMedia(true, for: conversation)
-        try await settle(screen) { _ in hideMediaShown }
+        try await settle(screen) { $0.controller.hiddenState.hidesMedia && (hideMediaShown || !$0.controller.measureInFlight) }
         controller.onRowsShownForTests = nil
         try await settle(screen) { !$0.controller.measureInFlight }
         let gate = MeasureGate()

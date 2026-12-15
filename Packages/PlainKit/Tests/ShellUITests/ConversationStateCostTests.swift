@@ -104,9 +104,13 @@ import UIKit
 
     /// The median at 3,000 within `flatFactor` of the median at 60 (`small`: the same change on a
     /// small history), both from samples taken in turn.
-    private static func expectFlat(_ name: String, key: String, small: [Double], large: [Double], walks: [Double], detail: String = "") {
+    /// `factor`: the bound's factor over the small history (`flatFactor`, or a regression guard's
+    /// for a change not flat yet, logged in docs/perf-log.md).
+    private static func expectFlat(
+        _ name: String, key: String, small: [Double], large: [Double], walks: [Double], detail: String = "", factor: Double = flatFactor
+    ) {
         let low = median(small), high = median(large), walk = median(walks)
-        let bound = flatFactor * max(low, floorMs)
+        let bound = factor * max(low, floorMs)
         print(
             "COST \(key) small=\(String(format: "%.2f", low)) large=\(String(format: "%.2f", high)) ratio=\(String(format: "%.2f", high / max(low, floorMs)))"
                 + " bound=\(String(format: "%.2f", bound)) walk=\(String(format: "%.2f", walk)) teeth=\(low + walk > bound)"
@@ -114,7 +118,7 @@ import UIKit
         )
         #expect(
             high <= bound,
-            "\(name): median \(high) ms of main-thread CPU at 3,000 messages against \(low) ms on a small history, more than \(flatFactor)x (samples \(ms(small)) and \(ms(large)))\(detail)"
+            "\(name): median \(high) ms of main-thread CPU at 3,000 messages against \(low) ms on a small history, more than \(factor)x (samples \(ms(small)) and \(ms(large)))\(detail)"
         )
     }
 
@@ -618,8 +622,12 @@ import UIKit
         )
     }
 
-    /// The user's own text message sent at 60 and 3,000 loaded with Hide Media on: print only, no
-    /// bound.
+    /// The user's own text message sent at 60 and 3,000 loaded with Hide Media on: Hide Media
+    /// makes every chat judge its covers, so the send must cost what it changed there too (the
+    /// visit's covers come from `HiddenIndex`, row by row). Not flat yet: 2.9x at 3,000 on test
+    /// Mac 2 (dev before the index 3.8x there, 5.0x on test Mac 1). A regression guard at what it
+    /// reached, with room for a loaded Mac; the rest of the send's walk is in docs/feedback.md and
+    /// docs/perf-log.md (flat, 2x, is the goal).
     @Test(.timeLimit(.minutes(5))) func aSendShowsUnderHideMedia() async throws {
         let run = try await measureSends(state: .twoScreens, recordWalks: false, hideMedia: true)
         for size in Self.sizes {
@@ -627,8 +635,10 @@ import UIKit
                 "COST state.send.hideMedia n=\(size) cpu=\(String(format: "%.2f", Self.median(run.costs[size] ?? [])))"
             )
         }
-        let low = Self.median(run.costs[60] ?? []), high = Self.median(run.costs[3000] ?? [])
-        print("COST state.send.hideMedia ratio=\(String(format: "%.2f", high / max(low, Self.floorMs)))")
+        Self.expectFlat(
+            "a send under Hide Media", key: "state.send.hideMedia.cpu", small: run.costs[60] ?? [], large: run.costs[3000] ?? [], walks: [],
+            factor: 3.5
+        )
     }
 
     /// Back at the newest message after reading up: the earlier pages are let go. What that

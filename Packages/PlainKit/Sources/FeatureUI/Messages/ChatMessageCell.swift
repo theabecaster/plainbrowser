@@ -985,9 +985,9 @@ final class ChatMessageCell: UICollectionViewCell {
         let inPath = inLift && (liftPath()?.path.contains(center) ?? false)
         let space: UICoordinateSpace = window.windowScene?.coordinateSpace ?? window
         // Lifted, the system draws `liftView` through a mirror of it in its menu (a portal): the
-        // time is seen there, so its place on the screen is read through that mirror. Measured on
-        // the iPhone 17 simulator the height comes out within 2 pt; the side does not (the
-        // mirror's container is offset), so a test reads the screen across at that height.
+        // time is seen there, so its place on the screen is read through that mirror. On the iPhone 17
+        // simulator that place is off by tens of points (the mirror's container is offset), so it
+        // tells only that the time stands still between readings, not where on the screen.
         let mirror = Self.mirror(of: liftView)
         let screen: CGRect
         if let mirror {

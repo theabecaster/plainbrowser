@@ -16026,9 +16026,11 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   the outline, the answers are the row's furniture; a lifted view moved to another window keeps
   ticking and filling and comes back in place; zero while held flips without a pulse.
   `CountdownHoldTests/testAHeldCountdownKeepsCounting` (UI): holds Ana's running countdown, reads
-  the app's probe (`-PlainHoldProbe`: where the system's mirror draws the time) and the screen
-  there, waits two ticks: the time is in the lifted message, drawn, lower, in the same place and
-  width; after the menu it is back on the row. It fails on dev.
+  the app's probe (`-PlainHoldProbe`: the time as the system's mirror of the lifted message holds
+  it), waits two ticks: the time is in the lifted message and inside its outline, drawn, lower,
+  in the same place and width; after the menu it is back on the row, read from the screen there.
+  It fails on dev (`inLift 0`). The probe cannot place the mirror on the screen exactly (its
+  container is offset), so under the menu the recordings show what it looks like.
 
 ## A new device without the account key: the ask, Start Fresh, and a phone that keeps looking (2026-12-09, new-device-keys lane)
 

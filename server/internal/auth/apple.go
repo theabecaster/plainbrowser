@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"net/http"
 	"time"
@@ -297,18 +296,17 @@ func (s *Service) busy(ctx context.Context, q db.Querier, sub string, now time.T
 // Apple operation never needs a second connection from the pool: a small
 // pool cannot deadlock on it.
 func (s *Service) withSubLock(ctx context.Context, sub string, fn func(conn *pgxpool.Conn) error) error {
-	h := sha([]byte("apple-sub\x00" + s.Cfg.Env + "\x00" + sub))
-	key := int64(binary.BigEndian.Uint64(h[:8]))
+	key := db.AdvisoryKey(db.AdvisoryPrefixAppleSub, []byte(s.Cfg.Env), []byte{0}, []byte(sub))
 	conn, err := s.Pool.Acquire(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
+	if err := db.SessionLockKey(ctx, conn, key); err != nil {
 		return err
 	}
 	defer func() {
-		if _, err := conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, key); err != nil {
+		if err := db.SessionUnlockKey(context.WithoutCancel(ctx), conn, key); err != nil {
 			// The lock dies with the connection: never return it locked.
 			_ = conn.Conn().Close(context.WithoutCancel(ctx))
 		}

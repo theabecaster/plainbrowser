@@ -1,0 +1,714 @@
+import Darwin
+import Foundation
+import MessagesCore
+import PlainShared
+
+// Production `CountdownRecordStoreLike` over the App Group `countdowns.json` file that
+// `CountdownActivityWidget` reads (l2-design-plan §3.2, §5.1; l3b-design-plan §2.2; §13.4,
+// §14.8 R17, G9). Runs all disk and lock I/O off the main thread, serializes cross-process
+// writers via POSIX `flock` on `<appGroup>/countdowns/record.lock` (while `PlainWidgets` keeps
+// reading `countdowns.json` lock-free per Q9), obeys global lock order `effect -> record ->
+// journal`, reports `isUnlocked() == false` when data protection blocks reading an existing file,
+// and degrades any unreadable file to empty (generic view). Zero output calls (V5).
+
+public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
+    /// Failures surfaced when sign-out cannot durably delete or verify App Group records (L2 r2 F4b).
+    public enum SignOutDeleteError: Error, Equatable, Sendable {
+        case readFailed
+        case writeFailed
+        case deleteFailed
+        case verificationFailed
+    }
+
+    /// Failures surfaced when writing or deleting the App Group countdown record file fails (L2 r2 G4, I1 #4).
+    public enum WriteError: Error, Equatable, Sendable {
+        case missingContainerURL
+        case lockUnavailable
+        case lockTimedOut
+        case encodeFailed
+        case writeFailed
+        case deleteFailed
+    }
+
+    private final class GateWaiter: @unchecked Sendable {
+        let id = UUID()
+        var continuation: CheckedContinuation<Void, any Error>?
+        var timeoutTask: Task<Void, Never>?
+        var resolved = false
+    }
+
+    private struct LockError: Error, Sendable {
+        var posixCode: Int32
+    }
+
+    private struct ReadAllResult: Sendable {
+        var revCounter: Int
+        var records: [String: CountdownRecordContent]
+    }
+
+    private static let lockQueue = DispatchQueue(
+        label: "plain.countdown.record-lock",
+        qos: .utility,
+        attributes: .concurrent
+    )
+
+    /// Derives `<appGroup>/countdowns/record.lock` beside `countdowns.json` (or `nil` when `fileURL` is `nil`).
+    public static func defaultLockURL(for fileURL: URL?) -> URL? {
+        fileURL?
+            .deletingLastPathComponent()
+            .appending(path: "countdowns", directoryHint: .isDirectory)
+            .appending(path: "record.lock")
+    }
+
+    public nonisolated let url: URL?
+    public nonisolated let lockURL: URL?
+    #if DEBUG
+    private nonisolated let readFileHook: @Sendable (URL) throws -> Data
+    private nonisolated let writeFileHook: @Sendable (Data, URL) throws -> Void
+    private nonisolated let removeFileHook: @Sendable (URL) throws -> Void
+    #endif
+    private var lastRevCounter: Int = 0
+    private var lockGateHeld = false
+    private var lockGateWaiters: [GateWaiter] = []
+    #if DEBUG
+    private var lockTimeoutMs: UInt64 = CountdownChoices.fileLockTimeoutMs
+    #endif
+
+    #if DEBUG
+    public init(
+        url: URL? = CountdownActivityRecords.fileURL,
+        readFile: (@Sendable (URL) throws -> Data)? = nil,
+        writeFile: (@Sendable (Data, URL) throws -> Void)? = nil,
+        removeFile: (@Sendable (URL) throws -> Void)? = nil,
+        lockURL: URL? = nil
+    ) {
+        self.url = url
+        self.lockURL = lockURL ?? Self.defaultLockURL(for: url)
+        self.readFileHook = readFile ?? { try SystemCountdownRecordStore.defaultReadFile($0) }
+        self.writeFileHook = writeFile ?? { try SystemCountdownRecordStore.defaultWriteFile($0, to: $1) }
+        self.removeFileHook = removeFile ?? { try SystemCountdownRecordStore.defaultRemoveFile($0) }
+    }
+    #else
+    public init(url: URL? = CountdownActivityRecords.fileURL, lockURL: URL? = nil) {
+        self.url = url
+        self.lockURL = lockURL ?? Self.defaultLockURL(for: url)
+    }
+    #endif
+
+    private nonisolated static func defaultReadFile(_ url: URL) throws -> Data {
+        try Data(contentsOf: url)
+    }
+
+    private nonisolated static func defaultWriteFile(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #if os(iOS)
+        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        #else
+        let options: Data.WritingOptions = [.atomic]
+        #endif
+        try data.write(to: url, options: options)
+    }
+
+    private nonisolated static func defaultRemoveFile(_ url: URL) throws {
+        try FileManager.default.removeItem(at: url)
+    }
+
+    private nonisolated func readFile(_ url: URL) throws -> Data {
+        #if DEBUG
+        try readFileHook(url)
+        #else
+        try Self.defaultReadFile(url)
+        #endif
+    }
+
+    private nonisolated func writeFile(_ data: Data, _ url: URL) throws {
+        #if DEBUG
+        try writeFileHook(data, url)
+        #else
+        try Self.defaultWriteFile(data, to: url)
+        #endif
+    }
+
+    private nonisolated func removeFile(_ url: URL) throws {
+        #if DEBUG
+        try removeFileHook(url)
+        #else
+        try Self.defaultRemoveFile(url)
+        #endif
+    }
+
+    #if DEBUG
+    /// Test-only override for `record.lock` acquisition deadline in milliseconds (F9).
+    public func setLockTimeoutMs(_ ms: UInt64) {
+        lockTimeoutMs = ms
+    }
+    #endif
+
+    private var currentLockTimeoutMs: UInt64 {
+        #if DEBUG
+        lockTimeoutMs
+        #else
+        CountdownChoices.fileLockTimeoutMs
+        #endif
+    }
+
+    // MARK: In-Actor FIFO Gate & Cross-Process `record.lock`
+
+    private func acquireLockGate(deadline: ContinuousClock.Instant) async throws {
+        #if DEBUG
+        CountdownLockMainThreadCheck.assertOffMainAndRecord(.recordStore)
+        #endif
+        try Task.checkCancellation()
+        if !lockGateHeld {
+            lockGateHeld = true
+            return
+        }
+        if ContinuousClock.now >= deadline {
+            throw LockError(posixCode: ETIMEDOUT)
+        }
+        let waiter = GateWaiter()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if waiter.resolved {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                if !lockGateHeld {
+                    lockGateHeld = true
+                    waiter.resolved = true
+                    continuation.resume()
+                    return
+                }
+                let remaining = ContinuousClock.now.duration(to: deadline)
+                if remaining <= .zero {
+                    waiter.resolved = true
+                    continuation.resume(throwing: LockError(posixCode: ETIMEDOUT))
+                    return
+                }
+                waiter.continuation = continuation
+                lockGateWaiters.append(waiter)
+                waiter.timeoutTask = Task { [weak self] in
+                    try? await Task.sleep(for: remaining)
+                    guard !Task.isCancelled else { return }
+                    await self?.failLockGateWaiter(waiter, error: LockError(posixCode: ETIMEDOUT))
+                }
+            }
+        } onCancel: {
+            Task { [weak self] in
+                await self?.failLockGateWaiter(waiter, error: CancellationError())
+            }
+        }
+    }
+
+    private func failLockGateWaiter(_ waiter: GateWaiter, error: any Error) {
+        guard !waiter.resolved else { return }
+        waiter.resolved = true
+        waiter.timeoutTask?.cancel()
+        waiter.timeoutTask = nil
+        lockGateWaiters.removeAll { $0.id == waiter.id }
+        let cont = waiter.continuation
+        waiter.continuation = nil
+        cont?.resume(throwing: error)
+    }
+
+    private func releaseLockGate() {
+        while !lockGateWaiters.isEmpty {
+            let next = lockGateWaiters.removeFirst()
+            next.timeoutTask?.cancel()
+            next.timeoutTask = nil
+            if !next.resolved, let cont = next.continuation {
+                next.resolved = true
+                next.continuation = nil
+                cont.resume()
+                return
+            }
+        }
+        lockGateHeld = false
+    }
+
+    private func acquireRecordLockFD(
+        at targetLockURL: URL,
+        deadline: ContinuousClock.Instant
+    ) async throws -> Int32 {
+        try Task.checkCancellation()
+        let fd: Int32 = try await withCheckedThrowingContinuation { continuation in
+            Self.lockQueue.async {
+                do {
+                    try FileManager.default.createDirectory(
+                        at: targetLockURL.deletingLastPathComponent(),
+                        withIntermediateDirectories: true
+                    )
+                } catch {
+                    let code = Self.posixErrorCode(from: error) ?? EIO
+                    continuation.resume(throwing: LockError(posixCode: code))
+                    return
+                }
+                let descriptor = open(targetLockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+                guard descriptor >= 0 else {
+                    continuation.resume(throwing: LockError(posixCode: errno))
+                    return
+                }
+                #if os(iOS)
+                try? FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: targetLockURL.path
+                )
+                #endif
+                continuation.resume(returning: descriptor)
+            }
+        }
+        let pollInterval = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
+        while true {
+            if Task.isCancelled {
+                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                throw CancellationError()
+            }
+            let code: Int32 = await withCheckedContinuation { continuation in
+                Self.lockQueue.async {
+                    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                        continuation.resume(returning: 0)
+                    } else {
+                        continuation.resume(returning: errno)
+                    }
+                }
+            }
+            if code == 0 {
+                return fd
+            }
+            if code == EINTR { continue }
+            guard code == EWOULDBLOCK || code == EAGAIN else {
+                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                throw LockError(posixCode: code)
+            }
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            if remaining <= .zero {
+                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                throw LockError(posixCode: ETIMEDOUT)
+            }
+            do {
+                try await Task.sleep(for: min(remaining, pollInterval))
+            } catch {
+                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                throw error
+            }
+        }
+    }
+
+    private nonisolated static func releaseRecordLockFDAsync(_ fd: Int32, unlock: Bool) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Self.lockQueue.async {
+                if unlock { _ = flock(fd, LOCK_UN) }
+                _ = close(fd)
+                continuation.resume()
+            }
+        }
+    }
+
+    private nonisolated static func runOnLockQueue<T: Sendable>(
+        _ body: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        #if DEBUG
+        let inheritedLevels = CountdownLockOrder.heldLevels
+        let inheritedRecorder = CountdownLockOrder.recorder
+        #endif
+        return try await withCheckedThrowingContinuation { continuation in
+            Self.lockQueue.async {
+                do {
+                    #if DEBUG
+                    let result = try CountdownLockOrder.$recorder.withValue(inheritedRecorder) {
+                        try CountdownLockOrder.$heldLevels.withValue(inheritedLevels) {
+                            try body()
+                        }
+                    }
+                    #else
+                    let result = try body()
+                    #endif
+                    continuation.resume(returning: result)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func withHeldRecordLock<T>(
+        _ body: () async throws -> T
+    ) async throws -> T {
+        let deadline = ContinuousClock.now + .milliseconds(Int64(clamping: currentLockTimeoutMs))
+        try await acquireLockGate(deadline: deadline)
+        defer { releaseLockGate() }
+        guard let targetLockURL = lockURL else {
+            return try await body()
+        }
+        let fd = try await acquireRecordLockFD(at: targetLockURL, deadline: deadline)
+        #if DEBUG
+        let nextLevels = CountdownLockOrder.recordAcquire(.record)
+        #endif
+        let result: Result<T, any Error>
+        do {
+            #if DEBUG
+            let value = try await CountdownLockOrder.$heldLevels.withValue(nextLevels) {
+                try await body()
+            }
+            result = .success(value)
+            #else
+            result = .success(try await body())
+            #endif
+        } catch {
+            result = .failure(error)
+        }
+        #if DEBUG
+        CountdownLockOrder.recordRelease(.record)
+        #endif
+        await Self.releaseRecordLockFDAsync(fd, unlock: true)
+        return try result.get()
+    }
+
+    private func withRecordLock<T: Sendable>(
+        _ body: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await withHeldRecordLock {
+            try await Self.runOnLockQueue(body)
+        }
+    }
+
+    public func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) {
+        guard let url else { return (lastRevCounter, [:]) }
+        #if !DEBUG
+        let fileExists = try? await Self.runOnLockQueue {
+            FileManager.default.fileExists(atPath: url.path)
+        }
+        guard fileExists == true else { return (lastRevCounter, [:]) }
+        #endif
+        let baseRev = lastRevCounter
+        let result: ReadAllResult
+        do {
+            result = try await withRecordLock {
+                let loaded = self.readAllLocked(baseRev: baseRev)
+                return ReadAllResult(revCounter: loaded.revCounter, records: loaded.records)
+            }
+        } catch {
+            return (lastRevCounter, [:])
+        }
+        if result.revCounter > lastRevCounter { lastRevCounter = result.revCounter }
+        return (result.revCounter, result.records)
+    }
+
+    public func write(revCounter: Int, records: [String: CountdownRecordContent]) async throws {
+        guard url != nil else {
+            throw WriteError.missingContainerURL
+        }
+        do {
+            try await withRecordLock {
+                try self.writeLocked(revCounter: revCounter, records: records)
+            }
+        } catch let lockError as LockError {
+            throw lockError.posixCode == ETIMEDOUT ? WriteError.lockTimedOut : WriteError.lockUnavailable
+        }
+        if revCounter > lastRevCounter { lastRevCounter = revCounter }
+    }
+
+    @discardableResult
+    public func update<T: Sendable>(
+        _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) async throws -> T {
+        let baseRev = lastRevCounter
+        let outcome: (value: T, revCounter: Int)
+        do {
+            outcome = try await withHeldRecordLock {
+                let before = try await Self.runOnLockQueue {
+                    let loaded = self.readAllLocked(baseRev: baseRev)
+                    return ReadAllResult(revCounter: loaded.revCounter, records: loaded.records)
+                }
+                var rev = before.revCounter
+                var records = before.records
+                let value = transform(&rev, &records)
+                if rev != before.revCounter || records != before.records {
+                    let nextRev = rev
+                    let nextRecords = records
+                    try await Self.runOnLockQueue {
+                        try self.writeLocked(revCounter: nextRev, records: nextRecords)
+                    }
+                }
+                return (value, max(before.revCounter, rev))
+            }
+        } catch let lockError as LockError {
+            throw lockError.posixCode == ETIMEDOUT ? WriteError.lockTimedOut : WriteError.lockUnavailable
+        }
+        if outcome.revCounter > lastRevCounter { lastRevCounter = outcome.revCounter }
+        return outcome.value
+    }
+
+    public func removeRecordsForSignOut(signOutTag: String, keepingAccountTag: String?) async throws {
+        guard !signOutTag.isEmpty else { return }
+        guard let url else {
+            lastRevCounter += 1
+            return
+        }
+        let baseRev = lastRevCounter
+        let newRev: Int
+        do {
+            newRev = try await withRecordLock {
+                try self.removeRecordsForSignOutLocked(
+                    url: url,
+                    signOutTag: signOutTag,
+                    keepingAccountTag: keepingAccountTag,
+                    baseRev: baseRev
+                )
+            }
+        } catch is LockError {
+            throw SignOutDeleteError.readFailed
+        }
+        if newRev > lastRevCounter { lastRevCounter = newRev }
+    }
+
+    private nonisolated func removeRecordsForSignOutLocked(
+        url: URL,
+        signOutTag: String,
+        keepingAccountTag: String?,
+        baseRev: Int
+    ) throws -> Int {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return baseRev + 1
+        }
+        let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(signOutTag)
+        let keepTag = keepingAccountTag.flatMap { $0.isEmpty ? nil : $0 }
+
+        // Fail closed when wildcard sign-out runs while signed out: delete the file directly,
+        // even if its contents are unreadable or corrupt, throwing if deletion fails (L2 r2 F4a/b).
+        if isWildcard, keepTag == nil {
+            do {
+                try removeFile(url)
+            } catch {
+                throw SignOutDeleteError.deleteFailed
+            }
+            if FileManager.default.fileExists(atPath: url.path) {
+                throw SignOutDeleteError.verificationFailed
+            }
+            return baseRev + 1
+        }
+
+        let data: Data
+        do {
+            data = try readFile(url)
+        } catch {
+            throw SignOutDeleteError.readFailed
+        }
+        let decoded: [String: CountdownActivityRecord]
+        do {
+            decoded = try JSONDecoder().decode([String: CountdownActivityRecord].self, from: data)
+        } catch {
+            do {
+                try removeFile(url)
+            } catch {
+                throw SignOutDeleteError.deleteFailed
+            }
+            if FileManager.default.fileExists(atPath: url.path) {
+                throw SignOutDeleteError.verificationFailed
+            }
+            return baseRev + 1
+        }
+        let maxRev = max(baseRev, decoded.values.map(\.rev).max() ?? 0)
+
+        let filtered = decoded.filter { _, rec in
+            !CountdownEffects.matchesSignOutTarget(
+                artifactAccountTag: rec.accountTag,
+                signOutTag: signOutTag,
+                signedInAccountTag: keepTag
+            )
+        }
+        if filtered.isEmpty {
+            do {
+                try removeFile(url)
+            } catch {
+                throw SignOutDeleteError.deleteFailed
+            }
+            if FileManager.default.fileExists(atPath: url.path) {
+                throw SignOutDeleteError.verificationFailed
+            }
+            return maxRev + 1
+        }
+
+        do {
+            let encoded = try JSONEncoder().encode(filtered)
+            try writeFile(encoded, url)
+        } catch {
+            throw SignOutDeleteError.writeFailed
+        }
+        guard let readBackData = try? readFile(url),
+              let readBack = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: readBackData),
+              !readBack.values.contains(where: {
+                  CountdownEffects.matchesSignOutTarget(
+                      artifactAccountTag: $0.accountTag,
+                      signOutTag: signOutTag,
+                      signedInAccountTag: keepTag
+                  )
+              })
+        else {
+            throw SignOutDeleteError.verificationFailed
+        }
+        return maxRev + 1
+    }
+
+    nonisolated static func decodeRecords(from data: Data) -> [String: CountdownRecordContent]? {
+        guard let decoded = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data) else {
+            return nil
+        }
+        var records: [String: CountdownRecordContent] = [:]
+        records.reserveCapacity(decoded.count)
+        for (key, rec) in decoded {
+            let showWords = rec.label != nil
+            let words: CountdownWordsVisibility = showWords ? .full : .redacted
+            let offsetMs = Int64((rec.offset * 1_000.0).rounded())
+            let startServerMs = UInt64(max(0, ((rec.start + rec.offset) * 1_000.0).rounded()))
+            records[key] = CountdownRecordContent(
+                rev: rec.rev,
+                accountTag: rec.accountTag ?? "",
+                key: rec.key,
+                conversationID: rec.conversationID,
+                messageID: rec.messageID,
+                words: words,
+                label: showWords ? rec.label : nil,
+                senderName: showWords ? rec.sender : nil,
+                startServerMs: startServerMs,
+                selection: rec.answer.flatMap(CountdownAnswer.init(rawValue:)),
+                buttons: rec.canAnswer,
+                serverMinusWallMs: offsetMs,
+                goingNames: showWords ? rec.goingNames : [],
+                isMine: rec.isMine
+            )
+        }
+        return records
+    }
+
+    private nonisolated func readAllLocked(baseRev: Int) -> (revCounter: Int, records: [String: CountdownRecordContent]) {
+        guard let url,
+              let data = try? readFile(url),
+              let records = Self.decodeRecords(from: data)
+        else {
+            return (baseRev, [:])
+        }
+        let maxRev = max(baseRev, records.values.map(\.rev).max() ?? 0)
+        return (maxRev, records)
+    }
+
+    private nonisolated func writeLocked(revCounter: Int, records: [String: CountdownRecordContent]) throws {
+        guard let url else {
+            throw WriteError.missingContainerURL
+        }
+        if records.isEmpty {
+            if FileManager.default.fileExists(atPath: url.path) {
+                do {
+                    try removeFile(url)
+                } catch {
+                    if !Self.isFileNotFoundError(error) {
+                        throw WriteError.deleteFailed
+                    }
+                }
+            }
+            return
+        }
+        var encoded: [String: CountdownActivityRecord] = [:]
+        encoded.reserveCapacity(records.count)
+        for (key, content) in records {
+            let showWords = content.words == .full
+            let offsetSec = Double(content.serverMinusWallMs) / 1_000.0
+            let startWallSec = Double(content.startServerMs) / 1_000.0 - offsetSec
+            encoded[key] = CountdownActivityRecord(
+                key: content.key,
+                conversationID: content.conversationID,
+                messageID: content.messageID,
+                label: showWords ? content.label : nil,
+                sender: (showWords && !content.isMine) ? content.senderName : nil,
+                start: startWallSec,
+                canAnswer: content.buttons,
+                answer: content.selection?.rawValue,
+                rev: content.rev,
+                offset: offsetSec,
+                accountTag: content.accountTag.isEmpty ? nil : content.accountTag,
+                goingNames: showWords ? content.goingNames : [],
+                isMine: content.isMine
+            )
+        }
+        let data: Data
+        do {
+            data = try JSONEncoder().encode(encoded)
+        } catch {
+            throw WriteError.encodeFailed
+        }
+        do {
+            try writeFile(data, url)
+        } catch {
+            throw WriteError.writeFailed
+        }
+    }
+
+    /// Returns `false` when `countdowns.json` exists on disk but cannot be read due to file data
+    /// protection / permission denial; `true` when the file is readable or absent.
+    public func isUnlocked() async -> Bool {
+        guard let url else { return true }
+        do {
+            return try await withRecordLock {
+                guard FileManager.default.fileExists(atPath: url.path) else { return true }
+                do {
+                    _ = try self.readFile(url)
+                    return true
+                } catch {
+                    return !Self.isDataProtectionError(error)
+                }
+            }
+        } catch let lockError as LockError {
+            return lockError.posixCode != EPERM && lockError.posixCode != EACCES && lockError.posixCode != ETIMEDOUT
+        } catch {
+            return !Self.isDataProtectionError(error)
+        }
+    }
+
+    private nonisolated static func posixErrorCode(from error: any Error) -> Int32? {
+        var current: NSError? = error as NSError
+        var depth = 0
+        while let nsError = current, depth < 8 {
+            if nsError.domain == NSPOSIXErrorDomain {
+                return Int32(nsError.code)
+            }
+            if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoPermissionError {
+                return EPERM
+            }
+            current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+            depth += 1
+        }
+        return nil
+    }
+
+    private nonisolated static func isDataProtectionError(_ error: any Error) -> Bool {
+        var current: NSError? = error as NSError
+        var depth = 0
+        while let nsError = current, depth < 8 {
+            if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoPermissionError {
+                return true
+            }
+            if nsError.domain == NSPOSIXErrorDomain && (nsError.code == Int(EPERM) || nsError.code == Int(EACCES)) {
+                return true
+            }
+            current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+            depth += 1
+        }
+        return false
+    }
+
+    private nonisolated static func isFileNotFoundError(_ error: any Error) -> Bool {
+        var current: NSError? = error as NSError
+        var depth = 0
+        while let nsError = current, depth < 8 {
+            if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileNoSuchFileError {
+                return true
+            }
+            if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT) {
+                return true
+            }
+            current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+            depth += 1
+        }
+        return false
+    }
+}

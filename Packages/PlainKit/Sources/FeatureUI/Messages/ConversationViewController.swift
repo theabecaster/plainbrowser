@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import MessagesCore
 import Observation
 import PerfSignposts
 import QuickLook
@@ -115,6 +116,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
     /// The next measure's change in place glides (a stack opening, edits showing) rather than jumps.
     var animateNextLayout = false
+    /// Moves the visible countdowns' times once a second while one counts (`updateCountdownTicker`).
+    var countdownTicker: Timer?
+    /// Countdowns from the last history loaded on screen, so `updateCountdownTicker` never
+    /// re-reads `model.messages(in:)` on appearance or surface visibility changes.
+    var latestCountdowns: [ChatCountdown]?
     private let picking = ChatAttachmentPicking()
     private let doubleTap = UITapGestureRecognizer()
     private var tapback: ChatTapbackView?
@@ -570,6 +576,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         startHiddenObservers()
 
         composer.onSend = { [weak self] message, card in self?.send(message, card: card) }
+        composer.onSendCountdown = { [weak self] message, card, seconds in self?.send(message, card: card, countdown: seconds) }
         composer.onSendAttachments = { [weak self] message, attachments in self?.send(message, attachments: attachments) }
         // The suggestions take a share of what the conversation shows between its header and
         // the keyboard (design §3.2).
@@ -694,6 +701,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        updateCountdownTicker()
         #if DEBUG
         startMediaWalkIfAsked()
         startHiddenWalkIfAsked()
@@ -708,6 +716,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        stopCountdownTicker()
         // A menu cut off by leaving: nothing waits on it any longer.
         endMenuLift()
         endMenuDrop()
@@ -734,6 +743,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard isSurfaceShown != oldValue else { return }
             updateVisibility()
             if isSurfaceShown { reloadDraft() } else { saveDraftNow() }
+            updateCountdownTicker()
         }
     }
 
@@ -890,12 +900,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         #endif
         guard let summary else {
             // The conversation is gone (deleted, left): back to the list.
+            latestCountdowns = []
+            stopCountdownTicker()
             if viewIfLoaded?.window != nil { host?.conversationGoBack(self) }
             return
         }
         titleButton.show(summary, animated: viewIfLoaded?.window != nil)
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
+        // Countdowns only in a chat that can take them: not a request, not read-only, within the
+        // sender's own caps (chat-timer-plan §4.1, §14.8 R20).
+        let countdowns = !summary.isReadOnly && !summary.isWaitingForAccept && model.canStartCountdown(in: conversationID)
+        if composer.countdownsAllowed != countdowns { composer.countdownsAllowed = countdowns }
         // A DM whose other side's key change waits: what is sent waits too, and the field says
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
@@ -911,7 +927,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // the measure finds them, so no arrival walks the history for them here.
         // By storage: the model hands the same array while nothing changed, and a compare of a long
         // history that changed near its end would walk all of it.
-        guard isViewLoaded, collectionView.bounds.width > 0, renamed || !sameStorage(messages, measuredMessages) else { return }
+        guard isViewLoaded, collectionView.bounds.width > 0 else {
+            latestCountdowns = nil
+            stopCountdownTicker()
+            return
+        }
+        guard renamed || !sameStorage(messages, measuredMessages) else {
+            updateCountdownTicker()
+            return
+        }
         measure(messages, width: columnWidth)
     }
 
@@ -1082,6 +1106,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             lastMeasureRanOnMainForTests = true
             #endif
             let recent = Array(messages.suffix(firstWindow))
+            latestCountdowns = recent.compactMap(\.countdown)
+            updateCountdownTicker()
             let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
@@ -1104,6 +1130,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             onMainMeasuresForTests += 1
             lastMeasureRanOnMainForTests = true
             #endif
+            latestCountdowns = messages.compactMap(\.countdown)
+            updateCountdownTicker()
             let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
@@ -1127,6 +1155,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             #if DEBUG
             sendTailMeasuresForTests += 1
             #endif
+            let tailCountdowns = messages.suffix(splice.freshCount).compactMap(\.countdown)
+            if !tailCountdowns.isEmpty {
+                latestCountdowns = (latestCountdowns ?? []) + tailCountdowns
+                updateCountdownTicker()
+            }
             apply(splice)
         }
         // One at a time: a newer change measures when this one is back (`measureQueued`).
@@ -1160,14 +1193,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 plan.expanded = expanded
                 // The messages its replies quote, for a cover put on meanwhile.
                 let quoted = Set(messages.lazy.compactMap { $0.quote?.messageID })
+                let countdowns = messages.compactMap(\.countdown)
                 let watched = ConversationViewController.watched(watchedIDs, in: messages)
                 #if DEBUG
-                return (plan: plan, cache: cache, found: watched, quoted: quoted, ranOnMain: ranOnMain)
+                return (plan: plan, cache: cache, found: watched, quoted: quoted, countdowns: countdowns, ranOnMain: ranOnMain)
                 #else
-                return (plan: plan, cache: cache, found: watched, quoted: quoted)
+                return (plan: plan, cache: cache, found: watched, quoted: quoted, countdowns: countdowns)
                 #endif
             }.value
-            let (plan, cache, found, quoted) = (measured.plan, measured.cache, measured.found, measured.quoted)
+            let (plan, cache, found, quoted, countdowns) = (measured.plan, measured.cache, measured.found, measured.quoted, measured.countdowns)
             #if DEBUG
             if let barrier = self?.measureBarrierForTests { await barrier() }
             #endif
@@ -1201,6 +1235,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     self.measureQueued = true
                 } else {
                     self.shownGeneration = generation
+                    self.latestCountdowns = countdowns
+                    self.updateCountdownTicker()
                     self.apply(plan, epoch: epoch, inputs: inputs)
                     // A Retry that settled changes its footer: measured again below. Judged only
                     // while what this measure began with still stands: a Retry's wait that ended
@@ -2335,6 +2371,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 guard let self, let message = cell?.message, message.isCovered else { return false }
                 self.showHidden(message.id)
                 return true
+            }
+            // A countdown scrolled onto the screen starts the ticker again.
+            if countdownTicker == nil, let countdown = cell.countdown { startCountdownTickerIfNeeded(for: countdown) }
+            cell.answersMenu = { [weak self, weak cell] in
+                guard let self, let message = cell?.message else { return [] }
+                return self.answersMenuItems(for: message)
             }
             cell.accessibilityActionsProvider = { [weak self, weak cell] in
                 guard let self, let cell, let message = cell.message else { return [] }
@@ -3684,7 +3726,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if !model.draft(in: conversationID).isEmpty { model.setDraft("", in: conversationID) }
     }
 
-    private func send(_ message: ComposerMessage, card: PostCard?) {
+    private func send(_ message: ComposerMessage, card: PostCard?, countdown: Int? = nil) {
         // The chat turned read-only between the tap and here: nothing goes (review N11).
         guard summary?.isReadOnly != true else { return dropDraft() }
         let text = message.trimmed
@@ -3725,7 +3767,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             mentions = []
         }
         if !mentions.isEmpty { Signposts.signposter.emitEvent(Signposts.messagesMentionPick, "sent \(mentions.count)") }
-        let sent = model.send(text: body, mentions: mentions, card: card, replyingTo: replyingTo?.id, in: conversationID)
+        let sent = if let countdown {
+            model.send(text: body, mentions: mentions, card: card, replyingTo: replyingTo?.id, countdown: countdown, in: conversationID)
+        } else {
+            model.send(text: body, mentions: mentions, card: card, replyingTo: replyingTo?.id, in: conversationID)
+        }
         sendsInFlight.insert(sent)
         followSend(sent)
         if hiddenVisit.mayShow || hiddenVisit.showsAny || hidesMedia {
@@ -3948,7 +3994,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// the long-press menu (react, reply, copy, edit, retry, unsend, report), in the menu's order.
     private func accessibilityActions(for message: ChatMessage, links: [URL]) -> [UIAccessibilityCustomAction] {
         guard message.kind != .notice else { return [] }
-        var out: [UIAccessibilityCustomAction] = links.map { url in
+        var out: [UIAccessibilityCustomAction] = countdownAccessibilityActions(for: message) + links.map { url in
             UIAccessibilityCustomAction(name: MessagesWording.openLink(url.host() ?? url.absoluteString), image: UIImage(systemName: "safari")) { [weak self] _ in
                 guard let self else { return false }
                 self.host?.conversation(self, openLink: url)
@@ -3995,7 +4041,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 return true
             })
         }
-        for action in ChatInfoView.leaves([menu(for: message)]) {
+        // The countdown's own actions come first; the menu's copies of them are not said twice.
+        let countdownNames = Set(out.map(\.name))
+        for action in ChatInfoView.leaves([menu(for: message)]) where !countdownNames.contains(action.title) {
             var name = action.title
             if let id = action.accessibilityIdentifier, id.hasPrefix("chat.react.") {
                 name = action.state == .on ? MessagesWording.removeReaction(action.title) : MessagesWording.react(action.title)
@@ -4107,6 +4155,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let hide = hideAction(for: message) { actions.append(hide) }
         if let remove = removeMyNameAction(for: message) { actions.append(remove) }
         sections.append(UIMenu(options: .displayInline, children: actions))
+        sections += countdownMenuItems(for: message)
         if let send = sendActions(for: message) { sections.append(send) }
         if !message.isOwn, let more = host?.conversation(self, menuItemsFor: message), !more.isEmpty {
             sections.append(UIMenu(options: .displayInline, children: more))
@@ -4459,6 +4508,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             tappedMedia(part, of: message, cell: cell)
         case .link(let url):
             host?.conversation(self, openLink: url)
+        case .countdownAnswer(let answer):
+            answerCountdown(answer, on: message)
         case .mention(let mention):
             openPerson(mention)
         case .bubble, .cover, .none:
@@ -4623,6 +4674,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func showTapback(for message: ChatMessage, over focus: UIView) {
         tapback?.dismiss(animated: false)
+        // A running countdown of someone else's: the double tap offers the answers instead of the
+        // reactions, so a stray emoji never wipes one (chat-timer-plan §4.1).
+        if let c = message.countdown, !c.isMine, c.isRunning(at: Date()) {
+            let answers = CountdownAnswer.allCases
+            let picker = ChatTapbackView(emojis: answers.map(\.emoji), selected: c.myAnswer?.emoji)
+            picker.onPick = { [weak self] emoji in
+                guard let self, let answer = answers.first(where: { $0.emoji == emoji }) else { return }
+                self.answerCountdown(c.myAnswer == answer ? nil : answer, on: message)
+            }
+            picker.onDismiss = { [weak self] in self?.tapback = nil }
+            tapback = picker
+            picker.show(over: focus, in: view, own: message.isOwn)
+            return
+        }
         let mine = message.reactions.first { $0.isMine }?.emoji
         let picker = ChatTapbackView(emojis: FixedChoices.messagesQuickReactions, selected: mine)
         picker.onPick = { [weak self] emoji in

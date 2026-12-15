@@ -21,6 +21,8 @@ extension MessagesEngine {
         let attempts: Int
         let createdAt: UInt64
         let bundle: Data?
+        /// The `countdown_action.lc` linked to this outbox row when it is a countdown reaction.
+        var countdownActionLc: Int64? = nil
         /// The client id of `messageID`'s message when the item was read (see `stillHeld`).
         let messageClient: Data?
 
@@ -47,6 +49,12 @@ extension MessagesEngine {
         return ladder[min(max(attempts, 1), ladder.count) - 1]
     }
 
+    /// Bounded backoff wait for the nth unknown-outcome retry of a countdown action outbox item (F2).
+    nonisolated static func countdownOutboxDelay(attempts: Int) -> TimeInterval {
+        let ladder = CountdownChoices.countdownOutboxRetryBackoff
+        return ladder[min(max(attempts, 1), ladder.count) - 1]
+    }
+
     func runOutbox(_ signal: AsyncStream<Void>) async {
         for await _ in signal {
             if Task.isCancelled { return }
@@ -62,7 +70,23 @@ extension MessagesEngine {
         await boot()
         return await withSession(orElse: false) {
             guard store != nil, token != nil, session?.enrolled == true else { return false }
+            if needsCountdownInFlightReset {
+                _ = await attemptCountdownInFlightReset(
+                    resetBackoff: false,
+                    scheduleRetryOnFailure: true,
+                    wakeOutboxOnSuccess: false
+                )
+            }
             let deadline = ContinuousClock.now + .seconds(seconds)
+            // Cold background launch with a due countdown action and no ServerTime sample yet (G2, F3):
+            // one bounded queue read samples `ServerTime` from the response's `Date` header so the
+            // outbox can dispatch on an engine that was never active.
+            if sampledServerNowMs == nil {
+                let hasCountdownDue = await hasDueCountdownActions()
+                if hasCountdownDue, ContinuousClock.now < deadline, !Task.isCancelled {
+                    _ = await drainQueue()
+                }
+            }
             // The drain runs beside the wait, so the deadline bounds the wait even when a send is
             // slow; at the deadline it is cancelled (an item cut off mid-send stays in the outbox).
             let drain = Task { [weak self] in
@@ -81,10 +105,18 @@ extension MessagesEngine {
         }
     }
 
-    /// Own messages that are due or on their way (not held for an accept, not failed).
+    /// Own messages and reactions (a countdown answer from a notification) that are due or on
+    /// their way (not held for an accept, not failed).
     private func dueMessages() async -> Int64 {
         guard let store else { return 0 }
-        return (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (1, 2)") } ?? 0) ?? 0
+        return (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind IN (0, 3) AND state IN (1, 2)") } ?? 0) ?? 0
+    }
+
+    private func hasDueCountdownActions() async -> Bool {
+        guard let store else { return false }
+        return (try? await store.read { db in
+            try db.int("SELECT 1 FROM outbox WHERE countdown_action_lc IS NOT NULL AND state IN (1, 2) LIMIT 1") != nil
+        }) ?? false
     }
 
     /// Sends what is due, oldest first. One item at a time: a conversation's order is its
@@ -108,41 +140,122 @@ extension MessagesEngine {
     }
 
     private func drainDue() async {
+        var skipCountdownActions = false
+        defer {
+            if let s = scope, s.live, s.countdownHoldRetryOwed, !s.drainAgain {
+                armCountdownHoldRetryIfNeeded(in: s)
+            }
+        }
         while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
             let now = nowMs
-            let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?) in
+            let sampledNow = sampledServerNowMs
+            let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false)
+            let skipCountdown = skipCountdownActions
+            let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?, waitingForClockSample: Bool, hasPendingCountdown: Bool) in
+                let allowedCountdownLc: Int64?
+                let waitingForClockSample: Bool
+                let hasPendingCountdown: Bool
+                if let accountTag, !accountTag.isEmpty {
+                    let activeActions = try CountdownActionStore.readActiveActionsForOutbox(accountTag: accountTag, in: db)
+                    if skipCountdown {
+                        allowedCountdownLc = nil
+                    } else {
+                        allowedCountdownLc = CountdownOrder.nextDispatchableAction(
+                            actions: activeActions,
+                            sampledServerNowMs: sampledNow
+                        )?.lc
+                    }
+                    waitingForClockSample = sampledNow == nil && activeActions.contains {
+                        $0.sentState == .queued
+                    }
+                    hasPendingCountdown = activeActions.contains {
+                        !$0.unread && ($0.sentState == .queued || $0.sentState == .inFlight)
+                    }
+                } else {
+                    allowedCountdownLc = nil
+                    waitingForClockSample = false
+                    hasPendingCountdown = true
+                }
                 let row = try Row.fetchOne(
                     db,
                     sql: """
                         SELECT o.id, o.client_id, o.conversation_id, o.message_id, o.kind, o.content, o.state, o.attempts, o.created_at, o.bundle,
-                          c.server_id, m.client_id AS message_client
+                          o.countdown_action_lc, c.server_id, m.client_id AS message_client
                         FROM outbox o JOIN conversation c ON c.id = o.conversation_id LEFT JOIN message m ON m.id = o.message_id
                         WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
-                          AND NOT EXISTS (SELECT 1 FROM outbox e WHERE e.conversation_id = o.conversation_id AND e.id < o.id AND (e.state IN (0, 1, 2) OR (e.state = 6 AND o.kind = 0)) AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3))
+                          AND (o.countdown_action_lc IS NULL OR (? IS NOT NULL AND o.countdown_action_lc = ?))
+                          AND NOT EXISTS (
+                            SELECT 1 FROM outbox e
+                            WHERE e.conversation_id = o.conversation_id AND e.id < o.id
+                              AND e.countdown_action_lc IS NULL
+                              AND (e.state IN (0, 1, 2) OR (e.state = 6 AND o.kind = 0))
+                              AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3)
+                          )
                         ORDER BY o.id LIMIT 1
                         """,
-                    arguments: [Int64(now)]
+                    arguments: [Int64(now), allowedCountdownLc, allowedCountdownLc]
                 )
                 // A message whose photos are still going up (state 6) holds the messages after it,
                 // so the conversation keeps its order; a reaction, edit or unsend goes past it.
-                // The next wait to wake for: an item due now but behind an earlier one of its
-                // conversation goes when that one is settled, so it is no wake time (else an
-                // earlier item's retry would never be woken for).
-                let next = try db.int("SELECT min(next_attempt_at) FROM outbox WHERE state IN (1, 2) AND next_attempt_at > ?", [Int64(now)])
+                // Countdown action rows are ordered strictly by `lc` per account behind the sampled
+                // clock gate (`CountdownOrder.nextDispatchableAction`), so they never block regular
+                // messages and a promoted lower-`lc` action is never deadlocked by a higher-`lc`
+                // action with a smaller `outbox.id`.
+                let next = try db.int(
+                    """
+                    SELECT min(next_attempt_at) FROM outbox
+                    WHERE state IN (1, 2) AND next_attempt_at > ?
+                      AND (countdown_action_lc IS NULL OR (? IS NOT NULL AND countdown_action_lc = ?))
+                    """,
+                    [Int64(now), allowedCountdownLc, allowedCountdownLc]
+                )
                 guard let row, let client = ID16(blob: row["client_id"] as Data), let conversation = ID16(uuidString: row["server_id"]),
                       let content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
-                else { return (nil, next) }
+                else { return (nil, next, waitingForClockSample, hasPendingCountdown) }
                 return (
                     OutboxItem(
                         id: row["id"], clientID: client, conversation: conversation, conversationRow: row["conversation_id"],
                         messageID: row["message_id"], kind: StoredOutboxKind(rawValue: row["kind"]) ?? .message, content: content,
                         state: StoredOutboxState(rawValue: row["state"]) ?? .ready, attempts: Int(row["attempts"] as Int64),
-                        createdAt: UInt64(row["created_at"] as Int64), bundle: row["bundle"], messageClient: row["message_client"]
+                        createdAt: UInt64(row["created_at"] as Int64), bundle: row["bundle"],
+                        countdownActionLc: row["countdown_action_lc"], messageClient: row["message_client"]
                     ),
-                    next
+                    next,
+                    waitingForClockSample,
+                    hasPendingCountdown
                 )
             }
             guard let due, let item = due.item else {
+                if due?.waitingForClockSample == true, active, outboxWake != nil {
+                    armServerTimeObserverForOutbox()
+                    if sampledServerNowMs != nil {
+                        disarmServerTimeObserverForOutbox()
+                        skipCountdownActions = false
+                        continue
+                    }
+                } else {
+                    disarmServerTimeObserverForOutbox()
+                }
+                if let s = scope, s.live, s.countdownHoldRetryOwed {
+                    if !skipCountdownActions, let due, !due.hasPendingCountdown, !needsCountdownInFlightReset {
+                        cancelCountdownHoldRetry(resetAttempts: true, clearObligation: true)
+                    } else if !s.drainAgain {
+                        if needsCountdownInFlightReset, countdownInFlightResetTask == nil {
+                            let resetOK = await attemptCountdownInFlightReset(
+                                resetBackoff: false,
+                                scheduleRetryOnFailure: true,
+                                wakeOutboxOnSuccess: false
+                            )
+                            if resetOK, !Task.isCancelled, s.live {
+                                skipCountdownActions = false
+                                continue
+                            }
+                        }
+                        if s.live, s.countdownHoldRetryOwed, !s.drainAgain {
+                            armCountdownHoldRetryIfNeeded(in: s)
+                        }
+                    }
+                }
                 // Nothing due now: come back when the earliest wait ends.
                 // Only the active loop is woken; a background send waits in `sendDueNow`.
                 if let s = scope, s.outboxWake != nil, let next = due?.next, UInt64(next) > now {
@@ -161,15 +274,52 @@ extension MessagesEngine {
             let outcome = await deliver(item)
             let settled = await settle(item, outcome)
             if case .stop = outcome { return }
+            if case .hold(let writeFailure) = outcome {
+                if item.countdownActionLc != nil {
+                    if writeFailure || scope?.countdownHoldRetryOwed == true {
+                        scheduleCountdownHoldRetry()
+                    }
+                    skipCountdownActions = true
+                    continue
+                }
+                return
+            }
             // The answer could not be stored (a full disk, an I/O error): the item stays as it was
             // and the loop rests instead of sending it again at once. A bundle the server took
             // answers `id_reused` on the next try, and that answer is stored then; the message
             // shows as still sending meanwhile, never as sent.
             guard settled else {
+                if let actionLc = item.countdownActionLc {
+                    let reset = await resetCountdownActionInFlight(item, actionLc: actionLc)
+                    if !reset { markNeedsCountdownInFlightReset(scheduleRetry: true) }
+                }
                 retryOutboxAfterWriteFailure()
                 return
             }
         }
+    }
+
+    func armServerTimeObserverForOutbox() {
+        guard serverTimeObserverID == nil else { return }
+        serverTimeObserverID = config.serverTime.addSampleObserver { [weak self] in
+            Task { await self?.onServerTimeSampled() }
+        }
+    }
+
+    func disarmServerTimeObserverForOutbox() {
+        guard let observerID = serverTimeObserverID else { return }
+        serverTimeObserverID = nil
+        config.serverTime.removeSampleObserver(observerID)
+    }
+
+    private func onServerTimeSampled() async {
+        guard let sampledNow = sampledServerNowMs else { return }
+        disarmServerTimeObserverForOutbox()
+        if countdownWorkLive {
+            _ = await runCountdownRetentionMaintenance(sampledNowMs: sampledNow)
+        }
+        guard active, outboxWake != nil else { return }
+        wakeOutbox()
     }
 
     /// The outbox rests for `messagesWriteRetryDelay` (`outboxResting`), then looks again once.
@@ -186,8 +336,233 @@ extension MessagesEngine {
 
     private func endOutboxRest() {
         outboxResting = false
+        let key = Self.bound ?? current.key
+        if needsCountdownInFlightReset {
+            MessagesEngine.$bound.withValue(nil) {
+                _ = Task { [weak self] in
+                    guard let self else { return }
+                    let ok = await self.attemptCountdownInFlightReset(
+                        resetBackoff: true,
+                        scheduleRetryOnFailure: true,
+                        wakeOutboxOnSuccess: false
+                    )
+                    await self.inSession(key) {
+                        if ok {
+                            await self.wakeOutboxIfActive()
+                        } else {
+                            await self.armCountdownHoldRetryIfOwed()
+                        }
+                    }
+                }
+            }
+            return
+        }
         // Only the active loop is woken; a background send looks again in `sendDueNow`.
-        if outboxWake != nil { wakeOutbox() }
+        if active, outboxWake != nil { wakeOutbox() }
+    }
+
+    private func wakeOutboxIfActive() {
+        if active, outboxWake != nil { wakeOutbox() }
+    }
+
+    #if DEBUG
+    var hasCountdownHoldRetryTask: Bool { scope?.countdownHoldRetryTask != nil }
+    var countdownHoldRetryOwed: Bool { scope?.countdownHoldRetryOwed ?? false }
+
+    func cancelCountdownHoldRetryTaskDirectlyForTest() {
+        scope?.countdownHoldRetryTask?.cancel()
+    }
+
+    func setOnCountdownInFlightResetAttempt(_ hook: (@Sendable (Bool) -> Void)?) {
+        onCountdownInFlightResetAttempt = hook
+    }
+
+    func setCountdownMarkInFlightFailuresRemaining(_ count: Int) {
+        countdownMarkInFlightFailuresRemaining = max(0, count)
+    }
+    #endif
+
+    /// Marks the obligation to reset stale `.inFlight` countdown actions to `.queued` and schedules
+    /// a bounded-backoff retry (F16).
+    func markNeedsCountdownInFlightReset(scheduleRetry: Bool = true) {
+        needsCountdownInFlightReset = true
+        if scheduleRetry {
+            scheduleCountdownInFlightResetRetry()
+        }
+    }
+
+    /// Attempts to clear `needsCountdownInFlightReset` by running `resetInFlightToQueued`.
+    /// Clears the flag ONLY after a successful write (F16); on failure, keeps the obligation and
+    /// schedules bounded-backoff retries while within `CountdownChoices.inFlightResetRetryBackoff`.
+    @discardableResult
+    func attemptCountdownInFlightReset(
+        resetBackoff: Bool = false,
+        scheduleRetryOnFailure: Bool = true,
+        wakeOutboxOnSuccess: Bool = true
+    ) async -> Bool {
+        guard needsCountdownInFlightReset else { return true }
+        if resetBackoff {
+            countdownInFlightResetAttempts = 0
+            countdownInFlightResetTask?.cancel()
+            countdownInFlightResetTask = nil
+        }
+        guard let store, let tag = currentSignedInCountdownAccountTag(ensureSecret: false), !tag.isEmpty else {
+            return false
+        }
+        let epoch = sessionEpoch
+        do {
+            try await store.write { db in
+                try CountdownActionStore.resetInFlightToQueued(accountTag: tag, in: db)
+            }
+            guard sessionEpoch == epoch else { return false }
+            needsCountdownInFlightReset = false
+            countdownInFlightResetAttempts = 0
+            countdownInFlightResetTask?.cancel()
+            countdownInFlightResetTask = nil
+            #if DEBUG
+            onCountdownInFlightResetAttempt?(true)
+            #endif
+            if wakeOutboxOnSuccess, active, outboxWake != nil {
+                wakeOutbox()
+            }
+            return true
+        } catch {
+            guard sessionEpoch == epoch else { return false }
+            #if DEBUG
+            onCountdownInFlightResetAttempt?(false)
+            #endif
+            if scheduleRetryOnFailure {
+                scheduleCountdownInFlightResetRetry()
+            }
+            return false
+        }
+    }
+
+    func scheduleCountdownInFlightResetRetry() {
+        guard needsCountdownInFlightReset, countdownInFlightResetTask == nil else { return }
+        let ladder = CountdownChoices.inFlightResetRetryBackoff
+        guard countdownInFlightResetAttempts < ladder.count else { return }
+        let delay = ladder[countdownInFlightResetAttempts]
+        countdownInFlightResetAttempts += 1
+        let epoch = sessionEpoch
+        let sleep = config.sleep
+        countdownInFlightResetTask = MessagesEngine.$bound.withValue(nil) {
+            Task { [weak self] in
+                await sleep(delay)
+                guard !Task.isCancelled, let self else { return }
+                await self.runScheduledCountdownInFlightResetRetry(epoch: epoch)
+            }
+        }
+    }
+
+    private func runScheduledCountdownInFlightResetRetry(epoch: Int) async {
+        countdownInFlightResetTask = nil
+        guard sessionEpoch == epoch, needsCountdownInFlightReset else { return }
+        _ = await attemptCountdownInFlightReset(
+            resetBackoff: false,
+            scheduleRetryOnFailure: true,
+            wakeOutboxOnSuccess: true
+        )
+    }
+
+    func cancelCountdownInFlightResetRetry(clearObligation: Bool = false) {
+        countdownInFlightResetTask?.cancel()
+        countdownInFlightResetTask = nil
+        countdownInFlightResetAttempts = 0
+        if clearObligation {
+            needsCountdownInFlightReset = false
+        }
+    }
+
+    /// Marks a write-failure hold retry as owed and schedules one bounded-backoff outbox wake
+    /// after a transient store write failure held a countdown action (`checkCountdownDispatch` /
+    /// `markCountdownActionInFlight`), using `CountdownChoices.countdownOutboxRetryBackoff` and
+    /// `config.sleep`.
+    func scheduleCountdownHoldRetry() {
+        guard let s = scope, s.live else { return }
+        s.countdownHoldRetryOwed = true
+        armCountdownHoldRetryIfNeeded(in: s)
+    }
+
+    func armCountdownHoldRetryIfOwed() {
+        guard let s = scope, s.live, s.countdownHoldRetryOwed else { return }
+        armCountdownHoldRetryIfNeeded(in: s)
+    }
+
+    /// Schedules the single backoff timer for an owed countdown hold retry when the active outbox
+    /// loop can receive wakes (not inactive, `outboxWake != nil`, not resting, no task running).
+    func armCountdownHoldRetryIfNeeded(in s: AccountSession) {
+        guard s.live, s.countdownHoldRetryOwed, active, s.outboxWake != nil, !s.outboxResting,
+              s.countdownHoldRetryTask == nil
+        else { return }
+        let ladder = CountdownChoices.countdownOutboxRetryBackoff
+        let nextAttempt = min(s.countdownHoldRetryAttempts + 1, ladder.count)
+        let delay = Self.countdownOutboxDelay(attempts: nextAttempt)
+        s.countdownHoldRetryAttempts = nextAttempt
+        s.countdownHoldRetryRun &+= 1
+        let run = s.countdownHoldRetryRun
+        let key = s.key
+        let sleep = config.sleep
+        s.countdownHoldRetryTask = MessagesEngine.$bound.withValue(nil) {
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task { [weak self] in
+                    await sleep(delay)
+                    guard let self else { return }
+                    await self.finishScheduledCountdownHoldRetry(key: key, run: run, cancelled: Task.isCancelled)
+                }
+            }
+        }
+    }
+
+    private func finishScheduledCountdownHoldRetry(key: SessionKey, run: Int, cancelled: Bool) {
+        // Always clear the task handle for the matching live `(key, run)` — including on
+        // cancellation or sign-out quarantine — so a finished or cancelled task can never leave a
+        // stale non-nil `countdownHoldRetryTask` blocking future retries. A stale run or retired
+        // session leaves any successor task untouched.
+        guard current.key == key, current.live, current.countdownHoldRetryRun == run else { return }
+        current.countdownHoldRetryTask = nil
+        guard !refusesAuthenticatedRequest() else { return }
+        if cancelled || Task.isCancelled {
+            if current.countdownHoldRetryOwed {
+                Self.$bound.withValue(key) {
+                    self.armCountdownHoldRetryIfNeeded(in: self.current)
+                }
+            }
+            return
+        }
+        Self.$bound.withValue(key) {
+            self.runScheduledCountdownHoldRetry(run: run)
+        }
+    }
+
+    private func runScheduledCountdownHoldRetry(run: Int) {
+        guard let s = scope, s.live, s.countdownHoldRetryRun == run else { return }
+        guard s.countdownHoldRetryOwed else { return }
+        guard active, s.outboxWake != nil, !s.outboxResting else {
+            // Keep `countdownHoldRetryOwed == true` so `startLoops`, `endOutboxRest`, or the next
+            // active drain wakes or re-arms instead of dropping the retry.
+            return
+        }
+        if s.draining {
+            // A drain is already running (e.g. inside `drainDue` with `skipCountdownActions == true`
+            // or driven by `sendDueNow`): request a fresh drain pass without buffering a duplicate
+            // outbox wake that would bypass the next backoff delay on repeated failure.
+            s.drainAgain = true
+        } else {
+            wakeOutbox()
+        }
+    }
+
+    func cancelCountdownHoldRetry(resetAttempts: Bool = true, clearObligation: Bool? = nil) {
+        scope?.countdownHoldRetryRun &+= 1
+        scope?.countdownHoldRetryTask?.cancel()
+        scope?.countdownHoldRetryTask = nil
+        if resetAttempts {
+            scope?.countdownHoldRetryAttempts = 0
+        }
+        if clearObligation ?? resetAttempts {
+            scope?.countdownHoldRetryOwed = false
+        }
     }
 
     enum SendOutcome: Sendable {
@@ -208,6 +583,9 @@ extension MessagesEngine {
         case gone
         /// The sealed bundle could not be stored: nothing was posted, the item stays as it was.
         case notStored
+        /// A countdown action is held until server time is sampled, an earlier barrier clears, or
+        /// a transient store write failure (`writeFailure == true`) retries after bounded backoff.
+        case hold(writeFailure: Bool = false)
     }
 
     /// Seals (or takes the stored bundle) and posts one item, following api §14's actions.
@@ -216,6 +594,31 @@ extension MessagesEngine {
         guard let s = scope, let token = s.token else { return .stop }
         // An item with no answer yet resends the identical stored bundle (the reseal rule).
         var bundle: Wire.BundleRequest? = item.state == .sealed ? item.bundle.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) } : nil
+        if let actionLc = item.countdownActionLc {
+            // Sampled-clock gate (G2): never dispatch a countdown action without a server time sample.
+            guard sampledServerNowMs != nil else { return .hold() }
+            // A countdown action that never left before its countdown stopped is marked `.dropped`
+            // and never sent (§14 T24, R11). One already sealed may have reached the server: it
+            // retries identically (api §14).
+            if bundle == nil {
+                switch await checkCountdownDispatch(item, actionLc: actionLc) {
+                case .proceed: break
+                case .dropped:
+                    cancelCountdownHoldRetry(resetAttempts: true)
+                    return .gone
+                case .hold: return .hold()
+                case .writeFailed: return .hold(writeFailure: true)
+                }
+            }
+            switch await markCountdownActionInFlight(item, actionLc: actionLc) {
+            case .marked:
+                cancelCountdownHoldRetry(resetAttempts: true)
+            case .notReady:
+                return .hold()
+            case .writeFailed:
+                return .hold(writeFailure: true)
+            }
+        }
         // Accounts this send leaves out after the server showed a list this device refuses (a
         // server that is behind, a fork) or a key change: api §14 `devices_changed`.
         var leftOut = Set<ID16>()
@@ -230,6 +633,9 @@ extension MessagesEngine {
                     case .stopped: return .stop
                     }
                 } catch { return .failed("seal") }
+                // Countdowns tier B: the metadata rides beside the envelopes, outside the hash.
+                bundle?.countdown = item.content.countdownStart
+                bundle?.countdownChange = item.content.countdownChange
                 guard s.live, s.token == token else { return .stop }
                 // The item is marked sealed before anything is posted; one removed meanwhile
                 // (an unsend before it left) is not sent.
@@ -313,8 +719,10 @@ extension MessagesEngine {
                     bundle = nil
                 case "request_pending": return .waitForAccept
                 case "id_reused":
-                    // A bundle with this id is committed: the item is sent (api §14).
-                    return .sent(seq: wire?.seq ?? 0, at: nowMs, excluded: request.excluded)
+                    // A bundle with this id is committed: the item is sent (api §14). Its server
+                    // time is not in this answer: 0 says unknown, and the message's own copy brings
+                    // it (a countdown never counts from a guessed time, code review B2 #2).
+                    return .sent(seq: wire?.seq ?? 0, at: 0, excluded: request.excluded)
                 case "rate_limited", "quota":
                     if case .http(_, _, _, let retry) = error { return .retry(after: retry ?? 5) }
                     return .retry(after: 5)
@@ -351,8 +759,13 @@ extension MessagesEngine {
         let now = nowMs
         var changed = true
         let needsProof = acceptNeedsProof()
+        let ownAccount = own?.account
+        let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false)
         switch outcome {
-        case .sent(let seq, let at, let excluded):
+        case .sent(let seq, let serverAt, let excluded):
+            // 0: an `id_reused` answer, which does not say when the server took it.
+            let known = serverAt != 0
+            let at = known ? serverAt : now
             // Marked sent only with everything that follows from the answer, in one transaction.
             guard await store.attempt("messages.settleSent", { db -> Void in
                 let message = try item.message(in: db)
@@ -419,23 +832,40 @@ extension MessagesEngine {
                     }
                 }
                 // An own reaction the server took has its place: one from another phone of the
-                // account below it no longer replaces it (sync minors).
-                if item.kind == .reaction, seq > 0 {
-                    try db.execute(sql: "UPDATE reaction SET seq = max(seq, ?) WHERE client_id = ?", arguments: [Int64(seq), item.clientID.bytes])
+                // account below it no longer replaces it (sync minors). On a countdown, HTTP 200
+                // only records `.sent(seq)` and leaves the action pending until the self-copy
+                // arrives via the queue and lands in `countdown_event` (lead ruling Q3, §13.2).
+                if item.kind == .reaction {
+                    if seq > 0 {
+                        try db.execute(sql: "UPDATE reaction SET seq = max(seq, ?) WHERE client_id = ?", arguments: [Int64(seq), item.clientID.bytes])
+                    }
+                    if item.countdownActionLc != nil {
+                        try CountdownActionStore.updateSentStateByClientID(
+                            accountTag: accountTag,
+                            clientID: item.clientID,
+                            sentState: .sent(seq: seq),
+                            in: db
+                        )
+                    }
+                }
+                if item.kind == .message, seq > 0, let own = ownAccount {
+                    try Self.settleCountdownEvent(client: item.clientID, account: own, seq: seq, at: known ? serverAt : nil, in: db)
                 }
                 if let message, item.kind == .message, seq > 0 {
                     try db.execute(
                         sql: "UPDATE message SET seq = coalesce(seq, ?), sort_key = CASE WHEN seq IS NULL THEN ? ELSE sort_key END, server_at = coalesce(server_at, ?), state = CASE WHEN state IN (0, 2) THEN 1 ELSE state END WHERE id = ?",
-                        arguments: [Int64(seq), Int64(seq), Int64(at), message]
+                        arguments: [Int64(seq), Int64(seq), known ? Int64(serverAt) : nil, message]
                     )
                     try Self.bumpConversation(item.conversationRow, seq: seq, unread: false, in: db)
                     try Self.keepSentAttachments(message: message, in: db)
                     // Unsent while it was on its way: the unsend follows it now.
                     if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ?", [message, StoredMessageState.unsent.rawValue]) != nil {
-                        let content = OutboxContent(
+                        var content = OutboxContent(
                             body: BodyEncoder.unsend(target: item.clientID, targetSeq: seq), envelopeClass: EnvelopeClass.control.rawValue,
                             audience: .members, retractSeq: seq
                         )
+                        // Tier B: a countdown unsent on its way ends its Lock Screen cards too.
+                        content.countdownChange = item.content.countdownStart.map { .init(key: $0.key, unsend: true) }
                         try Self.enqueue(
                             content, kind: .unsend, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: item.conversationRow,
                             messageID: message, nowMs: now, in: db
@@ -463,26 +893,52 @@ extension MessagesEngine {
             let age = Double(now - min(now, item.createdAt)) / 1000
             // "Not Delivered" only after a run of real tries: an item that waited while Plain was
             // closed gets its tries before it gives up (and comes back on the next connect).
+            // Countdown actions never strand in outbox state 3 (`no_answer` give-up) while queued
+            // (F2, `Reducer.swift:322-325`): they keep their identical sealed bundle and retry on a
+            // bounded-backoff ladder until settled or dropped at end.
             let tried = item.attempts + 1 >= FixedChoices.messagesOutboxBackoff.count
-            if after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt {
+            if item.countdownActionLc == nil, after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt {
                 guard await markFailed(item, error: "no_answer") else { return false }
             } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter {
                 guard await store.attempt("messages.dropOldReceipt", { db -> Void in
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                 }) != nil else { return false }
             } else {
-                let wait = after ?? Self.outboxDelay(attempts: item.attempts + 1)
+                let wait: TimeInterval
+                if let after {
+                    wait = after
+                } else if item.countdownActionLc != nil {
+                    wait = Self.countdownOutboxDelay(attempts: item.attempts + 1)
+                } else {
+                    wait = Self.outboxDelay(attempts: item.attempts + 1)
+                }
                 guard await store.attempt("messages.outboxBackoff", { db -> Void in
                     try db.execute(
                         sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE \(OutboxItem.row)",
                         arguments: item.rowArguments(after: Int64(now + UInt64(wait * 1000)))
                     )
+                    if let actionLc = item.countdownActionLc {
+                        try CountdownActionStore.resetActionInFlightToQueued(
+                            accountTag: accountTag,
+                            lc: actionLc,
+                            clientID: item.clientID,
+                            in: db
+                        )
+                    }
                 }) != nil else { return false }
                 changed = false
             }
         case .waitForKey(let excluded):
             guard await store.attempt("messages.waitForKey", { db -> Void in
                 try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                if let actionLc = item.countdownActionLc {
+                    try CountdownActionStore.resetActionInFlightToQueued(
+                        accountTag: accountTag,
+                        lc: actionLc,
+                        clientID: item.clientID,
+                        in: db
+                    )
+                }
                 if let message = try item.message(in: db) {
                     try Self.noteExclusions(message: message, excluded: excluded, content: item.content, nowMs: now, in: db)
                 }
@@ -492,6 +948,14 @@ extension MessagesEngine {
             // item goes again now rather than wait for an accept that already came.
             let acceptedMeanwhile = acceptsWhileSending.remove(item.conversation) != nil
             guard await store.attempt("messages.waitForAccept", { db -> Void in
+                if let actionLc = item.countdownActionLc {
+                    try CountdownActionStore.resetActionInFlightToQueued(
+                        accountTag: accountTag,
+                        lc: actionLc,
+                        clientID: item.clientID,
+                        in: db
+                    )
+                }
                 if acceptedMeanwhile {
                     try db.execute(
                         sql: "UPDATE outbox SET state = 1, bundle = NULL, attempts = attempts + 1, next_attempt_at = ? WHERE \(OutboxItem.row)",
@@ -523,13 +987,26 @@ extension MessagesEngine {
                 guard await markFailed(item, error: why) else { return false }
             }
         case .notStored:
+            if let actionLc = item.countdownActionLc {
+                let reset = await resetCountdownActionInFlight(item, actionLc: actionLc)
+                if !reset { markNeedsCountdownInFlightReset(scheduleRetry: true) }
+            }
             return false
-        case .stop, .gone:
+        case .stop, .gone, .hold:
+            if let actionLc = item.countdownActionLc {
+                if case .hold(let writeFailure) = outcome, writeFailure {
+                    // A pre-send write failure left the row `.queued` (never `.inFlight`).
+                } else {
+                    let reset = await resetCountdownActionInFlight(item, actionLc: actionLc)
+                    if !reset { markNeedsCountdownInFlightReset(scheduleRetry: true) }
+                }
+            }
             changed = false
         }
         if changed {
             await publishAll()
             emit(.messagesChanged(conversationID: item.conversation.uuidString))
+            notifyCountdownDrained()
         }
         return true
     }
@@ -537,13 +1014,34 @@ extension MessagesEngine {
     /// "Not Delivered". False when that could not be stored: the item stays as it was.
     private func markFailed(_ item: OutboxItem, error: String) async -> Bool {
         guard let store else { return true }
+        let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false)
         Self.log.error("outbox item failed: \(Self.publicCode(error), privacy: .public)")
         return await store.attempt("messages.markFailed") { db -> Void in
+            if item.countdownActionLc != nil, error != "no_answer" {
+                try CountdownActionStore.updateSentStateByClientID(
+                    accountTag: accountTag,
+                    clientID: item.clientID,
+                    sentState: .refused,
+                    in: db
+                )
+                try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
+                return
+            }
             // No answer is not a refusal: the identical bundle is what a retry resends (api §14).
             try db.execute(
                 sql: "UPDATE outbox SET state = 3, last_error = ?, bundle = CASE WHEN ? THEN bundle ELSE NULL END WHERE \(OutboxItem.row)",
                 arguments: item.rowArguments(after: error, error == "no_answer")
             )
+            if let actionLc = item.countdownActionLc {
+                // Retryable `no_answer` leaves the action `.queued` (never `.refused`).
+                try CountdownActionStore.resetActionInFlightToQueued(
+                    accountTag: accountTag,
+                    lc: actionLc,
+                    clientID: item.clientID,
+                    in: db
+                )
+            }
             if let message = try item.message(in: db), item.kind == .message {
                 try db.execute(sql: "UPDATE message SET state = 2 WHERE id = ? AND state = 0", arguments: [message])
                 // Unsent while it was on its way, and refused: nothing is left to keep. With no
@@ -689,14 +1187,17 @@ extension MessagesEngine {
     /// Adds an item in the caller's transaction.
     nonisolated static func enqueue(
         _ content: OutboxContent, kind: StoredOutboxKind, clientID: ID16, conversationRow: Int64, messageID: Int64?, nowMs: UInt64,
-        in db: Database
+        countdownActionLc: Int64? = nil, in db: Database
     ) throws {
         try db.execute(
             sql: """
-                INSERT OR IGNORE INTO outbox (client_id, conversation_id, message_id, kind, content, state, next_attempt_at, created_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                INSERT OR IGNORE INTO outbox (client_id, conversation_id, message_id, kind, content, state, next_attempt_at, created_at, countdown_action_lc)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
                 """,
-            arguments: [clientID.bytes, conversationRow, messageID, kind.rawValue, try JSONEncoder().encode(content), Int64(nowMs), Int64(nowMs)]
+            arguments: [
+                clientID.bytes, conversationRow, messageID, kind.rawValue, try JSONEncoder().encode(content),
+                Int64(nowMs), Int64(nowMs), countdownActionLc,
+            ]
         )
     }
 
@@ -755,6 +1256,24 @@ extension MessagesEngine {
             // the mark are the conversation's own while it waits for an accept (2026-12-07 fix).
             // Every kind: a control with a message envelope (`met`) is held the same way. Each
             // item let go carries the mark, so its send ends the wait (`settle`).
+            // Countdown actions waiting on bounded backoff (or any legacy state-3 `no_answer` row)
+            // retry immediately when connectivity returns, preserving any sealed bundle (F2).
+            try db.execute(
+                sql: """
+                    UPDATE outbox
+                    SET state = CASE WHEN bundle IS NULL THEN 1 ELSE 2 END,
+                        attempts = 0,
+                        next_attempt_at = ?,
+                        last_error = NULL
+                    WHERE countdown_action_lc IS NOT NULL
+                      AND (
+                        (state IN (1, 2) AND next_attempt_at > ?)
+                        OR (state = 3 AND last_error = 'no_answer')
+                      )
+                    """,
+                arguments: [Int64(now), Int64(now)]
+            )
+            count += db.changesCount
             try db.execute(
                 sql: """
                     UPDATE outbox SET state = 1, next_attempt_at = ?, last_error = 'request_pending' WHERE state = 0
@@ -776,11 +1295,20 @@ extension MessagesEngine {
                 await self.sendOwedAccepts()
             }
         }
-        guard moved > 0 else { return }
-        await publishAll()
-        guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
-        for conversation in (try? await readStore.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
-            emit(.messagesChanged(conversationID: conversation))
+        let hadHoldRetry = s.countdownHoldRetryTask != nil || s.countdownHoldRetryOwed
+        if hadHoldRetry {
+            cancelCountdownHoldRetry(resetAttempts: true, clearObligation: false)
+        }
+        guard moved > 0 || hadHoldRetry else { return }
+        if moved > 0 {
+            await publishAll()
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
+            for conversation in (try? await readStore.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
+                emit(.messagesChanged(conversationID: conversation))
+            }
+        }
+        if hadHoldRetry, s.draining {
+            s.drainAgain = true
         }
         wakeOutbox()
     }
@@ -872,6 +1400,9 @@ extension MessagesEngine {
                 copy.audience = .account
                 copy.toAccount = account.uuidString
                 copy.pingAccounts = copy.pingAccounts.filter { $0 == account.uuidString }
+                // A copy under a new id is no countdown the server knows (Neon review C #10).
+                copy.countdownStart = nil
+                copy.countdownChange = nil
                 // An edit made meanwhile: the copy carries the text as it is now.
                 if Self.editableKinds.contains(r["kind"] as Int64), (r["edit_count"] as Int64) > 0, let body = r["body"] as String? {
                     let original = copy.body

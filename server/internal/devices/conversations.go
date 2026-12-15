@@ -267,6 +267,16 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		inNew := map[ids.ID]bool{}
+		for _, m := range k.Members {
+			inNew[m.Account] = true
+		}
+		var removedAccounts []ids.ID
+		for _, m := range old {
+			if !inNew[m.Account] {
+				removedAccounts = append(removedAccounts, m.Account)
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM conversation_members WHERE conversation_id = $1 AND NOT (account_id = ANY($2))`,
 			conv, memberIDs(k.Members)); err != nil {
 			return err
@@ -299,10 +309,6 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		// Who left: they may still read the chain through this commit.
-		inNew := map[ids.ID]bool{}
-		for _, m := range k.Members {
-			inNew[m.Account] = true
-		}
 		for _, m := range old {
 			if !inNew[m.Account] {
 				// Its counting rows, request message and visible signals go
@@ -370,6 +376,15 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 				return httpx.E(http.StatusConflict, "idempotency_conflict", "the companion bundle was already sent")
 			}
 			out.BundleSeq = &bseq
+		}
+		if len(removedAccounts) > 0 {
+			// Plan §13.5 "The start's fence": after every wire lock (guard,
+			// conversation, identities, prekeys, device_queues), lock affected
+			// countdowns rows in ascending key order so removed members'
+			// membership change serializes with any start fence.
+			if err := lockTargetCountdownsForConversationAccounts(ctx, tx, conv, removedAccounts); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO commits (conversation_id, version, seq, commit, sig, commit_hash, at, companion_hash, bundle_seq)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, conv, int64(k.NewVersion), out.Seq, []byte(req.Commit), []byte(req.Sig),

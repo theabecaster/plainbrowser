@@ -15379,6 +15379,143 @@ text view, and a plain text view offers no Paste while the pasteboard holds only
   chat, Site Comments and the report's note (plain text fields, unchanged).
 
 
+## Messages: countdowns (2026-12-09, chat-timer-plan lane)
+
+Owner, 2026-12-09: "I can send some sort of timer that shows a notification on the user or every
+user in the group … I can add a timer to it for 10 minutes … a little bit playful, annoying, but
+within the guidelines of what we can and can't do." Plan, device proof, state machines and the
+edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
+
+- **A countdown is something you attach to any message** (D1): hold Send for the presets, or
+  + › Countdown. The message is the label; with nothing typed it says "On in 20 min". No separate
+  card, no custom time (`FixedChoices.messagesCountdownPresets`). Old builds read the text with a
+  last line "⏱ 10 min" and get the ordinary notification.
+- **One truth, folded the same everywhere.** The countdown, its +5 and Cancel (change messages that
+  reply to it) and the answers (reactions with a fixed emoji and `answer`) are encrypted events;
+  every phone runs `CountdownTimeline` over them in `seq` order against the server's `at`. Server
+  time on a phone is a `Date` header sample on the continuous clock (`ServerClock`), so a wrong or
+  changed clock does not move a countdown.
+- **At zero, only who asked** (D2): In or Late, or the sender. The reminder is Time Sensitive (D4)
+  and is the one notification Plain shows while it is open. Nobody else hears anything automatic;
+  the sender's Nudge puts the mentions of who said Late or nothing into the composer.
+- **Mute never removes what someone asked for**; Can't does. A leave or a block suppresses it until
+  a tap on that device. A reminder Plain armed that disappears is never armed again.
+- **Live Activities**: Plain starts one only while fewer than two are live, soonest end first, while it is in front; label and
+  names only with Show Previews Always. The system asks "Allow Live Activities from Plain?" under
+  the first card, whoever started it (verified on the test phone, §9.1): Plain adds no words of its
+  own to that.
+- **The extension may only remove** a pending reminder, after every check it can make (§14 S14);
+  it never adds or moves one. The device proof showed it could; the reviews kept it remove-only.
+- **Tier B ("Go for everyone", D3)**: the server learns which message is a countdown and when it
+  ends, never words or answer values.
+- **Tier B stays in the first version** (owner, 2026-12-10, asked whether to ship without it: "Keep
+  it, keep fixing."). Seven review rounds of point fixes did not converge, so its reconciliation was
+  redesigned (plan §13.0, §14.12) around one truth flowing one way: the sender's own bundles carry
+  the same facts to the server, which applies them with the fold's own checks; a pushed card's time
+  is written only by the server, a local card's only by Plain, words and buttons only by Plain; the
+  fold reaches a card only by ending it; a card gone without Plain ending it stays gone until a
+  reboot. Why: two writers of one card, two judges of validity and several meanings of "gone" were
+  the causes of every tier B finding. Cost: a sender's modified client can make its own card's time
+  differ from its bubble; the hourly cap now only hides the choice and skips the server's card, it
+  no longer makes a countdown text.
+- **An answer shows on the card at once** (owner, 2026-12-10: "Answer must show at once."). The cut
+  proposed after gate round 10 (Plain never redraws a card the server started, so a tapped In or
+  Late would show there only at the card's next update) was rejected. Plain redraws a pushed card
+  whenever its record changes. The owner added the same day: "stop cutting corners, do it
+  properly": no behaviour is cut to pass a review, and the gate is both reviewers with no blocking
+  finding. How the redraw stays safe (plan §13.4): every card write carries a stamp that names
+  exactly one content, and Plain redraws by re-sending the card's own content at that content's own
+  stamp, which ActivityKit does not treat as older. So Plain needs no counter, no budget of
+  redraws and no clock, and a server write it has not seen always wins. Why: the round 10 findings
+  all came from Plain squeezing its own stamps into the gaps between the server's.
+- **Device proof of card ordering (C14), owner, 2026-12-10:** "Add Broadcast capability". The
+  owner turns on Broadcast for Plain Dev's App ID himself; the TestFlight and App Store ids are not
+  changed by this lane. "Yes, dev service only": sandbox pushes to the test phone may use the dev
+  service's APNs key, never production, the key never printed, copied or committed, no variable
+  changed on the service. Why: tier B's card writes rest on ActivityKit's timestamp ordering, which
+  only a push update to a live card can prove.
+- **Second reviewer while Neon is out of quota, owner, 2026-12-10:** "Second independent Codex".
+  The gate's second reviewer is a separate Codex round with a different lens, not shown the first.
+  Building starts when both Codex rounds are clean and C14 has passed; a Neon round runs when its
+  quota is back, before the countdown ships.
+- Dependencies: none new (ActivityKit and AppIntents are Apple's).
+- **Effects port (lead rulings 2026-12-13).**
+  - **No pushed-card time "conflict" end:** under the model's L8, Plain never rewrites or ends a
+    pushed card for its time; it ends one only when `CardKept` fails or rows 8, 8a, 3 or 14 fire.
+  - **Delivered reminder row removed on edit:** kept as an explicit rule outside the model
+    (`edit.deliveredRowGoes`), so a ring never shows words the sender changed.
+  - **Swiped card suppressed per boot (rows 11–12):** a swiped card stays away only for the current
+    boot session; after a restart Plain may show it again, as the model proves safe.
+  - **No wall-clock fallback before the first server sample (G2):** a wrong clock must never arm a
+    reminder or start a card; reminders already scheduled with the system still fire offline after
+    a reboot because iOS holds them.
+  - **Card end time stays wall time unless the server already matches §5.3:** checked in the
+    wire-in step, with no server change in this lane.
+  - **Account-tagged reminder ids:** reminders use `countdown.<accountTag>.<key>` so two accounts
+    on one phone never collide; legacy `countdown.<key>` ids are recognised and removed at launch
+    and sign-out.
+  - **No fixed debounce sleeps before a countdown pass:** passes coalesce at the engine's batch
+    boundary, so a Can't acts at once.
+  - **One model tick is matched as within 2 s:** the model's time is whole ticks of server time and
+    its due window is 2 s (`World.swift` `dueWindow`); product times are millisecond readings from
+    iOS and the server that never land exactly equal. Values Plain stores itself are compared
+    exactly.
+  - **A failed system call retries in the same pass, at most 3 times:** the model retries a failed
+    reminder add, card redraw or card end at once and forever (`Reducer.swift` `instantWork`); Plain
+    caps it at `CountdownChoices.maxOpFailuresPerPass` per pass so a lasting iOS error cannot spin,
+    and the next trigger tries again. A refused card start still waits for the next foreground, as
+    in the model.
+  - **A card for a chat you left ends at once (model change, lead ruling 2026-12-13):** leaving is
+    known for every countdown in the chat, held or not, so a push-to-start that arrives after you
+    left (iOS may start it before Plain runs) is ended at the next launch or wake, rule 13.4#8left,
+    instead of waiting for a read under row 8. A user who left never keeps a live card for that
+    chat.
+  - **Sign Out leaves nothing of the account (lead, 2026-12-13):** nothing about the account may
+    survive Sign Out on the device, hashed or not. Sign Out erases all entries for that account in
+    `CountdownAccountEffectsStore` (`consumed`, `goneBoot`, and any legacy consumed file), removes
+    `countdown_local`, `countdown_card_local`, and `countdown_known` with the rest of the account
+    store, ends or cancels every card and pending reminder of that account, and deletes its App
+    Group records. Only the open sign-out intent itself may persist across the sign-out steps for
+    crash safety until cleanup finishes, and then it goes too. Why: the Sign Out promise and the
+    account-data rule (account data follows the account, never the device). Accepted consequence:
+    a reminder whose moment has not passed may ring once more after the same account signs in
+    again. If consumed state should ever follow the account across Sign Out, it belongs in the
+    account's synced data, never in device-local files.
+  - **Never-seen stray cards end under row 8 (lead, 2026-12-13):** `13.4#8left` covers countdowns
+    this phone has seen; a stray pushed card whose countdown never reached this phone needs no new
+    data path and is ended by row 8 (`13.4#8end`) at the first qualifying queue read. Since L2.5
+    the server sends no push-to-start to a member who left, checked both at accept and at the
+    send-time claim, so a never-seen card is cleaned up by row 8 at the first qualifying read.
+- **Countdown account tag: keyed per install (lead, 2026-12-13).**
+  - **Chosen:** `accountTag` is `base64url(HMAC-SHA256(key: secret, message: accountTagDomain || accountID)[0..<16])`,
+    keyed by a 32-byte random per-install secret (`SecretItem.countdownTagKey`, account
+    `"countdown-tag-key"`) in the shared Keychain group (readable by `PlainNotifications`),
+    `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, never synced. The app creates it once
+    (`CountdownTagKey.ensure(in:)`); extensions only read (`CountdownTagKey.read(from:)`) and never
+    create.
+  - **Reason:** `attributes.a` rides in plaintext inside every APNs push-to-start payload, so an
+    unkeyed or account-wide tag would let Apple link an account's devices across installs.
+  - **Server and lifecycle:** the server stores `activity_tag` per device row only
+    (`devices.activity_tag`, no account-level copy) and never logs it. Sign Out erases
+    `.countdownTagKey` with the other device items (`deleteDeviceItems()`), so a new sign-in creates
+    a fresh secret and a new tag.
+  - **Fail closed:** whenever `.countdownTagKey` is missing, unreadable, or not 32 bytes, Plain
+    omits both `activity_token` and `activity_tag` from `PUT /v1/devices/me/push` (leaving stored
+    server values untouched, never sending `null`/`.clear`), starts no Live Activity card, arms no
+    reminder, and never crashes.
+- **Countdown push stamps (2026-12-13).**
+  - **Chosen:** one monotonic stamp `w` per published `(e, z)` content, `w = max(now in whole
+    seconds, last + 1)` whenever `(e, z)` changes, kept on the `countdowns` row (`published_e`,
+    `published_z`, `published_w`, added in unreleased migration `0041_countdown_activity_tag.sql`,
+    all `NULL` until first publish). Every publish (start, update, zero, end, and purge) allocates
+    or reuses `w` through one helper inside a transaction locking the `countdowns` row
+    (`SELECT ... FOR UPDATE`); starts carry the current published `(e, z, w)` (allocating it on
+    first publish), and retries of the same `(e, z)` reuse `published_w`. Every push sets
+    `aps.timestamp == w == content-state.w` (while `end` keeps `dismissal-date` at `now`).
+  - **Reason:** deriving `w` directly from `now.Unix()` broke §13.4's one-stamp-one-content
+    invariant when two distinct contents were published within the same second, and caused retries
+    to mint new stamps for unchanged content.
+
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 
 Owner, 2026-12-09, after using "Plain" in another app's share sheet on his phone: "the share
@@ -16732,6 +16869,41 @@ Replaces the "whole rows only" rule on the search sheet:
 - **Why:** a 39 pt one-line field clamped the 20 pt corner to 19.5 pt and left Send 4 pt from the
   top vs 5 pt from the bottom, and `.continuous` squircle corners can never be concentric with a
   circular Send button (inner radius = outer radius − inset on circular arcs).
+
+## Server time reads the `Date` header with Foundation's HTTP format style (2026-12-14, countdowns-journal)
+
+- **Chosen:** `ServerClock.parseDateHeader` parses each response's `Date` header with one shared
+  `Date.HTTPFormatStyle`. On macOS before 26, which is only ever a test host, it returns nil, and a
+  nil sample only skips countdown server time.
+- **Why:** the header is read on every HTTP response. Measured on a test Mac, 200,000 parses took
+  26.3 s with a new `DateFormatter` per call, 7.3 s with one shared `DateFormatter` (8.6 s from 16
+  threads, because it serializes on its lock), and 0.06 s with `Date.HTTPFormatStyle` (0.75 s from
+  16 threads). The per-call formatter was the first version. With about 1,000 engines in one test
+  run, it delayed ordinary sends and typing past the tests' waits. A 200,000-parse pin with a 1 s
+  budget keeps it fast.
+- **Considered:** a hand-written IMF-fixdate parser, which is just as fast but is code Plain would
+  own forever. A shared `DateFormatter`, which is the simplest change but misses the budget.
+- **Accepted:** `Date.HTTPFormatStyle` accepts a wrong weekday and rolls Feb 30 into March. A server
+  never sends either, and a test documents the roll-over, so a Foundation change shows up.
+
+## Countdown notification buttons need the account's tag (2026-12-14, countdowns-journal)
+
+- **Chosen:** a countdown notification gets its In, Late and Can't buttons only when the
+  notification service could compute the signed-in account's tag. The tag rides in the row
+  (`plain.cd.a`). A button acts only when that tag matches the account signed in when it is
+  tapped. On an account switch or Sign Out, Plain removes the old account's delivered countdown
+  rows, so no row with buttons for another account stays on screen. The do-nothing check stays as
+  a backstop. The tag key is made when a session is adopted or enrolled, whatever the Live
+  Activities setting. Rows without a tag still show, without buttons, and their tap opens Plain.
+  This happens when signed out, before the first unlock after a restart, when a Keychain read
+  fails, and for a push that arrives after the update but before Plain's first launch.
+- **Why:** the buttons act in the background, without opening Plain, so they must never act for
+  the wrong account. An untagged button could only do nothing (a dead control) or act for
+  whoever is signed in (a cross-account answer). Removing a row at the source beats keeping a
+  button that does nothing.
+- **Considered:** redefining the old category as foreground-only so untagged buttons would open
+  Plain. Dropped: no countdown notification has shipped, so there are no old rows to rescue, and
+  a second category id would have to be kept forever.
 
 ## Pending sign-outs: Keychain item is the durable record, `signouts.json` is an index (2026-12-13, account-session-object)
 

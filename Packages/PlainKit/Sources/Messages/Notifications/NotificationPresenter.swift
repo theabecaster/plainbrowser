@@ -46,14 +46,28 @@ public enum NotificationPresenter {
             userInfo: original.userInfo,
             presentation: PushPresentation(sound: original.sound != nil, passive: original.interruptionLevel == .passive)
         )
+        let accountTag: String? = if let session, session.signedIn, let accountID = session.accountID {
+            CountdownAccountTag.make(account: accountID, readingFrom: secrets)
+        } else {
+            nil
+        }
         let originAccount = session?.signedIn == true ? session?.accountID?.uuidString : nil
         let shown = await content(
             for: decision, original: original, files: environment.files,
             picture: NotificationPictureLoad.live(api: environment.api, token: { processor.validatedSessionToken(for: session) }),
             originAccount: originAccount,
             recheck: { processor.stillShows($0, session: session) },
-            isSignedOut: { processor.isSessionSignedOut }
+            isSignedOut: { processor.isSessionSignedOut },
+            accountTag: accountTag
         )
+        // A cancel or a newer countdown removes the pending reminder it is about (remove-only,
+        // chat-timer-plan §14.8 R1). Best effort: a push the extension never sees removes nothing.
+        if case .show(let plan) = decision, plan.countdown != nil {
+            let center = UNUserNotificationCenter.current()
+            let pending = await center.pendingNotificationRequests()
+            let ids = CountdownNotifications.removals(for: plan, pending: pending, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))
+            if !ids.isEmpty { center.removePendingNotificationRequests(withIdentifiers: ids) }
+        }
         // Signed out while the push was opened (its fetch, its picture): badge 0 and nothing of
         // the account, as if it had come after.
         if decision != .untouched, processor.isSessionSignedOut {
@@ -96,6 +110,28 @@ public enum NotificationPresenter {
         return c
     }
 
+    #if DEBUG
+    /// Pure Sendable snapshot of a rebuilt notification request handed to Notification Center
+    /// in unit tests (since `UNNotificationRequest` is non-Sendable under Swift 6).
+    struct TestDeliveredRequest: Equatable, Sendable {
+        var identifier: String
+        var categoryIdentifier: String
+        var subtitle: String
+        var accountTag: String?
+        var key: String?
+    }
+
+    /// DEBUG-only seam replacing `UNUserNotificationCenter.current()` inside
+    /// `NotificationPresenter.content(for:...)` so unit tests can cover `show`, `show-rebuild`,
+    /// and `unsend-rebuild` deterministically without touching the system notification center.
+    struct TestCenter: Sendable {
+        var previewsShow: @Sendable () async -> Bool = { true }
+        var deliveredRows: @Sendable () async -> [DeliveredRow] = { [] }
+        var removeDelivered: @Sendable ([String]) -> Void = { _ in }
+        var addRequest: @Sendable (TestDeliveredRequest) async -> Void = { _ in }
+    }
+    #endif
+
     /// The content for one push. `original` is what iOS would show if the extension failed: the
     /// generic row with the server's thread, badge and collapse id, all of which are kept.
     public static func content(
@@ -103,7 +139,179 @@ public enum NotificationPresenter {
         picture: NotificationPictureLoad.Load? = nil, originAccount: String? = nil,
         recheck: (@Sendable (NotificationPlan) -> Bool)? = nil,
         isSignedOut: (@Sendable () -> Bool)? = nil,
-        previewsShow: (@Sendable () async -> Bool)? = nil
+        previewsShow: (@Sendable () async -> Bool)? = nil,
+        accountTag: String? = nil
+    ) async -> UNNotificationContent {
+        #if DEBUG
+        return await buildContent(
+            for: decision, original: original, files: files,
+            picture: picture, originAccount: originAccount, recheck: recheck,
+            isSignedOut: isSignedOut, previewsShow: previewsShow,
+            accountTag: accountTag, testCenter: nil
+        )
+        #else
+        return await buildContent(
+            for: decision, original: original, files: files,
+            picture: picture, originAccount: originAccount, recheck: recheck,
+            isSignedOut: isSignedOut, previewsShow: previewsShow,
+            accountTag: accountTag
+        )
+        #endif
+    }
+
+    #if DEBUG
+    static func content(
+        for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles,
+        picture: NotificationPictureLoad.Load? = nil, originAccount: String? = nil,
+        recheck: (@Sendable (NotificationPlan) -> Bool)? = nil,
+        isSignedOut: (@Sendable () -> Bool)? = nil,
+        previewsShow: (@Sendable () async -> Bool)? = nil,
+        accountTag: String? = nil, testCenter: TestCenter?
+    ) async -> UNNotificationContent {
+        await buildContent(
+            for: decision, original: original, files: files,
+            picture: picture, originAccount: originAccount, recheck: recheck,
+            isSignedOut: isSignedOut, previewsShow: previewsShow,
+            accountTag: accountTag, testCenter: testCenter
+        )
+    }
+
+    private static func buildContent(
+        for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles,
+        picture: NotificationPictureLoad.Load?, originAccount: String?,
+        recheck: (@Sendable (NotificationPlan) -> Bool)?,
+        isSignedOut: (@Sendable () -> Bool)?,
+        previewsShow: (@Sendable () async -> Bool)?,
+        accountTag: String?, testCenter: TestCenter?
+    ) async -> UNNotificationContent {
+        switch decision {
+        case .untouched:
+            return original
+        case .show(let plan):
+            func fallbackContent() async -> UNNotificationContent {
+                if isSignedOut?() == true { return signedOut(original) }
+                return await content(for: .generic, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow)
+            }
+            let wantsPicture = plan.picture != nil && picture != nil
+            let showPreviews: Bool
+            if wantsPicture {
+                if let testCenter {
+                    showPreviews = await testCenter.previewsShow()
+                } else if let previewsShow {
+                    showPreviews = await previewsShow()
+                } else {
+                    showPreviews = await Self.previewsShow()
+                }
+            } else {
+                showPreviews = false
+            }
+            if isSignedOut?() == true { return signedOut(original) }
+            guard let photo = plan.picture, let picture, showPreviews else {
+                // Judged again before anything of it is donated, and just before it shows
+                // (hidden messages, review rounds 1 and 2).
+                guard recheck?(plan) ?? true else { return await fallbackContent() }
+                let shown = await content(for: plan, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
+                if isSignedOut?() == true { return signedOut(original) }
+                guard recheck?(plan) ?? true else { return await fallbackContent() }
+                return shown
+            }
+            // Revalidate the original session and sign-out mark after `await previewsShow()` and
+            // before starting the picture fetch (round 17, item 3).
+            guard recheck?(plan) ?? true else { return await fallbackContent() }
+            // The photo as the row's picture; on any failure the row is the same, as text.
+            let file = await picture(photo)
+            // The fetch took time: a sign-out, a block or a chat that went meanwhile is judged
+            // again before anything of the message shows (security round 3, 2026-12-07).
+            if isSignedOut?() == true {
+                if let file { try? FileManager.default.removeItem(at: file) }
+                return signedOut(original)
+            }
+            guard recheck?(plan) ?? true else {
+                if let file { try? FileManager.default.removeItem(at: file) }
+                return await fallbackContent()
+            }
+            let shown = await content(for: plan, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
+            if isSignedOut?() == true {
+                if let file { try? FileManager.default.removeItem(at: file) }
+                return signedOut(original)
+            }
+            guard recheck?(plan) ?? true else {
+                if let file { try? FileManager.default.removeItem(at: file) }
+                return await fallbackContent()
+            }
+            guard let file else { return shown }
+            guard let attachment = try? UNNotificationAttachment(
+                identifier: "picture", url: file, options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.jpeg.identifier]
+            ), let c = shown.mutableCopy() as? UNMutableNotificationContent
+            else {
+                try? FileManager.default.removeItem(at: file)
+                return shown
+            }
+            c.attachments = [attachment]
+            return c
+        case .clear(let thread, let through):
+            if let testCenter {
+                testCenter.removeDelivered(NotificationRows.read(await testCenter.deliveredRows(), thread: thread, through: through))
+                return empty(badge: original.badge)
+            }
+            let center = UNUserNotificationCenter.current()
+            center.removeDeliveredNotifications(withIdentifiers: NotificationRows.read(await rows(center), thread: thread, through: through))
+            return empty(badge: original.badge)
+        case .unsend(let thread, let seq, let rebuild):
+            if let testCenter {
+                let ids = NotificationRows.showing(await testCenter.deliveredRows(), thread: thread, seq: seq)
+                if let rebuild, let id = ids.first, recheck?(rebuild) ?? true {
+                    let rebuilt = await content(for: rebuild, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
+                    if recheck?(rebuild) ?? true {
+                        testCenter.removeDelivered(ids.filter { $0 != id })
+                        await testCenter.addRequest(TestDeliveredRequest(
+                            identifier: id,
+                            categoryIdentifier: rebuilt.categoryIdentifier,
+                            subtitle: rebuilt.subtitle,
+                            accountTag: rebuilt.userInfo[CountdownNotifications.accountTagKey] as? String,
+                            key: rebuilt.userInfo[CountdownNotifications.keyKey] as? String
+                        ))
+                    } else {
+                        testCenter.removeDelivered(ids)
+                    }
+                } else {
+                    testCenter.removeDelivered(ids)
+                }
+                return empty(badge: original.badge)
+            }
+            let center = UNUserNotificationCenter.current()
+            let ids = NotificationRows.showing(await rows(center), thread: thread, seq: seq)
+            if let rebuild, let id = ids.first, recheck?(rebuild) ?? true {
+                // The same identifier replaces the row in place, passive and silent, unless the
+                // message it would show may be hidden by now (judged before and just before).
+                let rebuilt = await content(for: rebuild, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
+                if recheck?(rebuild) ?? true {
+                    center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })
+                    try? await center.add(UNNotificationRequest(identifier: id, content: rebuilt, trigger: nil))
+                } else {
+                    center.removeDeliveredNotifications(withIdentifiers: ids)
+                }
+            } else {
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+            return empty(badge: original.badge)
+        case .nothing:
+            return empty(badge: original.badge)
+        case .request(let row):
+            if isSignedOut?() == true { return signedOut(original) }
+            return request(row, original: original, originAccount: originAccount)
+        case .signedOut:
+            return signedOut(original)
+        }
+    }
+    #else
+    private static func buildContent(
+        for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles,
+        picture: NotificationPictureLoad.Load?, originAccount: String?,
+        recheck: (@Sendable (NotificationPlan) -> Bool)?,
+        isSignedOut: (@Sendable () -> Bool)?,
+        previewsShow: (@Sendable () async -> Bool)?,
+        accountTag: String?
     ) async -> UNNotificationContent {
         switch decision {
         case .untouched:
@@ -129,7 +337,7 @@ public enum NotificationPresenter {
                 // Judged again before anything of it is donated, and just before it shows
                 // (hidden messages, review rounds 1 and 2).
                 guard recheck?(plan) ?? true else { return await fallbackContent() }
-                let shown = await content(for: plan, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow)
+                let shown = await content(for: plan, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
                 if isSignedOut?() == true { return signedOut(original) }
                 guard recheck?(plan) ?? true else { return await fallbackContent() }
                 return shown
@@ -149,7 +357,7 @@ public enum NotificationPresenter {
                 if let file { try? FileManager.default.removeItem(at: file) }
                 return await fallbackContent()
             }
-            let shown = await content(for: plan, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow)
+            let shown = await content(for: plan, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
             if isSignedOut?() == true {
                 if let file { try? FileManager.default.removeItem(at: file) }
                 return signedOut(original)
@@ -178,7 +386,7 @@ public enum NotificationPresenter {
             if let rebuild, let id = ids.first, recheck?(rebuild) ?? true {
                 // The same identifier replaces the row in place, passive and silent, unless the
                 // message it would show may be hidden by now (judged before and just before).
-                let rebuilt = await content(for: rebuild, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow)
+                let rebuilt = await content(for: rebuild, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
                 if recheck?(rebuild) ?? true {
                     center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })
                     try? await center.add(UNNotificationRequest(identifier: id, content: rebuilt, trigger: nil))
@@ -198,6 +406,7 @@ public enum NotificationPresenter {
             return signedOut(original)
         }
     }
+    #endif
 
     /// A push to a device that signed out: badge 0, passive and silent, and only Plain's own
     /// generic words. Without the filtering entitlement the row cannot be dropped; the app removes
@@ -287,7 +496,7 @@ public enum NotificationPresenter {
 
     static func content(
         for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles, originAccount: String? = nil,
-        previewsShow: (@Sendable () async -> Bool)? = nil
+        previewsShow: (@Sendable () async -> Bool)? = nil, accountTag: String? = nil
     ) async -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
         // A mention row's own category, route and words (comment mentions, design §3); under
@@ -310,6 +519,12 @@ public enum NotificationPresenter {
         c.sound = plan.sound ? (original.sound ?? .default) : nil
         c.interruptionLevel = plan.passive ? .passive : .active
         c.categoryIdentifier = route.category
+        // A countdown's row gets In, Late, Can't and the time left (chat-timer-plan §5.2).
+        if plan.commentRoute == nil {
+            CountdownNotifications.decorate(
+                c, plan: plan, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)), accountTag: accountTag
+            )
+        }
         if let conversation = plan.conversation {
             c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
             // What the row was made with: every later sweep judges it against the chat's hiding.

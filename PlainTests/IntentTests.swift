@@ -13,6 +13,7 @@ import XCTest
 @MainActor
 final class IntentTests: XCTestCase {
     private var received: [PlainCommand] = []
+    private var receivedCountdownAnswers: [(key: String, answer: String, accountTag: String?)] = []
     private var sceneHandler: ((PlainCommand) -> Void)?
 
     override func setUp() async throws {
@@ -93,5 +94,25 @@ final class IntentTests: XCTestCase {
     /// build time: App Intents metadata extraction rejects a phrase without `.applicationName`.
     func testTheSixShortcutsAreDeclared() {
         XCTAssertEqual(PlainShortcuts.appShortcuts.count, 6)
+    }
+
+    /// B1: a Live Activity card button carries its card's `attributes.a` (`accountTag`) into
+    /// `CountdownActivityActions.answer` so the app can reject cross-account or legacy-untagged taps.
+    func testCountdownAnswerIntentCarriesAccountTag() async throws {
+        let prior = CountdownActivityActions.answer
+        defer { CountdownActivityActions.answer = prior }
+        receivedCountdownAnswers = []
+        CountdownActivityActions.answer = { [unowned self] key, answer, accountTag in
+            self.receivedCountdownAnswers.append((key, answer, accountTag))
+        }
+        _ = try await CountdownAnswerIntent(key: "k1", answer: "in", accountTag: "acctA").perform()
+        _ = try await CountdownAnswerIntent(key: "k1", answer: "out").perform()
+        XCTAssertEqual(receivedCountdownAnswers.count, 2)
+        XCTAssertEqual(receivedCountdownAnswers[0].key, "k1")
+        XCTAssertEqual(receivedCountdownAnswers[0].answer, "in")
+        XCTAssertEqual(receivedCountdownAnswers[0].accountTag, "acctA")
+        XCTAssertEqual(receivedCountdownAnswers[1].key, "k1")
+        XCTAssertEqual(receivedCountdownAnswers[1].answer, "out")
+        XCTAssertNil(receivedCountdownAnswers[1].accountTag)
     }
 }

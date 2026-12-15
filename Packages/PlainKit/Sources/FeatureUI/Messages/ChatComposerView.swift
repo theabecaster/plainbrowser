@@ -13,6 +13,17 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// Send was tapped with something to send: the text (trimmed) with its picked names, and the
     /// link's card when one is ready.
     var onSend: (ComposerMessage, PostCard?) -> Void = { _, _ in }
+    /// A message with a countdown of so many seconds (chat-timer-plan §4.1): the hold on Send, or
+    /// Send with the + menu's countdown in the tray. Nil where countdowns are not offered.
+    var onSendCountdown: ((ComposerMessage, PostCard?, Int) -> Void)?
+    /// Whether a countdown may be put on the next message now (the sender's caps, not in a
+    /// request or an edit): set by the conversation. Without it, neither way in shows.
+    var countdownsAllowed = false {
+        didSet { refreshCountdownWays() }
+    }
+    /// The countdown picked under + (a chip above the field), until Send or its ×.
+    private(set) var pendingCountdown: Int?
+    private let countdownChip = ComposerCountdownChip()
     /// Send was tapped with photos, videos or files in the tray: the text goes as their caption.
     var onSendAttachments: (ComposerMessage, [ChatAttachmentDraft]) -> Void = { _, _ in }
     /// The + menu picked where to add from.
@@ -54,7 +65,14 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     let attachSlot = UIView()
     private let tray = ComposerAttachmentTray()
     /// What the next message carries besides its text, in the order picked.
-    private(set) var attachments: [ChatAttachmentDraft] = []
+    private(set) var attachments: [ChatAttachmentDraft] = [] {
+        didSet {
+            guard oldValue.isEmpty != attachments.isEmpty else { return }
+            refreshCountdownWays()
+            // A countdown never rides on photos or files (chat-timer-plan §4.1).
+            if !attachments.isEmpty, pendingCountdown != nil { setPendingCountdown(nil) }
+        }
+    }
     /// Characters left, once few are (`messagesComposerCountdownFrom`); below zero Send is off.
     private let countdown = UILabel()
     private let stack = UIStackView()
@@ -66,7 +84,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private var textHeight: NSLayoutConstraint!
     private var placeholderTop: NSLayoutConstraint!
 
-    private(set) var isEditingMessage = false
+    private(set) var isEditingMessage = false {
+        didSet { if oldValue != isEditingMessage { refreshCountdownWays() } }
+    }
 
     // MARK: Group mentions (docs/research/group-mentions-design.md §3.2, §3.3)
 
@@ -219,10 +239,12 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         cardRow.isHidden = true
         contextRow.onClose = { [weak self] in self?.onCancelContext() }
         cardRow.onClose = { [weak self] in self?.dropCard() }
+        countdownChip.isHidden = true
+        countdownChip.onClose = { [weak self] in self?.setPendingCountdown(nil) }
         mentionList.isHidden = true
         mentionList.alpha = 0
         mentionList.onPick = { [weak self] person in self?.pickMention(person, how: "tap") }
-        for view in [contextRow, cardRow, tray, mentionList, inputRow] { stack.addArrangedSubview(view) }
+        for view in [contextRow, cardRow, countdownChip, tray, mentionList, inputRow] { stack.addArrangedSubview(view) }
         notificationsLine.isHidden = true
         stack.insertArrangedSubview(notificationsLine, at: 0)
         for view in [textView, placeholder, sendButton, countdown] {
@@ -288,11 +310,17 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Characters left of what one message holds (the protocol counts Unicode scalars).
-    private var remaining: Int { MessagesTextLimit.scalars - trimmed.unicodeScalars.count }
+    /// Room left: a countdown's line for old builds takes its share (§14 T25).
+    private var remaining: Int {
+        let line = pendingCountdown.map { "\n⏱ \(CountdownWording.duration($0))".unicodeScalars.count } ?? 0
+        return MessagesTextLimit.scalars - line - trimmed.unicodeScalars.count
+    }
     /// Nothing can be sent here (review N11): a draft or a card that arrives later never turns Send on.
     private(set) var isReadOnly = false
     private var canSend: Bool {
-        !isReadOnly && (!trimmed.isEmpty || (card != nil && !isEditingMessage) || (!attachments.isEmpty && !isEditingMessage)) && remaining >= 0
+        !isReadOnly
+            && (!trimmed.isEmpty || (card != nil && !isEditingMessage) || (!attachments.isEmpty && !isEditingMessage) || (pendingCountdown != nil && !isEditingMessage))
+            && remaining >= 0
     }
 
     func textViewDidChange(_ textView: UITextView) {
@@ -463,6 +491,18 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             return onSendAttachments(message, attachments)
         }
         if isEditingMessage { return onSend(message, nil) }
+        // A countdown picked under + (or held) goes with this message; its card waits like any
+        // card's (code review 25).
+        let countdownSeconds = onSendCountdown == nil ? nil : pendingCountdown
+        if countdownSeconds != nil { setPendingCountdown(nil) }
+        let go: (ComposerMessage, PostCard?) -> Void = { [weak self] message, card in
+            guard let self else { return }
+            if let countdownSeconds, let onSendCountdown = self.onSendCountdown {
+                onSendCountdown(message, card, countdownSeconds)
+            } else {
+                self.onSend(message, card)
+            }
+        }
         // A link whose card is still being read: Send waits for it, but only
         // `FixedChoices.messagesCardSendWait`. The message then goes with what is ready (the
         // whole card, its text without the picture, or the link as text) and is never changed
@@ -494,12 +534,12 @@ final class ChatComposerView: UIView, UITextViewDelegate {
                     // The draft changed while Send waited (more typing, a name picked or broken, an
                     // edit begun): that tap is over, and nothing goes until Send is tapped again.
                     guard self.revision == revision, !self.isEditingMessage, !self.isReadOnly else { return }
-                    self.onSend(message, self.cardURL == url ? self.card : nil)
+                    go(message, self.cardURL == url ? self.card : nil)
                 }
                 return
             }
         }
-        onSend(message, card)
+        go(message, card)
     }
 
     /// Counts the messages written here: it moves when the composer is emptied (a send, a
@@ -523,8 +563,49 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         attachments = []
         tray.show([])
         tray.isHidden = true
+        pendingCountdown = nil
+        countdownChip.isHidden = true
         text = ""
         hideMentionSuggestions()
+    }
+
+    // MARK: Countdowns (chat-timer-plan §4.1)
+
+    /// Hold Send: the presets; a pick sends at once with that countdown. + › Countdown: the same
+    /// presets; a pick sits above the field as a chip and Send shows even with nothing typed.
+    /// Gestures are never the only way: + offers it too (docs/ui-reference.md).
+    private func refreshCountdownWays() {
+        let offered = countdownsAllowed && onSendCountdown != nil && !isEditingMessage && !isReadOnly && attachments.isEmpty
+        sendButton.menu = offered ? UIMenu(title: CountdownWording.countdown, image: UIImage(systemName: "timer"), children: presets { [weak self] seconds in
+            guard let self, self.canSend || !self.trimmed.isEmpty else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesCountdownAttach, "hold \(seconds / 60)")
+            self.pendingCountdown = seconds
+            self.send()
+        }) : nil
+        sendButton.showsMenuAsPrimaryAction = false
+        attachButton.menu = attachMenu()
+        if !offered, pendingCountdown != nil { setPendingCountdown(nil) }
+    }
+
+    private func presets(_ pick: @escaping (Int) -> Void) -> [UIAction] {
+        FixedChoices.messagesCountdownPresets.map { seconds in
+            let action = UIAction(title: CountdownWording.duration(seconds)) { _ in pick(seconds) }
+            action.accessibilityIdentifier = "chat.countdown.preset.\(seconds)"
+            return action
+        }
+    }
+
+    func setPendingCountdown(_ seconds: Int?) {
+        pendingCountdown = seconds
+        if let seconds { countdownChip.show(CountdownWording.duration(seconds)) }
+        // Appears and goes as a row above the field does (`Motion.reveal`; a crossfade under
+        // Reduce Motion).
+        Motion.animate(Motion.reveal, crossfading: self) {
+            self.countdownChip.isHidden = seconds == nil
+            self.countdownChip.alpha = seconds == nil ? 0 : 1
+            self.layoutIfNeeded()
+        }
+        refresh(animated: true)
     }
 
     // MARK: Photos, videos and files
@@ -539,7 +620,15 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         }
         actions.append(UIAction(title: MessagesWording.files, image: UIImage(glyph: .files)) { [weak self] _ in self?.onAttach(.files) })
         for action in actions { action.accessibilityIdentifier = "chat.attach.\(action.title.lowercased())" }
-        return UIMenu(children: actions)
+        var children: [UIMenuElement] = actions
+        if countdownsAllowed, onSendCountdown != nil, attachments.isEmpty {
+            let menu = UIMenu(title: CountdownWording.countdown, image: UIImage(systemName: "timer"), children: presets { [weak self] seconds in
+                Signposts.signposter.emitEvent(Signposts.messagesCountdownAttach, "plus \(seconds / 60)")
+                self?.setPendingCountdown(seconds)
+            })
+            children.append(menu)
+        }
+        return UIMenu(children: children)
     }
 
     /// Whether a paste or a drop may add photos and videos: where + shows (the composer can send
@@ -1244,6 +1333,65 @@ final class ChatSendButton: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         let grow = max(0, (Metrics.tapTarget - min(bounds.width, bounds.height)) / 2)
         return bounds.insetBy(dx: -grow, dy: -grow).contains(point)
+    }
+}
+/// The countdown picked under + (chat-timer-plan §4.1): `timer`, "20 min", ×.
+final class ComposerCountdownChip: UIView {
+    var onClose: () -> Void = {}
+    private let label = UILabel()
+    private let glyph = UIImageView(image: UIImage(systemName: "timer"))
+    private let close = UIButton(type: .system)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let chip = UIView()
+        chip.backgroundColor = Palette.paperCard
+        chip.layer.cornerRadius = 15
+        chip.layer.cornerCurve = .continuous
+        chip.layer.borderWidth = 0.5
+        chip.layer.borderColor = Palette.paperHairline.cgColor
+        glyph.tintColor = Palette.ink
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .subheadline)
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = Palette.ink
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(glyph: .dismiss)
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .subheadline)
+        config.baseForegroundColor = Palette.inkSecondary
+        config.contentInsets = .zero
+        close.configuration = config
+        close.accessibilityLabel = CountdownWording.removeCountdown
+        close.accessibilityIdentifier = "chat.countdown.chip.remove"
+        close.addAction(UIAction { [weak self] _ in self?.onClose() }, for: .primaryActionTriggered)
+        let row = UIStackView(arrangedSubviews: [glyph, label, close])
+        row.spacing = Spacing.xs
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        chip.translatesAutoresizingMaskIntoConstraints = false
+        chip.addSubview(row)
+        addSubview(chip)
+        NSLayoutConstraint.activate([
+            chip.topAnchor.constraint(equalTo: topAnchor),
+            chip.bottomAnchor.constraint(equalTo: bottomAnchor),
+            chip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 34 + Spacing.s),
+            chip.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: chip.topAnchor, constant: 5),
+            row.bottomAnchor.constraint(equalTo: chip.bottomAnchor, constant: -5),
+            row.leadingAnchor.constraint(equalTo: chip.leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: chip.trailingAnchor, constant: -8),
+            close.widthAnchor.constraint(greaterThanOrEqualToConstant: 22),
+        ])
+        isAccessibilityElement = false
+        label.accessibilityIdentifier = "chat.countdown.chip"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ duration: String) {
+        label.text = duration
+        label.accessibilityLabel = CountdownWording.countdown + ", " + duration
     }
 }
 #endif

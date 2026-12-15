@@ -49,6 +49,11 @@
 	     (the Messages push lane's intents donation). -->
 	<key>com.apple.developer.usernotifications.communication</key>
 	<true/>
+	<!-- The countdown reminder at zero: Time Sensitive (docs/research/chat-timer-plan.md §12 D4).
+	     Needs the Time Sensitive Notifications capability on this App ID (lead: Xcode signed in to
+	     the team, or the developer site) before an archive signs. -->
+	<key>com.apple.developer.usernotifications.time-sensitive</key>
+	<true/>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)</string>

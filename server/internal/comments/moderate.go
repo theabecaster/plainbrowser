@@ -321,7 +321,7 @@ func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, n
 		}
 		// The day's cap, counted from the log under a lock of its own, so
 		// two holds at once cannot both take the last one.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('plain-auto-hold'))`); err != nil {
+		if err := db.XactLockText32(ctx, tx, db.AdvisoryKeyAutoHold); err != nil {
 			return err
 		}
 		day := now.UTC().Truncate(24 * time.Hour)

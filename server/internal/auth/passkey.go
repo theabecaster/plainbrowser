@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/binary"
 	"errors"
 	"net/http"
 	"time"
@@ -29,8 +28,7 @@ func (s *Service) storeChallenge(ctx context.Context, q db.Querier, id, challeng
 			return s.storeChallenge(ctx, tx, id, challenge, kind, purpose, session, userID, authVersion, addr, now)
 		})
 	}
-	h := sha(append([]byte("challenge-address\x00"), addr...))
-	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(binary.BigEndian.Uint64(h[:8]))); err != nil {
+	if err := db.XactLockKey(ctx, q, db.AdvisoryKey(db.AdvisoryPrefixChallengeAddr, addr)); err != nil {
 		return err
 	}
 	if _, err := q.Exec(ctx, `DELETE FROM auth_challenges WHERE id IN (

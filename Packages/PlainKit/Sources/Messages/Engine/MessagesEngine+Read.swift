@@ -171,6 +171,7 @@ extension MessagesEngine {
                         WHERE mc.conversation_id = c.id ORDER BY mc.version DESC, mc.seq DESC LIMIT 1) END AS self_acted_last,
                       m.id AS m_id, m.kind AS m_kind, m.state AS m_state, m.body AS m_body, m.card_title, m.card_caption, m.card_url, m.card_author,
                       m.card_data, m.delivered, m.read, m.client_id AS m_client,
+                      (SELECT CASE WHEN d.void = 0 THEN coalesce(d.line, 0) END FROM countdown d WHERE d.message_id = m.id) AS m_countdown_line,
                       a.account_id AS m_author
                     FROM conversation c
                     LEFT JOIN contact p ON p.id = c.peer_contact_id
@@ -243,7 +244,11 @@ extension MessagesEngine {
                     let kinds = try Int64.fetchAll(db, sql: "SELECT kind FROM attachment WHERE message_id = ? AND kind IN (0, 1)", arguments: [r["m_id"] as Int64])
                     preview = Self.hiddenText(kind: r["m_kind"], marked: lastMarked, attachments: kinds)
                 } else if hasMessage {
-                    preview = Self.previewText(kind: r["m_kind"], state: r["m_state"], body: r["m_body"], cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
+                    // A countdown's words without the line old builds read (§14 G10).
+                    let shownBody = (r["m_body"] as String?).map { body in
+                        (r["m_countdown_line"] as Int64?).map { CountdownBody.display(body, line: $0 == 0 ? nil : Int($0)) } ?? body
+                    }
+                    preview = Self.previewText(kind: r["m_kind"], state: r["m_state"], body: shownBody, cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
                 }
                 let own = (r["m_author"] as String?) == me
                 let waiting = (r["waiting"] as Int64) > 0 || (r["outgoing_request"] as Int64) == 1
@@ -364,7 +369,31 @@ extension MessagesEngine {
         guard let store, let own else { return ([], false, 0, nil) }
         let pageSize = MessagesThread.pageSize
         let me = own.account.uuidString
+        let ownDevice = own.device
+        let accountTag = CountdownAccountTag.make(account: own.account, readingFrom: config.secrets)
+        let journalEntries: [CountdownJournalEntry]
+        if countdownWorkLive, let accountTag, !accountTag.isEmpty, let journal = countdownIntakeJournal {
+            let loaded = try? await journal.entries(for: accountTag)
+            journalEntries = loaded ?? []
+        } else {
+            journalEntries = []
+        }
         let now = nowMs
+        // Countdowns read against server time, shown on this phone's clock (chat-timer-plan §14 G2).
+        let serverNow = serverNowMs
+        let sampledNow = sampledServerNowMs
+        let wallNow = now
+        // HTTP `Date` headers have whole-second resolution, so an in-sync clock naturally differs by
+        // up to ~1 s between responses. Apply the wall-clock shift only when server and wall clocks
+        // genuinely diverge (beyond `CountdownChoices.dueWindowMs`, §13.4's 2 s tolerance) so a
+        // countdown's displayed end never jitters on every response.
+        let skewMs: UInt64 = serverNow >= wallNow ? serverNow - wallNow : wallNow - serverNow
+        let shift: Bool = skewMs > CountdownChoices.dueWindowMs
+        let wall: @Sendable (UInt64) -> UInt64 = { serverMs in
+            guard shift else { return serverMs }
+            if serverMs >= serverNow { return wallNow + (serverMs - serverNow) }
+            return wallNow - min(wallNow, serverNow - serverMs)
+        }
         let attachments = attachmentsFolder()
         let waits = waitsSQL()
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) in
@@ -452,6 +481,44 @@ extension MessagesEngine {
                 if let shown: String = r["shown"] { leftOut[r["message_id"], default: []].append(shown) }
             }
             let media = try Self.attachments(of: ids, directory: attachments, in: db)
+            // Countdowns on this page (chat-timer-plan §13): the fold for each, and who the people are.
+            let countdowns = try Self.readCountdowns(
+                ids,
+                conversationRow: conversationRow,
+                me: me,
+                ownDevice: ownDevice,
+                accountTag: accountTag,
+                journalEntries: journalEntries,
+                serverNowMs: sampledNow,
+                in: db
+            )
+            // Change messages (+5, cancel) on this page: drawn as a line only when their countdown's
+            // fold accepted them (§13.1); any other stays the reply it is.
+            var changes = [Int64: CountdownChange]()
+            let changeRows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT m.id, m.seq, e.kind, (SELECT t.id FROM message t JOIN contact ta ON ta.id = t.author_id
+                      WHERE t.conversation_id = m.conversation_id AND ta.account_id = e.target_sender AND t.client_id = e.target_client) AS target
+                    FROM message m JOIN contact a ON a.id = m.author_id
+                    JOIN countdown_event e ON e.account = a.account_id AND e.client_id = m.client_id
+                    WHERE m.id IN (\(marks)) AND e.kind IN (1, 2) AND m.seq IS NOT NULL
+                    """,
+                arguments: idArguments
+            )
+            if !changeRows.isEmpty {
+                let targets = try Self.readCountdowns(changeRows.compactMap { $0["target"] as Int64? }, conversationRow: conversationRow, me: me, in: db)
+                for r in changeRows {
+                    guard let target = r["target"] as Int64?, let state = targets[target]?.state,
+                          state.acceptedChanges.contains(UInt64(r["seq"] as Int64)) else { continue }
+                    changes[r["id"]] = (r["kind"] as Int64) == StoredCountdownEvent.extend.rawValue ? .extend : .cancel
+                }
+            }
+            var countdownPeople = [String: MessageItem.Sender]()
+            var countdownMembers = Set<String>()
+            if !countdowns.isEmpty {
+                (countdownPeople, countdownMembers) = try Self.countdownPeople(conversationRow: conversationRow, me: me, in: db)
+            }
             var files = [Int64: (name: String?, state: Int64)]()
             for r in try Row.fetchAll(
                 db, sql: "SELECT message_id, file_name, state FROM attachment WHERE kind = 2 AND message_id IN (\(marks))", arguments: idArguments
@@ -465,7 +532,8 @@ extension MessagesEngine {
                 for r in try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT m.id, m.client_id, m.state, m.kind, m.body, m.card_title, m.card_caption, m.card_url, a.account_id, a.handle, a.display_name
+                        SELECT m.id, m.client_id, m.state, m.kind, m.body, m.card_title, m.card_caption, m.card_url, a.account_id, a.handle, a.display_name,
+                          (SELECT d.line FROM countdown d WHERE d.message_id = m.id AND d.void = 0) AS countdown_line
                         FROM message m JOIN contact a ON a.id = m.author_id WHERE m.id IN (\(replyIDs.map { _ in "?" }.joined(separator: ",")))
                         """,
                     arguments: StatementArguments(replyIDs)
@@ -478,8 +546,10 @@ extension MessagesEngine {
                         messageID: client.uuidString,
                         sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me),
                         text: unsent ? nil : Self.previewText(
-                            kind: r["kind"], state: r["state"], body: r["body"], cardTitle: r["card_title"], cardCaption: r["card_caption"],
-                            cardURL: r["card_url"]
+                            kind: r["kind"], state: r["state"],
+                            // A countdown's words without the line old builds read (chat-timer-plan §14 T21).
+                            body: (r["body"] as String?).map { CountdownBody.display($0, line: (r["countdown_line"] as Int64?).map { Int($0) }) },
+                            cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"]
                         ),
                         isHidden: hidden
                     )
@@ -535,7 +605,7 @@ extension MessagesEngine {
                         } else {
                             content = .unsupported
                         }
-                    case .text: content = .text(body ?? "")
+                    case .text: content = .text(CountdownBody.display(body ?? "", line: countdowns[rowID]?.line))
                     case .card:
                         let extras = (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }
                         let file = files[rowID]
@@ -555,7 +625,7 @@ extension MessagesEngine {
                                 page: target.page, nameRemoved: namesRemoved.contains(target.comment.uuidString.lowercased())
                             )
                         }
-                        content = .card(card, text: body)
+                        content = .card(card, text: body.map { CountdownBody.display($0, line: countdowns[rowID]?.line) })
                     case .media:
                         let items = media[rowID] ?? []
                         content = items.isEmpty ? .unsupported : .media(items, text: body)
@@ -602,13 +672,19 @@ extension MessagesEngine {
                         )
                         : nil,
                     notDeliveredTo: isMe ? leftOut[rowID] ?? [] : [],
-                    editCount: editCount, editHistory: edits[rowID] ?? [],
+                    editCount: editCount, editHistory: (edits[rowID] ?? []).map { CountdownBody.display($0, line: countdowns[rowID]?.line) },
                     canEdit: isMe && (kind == .text || ((kind == .media || kind == .file) && !(body ?? "").isEmpty))
                         && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits
                         && now - min(now, sentAt) <= MessagesRules.editWindowMs,
                     canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
+                if state != .unsent { items[items.count - 1].countdownChange = changes[rowID] }
+                if state != .unsent, let read = countdowns[rowID] {
+                    items[items.count - 1].countdown = Self.countdownItem(
+                        read, me: me, now: serverNow, sampledNow: sampledNow, wall: wall, people: countdownPeople, members: countdownMembers
+                    )
+                }
                 if state != .unsent, r["mentions"] as String? != nil {
                     items[items.count - 1].mentions = try Self.mentionSpans(
                         stored: r["mentions"], text: body, author: r["author_id"], conversationRow: conversationRow, version: r["membership_version"], in: db

@@ -98,6 +98,8 @@ final class URLSessionTransport: MessagesTransport {
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        // Countdowns count in server time (chat-timer-plan §14 G2).
+        ServerTime.shared.observe(http)
         return (data, http)
     }
 
@@ -244,6 +246,8 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
             lock.withLock { failure = URLError(.badServerResponse) }
             return .cancel
         }
+        // Countdowns count in server time (chat-timer-plan §14 G2).
+        ServerTime.shared.observe(http)
         guard http.expectedContentLength <= Int64(limit) else {
             lock.withLock { failure = URLError(.dataLengthExceedsMaximum) }
             return .cancel
@@ -376,6 +380,8 @@ private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
             }?.finish()
             return .cancel
         }
+        // Countdowns count in server time (chat-timer-plan §14 G2).
+        ServerTime.shared.observe(http)
         cont?.resume(returning: (http, stream))
         return .allow
     }

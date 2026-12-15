@@ -70,6 +70,11 @@ type bundle struct {
 	hash    [32]byte
 	class   uint8 // the bundle's class: that of its non-self envelopes, else self
 	retract *uint64
+	// cd is the bundle's countdown members (POST /v1/bundles only; nil:
+	// none); countdownAnswer is what accept decided about them, or what the
+	// first accept decided for a duplicate ("" when it carried none).
+	cd              *countdownMeta
+	countdownAnswer string
 }
 
 // parseBundle runs checks 1 and 2 of wire §5: shape and hash. checkTime
@@ -267,7 +272,7 @@ func lockIdentities(ctx context.Context, tx pgx.Tx, accounts []ids.ID) error {
 	}
 	// The gates first, in ascending account id order: they exist for accounts
 	// with no identity row yet.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(k) FROM unnest($1::bigint[]) AS k`, gates); err != nil {
+	if err := db.XactLockKeysShared(ctx, tx, gates); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `SELECT 1 FROM account_identity WHERE account_id = ANY($1) ORDER BY account_id FOR SHARE`, dedup)
@@ -289,10 +294,14 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 	sender, device := sess.Account, *sess.Device
 	// 4. The dedup key.
 	var prevHash []byte
-	err = tx.QueryRow(ctx, `SELECT hash, seq, accepted_at FROM sent_bundles WHERE account_id = $1 AND device_id = $2 AND client_id = $3`,
-		sender, device, b.ClientID).Scan(&prevHash, &seq, &at)
+	var prevCountdown *string
+	err = tx.QueryRow(ctx, `SELECT hash, seq, accepted_at, countdown FROM sent_bundles WHERE account_id = $1 AND device_id = $2 AND client_id = $3`,
+		sender, device, b.ClientID).Scan(&prevHash, &seq, &at, &prevCountdown)
 	if err == nil {
 		if string(prevHash) == string(b.hash[:]) {
+			if prevCountdown != nil {
+				b.countdownAnswer = *prevCountdown
+			}
 			return seq, at, true, nil
 		}
 		return 0, at, false, httpx.E(http.StatusConflict, "id_reused", "client id already accepted with another hash").With("seq", seq)
@@ -540,6 +549,18 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 			pushes = append(pushes, pushTarget{device: e.device, account: owner[e.device], notify: e.notify, q: q})
 		}
 	}
+	// A countdown's metadata (countdowns.go): never a refusal of the bundle.
+	if b.cd != nil {
+		passive, answer, err := s.applyCountdown(ctx, tx, c, b, plan, sender, owner, seq, now)
+		if err != nil {
+			return fail(err)
+		}
+		plan.passive, b.countdownAnswer = passive, answer
+		if _, err := tx.Exec(ctx, `UPDATE sent_bundles SET countdown = $4 WHERE account_id = $1 AND device_id = $2 AND client_id = $3`,
+			sender, device, b.ClientID, answer); err != nil {
+			return fail(err)
+		}
+	}
 	// One notification job per recipient row whose precedence allows a push.
 	if err := s.pushForBundle(ctx, tx, c, b, plan, sender, seq, pushes, now); err != nil {
 		return fail(err)
@@ -612,13 +633,20 @@ func (s *Service) HandleBundle(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var req wireBundle
-	if err := httpx.Body(w, r, bundleBodyLimit, &req); err != nil {
+	body, err := httpx.ReadBody(w, r, bundleBodyLimit)
+	if err != nil {
+		return err
+	}
+	// Any number may stand in the countdown members, so a countdown's bad
+	// number skips the countdown and never refuses the message (R13).
+	if err := httpx.DecodeJSON(body, &req, "/countdown", "/countdown_change"); err != nil {
 		return err
 	}
 	b, err := parseBundle(&req)
 	if err != nil {
 		return err
 	}
+	b.cd = parseCountdownMembers(body)
 	if err := b.checkTime(s.now()); err != nil {
 		return err
 	}
@@ -643,7 +671,11 @@ func (s *Service) HandleBundle(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"seq": seq, "accepted_at": at.UnixMilli(), "duplicate": duplicate})
+	answer := map[string]any{"seq": seq, "accepted_at": at.UnixMilli(), "duplicate": duplicate}
+	if b.countdownAnswer != "" {
+		answer["countdown"] = b.countdownAnswer
+	}
+	httpx.WriteJSON(w, http.StatusOK, answer)
 	return nil
 }
 

@@ -60,6 +60,8 @@ struct MessagesAPI: Sendable {
     let baseURL: URL
     let clientHeader: String
     let transport: any MessagesTransport
+    /// Server-time sampler observed on every HTTP response (defaults to `ServerTime.shared`).
+    var serverTime: ServerTime = .shared
     /// A shorter wait for an answer than the transport's own, where someone watches the request
     /// (the Share extension's send).
     var timeout: TimeInterval? = nil
@@ -116,6 +118,9 @@ struct MessagesAPI: Sendable {
     func send(_ request: URLRequest) async throws(APIError) -> (Data, Int) {
         let data: Data, response: HTTPURLResponse
         do { (data, response) = try await transport.data(for: request) } catch { throw .transport }
+        if serverTime !== ServerTime.shared {
+            serverTime.observe(response)
+        }
         guard (200..<300).contains(response.statusCode) else {
             throw Self.error(status: response.statusCode, data: data, response: response)
         }

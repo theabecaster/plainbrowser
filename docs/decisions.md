@@ -15411,8 +15411,9 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
   the sender's Nudge puts the mentions of who said Late or nothing into the composer.
 - **Mute never removes what someone asked for**; Can't does. A leave or a block suppresses it until
   a tap on that device. A reminder Plain armed that disappears is never armed again.
-- **Live Activities**: Plain starts one only while fewer than two are live, soonest end first, while it is in front; label and
-  names only with Show Previews Always. The system asks "Allow Live Activities from Plain?" under
+- **Live Activities**: Plain starts one only while fewer than two are live, soonest end first, while it is in front; label,
+  names and photo only with Show Previews Always, or When Unlocked marked private ("Countdown
+  card: who sent it"). The system asks "Allow Live Activities from Plain?" under
   the first card, whoever started it (verified on the test phone, §9.1): Plain adds no words of its
   own to that.
 - **The extension may only remove** a pending reminder, after every check it can make (§14 S14);
@@ -15635,6 +15636,43 @@ in docs/feedback.md).
   `…PressSeconds`, ui-motion's quick 0.15 s), then the existing slower change to the chosen state
   runs as before. Whether the system draws `isPressed` on a Lock Screen card, and whether any haptic
   is possible from the card's intent, is settled only on a device (docs/research/notes.md).
+
+## Countdown card: who sent it (owner, 2026-12-15, countdown-card-person)
+
+Owner, on TestFlight b77: "the countdown in the lockscreen still just says count down i wanted the
+redesign to show the person who sent the message and the message in smaller text and then all the
+countdown stuff, in the middle of the countdown progress circle put the senders plain profile
+image".
+
+- **Why it said "Countdown":** the record had words only with Show Previews Always, and iOS's
+  default on a Face ID iPhone is When Unlocked; every approved screenshot used a probe record with
+  words. Now the words follow Show Previews as a notification's preview does: Always, shown; When
+  Unlocked, written and marked private (`privacySensitive`, `CountdownCardFace.sensitive`); Never,
+  none. A hidden message (or a chat that hides cards) never has words, name or photo.
+  OPEN, for the owner: Apple documents no link between `privacySensitive` and Show Previews, and
+  reports say it hides nothing on a locked Lock Screen while Allow Access When Locked is on (the
+  default); the test iPhone never locks, so it could not be seen (docs/research/notes.md, "Private
+  words on a Live Activity").
+- **Layout:** the ring (48 pt on the Lock Screen, 44 pt expanded, 24 pt compact and minimal) holds
+  the sender's photo, the same picture the chat shows (`ProfilePhotos`), or their initial on their
+  wash; one's own countdown shows one's own photo and "You". The sender's name is the headline,
+  ", group" after it only when both fit (`FixedChoices.messagesCountdownCardGroupLineChars`,
+  counted, not measured: a measuring layout has drawn blank cards on a device); the message under it
+  in smaller type, two lines at most (the short label); on one's own, who is in as a third line only
+  when somebody is. Time and answers as before. Without the words: the ring alone and "Countdown",
+  or "Your countdown" on one's own (true, and nothing private). VoiceOver reads the card's row as one
+  element: name, message, who is in, time left; then the answers.
+- **The photo:** a 120 px square JPEG (`FixedChoices.messagesCountdownCardPhotoPixels`, the biggest
+  photo the card draws at 3x; about 5 KB on disk, 57.6 KB decoded) in
+  `<App Group>/countdowns/photos/<accountTag>/<photo id>.jpg`, made by the record writer
+  (`SystemCountdownRecordStore`) under the record lock, off the main thread, complete until first
+  unlock. The records name exactly the photos that exist: a new photo has a new id and replaces the
+  old one; a photo leaves with its record, and at Sign Out (and account deletion) with its account's
+  folder. The widget reads only the folder of the card's own account tag, after the record's own
+  account match. Nothing goes in ActivityKit's 4 KB.
+- **Follows the countdown the card shows:** the face is computed with the record from the same fold
+  (`computeRecord`), so a card moved in place to a replacing countdown shows that countdown's sender,
+  and a hidden replacing message brings no photo back.
 
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 

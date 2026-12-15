@@ -497,4 +497,11 @@ Platform Security "WidgetKit security", read 2026-12-15) and developer forums 74
   the presentation", or the system may fail to start the activity; a Lock Screen card taller than
   160 pt may be cut. No documented memory figure for the widget extension; a forum report (thread
   853355) saw a WidgetKit extension killed at 30 MB.
+- **Device (test iPhone 14 Pro, iOS 27.2, 2026-12-15, Release build of countdown-card-person):**
+  not observable there. devicectl's `lockState` said `passcodeRequired: false` for the whole
+  6-minute run and the phone never locked (screenshots every 15 s), so no locked Lock Screen could
+  be seen; devicectl cannot lock a phone or open the cover sheet. Seen: a card whose record Plain
+  wrote shows the sender's initial on its wash inside the 24 pt compact ring (so this phone's Show
+  Previews is not Never; Always and When Unlocked cannot be told apart unlocked); a card the server
+  started while Plain was closed has no record and shows the ring alone.
 

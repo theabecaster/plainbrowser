@@ -722,6 +722,13 @@ comparison: docs/research/chat-gallery-design.md.
   notification have the same three.
 - **The sender's options live on the message:** +5 Min, Cancel Countdown, and from zero Nudge, which
   only fills the composer with mentions. Nothing is sent by itself; no nag, no hint.
+- **The Lock Screen card and the expanded island say who** (owner, 2026-12-15): the ring holds
+  the sender's Plain photo (their initial on their wash without one; one's own on one's own); to its
+  right the sender's name, ", group" only when both fit the line; the message under it in smaller
+  type, two lines at most; on one's own, "You" and who is in, only when somebody is; the time on the
+  trailing side; the answers under it. The compact and minimal island: the ring with the photo
+  inside (24 pt) and the time. Without the words (a hidden message, Show Previews Never): the ring
+  alone and "Countdown" ("Your countdown" on one's own).
 - Wording: `CountdownWording` (FeatureUI), `CountdownWords` (notifications).
 
 ## Notices (2026-12-09, mod-notices-app lane)

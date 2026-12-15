@@ -566,14 +566,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Proposed fix: key tombstones by `(tag, account_id)`. Sign-in checks already read
   `EXISTS (... WHERE tag = $1)` (`auth/methods.go` ~70) and unban deletes by account, so both keep
   working with several rows per tag; add an index on `account_id` (today every per-account read
-  scans). Deploy overlap: the old build's `ON CONFLICT (tag)` needs a unique constraint on `tag`
-  alone and fails without one, so it takes two promotions. Migration A adds
-  `UNIQUE (tag, account_id)` and the `account_id` index, and the new build writes
-  `ON CONFLICT (tag, account_id) DO NOTHING` (ban) and `DO NOTHING` (ApplyBanObject, which then
-  stops moving a tag between accounts); the primary key on `tag` stays, so the old build keeps
-  working and nothing changes yet. Migration B, in the next promotion after the old build is gone,
-  drops the primary key on `tag` and makes `(tag, account_id)` the key: only then can two accounts
-  hold a tag. Both are additive or index-only on a small table. Test: two accounts sharing a tag,
+  scans). Deploy overlap: the old build's two `ON CONFLICT (tag)` inserts need a unique constraint
+  on `tag` alone and error without one, and a new `ON CONFLICT (tag, account_id)` errors while the
+  primary key on `tag` still stands, so the switch is one migration and one build: drop the
+  primary key on `tag`, add `PRIMARY KEY (tag, account_id)` and the `account_id` index; the new
+  build writes `ON CONFLICT (tag, account_id) DO NOTHING` in both places (ApplyBanObject then
+  stops moving a tag between accounts). Only the old build's ban (an owner command) and restore
+  step use those inserts: §9 step 6 already forbids moderation commands during the overlap, and a
+  restore never runs then, so the old build never meets the new key. Sign-in's tag check works on
+  both schemas. Index-only on a small table. Test: two accounts sharing a tag,
   both banned, a restore step, unban one: the tag still blocks sign-up.
 
 - **`reconcile_bans`: the job's own bucket write can stall (Codex, lane `server-followups`, 2026-12-15):**

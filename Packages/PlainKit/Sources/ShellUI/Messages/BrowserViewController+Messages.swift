@@ -100,6 +100,15 @@ public enum MessagesEntry {
     /// The launch arguments, read once: `model` is asked on layout while there is no service.
     private static let requestedDesign = designScenario
     private static let wantsFixtures = MessagesService.wantsFixtures
+
+    /// True when `-PlainMessagesDesign` supplies made-up Messages data (UI tests, design review).
+    public static var isDesignMode: Bool { requestedDesign != nil }
+
+    /// Whether the `-PlainMessagesDesign` fixture model contains a conversation with `id`.
+    public static func designHasConversation(_ id: String) -> Bool {
+        guard requestedDesign != nil, let uuid = UUID(uuidString: id) else { return false }
+        return model?.summary(uuid) != nil
+    }
 }
 
 /// How Messages' full-screen surface gets to where the state says it is.
@@ -269,15 +278,17 @@ extension BrowserViewController {
     /// side pane can show and full screen elsewhere. An account still making its keys opens
     /// Messages: a finished sign-up or sign-in lands there instead of on the Passport again.
     @discardableResult
-    func showMessages(opening conversation: UUID? = nil, cause: PaneCause) -> Bool {
-        showMessages(opening: conversation, pane: .cause(cause))
+    func showMessages(opening conversation: UUID? = nil, revealing message: UUID? = nil, cause: PaneCause) -> Bool {
+        showMessages(opening: conversation, revealing: message, pane: .cause(cause))
     }
 
     /// Dev's `showMessages(opening:)` flow with only the pane/surface step gated by `pane`:
     /// conversation selection in the current layout's controller, post-viewer dismissal, and
     /// signed-out Passport presentation always run.
     @discardableResult
-    private func showMessages(opening conversation: UUID? = nil, pane: MessagesPaneAction) -> Bool {
+    private func showMessages(
+        opening conversation: UUID? = nil, revealing message: UUID? = nil, resetToList: Bool = false, pane: MessagesPaneAction
+    ) -> Bool {
         guard let model = messagesModel else {
             switch pane {
             case .cause(let cause): _ = sidePaneUI.allows(cause)
@@ -285,8 +296,8 @@ extension BrowserViewController {
             }
             return false
         }
-        // Another conversation was asked for (a notification's tap): the viewer over this one goes.
-        if conversation != nil { dismissPostViewer() }
+        // Another conversation was asked for (a notification's tap or link): the viewer over this one goes.
+        if conversation != nil || resetToList { dismissPostViewer() }
         if let service = MessagesEntry.service, service.account.account?.handle == nil, let showPassport = MessagesEntry.showPassport {
             if case .drop(let door) = pane { dropStalePaneIntent(door: door) }
             showPassport(self)
@@ -306,51 +317,55 @@ extension BrowserViewController {
                 let messages = opened
                     ? sidePaneUI.controller?.messages
                     : (duo.layout?.sidePaneAvailable == true ? makeSidePaneIfNeeded().prepareMessages() : nil)
-                messages?.open(conversation, animated: false)
+                messages?.open(conversation, revealing: message, animated: false)
+            } else if resetToList {
+                sidePaneUI.controller?.messages?.showList(animated: false)
             }
             return opened
         }
-        return showMessagesSurface(opening: conversation, animated: true, pane: pane)
+        return showMessagesSurface(opening: conversation, revealing: message, animated: true, resetToList: resetToList, pane: pane)
     }
 
     /// Opens a conversation by the engine's id (the Passport's `prepareOpenConversation`, a
-    /// notification's tap): Messages comes up on it. Follows dev's exact sheet-dismissal and
-    /// `showMessages(opening:)` flow; when `cause` is `.late` and stale, only the pane step is
-    /// skipped (and signposted) while the conversation is still selected / recorded (C5).
+    /// notification's tap, a countdown Live Activity tap): Messages comes up on it. Follows dev's
+    /// exact sheet-dismissal and `showMessages(opening:)` flow; when `cause` is `.late` and stale,
+    /// only the pane step is skipped (and signposted) while the conversation is still selected /
+    /// recorded (C5).
     @discardableResult
-    public func openMessages(conversationID: String, cause: PaneCause) -> Bool {
-        openMessages(conversationID: conversationID, pane: .cause(cause))
+    public func openMessages(conversationID: String, messageID: String? = nil, cause: PaneCause) -> Bool {
+        openMessages(conversationID: conversationID, messageID: messageID, pane: .cause(cause))
     }
 
     /// Runs dev's `openMessages(conversationID:)` content flow while dropping only the side-pane
     /// change (when a deferred open lands on another window or without a bound ticket; C4, C5).
-    public func openMessagesDroppingPane(conversationID: String, door: StaticString) {
-        _ = openMessages(conversationID: conversationID, pane: .drop(door))
+    public func openMessagesDroppingPane(conversationID: String, messageID: String? = nil, door: StaticString) {
+        _ = openMessages(conversationID: conversationID, messageID: messageID, pane: .drop(door))
     }
 
     @discardableResult
-    private func openMessages(conversationID: String, pane: MessagesPaneAction) -> Bool {
+    private func openMessages(conversationID: String, messageID: String? = nil, pane: MessagesPaneAction) -> Bool {
         guard let id = UUID(uuidString: conversationID) else {
             return showMessages(pane: pane)
         }
+        let message = messageID.flatMap(UUID.init(uuidString:))
         // From a Passport over a sheet (Settings, Site Comments): the Passport has gone, and the
         // sheet under it closes too, so the conversation never opens behind it (Messages doesn't
         // show while a sheet is up).
         if let sheet = presentedViewController {
             let deferred = pane.deferred(on: self, defaultDoor: "openMessages")
             guard sheet.isBeingDismissed else {
-                closeSheet { [weak self] in _ = self?.showMessages(opening: id, pane: deferred) }
+                closeSheet { [weak self] in _ = self?.showMessages(opening: id, revealing: message, pane: deferred) }
                 return true
             }
             // Already going (a swipe down): once it has gone, or is back, ask again.
             if let transition = sheet.transitionCoordinator {
                 transition.animate(alongsideTransition: nil) { [weak self] _ in
-                    _ = self?.openMessages(conversationID: conversationID, pane: deferred)
+                    _ = self?.openMessages(conversationID: conversationID, messageID: messageID, pane: deferred)
                 }
                 return true
             }
         }
-        return showMessages(opening: id, pane: pane)
+        return showMessages(opening: id, revealing: message, pane: pane)
     }
 
     /// Messages on its list (a sign-in just finished): what the chip opens.
@@ -368,27 +383,28 @@ extension BrowserViewController {
     /// The window has finished launching and is on screen: a notification's open can land.
     public var canOpenMessages: Bool { tabsUI.isLaunchDone && view.window != nil && messagesUI.zoom == nil }
 
-    /// A notification's tap: whatever sheet is up closes first, then the conversation opens
-    /// (a tap never does nothing because something else was on screen). Matches dev's flow; only
-    /// the pane change is gated on `cause` (C4, C5).
-    public func openMessagesFromNotification(conversationID: String?, cause: PaneCause) {
+    /// A notification's tap (or a Messages link from a Live Activity): whatever sheet is up closes
+    /// first, then the conversation opens (scrolled to `messageID` when given), or the Messages
+    /// list when `conversationID` is nil (a tap never does nothing because something else was on
+    /// screen). Matches dev's flow; only the pane change is gated on `cause` (C4, C5).
+    public func openMessagesFromNotification(conversationID: String?, messageID: String? = nil, cause: PaneCause) {
         let deferred = MessagesPaneAction.cause(cause).deferred(on: self, defaultDoor: "notification")
-        openMessagesFromNotification(conversationID: conversationID, pane: deferred)
+        openMessagesFromNotification(conversationID: conversationID, messageID: messageID, pane: deferred)
     }
 
     /// Runs dev's `openMessagesFromNotification(conversationID:)` content flow while dropping only
     /// the side-pane change (when the notification's window closed/changed or never bound; C4, C5).
-    public func openMessagesFromNotificationDroppingPane(conversationID: String?, door: StaticString) {
-        openMessagesFromNotification(conversationID: conversationID, pane: .drop(door))
+    public func openMessagesFromNotificationDroppingPane(conversationID: String?, messageID: String? = nil, door: StaticString) {
+        openMessagesFromNotification(conversationID: conversationID, messageID: messageID, pane: .drop(door))
     }
 
-    private func openMessagesFromNotification(conversationID: String?, pane: MessagesPaneAction) {
+    private func openMessagesFromNotification(conversationID: String?, messageID: String?, pane: MessagesPaneAction) {
         afterSheetsClose { [weak self] in
             guard let self else { return }
             if let conversationID {
-                _ = self.openMessages(conversationID: conversationID, pane: pane)
+                _ = self.openMessages(conversationID: conversationID, messageID: messageID, pane: pane)
             } else {
-                _ = self.showMessages(pane: pane)
+                _ = self.showMessages(resetToList: true, pane: pane)
             }
         }
     }
@@ -865,15 +881,17 @@ extension BrowserViewController {
     /// zoom runs, under the switcher and under a sheet that is not the page sheet: then nothing
     /// changes, the button included.
     @discardableResult
-    private func showMessagesSurface(opening conversation: UUID?, animated: Bool, cause: PaneCause) -> Bool {
-        showMessagesSurface(opening: conversation, animated: animated, pane: .cause(cause))
+    private func showMessagesSurface(opening conversation: UUID?, revealing message: UUID? = nil, animated: Bool, cause: PaneCause) -> Bool {
+        showMessagesSurface(opening: conversation, revealing: message, animated: animated, pane: .cause(cause))
     }
 
     /// Dev's `showMessagesSurface(opening:animated:)` flow with only the surface-showing step
     /// gated by `pane`: creating the hidden surface and opening `conversation` in it still run
     /// when the pane step is dropped.
     @discardableResult
-    private func showMessagesSurface(opening conversation: UUID?, animated: Bool, pane: MessagesPaneAction) -> Bool {
+    private func showMessagesSurface(
+        opening conversation: UUID?, revealing message: UUID? = nil, animated: Bool, resetToList: Bool = false, pane: MessagesPaneAction
+    ) -> Bool {
         let state = messagesUI
         guard hasMessages, state.zoom == nil, !isShowingGallery else {
             switch pane {
@@ -897,7 +915,11 @@ extension BrowserViewController {
             }
             return false
         }
-        if let conversation { surface.open(conversation, animated: false) }
+        if let conversation {
+            surface.open(conversation, revealing: message, animated: false)
+        } else if resetToList {
+            surface.showList(animated: false)
+        }
         switch pane {
         case .drop(let door):
             dropStalePaneIntent(door: door)
@@ -2121,6 +2143,12 @@ public final class NotificationTargetBinder {
             unbound.append(WeakTarget(value: target))
         }
         return target
+    }
+
+    /// Registers a pending target already captured on `browser` with `ticket` (a URL link received
+    /// by `SceneDelegate` whose side-pane ticket was captured at receipt).
+    public func begin(browser: BrowserViewController, ticket: IntentGate.Ticket) -> PendingTarget {
+        PendingTarget(browser: browser, ticket: ticket)
     }
 
     /// Binds every waiting unbound cold-launch notification target to `browser`'s initial ticket

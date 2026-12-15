@@ -119,6 +119,34 @@ final class CountdownTests: XCTestCase {
         shot("countdown-now")
     }
 
+    /// Tapping a countdown Live Activity opens its chat link: Messages opens on that conversation
+    /// with the countdown message visible, both on a cold launch and while Plain is running.
+    func testCountdownLinkOpensChatAtTheMessage() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "countdown"]
+        // Game night (`id(113)`) and Ana's running countdown ("Squads in 10, bring snacks", `id(9005)`).
+        open(
+            app,
+            chatLink(
+                conversation: "00000000-0000-4000-8000-000000000113",
+                message: "00000000-0000-4000-8000-000000009005"
+            ),
+            cold: true
+        )
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 15), "the chat link opens the conversation")
+        XCTAssertTrue(bubble(saying: "Squads in 10", and: "minutes left", in: app).waitFor(timeout: 10), "the countdown message is visible")
+
+        // While running, another countdown link switches to Leo Park (`id(103)`) at "On in 1 min" (`id(9006)`).
+        open(
+            app,
+            chatLink(
+                conversation: "00000000-0000-4000-8000-000000000103",
+                message: "00000000-0000-4000-8000-000000009006"
+            )
+        )
+        XCTAssertTrue(bubble(saying: "On in 1 min", and: "Countdown", in: app).waitFor(timeout: 10), "the second countdown message is visible")
+    }
+
     /// The frame strips: a capsule folding into its face, and zero's flip, at a quarter speed.
     func testCaptureStrips() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -147,6 +175,27 @@ final class CountdownTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// The app under test's scheme from this bundle's Info.plist, matching `SystemTests`.
+    private static let scheme: String = {
+        guard let scheme = Bundle(for: CountdownTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String,
+              scheme.hasPrefix("plainbrowser") else { preconditionFailure("PlainUITests/Info.plist has no PlainLinkScheme") }
+        return scheme
+    }()
+
+    private func chatLink(conversation: String, message: String? = nil) -> URL {
+        var components = URLComponents(string: "\(Self.scheme)://chat")!
+        var items = [URLQueryItem(name: "c", value: conversation)]
+        if let message { items.append(URLQueryItem(name: "m", value: message)) }
+        components.queryItems = items
+        return components.url!
+    }
+
+    private func open(_ app: XCUIApplication, _ url: URL, cold: Bool = false) {
+        if cold { app.open(url) } else { XCUIDevice.shared.system.open(url) }
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if confirm.waitFor(timeout: 3) { confirm.tap() }
+    }
 
     private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()

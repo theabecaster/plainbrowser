@@ -603,7 +603,8 @@ Commands:
   queue row, greetings by state with the oldest pending and today's backfill count, the watchdog.
 - No switch for Plain Team's cloud answers (lead ruling 2026-12-15): they follow
   `PLAIN_TEAM_AI_PROVIDER` and its `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>`, which a server with a Plain
-  Team needs to start.
+  Team needs to start, as it needs `PLAIN_TEAM_AI_RETENTION_DAYS` (the policy page's `{N}`: `30` on
+  dev and production, owner 2026-12-15; set again if the provider's terms change).
 - `plain-server team backfill [--dry-run] [--account <id>]`: the friendship and a greeting for each
   eligible existing account (active, with keys, not Plain Team, not a review account, not banned, no
   block either way, no DM with Plain Team, never greeted), oldest first, at most 200 a UTC day

@@ -470,21 +470,40 @@ extension MessagesEngine {
         }
         s.settingsSyncing = true
         defer { s.settingsSyncing = false }
-        return await Self.$bound.withValue(key) {
-            var read = false
-            repeat {
-                guard let s = scope else { return false }
+        return await Self.$bound.withValue(key) { await settingsWork(s, sync: true) }
+    }
+
+    /// The one owner of the account's settings record on this phone: sync passes and reapplies
+    /// (`reapplySettings`) run here one at a time, while `settingsSyncing` is held. A reapply
+    /// read the pending list and the last record, then mirrored them in a later transaction: a
+    /// sync that wrote and removed operations from the list's front and adopted a newer record in
+    /// between was written over by the older record (an unhide undone; Codex on ci-green-2 slice
+    /// B). Each sync pass asked for meanwhile, and each reapply, follows the one under way.
+    private func settingsWork(_ s: AccountSession, sync firstSync: Bool) async -> Bool {
+        var read = false
+        var syncNow = firstSync
+        while scope === s {
+            if syncNow {
                 s.settingsAgain = false
                 s.settingsPasses &+= 1
                 read = await syncSettingsOnce()
-                guard let s = scope else { return false }
+                guard scope === s else { return false }
                 let pass = s.settingsPasses
                 let ended = s.settingsWaiters.filter { $0.pass <= pass }
                 s.settingsWaiters.removeAll { $0.pass <= pass }
                 for waiter in ended { waiter.done.resume(returning: read) }
-            } while scope?.settingsAgain == true
-            return read
+            }
+            if s.settingsReapply {
+                s.settingsReapply = false
+                let waiting = s.reapplyWaiters
+                s.reapplyWaiters = []
+                await reapplyOnce(s)
+                for waiter in waiting { waiter.resume() }
+            }
+            guard s.settingsAgain || s.settingsReapply else { break }
+            syncNow = s.settingsAgain
         }
+        return read
     }
 
     /// True when the record was read and applied (a record left alone, a conflict that never
@@ -983,18 +1002,40 @@ extension MessagesEngine {
 
     /// The record as last applied, again: a conversation that just arrived gets its pin, mark and
     /// deletion.
+    /// Runs in turn with the settings sync (`settingsWork`): one under way, this waits for it and
+    /// runs right after.
     func reapplySettings() async {
-        guard let store else { return }
-        if lastSettings == nil {
-            let data = try? await store.read { db in try db.engineValue("settings.record") }
-            guard let data = data ?? nil else { return }
-            lastSettings = Self.settingsJSON(data)
+        guard let s = scope else { return }
+        s.settingsReapply = true
+        guard !s.settingsSyncing else {
+            await withCheckedContinuation { s.reapplyWaiters.append($0) }
+            return
         }
-        // The pending list first: a sync that adopts a newer record meanwhile has set
-        // `lastSettings` by the time it is read below.
+        s.settingsSyncing = true
+        defer { s.settingsSyncing = false }
+        _ = await Self.$bound.withValue(s.key) { await settingsWork(s, sync: false) }
+    }
+
+    #if DEBUG
+    /// Tests: reapplies waiting for the sync under way.
+    var reapplyWaitingForTests: Int { scope?.reapplyWaiters.count ?? 0 }
+    /// Tests: the record as last applied, as a sync left it.
+    func setLastSettingsForTests(_ record: [String: Any]) { lastSettings = record }
+    #endif
+
+    private func reapplyOnce(_ s: AccountSession) async {
+        guard scope === s, let store = s.store else { return }
+        if s.lastSettings == nil {
+            let data = try? await store.read { db in try db.engineValue("settings.record") }
+            guard scope === s, let data = data ?? nil else { return }
+            s.lastSettings = Self.settingsJSON(data)
+        }
         let pending = await pendingSettings()
-        guard var record = lastSettings else { return }
+        guard scope === s, var record = s.lastSettings else { return }
         for op in pending { Self.apply(op, to: &record) }
+        // A pending hide the record has no room for stays on this phone, as a sync's adoption
+        // keeps it (`keepOverflow`); mirrored without it, it was dropped until the next sync.
+        guard await keepOverflow(pending, missingFrom: record), scope === s else { return }
         await applySettings(record, pendingSeen: pending)
     }
 

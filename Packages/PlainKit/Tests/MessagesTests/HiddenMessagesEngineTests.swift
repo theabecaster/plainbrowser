@@ -181,6 +181,53 @@ import Testing
         await pair.stop()
     }
 
+    /// A reapply (a conversation arrived) mirrors the last record with the pending list on top.
+    /// Two hides pending where the record had room for one: the second stays on this phone, as a
+    /// sync's adoption keeps it, never dropped (Codex on ci-green-2 slice B).
+    @Test func aReapplyKeepsAPendingHideTheRecordHasNoRoomFor() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        try await pair.ben.engine.closeForTest()
+        await pair.server.fail("/account/settings", times: 1_000)
+        let store = try #require(await pair.ben.engine.store)
+        let full = ID16.random().uuidString
+        let others = (0..<(FixedChoices.messagesHiddenSyncedMarks - 1)).map { _ in ID16.random().uuidString }
+        await pair.ben.engine.setLastSettingsForTests(["hidden": [full: others]])
+        let first = ID16.random().uuidString, second = ID16.random().uuidString
+        // Both noted as the account's: each checked the room before the other was stored.
+        #expect(await pair.ben.engine.noteSettings([.hideMessage(c, first, true), .hideMessage(c, second, true)]))
+        await pair.ben.engine.reapplySettings()
+        #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [first]) } == 0)
+        #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [second]) } == 1, "kept on this phone")
+        await pair.stop()
+    }
+
+    /// A reapply asked for while a settings sync is under way runs after it, never between the
+    /// sync's removal of the operations it wrote and its adoption of the record it wrote: there
+    /// it mirrored the older record with nothing pending, and an unhide came undone (Codex on
+    /// ci-green-2 slice B).
+    @Test func aReapplyAskedDuringASyncWaitsForItAndTheUnhideStays() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        let secret = await pair.ana.send("the secret", in: c)
+        try await eventually("ben has it") { await pair.ben.texts(in: c) == ["the secret"] }
+        #expect(await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c))
+        #expect(await pair.ben.engine.syncSettings())
+        let store = try #require(await pair.ben.engine.store)
+        await pair.server.holdAnswers("/account/settings")
+        let sync = Task { await pair.ben.engine.syncSettings() }
+        try await eventually("the sync's read is held") { await pair.server.answersWaiting("/account/settings") >= 1 }
+        #expect(await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c))
+        let reapply = Task { await pair.ben.engine.reapplySettings() }
+        try await eventually("the reapply waits for the sync") { await pair.ben.engine.reapplyWaitingForTests == 1 }
+        await pair.server.releaseAnswers("/account/settings")
+        _ = await sync.value
+        await reapply.value
+        #expect(await pair.ben.engine.syncSettings())
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [secret]) } == 0)
+        await pair.stop()
+    }
+
     @Test func notedSinceTakesWhatTheListGainedAfterTheRead() {
         typealias Op = MessagesEngine.SettingsOp
         let a = Op.pin("a", true), b = Op.mark("b", true), c = Op.hideMessage("c", "m", false), d = Op.hideMessage("c", "n", true)

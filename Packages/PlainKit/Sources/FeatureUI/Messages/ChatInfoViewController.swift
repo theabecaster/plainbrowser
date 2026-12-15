@@ -6898,7 +6898,7 @@ final class ChatGalleryTabsBar: UIView {
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
         ).height)
         // The text starts at `headingLeading`: the view sits there less its own leading margin.
-        let own = heading.textLayoutGuide?.layoutFrame.minX ?? heading.configuration.directionalLayoutMargins.leading
+        let own = heading.textLayoutGuide?.layoutFrame.minX ?? (heading.configuration as? UIListContentConfiguration)?.directionalLayoutMargins.leading ?? 0
         let leading = headingLeading.map { $0 - own } ?? inset
         heading.frame = CGRect(x: leading, y: bounds.height - headingHeight, width: bounds.width - leading - inset, height: headingHeight)
         hairline.frame = CGRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5)

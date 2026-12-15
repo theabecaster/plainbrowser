@@ -685,7 +685,6 @@ nonisolated enum ChatMeasurer {
         let cacheMatches = cache.width == width && cache.category == fonts.category && cache.isGroup == isGroup
         let hasExpanded = !expanded.isEmpty
         let hasEditsShown = !editsShown.isEmpty
-        let hasOverflow = cacheMatches && !cache.overflow.isEmpty
         var previousWasBubble = afterBubble
         var isFirst = startsAtFirstRow
         var layouts = [ChatRowLayout]()
@@ -699,7 +698,7 @@ nonisolated enum ChatMeasurer {
             if cacheMatches, let prev = cache.byID[id],
                prev.matches(row: row, isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown) {
                 layout = prev.layout
-            } else if hasOverflow,
+            } else if cacheMatches, !cache.overflow.isEmpty,
                       let known = cache.overflow[ChatMeasureCache.Key(
                           row: row, isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown
                       )] {

@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A notification of my own countdown (owner, 2026-12-14, TestFlight 2612142007):** "I keep
+  getting a notification of the message from myself." The server never pushes a countdown, a change
+  or an answer to the sender's own devices (`server/internal/devices/bundles.go` push targets skip
+  the sender's account; the push-to-start fan-out in `devices/countdowns.go` does too). The row is
+  the sender's own zero reminder (D2): in a one-to-one chat its title was the sender's own name and
+  its body the bare message (`EngineCountdownFacts.swift`, the fold title; `CountdownEffects.reminderBody`),
+  so it read as a message from himself. Fix (lane fix-countdown-self-notify): in a one-to-one chat
+  the sender's reminder is titled with the other person, and the sender's body reads "You: …".
+  It still fires once at zero; tests pin that. Each of the sender's signed-in installs (Plain Dev
+  and TestFlight Plain on one phone count as two) arms its own reminder, by design (plan P1).
+
 
 - **Evaluate `UIView.LayoutRegion.bar(onEdge: .top)` for the Duo inner top bar** (fix-duo-field, 2026-12-14): the system's layout guide for a bar beside the status items could replace Plain's own status-corner reading (`StatusCorner`) and its fixed fallbacks. Not for the hotfix: it would move today's spacing; evaluate the guide's numbers on Device Hub and the device first.
 

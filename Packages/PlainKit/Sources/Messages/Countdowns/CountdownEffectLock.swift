@@ -30,6 +30,16 @@ public final class CountdownEffectLock: @unchecked Sendable {
         var timeoutTask: Task<Void, Never>?
     }
 
+    #if DEBUG
+    private final class HeldWaiterSlot: @unchecked Sendable {
+        enum State {
+            case pending, cancelledBeforeRegister, resolved
+            case waiting(CheckedContinuation<Void, Never>)
+        }
+        var state: State = .pending
+    }
+    #endif
+
     private static let lockQueue = DispatchQueue(
         label: "plain.countdown.effect-lock",
         qos: .utility,
@@ -40,12 +50,74 @@ public final class CountdownEffectLock: @unchecked Sendable {
     private let mutex = NSLock()
     private var held = Set<String>()
     private var waiters: [String: [WaiterSlot]] = [:]
+    #if DEBUG
+    private var heldWaiters: [String: [HeldWaiterSlot]] = [:]
+    #endif
 
     public init(lockDirectory: URL? = nil) { self.lockDirectory = lockDirectory }
 
     public func isLocked(key: String) -> Bool { mutex.withLock { held.contains(key) } }
     #if DEBUG
     func waiterCount(key: String) -> Int { mutex.withLock { waiters[key]?.count ?? 0 } }
+
+    /// Test-only signal: returns immediately if `key` is already held in-process, otherwise
+    /// suspends until `acquireInProcess` inserts `key` (or the calling task is cancelled).
+    func waitUntilHeld(key: String) async {
+        if mutex.withLock({ held.contains(key) }) { return }
+        if Task.isCancelled { return }
+        let slot = HeldWaiterSlot()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let resumeNow = mutex.withLock { () -> Bool in
+                    if case .cancelledBeforeRegister = slot.state {
+                        slot.state = .resolved
+                        return true
+                    }
+                    if held.contains(key) {
+                        slot.state = .resolved
+                        return true
+                    }
+                    slot.state = .waiting(continuation)
+                    heldWaiters[key, default: []].append(slot)
+                    return false
+                }
+                if resumeNow {
+                    continuation.resume()
+                }
+            }
+        } onCancel: {
+            let continuation = self.mutex.withLock { () -> CheckedContinuation<Void, Never>? in
+                switch slot.state {
+                case .pending:
+                    slot.state = .cancelledBeforeRegister
+                    return nil
+                case .waiting(let cont):
+                    slot.state = .resolved
+                    if var list = self.heldWaiters[key] {
+                        list.removeAll { $0 === slot }
+                        self.heldWaiters[key] = list.isEmpty ? nil : list
+                    }
+                    return cont
+                case .cancelledBeforeRegister, .resolved:
+                    return nil
+                }
+            }
+            continuation?.resume()
+        }
+    }
+
+    private func drainHeldWaitersLocked(key: String) -> [CheckedContinuation<Void, Never>] {
+        guard let slots = heldWaiters.removeValue(forKey: key) else { return [] }
+        var continuations: [CheckedContinuation<Void, Never>] = []
+        continuations.reserveCapacity(slots.count)
+        for slot in slots {
+            if case .waiting(let cont) = slot.state {
+                slot.state = .resolved
+                continuations.append(cont)
+            }
+        }
+        return continuations
+    }
     #endif
 
     public func withLock<T: Sendable>(
@@ -93,12 +165,53 @@ public final class CountdownEffectLock: @unchecked Sendable {
         CountdownLockMainThreadCheck.assertOffMainAndRecord(.effectLock)
         #endif
         try Task.checkCancellation()
+        #if DEBUG
+        let fastResult = mutex.withLock { () -> (inserted: Bool, heldWaiters: [CheckedContinuation<Void, Never>]) in
+            let inserted = held.insert(key).inserted
+            let pending = inserted ? drainHeldWaitersLocked(key: key) : []
+            return (inserted, pending)
+        }
+        if fastResult.inserted {
+            for cont in fastResult.heldWaiters { cont.resume() }
+            return
+        }
+        #else
         if mutex.withLock({ held.insert(key).inserted }) { return }
+        #endif
         if let deadline, ContinuousClock.now >= deadline { throw Failure.timedOut }
 
         let slot = WaiterSlot()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                #if DEBUG
+                let outcome = mutex.withLock { () -> (immediate: Result<Void, any Error>?, heldWaiters: [CheckedContinuation<Void, Never>]) in
+                    if case .cancelledBeforeRegister = slot.state {
+                        slot.state = .resolved
+                        return (.failure(CancellationError()), [])
+                    }
+                    if held.insert(key).inserted {
+                        slot.state = .resolved
+                        return (.success(()), drainHeldWaitersLocked(key: key))
+                    }
+                    if let deadline, ContinuousClock.now >= deadline {
+                        slot.state = .resolved
+                        return (.failure(Failure.timedOut), [])
+                    }
+                    slot.state = .waiting(continuation)
+                    waiters[key, default: []].append(slot)
+                    if let deadline {
+                        let remaining = ContinuousClock.now.duration(to: deadline)
+                        slot.timeoutTask = Task { [weak self] in
+                            if remaining > .zero { try? await Task.sleep(for: remaining) }
+                            guard !Task.isCancelled else { return }
+                            self?.failWaiter(key: key, slot: slot, error: Failure.timedOut)
+                        }
+                    }
+                    return (nil, [])
+                }
+                for cont in outcome.heldWaiters { cont.resume() }
+                if let immediate = outcome.immediate { continuation.resume(with: immediate) }
+                #else
                 let immediate = mutex.withLock { () -> Result<Void, any Error>? in
                     if case .cancelledBeforeRegister = slot.state {
                         slot.state = .resolved
@@ -125,6 +238,7 @@ public final class CountdownEffectLock: @unchecked Sendable {
                     return nil
                 }
                 if let immediate { continuation.resume(with: immediate) }
+                #endif
             }
         } onCancel: {
             self.failWaiter(key: key, slot: slot, error: CancellationError(), beforeRegister: true)

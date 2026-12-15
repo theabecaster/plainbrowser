@@ -824,6 +824,7 @@ private final class Locked<Value>: @unchecked Sendable {
         private let base: CountdownNSEFiles
         private let events: Locked<[RecordedEvent]>
         private let failMarkWrites: Locked<Bool>
+        private let verificationReads = Locked(0)
 
         init(base: CountdownNSEFiles, events: Locked<[RecordedEvent]>, failMarkWrites: Bool = false) {
             self.base = base
@@ -831,16 +832,20 @@ private final class Locked<Value>: @unchecked Sendable {
             self.failMarkWrites = Locked(failMarkWrites)
         }
 
+        var verificationReadCount: Int { verificationReads.withLock { $0 } }
+
         func writeVerification(_ record: CountdownVerificationRecord) throws {
             try base.writeVerification(record)
         }
 
         func readVerifications(accountTag: String) -> [CountdownVerificationRecord] {
-            base.readVerifications(accountTag: accountTag)
+            verificationReads.withLock { $0 += 1 }
+            return base.readVerifications(accountTag: accountTag)
         }
 
         func verification(accountTag: String, key: String) -> CountdownVerificationRecord? {
-            base.verification(accountTag: accountTag, key: key)
+            verificationReads.withLock { $0 += 1 }
+            return base.verification(accountTag: accountTag, key: key)
         }
 
         func writeMark(accountTag: String, key: String) throws {
@@ -1217,33 +1222,27 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(negMark == true)
     }
 
-    // MARK: (c) Newer Countdown Marks and Removes Sender's Older Keys Only
+    // MARK: (c) Newer Countdown Removes Nothing and Reads No Verification Record
 
-    @Test func newerCountdownMarksAndRemovesSendersOlderKeysOnly() async throws {
+    @Test func newerCountdownRemovesNothing() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
-        let nseFiles = CountdownNSEFiles(directory: tempDir)
+        let realFiles = CountdownNSEFiles(directory: tempDir)
+        let events = Locked<[RecordedEvent]>([])
+        let recordingFiles = RecordingNSEFiles(base: realFiles, events: events)
         let lock = CountdownEffectLock(lockDirectory: tempDir.appending(path: "locks", directoryHint: .isDirectory))
         let remover = RecordingRemover()
 
         let old1 = Self.makeRecord(key: "kOld1", conversation: Self.convA, sender: Self.senderA, seq: 5, endServerMs: Self.nowMs + 60_000)
         let old2 = Self.makeRecord(key: "kOld2", conversation: Self.convA, sender: Self.senderA, seq: 8, endServerMs: Self.nowMs + 90_000)
-        let sameNew = Self.makeRecord(key: "kNew", conversation: Self.convA, sender: Self.senderA, seq: 11, endServerMs: Self.nowMs + 120_000)
-        let higherSeq = Self.makeRecord(key: "kHigher", conversation: Self.convA, sender: Self.senderA, seq: 15, endServerMs: Self.nowMs + 120_000)
-        let alreadyEnded = Self.makeRecord(key: "kEnded", conversation: Self.convA, sender: Self.senderA, seq: 4, endServerMs: Self.nowMs - 1_000)
-        let otherSender = Self.makeRecord(key: "kOtherSender", conversation: Self.convA, sender: Self.senderB, seq: 3, endServerMs: Self.nowMs + 60_000)
-        let otherConv = Self.makeRecord(key: "kOtherConv", conversation: Self.convB, sender: Self.senderA, seq: 3, endServerMs: Self.nowMs + 60_000)
 
         try await CountdownNSEFiles.offMainThrowing {
-            try nseFiles.writeVerification(old1)
-            try nseFiles.writeVerification(old2)
-            try nseFiles.writeVerification(sameNew)
-            try nseFiles.writeVerification(higherSeq)
-            try nseFiles.writeVerification(alreadyEnded)
-            try nseFiles.writeVerification(otherSender)
-            try nseFiles.writeVerification(otherConv)
+            try realFiles.writeVerification(old1)
+            try realFiles.writeVerification(old2)
         }
 
+        // A newer countdown by the same sender in the same chat at a higher seq before the end
+        // writes no mark, removes nothing, and returns early before reading any verification file.
         let newerPlan = Self.makePlan(
             conversation: Self.convA,
             countdown: .countdown(key: "kNew", durationS: 600, senderTs: Self.nowMs, sender: Self.senderA, seq: 12)
@@ -1251,27 +1250,21 @@ private final class Locked<Value>: @unchecked Sendable {
         await CountdownNSERemoval.remove(
             for: newerPlan,
             accountTag: Self.accountA,
-            nseFiles: nseFiles,
+            nseFiles: recordingFiles,
             lock: lock,
             remover: remover,
             wallNowMs: Self.nowMs,
             deadline: ContinuousClock.now + .seconds(5)
         )
 
-        let marks = await CountdownNSEFiles.offMain { nseFiles.markedKeys(accountTag: Self.accountA) }
-        #expect(marks == Set(["kOld1", "kOld2"]))
-
-        let old1ID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kOld1")
-        let old2ID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kOld2")
-        let newID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kNew")
-        let removedIDs = remover.calls.flatMap { $0.identifiers }
-        let old1Count = removedIDs.filter { $0 == old1ID }.count
-        let old2Count = removedIDs.filter { $0 == old2ID }.count
-        let containsNewID = removedIDs.contains(newID)
-        #expect(removedIDs.count == 4)
-        #expect(old1Count == 2)
-        #expect(old2Count == 2)
-        #expect(containsNewID == false)
+        let marks = await CountdownNSEFiles.offMain { realFiles.markedKeys(accountTag: Self.accountA) }
+        let recordedEvents = events.withLock { $0 }
+        let removerCalls = remover.calls
+        let readCount = recordingFiles.verificationReadCount
+        #expect(marks.isEmpty)
+        #expect(recordedEvents.isEmpty)
+        #expect(removerCalls.isEmpty)
+        #expect(readCount == 0)
     }
 
     // MARK: (d) Shared Effect Lock Contention: Wait-Then-Locked vs Deadline Fallback
@@ -1352,10 +1345,8 @@ private final class Locked<Value>: @unchecked Sendable {
         // Wait (bounded) until nseLock enters the lock-acquisition path and verify the second
         // removal has not run while holder1 still owns the file lock.
         let enteredWait = try await awaitBounded("nseLock waits on shared flock", seconds: 3) {
-            while !nseLock.isLocked(key: lockKey) {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            return true
+            await nseLock.waitUntilHeld(key: lockKey)
+            return nseLock.isLocked(key: lockKey)
         }
         #expect(enteredWait == true)
         #expect(remover1.calls.count == 1)

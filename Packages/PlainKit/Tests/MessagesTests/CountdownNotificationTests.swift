@@ -564,9 +564,10 @@ import UserNotifications
         #expect(bareMarks.isEmpty)
     }
 
-    /// §13.3 / L1: a newer countdown of the same sender in the same chat marks and removes the
-    /// older countdown's reminder; an earlier countdown or someone else's removes nothing.
-    @Test func replacementRemovesOnlyOlder() async throws {
+    /// §13.3: a chat runs at most one countdown at a time, so a newer countdown push (even from
+    /// the same sender in the same chat at a higher seq before the stored end) writes no mark and
+    /// removes nothing.
+    @Test func newerCountdownRemovesNothing() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let nseFiles = CountdownNSEFiles(directory: tempDir)
@@ -580,33 +581,28 @@ import UserNotifications
             try nseFiles.writeVerification(oldRecord)
         }
 
-        let earlier = Self.plan(.countdown(key: "new", durationS: 600, senderTs: 1, sender: Self.sender, seq: 9))
+        let earlier = Self.plan(.countdown(key: "newEarlier", durationS: 600, senderTs: 1, sender: Self.sender, seq: 9))
         await CountdownNSERemoval.remove(
             for: earlier, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
             remover: remover, wallNowMs: baseNowMs, deadline: deadline
         )
-        let someoneElse = Self.plan(.countdown(key: "new", durationS: 600, senderTs: 1, sender: ID16(hi: 3, lo: 3), seq: 12))
+        let someoneElse = Self.plan(.countdown(key: "newOther", durationS: 600, senderTs: 1, sender: ID16(hi: 3, lo: 3), seq: 12))
         await CountdownNSERemoval.remove(
             for: someoneElse, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
             remover: remover, wallNowMs: baseNowMs, deadline: deadline
         )
-        let marksBeforeNewer = await CountdownNSEFiles.offMain {
-            nseFiles.markedKeys(accountTag: Self.accountTag)
-        }
-        #expect(remover.calls.isEmpty)
-        #expect(marksBeforeNewer.isEmpty)
-
-        let oldID = CountdownNotifications.reminderID(accountTag: Self.accountTag, key: "old")
         let newer = Self.plan(.countdown(key: "new", durationS: 600, senderTs: 1, sender: Self.sender, seq: 12))
         await CountdownNSERemoval.remove(
             for: newer, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
             remover: remover, wallNowMs: baseNowMs, deadline: deadline
         )
-        let marksAfterNewer = await CountdownNSEFiles.offMain {
+
+        let marks = await CountdownNSEFiles.offMain {
             nseFiles.markedKeys(accountTag: Self.accountTag)
         }
-        #expect(remover.calls == [[oldID], [oldID]])
-        #expect(marksAfterNewer == Set(["old"]))
+        let removerCalls = remover.calls
+        #expect(removerCalls.isEmpty)
+        #expect(marks.isEmpty)
     }
 
     /// S13: In, Late, Can't answer without opening Plain (`options: []`), as Reply does.

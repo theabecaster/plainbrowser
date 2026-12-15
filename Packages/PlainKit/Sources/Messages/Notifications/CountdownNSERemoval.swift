@@ -30,12 +30,18 @@ public struct SystemCountdownPendingReminderRemover: CountdownPendingReminderRem
 
 /// Extension-side pending reminder removal against Plain's App Group verification records, removal
 /// marks, and shared per-key effect lock (chat-timer-plan §13.3 "The extension's removals").
+/// Only a valid cancel (`.change` with `isCancel == true`, matching key, same sender, higher seq,
+/// before the stored end) marks and removes; `.countdown` pushes and `+5` extensions match nothing
+/// and return early without reading any verification files.
 public enum CountdownNSERemoval {
-    /// Checks `plan` against the signed-in account's verification records and, for each matched
-    /// record, writes the NSE removal mark first, removes the pending reminder outside the lock,
-    /// then acquires the shared effect lock (bounded by `CountdownChoices.nseEffectLockDeadlineMs`
-    /// and `deadline`) to remove it again — falling back to a second lock-free removal if the lock
-    /// times out or is unavailable.
+    /// Checks `plan` against the signed-in account's verification record when `plan.countdown` is a
+    /// cancel (`.change` with `isCancel == true`). On a match (same account tag, conversation, key,
+    /// and sender, higher `seq`, and estimated server time before `endServerMs`), writes the NSE
+    /// removal mark first, removes the pending reminder outside the lock, then acquires the shared
+    /// effect lock (bounded by `CountdownChoices.nseEffectLockDeadlineMs` and `deadline`) to remove
+    /// it again — falling back to a second lock-free removal if the lock times out or is
+    /// unavailable. Returns early without reading any files for `.countdown` pushes and `+5`
+    /// extensions.
     public static func remove(
         for plan: NotificationPlan,
         accountTag: String?,
@@ -52,86 +58,75 @@ public enum CountdownNSERemoval {
               !CountdownAccountEffectsStore.isWildcardSignOutTag(tag)
         else { return }
 
-        // A +5 extension (`isCancel == false`) matches nothing; skip reading verification files.
-        if case .change(_, _, _, let isCancel) = countdown, !isCancel {
+        // Only a cancel change (`isCancel == true`) can match; a `.countdown` push (a chat runs
+        // at most one countdown at a time, so a newer countdown never removes a pending reminder)
+        // and a `+5` extension (`isCancel == false`) return early without reading any files.
+        guard case .change(let targetKey, let sender, let seq, let isCancel) = countdown, isCancel else {
             return
         }
 
-        let records = await CountdownNSEFiles.offMain {
-            nseFiles.readVerifications(accountTag: tag)
-        }
-        guard !records.isEmpty else { return }
+        guard let record = await CountdownNSEFiles.offMain({
+            nseFiles.verification(accountTag: tag, key: targetKey)
+        }) else { return }
 
-        let matched = records.filter { record in
-            matches(
-                record: record,
-                accountTag: tag,
-                conversationID: conversationID,
-                countdown: countdown,
-                wallNowMs: wallNowMs
-            )
-        }
-        guard !matched.isEmpty else { return }
+        guard matchesCancel(
+            record: record,
+            accountTag: tag,
+            conversationID: conversationID,
+            targetKey: targetKey,
+            senderID: sender.uuidString,
+            seq: seq,
+            wallNowMs: wallNowMs
+        ) else { return }
 
-        for record in matched {
-            let key = record.key
-            // 1. Write the durable NSE removal mark first; if the mark write fails, still remove.
-            await CountdownNSEFiles.offMain {
-                do {
-                    try nseFiles.writeMark(accountTag: tag, key: key)
-                } catch {
-                    // Best-effort mark write: proceed with pending removal even on disk error.
-                }
-            }
-
-            let reminderID = CountdownEffects.reminderID(accountTag: tag, key: key)
-
-            // 2. Remove immediately outside the lock so a stalled holder never blocks the first try.
-            remover.removePending(identifiers: [reminderID])
-
-            // 3. Remove again under the shared per-key effect lock (catching an in-flight add of
-            //    Plain's), bounded by both the per-key cap and the caller's overall deadline.
-            let lockKey = CountdownEffectLock.lockKey(accountTag: tag, key: key)
-            let lockDeadlineMs = min(
-                CountdownChoices.nseEffectLockDeadlineMs,
-                remainingMilliseconds(until: deadline)
-            )
+        let key = record.key
+        // 1. Write the durable NSE removal mark first; if the mark write fails, still remove.
+        await CountdownNSEFiles.offMain {
             do {
-                try await lock.withLock(key: lockKey, deadlineMs: lockDeadlineMs) {
-                    remover.removePending(identifiers: [reminderID])
-                }
-            } catch CountdownEffectLock.Failure.timedOut, CountdownEffectLock.Failure.lockUnavailable {
-                remover.removePending(identifiers: [reminderID])
+                try nseFiles.writeMark(accountTag: tag, key: key)
             } catch {
+                // Best-effort mark write: proceed with pending removal even on disk error.
+            }
+        }
+
+        let reminderID = CountdownEffects.reminderID(accountTag: tag, key: key)
+
+        // 2. Remove immediately outside the lock so a stalled holder never blocks the first try.
+        remover.removePending(identifiers: [reminderID])
+
+        // 3. Remove again under the shared per-key effect lock (catching an in-flight add of
+        //    Plain's), bounded by both the per-key cap and the caller's overall deadline.
+        let lockKey = CountdownEffectLock.lockKey(accountTag: tag, key: key)
+        let lockDeadlineMs = min(
+            CountdownChoices.nseEffectLockDeadlineMs,
+            remainingMilliseconds(until: deadline)
+        )
+        do {
+            try await lock.withLock(key: lockKey, deadlineMs: lockDeadlineMs) {
                 remover.removePending(identifiers: [reminderID])
             }
+        } catch CountdownEffectLock.Failure.timedOut, CountdownEffectLock.Failure.lockUnavailable {
+            remover.removePending(identifiers: [reminderID])
+        } catch {
+            remover.removePending(identifiers: [reminderID])
         }
     }
 
-    private static func matches(
+    private static func matchesCancel(
         record: CountdownVerificationRecord,
         accountTag: String,
         conversationID: String,
-        countdown: CountdownPush,
+        targetKey: String,
+        senderID: String,
+        seq: UInt64,
         wallNowMs: UInt64
     ) -> Bool {
         guard record.accountTag == accountTag,
-              record.conversationID == conversationID
+              record.conversationID == conversationID,
+              record.key == targetKey,
+              record.senderID == senderID,
+              seq > record.seq
         else { return false }
-
-        switch countdown {
-        case .change(let targetKey, let sender, let seq, let isCancel):
-            guard isCancel,
-                  record.key == targetKey,
-                  record.senderID == sender.uuidString,
-                  seq > record.seq
-            else { return false }
-        case .countdown(let newKey, _, _, let sender, let seq):
-            guard record.key != newKey,
-                  record.senderID == sender.uuidString,
-                  seq > record.seq
-            else { return false }
-        }
 
         return isBeforeEnd(
             wallNowMs: wallNowMs,

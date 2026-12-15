@@ -27,12 +27,20 @@ nonisolated struct HiddenIndex {
         /// become `lastCovered` minus these plus `newlyCovered`: the loaded covers, kept by change
         /// and never copied whole.
         var uncovered: Set<UUID>
+        /// Messages a shown row quotes as "Hidden message" now, and not in `lastCoveredQuotes`:
+        /// their quotes cover now (`revoke`'s `quoting`).
+        var newlyCoveredQuotes: Set<UUID> = []
+        /// In `lastCoveredQuotes`, and no shown row quotes them as "Hidden message" now. Kept by
+        /// change the same way as the covers.
+        var uncoveredQuotes: Set<UUID> = []
     }
 
     /// The parts of the visit a row's judgement reads: any change of them between two histories
     /// judges the next one whole.
     private struct Key: Equatable {
         var shown: Set<UUID>
+        /// Own sends of this visit: never covered, so a quote of one never covers either.
+        var sentHere: Set<UUID>
         var marks: [UUID: Bool]
         var markedElsewhere: Set<UUID>
         var mediaElsewhere: Set<UUID>
@@ -41,11 +49,21 @@ nonisolated struct HiddenIndex {
 
         init(_ visit: HiddenVisit, hidesMedia: Bool) {
             shown = visit.shown
+            sentHere = visit.sentHere
             marks = visit.marks
             markedElsewhere = visit.markedElsewhere
             mediaElsewhere = visit.mediaElsewhere
             generation = visit.generation
             self.hidesMedia = hidesMedia
+        }
+
+        /// The own sends added since `old`, when that is all that changed (a send in a visit):
+        /// only those rows are judged again. Nil for any other change.
+        func sendsAdded(since old: Key) -> Set<UUID>? {
+            guard sentHere.count > old.sentHere.count, old.sentHere.isSubset(of: sentHere) else { return nil }
+            var same = self
+            same.sentHere = old.sentHere
+            return same == old ? sentHere.subtracting(old.sentHere) : nil
         }
     }
 
@@ -81,6 +99,12 @@ nonisolated struct HiddenIndex {
     /// Who quotes whom among the loaded messages (the target may not be loaded).
     private var quoting: [UUID: Set<UUID>] = [:]
     private var quoteTarget: [UUID: UUID] = [:]
+    /// Of the shown rows, those whose quote reads only "Hidden message", by the quoted message;
+    /// and how many shown rows quote each message so: the conversation's `lastCoveredQuotes`.
+    private var coveredQuote: [UUID: UUID] = [:]
+    private var coveredQuoteCount: [UUID: Int] = [:]
+    /// Quoted messages whose count moved in this update (row by row only).
+    private var quotesTouched: Set<UUID> = []
 
     /// - Parameters:
     ///   - raw: the model's history, oldest first.
@@ -89,23 +113,35 @@ nonisolated struct HiddenIndex {
     ///   - asking: an ask is under way: the chat does not close under it.
     ///   - storeHidden: the store's hidden messages of the chat (`ChatSummary.hiddenMessageIDs`).
     ///   - lastCovered: the screen's covered messages as they stand now.
+    ///   - lastCoveredQuotes: the messages the screen's rows quote as "Hidden message" now.
     ///   - unchangedOverlap: the caller knows the rows both histories hold are the same values (the
     ///     model's arrival path); otherwise each is compared.
+    ///   - whole: judge the history whole whatever changed (the conversation changed its covered
+    ///     sets itself since the last update, so the index's own changes no longer add up to them).
     mutating func update(
         _ raw: [ChatMessage], visit: inout HiddenVisit, hidesMedia: Bool, asking: Bool, storeHidden: Set<UUID>,
-        lastCovered: Set<UUID>, unchangedOverlap: Bool = false
+        lastCovered: Set<UUID>, lastCoveredQuotes: Set<UUID> = [], unchangedOverlap: Bool = false, whole forced: Bool = false
     ) -> Outcome {
-        let step = key == Key(visit, hidesMedia: hidesMedia) ? self.step(to: raw, unchangedOverlap: unchangedOverlap) : nil
+        quotesTouched = []
+        let now = Key(visit, hidesMedia: hidesMedia)
+        // An own send in a visit changes only how that message is judged: its row and its quoters.
+        let sends: Set<UUID>? = if forced { nil } else if key == now { [] } else { key.flatMap { now.sendsAdded(since: $0) } }
+        let step = sends != nil ? self.step(to: raw, unchangedOverlap: unchangedOverlap) : nil
         if let step { move(step, to: raw) } else { start(raw) }
-        let changedIDs = step.map { $0.changed.map { raw[$0].id } }
+        var changedIDs = step.map { $0.changed.map { raw[$0].id } }
+        if let sends, !sends.isEmpty, var ids = changedIDs {
+            var seen = Set(ids)
+            for id in sends where place[id] != nil && seen.insert(id).inserted { ids.append(id) }
+            changedIDs = ids
+        }
         // What the rows say by themselves, whatever the visit.
-        if let changedIDs {
-            for (id, at) in zip(changedIDs, step!.changed) { noteContent(raw[at], id: id) }
+        if let step {
+            for at in step.changed { noteContent(raw[at], id: raw[at].id) }
         } else {
             for message in raw { noteContent(message, id: message.id) }
         }
         // Nothing hidden here, nothing shown or covered before (most chats): as it is.
-        if lastCovered.isEmpty, !visit.mayShow, !visit.showsAny,
+        if lastCovered.isEmpty, lastCoveredQuotes.isEmpty, !visit.mayShow, !visit.showsAny,
            !(hidesMedia || !visit.marks.isEmpty || !visit.markedElsewhere.isEmpty || !touching.isEmpty) {
             if let changedIDs {
                 for id in changedIDs { judgeHiding(raw[place[id]! - base], visit: visit, hidesMedia: hidesMedia) }
@@ -114,6 +150,9 @@ nonisolated struct HiddenIndex {
             }
             // Shown as it is: the rows that changed in place take the model's values.
             if let step { for at in step.changed where at < step.overlap { rows.items[rows.lo + at] = raw[at] } }
+            // Nothing is hidden or quoted hidden: no shown row quotes as "Hidden message".
+            if !coveredQuote.isEmpty { coveredQuote = [:] }
+            if !coveredQuoteCount.isEmpty { coveredQuoteCount = [:] }
             key = Key(visit, hidesMedia: hidesMedia)
             return Outcome(shown: HiddenShown(rows: rows, count: raw.count), untouched: true, header: header(visit), newlyCovered: [], uncovered: [])
         }
@@ -124,8 +163,11 @@ nonisolated struct HiddenIndex {
         let again = visit.coverRehidden(changed, hidesMedia: hidesMedia)
         for message in changed { judgeHiding(message, visit: visit, hidesMedia: hidesMedia) }
         let place = self.place
-        let elsewhere = hidesMedia || storeHidden.contains { place[$0] == nil }
-        visit.endIfNothingHidden(anyHidden: !hidden.isEmpty, hiddenElsewhere: elsewhere)
+        // Looked at only when nothing hidden is loaded: the store's marks are not walked per change.
+        if hidden.isEmpty {
+            let elsewhere = hidesMedia || storeHidden.contains { place[$0] == nil }
+            visit.endIfNothingHidden(anyHidden: false, hiddenElsewhere: elsewhere)
+        }
         let whole = step == nil || visit.generation != generation
         var judged: [UUID] = []
         if whole {
@@ -136,16 +178,24 @@ nonisolated struct HiddenIndex {
         }
         if !asking { visit.closeIfNothingShows(showsHiddenHere: !shownHidden.isEmpty) { place[$0] != nil } }
         key = Key(visit, hidesMedia: hidesMedia)
-        let newly: Set<UUID>, uncovered: Set<UUID>
+        let newly: Set<UUID>, uncovered: Set<UUID>, newlyQuotes: Set<UUID>, uncoveredQuotes: Set<UUID>
         if whole {
             newly = covered.subtracting(lastCovered)
             uncovered = lastCovered.subtracting(covered)
+            let quoted = Set(coveredQuoteCount.keys)
+            newlyQuotes = quoted.subtracting(lastCoveredQuotes)
+            uncoveredQuotes = lastCoveredQuotes.subtracting(quoted)
         } else {
-            let covered = self.covered
+            let covered = self.covered, counts = coveredQuoteCount
             newly = Set(judged.filter { covered.contains($0) && !lastCovered.contains($0) })
             uncovered = Set((judged + (step?.removed ?? [])).filter { lastCovered.contains($0) && !covered.contains($0) })
+            newlyQuotes = quotesTouched.filter { counts[$0] != nil && !lastCoveredQuotes.contains($0) }
+            uncoveredQuotes = quotesTouched.filter { counts[$0] == nil && lastCoveredQuotes.contains($0) }
         }
-        return Outcome(shown: HiddenShown(rows: rows, count: raw.count), untouched: false, header: header(visit), newlyCovered: newly, uncovered: uncovered)
+        return Outcome(
+            shown: HiddenShown(rows: rows, count: raw.count), untouched: false, header: header(visit), newlyCovered: newly, uncovered: uncovered,
+            newlyCoveredQuotes: newlyQuotes, uncoveredQuotes: uncoveredQuotes
+        )
     }
 
     private func header(_ visit: HiddenVisit) -> HiddenVisit.HeaderAction {
@@ -209,6 +259,8 @@ nonisolated struct HiddenIndex {
         touching = []
         quoting = [:]
         quoteTarget = [:]
+        coveredQuote = [:]
+        coveredQuoteCount = [:]
     }
 
     private mutating func forget(_ id: UUID) {
@@ -218,6 +270,28 @@ nonisolated struct HiddenIndex {
         covered.remove(id)
         touching.remove(id)
         unquote(id)
+        noteShownQuote(of: id, nil)
+    }
+
+    /// The shown row `id` quotes `target` as "Hidden message" now, or nothing so (nil).
+    private mutating func noteShownQuote(of id: UUID, _ target: UUID?) {
+        let was = coveredQuote[id]
+        guard was != target else { return }
+        if let was {
+            quotesTouched.insert(was)
+            let left = (coveredQuoteCount[was] ?? 1) - 1
+            coveredQuoteCount[was] = left > 0 ? left : nil
+        }
+        coveredQuote[id] = target
+        if let target {
+            quotesTouched.insert(target)
+            coveredQuoteCount[target, default: 0] += 1
+        }
+    }
+
+    private static func coveredQuoteTarget(_ row: ChatMessage) -> UUID? {
+        guard let quote = row.quote, HiddenMessages.isCoveredQuote(quote) else { return nil }
+        return quote.messageID
     }
 
     private mutating func unquote(_ id: UUID) {
@@ -250,17 +324,16 @@ nonisolated struct HiddenIndex {
             return
         }
         hidden.insert(id)
-        if visit.isCovered(message, hidesMedia: hidesMedia) {
-            covered.insert(id)
-            shownHidden.remove(id)
-        } else {
-            shownHidden.insert(id)
-            covered.remove(id)
-        }
+        if visit.isCovered(message, hidesMedia: hidesMedia) { covered.insert(id) } else { covered.remove(id) }
+        // Shown hidden is what this visit showed (`HiddenVisit.showsHidden`): an own send of the
+        // visit is not covered, and not shown hidden either.
+        if visit.shown.contains(id) { shownHidden.insert(id) } else { shownHidden.remove(id) }
     }
 
     /// Every row as `HiddenVisit.apply` shows it.
     private mutating func judgeAll(_ raw: [ChatMessage], visit: HiddenVisit, hidesMedia: Bool) {
+        coveredQuote = [:]
+        coveredQuoteCount = [:]
         guard visit.touches(raw, hidesMedia: hidesMedia) else {
             rows = HiddenShown.Rows(raw)
             return
@@ -269,6 +342,11 @@ nonisolated struct HiddenIndex {
         rows = HiddenShown.Rows(raw.map {
             visit.shows($0, hidesMedia: hidesMedia, covered: covered.contains($0.id), coveredHere: { covered.contains($0) }, loaded: { place[$0] != nil })
         })
+        for row in rows.items[rows.lo...] {
+            guard let target = Self.coveredQuoteTarget(row) else { continue }
+            coveredQuote[row.id] = target
+            coveredQuoteCount[target, default: 0] += 1
+        }
     }
 
     /// The rows that changed, and the replies quoting a row that came, went, changed or covered
@@ -282,7 +360,9 @@ nonisolated struct HiddenIndex {
         let covered = self.covered, place = self.place
         for id in ids {
             let at = place[id]! - base
-            rows.items[rows.lo + at] = visit.shows(raw[at], hidesMedia: hidesMedia, covered: covered.contains(id), coveredHere: { covered.contains($0) }, loaded: { place[$0] != nil })
+            let row = visit.shows(raw[at], hidesMedia: hidesMedia, covered: covered.contains(id), coveredHere: { covered.contains($0) }, loaded: { place[$0] != nil })
+            rows.items[rows.lo + at] = row
+            noteShownQuote(of: id, Self.coveredQuoteTarget(row))
         }
         return ids
     }

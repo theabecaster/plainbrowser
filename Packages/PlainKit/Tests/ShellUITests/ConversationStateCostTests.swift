@@ -618,8 +618,9 @@ import UIKit
         )
     }
 
-    /// The user's own text message sent at 60 and 3,000 loaded with Hide Media on: print only, no
-    /// bound.
+    /// The user's own text message sent at 60 and 3,000 loaded with Hide Media on: Hide Media
+    /// makes every chat judge its covers, so the send must cost what it changed there too (the
+    /// visit's covers come from `HiddenIndex`, row by row): flat, as a send in a plain chat.
     @Test(.timeLimit(.minutes(5))) func aSendShowsUnderHideMedia() async throws {
         let run = try await measureSends(state: .twoScreens, recordWalks: false, hideMedia: true)
         for size in Self.sizes {
@@ -627,8 +628,9 @@ import UIKit
                 "COST state.send.hideMedia n=\(size) cpu=\(String(format: "%.2f", Self.median(run.costs[size] ?? [])))"
             )
         }
-        let low = Self.median(run.costs[60] ?? []), high = Self.median(run.costs[3000] ?? [])
-        print("COST state.send.hideMedia ratio=\(String(format: "%.2f", high / max(low, Self.floorMs)))")
+        Self.expectFlat(
+            "a send under Hide Media", key: "state.send.hideMedia.cpu", small: run.costs[60] ?? [], large: run.costs[3000] ?? [], walks: []
+        )
     }
 
     /// Back at the newest message after reading up: the earlier pages are let go. What that

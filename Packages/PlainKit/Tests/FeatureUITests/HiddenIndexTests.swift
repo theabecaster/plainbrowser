@@ -8,7 +8,7 @@ import Testing
 /// deletion, an older page, Hide, Unhide, a tap, Show All, Hide Again, Hide Media on and off, the
 /// gallery's reports), checked after every step on histories of 200 to 3,000 messages.
 @Suite struct HiddenIndexTests {
-    /// `ConversationViewController.hiddenModelChanged` before the index (dev 6704a33fb): every
+    /// `ConversationViewController.hiddenModelChanged` before the index (dev 4a06400dc): every
     /// step a pass over the whole history.
     struct Expected {
         var shown: [ChatMessage]
@@ -16,12 +16,16 @@ import Testing
         var header: HiddenVisit.HeaderAction
         var covered: Set<UUID>
         var newlyCovered: Set<UUID>
+        /// The messages the shown rows quote as "Hidden message", and those not quoted so before.
+        var quoted: Set<UUID> = []
+        var newlyQuoted: Set<UUID> = []
     }
 
     static func reference(
-        _ raw: [ChatMessage], visit: inout HiddenVisit, hidesMedia: Bool, asking: Bool, storeHidden: Set<UUID>, lastCovered: Set<UUID>
+        _ raw: [ChatMessage], visit: inout HiddenVisit, hidesMedia: Bool, asking: Bool, storeHidden: Set<UUID>, lastCovered: Set<UUID>,
+        lastCoveredQuotes: Set<UUID>
     ) -> Expected {
-        if lastCovered.isEmpty, !visit.mayShow, !visit.showsAny, !visit.touches(raw, hidesMedia: hidesMedia) {
+        if lastCovered.isEmpty, lastCoveredQuotes.isEmpty, !visit.mayShow, !visit.showsAny, !visit.touches(raw, hidesMedia: hidesMedia) {
             return .init(shown: raw, untouched: true, header: visit.headerAction(raw, hidesMedia: hidesMedia), covered: [], newlyCovered: [])
         }
         visit.settle(raw)
@@ -32,8 +36,15 @@ import Testing
         if !asking { visit.closeIfNothingShows(raw, hidesMedia: hidesMedia) }
         let header = visit.headerAction(raw, hidesMedia: hidesMedia)
         let shown = visit.apply(raw, hidesMedia: hidesMedia)
-        let covered = Set(shown.lazy.filter(\.isCovered).map(\.id))
-        return .init(shown: shown, untouched: false, header: header, covered: covered, newlyCovered: covered.subtracting(lastCovered))
+        var covered = Set<UUID>(), quoted = Set<UUID>()
+        for message in shown {
+            if message.isCovered { covered.insert(message.id) }
+            if let quote = message.quote, HiddenMessages.isCoveredQuote(quote) { quoted.insert(quote.messageID) }
+        }
+        return .init(
+            shown: shown, untouched: false, header: header, covered: covered, newlyCovered: covered.subtracting(lastCovered),
+            quoted: quoted, newlyQuoted: quoted.subtracting(lastCoveredQuotes)
+        )
     }
 
     struct Generator: RandomNumberGenerator {
@@ -64,12 +75,18 @@ import Testing
         /// The screen's covered messages: kept whole from the old passes, by change from the index.
         var lastCovered: Set<UUID> = []
         var indexCovered: Set<UUID> = []
+        /// The same for the quotes that read "Hidden message".
+        var lastCoveredQuotes: Set<UUID> = []
+        var indexCoveredQuotes: Set<UUID> = []
+        /// The screen changed its covered sets itself since the last update (a person's action):
+        /// the conversation then has the index judge whole (`hiddenIndexStale`).
+        var stale = true
         var clock = Date(timeIntervalSinceReferenceDate: 0)
         var steps = 0
 
         var raw: [ChatMessage] { Array(all[lo..<hi]) }
 
-        mutating func message(own: Bool = false) -> ChatMessage {
+        mutating func message(own: Bool = false, quotingHidden: Bool = false) -> ChatMessage {
             clock.addTimeInterval(60)
             var m = ChatMessage(id: UUID(), sender: own ? HiddenIndexTests.me : HiddenIndexTests.ana, isOwn: own, text: "m\(all.count)", date: clock)
             let roll = Int.random(in: 0..<20, using: &random)
@@ -82,6 +99,9 @@ import Testing
                 m.quote = ChatQuote(messageID: target.id, author: target.sender.name, text: target.text, isHidden: target.isHidden)
             }
             if roll == 19 { m.kind = .notice }
+            if quotingHidden, let target = all.last(where: \.isHidden) {
+                m.quote = ChatQuote(messageID: target.id, author: target.sender.name, text: target.text, isHidden: true)
+            }
             return m
         }
 
@@ -99,15 +119,18 @@ import Testing
             steps += 1
             let raw = self.raw, store = storeHidden
             let expected = HiddenIndexTests.reference(
-                raw, visit: &referenceVisit, hidesMedia: hidesMedia, asking: asking, storeHidden: store, lastCovered: lastCovered
+                raw, visit: &referenceVisit, hidesMedia: hidesMedia, asking: asking, storeHidden: store, lastCovered: lastCovered,
+                lastCoveredQuotes: lastCoveredQuotes
             )
             let got = index.update(
                 raw, visit: &indexVisit, hidesMedia: hidesMedia, asking: asking, storeHidden: store, lastCovered: indexCovered,
-                unchangedOverlap: unchangedOverlap
+                lastCoveredQuotes: indexCoveredQuotes, unchangedOverlap: unchangedOverlap, whole: stale
             )
+            stale = false
             #expect(Array(got.shown) == expected.shown, "step \(steps): the index shows what the whole passes show")
             #expect(got.untouched == expected.untouched && got.header == expected.header, "step \(steps): the same state and word")
             #expect(got.newlyCovered == expected.newlyCovered, "step \(steps): the same new covers")
+            #expect(got.newlyCoveredQuotes == expected.newlyQuoted, "step \(steps): the same new covered quotes")
             #expect(indexVisit == referenceVisit, "step \(steps): the visits match")
             // The screen keeps what covers, as the conversation does: whole, or by the index's changes.
             if !expected.untouched {
@@ -115,10 +138,18 @@ import Testing
                 indexCovered.subtract(got.uncovered)
                 indexCovered.formUnion(got.newlyCovered)
                 #expect(indexCovered == lastCovered, "step \(steps): the covers kept by change equal the whole set")
+                lastCoveredQuotes = expected.quoted
+                indexCoveredQuotes.subtract(got.uncoveredQuotes)
+                indexCoveredQuotes.formUnion(got.newlyCoveredQuotes)
+                #expect(indexCoveredQuotes == lastCoveredQuotes, "step \(steps): the covered quotes kept by change equal the whole set")
+            } else {
+                // The conversation's fast exit: the index did not see this history.
+                stale = true
             }
             // Keep going from the reference's state, so one drift is reported once.
             indexVisit = referenceVisit
             indexCovered = lastCovered
+            indexCoveredQuotes = lastCoveredQuotes
         }
 
         /// Both visits take the same action of the person.
@@ -145,8 +176,8 @@ import Testing
                 if Bool.random(using: &random), hi - lo > 1 { lo += 1 }
                 update(unchangedOverlap: Bool.random(using: &random))
             case 30..<36:
-                // An own send, shown in this visit.
-                let m = message(own: true)
+                // An own send, shown in this visit (sometimes a reply to a hidden message).
+                let m = message(own: true, quotingHidden: Int.random(in: 0..<4, using: &random) == 0)
                 all.append(m)
                 hi = all.count
                 act { $0.sent([m.id]) }
@@ -190,6 +221,8 @@ import Testing
                     $0.closeIfNothingShows(raw, hidesMedia: hides)
                 }
                 lastCovered.insert(id); indexCovered.insert(id)
+                lastCoveredQuotes.insert(id); indexCoveredQuotes.insert(id)
+                stale = true
                 if Bool.random(using: &random) { all[at].isHidden = true }
                 update()
             case 67..<71:
@@ -201,6 +234,8 @@ import Testing
                     $0.closeIfNothingShows(raw, hidesMedia: hides)
                 }
                 lastCovered.remove(target.id); indexCovered.remove(target.id)
+                lastCoveredQuotes.remove(target.id); indexCoveredQuotes.remove(target.id)
+                stale = true
                 if Bool.random(using: &random), let at = all.firstIndex(where: { $0.id == target.id }) { all[at].isHidden = false }
                 update()
             case 71..<79:
@@ -212,6 +247,8 @@ import Testing
                     $0.show([target.id], in: raw, hidesMedia: hides)
                 }
                 lastCovered.remove(target.id); indexCovered.remove(target.id)
+                lastCoveredQuotes.remove(target.id); indexCoveredQuotes.remove(target.id)
+                stale = true
                 update()
             case 79..<84:
                 // Show All.
@@ -223,11 +260,16 @@ import Testing
                     $0.show(ids, in: raw, hidesMedia: hides)
                 }
                 lastCovered.subtract(ids); indexCovered.subtract(ids)
+                lastCoveredQuotes.subtract(ids); indexCoveredQuotes.subtract(ids)
+                stale = true
                 update()
             case 84..<88:
                 // Hide Again.
+                let shown = referenceVisit.shown
                 act { $0.end() }
                 lastCovered.formUnion(hiddenLoaded.map(\.id)); indexCovered = lastCovered
+                lastCoveredQuotes.formUnion(Set(hiddenLoaded.map(\.id)).union(shown)); indexCoveredQuotes = lastCoveredQuotes
+                stale = true
                 update()
             case 88..<91:
                 // Hide Media on or off.

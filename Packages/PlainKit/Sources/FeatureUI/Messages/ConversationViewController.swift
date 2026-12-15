@@ -482,10 +482,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// post): it closes when one of them covers.
     var openedHidden: Set<UUID> = []
     /// The messages covered at the last look: one covered since is revoked (`revoke`).
-    var lastCovered: Set<UUID> = []
+    var lastCovered: Set<UUID> = [] {
+        didSet { hiddenIndexStale = true }
+    }
     /// The messages whose quotes said only "Hidden message" at the last look, by the quoted
     /// message: a quote covered since (its message hidden outside what is loaded) is revoked too.
-    var lastCoveredQuotes: Set<UUID> = []
+    var lastCoveredQuotes: Set<UUID> = [] {
+        didSet { hiddenIndexStale = true }
+    }
+    /// What the visit judged of the loaded history, kept per message, so a model change in a chat
+    /// with something hidden costs what changed, not the history loaded (`hiddenModelChanged`).
+    var hiddenIndex = HiddenIndex()
+    /// The index did not see the last history, or the covered sets above changed outside it (a
+    /// Hide, Show All, Hide Again): its next update judges the history whole.
+    var hiddenIndexStale = true
     /// The message whose menu is open: it closes if the message covers.
     var menuMessage: UUID?
     /// Rows whose cover moves with the next layout: closing over the message (true), or opening

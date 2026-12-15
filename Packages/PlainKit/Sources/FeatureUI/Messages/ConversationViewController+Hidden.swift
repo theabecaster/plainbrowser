@@ -32,33 +32,31 @@ extension ConversationViewController {
             // Hide Media, no marks, nothing shown), so a history the model read as holding nothing
             // hidden is not walked on each arrival (after the merge of dev at cabc7917e it was).
             updateHiddenHeader(lookedAt)
+            hiddenIndexStale = true
             return raw
         }
-        hiddenVisit.settle(raw)
-        hiddenVisit.coverRehidden(raw, hidesMedia: hidesMedia)
-        // Marks the store holds for messages not loaded here (or Hide Media) may be showing in
-        // the chat's gallery: those keep the visit.
-        let loaded = Set(raw.lazy.map(\.id))
-        let elsewhere = hidesMedia || !(summary?.hiddenMessageIDs ?? []).subtracting(loaded).isEmpty
-        hiddenVisit.endIfNothingHidden(raw, hidesMedia: hidesMedia, hiddenElsewhere: elsewhere)
-        // Nothing hidden shows any more: the chat is covered again, and the next show asks.
-        if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hidesMedia) }
-        updateHiddenHeader(raw)
-        let shown = hiddenVisit.apply(raw, hidesMedia: hidesMedia)
+        // The visit catches up and the rows to show come back from the index, which judges only
+        // the rows the change touched (a message coming in, an edit, a mark from another device),
+        // or the history whole after anything else, with the same answers as passes over all of
+        // it (`HiddenIndexTests`).
+        let outcome = hiddenIndex.update(
+            raw, visit: &hiddenVisit, hidesMedia: hidesMedia, asking: hiddenAsking, storeHidden: summary?.hiddenMessageIDs ?? [],
+            lastCovered: lastCovered, lastCoveredQuotes: lastCoveredQuotes, whole: hiddenIndexStale
+        )
+        showHiddenHeader(outcome.header, messages: raw)
         // Covered since the last look (Hide Media turned on, a Hide from another phone or window):
         // nothing of them stays on screen or open. A quote too, whose message was hidden where
         // the screen cannot see it (outside what is loaded): only the quote changes, and a measure
         // under way made with its words must never show (Codex review on 3ed2fb811).
-        var covered = Set<UUID>(), quoted = Set<UUID>()
-        for message in shown {
-            if message.isCovered { covered.insert(message.id) }
-            if let quote = message.quote, HiddenMessages.isCoveredQuote(quote) { quoted.insert(quote.messageID) }
+        lastCovered.subtract(outcome.uncovered)
+        lastCovered.formUnion(outcome.newlyCovered)
+        lastCoveredQuotes.subtract(outcome.uncoveredQuotes)
+        lastCoveredQuotes.formUnion(outcome.newlyCoveredQuotes)
+        hiddenIndexStale = false
+        if !outcome.newlyCovered.isEmpty || !outcome.newlyCoveredQuotes.isEmpty {
+            revoke(outcome.newlyCovered, quoting: outcome.newlyCoveredQuotes, animated: true)
         }
-        let newly = covered.subtracting(lastCovered), newlyQuoted = quoted.subtracting(lastCoveredQuotes)
-        lastCovered = covered
-        lastCoveredQuotes = quoted
-        if !newly.isEmpty || !newlyQuoted.isEmpty { revoke(newly, quoting: newlyQuoted, animated: true) }
-        return shown
+        return outcome.untouched ? raw : Array(outcome.shown)
     }
 
     /// What is open of `ids`, and what shows of them on screen, goes now: their reply or edit,
@@ -152,12 +150,17 @@ extension ConversationViewController {
     func updateHiddenHeader(_ raw: [ChatMessage]? = nil) {
         guard isViewLoaded else { return }
         let messages = raw ?? model.messages(in: conversationID)
+        showHiddenHeader(hiddenVisit.headerAction(messages, hidesMedia: hidesMedia), messages: messages)
+    }
+
+    /// The header's word, `action`, worked out already (`HiddenIndex` keeps what it needs).
+    func showHiddenHeader(_ action: HiddenVisit.HeaderAction, messages: [ChatMessage]) {
+        guard isViewLoaded else { return }
         // The chat's Hide Media may have changed with no change of the visit.
         hiddenState.record(hiddenVisit, hidesMedia: hidesMedia)
         #if DEBUG
         publishHiddenState(messages)
         #endif
-        let action = hiddenVisit.headerAction(messages, hidesMedia: hidesMedia)
         let animated = view.window != nil
         if action != hiddenHeader {
             switch action {

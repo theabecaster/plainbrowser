@@ -9,8 +9,9 @@ import XCTest
 final class CountdownActivityShotsTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = true
-        // Five looks, four shots each: past the plan's default allowance, never a hang.
-        executionTimeAllowance = 600
+        // Nine looks, three shots each (about 20 s a look): past the plan's default allowance,
+        // never a hang.
+        executionTimeAllowance = 900
     }
 
     func testEveryPresentationLight() throws { try presentations(in: [.light]) }
@@ -22,7 +23,7 @@ final class CountdownActivityShotsTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone).
         let styles = ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
-            ?? ["answer", "mine", "alone", "long", "now", "two"]
+            ?? ["answer", "nophoto", "long", "group", "alone", "mine", "now", "hidden", "two"]
         for appearance in appearances {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .dark ? "dark" : "light"

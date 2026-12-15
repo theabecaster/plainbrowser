@@ -10,10 +10,13 @@ import PlainShared
 public struct CountdownNotificationSettings: Hashable, Sendable {
     public var authorizationAllowed: Bool
     public var showPreviewsAlways: Bool
+    /// Show Previews is When Unlocked.
+    public var showPreviewsWhenUnlocked: Bool
 
-    public init(authorizationAllowed: Bool, showPreviewsAlways: Bool) {
+    public init(authorizationAllowed: Bool, showPreviewsAlways: Bool, showPreviewsWhenUnlocked: Bool = false) {
         self.authorizationAllowed = authorizationAllowed
         self.showPreviewsAlways = showPreviewsAlways
+        self.showPreviewsWhenUnlocked = showPreviewsWhenUnlocked
     }
 }
 

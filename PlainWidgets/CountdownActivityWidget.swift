@@ -2,6 +2,7 @@ import ActivityKit
 import AppIntents
 import PlainShared
 import SwiftUI
+import UIKit
 import WidgetKit
 
 // A countdown on the Lock Screen and in the Dynamic Island (docs/research/chat-timer-plan.md §5.2):
@@ -28,12 +29,11 @@ struct CountdownActivityWidget: Widget {
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    CountdownRing(record: record, state: state, onIsland: true)
-                        .frame(width: 40, height: 40)
+                    CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .expanded)
                         .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    CountdownTitle(record: record, onIsland: true, lines: 1)
+                    CountdownTitle(record: record, onIsland: true)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     CountdownTime(record: record, state: state, onIsland: true, style: .expanded)
@@ -46,11 +46,11 @@ struct CountdownActivityWidget: Widget {
                     }
                 }
             } compactLeading: {
-                CountdownRing(record: record, state: state, onIsland: true).frame(width: 20, height: 20)
+                CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .compact)
             } compactTrailing: {
                 CountdownTime(record: record, state: state, onIsland: true, style: .compact)
             } minimal: {
-                CountdownRing(record: record, state: state, onIsland: true).frame(width: 20, height: 20)
+                CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .compact)
             }
             .widgetURL(Self.tapURL(for: record))
             .keylineTint(CountdownColors.lagoon(onIsland: true, dark: true))
@@ -90,16 +90,18 @@ private struct CountdownLockView: View {
     var body: some View {
         let dark = scheme == .dark
         VStack(alignment: .leading, spacing: 12) {
+            // One VoiceOver element: who, the message, who is in, then the time left; the
+            // answers follow as their own buttons.
             HStack(alignment: .center, spacing: 12) {
-                CountdownRing(record: record, state: state, onIsland: false)
-                    .frame(width: 44, height: 44)
-                CountdownTitle(record: record, onIsland: false, lines: 2)
+                CountdownRing(record: record, accountTag: accountTag, state: state, onIsland: false, size: .lock)
+                CountdownTitle(record: record, onIsland: false)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 // The time keeps its own width (the system's timer text otherwise reaches for all
-                // the room it can), so the title takes everything up to it.
+                // the room it can), so the words take everything up to it.
                 CountdownTime(record: record, state: state, onIsland: false, style: .lock)
                     .layoutPriority(1)
             }
+            .accessibilityElement(children: .combine)
             if let record, record.canAnswer, state.z != 1 {
                 CountdownButtons(record: record, accountTag: accountTag, onIsland: false)
             }
@@ -111,36 +113,70 @@ private struct CountdownLockView: View {
     }
 }
 
+/// Who and what (owner, 2026-12-15: "show the person who sent the message and the message in
+/// smaller text"): the sender's name as the headline ("You" on one's own), with the group's name
+/// when both fit on the line; the message under it, two lines at most; and on one's own, who is
+/// in, only when somebody is. Under Show Previews When Unlocked every line is private: the system
+/// shows it only while the phone is unlocked. Without the words, only what is true of every card.
 private struct CountdownTitle: View {
     let record: CountdownActivityRecord?
     let onIsland: Bool
-    let lines: Int
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
 
     var body: some View {
         let ink = CountdownColors.ink(onIsland: onIsland, dark: scheme == .dark)
-        VStack(alignment: onIsland ? .center : .leading, spacing: 2) {
-            Text(record?.cardLabel ?? String(localized: "Countdown"))
+        let sensitive = record?.face?.sensitive ?? false
+        VStack(alignment: .leading, spacing: 1) {
+            Text(headline)
                 .font(.headline)
                 .foregroundStyle(ink)
-                .lineLimit(lines)
+                .lineLimit(1)
                 .minimumScaleFactor(0.85)
-            if let second = secondLine {
-                Text(second)
+                .privacySensitive(sensitive)
+            if let message {
+                Text(message)
                     .font(.subheadline)
-                    .foregroundStyle(ink.opacity(dimmed ? 0.6 : 0.7))
+                    .foregroundStyle(ink.opacity(dimmed ? 0.65 : 0.75))
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .privacySensitive(sensitive)
+            }
+            if let going {
+                Text(going)
+                    .font(.caption)
+                    .foregroundStyle(ink.opacity(dimmed ? 0.55 : 0.65))
                     .lineLimit(1)
+                    .privacySensitive(sensitive)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .dynamicTypeSize(...(onIsland ? DynamicTypeSize.xxLarge : DynamicTypeSize.accessibility2))
     }
 
-    /// Who sent it, or for one's own, who is in.
-    private var secondLine: String? {
-        guard let record else { return nil }
-        if let sender = record.sender { return sender }
-        guard record.isMine, !record.goingNames.isEmpty else { return nil }
+    /// The sender, "You", or without the words "Countdown" ("Your countdown" on one's own: the
+    /// card knows that much without saying anything private).
+    private var headline: String {
+        guard let record else { return String(localized: "Countdown") }
+        guard let face = record.face else {
+            return record.isMine ? String(localized: "Your countdown") : String(localized: "Countdown")
+        }
+        let name = record.isMine ? String(localized: "You") : (record.sender ?? String(localized: "Countdown"))
+        let room = onIsland ? CountdownCardStyle.islandGroupLineChars : CountdownCardStyle.groupLineChars
+        if let group = face.group, !group.isEmpty, name.count + 3 + group.count <= room {
+            return name + " · " + group
+        }
+        return name
+    }
+
+    private var message: String? {
+        guard record?.face != nil, let words = record?.cardLabel, !words.isEmpty else { return nil }
+        return words
+    }
+
+    /// On one's own countdown, who is in; nothing while nobody is.
+    private var going: String? {
+        guard let record, record.face != nil, record.isMine, !record.goingNames.isEmpty else { return nil }
         return record.goingNames.joined(separator: ", ") + " " + String(localized: "in")
     }
 }
@@ -239,30 +275,87 @@ private struct CountdownTime: View {
 }
 
 /// The ring: the share of the span gone, drawn by the system as time passes, in Lagoon on a faint
-/// mint track; a full Coral ring at Now. Converts server-time `e` using `record?.offset` (§13.4);
+/// mint track; a full Coral ring at Now. Inside it, the sender's photo (one's own on one's own
+/// countdown), or their initial on their wash when they have none: the chat's own picture of them.
+/// Without the words, the ring alone. Converts server-time `e` using `record?.offset` (§13.4);
 /// never reads `w`.
 private struct CountdownRing: View {
+    enum Size { case lock, expanded, compact }
+
     let record: CountdownActivityRecord?
+    let accountTag: String?
     let state: CountdownActivityAttributes.ContentState
     let onIsland: Bool
+    let size: Size
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
+
+    private var side: CGFloat {
+        switch size {
+        case .lock: CountdownCardStyle.ringSide
+        case .expanded: CountdownCardStyle.islandRingSide
+        case .compact: CountdownCardStyle.compactRingSide
+        }
+    }
+
+    private var line: CGFloat { size == .compact ? CountdownCardStyle.compactRingLine : CountdownCardStyle.ringLine }
 
     var body: some View {
         let end = state.wallEnd(for: record)
         let start = record.map { Date(timeIntervalSince1970: $0.start) } ?? end.addingTimeInterval(-600)
         let lagoon = CountdownColors.lagoon(onIsland: onIsland, dark: scheme == .dark)
-        if state.z == 1 || end <= Date() || start >= end {
-            Circle()
-                .strokeBorder(CountdownColors.coral.opacity(dimmed ? 0.7 : 1), lineWidth: 3)
-                .accessibilityHidden(true)
-        } else {
-            ProgressView(timerInterval: start...end, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
-                .progressViewStyle(.circular)
-                .tint(lagoon.opacity(dimmed ? 0.7 : 1))
-                .background(Circle().strokeBorder(CountdownColors.color(CountdownCardStyle.mint, opacity: 0.18), lineWidth: 3))
-                .accessibilityHidden(true)
+        ZStack {
+            if state.z == 1 || end <= Date() || start >= end {
+                Circle()
+                    .strokeBorder(CountdownColors.coral.opacity(dimmed ? 0.7 : 1), lineWidth: line)
+            } else {
+                Circle().strokeBorder(CountdownColors.color(CountdownCardStyle.mint, opacity: 0.18), lineWidth: line)
+                ProgressView(timerInterval: start...end, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
+                    .progressViewStyle(.circular)
+                    .tint(lagoon.opacity(dimmed ? 0.7 : 1))
+            }
+            if let face = record?.face {
+                CountdownFace(face: face, accountTag: accountTag, onIsland: onIsland, side: side - 2 * (line + CountdownCardStyle.photoGap))
+            }
         }
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The sender's photo from the card's own account's folder (`CountdownCardPhotos`), or their
+/// initial on their wash. Private under Show Previews When Unlocked, as the words.
+private struct CountdownFace: View {
+    let face: CountdownCardFace
+    let accountTag: String?
+    let onIsland: Bool
+    let side: CGFloat
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isLuminanceReduced) private var dimmed
+
+    var body: some View {
+        let dark = onIsland || scheme == .dark
+        Group {
+            if let url = CountdownCardPhotos.url(accountTag: accountTag, photo: face.photo),
+               let image = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                let wash = CountdownCardStyle.washes[max(0, face.wash) % CountdownCardStyle.washes.count]
+                Text(face.initial)
+                    .font(.system(size: side * 0.46, weight: .semibold, design: .serif))
+                    .foregroundStyle(CountdownColors.color(dark ? CountdownCardStyle.inkNight : CountdownCardStyle.inkDay))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .frame(width: side, height: side)
+                    .background(CountdownColors.color(dark ? wash.night : wash.day))
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(Circle())
+        .opacity(dimmed ? 0.8 : 1)
+        .privacySensitive(face.sensitive)
     }
 }
 

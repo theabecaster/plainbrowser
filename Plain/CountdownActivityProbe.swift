@@ -1,4 +1,5 @@
 #if DEBUG && canImport(ActivityKit) && os(iOS)
+import FeatureUI
 import Foundation
 import Messages
 import PlainShared
@@ -121,18 +122,32 @@ enum CountdownActivityProbe {
         _ = await runEnd()
         let kit = SystemActivityKit(clock: nil, recordStore: nil)
         let now = Date().timeIntervalSince1970
-        struct Card { var label: String; var short: String?; var sender: String?; var mine: Bool; var going: [String]; var answer: String?; var seconds: Double; var zero: Bool }
+        struct Card {
+            var label: String; var short: String?; var sender: String?; var mine: Bool; var going: [String]; var answer: String?
+            var seconds: Double; var zero: Bool
+            /// The made-up portrait's hue (`FixturePhotos.portrait`); nil: the initial on its wash.
+            var photo: CGFloat? = 0.04
+            var group: String? = nil
+            /// Without the words (a hidden message, Show Previews Never): no label, sender or face.
+            var words = true
+        }
         let answer = Card(label: "Rocket League at 9", short: nil, sender: "Ana", mine: false, going: [], answer: "in", seconds: 18 * 60 + 42, zero: false)
-        let mine = Card(label: "Squads tonight", short: nil, sender: nil, mine: true, going: ["Ana", "Leo"], answer: nil, seconds: 3900, zero: false)
+        let mine = Card(label: "Squads tonight", short: nil, sender: nil, mine: true, going: ["Ana", "Leo"], answer: nil, seconds: 3900, zero: false, photo: 0.58)
         let long = Card(
-            label: "Rocket League at nine, bring snacks and the good controller", short: "Rocket League at nine, bring…",
-            sender: "Leo", mine: false, going: [], answer: nil, seconds: 9 * 60 + 5, zero: false
+            label: "Rocket League at nine, bring snacks and the good controller", short: "Rocket League at nine, bring snacks and the…",
+            sender: "Leo", mine: false, going: [], answer: nil, seconds: 9 * 60 + 5, zero: false, photo: 0.33
         )
         let cards: [Card] = switch style {
         case "mine": [mine]
         case "max": [Card(label: "Raid night", short: nil, sender: "Leo", mine: false, going: [], answer: nil, seconds: 4 * 3600, zero: false)]
-        case "alone": [Card(label: "On in 20 min", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 19 * 60 + 12, zero: false)]
+        case "alone": [Card(label: "On in 20 min", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 19 * 60 + 12, zero: false, photo: 0.58)]
         case "long": [long]
+        case "nophoto": [Card(label: "Pizza in 10", short: nil, sender: "Marta", mine: false, going: [], answer: nil, seconds: 9 * 60 + 40, zero: false, photo: nil)]
+        case "group": [Card(
+            label: "Ranked at 9", short: nil, sender: "Leo", mine: false, going: [], answer: nil, seconds: 14 * 60 + 3, zero: false, photo: 0.33,
+            group: "Squad"
+        )]
+        case "hidden": [Card(label: "", short: nil, sender: nil, mine: false, going: [], answer: nil, seconds: 12 * 60 + 8, zero: false, words: false)]
         case "now": [Card(label: "I'm on", short: nil, sender: "Ana", mine: false, going: [], answer: "late", seconds: 1, zero: true)]
         case "two": [answer, mine]
         default: [answer]
@@ -147,10 +162,28 @@ enum CountdownActivityProbe {
         for (index, card) in cards.enumerated() {
             let key = "probe-\(index)-\(UUID().uuidString)"
             let endMs = CountdownActivityMapping.milliseconds(fromUnixSeconds: now + card.seconds)
+            // The photo is made into the card's thumbnail by the same code the record writer uses.
+            var photoID: String?
+            if card.words, let hue = card.photo, let jpeg = FixturePhotos.portrait(hue: hue) {
+                let id = "probe\(Int(hue * 100))"
+                let source = FileManager.default.temporaryDirectory.appending(path: "\(id).jpg")
+                if (try? jpeg.write(to: source, options: .atomic)) != nil,
+                   let target = CountdownCardPhotos.url(in: CountdownCardPhotos.directory(forRecordsFile: file), accountTag: accountTag, photo: id),
+                   CountdownCardThumbnail.write(from: source, to: target) {
+                    photoID = id
+                }
+                try? FileManager.default.removeItem(at: source)
+            }
+            let name = card.mine ? "Abe" : (card.sender ?? "")
+            let face = card.words ? CountdownCardFace(
+                photo: photoID, initial: CountdownCardFace.initial(of: name), wash: name.unicodeScalars.reduce(0) { $0 + Int($1.value) } % CountdownCardStyle.washes.count,
+                group: card.group, sensitive: false
+            ) : nil
             let record = CountdownActivityRecord(
-                key: key, conversationID: UUID().uuidString, messageID: UUID().uuidString, label: card.label, sender: card.sender,
-                start: now - 120, canAnswer: !card.mine, answer: card.answer, rev: 1, offset: 0, accountTag: accountTag,
-                goingNames: card.going, isMine: card.mine, shortLabel: card.short
+                key: key, conversationID: UUID().uuidString, messageID: UUID().uuidString, label: card.words ? card.label : nil,
+                sender: card.words ? card.sender : nil, start: now - 120, canAnswer: !card.mine, answer: card.answer, rev: 1, offset: 0,
+                accountTag: accountTag, goingNames: card.words ? card.going : [], isMine: card.mine, shortLabel: card.words ? card.short : nil,
+                face: face
             )
             // Only the probe's own entry changes, under the app's record lock, so a real card's
             // record is never lost or brought back.
@@ -187,6 +220,9 @@ enum CountdownActivityProbe {
         // The probe's records go with its cards (a real record never has the probe's tag).
         if let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") {
             _ = updateRecords(file) { records in records = records.filter { $0.value.accountTag != accountTag } }
+            if let photos = CountdownCardPhotos.directory(forRecordsFile: file) {
+                try? FileManager.default.removeItem(at: photos.appending(path: accountTag, directoryHint: .isDirectory))
+            }
         }
         let deadline = ContinuousClock.now + .seconds(5)
         var live = await probeLiveCount(in: kit)

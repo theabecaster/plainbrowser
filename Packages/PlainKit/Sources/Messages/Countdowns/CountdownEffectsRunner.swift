@@ -1971,7 +1971,8 @@ public actor CountdownEffectsRunner {
             signedInAccountTag: factsSnap.signedInAccountTag, signOutOpenForAccountTag: effectiveSignOutOpen,
             serverNowMs: clock.sampledServerNowMs(), wallNowMs: clock.wallNowMs(), bootSession: clock.bootSession,
             isForeground: factsSnap.isForeground, unlocked: unlocked, notifAuth: notifSettings.authorizationAllowed,
-            laAuth: laEnabled, showPreviewsAlways: notifSettings.showPreviewsAlways, startRefused: startRefused,
+            laAuth: laEnabled, showPreviewsAlways: notifSettings.showPreviewsAlways,
+            showPreviewsWhenUnlocked: notifSettings.showPreviewsWhenUnlocked, startRefused: startRefused,
             readLc: factsSnap.readLc, fullReadLc: factsSnap.fullReadLc, nextLc: factsSnap.nextLc,
             openConversationID: factsSnap.openConversationID, sessionEpoch: factsSnap.sessionEpoch
         )

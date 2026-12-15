@@ -2165,9 +2165,11 @@ struct LedgerParseTests {
         await probe3.stop()
     }
 
-    /// Damaged-ledger recovery must never upload or capture a store's unsent history when Keychain
-    /// `.session` holds a token whose id differs from `session.json`'s `tokenID`: recovery defers
-    /// without erasing `messages.sqlite` and uploads no history record.
+    /// When damaged-ledger recovery finds that Keychain `.session` holds a token whose id differs
+    /// from `session.json`'s `tokenID` (unproven token), recovery must go on rather than defer at
+    /// every boot: it skips capturing leftovers, erases `messages.sqlite`, keeps `session.json`,
+    /// rewrites the readable pending-delete entries, clears the recovery marker, writes no
+    /// `signout-*.json` file, and uploads nothing to any account's history log.
     @Test(.timeLimit(.minutes(2)))
     func aRecoveryNeverSendsRowsWithAnotherAccountsToken() async throws {
         let directory = try makeDirectory("pending-deletes-token-mismatch")
@@ -2250,25 +2252,46 @@ struct LedgerParseTests {
         let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot3.boot()
 
-        #expect(await boot3.pendingDeletesUnreadable == true)
-        #expect(FileManager.default.fileExists(atPath: storeURL.path))
-        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(await boot3.pendingDeletesUnreadable == false)
+        #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(await boot3.readLedgerDamageCounts().isEmpty)
         #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
-        #expect(FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(try await boot3.readPendingDeletes() == [
+            readableAccount: AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: false, secretsDeleted: false),
+        ])
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(await boot3.session?.accountID == anaIDString)
         #expect(await server.exact("POST /v1/history/records") == 0)
         #expect(await server.historyCount("ana") == 0)
         #expect(await server.historyCount("ben") == 0)
         let entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         #expect(!entries.contains { $0.hasPrefix("signout-") && $0.hasSuffix(".json") })
 
-        let checkStore = try MessagesStore.open(directory: directory)
-        let remainingRows = try await checkStore.read { db in
-            try db.int("SELECT count(*) FROM history_out WHERE record_id = ?", [recordAID]) ?? 0
-        }
-        checkStore.close()
-        #expect(remainingRows == 1)
-
         try await boot3.closeForTest()
+
+        // A subsequent boot on the same directory must not run recovery again and must still
+        // upload nothing.
+        let recoveryRanAgain = Mutex(false)
+        let boot4 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot4.setLedgerRecoveryBeforeEraseForTest {
+            recoveryRanAgain.withLock { $0 = true }
+        }
+        await boot4.boot()
+
+        #expect(recoveryRanAgain.withLock { $0 } == false)
+        #expect(await boot4.pendingDeletesUnreadable == false)
+        #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(await boot4.readLedgerDamageCounts().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(await server.exact("POST /v1/history/records") == 0)
+        #expect(await server.historyCount("ana") == 0)
+        #expect(await server.historyCount("ben") == 0)
+        let entriesAfterBoot4 = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        #expect(!entriesAfterBoot4.contains { $0.hasPrefix("signout-") && $0.hasSuffix(".json") })
+
+        try await boot4.closeForTest()
     }
 
     /// Damaged-ledger recovery defers when reading the account key throws (the key can still

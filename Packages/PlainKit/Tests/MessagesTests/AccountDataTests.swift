@@ -3308,6 +3308,124 @@ import Testing
         await stop(relaunched, ben, cat1)
     }
 
+    /// When a same-account sign-in fails to enroll, its session token is unbound (the server
+    /// refuses history and settings writes from it with 403 `device_required`), yet a later
+    /// confirmed switch to another account must still succeed without dropping the old account's
+    /// unsent history. Those sealed rows must stay on the phone, never upload under the other
+    /// account's token, and go up once the original account signs back in and enrolls a bound
+    /// session here.
+    @Test func aSwitchAfterFailedSameAccountEnrollmentStillCarriesUnsentHistory() async throws {
+        let setup = try await makeUnseededSignOutSetup()
+        defer { try? FileManager.default.removeItem(at: setup.directory) }
+        let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
+        let keys = setup.keys
+        let anaAccountID = await ana1.accountID
+        let chatID = try #require(ID16(uuidString: setup.chat))
+
+        let cat1 = try await signUp("cat")
+        let catAccountID = await cat1.accountID
+        let catAccount = try #require(ID16(uuidString: catAccountID))
+        let catAccountKey = try #require(try cat1.secrets.accountKey(catAccount))
+        await cat1.engine.setActive(false)
+        try ana2.secrets.store(catAccountKey, account: catAccount)
+
+        let outText = "unsent-out-unenrolled"
+        let nowMs = await ana2.engine.nowMs
+        let outSnapshot = HistorySnapshot(
+            kind: 0, sentAt: Int64(nowMs), body: outText,
+            cardURL: nil, cardTitle: nil, cardCaption: nil, cardAuthor: nil, cardData: nil,
+            replyClient: nil, replyAuthor: nil, editCount: 0, editedAt: nil, lastEffectSeq: 0,
+            delivered: false, read: false, reactions: [], mentionRanges: nil
+        )
+        let outRecord = HistoryRecord.snapshot(.init(
+            conversation: chatID, seq: 99, at: nowMs,
+            author: setup.account, client: .random(), json: try JSONEncoder().encode(outSnapshot)
+        ))
+        let outPlain = try outRecord.plaintext()
+        let outID = keys.recordID(of: outRecord)
+
+        await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
+        let store = try #require(await ana2.engine.store)
+        try await store.write { db in
+            try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)",
+                arguments: [outID, outPlain, Int64(nowMs)]
+            )
+        }
+
+        // Same-account adoption with failing enrollment leaves `store` open and `own == nil`.
+        await server.fail("/v1/devices", times: 1_000_000, of: "ana")
+        try await ana2.engine.signInForDevelopment(name: "ana")
+        #expect(await ana2.engine.session?.accountID == anaAccountID)
+        #expect(await ana2.engine.session?.enrolled == false)
+        #expect(await ana2.engine.store != nil)
+        #expect(await ana2.engine.own == nil)
+
+        let oldToken = Base64URL.encode(try #require(try ana2.secrets.read(.session)))
+
+        await #expect(throws: MessagesError.differentAccount) {
+            try await ana2.engine.signInForDevelopment(name: "cat")
+        }
+        try await ana2.engine.confirmAccountSwitch()
+        try await eventually("ana2 is cat and ready", seconds: 30) {
+            let ready = await ana2.probe.account.isReady
+            let id = await ana2.accountID
+            return ready && id == catAccountID
+        }
+        let catToken = try #require(await ana2.engine.token)
+        #expect(catToken != oldToken)
+
+        await server.fail("/v1/devices", times: 0, of: "ana")
+        await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
+        await ana2.engine.retryPendingSignOut()
+        try await eventually("pending sign-out completed", seconds: 30) {
+            (try? await ana2.engine.readPendingSignOutIDs())?.isEmpty == true
+        }
+
+        await ana2.engine.flushHistory()
+        #expect(await logRecordIDs("unseeded", of: "ana", keys: keys).isEmpty)
+        #expect(await logRecordIDs(outText, of: "ana", keys: keys).isEmpty)
+        let catHistoryBeforeReturn = await server.history["cat"] ?? []
+        #expect(!catHistoryBeforeReturn.contains { $0.id == outID })
+
+        await #expect(throws: MessagesError.differentAccount) {
+            try await ana2.engine.signInForDevelopment(name: "ana")
+        }
+        try await ana2.engine.confirmAccountSwitch()
+        try await eventually("ana2 is ana, ready, and enrolled", seconds: 30) {
+            let ready = await ana2.probe.account.isReady
+            let id = await ana2.accountID
+            let enrolled = await ana2.engine.session?.enrolled == true
+            return ready && id == anaAccountID && enrolled
+        }
+        let anaNewToken = try #require(await ana2.engine.token)
+        #expect(anaNewToken != oldToken)
+        #expect(anaNewToken != catToken)
+
+        await ana2.engine.flushHistory()
+        try await eventually("ana's log holds both unseeded and outText", seconds: 30) {
+            let hasUnseeded = await logHolds("unseeded", of: "ana", keys: keys)
+            let hasOut = await logHolds(outText, of: "ana", keys: keys)
+            return hasUnseeded && hasOut
+        }
+
+        let unseededIDs = await logRecordIDs("unseeded", of: "ana", keys: keys)
+        let outIDs = await logRecordIDs(outText, of: "ana", keys: keys)
+        #expect(!unseededIDs.isEmpty)
+        #expect(!outIDs.isEmpty)
+        let uploaders = await server.historyUploader
+        for id in unseededIDs + outIDs {
+            #expect(uploaders[id] == anaNewToken, "record was not uploaded with ana's new bound session token")
+            #expect(uploaders[id] != catToken, "record was uploaded with cat's token")
+            #expect(uploaders[id] != oldToken, "record was uploaded with the old unbound token")
+        }
+        let anaRecordIDs = Set(unseededIDs + outIDs)
+        let catRecords = await server.history["cat"] ?? []
+        #expect(catRecords.allSatisfy { !anaRecordIDs.contains($0.id) })
+        await stop(ana1, ana2, ben, cat1)
+    }
+
     /// An existing leftovers file belonging to another account under the signing-out session's
     /// token id must be dropped (logging one public line) and its records must never reach any
     /// account's history log.

@@ -250,7 +250,7 @@ struct HiddenRevealCaptionTests {
         try await until("the reveal starts") { controller.coverMoveCount > movesBefore }
         resumeTime(window, from: held, speed: 0.1)
 
-        var smallest = CGFloat.infinity, samples: [String] = [], started = false
+        var smallest = CGFloat.infinity, samples: [String] = [], started = false, outlinesSeen = 0
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         while clock.now < end {
             let drawn = cell(photo.id, controller)?.debugRevealOutline()
@@ -258,12 +258,13 @@ struct HiddenRevealCaptionTests {
                 smallest = min(smallest, shape.height)
                 if samples.count < 12 { samples.append("\(shape)") }
             }
+            if drawn?.outline != nil { outlinesSeen += 1 }
             started = started || controller.coverMoveCount > movesBefore
             if started, controller.coverMovesRunning == 0 { break }
             try await tick()
         }
         #expect(started, "the reveal was seen running")
-        #expect(smallest.isFinite, "the outline was drawn and sampled after the show")
+        #expect(outlinesSeen > 0, "the reveal's outline was drawn and sampled after the show")
         // The move ended, as a move: none running, the outline gone (Codex round 40).
         #expect(controller.coverMovesRunning == 0, "the reveal never ended")
         #expect(cell(photo.id, controller)?.debugRevealOutline().outline == nil, "the outline is gone once it ends")

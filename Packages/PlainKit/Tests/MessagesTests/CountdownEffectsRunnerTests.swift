@@ -3630,9 +3630,25 @@ import Testing
         final class ContinuationHoldBox: @unchecked Sendable {
             private let lock = NSLock()
             private var continuation: CheckedContinuation<Void, Never>?
+            private var released = false
+            private var entered = false
+            /// Holds `cont` until cleanup; one stored after cleanup goes at once.
             func store(_ cont: CheckedContinuation<Void, Never>) {
+                let late: Bool = {
+                    lock.lock(); defer { lock.unlock() }
+                    if released { return true }
+                    continuation = cont
+                    return false
+                }()
+                if late { cont.resume() }
+            }
+            func markEntered() {
                 lock.lock(); defer { lock.unlock() }
-                continuation = cont
+                entered = true
+            }
+            var operationEntered: Bool {
+                lock.lock(); defer { lock.unlock() }
+                return entered
             }
             private var finished = false
             func markFinished() {
@@ -3650,6 +3666,7 @@ import Testing
             func releaseForCleanup() {
                 let cont: CheckedContinuation<Void, Never>? = {
                     lock.lock(); defer { lock.unlock() }
+                    released = true
                     defer { continuation = nil }
                     return continuation
                 }()
@@ -3690,13 +3707,16 @@ import Testing
             seconds: 0.2,
             onTimeout: { message in timeoutBox.record(message) }
         ) {
+            holdBox.markEntered()
             await stuck.value
             holdBox.markFinished()
             return 42
         }
 
         #expect(result == nil)
-        // Only the cleanup below lets the operation end: it returned without waiting for it.
+        // The operation ran into the stuck wait, and only the cleanup below lets it end: the
+        // bound returned without waiting for it.
+        try await eventually("the bounded operation started") { holdBox.operationEntered }
         #expect(!holdBox.operationFinished, "returned before the stuck operation ended")
         let reportedMessage = timeoutBox.value()
         #expect(reportedMessage != nil)

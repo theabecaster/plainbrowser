@@ -40,7 +40,8 @@ import WebEngine
 /// host, and the comment a link was opened from (the thread comes back at it).
 @MainActor final class SiteCommentsUIState {
     var hooks = SiteCommentsHooks()
-    var drafts: [String: String] = [:]
+    /// A draft per host, dropped when another account (or none) takes over (`SiteCommentKeptDrafts`).
+    var drafts = SiteCommentKeptDrafts()
     var cameFrom: [String: UUID] = [:]
     /// The last address the pill's glyph asked about and its key (`hasCommentThread`): worked out
     /// once per address, not on every chrome update.
@@ -272,7 +273,7 @@ extension BrowserViewController {
             guard let self else { return }
             if let registration { self.unregisterForTraitChanges(registration) }
             // The draft stays for this host while the app runs; never on disk.
-            if let model { self.siteCommentsUI.drafts[host] = model.draft.isEmpty ? nil : model.draft }
+            if let model { self.siteCommentsUI.drafts.keep(model.draft, for: host, owner: model.draftOwner) }
             wiring?.stop()
             self.endSiteCommentsOpen("closed")
             mentionOpen?.end("cancelled")
@@ -405,9 +406,11 @@ extension BrowserViewController {
             )
         }
         #endif
+        let account = siteCommentsAccount()
+        let kept = siteCommentsUI.drafts.draft(for: host, as: account)
         return SiteCommentsModel(
-            host: host, account: siteCommentsAccount(), client: siteCommentsClient(), openAt: openAt, startAt: startAt,
-            draft: siteCommentsUI.drafts[host] ?? ""
+            host: host, account: account, client: siteCommentsClient(), openAt: openAt, startAt: startAt,
+            draft: kept.text, draftOwner: kept.owner
         )
     }
 

@@ -12,10 +12,13 @@ final class CountdownActivityShotsTests: XCTestCase {
     }
 
     func testEveryPresentationLightAndDark() throws {
+        // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone).
+        let styles = ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
+            ?? ["answer", "mine", "long", "now", "two"]
         for appearance in [XCUIDevice.Appearance.light, .dark] {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .dark ? "dark" : "light"
-            for style in ["answer", "mine", "long", "now", "two"] {
+            for style in styles {
                 let app = show(style)
                 XCUIDevice.shared.press(.home)
                 settle(2)
@@ -27,14 +30,15 @@ final class CountdownActivityShotsTests: XCTestCase {
                 shot("\(style)-\(mode)-expanded")
                 XCUIDevice.shared.press(.home)
                 settle(1)
-                let lock = NSSelectorFromString("pressLockButton")
-                if XCUIDevice.shared.responds(to: lock) {
-                    _ = XCUIDevice.shared.perform(lock)
-                    settle(2)
-                    shot("\(style)-\(mode)-lock")
-                    XCUIDevice.shared.press(.home)
-                    settle(1.5)
-                }
+                // The Lock Screen's card, seen in the cover sheet pulled down from the top: the
+                // same view, without locking the phone (a locked test phone ends the run).
+                let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.002))
+                top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
+                settle(2)
+                shot("\(style)-\(mode)-lock")
+                let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
+                bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+                settle(1.5)
                 app.terminate()
             }
         }

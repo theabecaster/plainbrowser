@@ -1473,9 +1473,9 @@ extension BrowserViewController {
             surface.view.layer.removeAnimation(forKey: "opacity")
             Self.offsetMessagesSurface(surface.view, by: 0)
             state.surfaceShield.removeFromSuperview()
-            // What waited for that move's rest (a card's place) hears now that it ended; each
-            // waiter checks whether Messages left (`hideMessagesSurface(completion:)`).
-            runAfterSurfaceRest()
+            // What waited for that move's rest (a card's place) is dropped: Back is the newer
+            // intent, and a place opening under its zoom would cover it (Codex r34).
+            state.afterSurfaceRest = []
         }
         surface.view.isHidden = false
         surface.view.alpha = 1

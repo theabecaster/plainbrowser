@@ -569,6 +569,7 @@ extension MessagesEngine {
 
         enum Stored: Sendable { case unknownConversation, declined, exists, cancelled, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
         let sampledServerNow = sampledServerNowMs
+        let plainTeam = config.plainTeam
         guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return .failed }
         if admission?.isCancelled == true {
             admission?.unregister()
@@ -584,6 +585,9 @@ extension MessagesEngine {
             stored = try await writeStore.write { db -> Stored in
                 if admission?.isCancelled == true { return .cancelled }
                 guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
+                // Plain Team takes no messages, in the transaction that would store one (Codex r33,
+                // r34): a chat the stream made Plain Team's meanwhile is refused here too.
+                if try Self.isTeamChat(conversationRow, team: plainTeam, in: db) { return .declined }
                 if let condition, try !condition(db) { return .declined }
                 let me = try db.contactID(own.account, nowMs: now)
                 // The id was used before (a handoff record imported twice, a message already consumed).

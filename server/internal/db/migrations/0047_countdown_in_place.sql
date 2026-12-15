@@ -7,8 +7,9 @@
 -- countdowns.inherits: the key of the replaced countdown whose channel this one took; its channel
 -- pushes then carry "k".
 --
--- NUMBER 0046, the next free number after 0045_countdown_conversation_running. The unmerged lane
--- team-friend-design also holds a 0046 (0046_plain_team.sql): whichever merges second renames.
+-- NUMBER 0047: 0046 is held by the unmerged lane team-friend-design (0046_plain_team.sql), and the
+-- migration loader refuses gaps, so this one lands after it. Should this lane merge first, it is
+-- renamed to 0046.
 --
 -- Additive only: the old build never reads these columns, and both default to "no move".
 

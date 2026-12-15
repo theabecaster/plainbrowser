@@ -35,6 +35,14 @@ func activityTag(fill byte) string {
 // It returns the activity token.
 func (e *env) registerActivity(token string, fill byte, env string, activity any) string {
 	e.t.Helper()
+	return e.registerActivityBuild(token, fill, env, activity, false)
+}
+
+// registerActivityBuild is registerActivity for a build that does (inPlace,
+// b77 on) or does not (older builds) send activity_in_place: its Live
+// Activity follows the content state's "k".
+func (e *env) registerActivityBuild(token string, fill byte, env string, activity any, inPlace bool) string {
+	e.t.Helper()
 	raw := make([]byte, 32)
 	secret := make([]byte, 32)
 	act := make([]byte, 32)
@@ -54,6 +62,9 @@ func (e *env) registerActivity(token string, fill byte, env string, activity any
 	case string:
 		body["activity_token"] = v
 		body["activity_tag"] = e.secret(activityTag(fill))
+	}
+	if inPlace {
+		body["activity_in_place"] = true
 	}
 	e.want(e.call("PUT", "/v1/devices/me/push", token, body), 204, "")
 	return hexAct
@@ -819,7 +830,10 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 		"countdowns.published_e", "countdowns.published_z", "countdowns.published_w",
 		// Holds whether the stored published tuple is the final end for retries (plan §13.5 row 9), no account data.
 		"countdowns.published_end",
-		"devices.activity_token", "devices.activity_token_at", "devices.activity_tag",
+		// The replaced countdown whose channel this one took (owner, 2026-12-15), an anonymous key.
+		"countdowns.inherits",
+		// Whether this install's Live Activity follows "k" (owner, 2026-12-15), no account data.
+		"devices.activity_token", "devices.activity_token_at", "devices.activity_tag", "devices.activity_in_place",
 		"sent_bundles.countdown",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

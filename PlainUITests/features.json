@@ -823,6 +823,7 @@
       ],
       "classes": [
         "CountdownTests",
+        "CountdownHoldTests",
         "CountdownActivityProbeTests",
         "CountdownActivityShotsTests"
       ]

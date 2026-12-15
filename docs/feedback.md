@@ -4,6 +4,34 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **"When I hold a message with a countdown the countdown text acts weird and disappears" (owner,
+  TestFlight b77, 2026-12-15):** fixed on branch `fix-countdown-hold-lift`, for the next
+  TestFlight once merged. Cause: the ring and the time sat in the row, not in the part of the
+  message a hold lifts (`liftView`), so the bubble lifted without them and they stayed bare in the
+  row under the blur, the same kind of bug as the sender's face (2026-12-09, Done). Now they lift
+  with the message and keep counting under the menu; the answers row stays in the row, with the
+  rest of its furniture (docs/decisions.md, "A held countdown lifts whole"). Zero reached under
+  the menu flips to "Now" in the lifted message without the bubble's pulse (it would be cut at
+  the outline). Proof: `build/fix-countdown-hold-lift-proof/` (before and after recordings,
+  contact sheets per state).
+  The rest of a held message, reviewed for the same kind of bug (a part that changes by itself,
+  or reacts to its window, while lifted). The system mirrors `liftView` and leaves it in its row
+  (the cell stays visible and keeps its window), so nothing that reacts to leaving a window
+  fires on a hold:
+  1. Upload and download rings (`ChatMediaView`): in `liftView`, updated on the visible cell,
+     spinning on; they move under the menu as in the row. Fine.
+  2. Reveal covers: the cover and its reveal mask are `liftView`'s; the countdown now sits under
+     the cover and inside the mask too (before, a running countdown in the row was outside both).
+     Fine.
+  3. Link cards still loading: the picture fades in inside the lifted message; the card's size
+     comes from the link's known aspect, so the outline holds. Fine.
+  4. Typing: the typing bubble is not a message and cannot be held. Inline audio or video: none
+     in a bubble (they play in the viewer). Nothing to check.
+  5. Not fixed, not the same cause, read from the code and not reproduced yet: a reaction that arrives while the menu is up grows the pill
+     past the outline the menu took at the press, so the new part of the pill is cut until the
+     message lands. Same for an edit that changes the bubble's size under the menu. Needs the
+     preview's outline to follow the row (a new targeted preview), its own lane.
+
 - **The bottom bar on regular iPhones feels overloaded (owner, 2026-12-11):** "on regular non duo
   devices the bottom bar seems to overloaded, needs a redesign to feel more plain, but i also don't
   want to remove the messages as i think that a major feature that needs a way to go into it easy,

@@ -74,6 +74,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// and a settled one; Leo's DM with a countdown about to reach zero (the flip, for the
         /// frame strip). Times are the real clock's, since the bubbles count against it.
         case countdown
+        /// Countdowns on every kind of message (fix-countdown-hold-lift): the countdown world,
+        /// and in Game night, above its own, and in Leo's DM, before his: a long text, a photo
+        /// with a caption and a link card, running and settled, a cancelled one, a replaced one
+        /// and a hidden one. For holding each of them (`CountdownHoldTests`).
+        case countdownKinds
         /// A message arriving (the list's order): the standard world; once a conversation has
         /// been opened and left, Noor's conversation, the list's last row, gets "Home safe" and
         /// moves to the top (`playArrival`), for the order's UI test and its frame strip. The test
@@ -277,7 +282,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
-        if scenario == .countdown { buildCountdowns() }
+        if scenario == .countdown || scenario == .countdownKinds { buildCountdowns(kinds: scenario == .countdownKinds) }
         if scenario == .arrival {
             // `-PlainMessagesArrivalAfter <seconds>`: on a timer from the start instead, for the
             // Reduce Motion frame strip (a tap there waits a minute for the app to idle).
@@ -747,7 +752,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
-    private func buildCountdowns() {
+    private func buildCountdowns(kinds: Bool = false) {
         let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
         guard let ana = people["ana"], let leo = people["leo"], let sam = people["sam"], let mia = people["mia"] else { return }
         let real = Date()
@@ -789,9 +794,49 @@ public final class MessagesFixtureModel: MessagesUIModel {
             key: "ana", phase: .running, start: anaStart, end: anaStart.addingTimeInterval(600),
             answers: [.init(person: leo, answer: .going)], isMine: false
         )
+        // Every kind of message with a countdown, for the holds (`countdownKinds`), older than the
+        // rest: a long text, a photo with a caption, a link card; running, ended, cancelled,
+        // replaced, hidden.
+        func kindsOf(_ from: ChatPerson, _ other: ChatPerson, ago: TimeInterval) -> [ChatMessage] {
+            func running(_ minutes: Double, mine: Bool) -> ChatCountdown {
+                let start = real.addingTimeInterval(-60)
+                return ChatCountdown(key: "kind-run-\(counter)", phase: .running, start: start, end: start.addingTimeInterval(minutes * 60), answers: [], isMine: mine)
+            }
+            func settledAs(_ phase: ChatCountdown.Phase, mine: Bool) -> ChatCountdown {
+                let end = real.addingTimeInterval(-ago - 60)
+                return ChatCountdown(
+                    key: "kind-\(phase)-\(counter)", phase: phase, start: end.addingTimeInterval(-900), end: end,
+                    answers: [.init(person: other, answer: .going)], isMine: mine
+                )
+            }
+            var long = message(
+                me, "Long one: doors at the usual place, bring the second controller and the charger, and if you are late text the group so we hold the first match for you",
+                ago: ago, countdown: running(25, mine: true)
+            )
+            long.delivery = .read
+            var photo = message(from, "Table's set", ago: ago - 60, countdown: running(15, mine: false))
+            photo.media = [ChatMedia(id: "\(photo.id.uuidString)/0", index: 0, kind: .photo, aspect: 1.5, thumb: FixturePictures.jpeg(index: 3, aspect: 1.5, width: 480))]
+            var trail = PostCard(
+                url: URL(string: "https://www.alltrails.com/trail/us/california/mist-trail")!, platform: nil, authorName: nil,
+                title: "Mist Trail to Vernal Fall", imageAspect: 1.5
+            )
+            trail.imageData = FixturePictures.jpeg(index: 2, aspect: 1.5)
+            var link = message(me, "Meet at the trailhead", ago: ago - 120, countdown: running(30, mine: true))
+            link.card = trail
+            var endedPhoto = message(from, "Last round's score", ago: ago - 180, countdown: settledAs(.ended, mine: false))
+            endedPhoto.media = [ChatMedia(id: "\(endedPhoto.id.uuidString)/0", index: 0, kind: .photo, aspect: 0.8, thumb: FixturePictures.jpeg(index: 4, aspect: 0.8, width: 480))]
+            var endedLink = message(from, "This one instead", ago: ago - 240, countdown: settledAs(.ended, mine: false))
+            endedLink.card = trail
+            let cancelled = message(me, "Movie at 8", ago: ago - 300, countdown: settledAs(.cancelled, mine: true))
+            let replaced = message(from, "Pizza in 20", ago: ago - 360, countdown: settledAs(.replaced, mine: false))
+            var hidden = message(from, "Spoiler for the finale", ago: ago - 420, countdown: running(40, mine: false))
+            hidden.isHidden = true
+            return [long, photo, link, endedPhoto, endedLink, cancelled, replaced, hidden]
+        }
+        let groupKinds = kinds ? kindsOf(sam, leo, ago: 4 * 3600) : []
         add(
             Conversation.gameNight, title: "Game night", people: [ana, leo, sam, mia], group: true,
-            messages: [
+            messages: groupKinds + [
                 message(me, "Rocket League at 9", ago: 3 * 3600 + 1300, countdown: settled),
                 message(ana, "gg everyone", ago: 3 * 3600 - 600),
                 message(me, "Round two?", ago: 660, countdown: atNow),
@@ -806,6 +851,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             key: "leo", phase: .running, start: leoStart, end: leoStart.addingTimeInterval(65), answers: [], isMine: false
         )
         if var leoHistory = history[Conversation.leo] {
+            if kinds { leoHistory += kindsOf(leo, leo, ago: 900) }
             leoHistory.append(message(leo, "On in 1 min", ago: 40, countdown: leoCountdown))
             history[Conversation.leo] = leoHistory
             refreshSummary(Conversation.leo)

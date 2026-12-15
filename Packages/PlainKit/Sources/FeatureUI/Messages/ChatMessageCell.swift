@@ -225,16 +225,21 @@ final class ChatMessageCell: UICollectionViewCell {
     private var hasSeenView = false
     /// The faces' view when this row has made one (never makes it).
     var seenViewIfLoaded: ChatSeenFacesView? { hasSeenView ? seenView : nil }
-    /// A countdown's parts (chat-timer-plan §4.1), made the first time a row has one.
+    /// A countdown's parts (chat-timer-plan §4.1), made the first time a row has one. The ring
+    /// and the time (or the settled record) are drawn inside the bubble, so they are the
+    /// message's own: they sit in `liftView`, over the bubble and its text and under the
+    /// reactions' pill and any cover, and a hold lifts them with it (owner, 2026-12-15: in the
+    /// row they stayed behind, bare under the blur, while the bubble lifted without them). The
+    /// answers row under the bubble (the capsules, the faces, "+N") is the row's, as the footer.
     private lazy var countdownRing: CountdownRingView = {
         let view = CountdownRingView()
-        body.addSubview(view)
+        liftView.insertSubview(view, aboveSubview: textLabel)
         return view
     }()
     private lazy var countdownTime: UILabel = {
         let label = UILabel()
         label.isAccessibilityElement = false
-        body.addSubview(label)
+        liftView.insertSubview(label, aboveSubview: textLabel)
         return label
     }()
     private var countdownCapsules: [CountdownCapsule] = []
@@ -963,6 +968,57 @@ final class ChatMessageCell: UICollectionViewCell {
     }
 
     #if DEBUG
+    /// The countdown's parts, when this row has made them (`ChatMessageLiftTests`): the ring and
+    /// the time (or the record) in the bubble, and the answers row under it.
+    var countdownPartsForTest: (ring: CountdownRingView, time: UILabel, answers: [UIView])? {
+        guard hasCountdownViews else { return nil }
+        return (countdownRing, countdownTime, countdownCapsules + [answersButton, countdownMore])
+    }
+
+    /// What a held countdown shows, for a UI test (`-PlainHoldProbe`): whether the time is a part
+    /// of what lifts and inside its outline, its words and opacity, and where it is drawn on the
+    /// screen (points, the scene's space).
+    func countdownHoldProbe() -> String {
+        guard hasCountdownViews, !countdownTime.isHidden, let window = countdownTime.window else { return "time none" }
+        let inLift = countdownTime.isDescendant(of: liftView)
+        let center = countdownTime.convert(CGPoint(x: countdownTime.bounds.midX, y: countdownTime.bounds.midY), to: liftView)
+        let inPath = inLift && (liftPath()?.path.contains(center) ?? false)
+        let space: UICoordinateSpace = window.windowScene?.coordinateSpace ?? window
+        // Lifted, the system draws `liftView` through a mirror of it in its menu (a portal): the
+        // time is seen there, so its place on the screen is read through that mirror. On the iPhone 17
+        // simulator that place is off by tens of points (the mirror's container is offset), so it
+        // tells only that the time stands still between readings, not where on the screen.
+        let mirror = Self.mirror(of: liftView)
+        let screen: CGRect
+        if let mirror {
+            let inLiftView = countdownTime.convert(countdownTime.bounds, to: liftView)
+            screen = mirror.convert(inLiftView, to: mirror.window?.windowScene?.coordinateSpace ?? space)
+        } else {
+            screen = countdownTime.convert(countdownTime.bounds, to: space)
+        }
+        let drawn = countdownTime.layer.presentation()?.opacity ?? countdownTime.layer.opacity
+        return String(
+            format: "mirror %d inLift %d inPath %d alpha %.2f frame %.1f %.1f %.1f %.1f text %@",
+            mirror != nil ? 1 : 0, inLift ? 1 : 0, inPath ? 1 : 0, drawn, screen.minX, screen.minY, screen.width, screen.height, countdownTime.text ?? ""
+        )
+    }
+
+    /// The view in any window of this scene that mirrors `source` (a portal, whose `sourceView`
+    /// it is), found by walking the windows: test builds only.
+    private static func mirror(of source: UIView) -> UIView? {
+        guard let scene = source.window?.windowScene else { return nil }
+        func find(_ view: UIView) -> UIView? {
+            if view !== source, String(describing: type(of: view)).contains("Portal"), view.responds(to: NSSelectorFromString("sourceView")),
+               (view.value(forKey: "sourceView") as? UIView) === source {
+                return view
+            }
+            for sub in view.subviews { if let found = find(sub) { return found } }
+            return nil
+        }
+        for window in scene.windows { if let found = find(window) { return found } }
+        return nil
+    }
+
     /// Each caption hold of this row, as set up (`HiddenRevealCaptionTests`).
     var debugCaptionHolds: [String] = []
     /// Runs right after a caption hold is set up, in the same layout pass (tests: the main
@@ -1415,9 +1471,11 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// Once a second while on screen (the conversation's ticker): the time moves on; at zero the
     /// digits cross-fade to "Now" and the bubble pulses once (Reduce Motion: the cross-fade alone).
-    /// Returns true when the row reached a moment that needs a new layout (settle).
+    /// Returns true when the row reached a moment that needs a new layout (settle). `held`: the
+    /// message is lifted in its menu, which shows it cut to its outline at rest, so zero there is
+    /// the flip alone: a pulse would be cut at the outline's edge.
     @discardableResult
-    func tickCountdown(now: Date) -> Bool {
+    func tickCountdown(now: Date, held: Bool = false) -> Bool {
         guard let c = countdown, !countdownTime.isHidden, layout?.countdownRing != nil else { return false }
         if Motion.prefersCrossfade, c.isRunning(at: now) { countdownRing.show(c, now: now, reduceMotion: true) }
         // VoiceOver hears the time as it is now when it reads the bubble, not as it was.
@@ -1440,7 +1498,7 @@ final class ChatMessageCell: UICollectionViewCell {
                 UIView.animate(withDuration: half, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) { self.countdownTime.alpha = 1 }
             }
             countdownRing.show(c, now: now, reduceMotion: Motion.prefersCrossfade)
-            flash()
+            if !held { flash() }
             // Zero changes what the row offers (the capsules go): measured again once.
             return true
         }
@@ -1474,6 +1532,7 @@ final class ChatMessageCell: UICollectionViewCell {
     var furnitureViews: [UIView] {
         var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerSpinner]
         if hasSeenView { views.append(seenView) }
+        if hasCountdownViews { views += countdownCapsules + [answersButton, countdownMore] }
         for (bubble, label) in editBubbles { views += [bubble, label] }
         return views.filter { !$0.isHidden && $0.superview != nil }
     }

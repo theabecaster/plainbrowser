@@ -410,6 +410,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// system reported over (`publishHiddenState`).
     var hiddenStateMark: UIView?
     var menuLandings = 0
+    /// The held countdown's probe (`-PlainHoldProbe`, `publishHoldProbe`): its elements, the
+    /// message it reads, that message's row as the menu took it, and the ticks that reached it.
+    var holdProbeMarks: [UIView] = []
+    var holdProbeMessage: UUID?
+    weak var holdProbeCell: ChatMessageCell?
+    var holdProbeTicks = 0
     #endif
     /// The card picture the zoom has taken the place of.
     private var hiddenPicture: UUID?
@@ -504,6 +510,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var hiddenIndexStale = true
     /// The message whose menu is open: it closes if the message covers.
     var menuMessage: UUID?
+    /// The message a hold lifted, from the press until it has landed (or the press was let go):
+    /// the system shows it cut to its outline all that time (`heldMessage`).
+    private var menuHeldMessage: UUID?
+    /// The message the system holds lifted now, from the press until it has landed.
+    var heldMessage: UUID? { menuHoldsRows ? menuHeldMessage : nil }
     /// Rows whose cover moves with the next layout: closing over the message (true), or opening
     /// off it (false).
     var coverMoves: [UUID: Bool] = [:]
@@ -4382,6 +4393,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         focusedAtPress = composer.textView.isFirstResponder
         menuMessage = message.id
+        menuHeldMessage = message.id
+        #if DEBUG
+        holdProbeMessage = message.id
+        holdProbeTicks = 0
+        #endif
         // A press before the last menu's close was reported: that hold's intervals end here.
         endMenuLift()
         endMenuDrop()
@@ -4411,6 +4427,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         menuLeftConversation = false
         menuPhase = .shown
         showMenuBackdrop(animator)
+        #if DEBUG
+        publishHoldProbe()
+        #endif
         let hold = menuHold
         if let animator {
             animator.addCompletion { [weak self] in
@@ -4453,6 +4472,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             #if DEBUG
             self.menuLandings += 1
             self.publishHiddenState()
+            self.publishHoldProbe()
             #endif
         }
         if let animator {
@@ -4596,6 +4616,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         parameters.visiblePath = shape.path
         // Text with no bubble (emoji alone) casts no box of shadow around itself.
         if !shape.hasPlate { parameters.shadowPath = UIBezierPath() }
+        #if DEBUG
+        holdProbeCell = cell
+        #endif
         return UITargetedPreview(view: cell.liftView, parameters: parameters)
     }
 

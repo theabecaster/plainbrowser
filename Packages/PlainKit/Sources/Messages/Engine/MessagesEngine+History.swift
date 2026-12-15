@@ -237,9 +237,8 @@ extension MessagesEngine {
 
     /// Sends any leftovers file kept for the current live session's token id (for example,
     /// unsent history, settings, or profile captured before damaged-ledger recovery erased the
-    /// store). Sends settings and profile only when `liveOwned == true`; otherwise sends records
-    /// and forgets only, leaving any settings/profile in the file untouched for a later Sign Out
-    /// to replace.
+    /// store) and, when the live session is bound, any per-account `later-<account>.json` file
+    /// carried from an earlier unbound session of the same account.
     private func flushCurrentSessionLeftovers() async {
         guard !flushingSessionLeftovers else { return }
         guard let s = scope,
@@ -250,13 +249,34 @@ extension MessagesEngine {
               !stored.banned,
               let currentToken = s.token,
               let rawToken = Base64URL.decode(currentToken),
-              let tokenID = AccountLifecycle.tokenID(of: rawToken)
+              let tokenID = AccountLifecycle.tokenID(of: rawToken),
+              tokenID == stored.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
         else { return }
-        guard hasLeftovers(tokenID) else { return }
+        let liveAccount = (stored.enrolled && s.own != nil) ? ID16(uuidString: stored.accountID) : nil
+        let hasTokenLeftovers = hasLeftovers(tokenID)
+        let hasAccountLater = liveAccount.map { hasLaterLeftovers($0) } ?? false
+        guard hasTokenLeftovers || hasAccountLater else { return }
 
         flushingSessionLeftovers = true
         defer { flushingSessionLeftovers = false }
 
+        if hasTokenLeftovers {
+            await flushTokenSessionLeftovers(s: s, stored: stored, currentToken: currentToken, tokenID: tokenID)
+        }
+        if let liveAccount, hasAccountLater {
+            await flushAccountLaterLeftovers(s: s, account: liveAccount, currentToken: currentToken)
+        }
+    }
+
+    /// Sends `signout-<tokenID>.json` for the current live session. Sends settings and profile
+    /// only when `liveOwned == true`; otherwise sends records and forgets only, leaving any
+    /// settings/profile in the file untouched for a later Sign Out to replace.
+    private func flushTokenSessionLeftovers(
+        s: AccountSession,
+        stored: StoredSession,
+        currentToken: String,
+        tokenID: ID16
+    ) async {
         let loaded: SignOutLeftovers
         do {
             guard let read = try readLeftovers(tokenID) else { return }
@@ -276,10 +296,24 @@ extension MessagesEngine {
         }
         guard !sending.isEmpty else { return }
 
-        let sent = await flushLeftovers(&sending, token: currentToken)
+        let outcome = await flushLeftoversOutcome(&sending, token: currentToken)
+        if outcome == .sessionEnded {
+            sending.records = []
+            sending.forget = []
+            sending.settings = []
+            sending.settingsKnown = nil
+            sending.profile = nil
+        }
+        let sent = (outcome == .done || outcome == .sessionEnded)
 
         // Only update or remove the file if this exact live session still owns it.
-        guard s.live, current.key == s.key, s.token == currentToken, !signOutQuarantined else { return }
+        guard s.live,
+              current.key == s.key,
+              s.token == currentToken,
+              !signOutQuarantined,
+              let postStored = s.stored,
+              tokenID == postStored.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
+        else { return }
         var remaining = loaded
         remaining.records = sent ? [] : sending.records
         remaining.forget = sent ? [] : sending.forget
@@ -314,6 +348,88 @@ extension MessagesEngine {
                     }
                 }
             }
+        }
+    }
+
+    /// Sends records and forgets from `later-<account>.json` when the current live session is
+    /// bound and belongs to `account`. Never sends with another account's token.
+    private func flushAccountLaterLeftovers(
+        s: AccountSession,
+        account: ID16,
+        currentToken: String
+    ) async {
+        guard s.live,
+              current.key == s.key,
+              s.token == currentToken,
+              !signOutQuarantined,
+              let stored = s.stored,
+              stored.enrolled,
+              !stored.invalid,
+              !stored.banned,
+              let rawToken = Base64URL.decode(currentToken),
+              let tokenID = AccountLifecycle.tokenID(of: rawToken),
+              let expectedTokenID = stored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
+              tokenID == expectedTokenID,
+              let own = s.own,
+              own.account == account,
+              ID16(uuidString: stored.accountID) == account
+        else { return }
+
+        let loaded: SignOutLeftovers
+        do {
+            guard let read = try readLaterLeftovers(account) else { return }
+            loaded = read
+        } catch {
+            Self.logFailure("messages.historyLeftovers", error)
+            return
+        }
+        guard ID16(uuidString: loaded.account) == account else { return }
+
+        var sending = loaded
+        sending.settings = []
+        sending.settingsKnown = nil
+        sending.profile = nil
+        sending.liveOwned = nil
+        guard !sending.isEmpty else { return }
+
+        let outcome = await flushLeftoversOutcome(&sending, token: currentToken)
+
+        // Only update or remove the file if this exact live session still owns it.
+        guard s.live,
+              current.key == s.key,
+              s.token == currentToken,
+              !signOutQuarantined,
+              let postStored = s.stored,
+              postStored.enrolled,
+              !postStored.invalid,
+              !postStored.banned,
+              let postRawToken = Base64URL.decode(currentToken),
+              let postTokenID = AccountLifecycle.tokenID(of: postRawToken),
+              let postExpectedTokenID = postStored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
+              postTokenID == postExpectedTokenID,
+              ID16(uuidString: postStored.accountID) == account,
+              s.own?.account == account
+        else { return }
+
+        let remainingRecords = outcome == .done ? [] : sending.records
+        let remainingForget = outcome == .done ? [] : sending.forget
+        let sentRecordIDs = Set(loaded.records.map(\.id)).subtracting(remainingRecords.map(\.id))
+        let sentForgetIDs = Set(loaded.forget).subtracting(remainingForget)
+        guard !sentRecordIDs.isEmpty || !sentForgetIDs.isEmpty else { return }
+
+        do {
+            guard var currentLater = try readLaterLeftovers(account),
+                  ID16(uuidString: currentLater.account) == account
+            else { return }
+            currentLater.settings = []
+            currentLater.settingsKnown = nil
+            currentLater.profile = nil
+            currentLater.liveOwned = nil
+            currentLater.records.removeAll { sentRecordIDs.contains($0.id) }
+            currentLater.forget.removeAll { sentForgetIDs.contains($0) }
+            try saveLaterLeftovers(currentLater.isEmpty ? nil : currentLater, account: account)
+        } catch {
+            Self.logFailure("messages.historyLeftovers", error)
         }
     }
 

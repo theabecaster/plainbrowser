@@ -345,20 +345,116 @@ extension MessagesEngine {
                            let expectedOldTokenID = oldStored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
                            oldTokenID == expectedOldTokenID
                         {
-                            if self.current.store == nil, self.storeFilesExist() {
-                                throw MessagesError.server(code: "keychain")
-                            }
-                            if self.current.store != nil,
-                               let oldAccount = ID16(uuidString: oldStored.accountID),
-                               self.current.trust[oldAccount] == nil
-                            {
-                                _ = await self.pin(of: oldAccount)
-                            }
-                            let captured: SignOutLeftovers?
-                            do {
-                                captured = try await self.accountDataLeftovers(strict: true)
-                            } catch {
-                                throw MessagesError.server(code: "keychain")
+                            var captured: SignOutLeftovers?
+                            if self.current.store == nil, self.storeFilesExist(), let directory = self.config.directory {
+                                let openedStore: MessagesStore?
+                                switch FileRead.stat(at: directory.appending(path: "messages.sqlite")) {
+                                case .absent:
+                                    openedStore = nil
+                                case .unreadable(let error):
+                                    Self.logFailure("messages.storeOpen", error)
+                                    Self.logSwitchSkippedLeftoversCapture(reason: "store_unreadable")
+                                    openedStore = nil
+                                case .present:
+                                    do {
+                                        openedStore = try MessagesStore.open(directory: directory)
+                                    } catch {
+                                        Self.logFailure("messages.storeOpen", error)
+                                        Self.logSwitchSkippedLeftoversCapture(reason: "store_unreadable")
+                                        openedStore = nil
+                                    }
+                                }
+                                if let rawStore = openedStore {
+                                    let rowAccountID: String?
+                                    var readFailed = false
+                                    do {
+                                        rowAccountID = try await rawStore.read { db in
+                                            try Row.fetchOne(db, sql: "SELECT account_id FROM account WHERE id = 1")
+                                                .flatMap { $0["account_id"] as String? }
+                                        }
+                                    } catch {
+                                        rawStore.close()
+                                        Self.logFailure("messages.storeOpen", error)
+                                        Self.logSwitchSkippedLeftoversCapture(reason: "store_unreadable")
+                                        readFailed = true
+                                        rowAccountID = nil
+                                    }
+                                    if !readFailed {
+                                        guard self.current.key == expectedKey, self.current.live else {
+                                            rawStore.close()
+                                            if self.pendingSwitch?.originKey == expectedKey { self.pendingSwitch = nil }
+                                            return nil
+                                        }
+                                        if let oldAccount = ID16(uuidString: oldStored.accountID),
+                                           let rowAccountID,
+                                           ID16(uuidString: rowAccountID) == oldAccount
+                                        {
+                                            let captureKey = self.current.key
+                                            let savedStore = self.current.store
+                                            let savedToken = self.current.token
+                                            let savedDeviceKey = self.current.deviceKey
+                                            let savedOwn = self.current.own
+                                            let savedDataKeys = self.current.dataKeys
+                                            let savedAccountKey = self.current.cachedAccountKey
+                                            let savedPrekeyCache = self.current.prekeyCache
+                                            let savedTrust = self.current.trust
+                                            let savedLastSettings = self.current.lastSettings
+                                            let savedProfilePhoto = self.current.profilePhoto
+                                            let savedProfilePhotoLoaded = self.current.profilePhotoLoaded
+                                            let sessionStore = SessionStore(base: rawStore)
+                                            self.current.store = sessionStore
+                                            self.current.dataKeys = nil
+                                            self.current.cachedAccountKey = nil
+                                            self.current.prekeyCache = [:]
+                                            self.current.trust = [:]
+                                            self.current.lastSettings = nil
+                                            self.current.profilePhoto = nil
+                                            self.current.profilePhotoLoaded = false
+                                            defer {
+                                                sessionStore.lease.revoke()
+                                                sessionStore.close()
+                                                if self.current.key == captureKey {
+                                                    self.current.store = savedStore
+                                                    self.current.token = savedToken
+                                                    self.current.deviceKey = savedDeviceKey
+                                                    self.current.own = savedOwn
+                                                    self.current.dataKeys = savedDataKeys
+                                                    self.current.cachedAccountKey = savedAccountKey
+                                                    self.current.prekeyCache = savedPrekeyCache
+                                                    self.current.trust = savedTrust
+                                                    self.current.lastSettings = savedLastSettings
+                                                    self.current.profilePhoto = savedProfilePhoto
+                                                    self.current.profilePhotoLoaded = savedProfilePhotoLoaded
+                                                }
+                                            }
+                                            do {
+                                                captured = try await MessagesEngine.$bound.withValue(captureKey) {
+                                                    if self.current.trust[oldAccount] == nil {
+                                                        _ = await self.pin(of: oldAccount)
+                                                    }
+                                                    return try await self.accountDataLeftovers(strict: true)
+                                                }
+                                            } catch {
+                                                throw MessagesError.server(code: "keychain")
+                                            }
+                                        } else {
+                                            rawStore.close()
+                                            Self.logSwitchSkippedLeftoversCapture(reason: "store_unattributed")
+                                        }
+                                    }
+                                }
+                            } else {
+                                if self.current.store != nil,
+                                   let oldAccount = ID16(uuidString: oldStored.accountID),
+                                   self.current.trust[oldAccount] == nil
+                                {
+                                    _ = await self.pin(of: oldAccount)
+                                }
+                                do {
+                                    captured = try await self.accountDataLeftovers(strict: true)
+                                } catch {
+                                    throw MessagesError.server(code: "keychain")
+                                }
                             }
                             guard self.current.key == expectedKey, self.current.live else {
                                 if self.pendingSwitch?.originKey == expectedKey { self.pendingSwitch = nil }
@@ -2625,10 +2721,27 @@ extension MessagesEngine {
         if storeOpenUnreadable || deviceKeyUnreadable {
             throw MessagesError.server(code: "keychain")
         }
-        guard let store, let own else {
+        guard let store else {
             return nil
         }
-        let account = own.account
+        let account: ID16
+        if let own {
+            account = own.account
+        } else {
+            guard let stored = session, let sessionAccount = ID16(uuidString: stored.accountID) else {
+                return nil
+            }
+            let storeAccountID = try await store.read { db in
+                try Row.fetchOne(db, sql: "SELECT account_id FROM account WHERE id = 1")
+                    .flatMap { $0["account_id"] as String? }
+            }
+            guard let storeAccountID, ID16(uuidString: storeAccountID) == sessionAccount else {
+                let reason: StaticString = storeAccountID == nil ? "store_account_missing" : "store_account_mismatch"
+                Self.log.error("messages.leftovers skipped capture reason=\(reason, privacy: .public)")
+                return nil
+            }
+            account = sessionAccount
+        }
         // A throw from readOwnAccountKey is a key that can still arrive; nil or a replaced key cannot.
         let readKey = try readOwnAccountKey(account)
         let usableKey: AccountKey?
@@ -2923,9 +3036,114 @@ extension MessagesEngine {
         return try JSONDecoder().decode(SignOutLeftovers.self, from: data)
     }
 
+    private func laterLeftoversURL(_ account: ID16) -> URL? {
+        config.directory?.appending(path: "later-\(account.hex).json")
+    }
+
+    /// Cheap check for a per-account send-later file (one stat on disk, or one lookup in memory).
+    func hasLaterLeftovers(_ account: ID16) -> Bool {
+        guard let url = laterLeftoversURL(account) else {
+            return memoryLaterLeftovers[account.hex] != nil
+        }
+        if case .absent = FileRead.stat(at: url) {
+            return false
+        }
+        return true
+    }
+
+    func readLaterLeftovers(_ account: ID16) throws -> SignOutLeftovers? {
+        if let url = laterLeftoversURL(account) {
+            return try FileRead.decode(SignOutLeftovers.self, at: url).valueOrAbsent()
+        }
+        guard let data = memoryLaterLeftovers[account.hex] else { return nil }
+        return try JSONDecoder().decode(SignOutLeftovers.self, from: data)
+    }
+
+    /// Writes or removes `account`'s send-later file durably (nil or empty removes).
+    func saveLaterLeftovers(_ left: SignOutLeftovers?, account: ID16) throws {
+        let data: Data?
+        if let left, !left.isEmpty {
+            data = try JSONEncoder().encode(left)
+        } else {
+            data = nil
+        }
+        guard let url = laterLeftoversURL(account) else {
+            memoryLaterLeftovers[account.hex] = data
+            return
+        }
+        guard let data else {
+            try FileRead.removeIfPresent(at: url)
+            return
+        }
+        try DurableFile.publish(data, at: url)
+    }
+
+    /// Merges remaining sealed records and forgets for `account` into `later-<account>.json`
+    /// (existing first, deduplicated; never carries settings or profile; never merges a foreign
+    /// account's file) and writes durably. Throws if an existing file is unreadable or the write
+    /// fails.
+    func saveLaterLeftovers(merging incoming: SignOutLeftovers, account: ID16) throws {
+        guard Self.sameLeftoversAccount(incoming.account, account.uuidString) else {
+            throw SignOutLeftoversError.accountMismatch
+        }
+        let loadedExisting = try readLaterLeftovers(account)
+        let existing: SignOutLeftovers?
+        if let loadedExisting, !Self.sameLeftoversAccount(loadedExisting.account, account.uuidString) {
+            Self.logDroppedForeignLeftovers()
+            existing = nil
+        } else {
+            existing = loadedExisting
+        }
+        var combined = SignOutLeftovers(account: account.uuidString)
+        combined.accountKey = incoming.accountKey ?? existing?.accountKey
+        combined.listVersion = incoming.listVersion ?? existing?.listVersion
+
+        var seenRecords = Set<Data>()
+        var records: [SignOutLeftovers.SealedRecord] = []
+        for record in (existing?.records ?? []) where seenRecords.insert(record.id).inserted {
+            records.append(record)
+        }
+        for record in incoming.records where seenRecords.insert(record.id).inserted {
+            records.append(record)
+        }
+        combined.records = records
+
+        var seenForget = Set<Data>()
+        var forget: [Data] = []
+        for recordID in (existing?.forget ?? []) where seenForget.insert(recordID).inserted {
+            forget.append(recordID)
+        }
+        for recordID in incoming.forget where seenForget.insert(recordID).inserted {
+            forget.append(recordID)
+        }
+        combined.forget = forget
+
+        try saveLaterLeftovers(combined.isEmpty ? nil : combined, account: account)
+    }
+
+    /// Removes `account`'s send-later file when the account is deleted on this phone.
+    @discardableResult
+    func removeLaterLeftovers(for account: ID16) -> Bool {
+        guard let url = laterLeftoversURL(account) else {
+            memoryLaterLeftovers.removeValue(forKey: account.hex)
+            return true
+        }
+        do {
+            try FileRead.removeIfPresent(at: url)
+        } catch {
+            Self.logFailure("messages.deleteAccount", error)
+            return false
+        }
+        if case .absent = FileRead.stat(at: url) {
+            return true
+        }
+        return false
+    }
+
     /// Removes `signout-<hex>.json` leftovers files whose token id is not in `keeping`. Best effort
     /// with logging; only called at boot once the pending list, `.signOutToken` items, `.session`
-    /// item, and reset-proof vault are all readable.
+    /// item, and reset-proof vault are all readable. Never touches per-account `later-<hex>.json`
+    /// files (they wait for the account's next bound session here).
     func sweepOrphanLeftovers(keeping: Set<ID16>) {
         guard let directory = config.directory else {
             for hex in Array(memoryLeftovers.keys) {
@@ -3021,14 +3239,60 @@ extension MessagesEngine {
         if let sessionItemID {
             keeping.insert(sessionItemID)
         }
+        if let storedTokenID = current.stored?.tokenID.flatMap(Hex.decode).flatMap(ID16.init) {
+            keeping.insert(storedTokenID)
+        }
         sweepOrphanLeftovers(keeping: keeping)
     }
 
+    /// Outcome of flushing a `SignOutLeftovers` batch with a session token.
+    enum LeftoversFlushOutcome: Equatable, Sendable {
+        /// Nothing is left to try (sent, or refused for good).
+        case done
+        /// An answer was missing or transient; unsent items remain in `left` for the next try.
+        case retry
+        /// The token is not bound to a device (403 `device_required`); stopped at once with all
+        /// unsent items still in `left`.
+        case unbound
+        /// The session token has ended on the server (401); stopped at once with all unsent items
+        /// still in `left`.
+        case sessionEnded
+    }
+
     /// Sends a sign-out's leftovers with its token, forgets first. True when nothing is left to
-    /// try (sent, or refused for good); false when an answer was missing, with what went taken
-    /// off `left`.
+    /// try (sent, refused for good, or the session ended); false when an answer was missing or the
+    /// token is unbound, with what went taken off `left`.
     func flushLeftovers(_ left: inout SignOutLeftovers, token: String, key held: AccountKey? = nil) async -> Bool {
-        guard let account = ID16(uuidString: left.account) else { return true }
+        switch await flushLeftoversOutcome(&left, token: token, key: held) {
+        case .done:
+            return true
+        case .sessionEnded:
+            left.records = []
+            left.forget = []
+            left.settings = []
+            left.settingsKnown = nil
+            left.profile = nil
+            return true
+        case .retry, .unbound:
+            return false
+        }
+    }
+
+    /// Sends a sign-out's leftovers with its token, forgets first, distinguishing a bound-session
+    /// requirement (403 `device_required`) and an ended session (401) from transient failures and
+    /// final refusals.
+    func flushLeftoversOutcome(
+        _ left: inout SignOutLeftovers,
+        token: String,
+        key held: AccountKey? = nil
+    ) async -> LeftoversFlushOutcome {
+        guard let account = ID16(uuidString: left.account) else { return .done }
+        func isSessionEnded(_ error: APIError) -> Bool {
+            error.status == 401
+        }
+        func isUnbound(_ error: APIError) -> Bool {
+            error.status == 403 && error.code == "device_required"
+        }
         // Only a final refusal lets anything go: a 4xx other than a timeout (408), an update this
         // build needs (426) or a rate limit (429). No answer, a 5xx, or an answer that could not
         // be read or sent (status 0) is no verdict, and everything waits for the next try
@@ -3045,14 +3309,14 @@ extension MessagesEngine {
         } else if let made = left.accountKey.flatMap(Bytes32.init) {
             // Gone from this phone: the account replaced it, or it was a key a scan brought,
             // which left with Sign Out. What is sealed already may still go (below).
-            do { key = try accountKeyMatching(made, account: account) } catch { return false } // locked: the next try
+            do { key = try accountKeyMatching(made, account: account) } catch { return .retry } // locked: the next try
         } else {
             let own: AccountKey?
-            do { own = try readOwnAccountKey(account) } catch { return false } // locked: the next try
-            guard let own else { return true }
+            do { own = try readOwnAccountKey(account) } catch { return .retry } // locked: the next try
+            guard let own else { return .done }
             key = own
         }
-        guard let made = key?.publicKey ?? left.accountKey.flatMap(Bytes32.init) else { return true }
+        guard let made = key?.publicKey ?? left.accountKey.flatMap(Bytes32.init) else { return .done }
         // Settings are sealed as they go: without the key they cannot be.
         if key == nil {
             left.settings = []
@@ -3074,7 +3338,7 @@ extension MessagesEngine {
                     } catch {
                         // A device list that could not be parsed is not proof the key was replaced:
                         // keep settings and profile for the next try.
-                        return false
+                        return .retry
                     }
                 } else {
                     head = nil
@@ -3085,7 +3349,7 @@ extension MessagesEngine {
                 if let head, head.isSignedByOwnKey, head.list.accountID == account, head.list.accountKey != made,
                    let seen = left.listVersion, head.list.version <= seen
                 {
-                    return false
+                    return .retry
                 }
                 if head.map({ !$0.isSignedByOwnKey || $0.list.accountID != account || $0.list.accountKey != made }) ?? true {
                     left.settings = []
@@ -3093,7 +3357,9 @@ extension MessagesEngine {
                     left.profile = nil
                 }
             } catch {
-                if later(error) { return false }
+                if isSessionEnded(error) { return .sessionEnded }
+                if isUnbound(error) { return .unbound }
+                if later(error) { return .retry }
                 left.settings = []
                 left.settingsKnown = nil
                 left.profile = nil
@@ -3105,7 +3371,9 @@ extension MessagesEngine {
                 try await api.run("POST", "/v1/history/forget", token: token, body: HistoryWire.Forget(ids: chunk.map { Wire.B64($0) }))
                 left.forget.removeFirst(chunk.count)
             } catch {
-                if later(error) { return false }
+                if isSessionEnded(error) { return .sessionEnded }
+                if isUnbound(error) { return .unbound }
+                if later(error) { return .retry }
                 left.forget = []
             }
         }
@@ -3127,7 +3395,9 @@ extension MessagesEngine {
                 )
                 left.records.removeFirst(chunk.count)
             } catch {
-                if later(error) { return false }
+                if isSessionEnded(error) { return .sessionEnded }
+                if isUnbound(error) { return .unbound }
+                if later(error) { return .retry }
                 left.records = []
             }
         }
@@ -3140,13 +3410,15 @@ extension MessagesEngine {
             rounds: for _ in 0..<3 {
                 switch await settingsRound(pending: left.settings, known: known, keys: keys, token: token, receiptsOff: false) {
                 case .conflict: continue
-                case .failed(let error) where later(error): return false
+                case .failed(let error) where isSessionEnded(error): return .sessionEnded
+                case .failed(let error) where isUnbound(error): return .unbound
+                case .failed(let error) where later(error): return .retry
                 default:
                     settled = true
                     break rounds
                 }
             }
-            guard settled else { return false }
+            guard settled else { return .retry }
             left.settings = []
             left.settingsKnown = nil
         }
@@ -3162,15 +3434,17 @@ extension MessagesEngine {
                     break rounds
                 } catch {
                     if error.code == "revision_conflict" { continue }
-                    if later(error) { return false }
+                    if isSessionEnded(error) { return .sessionEnded }
+                    if isUnbound(error) { return .unbound }
+                    if later(error) { return .retry }
                     settled = true
                     break rounds
                 }
             }
-            guard settled else { return false }
+            guard settled else { return .retry }
             left.profile = nil
         }
-        return true
+        return .done
     }
 
     /// Reads the pending sign-out list.
@@ -4305,6 +4579,9 @@ extension MessagesEngine {
                 throw CocoaError(.fileWriteUnknown)
             }
             if !pendingDeleteAccounts.isEmpty {
+                for account in pendingDeleteAccounts {
+                    _ = removeLaterLeftovers(for: account)
+                }
                 var deletes = try readPendingDeletes()
                 var changed = false
                 for account in pendingDeleteAccounts {
@@ -4325,6 +4602,7 @@ extension MessagesEngine {
 
         case .deleteEverything(let account, let scope):
             if let eraseErr = driver.eraseError(), Self.isCountdownLockTimeout(eraseErr) { return }
+            _ = removeLaterLeftovers(for: account)
             let effectiveScope: AccountLifecycle.DeletionScope =
                 (scope == .wholeVault && (current.stored == nil || current.stored?.accountID == account.uuidString))
                 ? .wholeVault
@@ -4644,13 +4922,57 @@ extension MessagesEngine {
                         Self.logFailure("messages.pendingSignOut", error)
                     }
                 } else {
-                    let sent = await flushLeftovers(&left, token: encoded)
-                    do {
-                        try saveLeftovers(sent ? nil : left, id: ticket.id)
-                    } catch {
-                        Self.logFailure("messages.pendingSignOut", error)
+                    switch await flushLeftoversOutcome(&left, token: encoded) {
+                    case .done:
+                        do {
+                            try saveLeftovers(nil, id: ticket.id)
+                        } catch {
+                            Self.logFailure("messages.pendingSignOut", error)
+                        }
+                    case .sessionEnded:
+                        left.records = []
+                        left.forget = []
+                        left.settings = []
+                        left.settingsKnown = nil
+                        left.profile = nil
+                        do {
+                            try saveLeftovers(nil, id: ticket.id)
+                        } catch {
+                            Self.logFailure("messages.pendingSignOut", error)
+                        }
+                    case .retry:
+                        do {
+                            try saveLeftovers(left, id: ticket.id)
+                        } catch {
+                            Self.logFailure("messages.pendingSignOut", error)
+                        }
+                        return nil
+                    case .unbound:
+                        // Unbound session: settings and profile from a switch/Sign Out capture
+                        // would be stale by the time a later session sends them; carry only the
+                        // remaining sealed records and forgets into `later-<account>.json`
+                        // durably before removing the token's leftovers file.
+                        if !left.settings.isEmpty || left.profile != nil {
+                            Self.log.error("messages.leftovers dropped settings/profile on unbound session")
+                            left.settings = []
+                            left.settingsKnown = nil
+                            left.profile = nil
+                            left.liveOwned = nil
+                        }
+                        if !left.isEmpty {
+                            do {
+                                try saveLaterLeftovers(merging: left, account: knownTokenAccount)
+                            } catch {
+                                Self.logFailure("messages.pendingSignOut", error)
+                                return nil
+                            }
+                        }
+                        do {
+                            try saveLeftovers(nil, id: ticket.id)
+                        } catch {
+                            Self.logFailure("messages.pendingSignOut", error)
+                        }
                     }
-                    guard sent else { return nil }
                 }
             } else {
                 Self.logUnprovenOwnerLeftovers()
@@ -5390,6 +5712,7 @@ extension MessagesEngine {
         let fresh = replaceSession(.erase)
         countdownWorkLive = false
         if deleteAccountKey, let account {
+            _ = removeLaterLeftovers(for: account)
             lastDeletedSession = (account, erasingKey)
             vaultGeneration += 1
             liveTokens.removeAll()

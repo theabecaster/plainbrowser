@@ -16997,9 +16997,12 @@ that owns them (the remembered pending sign-out's token, or the live session's o
 next history flush). A store whose `account` row does not match this phone's signed-in session and
 device key is erased without capture, because no token this phone holds may send those rows. A
 confirmed account switch whose session file cannot be tied to the Keychain token erases without
-capture for the same reason, so the switch is never blocked forever. Pinned by
-`aStoreOfAnotherAccountIsErasedWithoutLeftovers` and
-`aSwitchWithAnUnprovenSessionFileGoesOnWithoutCapture`.
+capture for the same reason, so the switch is never blocked forever. Damaged-ledger recovery whose
+Keychain token cannot be proven to be `session.json`'s goes on the same way: it skips the capture,
+keeps any leftovers file, logs one public line and never sends those rows. Pinned by
+`aStoreOfAnotherAccountIsErasedWithoutLeftovers`,
+`aSwitchWithAnUnprovenSessionFileGoesOnWithoutCapture`, and
+`aRecoveryNeverSendsRowsWithAnotherAccountsToken`.
 
 ## An erase never runs before unsent history is saved; a missing key never blocks forever (owner, 2026-12-14, signout-leftovers-lifecycle)
 
@@ -17011,7 +17014,12 @@ kept. A switch keeps the old token pending only when there is something to carry
 key is split by whether it can still arrive: a throw from `readOwnAccountKey` (locked, transient)
 fails the switch with the retryable error or defers recovery; nil, or a key the account's list
 replaced, lets them go on with one public log line, because those rows were never sendable from
-this phone (owner: a switch must never be blocked forever).
+this phone (owner: a switch must never be blocked forever). Rows captured under a session that is
+not bound to a device (an enrolment that failed) are kept on the phone in a per-account file and
+sent with that account's next bound session here, never with another account's token, and the
+switch is never refused for them (owner, 2026-12-14). A switch whose store is closed (a relaunch
+after a failed enrolment) opens it for the capture only; a store it cannot open or attribute is
+erased without capture, so the switch is never refused (owner, 2026-12-14).
 
 ## Switch to Tab closes the empty tab it started from (2026-12-14)
 

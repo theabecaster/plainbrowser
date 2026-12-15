@@ -1148,7 +1148,8 @@ actor FakeServer: MessagesTransport {
             guard let p = settings[session.name] else { return (200, ["revision": 0, "blob": NSNull()]) }
             return (200, ["revision": p.revision, "blob": Base64URL.encode(p.blob)])
         case ("PUT", "account") where path == "/v1/account/settings":
-            guard session.device != nil, let base = (body["base"] as? NSNumber)?.uint64Value,
+            guard session.device != nil else { return error(403, "device_required") }
+            guard let base = (body["base"] as? NSNumber)?.uint64Value,
                   let blob = (body["blob"] as? String).flatMap(Base64URL.decode), blob.count >= 45, blob.count <= 65_536, blob.first == 1
             else { return error(400, "malformed") }
             let current = settings[session.name]?.revision ?? 0
@@ -1161,7 +1162,7 @@ actor FakeServer: MessagesTransport {
             publish("settings", ["revision": current + 1], to: otherDevices(of: session.name, except: session.device))
             return (200, ["revision": current + 1])
         case ("POST", "history") where path == "/v1/history/records":
-            guard session.device != nil else { return error(400, "malformed") }
+            guard session.device != nil else { return error(403, "device_required") }
             if (request.httpBody?.count ?? 0) > 4 << 20 { return error(413, "too_large") }
             guard let list = body["records"] as? [[String: Any]], !list.isEmpty, list.count <= 100 else {
                 return error(400, "malformed")
@@ -1191,7 +1192,8 @@ actor FakeServer: MessagesTransport {
             }
             return (200, ["records": Array(page), "head": historyHeads[session.name] ?? 0, "floor": historyFloors[session.name] ?? 0])
         case ("POST", "history") where path == "/v1/history/forget":
-            guard session.device != nil, let ids = (body["ids"] as? [String])?.compactMap(Base64URL.decode), !ids.isEmpty else {
+            guard session.device != nil else { return error(403, "device_required") }
+            guard let ids = (body["ids"] as? [String])?.compactMap(Base64URL.decode), !ids.isEmpty else {
                 return error(400, "malformed")
             }
             // The server's forgotten-id budget is spent: nothing is forgotten (api §4C, 507).

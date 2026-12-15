@@ -538,13 +538,21 @@ for row in $rows; do
   xcb_rc=0
   recorders=()
   if (( record )) && (( warmup_rc != 124 )); then
-    # Every screen of the Duo (its displays' ids in `simctl io enumerate`), else the one screen.
+    # A device records one screen at a time. The Duo: the screen the row is on, from its ports
+    # in `simctl io enumerate` (a "Display class: 0" port each; the inner one the wider), else
+    # the default screen.
     displays=("")
     if [[ $type == iPhone-Duo ]]; then
-      ids=$({ with_timeout 60 xcrun simctl io $udid enumerate 2>/dev/null \
-        | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' | grep -v $udid; } || true)
-      displays=(${(u)${(f)ids}})
-      (( ${#displays} )) || displays=("")
+      with_timeout 60 xcrun simctl io $udid enumerate >$dir/displays.txt 2>&1 || true
+      pick=$(awk -v open=$([[ $screen == Open* ]] && print 1 || print 0) 'BEGIN { RS = ""; best = ""; }
+        /Display class: 0/ {
+          if (!match($0, /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/)) next
+          id = substr($0, RSTART, RLENGTH); w = 0
+          if (match(tolower($0), /width[^0-9]*[0-9]+/)) { s = substr(tolower($0), RSTART, RLENGTH); gsub(/[^0-9]/, "", s); w = s + 0 }
+          if (best == "" || (open && w > bw) || (!open && w < bw)) { best = id; bw = w }
+        }
+        END { print best }' $dir/displays.txt 2>/dev/null || true)
+      [[ -n $pick ]] && displays=($pick)
     fi
     n=0
     for display in "${displays[@]}"; do

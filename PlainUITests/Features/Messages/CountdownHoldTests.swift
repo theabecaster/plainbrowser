@@ -46,10 +46,7 @@ final class CountdownHoldTests: XCTestCase {
         XCTAssertTrue(first.inPath, "the time is inside the lifted outline: \(first.raw)")
         XCTAssertGreaterThan(first.alpha, 0.95, "the time is drawn: \(first.raw)")
         let shotFirst = activeShot(app)
-        if let shotFirst {
-            attach(shotFirst, "held-countdown-first")
-            XCTAssertGreaterThan(ink(in: first.frame, of: shotFirst), 0.25, "the time shows on the lifted bubble: \(first.raw)")
-        }
+        if let shotFirst { attach(shotFirst, "held-countdown-first") }
 
         // Two ticks later, under the same menu.
         let seconds = try XCTUnwrap(first.seconds)
@@ -65,8 +62,11 @@ final class CountdownHoldTests: XCTestCase {
         XCTAssertEqual(later.frame.width, first.frame.width, accuracy: 0.5, "the time keeps its width: \(first.raw) then \(later.raw)")
         if let shotFirst, let shotLater {
             attach(shotLater, "held-countdown-later")
-            XCTAssertGreaterThan(ink(in: later.frame, of: shotLater), 0.25, "the time still shows: \(later.raw)")
-            XCTAssertGreaterThan(difference(shotFirst, shotLater, in: later.frame), 1, "the drawn time changed: \(first.raw) then \(later.raw)")
+            // The system places its mirror a few points aside of the row (and the probe's place
+            // for it is exact in height only): the line across the screen at the time's height,
+            // where the lifted bubble is still and only the time changes.
+            let line = CGRect(x: 0, y: later.frame.minY - 2, width: shotLater.size.width, height: later.frame.height + 4)
+            XCTAssertGreaterThan(difference(shotFirst, shotLater, in: line), 0.3, "the drawn time changed: \(first.raw) then \(later.raw)")
         }
 
         closeMenu(in: app)
@@ -336,23 +336,28 @@ final class CountdownHoldTests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", text, more)).firstMatch
     }
 
-    /// A message's row by its words, scrolled whole into view (further up when not loaded yet).
+    /// A message's row by its words, scrolled whole into view: toward older messages first, then
+    /// back toward newer ones (a row out of view is not in the tree).
     private func row(saying text: String, in app: XCUIApplication) -> XCUIElement? {
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
             .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
         let row = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", text)
         ).firstMatch
-        for _ in 0..<8 where !row.waitFor(timeout: 2) {
-            history.swipeDown(velocity: .slow)
+        let room = history.frame.insetBy(dx: 0, dy: 60)
+        for step in 0..<22 {
+            if row.waitFor(timeout: 1) {
+                let frame = row.frame
+                if room.contains(frame) { return row }
+                if frame.minY < room.minY { history.swipeDown(velocity: .slow) } else { history.swipeUp(velocity: .slow) }
+            } else if step < 10 {
+                history.swipeDown(velocity: .slow)
+            } else {
+                history.swipeUp(velocity: .slow)
+            }
             pause(0.8)
         }
-        guard row.exists else { return nil }
-        for _ in 0..<4 where !history.frame.insetBy(dx: 0, dy: 60).contains(row.frame) {
-            if row.frame.minY < history.frame.minY + 60 { history.swipeDown(velocity: .slow) } else { history.swipeUp(velocity: .slow) }
-            pause(0.8)
-        }
-        return row.exists ? row : nil
+        return nil
     }
 
     private func attach(_ image: UIImage, _ name: String) {

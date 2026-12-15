@@ -72,6 +72,16 @@ type SmokeEvent struct {
 	Seq     int64    `json:"seq"`
 }
 
+// smokeServerAllowed: the dev server, or a local one (tests); never
+// production or any other host.
+func smokeServerAllowed(s string) bool {
+	switch strings.TrimRight(s, "/") {
+	case "https://api.dev.plainbrowser.com":
+		return true
+	}
+	return strings.HasPrefix(s, "http://127.0.0.1:") || strings.HasPrefix(s, "http://localhost:")
+}
+
 // countdownKey is MessagesCore's CountdownBody.key and the server's
 // countdowns.Key: base64url(SHA-256(label ‖ conversation ‖ sender ‖
 // client)[0:16]), the label its length byte then its ASCII.
@@ -131,6 +141,7 @@ type smoke struct {
 	person proto.ID
 	dm     proto.ID
 	out    map[string]any
+	err    error
 }
 
 func smokeMain(args []string) int {
@@ -148,8 +159,8 @@ func smokeMain(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: plain-friends smoke [flags] setup|say|countdown|cancel|unsend|answer|wait-answer|poll")
 		return 2
 	}
-	if strings.Contains(*server, "api.plainbrowser.com") {
-		fmt.Fprintln(os.Stderr, "smoke: the dev server only")
+	if !smokeServerAllowed(*server) {
+		fmt.Fprintln(os.Stderr, "smoke: the dev server only (https://api.dev.plainbrowser.com, or a local one)")
 		return 2
 	}
 	if *to == "" {
@@ -172,11 +183,18 @@ func smokeMain(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	f.devSignIn = "smoke_" + *name
+	f.devSignIn, f.display = "smoke_"+*name, "Phone Smoke"
 	f.log = log.New(os.Stderr, "[smoke] ", log.LstdFlags)
-	f.c.HTTP = &http.Client{Timeout: 30 * time.Second}
+	// No redirect is followed: the secret and the session go to the dev
+	// server only.
+	f.c.HTTP = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
 	s := &smoke{f: f, to: strings.TrimPrefix(*to, "@"), out: map[string]any{"cmd": cmd}}
 	code := s.run(ctx, cmd, rest, *handle)
+	if s.err != nil {
+		f.dropDeadSession(s.err) // a session the server ended: the next run signs in again
+	}
 	if err := f.st.save(); err != nil {
 		fmt.Fprintln(os.Stderr, "save:", err)
 		code = 1
@@ -191,6 +209,7 @@ func smokeMain(args []string) int {
 }
 
 func (s *smoke) fail(err error) int {
+	s.err = err
 	s.out["error"] = err.Error()
 	return 1
 }
@@ -213,8 +232,12 @@ func (s *smoke) run(ctx context.Context, cmd string, args []string, handle strin
 	minutes := fs.Int("min", 2, "countdown length in minutes (1 to 240)")
 	answer := fs.String("answer", "in", "in, late or out")
 	timeout := fs.Int("timeout", 60, "seconds to wait")
+	key := fs.String("key", "", "cancel, unsend: act only when our countdown has this key")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if *key != "" && (s.conv().Ours == nil || s.conv().Ours.Key != *key) {
+		return s.fail(fmt.Errorf("our countdown is not %s", *key))
 	}
 	switch cmd {
 	case "say":
@@ -406,8 +429,13 @@ func (s *smoke) need(ctx context.Context) error {
 
 func (s *smoke) sent(client proto.ID, seq int64, res *api.SendResult) {
 	s.out["client"], s.out["seq"], s.out["at_ms"] = client.String(), seq, proto.V7Millis(client)
-	if res != nil && res.Countdown != "" {
-		s.out["countdown"] = res.Countdown
+	if res != nil {
+		if res.Countdown != "" {
+			s.out["countdown"] = res.Countdown
+		}
+		if res.AcceptedAt != 0 {
+			s.out["accepted_at_ms"] = res.AcceptedAt
+		}
 	}
 }
 

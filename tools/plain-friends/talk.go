@@ -61,8 +61,6 @@ var personas = map[string]Persona{
 	// Plain Team, review mode's one friend: only its profile name is used here;
 	// its words are in reviewreplies.go.
 	"team": {Display: "Plain Team"},
-	// The phone smoke's sender (smoke.go): only its profile name is used.
-	"phone": {Display: "Phone Smoke"},
 	"kai": {
 		Greet: []string{"hello hello", "hey 🙂", "oh hey"},
 		Ask:   []string{"good question", "yes", "maybe later?", "let's see"},

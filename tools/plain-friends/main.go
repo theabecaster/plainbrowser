@@ -85,6 +85,9 @@ type Friend struct {
 	// devSignIn, when set, is the dev sign-in name in place of
 	// "friend_<name>" (the phone smoke's sender, smoke.go).
 	devSignIn string
+	// display, when set, is the profile name in place of the persona's
+	// (the phone smoke's sender: "Phone Smoke").
+	display string
 }
 
 func (f *Friend) logf(format string, args ...any) { f.log.Printf(format, args...) }

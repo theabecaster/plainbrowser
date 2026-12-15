@@ -402,6 +402,8 @@ type Bundle struct {
 type SendResult struct {
 	Seq       int64 `json:"seq"`
 	Duplicate bool  `json:"duplicate"`
+	// AcceptedAt is the server's accept time (ms).
+	AcceptedAt int64 `json:"accepted_at"`
 	// Countdown is "accepted" or "skipped" when the bundle carried a
 	// countdown member, else "".
 	Countdown string `json:"countdown"`

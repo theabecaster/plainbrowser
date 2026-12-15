@@ -305,6 +305,10 @@ func (f *Friend) createDM(ctx context.Context, other proto.ID) (proto.ID, error)
 	cs := f.conv(id)
 	cs.Chain, cs.Seqs, cs.Kind, cs.Members = []proto.State{*next}, []int64{0}, next.Kind, next.Members
 	seq, err := f.c.PostCommit(ctx, id, cb, sig, nil)
+	if err != nil {
+		delete(f.st.Convs, id) // never keep a chain the server did not take
+		return id, err
+	}
 	cs.Seqs[0] = seq
-	return id, err
+	return id, nil
 }

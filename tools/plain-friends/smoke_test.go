@@ -89,3 +89,20 @@ func TestSmokeBundleMembers(t *testing.T) {
 		t.Fatalf("members: %s", b)
 	}
 }
+
+func TestSmokeServerAllowed(t *testing.T) {
+	for s, want := range map[string]bool{
+		"https://api.dev.plainbrowser.com":      true,
+		"https://api.dev.plainbrowser.com/":     true,
+		"http://127.0.0.1:8080":                 true,
+		"https://api.plainbrowser.com":          false,
+		"https://API.plainbrowser.com":          false,
+		"https://api.dev.plainbrowser.com.evil": false,
+		"http://api.dev.plainbrowser.com":       false,
+		"https://example.com":                   false,
+	} {
+		if got := smokeServerAllowed(s); got != want {
+			t.Errorf("%s: %v", s, got)
+		}
+	}
+}

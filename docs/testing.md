@@ -277,10 +277,12 @@ a build that does not touch Messages, and it does not replace the tiers.
   server and Plain holds exactly one Live Activity card for it; D, a second countdown while it
   runs is skipped (one running countdown per chat) and there is still one card; C, with Plain Dev
   terminated, the cancel reaches the extension (a decrypted banner or a new extension process);
-  E, no crash log of Plain Dev or its extensions since the start.
-- **`--tap-in`** (one tap per run: "I'm In" on the countdown when the script asks): R, the
-  reminder is armed and its verification record written; C2, after the cancel the reminder is gone
-  and has not rung past the end. Without it both are NOT OBSERVABLE: a recipient gets a reminder
+  E, no crash log of Plain Dev or its extensions since the start. D and C run only when B started;
+  a step whose Plain Dev cannot be confirmed terminated is a FAIL.
+- **`--tap-in`** (one tap per run: "I'm In" on the countdown when the script asks; the countdown
+  is then 4 minutes): R, Plain's record shows the reminder armed and its verification record
+  written; C2, past the end Plain's record holds no reminder (armed or rung is a FAIL). Whether a
+  banner rang is seen only on the screenshot (`C-after-end.png`). Without it both are NOT OBSERVABLE: a recipient gets a reminder
   only after answering In or Late, which no script can do for the phone's account.
 - **What it cannot see.** The App Group: on iOS 27, devicectl reads only `Library/` of an App
   Group container, so `countdowns.json`, `countdowns/nse/marks/` and `nse/verify/` are out of reach;

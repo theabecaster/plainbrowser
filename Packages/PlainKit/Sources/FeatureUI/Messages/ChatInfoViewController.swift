@@ -3911,6 +3911,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let y = max(pin, top)
         tabsBar.frame = CGRect(x: 0, y: y, width: collectionView.bounds.width, height: ChatGalleryTabsBar.height)
         tabsBar.setStuck(y > pin + 0.5)
+        if tabsBar.isHeading { alignHeading() }
+    }
+
+    /// The one kind's heading starts where the gallery's month headers do: read from a header on
+    /// screen (its text's own frame), so both follow the list's one inset on every width.
+    private func alignHeading() {
+        for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
+            guard let header = collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: indexPath)
+                    as? UICollectionViewListCell,
+                  let text = (header.contentView as? UIListContentView)?.textLayoutGuide else { continue }
+            tabsBar.headingLeading = text.layoutFrame.minX + header.contentView.convert(CGPoint.zero, to: tabsBar).x
+            return
+        }
     }
 
     /// Info's first height ends one row of tiles under the tabs (lead's review, 2026-12-10).
@@ -6832,7 +6845,13 @@ final class ChatGalleryTabsBar: UIView {
     private let control = UISegmentedControl(items: ChatGalleryTab.allCases.map(MessagesWording.galleryTab))
     private let heading = UIListContentView(configuration: ChatInfoViewController.headerContent(title: nil, mediaLeading: false))
     /// One kind alone: the heading shows, not the switcher.
-    var isHeadingForTest: Bool { !heading.isHidden && control.isHidden }
+    var isHeading: Bool { !heading.isHidden && control.isHidden }
+    var isHeadingForTest: Bool { isHeading }
+    /// Where the heading's text starts: the month headers' text (`alignHeading`); until one has
+    /// been on screen, the switcher's inset.
+    var headingLeading: CGFloat? {
+        didSet { if headingLeading != oldValue { setNeedsLayout() } }
+    }
     private let hairline = UIView()
     private let ground = UIView()
 
@@ -6878,7 +6897,10 @@ final class ChatGalleryTabsBar: UIView {
             CGSize(width: bounds.width - inset * 2, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
         ).height)
-        heading.frame = CGRect(x: inset, y: bounds.height - headingHeight, width: bounds.width - inset * 2, height: headingHeight)
+        // The text starts at `headingLeading`: the view sits there less its own leading margin.
+        let own = heading.textLayoutGuide?.layoutFrame.minX ?? heading.configuration.directionalLayoutMargins.leading
+        let leading = headingLeading.map { $0 - own } ?? inset
+        heading.frame = CGRect(x: leading, y: bounds.height - headingHeight, width: bounds.width - leading - inset, height: headingHeight)
         hairline.frame = CGRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5)
     }
 

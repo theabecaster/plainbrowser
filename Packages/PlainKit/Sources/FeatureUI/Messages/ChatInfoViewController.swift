@@ -51,9 +51,13 @@ protocol ChatGalleryHost: AnyObject {
     /// Which items `galleryNote` needs, worked out off the main thread: nil, every one. A
     /// requirement, so a call through `any ChatGalleryHost` reaches the host's own (review code-12).
     func galleryNoteFilter() -> ChatGalleryNoteFilter?
+    /// Delete for Me in the gallery committed: a reply to the message or an edit of it under way
+    /// in the chat's composer ends (Codex code-2).
+    func galleryDeleted(_ message: UUID)
 }
 
 extension ChatGalleryHost {
+    func galleryDeleted(_ message: UUID) {}
     /// The visit covers this item now.
     func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool { galleryCoverRule().isCovered(item) }
     func galleryNoteFilter() -> ChatGalleryNoteFilter? { nil }
@@ -5059,6 +5063,32 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         controller.markGone(items: [item.id], messages: [item.message], mark: .local(revision: revisionBefore))
                     }
                 }))
+            case .deleteForMe:
+                // As Undo Send leaves: the whole message goes, so every item of it leaves the tabs.
+                let element = UIAction(title: MessagesWording.deleteForMe, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
+                    guard let self else { return }
+                    // The account signed in at the tap, read before the gate may wait for a store
+                    // read: a switch meanwhile deletes nothing (Codex code-2).
+                    let account = self.model.removalAccount
+                    self.gate(id) { controller, item in
+                        Signposts.signposter.emitEvent(Signposts.messagesDeleteForMe, "gallery")
+                        let conversation = controller.conversation
+                        let revisionBefore = controller.model.galleryRevision(of: conversation)
+                        // Marked gone only once the deletion committed: one that failed leaves the
+                        // item as it was, usable (Codex code-1).
+                        Task { [weak controller] in
+                            guard let controller, await controller.model.deleteForMe(item.message, in: conversation, as: account),
+                                  controller.conversation == conversation else { return }
+                            controller.ingestRemovals(revoke: true)
+                            if !controller.goneSinceApplied.contains(item.id) {
+                                controller.markGone(items: [item.id], messages: [item.message], mark: .local(revision: revisionBefore))
+                            }
+                            controller.host?.galleryDeleted(item.message)
+                        }
+                    }
+                }
+                element.accessibilityIdentifier = "chat.gallery.deleteForMe"
+                last.append(element)
             }
         }
         return UIMenu(children: [top, middle, last].filter { !$0.isEmpty }.map { UIMenu(options: .displayInline, children: $0) })

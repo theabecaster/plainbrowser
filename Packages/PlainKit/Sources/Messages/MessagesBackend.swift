@@ -280,6 +280,10 @@ protocol MessagesBackend: Sendable {
     /// Returns true only when cancellation or durable deletion succeeded.
     @discardableResult
     func deleteLocallyOutcome(messageID: String, conversationID: String) async -> Bool
+    /// Delete for Me from a menu: as `deleteLocallyOutcome`, only while `account` (the tap's) is
+    /// still the one signed in, so a menu chosen before a switch never deletes from the next
+    /// account. True only when the deletion committed.
+    func deleteForMe(messageID: String, conversationID: String, account: String) async -> Bool
     /// Loads an attachment that waits for a tap (a large video, a file) or failed for the
     /// network; nothing for one already here or gone.
     func loadAttachment(messageID: String, index: Int, conversationID: String) async
@@ -347,6 +351,10 @@ extension MessagesBackend {
     func deleteLocallyOutcome(messageID: String, conversationID: String) async -> Bool {
         await deleteLocally(messageID: messageID, conversationID: conversationID)
         return true
+    }
+
+    func deleteForMe(messageID: String, conversationID: String, account: String) async -> Bool {
+        await deleteLocallyOutcome(messageID: messageID, conversationID: conversationID)
     }
 
     // Comment mentions (docs/research/comment-mentions-design.md). Defaults for a backend without

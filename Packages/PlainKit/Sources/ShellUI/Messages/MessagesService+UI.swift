@@ -817,6 +817,14 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
+    /// By its ids (an older gallery item is not in the loaded thread): the durable path, its
+    /// deletion record going to the account's other phones (offline, at the next upload).
+    func deleteForMe(_ message: UUID, in conversation: UUID, as account: UUID) async -> Bool {
+        await service.deleteForMe(
+            messageID: Self.string(message), conversationID: Self.string(conversation), account: account.uuidString.lowercased()
+        )
+    }
+
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
         guard let item = item(message, in: conversation) else { return }
         let mine = item.reactions.first { $0.includesMe }?.emoji

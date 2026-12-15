@@ -1139,6 +1139,15 @@ extension MessagesEngine {
         _ = await deleteLocallyOutcome(messageID: messageID, conversationID: conversationID)
     }
 
+    /// Delete for Me from a menu (delete-for-me-menus): bound to the account that was signed in
+    /// at the tap; another account signed in since deletes nothing.
+    func deleteForMe(messageID: String, conversationID: String, account: String) async -> Bool {
+        await withSession(orElse: false) {
+            guard isSignedIn(as: account) else { return false }
+            return await deleteLocallyOutcome(messageID: messageID, conversationID: conversationID)
+        }
+    }
+
     @discardableResult
     func deleteLocallyOutcome(messageID: String, conversationID: String) async -> Bool {
         await withSession(orElse: false) {

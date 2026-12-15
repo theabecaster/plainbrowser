@@ -303,6 +303,8 @@ nonisolated enum ChatGalleryRules {
     /// Chat, then what the chat offers for it.
     enum Action: Hashable, Sendable {
         case pin, unpin, showInChat, save, copyLink, share, undoSend
+        /// The item's message, from this account's phones only (the chat's Delete for Me).
+        case deleteForMe
     }
 
     static func actions(for item: ChatGalleryItem, now: Date = Date()) -> [Action] {
@@ -320,6 +322,40 @@ nonisolated enum ChatGalleryRules {
         }
         // The window as it is now: a menu opened long after the page was read offers no more.
         if item.isOwn, item.canUnsend, now.timeIntervalSince(item.date) < FixedChoices.messagesUnsendWindow { actions.append(.undoSend) }
+        // Every listed item is a message that is stored here (the gallery lists no unsent,
+        // deleted or covered one), so Delete for Me is always last, as in the chat's menu.
+        actions.append(.deleteForMe)
         return actions
+    }
+}
+
+/// The last section of a message's hold menu, what takes it away (docs/state-rules.md, "Message
+/// menu"; owner, 2026-12-11: "Delete for Me on delivered messages: yes, in the chat and the
+/// gallery"). A pure rule, so the menu's contents per state are tested without a screen.
+nonisolated enum ChatMessageMenuRules {
+    enum Removal: Hashable, Sendable {
+        /// The message never left (failed, or held for an accept): it goes from here, nothing to undo.
+        case delete
+        /// The user's own, within its 2 minutes: gone for everyone, a line stays in its place.
+        case undoSend
+        /// A message that left, the user's own or someone else's: gone from this account's
+        /// phones only (`MessagesService.deleteLocally`, record kind 4).
+        case deleteForMe
+    }
+
+    static func removals(for message: ChatMessage, now: Date = Date()) -> [Removal] {
+        // Held until the other person accepts the request: it has not left, so it can be taken
+        // back for as long as it waits (Undo Send's two minutes are for a message that went).
+        let held = message.isOwn && message.delivery == .waitingForAccept && message.notDeliveredTo.isEmpty
+        if message.delivery == .failed || held { return [.delete] }
+        var out: [Removal] = []
+        if message.canUnsend, message.isOwn, now.timeIntervalSince(message.date) < FixedChoices.messagesUnsendWindow {
+            out.append(.undoSend)
+        }
+        // A cover shows no message to act on; notices, waiting rows and key changes are the
+        // conversation's own lines; one still sending has not left yet.
+        guard message.kind == .message, !message.isCovered, !(message.isOwn && message.delivery == .sending) else { return out }
+        out.append(.deleteForMe)
+        return out
     }
 }

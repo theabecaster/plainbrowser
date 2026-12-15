@@ -113,18 +113,35 @@ import UIKit
     /// Pin or Unpin, Show in Chat, then what the chat offers; never Delete (lead's review, point 5).
     @Test func theMenuMirrorsTheChats() throws {
         let url = try #require(URL(string: "https://example.com/a"))
-        #expect(ChatGalleryRules.actions(for: Self.item("p", Self.photo())) == [.pin, .showInChat, .save, .share])
-        #expect(ChatGalleryRules.actions(for: Self.item("p", Self.photo(.remote), pinned: true)) == [.unpin, .showInChat])
-        #expect(ChatGalleryRules.actions(for: Self.item("l", .link(ChatGalleryLink(url: url)))) == [.pin, .showInChat, .copyLink, .share])
+        // Delete for Me is last on every item, the user's own and someone else's (owner, 2026-12-11).
+        #expect(ChatGalleryRules.actions(for: Self.item("p", Self.photo())) == [.pin, .showInChat, .save, .share, .deleteForMe])
+        #expect(ChatGalleryRules.actions(for: Self.item("p", Self.photo(.remote), pinned: true)) == [.unpin, .showInChat, .deleteForMe])
+        #expect(ChatGalleryRules.actions(for: Self.item("l", .link(ChatGalleryLink(url: url)))) == [.pin, .showInChat, .copyLink, .share, .deleteForMe])
         let file = ChatFile(name: "a.pdf", mimeType: "application/pdf", byteSize: 1, file: URL(fileURLWithPath: "/tmp/a.pdf"))
-        #expect(ChatGalleryRules.actions(for: Self.item("f", .file(file), own: true, unsend: true)) == [.pin, .showInChat, .share, .undoSend])
-        #expect(ChatGalleryRules.actions(for: Self.item("f", .file(file), own: false, unsend: true)) == [.pin, .showInChat, .share])
-        // Undo Send as the window is when the menu opens, not when the page was read.
+        // Both on an own item inside Undo Send's window: Undo Send first, then Delete for Me.
+        #expect(ChatGalleryRules.actions(for: Self.item("f", .file(file), own: true, unsend: true)) == [.pin, .showInChat, .share, .undoSend, .deleteForMe])
+        #expect(ChatGalleryRules.actions(for: Self.item("f", .file(file), own: false, unsend: true)) == [.pin, .showInChat, .share, .deleteForMe])
+        // Undo Send as the window is when the menu opens, not when the page was read; Delete for Me stays.
         let sent = Date()
         let own = Self.item("o", .file(file), date: sent, own: true, unsend: true)
-        #expect(ChatGalleryRules.actions(for: own, now: sent.addingTimeInterval(FixedChoices.messagesUnsendWindow + 1)) == [.pin, .showInChat, .share])
-        // A gone item can be unpinned, never pinned.
-        #expect(ChatGalleryRules.actions(for: Self.item("g", Self.photo(.unavailable))) == [.showInChat])
+        #expect(ChatGalleryRules.actions(for: own, now: sent.addingTimeInterval(FixedChoices.messagesUnsendWindow + 1)) == [.pin, .showInChat, .share, .deleteForMe])
+        // A gone item can be unpinned, never pinned; it can still be deleted.
+        #expect(ChatGalleryRules.actions(for: Self.item("g", Self.photo(.unavailable))) == [.showInChat, .deleteForMe])
+    }
+
+    /// Delete for Me in the made-up world: the item's message leaves every tab of the gallery and
+    /// the chat, at once.
+    @MainActor @Test func deleteForMeTakesTheItemOutOfTheGallery() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let crew = MessagesFixtureModel.GalleryConversation.crew
+        let first = try #require(await model.galleryPage(.media, in: crew, after: nil, includeHidden: false).items.first)
+        let revision = model.galleryRevision(of: crew)
+        #expect(await model.deleteForMe(first.message, in: crew, as: model.removalAccount))
+        #expect(model.galleryRevision(of: crew) != revision)
+        let after = await model.galleryPage(.media, in: crew, after: nil, includeHidden: false).items
+        #expect(!after.contains { $0.message == first.message })
+        // The gallery hears it as a removal, as it hears an Undo Send's.
+        #expect(model.galleryRemoved(in: crew, since: 0).messages.contains(first.message))
     }
 
     // MARK: The made-up world's gallery

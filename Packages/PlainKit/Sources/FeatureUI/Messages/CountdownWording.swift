@@ -47,9 +47,9 @@ nonisolated public enum CountdownWording {
     /// whose countdown runs here and its time left, "Ana · 18:32 left" (their first name), or
     /// "18:32 left" when the name is not known yet.
     public static func othersRunning(name: String, remaining: TimeInterval) -> String {
-        let left = String(localized: "\(clock(remaining)) left")
+        let time = clock(remaining)
         let first = name.split(separator: " ").first.map(String.init) ?? ""
-        return first.isEmpty ? left : first + " · " + left
+        return first.isEmpty ? String(localized: "\(time) left") : String(localized: "\(first) · \(time) left")
     }
 
     /// The time left on the bubble: "18:42", "1:05:00" above an hour.

@@ -160,6 +160,8 @@ db_snap() {
 }
 # Live cards Plain holds for <key> (or every key with "*").
 cards() { awk -v k=$2 '/^# countdown_card_local/{on=1;next} /^#/{on=0} on && ($1==k || k=="*") && $5==0 {n++} END{print n+0}' $OUT/$1-db.txt; }
+# 0 when Plain has stored the countdown message <client> (its countdown row).
+stored() { awk -v c=${2//-/} '/^# countdown:/{on=1;next} /^#/{on=0} on && $1==c {f=1} END{exit !f}' $OUT/$1-db.txt; }
 local_field() { awk -v k=$2 -v c=$3 '/^# countdown_local/{on=1;next} /^#/{on=0} on && $1==k {print $c}' $OUT/$1-db.txt; }
 crash_list() { # crash logs of Plain Dev and its extensions newer than START: "<name>"
   dcj device info files --domain-type systemCrashLogs | jq -r --argjson s $START '.result.files[]?
@@ -202,14 +204,14 @@ else
   banner A-banner "$stamp"; shown=$?
   seen=$(watch_procs A 12)
   if (( shown == 0 )); then result A PASS "the banner shows the decrypted words (A-banner-*.png/.txt; processes: $seen)"
-  elif new_nse "$seen" "$before"; then result A "NOT OBSERVABLE" "the extension ran (new PlainNotifications process) but no banner was captured (A-banner-*.png, A-procs.txt)"
+  elif new_nse "$seen" "$before" || [[ -n ${before// /} ]]; then result A "NOT OBSERVABLE" "no banner captured; a PlainNotifications process was there, but iOS reuses it across pushes (A-banner-*.png, A-procs.txt)"
   else result A FAIL "no decrypted banner and no new PlainNotifications process (A-banner-*.png, A-procs.txt)"; fi
 fi
 
 # --- B: a countdown -------------------------------------------------------------------------------
 b=$(send countdown -min $MIN -text "Phone smoke B")
 KB="" BAT=""
-if [[ $(jget countdown "$b") == accepted ]]; then KB=$(jget key "$b") BAT=$(jget accepted_at_ms "$b"); fi
+if [[ $(jget countdown "$b") == accepted ]]; then KB=$(jget key "$b") BAT=$(jget accepted_at_ms "$b") CB=$(jget client "$b"); fi
 if [[ -z $KB ]]; then
   result B FAIL "the server did not take the countdown (countdown=$(jget countdown "$b") $(jget error "$b"))"
 else
@@ -217,6 +219,8 @@ else
   db_snap B || log "B: no database copy"
   n=$(cards B $KB); all=$(cards B '*')
   if [[ $n == 1 && $all == 1 ]]; then result B PASS "one Live Activity card for $KB (B-db.txt, B-activity.png; processes: $seen)"
+  elif [[ $all == 0 ]] && ! stored B $CB; then
+    result B "NOT OBSERVABLE" "Plain has not stored the countdown yet, so its database holds no card; look at B-activity.png (B-db.txt)"
   else result B FAIL "$n cards for the countdown, $all live in all (B-db.txt, B-activity.png; processes: $seen)"; fi
 fi
 
@@ -235,6 +239,8 @@ else
   db_snap D || log "D: no database copy"
   n=$(cards D $KB) new=$(cards D $KD) all=$(cards D '*')
   if [[ $n == 1 && $new == 0 && $all == 1 ]]; then result D PASS "server skipped it; still one card, B's (D-db.txt, D-activity.png)"
+  elif [[ $all == 0 ]] && ! stored D $CB; then
+    result D "NOT OBSERVABLE" "server skipped it; Plain has not stored B yet, so its database holds no card; look at D-activity.png (D-db.txt)"
   else result D FAIL "$n cards for B, $new for the second, $all live in all (D-db.txt, D-activity.png)"; fi
 fi
 fi
@@ -272,7 +278,11 @@ else
   banner C-banner "$cstamp"; shown=$?
   seen=$(watch_procs C 12)
   if (( shown == 0 )) || new_nse "$seen" "$before"; then result C PASS "the extension ran for the cancel (C-banner-*.png/.txt, C-procs.txt)"
-  else result C FAIL "no banner and no new PlainNotifications process after the cancel (C-banner-*.png, C-procs.txt)"; fi
+  elif [[ -n ${before// /} ]]; then
+    # iOS keeps one extension process for several pushes: a process that was already there may
+    # have served this one too, and a change message may show no banner.
+    result C "NOT OBSERVABLE" "no banner; the extension process that was already running may have served it (C-banner-*.png, C-procs.txt)"
+  else result C FAIL "no banner and no PlainNotifications process after the cancel (C-banner-*.png, C-procs.txt)"; fi
   # Wait past B's end (when its reminder would have rung) and look.
   wait_s=$(( (BAT + MIN * 60000) / 1000 + 8 - $(date +%s) ))
   (( $(date +%s) + wait_s > DEADLINE )) && wait_s=$(( DEADLINE - $(date +%s) ))

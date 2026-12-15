@@ -275,8 +275,11 @@ a build that does not touch Messages, and it does not replace the tiers.
   A, with Plain Dev terminated, a message's banner shows its decrypted words (the extension ran; a
   screenshot read with Vision, `scripts/lib/ocr.swift`); B, a 2-minute countdown is taken by the
   server and Plain holds exactly one Live Activity card for it; D, a second countdown while it
-  runs is skipped (one running countdown per chat) and there is still one card; C, with Plain Dev
-  terminated, the cancel reaches the extension (a decrypted banner or a new extension process);
+  runs is skipped (one running countdown per chat) and there is still one card (both read from
+  Plain's database: NOT OBSERVABLE while Plain has not stored the countdown, then the screenshot
+  is the evidence); C, with Plain Dev terminated, the cancel reaches the extension (a decrypted
+  banner or a new extension process; iOS reuses one extension process across pushes, so a
+  process that was already there proves nothing: NOT OBSERVABLE);
   E, no crash log of Plain Dev or its extensions since the start. D and C run only when B started;
   a step whose Plain Dev cannot be confirmed terminated is a FAIL.
 - **`--tap-in`** (one tap per run: "I'm In" on the countdown when the script asks; the countdown

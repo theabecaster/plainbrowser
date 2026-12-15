@@ -76,6 +76,14 @@ enum CountdownActivityProbe {
         }
     }
 
+    /// The records file: empty when there is none, nil when it exists and cannot be read (the
+    /// probe then writes nothing, so a real card's record is never lost).
+    private static func readRecords(_ file: URL) -> [String: CountdownActivityRecord]? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data)
+    }
+
     private static func argumentValue(_ name: String) -> String? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else { return nil }
@@ -108,9 +116,9 @@ enum CountdownActivityProbe {
         // The widget extension reads the group's real folder (an isolated run's app does not), so
         // the probe writes there, next to whatever real cards' records are there: it adds its
         // own, never replaces.
-        let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json")
-        var records = file.flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: $0) } ?? [:]
+        guard let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json"),
+              var records = readRecords(file)
+        else { return "phase=show style=\(style) error=unreadableRecords done" }
         var started = 0
         for (index, card) in cards.enumerated() {
             let key = "probe-\(index)-\(UUID().uuidString)"
@@ -120,7 +128,11 @@ enum CountdownActivityProbe {
                 start: now - 120, canAnswer: !card.mine, answer: card.answer, rev: 1, offset: 0, accountTag: accountTag,
                 goingNames: card.going, isMine: card.mine, shortLabel: card.short
             )
-            if let file, let data = try? JSONEncoder().encode(records) { try? data.write(to: file, options: .atomic) }
+            // Merged again right before the write, so a real card's record written meanwhile stays.
+            guard let current = readRecords(file), let data = try? JSONEncoder().encode(current.merging(records) { _, probe in probe }) else {
+                return "phase=show style=\(style) error=unreadableRecords done"
+            }
+            do { try data.write(to: file, options: .atomic) } catch { return "phase=show style=\(style) error=recordWrite done" }
             let stamp = Int64(ceil(now)) + 60
             let request = CountdownActivityStartRequest(
                 accountTag: accountTag, key: key, endServerMs: endMs, staleWallMs: endMs + 900_000,
@@ -151,9 +163,7 @@ enum CountdownActivityProbe {
             try? await kit.end(cardID: card.id, timestampSeconds: endStamp)
         }
         // The probe's records go with its cards (a real record never has the probe's tag).
-        if let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json"),
-           let data = try? Data(contentsOf: file),
-           let all = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data) {
+        if let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json"), let all = readRecords(file) {
             let kept = all.filter { $0.value.accountTag != accountTag }
             if kept.isEmpty { try? FileManager.default.removeItem(at: file) } else if let out = try? JSONEncoder().encode(kept) { try? out.write(to: file, options: .atomic) }
         }

@@ -63,7 +63,8 @@ final class CountdownActivityShotsTests: XCTestCase {
     private func show(_ style: String) -> XCUIApplication {
         let app = phase("show", extra: ["-PlainActivityProbeStyle", style])
         let text = app.staticTexts["activity.probe"].firstMatch.label
-        XCTAssertTrue(text.contains("style=\(style)") && !text.contains("started=0") && !text.contains("live=0"), "probe show \(style): \(text)")
+        let cards = style == "two" ? 2 : 1
+        XCTAssertTrue(text.contains("style=\(style) started=\(cards) live=\(cards) done"), "probe show \(style): \(text)")
         return app
     }
 

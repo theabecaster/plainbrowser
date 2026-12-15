@@ -4215,10 +4215,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let remove = removeMyNameAction(for: message) { actions.append(remove) }
         sections.append(UIMenu(options: .displayInline, children: actions))
         sections += countdownMenuItems(for: message)
-        if let send = sendActions(for: message) { sections.append(send) }
         if !message.isOwn, let more = host?.conversation(self, menuItemsFor: message), !more.isEmpty {
             sections.append(UIMenu(options: .displayInline, children: more))
         }
+        // What takes the message away is last, after Report (destructive last, docs/ui-reference.md).
+        if let send = sendActions(for: message) { sections.append(send) }
         return UIMenu(children: sections)
     }
 
@@ -4247,32 +4248,38 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         return action
     }
 
-    /// Retry's Delete, a held message's Delete, or Undo Send, as the message's send allows.
+    /// The menu's last section, what takes the message away (`ChatMessageMenuRules.removals`):
+    /// Delete on one that never left; Undo Send and Delete for Me on one that did.
     func sendActions(for message: ChatMessage) -> UIMenu? {
-        let failed = message.delivery == .failed
-        // Held until the other person accepts the request: it has not left, so it can be taken
-        // back for as long as it waits (Undo Send's two minutes are for a message that went).
-        let held = message.isOwn && message.delivery == .waitingForAccept && message.notDeliveredTo.isEmpty
-        if failed || held {
-            return UIMenu(options: .displayInline, children: [
-                UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
+        let children: [UIMenuElement] = ChatMessageMenuRules.removals(for: message).map { removal in
+            switch removal {
+            case .delete:
+                return UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
                     guard let self else { return }
                     Signposts.signposter.emitEvent(Signposts.messagesDiscard)
                     self.model.discard(message.id, in: self.conversationID)
-                },
-            ])
-        } else if message.canUnsend, message.isOwn, Date().timeIntervalSince(message.date) < FixedChoices.messagesUnsendWindow {
-            let unsend = UIAction(
-                title: MessagesWording.unsend, subtitle: nil, image: UIImage(glyph: .unsend), attributes: .destructive
-            ) { [weak self] _ in
-                guard let self else { return }
-                Signposts.signposter.emitEvent(Signposts.messagesUnsend)
-                self.model.unsend(message.id, in: self.conversationID)
+                }
+            case .undoSend:
+                let unsend = UIAction(
+                    title: MessagesWording.unsend, subtitle: nil, image: UIImage(glyph: .unsend), attributes: .destructive
+                ) { [weak self] _ in
+                    guard let self else { return }
+                    Signposts.signposter.emitEvent(Signposts.messagesUnsend)
+                    self.model.unsend(message.id, in: self.conversationID)
+                }
+                unsend.accessibilityIdentifier = "chat.menu.unsend"
+                return unsend
+            case .deleteForMe:
+                let delete = UIAction(title: MessagesWording.deleteForMe, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
+                    guard let self else { return }
+                    Signposts.signposter.emitEvent(Signposts.messagesDeleteForMe, "chat")
+                    self.model.deleteForMe(message.id, in: self.conversationID)
+                }
+                delete.accessibilityIdentifier = "chat.menu.deleteForMe"
+                return delete
             }
-            unsend.accessibilityIdentifier = "chat.menu.unsend"
-            return UIMenu(options: .displayInline, children: [unsend])
         }
-        return nil
+        return children.isEmpty ? nil : UIMenu(options: .displayInline, children: children)
     }
 
     /// Save on one photo or video that is here (a stack saves from the viewer, one at a time).
@@ -5338,3 +5345,34 @@ final class ConversationRootView: UIView {
     }
 }
 #endif
+
+/// The last section of a message's hold menu, what takes it away (docs/state-rules.md, "Message
+/// menu"; owner, 2026-12-11: "Delete for Me on delivered messages: yes, in the chat and the
+/// gallery"). A pure rule, so the menu's contents per state are tested without a screen.
+nonisolated enum ChatMessageMenuRules {
+    enum Removal: Hashable, Sendable {
+        /// The message never left (failed, or held for an accept): it goes from here, nothing to undo.
+        case delete
+        /// The user's own, within its 2 minutes: gone for everyone, a line stays in its place.
+        case undoSend
+        /// A message that left, the user's own or someone else's: gone from this account's
+        /// phones only (`MessagesService.deleteLocally`, record kind 4).
+        case deleteForMe
+    }
+
+    static func removals(for message: ChatMessage, now: Date = Date()) -> [Removal] {
+        // Held until the other person accepts the request: it has not left, so it can be taken
+        // back for as long as it waits (Undo Send's two minutes are for a message that went).
+        let held = message.isOwn && message.delivery == .waitingForAccept && message.notDeliveredTo.isEmpty
+        if message.delivery == .failed || held { return [.delete] }
+        var out: [Removal] = []
+        if message.canUnsend, message.isOwn, now.timeIntervalSince(message.date) < FixedChoices.messagesUnsendWindow {
+            out.append(.undoSend)
+        }
+        // A cover shows no message to act on; notices, waiting rows and key changes are the
+        // conversation's own lines; one still sending has not left yet.
+        guard message.kind == .message, !message.isCovered, !(message.isOwn && message.delivery == .sending) else { return out }
+        out.append(.deleteForMe)
+        return out
+    }
+}

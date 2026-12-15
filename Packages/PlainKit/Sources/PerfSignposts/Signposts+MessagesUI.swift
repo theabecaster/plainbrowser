@@ -46,6 +46,8 @@ extension Signposts {
     public static let messagesEdit: StaticString = "messages.edit"
     /// Event: a message unsent.
     public static let messagesUnsend: StaticString = "messages.unsend"
+    /// Event: Delete for Me on a message that left (message: "chat" or "gallery").
+    public static let messagesDeleteForMe: StaticString = "messages.deleteForMe"
     /// Event: a message's text or link copied.
     public static let messagesCopy: StaticString = "messages.copy"
     /// Event: jump to the latest message.

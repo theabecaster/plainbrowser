@@ -303,6 +303,8 @@ nonisolated enum ChatGalleryRules {
     /// Chat, then what the chat offers for it.
     enum Action: Hashable, Sendable {
         case pin, unpin, showInChat, save, copyLink, share, undoSend
+        /// The item's message, from this account's phones only (the chat's Delete for Me).
+        case deleteForMe
     }
 
     static func actions(for item: ChatGalleryItem, now: Date = Date()) -> [Action] {
@@ -320,6 +322,9 @@ nonisolated enum ChatGalleryRules {
         }
         // The window as it is now: a menu opened long after the page was read offers no more.
         if item.isOwn, item.canUnsend, now.timeIntervalSince(item.date) < FixedChoices.messagesUnsendWindow { actions.append(.undoSend) }
+        // Every listed item is a message that is stored here (the gallery lists no unsent,
+        // deleted or covered one), so Delete for Me is always last, as in the chat's menu.
+        actions.append(.deleteForMe)
         return actions
     }
 }

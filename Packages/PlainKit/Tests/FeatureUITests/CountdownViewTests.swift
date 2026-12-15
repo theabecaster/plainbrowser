@@ -262,6 +262,7 @@ private final class CountingCountdownModel: MessagesUIModel {
         await base.edit(message, text: text, mentions: mentions, in: conversation)
     }
     func unsend(_ message: UUID, in conversation: UUID) { base.unsend(message, in: conversation) }
+    func deleteForMe(_ message: UUID, in conversation: UUID) { base.deleteForMe(message, in: conversation) }
     func markRead(_ conversation: UUID) { base.markRead(conversation) }
     func markUnread(_ conversation: UUID) { base.markUnread(conversation) }
     func setMute(_ mute: ChatMute?, for conversation: UUID) { base.setMute(mute, for: conversation) }

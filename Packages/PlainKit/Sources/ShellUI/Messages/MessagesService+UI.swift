@@ -690,6 +690,12 @@ final class MessagesServiceModel: MessagesUIModel {
         if let item = item(message, in: conversation) { service.deleteLocally(item) }
     }
 
+    /// The same engine call as a discard: a message that left takes the durable path (its
+    /// deletion record goes to the account's other phones; offline, at the next upload).
+    func deleteForMe(_ message: UUID, in conversation: UUID) {
+        if let item = item(message, in: conversation) { service.deleteLocally(item) }
+    }
+
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
         guard let item = item(message, in: conversation) else { return }
         let mine = item.reactions.first { $0.includesMe }?.emoji

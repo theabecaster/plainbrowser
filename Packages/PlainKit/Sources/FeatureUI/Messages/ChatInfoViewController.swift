@@ -5059,6 +5059,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         controller.markGone(items: [item.id], messages: [item.message], mark: .local(revision: revisionBefore))
                     }
                 }))
+            case .deleteForMe:
+                // As Undo Send leaves: the whole message goes, so every item of it leaves the tabs.
+                let element = UIAction(title: MessagesWording.deleteForMe, image: UIImage(glyph: .delete), attributes: .destructive, handler: live { controller, item in
+                    Signposts.signposter.emitEvent(Signposts.messagesDeleteForMe, "gallery")
+                    let revisionBefore = controller.model.galleryRevision(of: controller.conversation)
+                    controller.model.deleteForMe(item.message, in: controller.conversation)
+                    controller.ingestRemovals(revoke: true)
+                    if !controller.goneSinceApplied.contains(item.id) {
+                        controller.markGone(items: [item.id], messages: [item.message], mark: .local(revision: revisionBefore))
+                    }
+                })
+                element.accessibilityIdentifier = "chat.gallery.deleteForMe"
+                last.append(element)
             }
         }
         return UIMenu(children: [top, middle, last].filter { !$0.isEmpty }.map { UIMenu(options: .displayInline, children: $0) })

@@ -17082,3 +17082,28 @@ erased without capture, so the switch is never refused (owner, 2026-12-14).
   tab looking selected. Matches Safari and records the explicit exception to "Leaving an empty tab
   keeps it" in `docs/state-rules.md` principle 7.
 
+## Delete for Me in the menus (owner, 2026-12-11; 2026-12-15, delete-for-me-menus)
+
+Owner, 2026-12-11: "Delete for Me on delivered messages: yes, in the chat and the gallery". The
+engine part (one deletion that follows the account, "Delete for me follows the account" above)
+shipped first; this lane gives it its menu items.
+
+- **Chosen: "Delete for Me" on every message that left and every gallery item, last and red.**
+  Own or someone else's, text, card, photos or file. One rule (`ChatMessageMenuRules.removals`,
+  `ChatGalleryRules.actions`) decides the menu's last section: Delete on a message that never
+  left, Undo Send then Delete for Me on an own message in its 2 minutes, Delete for Me alone
+  otherwise. The section moved after Report, so a destructive item is always last
+  (docs/ui-reference.md, "Options live on the object").
+- **The name says the difference.** "Undo Send" (everyone) and "Delete for Me" (this account's
+  phones) side by side, each with its own glyph. Not chosen: a subtitle ("On all your devices")
+  under it: the words already say who loses it, and a second line is the explanatory text the
+  owner removes (2026-12-09).
+- **No confirmation.** It acts on one message (docs/ui-reference.md: confirmations only for
+  actions that affect a lot). Not chosen: an Undo toast. The engine's deletion record goes to the
+  account's other phones at the next upload, and the words leave the history log; an Undo would
+  need a second record kind that shipped builds cannot read.
+- **Nothing new can fail on screen.** The deletion is one local transaction; offline its record
+  waits in `history_out`. If the write itself fails the message simply stays, as the person sees
+  it, so no new error line was added.
+- **No setting, no fixed value.** The item has no timing or threshold of its own.
+

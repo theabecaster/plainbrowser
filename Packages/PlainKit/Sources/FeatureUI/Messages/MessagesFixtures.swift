@@ -902,6 +902,16 @@ public final class MessagesFixtureModel: MessagesUIModel {
         refreshSummary(conversation)
     }
 
+    /// As the service does it: the message goes, and a reply to it quotes it as gone
+    /// ("Original message not available", the engine's quote with no sender and no text).
+    public func deleteForMe(_ message: UUID, in conversation: UUID) {
+        discard(message, in: conversation)
+        guard let replies = history[conversation]?.filter({ $0.quote?.messageID == message }).map(\.id), !replies.isEmpty else { return }
+        for reply in replies {
+            change(reply, in: conversation) { $0.quote = ChatQuote(messageID: message, author: "", text: nil) }
+        }
+    }
+
     public func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
         change(message, in: conversation) { message in
             // One reaction per person: a new one replaces the user's old one.

@@ -480,6 +480,8 @@ final class AccountSession {
     var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
     /// Failed history writes in a row, and whether this session gave up on them (`HistoryRetry`).
     var historyRetry = HistoryRetry()
+    /// History reads the server refused as too many, and the one retry waiting (`HistoryReadLimit`).
+    var historyReadLimit = HistoryReadLimit()
     /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
     var historyFlushScheduled = false
     /// Senders whose device lists one history pass already fetched again (review N7).

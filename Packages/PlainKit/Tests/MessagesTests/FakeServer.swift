@@ -252,6 +252,8 @@ actor FakeServer: MessagesTransport {
     var refusals: [String: (count: Int, status: Int, code: String)] = [:]
     /// A refusal's `retry_after_s`, by the refusal's key (any number, as a server could send).
     var refusalWaits: [String: Double] = [:]
+    /// A refusal only for this account's requests (`refuse(...forAccount:)`).
+    var refusalAccounts: [String: String] = [:]
     private(set) var requests: [String] = []
     /// Bearer tokens carried on `POST /v1/auth/sign-out`, in order.
     private(set) var signOutTokens: [String] = []
@@ -374,11 +376,14 @@ actor FakeServer: MessagesTransport {
     /// a server lying about it. Nil: the real 600.
     private var statedJoinLife: Int?
     func stateJoinLife(_ seconds: Int?) { statedJoinLife = seconds }
-    func refuse(_ path: String, times: Int, status: Int, code: String, retryAfter: Double? = nil) {
+    func refuse(_ path: String, times: Int, status: Int, code: String, retryAfter: Double? = nil, forAccount account: String? = nil) {
         refusals[path] = (times, status, code)
         refusalWaits[path] = retryAfter
+        refusalAccounts[path] = account
     }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }
+    /// Refusals still to answer for `path` (`refuse`).
+    func refusalsLeft(_ path: String) -> Int { refusals[path]?.count ?? 0 }
     /// The same, for the requests one client made (its `Plain-Client` header): the Share
     /// extension's alone, apart from what the app's engine sends meanwhile.
     func count(_ path: String, by client: String) -> Int { (requestsBy[client] ?? []).filter { $0.contains(path) }.count }
@@ -806,7 +811,8 @@ actor FakeServer: MessagesTransport {
         }
         if path == "/v1/bundles", let name = session(request)?.name, heldSenders.contains(name) { throw URLError(.notConnectedToInternet) }
         // A refusal's key may name the method too ("PUT /v1/…").
-        for (key, r) in refusals where r.count > 0 && "\(method) \(path)".contains(key) {
+        for (key, r) in refusals where r.count > 0 && "\(method) \(path)".contains(key)
+            && (refusalAccounts[key] == nil || refusalAccounts[key] == session(request)?.name) {
             refusals[key] = (r.count - 1, r.status, r.code)
             var body: [String: Any] = ["error": r.code, "message": r.code]
             if let wait = refusalWaits[key] { body["retry_after_s"] = wait }

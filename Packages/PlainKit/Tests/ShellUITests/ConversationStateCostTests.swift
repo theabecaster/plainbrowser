@@ -12,11 +12,12 @@ import UIKit
 /// behind the real adapter and thread), with every side state a screen can be in (lead,
 /// 2026-12-11, class A of chat-send-scroll: main-thread work must follow the change, not the
 /// history loaded). Each state at 60 and at 3,000 loaded messages; the cost is the main thread's
-/// own CPU time from the arrival until its row shows and the screen is quiet, so any walk of the
-/// history on the main thread, or any history-sized value freed there, counts wherever it is.
-/// The bound states the class: flat in history size. The 60 and the 3,000 are timed in turn in one
-/// run (which goes first alternates), several times each, and the median at 3,000 is held to a
-/// fixed factor of the median at 60 (`flatFactor`), never to wall time.
+/// own work (`work()`, the instructions it retired) from the arrival until its row shows and the
+/// screen is quiet, so any walk of the history on the main thread, or any history-sized value
+/// freed there, counts wherever it is. The bound states the class: flat in history size. The 60
+/// and the 3,000 are measured in turn in one run (which goes first alternates), several times
+/// each, and the median at 3,000 is held to a fixed factor of the median at 60 (`flatFactor`),
+/// never to wall time.
 @MainActor
 @Suite(.serialized) struct ConversationStateCostTests {
     /// The preview's group ("Saturday hike").
@@ -56,30 +57,48 @@ import UIKit
 
     // MARK: Measuring
 
-    /// The calling thread's CPU time, in milliseconds (here, the main thread's).
-    private static func cpu() -> Double {
-        Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
+    /// The calling thread's work (here, the main thread's): the instructions it retired, in
+    /// millions, from the kernel's own count for the thread (`thread_selfcounts`). Until
+    /// 2026-12-15 this was the thread's CPU time, which a loaded test Mac moves by up to 2-3x for
+    /// the same work (clock speed, efficiency cores, caches): medians of seven crossed the bounds
+    /// in four of five merge gates with the work unchanged. The same samples in instructions
+    /// (lane ci-green-2, 8 runs on test Mac 2 under other lanes' jobs): one arrival within 2% run
+    /// to run, the 3,000 against the 60 at 0.92x to 1.22x in every state, where CPU time gave 0.77x
+    /// to 2.28x in the merge gates.
+    private static func work() -> Double {
+        guard let selfCounts = Self.selfCounts else { return .nan }
+        var counts: (instructions: UInt64, cycles: UInt64) = (0, 0)
+        let status = withUnsafeMutableBytes(of: &counts) { selfCounts(1, $0.baseAddress!, $0.count) }
+        return status == 0 ? Double(counts.instructions) / 1e6 : .nan
+    }
+
+    /// `thread_selfcounts(1, …)`: this thread's instructions and cycles (xnu's per-thread fixed
+    /// counters; the simulator's processes run on the Mac's kernel). Looked up, not linked: a host
+    /// without it fails the tests (`requireWork`) instead of loading nothing.
+    private typealias SelfCounts = @convention(c) (Int32, UnsafeMutableRawPointer, Int) -> Int32
+    private static let selfCounts: SelfCounts? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "thread_selfcounts")
+        .map { unsafeBitCast($0, to: SelfCounts.self) }
+
+    private static func requireWork() throws {
+        try #require(!work().isNaN, "this host does not count a thread's instructions (thread_selfcounts)")
     }
 
     /// Samples of each size per case, taken in turn.
     private static let repeats = 7
 
-    /// The class bound: at 3,000 loaded messages, the median main-thread cost of a change is at
-    /// most this many times the median of the same change at 60. Why 2, from the spread of the
-    /// same work on a loaded test Mac: medians of five timed minutes apart differed by up to 3.1x
-    /// for one and the same path (aa347c39c, mac1 under other lanes' runs: 1.83 against 5.64 ms),
-    /// which is why the sizes are now taken in turn. Taken in turn, single samples still spread
-    /// up to 2.1x within one size (the suites at 931a2b80c on the local slot beside other lanes'
-    /// builds: a send 14.6 to 31.0 ms, an arrival with every side state 8.5 to 16.2), but the
-    /// medians of seven at 3,000 against 60 stayed within 0.87x to 1.29x in all nine cases, over
-    /// two runs (931a2b80c, 7443e3576). Twice leaves 1.55 times that. One history walk on the main
-    /// thread, building 3,000 messages' rows (`walk`, 12 to 16 ms), is past the bound wherever the
-    /// change at 60 costs less than the walk — every arrival, the cut, and the send too, because
-    /// the send's window counts only the sending screen (the second window's share is measured by
+    /// The class bound: at 3,000 loaded messages, the median main-thread work of a change is at
+    /// most this many times the median of the same change at 60. Why 2: the medians of seven at
+    /// 3,000 against 60 stay within 0.92x to 1.22x in every state (instructions, see `work`), so
+    /// twice leaves 1.6 times that. One history walk on the main thread, building 3,000 messages'
+    /// rows (`walk`, about 114 million instructions), is past the bound wherever the change at 60
+    /// costs less than the walk: every arrival, the cut, and the send too, because the send's
+    /// window counts only the sending screen (the second window's share is measured by
     /// `aMessageComingIn(.twoScreens)`): each case prints `walk` and `teeth`.
     static let flatFactor = 2.0
-    /// Below this, a median at 60 counts as this much: noise is not a factor of nothing.
-    private static let floorMs = 1.0
+    /// Below this, a median at 60 counts as this much: noise is not a factor of nothing. Two
+    /// million instructions, a quarter of the cheapest change measured (an arrival under an open
+    /// menu, about 8 million).
+    private static let floorWork = 2.0
     /// Most a sent message's tap-to-bubble median at 3,000 loaded messages may exceed 60 loaded:
     /// one frame at 60 Hz (lead, 2026-12-13).
     static let sendShowFrameBudgetMs = 16.7
@@ -96,10 +115,10 @@ import UIKit
     /// The cheapest walk of the history on the main thread: building its rows once (what the
     /// bound must still see).
     private static func walk(_ messages: [ChatMessage]) -> Double {
-        let start = cpu()
+        let start = work()
         let rows = ChatTimeline(messages: messages, isGroup: true, now: MessagesFixtureModel.referenceNow).rows
         withExtendedLifetime(rows) {}
-        return cpu() - start
+        return work() - start
     }
 
     /// The median at 3,000 within `flatFactor` of the median at 60 (`small`: the same change on a
@@ -110,15 +129,34 @@ import UIKit
         _ name: String, key: String, small: [Double], large: [Double], walks: [Double], detail: String = "", factor: Double = flatFactor
     ) {
         let low = median(small), high = median(large), walk = median(walks)
-        let bound = factor * max(low, floorMs)
+        let bound = factor * max(low, floorWork)
         print(
-            "COST \(key) small=\(String(format: "%.2f", low)) large=\(String(format: "%.2f", high)) ratio=\(String(format: "%.2f", high / max(low, floorMs)))"
+            "COST \(key) small=\(String(format: "%.2f", low)) large=\(String(format: "%.2f", high)) ratio=\(String(format: "%.2f", high / max(low, floorWork)))"
                 + " bound=\(String(format: "%.2f", bound)) walk=\(String(format: "%.2f", walk)) teeth=\(low + walk > bound)"
                 + " samplesSmall=[\(ms(small))] samplesLarge=[\(ms(large))]"
         )
         #expect(
             high <= bound,
-            "\(name): median \(high) ms of main-thread CPU at 3,000 messages against \(low) ms on a small history, more than \(factor)x (samples \(ms(small)) and \(ms(large)))\(detail)"
+            "\(name): median \(high) million instructions of main-thread work at 3,000 messages against \(low) on a small history, more than \(factor)x (samples \(ms(small)) and \(ms(large)))\(detail)"
+        )
+    }
+
+    /// A change not flat yet, held to what it reached: its extra work at 3,000 over 60 is at most
+    /// `walksAllowed` history walks (`walk`, timed in the same run), so the guard measures the part
+    /// that grows with the history in the unit the class bound is about.
+    private static func expectExtraWithin(
+        _ name: String, key: String, small: [Double], large: [Double], walks: [Double], walksAllowed: Double
+    ) {
+        let low = median(small), high = median(large), walk = median(walks)
+        let extra = (high - low) / walk
+        print(
+            "COST \(key) small=\(String(format: "%.2f", low)) large=\(String(format: "%.2f", high)) walk=\(String(format: "%.2f", walk))"
+                + " extraWalks=\(String(format: "%.2f", extra)) allowed=\(String(format: "%.2f", walksAllowed)) ratio=\(String(format: "%.2f", high / max(low, floorWork)))"
+                + " samplesSmall=[\(ms(small))] samplesLarge=[\(ms(large))]"
+        )
+        #expect(
+            extra <= walksAllowed,
+            "\(name): \(high) million instructions of main-thread work at 3,000 messages against \(low) on a small history, \(String(format: "%.2f", extra)) history walks of \(walk) more, past \(walksAllowed) (samples \(ms(small)) and \(ms(large)))"
         )
     }
 
@@ -304,14 +342,14 @@ import UIKit
         controller.indexByMessage[id] != nil || controller.rowsAfterMenu?.suffix(4).contains { $0.id.message == id } == true
     }
 
-    /// One message comes in; the main thread's CPU until it is handled (its row, or under an
+    /// One message comes in; the main thread's work until it is handled (its row, or under an
     /// open menu its rows held) and the screen is quiet.
     private func arrival(_ screen: Screen, state: SideState, step: Int) async throws -> Double {
         if state.has(.hideWaitingElsewhere), let other = UUID(uuidString: Self.otherID),
            let message = screen.model.messages(in: other).last {
             screen.model.setHidden(step % 2 == 0, message: message.id, in: other)
         }
-        let start = Self.cpu()
+        let start = Self.work()
         let id = try #require(await screen.backend.receiveForTests(.text("Coffee after? \(step)"), in: Self.chatID))
         let arrived = try #require(UUID(uuidString: id))
         let controller = screen.controller
@@ -329,13 +367,14 @@ import UIKit
         #expect(Self.hasArrived(arrived, in: controller), "the arrival did not happen")
         try await quiet(screen)
         // The quiet moment is no main-thread work; what ran in it, counts.
-        return Self.cpu() - start
+        return Self.work() - start
     }
 
     /// A message coming in, in each side state: the main thread's cost follows the change, not
     /// the history loaded.
     @Test(.timeLimit(.minutes(5)), arguments: SideState.allCases)
     func aMessageComingIn(_ state: SideState) async throws {
+        try Self.requireWork()
         let screens = [60: try await open(size: 60, state: state), 3000: try await open(size: 3000, state: state)]
         let big = try #require(screens[3000])
         let history = big.model.messages(in: big.chat)
@@ -350,7 +389,7 @@ import UIKit
             walks.append(Self.walk(history))
         }
         Self.expectFlat(
-            "a message coming in (\(state.rawValue))", key: "state.\(state.rawValue).arrival.cpu", small: costs[60] ?? [],
+            "a message coming in (\(state.rawValue))", key: "state.\(state.rawValue).arrival.work", small: costs[60] ?? [],
             large: costs[3000] ?? [], walks: walks, detail: detail
         )
         withExtendedLifetime(screens) {}
@@ -433,7 +472,7 @@ import UIKit
                 let thread = screen.model.service.thread(for: Self.chatID)
                 let text = "On my way \(step)"
                 var shown: ContinuousClock.Instant?
-                var shownCPU: Double?
+                var shownWork: Double?
                 let bubbleWaiter = EventWaiter()
                 // The newest rows only: a walk of 3,000 here would count.
                 controller.onRowsShownForTests = { controller in
@@ -458,7 +497,7 @@ import UIKit
                           rowInView.maxY <= controller.composer.frame.minY + 0.5
                     else { return }
                     shown = .now
-                    shownCPU = Self.cpu()
+                    shownWork = Self.work()
                     bubbleWaiter.signal()
                 }
                 defer { controller.onRowsShownForTests = nil }
@@ -469,20 +508,20 @@ import UIKit
                 let loopPasses = MainRunLoopPasses()
                 loopPasses.install()
                 defer { loopPasses.removeIfInstalled() }
-                let start = Self.cpu(), tapped = ContinuousClock.now
-                loopPasses.begin(at: start)
+                let start = Self.work(), startCPU = MainRunLoopPasses.threadCPU(), tapped = ContinuousClock.now
+                loopPasses.begin(at: startCPU)
                 controller.composer.send()
-                let afterSync = Self.cpu()
+                let afterSync = Self.work()
                 if shown == nil {
                     let arrived = await bubbleWaiter.wait { controller.onRowsShownForTests = nil }
                     #expect(arrived, "the bubble did not happen")
                 } else {
                     controller.onRowsShownForTests = nil
                 }
-                let atBubble = max(afterSync, shownCPU ?? Self.cpu())
+                let atBubble = max(afterSync, shownWork ?? Self.work())
                 try await quiet(screen, others: false)
-                let end = Self.cpu()
-                loopPasses.stop(at: end)
+                let end = Self.work()
+                loopPasses.stop(at: MainRunLoopPasses.threadCPU())
                 let frees = ReleaseOffMainStats.snapshot
                 run.costs[size, default: []].append(end - start)
                 let wait = (shown ?? tapped) - tapped
@@ -534,7 +573,7 @@ import UIKit
             let p = run.parts[size] ?? SendRun.Parts()
             print(
                 "COST state.send.segments n=\(size) state=\(state.rawValue)"
-                    + " cpu=\(String(format: "%.2f", Self.median(run.costs[size] ?? [])))"
+                    + " work=\(String(format: "%.2f", Self.median(run.costs[size] ?? [])))"
                     + " sync=\(String(format: "%.2f", Self.median(p.sync)))"
                     + " toBubble=\(String(format: "%.2f", Self.median(p.toBubble)))"
                     + " toQuiet=\(String(format: "%.2f", Self.median(p.toQuiet)))"
@@ -571,6 +610,7 @@ import UIKit
     /// person still sees no bubble after tapping Send even though tap-to-bubble timing would
     /// falsely look fast (Codex r3 on 95c03ee67).
     @Test(.timeLimit(.minutes(5))) func aSendShows() async throws {
+        try Self.requireWork()
         let twoScreens = try await measureSends(state: .twoScreens, recordWalks: true)
         var waitMedians: [Int: Double] = [:]
         for size in Self.sizes {
@@ -579,12 +619,12 @@ import UIKit
             waitMedians[size] = waitMedian
             print(
                 "COST state.send.tapToBubble n=\(size) ms=\(String(format: "%.2f", waitMedian))"
-                    + " all=[\(Self.ms(waits))] cpu=\(String(format: "%.2f", Self.median(twoScreens.costs[size] ?? [])))"
+                    + " all=[\(Self.ms(waits))] work=\(String(format: "%.2f", Self.median(twoScreens.costs[size] ?? [])))"
             )
             let p = twoScreens.parts[size] ?? SendRun.Parts()
             print(
                 "COST state.send.parts n=\(size)"
-                    + " cpu=\(String(format: "%.2f", Self.median(twoScreens.costs[size] ?? [])))"
+                    + " work=\(String(format: "%.2f", Self.median(twoScreens.costs[size] ?? [])))"
                     + " model=\(String(format: "%.2f", Self.median(p.model)))"
                     + " apply=\(String(format: "%.2f", Self.median(p.apply)))"
                     + " return=\(String(format: "%.2f", Self.median(p.continuation)))"
@@ -609,7 +649,7 @@ import UIKit
         let plain = try await measureSends(state: .plain, recordWalks: false)
         Self.printSendDiagnostics(state: .plain, run: plain)
         Self.expectFlat(
-            "a send", key: "state.send.cpu", small: twoScreens.costs[60] ?? [],
+            "a send", key: "state.send.work", small: twoScreens.costs[60] ?? [],
             large: twoScreens.costs[3000] ?? [], walks: twoScreens.walks
         )
         let smallWaits = twoScreens.waits[60] ?? []
@@ -624,20 +664,24 @@ import UIKit
 
     /// The user's own text message sent at 60 and 3,000 loaded with Hide Media on: Hide Media
     /// makes every chat judge its covers, so the send must cost what it changed there too (the
-    /// visit's covers come from `HiddenIndex`, row by row). Not flat yet: 2.9x at 3,000 on test
-    /// Mac 2 (dev before the index 3.8x there, 5.0x on test Mac 1). A regression guard at what it
-    /// reached, with room for a loaded Mac; the rest of the send's walk is in docs/feedback.md and
-    /// docs/perf-log.md (flat, 2x, is the goal).
+    /// visit's covers come from `HiddenIndex`, row by row). Not flat yet: at 3,000 it does 5.3
+    /// history walks of work more than at 60 (instructions, 8 runs on test Mac 2, 2026-12-15),
+    /// dev before the index 7.6 to 7.7 (4a06400dc, 3 runs). In CPU time against 60 it read 2.9x
+    /// under load and 4.4x to 4.6x on a quieter Mac, so its old 3.5x guard failed every quiet merge
+    /// gate and passed on the retry. A regression guard at what it reached, 6.5 walks: the index's
+    /// code passes it with a fifth to spare, dev before it fails it. The rest of the send's walk
+    /// is in docs/feedback.md and docs/perf-log.md (flat, within 2x of 60, is the goal).
     @Test(.timeLimit(.minutes(5))) func aSendShowsUnderHideMedia() async throws {
-        let run = try await measureSends(state: .twoScreens, recordWalks: false, hideMedia: true)
+        try Self.requireWork()
+        let run = try await measureSends(state: .twoScreens, recordWalks: true, hideMedia: true)
         for size in Self.sizes {
             print(
-                "COST state.send.hideMedia n=\(size) cpu=\(String(format: "%.2f", Self.median(run.costs[size] ?? [])))"
+                "COST state.send.hideMedia n=\(size) work=\(String(format: "%.2f", Self.median(run.costs[size] ?? [])))"
             )
         }
-        Self.expectFlat(
-            "a send under Hide Media", key: "state.send.hideMedia.cpu", small: run.costs[60] ?? [], large: run.costs[3000] ?? [], walks: [],
-            factor: 3.5
+        Self.expectExtraWithin(
+            "a send under Hide Media", key: "state.send.hideMedia.work", small: run.costs[60] ?? [], large: run.costs[3000] ?? [], walks: run.walks,
+            walksAllowed: 6.5
         )
     }
 
@@ -645,22 +689,23 @@ import UIKit
     /// costs the main thread with 3,000 read, against the same cut with 120 read (two pages, the
     /// smallest history with a page to let go); a fresh screen for each, the sizes in turn.
     @Test(.timeLimit(.minutes(10))) func theEarlierPagesLetGo() async throws {
+        try Self.requireWork()
         let sizes = [120, 3000]
         var cuts: [Int: [Double]] = [:], walks: [Double] = []
         for step in 0..<Self.repeats {
             for size in step.isMultiple(of: 2) ? sizes : sizes.reversed() {
                 let screen = try await open(size: size, state: .plain)
                 if size == 3000 { walks.append(Self.walk(screen.model.messages(in: screen.chat))) }
-                let start = Self.cpu()
+                let start = Self.work()
                 read(screen, distanceFromEnd: 0)
                 try await until("the cut") { screen.model.messages(in: screen.chat).count < size }
                 try await until("the cut's rows") { screen.controller.rows.count < size }
                 try await quiet(screen)
-                cuts[size, default: []].append(Self.cpu() - start)
+                cuts[size, default: []].append(Self.work() - start)
                 withExtendedLifetime(screen) {}
             }
         }
-        Self.expectFlat("the earlier pages let go", key: "state.cut.cpu", small: cuts[120] ?? [], large: cuts[3000] ?? [], walks: walks)
+        Self.expectFlat("the earlier pages let go", key: "state.cut.work", small: cuts[120] ?? [], large: cuts[3000] ?? [], walks: walks)
     }
 }
 
@@ -670,7 +715,7 @@ private final class MainRunLoopPasses {
     private var passStart: Double?
     private(set) var passes: [Double] = []
 
-    private static func threadCPU() -> Double {
+    static func threadCPU() -> Double {
         Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
     }
 

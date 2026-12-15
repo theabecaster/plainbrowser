@@ -259,3 +259,29 @@ Open misses, for the perf pass:
 - Large gallery seed 7 hold 8.40 ms in one run: not profiled after the fixes.
 - Seed 8 landings are under the bound in both runs. If they spike again, the next step is applying only
   the touched sections (`gallery-big-month`), with a frame-strip check of the pin tap.
+
+## Hidden visit index, 2026-12-15 (lane `hidden-visit-index`; misses logged for the end-of-work perf pass)
+
+A model change in a chat with something hidden, or under Hide Media, no longer passes over the whole
+loaded history on the main thread for its covers (`HiddenIndex`, `HiddenPatch`). Debug builds, iPhone 17
+simulator, package cost tests, dev 4a06400dc against the lane head, both on test Mac 2 within 15 minutes
+(the dev run on test Mac 1 is in brackets). Medians in ms of main-thread time.
+
+| Metric | dev | lane head | Goal |
+|---|---|---|---|
+| Arrival with hidden content, `modelChanged` at 60 / 3,000 (`ConversationCostTests.aMessageComingInWithHiddenContent`, change) | 0.56 / 35.48 [0.76 / 20.57] | 0.37-0.73 / 13.17-13.77 | flat |
+| Same, main-thread total at 60 / 3,000 | 3.05 / 37.79 [3.68 / 22.38] | 2.29-4.95 / 15.66-17.86 | within 2x (or +2 ms) of 60 |
+| Own send under Hide Media, thread CPU at 60 / 3,000 (`ConversationStateCostTests.aSendShowsUnderHideMedia`) | 28.43 / 107.96, ratio 3.80 [15.32 / 77.26, ratio 5.04] | 15.96-16.21 / 46.43-47.72, ratio 2.91-2.94 | ratio 2.0 |
+| The index alone per arrival at 60 / 3,000 (`HiddenIndexTests.aMessageComingInCostsTheSameAt60And3000`) | (whole passes) | 0.08 / 6.53-7.94 | flat |
+
+The gates are now regression guards at what the head reached, with room for a loaded Mac: the arrival
+within 6x (or +20 ms) of 60 scaled by the same-run reference (dev's whole passes fail it), the send under
+Hide Media within 3.5x (dev fails it), and the index never more than the whole passes it replaces.
+
+Open misses, for the perf pass:
+- Arrival is not flat: with no word from the model on which rows changed, the index compares every loaded
+  row on what hiding reads (mark, kind, media, quote), in place, about 2 µs a row in Debug. Next step: the
+  model hands the rows its conversion did not reuse (`MessagesServiceModel.convert(_:reusing:)` already
+  knows them) with a revision, so the index judges only those.
+- Send under Hide Media at 2.9x: the same compare runs for each model change a send makes, and the rest of
+  the send's main-thread work under Hide Media is not named yet (docs/feedback.md).

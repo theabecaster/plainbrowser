@@ -7,7 +7,6 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-<!-- ships with chat-timer-plan; set since when it lands -->
 In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.
 
 The message shows a ring and the time left, then Now at zero. Friends tap In, Late or Can't under it, and their faces show who answered.

@@ -415,55 +415,36 @@
      "account closed",
      "suspended",
      "comment removed",
+     "comment hidden",
      "unfair",
      "who reported me",
-     "unban"
+     "unban",
+     "send appeal",
+     "ask for a review",
+     "think it's a mistake",
+     "what did plain get wrong"
     ],
     "es": [
      "baneado",
      "apelar",
+     "apelación",
      "cuenta cerrada",
      "comentario borrado",
+     "comentario oculto",
      "quién me denunció",
-     "me cerraron la cuenta",
-     "revisar mi cuenta",
-     "pedir revisión"
-    ]
-   },
-   "context": {
-    "en": "Account closed or comment removed: why it happened and how to ask a person.",
-    "es": "Cuenta cerrada o comentario quitado: por qué pasó y cómo pedir revisión."
-   },
-   "asks": {
-    "en": [
-     "why was my account closed",
-     "i got banned by mistake",
-     "how do i appeal a ban",
-     "my comment disappeared",
-     "who decides if i get banned",
-     "can i get my account back",
-     "is a robot banning people",
-     "talk to a person about my account"
-    ],
-    "es": [
-     "por que cerraron mi cuenta",
-     "me banearon por error",
-     "como apelo un baneo",
-     "mi comentario desaparecio",
-     "quien decide si me banean",
-     "puedo recuperar mi cuenta"
+     "es un error"
     ]
    },
    "place": null,
    "kind": "about",
    "since": 2612091530,
    "answer": {
-    "en": "If Plain closed your account, that screen says Your account was closed, with the Reason: the rule it broke. Tap Think it's a mistake? Ask for a Review: it opens Plain's support page, where you can write to a person. A person reads every appeal.",
-    "es": "Si Plain cerró tu cuenta, esa pantalla dice qué regla se rompió. Toca Think it's a mistake? Ask for a Review: abre la página de ayuda de Plain, donde puedes escribir a una persona, que lee cada apelación."
+    "en": "For a comment, open Passport › Notices and tap Appeal on its entry. Write what Plain got wrong in the field and tap the arrow at its end. For a closed account, tap Think it's a mistake? Ask for a Review on that screen.",
+    "es": "Para un comentario, abre Passport › Notices y toca Appeal en su entrada. Escribe qué hizo mal Plain y toca la flecha. Con una cuenta cerrada, toca Think it's a mistake? Ask for a Review. Una persona lee cada apelación y la respuesta aparece en la misma entrada."
    },
    "body": {
-    "en": "If Plain closed your account, that screen says Your account was closed, with the Reason: the rule it broke. Tap Think it's a mistake? Ask for a Review: it opens Plain's support page, where you can write to a person. A person reads every appeal.\n\nI can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.",
-    "es": "Si Plain cerró tu cuenta, esa pantalla dice qué regla se rompió. Toca Think it's a mistake? Ask for a Review: abre la página de ayuda de Plain, donde puedes escribir a una persona, que lee cada apelación."
+    "en": "For a comment, open Passport › Notices and tap Appeal on its entry. Write what Plain got wrong in the field and tap the arrow at its end. For a closed account, tap Think it's a mistake? Ask for a Review on that screen.\n\nIf Plain closed your account, that screen says Your account was closed, with the Reason: the rule it broke. A person reads every appeal. The answer shows on the same entry, one appeal for each decision.\n\nI can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.",
+    "es": "Para un comentario, abre Passport › Notices y toca Appeal en su entrada. Escribe qué hizo mal Plain y toca la flecha. Con una cuenta cerrada, toca Think it's a mistake? Ask for a Review. Una persona lee cada apelación y la respuesta aparece en la misma entrada."
    },
    "changed": []
   },
@@ -1512,6 +1493,60 @@
    "changed": []
   },
   {
+   "id": "countdown",
+   "title": "Countdown on a message",
+   "titles": {
+    "en": "Countdown on a message",
+    "es": "Cuenta atrás en un mensaje"
+   },
+   "keys": {
+    "en": [
+     "countdown",
+     "timer",
+     "chat timer",
+     "count down",
+     "i'm in",
+     "late",
+     "can't",
+     "nudge",
+     "+5 min",
+     "cancel countdown",
+     "on in 20 min",
+     "who is coming",
+     "meet up",
+     "live activity",
+     "lock screen",
+     "dynamic island",
+     "how long until"
+    ],
+    "es": [
+     "cuenta atrás",
+     "temporizador",
+     "cronómetro",
+     "voy",
+     "tarde",
+     "no puedo",
+     "avisar",
+     "cancelar cuenta atrás",
+     "quién viene",
+     "quedar",
+     "pantalla de bloqueo"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.",
+    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown. El mensaje muestra el tiempo que falta; tus amigos tocan In, Late o Can't. Mantén pulsada tu cuenta atrás para +5 Min, Cancel Countdown o Nudge."
+   },
+   "body": {
+    "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.\n\nThe message shows a ring and the time left, then Now at zero. Friends tap In, Late or Can't under it, and their faces show who answered.\n\nTouch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.\n\nA countdown you sent, or answered In or Late to, also shows on your Lock Screen and in the Dynamic Island.",
+    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown. El mensaje muestra el tiempo que falta; tus amigos tocan In, Late o Can't. Mantén pulsada tu cuenta atrás para +5 Min, Cancel Countdown o Nudge."
+   },
+   "changed": []
+  },
+  {
    "id": "default-browser",
    "title": "Make Plain your default browser",
    "titles": {
@@ -2499,51 +2534,31 @@
      "show all",
      "hide again",
      "uncover",
-     "hiding",
-     "hidden"
+     "face id",
+     "show hidden",
+     "see hidden messages",
+     "covered message"
     ],
     "es": [
      "ocultar mensaje",
      "ocultar fotos",
      "mensaje oculto",
      "mostrar todo",
-     "volver a ocultar"
-    ]
-   },
-   "context": {
-    "en": "Chat messages: cover private ones until you unlock them.",
-    "es": "Mensajes del chat: cubre los privados hasta que los desbloquees."
-   },
-   "asks": {
-    "en": [
-     "keep my photos private in a chat",
-     "someone might see my screen",
-     "cover a message with a blur",
-     "require face id to see messages",
-     "hide pictures in one chat",
-     "how do i reveal a hidden message",
-     "cover a conversation from nosy people",
-     "make a chat secret"
-    ],
-    "es": [
-     "mantener mis fotos privadas en un chat",
-     "alguien puede ver mi pantalla",
-     "cubrir un mensaje",
-     "pedir face id para ver mensajes",
-     "ocultar fotos en un chat",
-     "como muestro un mensaje oculto"
+     "volver a ocultar",
+     "mensaje tapado",
+     "ver mensajes ocultos"
     ]
    },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Touch and hold a message, then Hide: it's covered until you tap it, and the first tap in a visit asks for Face ID, Touch ID or your passcode.",
-    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques, y la primera vez pide Face ID, Touch ID o tu código. Show All los muestra hasta que sales del chat; Hide Again, arriba a la derecha, los vuelve a tapar."
+    "en": "Touch and hold a message, then Hide: it's covered until you tap it. Tap a cover to see that message. Everything you showed covers again when you leave the chat.",
+    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques. La primera vez pide Face ID, Touch ID o tu código. Show All, arriba a la derecha, los muestra todos hasta que sales del chat; mientras se ven, Hide Again los vuelve a tapar. Al salir del chat, todo vuelve a quedar tapado."
    },
    "body": {
-    "en": "Touch and hold a message, then Hide: it's covered until you tap it, and the first tap in a visit asks for Face ID, Touch ID or your passcode.\n\nHide Media, in the chat's info, covers every photo, video, file and link there. Hide Again covers them all at once. Unhide, which says On all your devices, takes a message's cover off for good.\n\nTo see the hidden messages for now, touch and hold a covered one and tap Show All (Until you leave). Hide Again, at the top right of the chat, covers them again.",
-    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques, y la primera vez pide Face ID, Touch ID o tu código. Show All los muestra hasta que sales del chat; Hide Again, arriba a la derecha, los vuelve a tapar."
+    "en": "Touch and hold a message, then Hide: it's covered until you tap it. Tap a cover to see that message. Everything you showed covers again when you leave the chat.\n\nThe first time you show one, Plain asks for Face ID, Touch ID or your passcode. While anything shows, it doesn't ask again.\n\nShow All, at the top right of the chat, shows every hidden message until you leave. While anything shows, Hide Again is there instead and covers them all at once. A cover's touch-and-hold menu has Show All too.\n\nHide Media, in the chat's info, covers every photo, video, file and link there. Unhide takes a message's cover off on all your devices.",
+    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques. La primera vez pide Face ID, Touch ID o tu código. Show All, arriba a la derecha, los muestra todos hasta que sales del chat; mientras se ven, Hide Again los vuelve a tapar. Al salir del chat, todo vuelve a quedar tapado."
    },
    "changed": []
   },
@@ -3745,6 +3760,7 @@
     "en": [
      "new phone",
      "new iphone",
+     "new ipad",
      "setting up",
      "looking for your messages",
      "messages missing",
@@ -3755,8 +3771,12 @@
      "too many devices",
      "try again",
      "device limit",
-     "setting up messages",
-     "stuck setting up"
+     "use another device",
+     "scan this code",
+     "scan code",
+     "let another iphone in",
+     "allow",
+     "old phone"
     ],
     "es": [
      "teléfono nuevo",
@@ -3765,47 +3785,21 @@
      "empezar de cero",
      "reinstalar",
      "demasiados dispositivos",
-     "setting up messages",
-     "no avanza",
-     "se queda cargando",
-     "configurando mensajes",
-     "buscando tus mensajes"
-    ]
-   },
-   "context": {
-    "en": "Messages after switching iPhones: getting your chats onto the new one.",
-    "es": "Messages tras cambiar de iPhone: cómo pasar tus chats al nuevo."
-   },
-   "asks": {
-    "en": [
-     "i got a new iphone and my chats are gone",
-     "move messages to new phone",
-     "it says setting up messages",
-     "messages is on too many devices",
-     "start over without old chats",
-     "will my friends know i switched",
-     "how do i get my conversations back",
-     "restore chats on new device"
-    ],
-    "es": [
-     "compre un iphone nuevo y no estan mis chats",
-     "pasar mensajes al telefono nuevo",
-     "dice setting up messages",
-     "messages esta en demasiados dispositivos",
-     "empezar de nuevo sin los chats viejos",
-     "como recupero mis conversaciones"
+     "otro dispositivo",
+     "escanear código",
+     "teléfono viejo"
     ]
    },
    "place": "passport",
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own. You may see Setting up Messages or Looking for your messages for a moment.",
-    "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y el iCloud Keychain activado, tus mensajes llegan solos. Si no, Start Fresh empieza sin los mensajes anteriores. Si ves Messages is on too many devices, cierra sesión en Messages en un dispositivo que no uses y toca Try Again."
+    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).",
+    "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y iCloud Keychain, tus mensajes llegan solos. Si no, toca Use Another Device: el nuevo muestra un código; en el viejo toca Scan Code for New iPhone, escanéalo y toca Allow. Start Fresh empieza sin los mensajes anteriores."
    },
    "body": {
-    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own. You may see Setting up Messages or Looking for your messages for a moment.\n\nIf they can't, Start Fresh sets up this iPhone without your earlier messages: your other devices are signed out of Messages, and friends see that your key changed. Plain asks before it does that.\n\nIf you see Messages is on too many devices, sign out of Messages on a device you don't use, then tap Try Again.",
-    "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y el iCloud Keychain activado, tus mensajes llegan solos. Si no, Start Fresh empieza sin los mensajes anteriores. Si ves Messages is on too many devices, cierra sesión en Messages en un dispositivo que no uses y toca Try Again."
+    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).\n\nIf they don't, tap Use Another Device. The new iPhone shows a code (Scan This Code). On your old device, in Messages or Passport, tap Scan Code for New iPhone, scan it, then tap Allow. Allow only if you're holding the new one.\n\nStart Fresh, the quiet choice under it, sets up without your earlier messages: your other devices are signed out of Messages, and friends see that your key changed. Plain asks first.\n\nIf you see Messages is on too many devices, sign out of Messages on one you don't use, then tap Try Again.",
+    "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y iCloud Keychain, tus mensajes llegan solos. Si no, toca Use Another Device: el nuevo muestra un código; en el viejo toca Scan Code for New iPhone, escanéalo y toca Allow. Start Fresh empieza sin los mensajes anteriores."
    },
    "changed": []
   },
@@ -4303,6 +4297,52 @@
    "body": {
     "en": "Not Secure appears in the address bar when the page doesn't protect what you send, or when you chose Visit Anyway on a site that couldn't prove who it is. Anyone on the same network could read or change what you type there.\n\nDon't enter passwords or card numbers on it. To leave, tap Back, or open the site again from a search.\n\nI can't tell you a site is safe; Not Secure only says the connection isn't protected.",
     "es": "Not Secure aparece en la barra de direcciones cuando la página no protege lo que envías, o cuando elegiste Visit Anyway en un sitio que no pudo demostrar quién es. No escribas contraseñas ni tarjetas ahí. Para salir, toca Back."
+   },
+   "changed": []
+  },
+  {
+   "id": "notices",
+   "title": "Notices from Plain",
+   "titles": {
+    "en": "Notices from Plain",
+    "es": "Avisos de Plain"
+   },
+   "keys": {
+    "en": [
+     "notices",
+     "notice",
+     "account closed",
+     "comment hidden",
+     "comment removed",
+     "report reviewed",
+     "decision reversed",
+     "plain removed my comment",
+     "plain closed my account",
+     "why was my comment removed",
+     "notification about my account",
+     "show"
+    ],
+    "es": [
+     "avisos",
+     "aviso",
+     "cuenta cerrada",
+     "comentario oculto",
+     "comentario borrado",
+     "reporte revisado",
+     "decisión revertida",
+     "por qué borraron mi comentario"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "When Plain acts on your account or a comment of yours, it tells you in Passport › Notices. In Messages, tap your picture at the top. The Notices row shows only when you have one.",
+    "es": "Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice la regla y quién decidió. Si puedes apelar, verás Appeal."
+   },
+   "body": {
+    "en": "When Plain acts on your account or a comment of yours, it tells you in Passport › Notices. In Messages, tap your picture at the top. The Notices row shows only when you have one.\n\nEach entry is titled Account Closed, Comment Hidden, Comment Removed, Report Reviewed or Decision Reversed. It names the rule and says who decided. A person at Plain makes every final decision.\n\nPlain may also show a short message when you open it, like \"Plain removed your comment\". Tap Show to read the entry.\n\nIf you can appeal, the entry has an Appeal button. See \"If your account was closed or a comment removed\".",
+    "es": "Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice la regla y quién decidió. Si puedes apelar, verás Appeal."
    },
    "changed": []
   },
@@ -7207,48 +7247,12 @@
      "talk about this site",
      "comment bubble",
      "public comments",
-     "write a comment",
-     "send a comment to a friend",
-     "share a comment",
-     "send in messages",
-     "like a comment",
-     "unlike"
+     "write a comment"
     ],
     "es": [
      "comentarios",
      "comentar",
-     "comentarios del sitio",
-     "enviar comentario a un amigo",
-     "compartir un comentario",
-     "comentario por mensaje",
-     "escribir un comentario",
-     "comentarios públicos",
-     "comento",
-     "comentar en una página"
-    ]
-   },
-   "context": {
-    "en": "Address bar bubble: the public thread every website has in Plain.",
-    "es": "Burbuja de la barra: el hilo público que cada sitio tiene en Plain."
-   },
-   "asks": {
-    "en": [
-     "read what other people say about a website",
-     "leave a comment on a site",
-     "public chat for every page",
-     "who sees my comments",
-     "reply to someone's comment",
-     "send a comment to a friend",
-     "like a comment",
-     "what is the speech bubble"
-    ],
-    "es": [
-     "leer lo que otros dicen de un sitio",
-     "dejar un comentario en un sitio",
-     "chat publico para cada pagina",
-     "quien ve mis comentarios",
-     "responder el comentario de alguien",
-     "que es la burbuja de la barra"
+     "comentarios del sitio"
     ]
    },
    "place": "page.comments",
@@ -7256,11 +7260,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or More › Comments.",
-    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username. Para escribir, usa Add a comment y toca la flecha. Mantén pulsado un comentario para Reply, Like, Report o Block."
+    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username."
    },
    "body": {
-    "en": "Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or More › Comments.\n\nComments are public and show your username; they're from people who use Plain, not run by the site. There are none in private tabs.\n\nTo write, type in Add a comment and tap the arrow button beside it. Signed out, it says Sign In to Comment; while Messages is still setting up, Finish Setting Up to Comment. Replying shows Replying to with a × to cancel; More Replies loads others, and Hide Replies folds them.\n\nTouch and hold a comment for Reply, Like (then Unlike), Copy Text, Send in Messages, Report and Block, or Delete on your own. Send in Messages puts it in a chat as a card; tap the card to open the site at that comment.",
-    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username. Para escribir, usa Add a comment y toca la flecha. Mantén pulsado un comentario para Reply, Like, Report o Block."
+    "en": "Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or More › Comments.\n\nComments are public and show your username; they're from people who use Plain, not run by the site. There are none in private tabs.\n\nTo write, type in Add a comment and tap the arrow button beside it. Signed out, it says Sign In to Comment; while Messages is still setting up, Finish Setting Up to Comment. Replying shows Replying to with a × to cancel; More Replies loads others, and Hide Replies folds them.\n\nTouch and hold a comment for Reply, Like (then Unlike), Copy Text, Send in Messages, Report and Block, or Delete on your own. Send in Messages puts it in a chat as a card; tap the card to open the site at that comment.\n\nTo mention a friend, type @ and tap their name in the strip above the field. Everyone sees the name, and your friend gets a notification and a card in your chat that opens the comment. The page address shows above the field; tap its × to leave it out.\n\nIf a comment names you, touch and hold it and tap Remove My Name.",
+    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username.\n\nPara escribir, usa Add a comment y toca la flecha. Mantén pulsado un comentario para Reply, Like, Report o Block. Para mencionar a un amigo, escribe @ y toca su nombre. Si un comentario te nombra, mantenlo pulsado y toca Remove My Name."
    },
    "changed": []
   },
@@ -7922,37 +7926,21 @@
      "allowed",
      "age",
      "how old",
-     "community guidelines"
+     "community guidelines",
+     "copying",
+     "copyright",
+     "explicit",
+     "nudity",
+     "site comments rules"
     ],
     "es": [
      "reglas",
      "términos",
      "edad",
-     "qué está permitido"
-    ]
-   },
-   "context": {
-    "en": "Settings, About: the rules for using Plain and what gets enforced.",
-    "es": "Settings, About: las reglas para usar Plain y qué se aplica."
-   },
-   "asks": {
-    "en": [
-     "what is not allowed in plain",
-     "how old do i need to be",
-     "can two people share an account",
-     "what gets people banned",
-     "rules for using messages",
-     "can i make a fake account",
-     "what happens if i break the rules",
-     "is harassment allowed"
-    ],
-    "es": [
-     "que no se permite en plain",
-     "cuantos años necesito tener",
-     "dos personas pueden compartir una cuenta",
-     "por que banean a la gente",
-     "reglas para usar messages",
-     "puedo hacer una cuenta falsa"
+     "qué está permitido",
+     "copiar",
+     "contenido explícito",
+     "desnudos"
     ]
    },
    "place": null,
@@ -7960,11 +7948,11 @@
    "since": 2612091530,
    "answer": {
     "en": "You need to be 13 or older, one person to an account. No threats, harassment, private images or information, unwanted sexual content, spam or scams, and no pretending to be someone else.",
-    "es": "Necesitas tener 13 años o más, una cuenta por persona. Nada de amenazas, acoso, spam ni suplantación."
+    "es": "Necesitas tener 13 años o más, una cuenta por persona. Nada de amenazas, acoso, spam ni suplantación. En Site Comments tampoco se copian textos largos de otras personas ni se publica contenido sexual, desnudos o violencia gráfica."
    },
    "body": {
-    "en": "You need to be 13 or older, one person to an account. No threats, harassment, private images or information, unwanted sexual content, spam or scams, and no pretending to be someone else.\n\nIf your account is closed, the Reason names the rule, like Child safety, Threats and violence, Harassment or Private images and information. Plain reads every report and acts within 24 hours, and only a person ends an account. The full text is Settings › About › Terms of Use.",
-    "es": "Necesitas tener 13 años o más, una cuenta por persona. Nada de amenazas, acoso, spam ni suplantación."
+    "en": "You need to be 13 or older, one person to an account. No threats, harassment, private images or information, unwanted sexual content, spam or scams, and no pretending to be someone else.\n\nIn Site Comments there are two more: Others' work (no copying long passages of other people's work) and Explicit content in public (no sexual content, nudity or graphic violence).\n\nIf your account is closed, the Reason names the rule, like Child safety, Threats and violence, Harassment or Private images and information. Plain reads every report and acts within 24 hours, and only a person ends an account. The full text is Settings › About › Terms of Use.",
+    "es": "Necesitas tener 13 años o más, una cuenta por persona. Nada de amenazas, acoso, spam ni suplantación. En Site Comments tampoco se copian textos largos de otras personas ni se publica contenido sexual, desnudos o violencia gráfica."
    },
    "changed": []
   },

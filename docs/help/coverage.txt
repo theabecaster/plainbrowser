@@ -322,3 +322,28 @@ control Messages: Plain Team's chat | Message menu - Copy is the only item; noth
 control Messages: Plain Team's chat | Info: AI Answers = ai-answers
 control Messages: Plain Team's chat | Info: Hide Media - never in this chat
 control Messages: Plain Team's chat | Send in Plain, the share sheet - Plain Team is never listed there; nothing to do
+control Search field | Messages beside the field = messages
+control Messages: the interface | The history follows the newest message - the history scrolls as in any messenger; no question of its own
+control Notices | The list is read = notices
+control Notices | Passport's Notices row = notices
+control Notices | An entry on the screen = notices
+control Notices | The toast = notices
+control Notices | More entries = notices
+control Notices | The toast's reading past page 1 - the toast reads on by itself; no question of its own
+control Notices | Appeal = appeal
+control Notices | The field's send arrow = appeal
+control Notices | The counter = appeal
+control Notices | "Appeal sent <date>" with the clock = appeal
+control Notices | The answer = appeal
+control Notices | "Questions: plainbrowser.com/support" = appeal
+control Notices | A failure's line under the field - the line says what to do; no question of its own
+control Notices | A decision that moved on = notices
+control Notices | An unsent appeal's words - the words wait in the field; no question of its own
+control Notices | Banned Passport's appeal = appeal
+control Notices | Banned Passport's Notices row = notices
+control Notices | The account push's tap = notices
+control Use Another Device | Use Another Device = new-phone
+control Use Another Device | The code screen's line = new-phone
+control Use Another Device | Scan Code for New iPhone/iPad = new-phone
+control Use Another Device | Too many devices: Try Again, Start Fresh = new-phone
+control Use Another Device | The card's buttons while offline or the server is unreachabl - the line says why and setup resumes by itself

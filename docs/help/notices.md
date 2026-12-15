@@ -7,7 +7,6 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-<!-- ships with mod-notices-app; set since when it lands -->
 When Plain acts on your account or a comment of yours, it tells you in Passport › Notices. In Messages, tap your picture at the top. The Notices row shows only when you have one.
 
 Each entry is titled Account Closed, Comment Hidden, Comment Removed, Report Reviewed or Decision Reversed. It names the rule and says who decided. A person at Plain makes every final decision.

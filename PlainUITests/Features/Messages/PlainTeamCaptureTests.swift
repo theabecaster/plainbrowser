@@ -59,6 +59,9 @@ final class PlainTeamCaptureTests: XCTestCase {
         if title.waitFor(timeout: 5) {
             title.tap()
             pause(1.5)
+            // The gallery shows Links alone in the help chat (lead, 2026-12-15).
+            let tabs = app.segmentedControls["chat.gallery.tabs"].firstMatch
+            if tabs.waitFor(timeout: 5) { XCTAssertEqual(tabs.buttons.count, 1, "Links alone") }
             shot("team-info")
         }
         app.terminate()

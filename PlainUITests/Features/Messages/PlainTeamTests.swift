@@ -165,6 +165,22 @@ final class PlainTeamTests: XCTestCase {
         shot("team-untrusted")
     }
 
+    /// The help chat's Info shows the gallery's Links alone: it can never hold photos, videos or
+    /// files (lead, 2026-12-15).
+    func testInfoShowsLinksAlone() throws {
+        let app = launch("team")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
+        XCTAssertTrue(title.waitFor(timeout: 5), "the title")
+        title.tap()
+        let tabs = app.segmentedControls["chat.gallery.tabs"].firstMatch
+        XCTAssertTrue(tabs.waitFor(timeout: 10), "Info shows the gallery")
+        XCTAssertEqual(tabs.buttons.count, 1, "one segment")
+        XCTAssertTrue(tabs.buttons["Links"].exists, "Links")
+        XCTAssertFalse(tabs.buttons["Media"].exists, "no Media")
+        XCTAssertFalse(tabs.buttons["Files"].exists, "no Files")
+    }
+
     // MARK: Helpers
 
     private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {

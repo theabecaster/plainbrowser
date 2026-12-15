@@ -600,6 +600,44 @@ import UIKit
 
     /// A Hide Media chat's covered items are never listed, decoded or prefetched (lead's review,
     /// point 7); Show All lists them.
+    // MARK: The help chat's tabs
+
+    /// The help chat can never hold a photo, video or file, so its Info shows Links alone (lead,
+    /// 2026-12-15); every other chat keeps all three tabs.
+    @Test func theHelpChatShowsLinksAlone() {
+        #expect(ChatInfoViewController.Structure.galleryTabs(isHelpChat: true) == [.links])
+        #expect(ChatInfoViewController.Structure.galleryTabs(isHelpChat: false) == [.media, .links, .files])
+        let help = ChatInfoViewController.Structure(exists: true, isGroup: false, canEdit: false, isHelpChat: true)
+        #expect(help.galleryTabs == [.links])
+        #expect(ChatInfoViewController.Structure(exists: true, isGroup: false, canEdit: false).galleryTabs == ChatGalleryTab.allCases)
+    }
+
+    /// Info on the chat with Plain Team opens on Links, its only segment, and reads that tab; an
+    /// ordinary chat opens on Media with all three.
+    @MainActor @Test func theHelpChatsInfoOpensOnLinksAlone() async throws {
+        let model = MessagesFixtureModel(.team)
+        let chat = MessagesFixtureModel.Conversation.plainTeam
+        #expect(model.team(in: chat) != nil, "the fixture's chat is the help chat")
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: StubHost(), onFold: nil)
+        try await withWindow(root: controller) { _ in
+            try await until(controller, "the Links tab is read", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.tabLoadedForTest && !controller.readingForTest
+            }
+            #expect(controller.selectedTab == .links)
+            #expect(controller.galleryTabsForTest == [.links])
+            #expect(controller.listedForTest.allSatisfy { if case .link = $0.content { true } else { false } })
+        }
+        let ordinary = MessagesFixtureModel(.gallery)
+        let crew = ChatInfoViewController(
+            state: ChatInfoState(model: ordinary, conversation: MessagesFixtureModel.GalleryConversation.crew), host: StubHost(), onFold: nil
+        )
+        #expect(crew.selectedTab == .media)
+        #expect(crew.galleryTabsForTest == ChatGalleryTab.allCases)
+    }
+
     @MainActor @Test func aCoveredItemIsNeitherListedNorDecoded() async throws {
         let model = MessagesFixtureModel(.hidden)
         let chat = MessagesFixtureModel.MediaConversation.ivy

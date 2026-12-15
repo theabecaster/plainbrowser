@@ -262,6 +262,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// instead, once the person was asked and while the server offers cloud answers.
         var isHelpChat = false
         var showsAIAnswers = false
+
+        /// The gallery's tabs. The help chat shows Links alone (lead, 2026-12-15): nothing sends a
+        /// photo, video or file there (no + button, no share target, the engine refuses a message
+        /// to Plain Team, and Plain Team sends text), so Media and Files could only ever be empty.
+        var galleryTabs: [ChatGalleryTab] { Self.galleryTabs(isHelpChat: isHelpChat) }
+
+        static func galleryTabs(isHelpChat: Bool) -> [ChatGalleryTab] {
+            isHelpChat ? [.links] : ChatGalleryTab.allCases
+        }
     }
 
     init(state: ChatInfoState, host: (any ChatGalleryHost)?, onFold: ((CGFloat) -> Void)?) {
@@ -269,6 +278,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         self.host = host
         self.onFold = onFold
         super.init(nibName: nil, bundle: nil)
+        // The help chat opens on its only tab, so its first read and layout are the list's.
+        let shown = Structure.galleryTabs(isHelpChat: state.model.team(in: state.conversation) != nil)
+        if !shown.contains(selectedTab), let first = shown.first { selectedTab = first }
+        tabsBar.show(shown)
     }
 
     @available(*, unavailable)
@@ -395,6 +408,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             exists: summary != nil, isGroup: summary?.isGroup ?? false, canEdit: state.canEdit,
             isHelpChat: team != nil, showsAIAnswers: team?.showsAIAnswers ?? false
         )
+        if let shown = structure?.galleryTabs {
+            tabsBar.show(shown)
+            // The chat became the help chat while Info was open: its only tab takes over.
+            if !shown.contains(selectedTab), let first = shown.first, collectionView != nil { pick(first) }
+        }
         // The chat went (deleted here or on another phone, left): everything ends at once.
         if existed, summary == nil { chatGone() }
         // Closed (or the chat gone): nothing is read again; the list empties if the chat went.
@@ -6024,6 +6042,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     var copyLinkForTestHandler: (@MainActor (URL) -> Void)?
     /// A tab's segment.
     func pickForTest(_ tab: ChatGalleryTab) { pick(tab) }
+    /// The tabs' segments, in order.
+    var galleryTabsForTest: [ChatGalleryTab] { tabsBar.tabs }
+    /// The tab on show has had its first page read.
+    var tabLoadedForTest: Bool { tabs[selectedTab]?.loaded == true }
     /// Link pictures still being decoded for items no longer listed (covered or gone).
     var linkDecodesForUnlisted: Int { linkTickets.keys.filter { byID[$0] == nil }.count }
     /// Link pictures being decoded now.
@@ -6738,6 +6760,8 @@ final class ViewerDelivered {
 final class ChatGalleryTabsBar: UIView {
     static let height: CGFloat = 52
     var onPick: ((ChatGalleryTab) -> Void)?
+    /// The tabs on show, in order: every tab, or Links alone in the help chat.
+    private(set) var tabs: [ChatGalleryTab] = ChatGalleryTab.allCases
     private let control = UISegmentedControl(items: ChatGalleryTab.allCases.map(MessagesWording.galleryTab))
     private let hairline = UIView()
     private let ground = UIView()
@@ -6750,8 +6774,8 @@ final class ChatGalleryTabsBar: UIView {
         control.selectedSegmentIndex = 0
         control.accessibilityIdentifier = "chat.gallery.tabs"
         control.addAction(UIAction { [weak self] _ in
-            guard let self, ChatGalleryTab.allCases.indices.contains(self.control.selectedSegmentIndex) else { return }
-            self.onPick?(ChatGalleryTab.allCases[self.control.selectedSegmentIndex])
+            guard let self, self.tabs.indices.contains(self.control.selectedSegmentIndex) else { return }
+            self.onPick?(self.tabs[self.control.selectedSegmentIndex])
         }, for: .valueChanged)
         // A tab bar's words: they stop at the largest standard size and show large on a long
         // press (ui-reference, "Text inside fixed-height chrome").
@@ -6786,8 +6810,20 @@ final class ChatGalleryTabsBar: UIView {
     }
 
     func select(_ tab: ChatGalleryTab) {
-        guard let index = ChatGalleryTab.allCases.firstIndex(of: tab), control.selectedSegmentIndex != index else { return }
+        guard let index = tabs.firstIndex(of: tab), control.selectedSegmentIndex != index else { return }
         control.selectedSegmentIndex = index
+    }
+
+    /// Shows these tabs, in this order; a change keeps the selected tab when it is still shown.
+    func show(_ shown: [ChatGalleryTab]) {
+        guard shown != tabs, !shown.isEmpty else { return }
+        let selected = tabs.indices.contains(control.selectedSegmentIndex) ? tabs[control.selectedSegmentIndex] : nil
+        tabs = shown
+        control.removeAllSegments()
+        for (index, tab) in shown.enumerated() {
+            control.insertSegment(withTitle: MessagesWording.galleryTab(tab), at: index, animated: false)
+        }
+        control.selectedSegmentIndex = selected.flatMap { shown.firstIndex(of: $0) } ?? 0
     }
 
     /// Pinned under the bar: the paper behind it and the hairline under it, as the bar's own.

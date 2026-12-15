@@ -1422,6 +1422,7 @@ Design: `docs/research/team-friend-design.md` §2 (owner decisions at its top).
 | Message menu | any message in this chat | Copy only: no reply, reaction, swipe or tapback |
 | Info: AI Answers | once the person answered the consent card, while the server offers cloud answers (it does wherever there is a Plain Team) | Off stops sending at once; On shows the card again first |
 | Info: Hide Media | never in this chat | nothing in it to hide |
+| Info: the gallery's tabs | Links alone, its only segment, selected when Info opens; Media and Files never in this chat (lead, 2026-12-15) | nothing sends a photo, video or file here: no + button, no share target, the engine refuses a message to Plain Team, and Plain Team sends text |
 | Send in Plain, the share sheet | never list Plain Team | |
 
 ## Notices (2026-12-09, mod-notices-app lane)

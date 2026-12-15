@@ -77,7 +77,7 @@ func TestTeamSignupFriendship(t *testing.T) {
 		t.Fatal("an existing account became friends")
 	}
 	// A banned team befriends no one.
-	e.mustOps("ban", team.account.String(), "--rule", "4", "--reason", "test")
+	e.mustOps("ban", team.account.String(), "--rule", "4", "--reason", "account")
 	dan, _, _ := e.signUp("dan")
 	if e.count(`SELECT count(*) FROM accepted WHERE a = $1 OR b = $1`, dan.account) != 0 {
 		t.Fatal("friends with a banned team")
@@ -170,7 +170,7 @@ func TestTeamGreetingCancelled(t *testing.T) {
 	e, team, td := teamEnv(t, true)
 	ana, _, atok := e.signUp("ana")
 	ana.first(atok)
-	e.mustOps("ban", "@ana", "--rule", "4", "--reason", "test")
+	e.mustOps("ban", "@ana", "--rule", "4", "--reason", "account")
 	if st, _ := e.greeting(ana); st != "cancelled" {
 		t.Fatalf("after a ban: %q", st)
 	}
@@ -519,7 +519,7 @@ func TestTeamBackfill(t *testing.T) {
 	e.exec(`UPDATE email_identities SET review = true WHERE account_id = $1`, rev.account)
 	bad, _, badtok := e.signUp("bad")
 	bad.first(badtok)
-	e.mustOps("ban", "@bad", "--rule", "4", "--reason", "test")
+	e.mustOps("ban", "@bad", "--rule", "4", "--reason", "account")
 	blk, _, blktok := e.signUp("blk")
 	bd := blk.first(blktok)
 	e.want(e.call("PUT", "/v1/blocks/"+team.account.String(), bd.token, nil), 204, "")

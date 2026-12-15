@@ -377,30 +377,26 @@ func TestCountdownCancelUnsendReplace(t *testing.T) {
 		t.Fatal("a second end")
 	}
 
-	// One running countdown per chat (owner, 2026-12-14; no more replacement): a newer
-	// countdown by ana while hers runs is skipped and the running one is untouched; once it is
-	// cancelled, a new one starts.
+	// One running countdown per chat, and a sender replaces their own (owner, 2026-12-15): a
+	// newer countdown by ana while hers runs is accepted and ends hers as replaced (its card's
+	// end goes now).
 	_, k1, _ := c.start(ana, atok, 600)
 	e.cdRun()
-	if r, kx, _ := c.start(ana, atok, 900); answer(r) != "skipped" || e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, kx) != 0 {
-		t.Fatalf("a second start while one runs: %v", r.Body)
+	r2, k2, s2 := c.start(ana, atok, 900)
+	if answer(r2) != "accepted" || e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'running'`, k2) != 1 {
+		t.Fatalf("a second start by the same sender: %v", r2.Body)
 	}
-	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'running'`, k1) != 1 {
-		t.Fatal("the running countdown was ended by a skipped start")
-	}
-	e.cdRun()
-	if bc := e.chanOps("broadcast"); len(bc) != 1 {
-		t.Fatalf("a push for the skipped start: %+v", bc)
-	}
-	if r := c.change(ana, atok, map[string]any{"key": k1, "cancel": true}); answer(r) != "accepted" {
-		t.Fatalf("cancel k1: %v", r.Body)
+	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'replaced'`, k1) != 1 {
+		t.Fatal("the running countdown was not replaced")
 	}
 	e.cdRun()
 	if bc := e.chanOps("broadcast"); len(bc) != 2 || apsOf(t, bc[1].B.Payload)["event"] != "end" {
-		t.Fatalf("cancel k1 end: %+v", bc)
+		t.Fatalf("replaced k1 end: %+v", bc)
 	}
-	_, k2, s2 := c.start(ana, atok, 900)
-	e.cdRun()
+	// Ben cannot start one while ana's runs.
+	if r, kx, _ := c.start(ben, btok, 600); answer(r) != "skipped" || e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, kx) != 0 {
+		t.Fatalf("another member's start while one runs: %v", r.Body)
+	}
 
 	// Unsend: only on the unsend of that very message, from any state.
 	wrong := uint64(s2 - 1)
@@ -516,9 +512,9 @@ func TestCountdownBundleNeverRejected(t *testing.T) {
 	_ = ctok
 }
 
-// The quotas (§5.3): 4 an hour per chat (void, replaces nothing), 2 running
-// per sender, 12 a day per sender, 6 starts an hour per recipient device,
-// and the breaker at 8,000 channels.
+// The quotas (§5.3): 2 running per sender, no hourly or daily cap per sender
+// (owner, 2026-12-15), 6 starts an hour per recipient device, and the
+// breaker at 8,000 channels.
 func TestCountdownQuotas(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -552,25 +548,18 @@ func TestCountdownQuotas(t *testing.T) {
 		}
 	}
 
-	// Per chat: four an hour; the fifth is void and replaces nothing.
+	// No hourly cap per chat (owner, 2026-12-15): a fifth start in the hour starts its card.
 	var last string
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 5; i++ {
 		if last != "" {
 			cancel(ab, ana, atok, last)
 		}
 		r, k, _ := ab.start(ana, atok, 3600)
-		if answer(r) != "accepted" {
+		if answer(r) != "accepted" || e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k) == 0 {
 			t.Fatalf("start %d: %v", i+1, r.Body)
 		}
 		last = k
 	}
-	// Nothing runs when the fifth comes: only the hourly cap stops it.
-	cancel(ab, ana, atok, last)
-	if r, k5, _ := ab.start(ana, atok, 3600); answer(r) != "skipped" || e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, k5) != 0 {
-		t.Fatal("a fifth in the hour")
-	}
-	// ab runs one again for the running-card cap below (the hour's cap held only the fifth).
-	e.exec(`UPDATE countdowns SET state = 'running' WHERE key = $1`, last)
 	// Two running cards per sender: ab's and ac's run; ad2's starts no card (its countdown is
 	// still real for the phones: a card-less row).
 	if r, _, _ := ac.start(ana, atok, 3600); answer(r) != "accepted" {
@@ -579,7 +568,8 @@ func TestCountdownQuotas(t *testing.T) {
 	if r, k, _ := ad2.start(ana, atok, 3600); answer(r) != "skipped" || e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k) != 0 {
 		t.Fatal("a third running card")
 	}
-	// Twelve a day: 4 (ab) + 1 (ac) so far; ab and ac again each hour.
+	// No daily cap (owner, 2026-12-15): 5 (ab) + 1 (ac) so far; ab and ac
+	// again each hour, then one more in the day still starts its cards.
 	for h := 1; h <= 2; h++ {
 		e.clock.Advance(61 * time.Minute)
 		bindAll()
@@ -598,14 +588,10 @@ func TestCountdownQuotas(t *testing.T) {
 			t.Fatalf("hour %d ac: %v", h, r.Body)
 		}
 	}
-	// 5 + 4 + (3 + the 12th) = 12 started: the next is over the day.
-	if n := e.count(`SELECT count(*) FROM countdown_starts WHERE sender = $1 AND started`, ana.account); n != 12 {
-		t.Fatalf("%d started", n)
-	}
 	e.clock.Advance(61 * time.Minute)
 	bindAll()
-	if r, _, _ := ab.start(ana, atok, 600); answer(r) != "skipped" {
-		t.Fatal("a thirteenth in the day")
+	if r, k, _ := ab.start(ana, atok, 600); answer(r) != "accepted" || e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k) == 0 {
+		t.Fatalf("a start past twelve in the day did not start its cards: %v", r.Body)
 	}
 
 	// A recipient device: six starts an hour, from anyone; the seventh

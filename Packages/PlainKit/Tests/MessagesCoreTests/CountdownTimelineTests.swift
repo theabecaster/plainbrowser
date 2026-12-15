@@ -90,8 +90,8 @@ import Testing
         #expect(s.end == end + 300_000)
     }
 
-    /// L1 (legacy): `fold` still understands stored `.replacedBy` events even though the engine
-    /// stopped producing them on 2026-12-14 (one running countdown per chat).
+    /// L1: a newer countdown by the same sender while this one runs replaces it (owner,
+    /// 2026-12-15); after its end, or from anyone else, it does nothing.
     @Test func newerReplacesOlder() {
         #expect(CountdownTimeline.fold(origin, events: [e(15, 1_300_000, sender, .replacedBy)]).terminal == .replaced)
         #expect(CountdownTimeline.fold(origin, events: [e(15, end + 1, sender, .replacedBy)]).terminal == nil)
@@ -148,17 +148,13 @@ import Testing
         #expect(s.answers[ana] == nil)
     }
 
-    /// L3: four an hour per sender per chat, a rolling window by `at`, over the non-void ones.
-    @Test func hourlyCapRolling() {
-        let h = MessagesRules.hourMs
-        let five = (1...5).map { (seq: UInt64($0), at: UInt64($0) * 60_000) }
-        #expect(CountdownTimeline.overCap(five) == [5])
-        // The first leaves the window an hour after it: the next one fits.
-        let later: [(seq: UInt64, at: UInt64)] = Array(five.prefix(4)) + [(seq: UInt64(6), at: UInt64(60_000) + h)]
-        #expect(CountdownTimeline.overCap(later).isEmpty)
-        // A void one does not count toward the next.
-        let six: [(seq: UInt64, at: UInt64)] = five + [(seq: UInt64(6), at: UInt64(6 * 60_000))]
-        #expect(CountdownTimeline.overCap(six) == [5, 6])
+    /// No hourly cap (owner, 2026-12-15): five starts in an hour by one sender in one chat, each
+    /// after the one before ended, are all kept.
+    @Test func noHourlyCap() {
+        let five = (1...5).map { i in
+            entry(UInt64(i * 2), at: UInt64(i) * 60_000, durationS: 60, sender: sender, events: [e(UInt64(i * 2 + 1), UInt64(i) * 60_000 + 1_000, sender, .cancel)])
+        }
+        #expect(CountdownTimeline.voided(five).isEmpty)
     }
 
     /// S10: the longest countdown ends inside a Live Activity's 8 hours with the settle.
@@ -191,15 +187,41 @@ import Testing
         #expect(CountdownTimeline.voided([d, c, p]) == [11])
     }
 
-    /// Owner, 2026-12-14: the same sender's second countdown while their first runs is void, and
-    /// the first keeps running (not replaced).
-    @Test func sameSenderSecondWhileRunningIsVoidAndFirstKeepsRunning() {
+    /// Owner, 2026-12-15: the same sender's second countdown while their first runs is kept and
+    /// replaces the first ("you should be able to replace your own countdowns but not others").
+    /// Fails on the 2026-12-14 code, which voided the second.
+    @Test func sameSenderSecondWhileRunningReplacesTheFirst() {
         let first = entry(10, at: 1_000_000, durationS: 600, sender: sender)
         let second = entry(11, at: 1_200_000, durationS: 600, sender: sender)
-        #expect(CountdownTimeline.voided([first, second]) == [11])
-        let foldedFirst = CountdownTimeline.fold(origin, events: [])
-        #expect(foldedFirst.phase(now: 1_200_000) == .running)
-        #expect(foldedFirst.terminal == nil)
+        let kept = [first, second]
+        #expect(CountdownTimeline.voided(kept).isEmpty)
+        let replacing = CountdownTimeline.replacements(of: first, before: UInt64.max, in: kept)
+        #expect(replacing == [e(11, 1_200_000, sender, .replacedBy)])
+        let foldedFirst = CountdownTimeline.fold(origin, events: replacing)
+        #expect(foldedFirst.terminal == .replaced)
+        #expect(foldedFirst.phase(now: 1_200_000) == .replaced)
+        // The second replaces nothing of its own.
+        #expect(CountdownTimeline.replacements(of: second, before: UInt64.max, in: kept).isEmpty)
+    }
+
+    /// The group case: A's runs, B's start meanwhile is void, A replaces their own, and B's
+    /// start during A's replacement is void too; once A's replacement is cancelled B's is kept.
+    @Test func groupOthersBlockedOwnReplaces() {
+        let a1 = entry(10, at: 1_000_000, durationS: 600, sender: sender)
+        let b1 = entry(11, at: 1_100_000, durationS: 600, sender: ana)
+        let a2 = entry(12, at: 1_200_000, durationS: 600, sender: sender, events: [e(14, 1_300_000, sender, .cancel)])
+        let b2 = entry(13, at: 1_250_000, durationS: 600, sender: ana)
+        let b3 = entry(15, at: 1_350_000, durationS: 600, sender: ana)
+        #expect(CountdownTimeline.voided([a1, b1, a2, b2, b3]) == [11, 13])
+    }
+
+    /// A replaced countdown no longer blocks: after the sender's replacement is cancelled, the
+    /// first (replaced, its own end still ahead) does not void another sender's start.
+    @Test func replacedCountdownDoesNotBlock() {
+        let a1 = entry(10, at: 1_000_000, durationS: 3600, sender: sender)
+        let a2 = entry(11, at: 1_100_000, durationS: 600, sender: sender, events: [e(12, 1_150_000, sender, .cancel)])
+        let b1 = entry(13, at: 1_200_000, durationS: 600, sender: ana)
+        #expect(CountdownTimeline.voided([a1, a2, b1]).isEmpty)
     }
 
     /// Owner, 2026-12-14: a countdown after the first was cancelled (cancel `seq < second.seq`)
@@ -243,46 +265,22 @@ import Testing
         #expect(CountdownTimeline.voided([extendedAfter, second]).isEmpty)
     }
 
-    /// Owner, 2026-12-14 + §14 L3: countdowns voided because another was running do not count
-    /// toward the sender's 4-per-hour cap, and the 5th non-void one in an hour is still void.
-    @Test func voidCountdownsDoNotCountTowardHourlyCap() {
+    /// Countdowns voided because another sender's was running never replace or block anything.
+    @Test func voidCountdownsNeverBlock() {
         let entries = [
-            // #1 valid, cancelled at seq 5.
             entry(1, at: 100_000, durationS: 600, sender: sender, events: [e(5, 200_000, sender, .cancel)]),
-            // Three attempts while #1 runs -> all void; must not burn the hourly cap.
-            entry(2, at: 110_000, durationS: 600, sender: sender),
-            entry(3, at: 120_000, durationS: 600, sender: sender),
-            entry(4, at: 130_000, durationS: 600, sender: sender),
-            // #2, #3, #4 valid after each prior one cancels.
-            entry(6, at: 210_000, durationS: 600, sender: sender, events: [e(7, 215_000, sender, .cancel)]),
-            entry(8, at: 220_000, durationS: 600, sender: sender, events: [e(9, 225_000, sender, .cancel)]),
-            entry(10, at: 230_000, durationS: 600, sender: sender, events: [e(11, 235_000, sender, .cancel)]),
-            // #5 within the hour -> void by hourly cap even though #4 was cancelled.
-            entry(12, at: 240_000, durationS: 600, sender: sender),
+            // Attempts by Ana while the sender's runs: void.
+            entry(2, at: 110_000, durationS: 600, sender: ana),
+            entry(3, at: 120_000, durationS: 600, sender: ana),
+            // After the cancel: Leo's is kept, the void ones never blocked it.
+            entry(6, at: 210_000, durationS: 600, sender: leo),
         ]
-        #expect(CountdownTimeline.voided(entries) == [2, 3, 4, 12])
-    }
-
-    /// The server stamps `at` before it takes the conversation's lock, so an earlier `seq` can
-    /// carry a later `at`; the server counts every start logged since the cutoff. A start with
-    /// an earlier seq and a later `at` therefore counts toward the fifth's hour (Codex review,
-    /// countdown-activity-v2 r1). Fails on the old code, which skipped it as `at > C.at`.
-    @Test func earlierSeqWithLaterAtCountsTowardHourlyCap() {
-        let entries = [
-            entry(1, at: 100_000, durationS: 600, sender: sender, events: [e(2, 101_000, sender, .cancel)]),
-            entry(3, at: 110_000, durationS: 600, sender: sender, events: [e(4, 111_000, sender, .cancel)]),
-            entry(5, at: 120_000, durationS: 600, sender: sender, events: [e(6, 121_000, sender, .cancel)]),
-            // Fourth by seq, its `at` a hair after the fifth's.
-            entry(7, at: 130_002, durationS: 600, sender: sender, events: [e(8, 130_003, sender, .cancel)]),
-            entry(9, at: 130_001, durationS: 600, sender: sender),
-        ]
-        #expect(CountdownTimeline.voided(entries) == [9])
+        #expect(CountdownTimeline.voided(entries) == [2, 3])
     }
 
     /// Owner, 2026-12-14: an unsend with `seq < second.seq` ends P and allows the second; an
     /// unsend with `seq > second.seq` keeps the second void; a legacy unsent row with no stored
-    /// `unsent_seq` counts as unsent before the second (not blocking) while still counting toward
-    /// the sender's hourly cap.
+    /// `unsent_seq` counts as unsent before the second (not blocking).
     @Test func unsendBeforeVsAfterSecondSeqAndLegacyUnsent() {
         let unsentBefore = entry(10, at: 1_000_000, durationS: 600, sender: sender, events: [
             e(12, UInt64.max, sender, .unsend),
@@ -298,14 +296,5 @@ import Testing
         let legacyUnsent = entry(10, at: 1_000_000, durationS: 600, sender: sender, unsentWithoutSeq: true)
         #expect(CountdownTimeline.voided([legacyUnsent, second]).isEmpty)
 
-        // Four legacy unsent countdowns still fill the sender's hourly cap, so the 5th is void.
-        let fiveLegacy = [
-            entry(1, at: 100_000, durationS: 600, sender: sender, unsentWithoutSeq: true),
-            entry(2, at: 110_000, durationS: 600, sender: sender, unsentWithoutSeq: true),
-            entry(3, at: 120_000, durationS: 600, sender: sender, unsentWithoutSeq: true),
-            entry(4, at: 130_000, durationS: 600, sender: sender, unsentWithoutSeq: true),
-            entry(5, at: 140_000, durationS: 600, sender: sender),
-        ]
-        #expect(CountdownTimeline.voided(fiveLegacy) == [5])
     }
 }

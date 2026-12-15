@@ -201,9 +201,10 @@ struct CountdownViewTests {
         #expect(model.earlierLoads <= 2)
     }
 
-    /// Owner, 2026-12-14: the composer disables Hold Send presets and `+ › Countdown` while any
-    /// countdown is running in the chat, and re-enables them when that countdown is cancelled.
-    @Test(.timeLimit(.minutes(1))) func composerHidesCountdownOptionsWhileOneRuns() async {
+    /// Owner, 2026-12-15: "you should be able to replace your own countdowns but not others in a
+    /// group chat". The user's own running countdown leaves Countdown offered (a new one replaces
+    /// it); cancelling it changes nothing there.
+    @Test(.timeLimit(.minutes(1))) func composerKeepsCountdownWhileTheUsersOwnRuns() async {
         let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
         let conversation = MessagesFixtureModel.Conversation.ana
         let host = CountdownTestHost()
@@ -219,22 +220,69 @@ struct CountdownViewTests {
         controller.view.layoutIfNeeded()
         controller.isSurfaceShown = true
 
-        #expect(model.canStartCountdown(in: conversation) == true)
-        #expect(controller.composer.countdownsAllowed == true)
+        #expect(model.countdownStart(in: conversation) == .allowed)
+        #expect(controller.composer.countdownStart == .allowed)
 
         let id = model.send(text: "On in 10", mentions: [], card: nil, replyingTo: nil, countdown: 600, in: conversation)
-        #expect(model.canStartCountdown(in: conversation) == false)
-        await waitUntil("composer disables countdown options", on: controller) {
-            !controller.composer.countdownsAllowed
-        }
-        #expect(controller.composer.countdownsAllowed == false)
+        #expect(model.countdownStart(in: conversation) == .allowed)
+        #expect(controller.composer.countdownStart == .allowed)
+        #expect(controller.composer.countdownBlockedLine(at: Date()) == nil)
 
         model.changeCountdown(.cancel, on: id, in: conversation)
-        #expect(model.canStartCountdown(in: conversation) == true)
-        await waitUntil("composer re-enables countdown options", on: controller) {
-            controller.composer.countdownsAllowed
+        #expect(model.countdownStart(in: conversation) == .allowed)
+    }
+
+    /// Owner, 2026-12-15: someone else's running countdown (Ana's in Game night) dims Countdown:
+    /// + › Countdown is one dimmed row whose second line says whose and the time left, and Hold
+    /// Send's presets are dimmed under the same line. Read at the menu's open.
+    @Test(.timeLimit(.minutes(1))) func composerDimsCountdownWhileSomeoneElsesRuns() async {
+        let model = MessagesFixtureModel(.countdown)
+        let conversation = MessagesFixtureModel.Conversation.gameNight
+        let host = CountdownTestHost()
+        let controller = ConversationViewController(conversation: conversation, model: model, host: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.isHidden = false
+        defer {
+            controller.isSurfaceShown = false
+            window.isHidden = true
+            window.rootViewController = nil
         }
-        #expect(controller.composer.countdownsAllowed == true)
+        controller.view.layoutIfNeeded()
+        controller.isSurfaceShown = true
+
+        guard case .othersRunning(let until, let name) = model.countdownStart(in: conversation) else {
+            Issue.record("Ana's running countdown does not dim Countdown: \(model.countdownStart(in: conversation))")
+            return
+        }
+        #expect(name == "Ana Reyes")
+        await waitUntil("composer dims countdown options", on: controller) {
+            controller.composer.countdownStart != .allowed && controller.composer.countdownStart != .unavailable
+        }
+        let at = until.addingTimeInterval(-(18 * 60 + 32))
+        let line = controller.composer.countdownBlockedLine(at: at)
+        #expect(line == "Ana · 18:32 left")
+
+        let plus = controller.composer.plusCountdownElement(at: at)
+        let row = try? #require(plus as? UIAction)
+        #expect(row?.title == "Countdown")
+        #expect(row?.subtitle == "Ana · 18:32 left")
+        #expect(row?.attributes.contains(.disabled) == true)
+
+        let hold = controller.composer.holdSendElements(at: at)
+        let section = try? #require(hold.first as? UIMenu)
+        #expect(hold.count == 1)
+        #expect(section?.title == "Ana · 18:32 left")
+        #expect(section?.options.contains(.displayInline) == true)
+        let presets = (section?.children ?? []).compactMap { $0 as? UIAction }
+        #expect(presets.count == FixedChoices.messagesCountdownPresets.count)
+        #expect(presets.allSatisfy { $0.attributes.contains(.disabled) })
+    }
+
+    /// The dimmed line: the first name and the time left; the time alone without a name.
+    @Test func othersRunningWording() {
+        #expect(CountdownWording.othersRunning(name: "Ana Reyes", remaining: 18 * 60 + 32) == "Ana · 18:32 left")
+        #expect(CountdownWording.othersRunning(name: "", remaining: 65 * 60) == "1:05:00 left")
     }
 
     private func waitUntil(
@@ -394,7 +442,7 @@ private final class CountingCountdownModel: MessagesUIModel {
     func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
         base.send(text: text, mentions: mentions, card: card, replyingTo: replyingTo, countdown: countdown, in: conversation)
     }
-    func canStartCountdown(in conversation: UUID) -> Bool { base.canStartCountdown(in: conversation) }
+    func countdownStart(in conversation: UUID) -> CountdownStart { base.countdownStart(in: conversation) }
     func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
         base.answerCountdown(answer, on: message, in: conversation)
     }

@@ -276,13 +276,17 @@ extension MessagesEngine {
             ackedSeqToMessage[seq] = messageID
         }
         var voided = Set<Int64>()
-        for seq in CountdownTimeline.voided(ackedEntries) {
+        let ackedVoid = CountdownTimeline.voided(ackedEntries)
+        for seq in ackedVoid {
             if let messageID = ackedSeqToMessage[seq] { voided.insert(messageID) }
         }
-        // Apply the same combined rule (one running per chat + per-sender hourly cap) to
-        // provisional (unacked) countdowns in outbox send order (`m.id ASC`) after all acked
-        // countdowns, so a provisional second start while one runs (or over cap) never shows a
-        // ring or card that vanishes on ack.
+        // The kept countdowns (acked, then provisional) that replace their sender's earlier one
+        // (owner, 2026-12-15), so each read folds its `replacedBy`.
+        var keptForReplace = ackedEntries.filter { !ackedVoid.contains($0.seq) }
+        // Apply the same rule (one running per chat; a sender's own replaces) to provisional
+        // (unacked) countdowns in outbox send order (`m.id ASC`) after all acked countdowns, so a
+        // provisional start while another sender's runs never shows a ring or card that vanishes
+        // on ack, and an own provisional start replaces the running own one at once.
         let unackedRows = try Row.fetchAll(
             db,
             sql: """
@@ -320,6 +324,8 @@ extension MessagesEngine {
             for entry in syntheticToMessage where combinedVoid.contains(entry.seq) {
                 voided.insert(entry.message)
             }
+            // An own send unsent before the server took it never reached anyone: it replaces nothing.
+            keptForReplace = combined.filter { !combinedVoid.contains($0.seq) && !($0.seq > maxAckedSeq && $0.unsentWithoutSeq) }
         }
         let meID = ID16(uuidString: me)
         let ownDeviceString = ownDevice?.uuidString
@@ -396,9 +402,11 @@ extension MessagesEngine {
                         fromThisDevice: fromThisDevice
                     ))
                 }
-                // Same-sender replacement (§14 L1) was removed on 2026-12-14: one running
-                // countdown per chat makes a newer countdown while one runs void instead of
-                // replacing the earlier one.
+                // Same-sender replacement (§14 L1; owner, 2026-12-15): a later kept countdown by
+                // the same sender ends this one as replaced if it still ran then.
+                if let mine = keptForReplace.first(where: { $0.seq == UInt64(seq) }) {
+                    events += CountdownTimeline.replacements(of: mine, before: UInt64.max, in: keptForReplace)
+                }
                 if unsent {
                     // Use the stored retract `seq` when present so events before it fold in server
                     // order; legacy rows without `unsent_seq` still end the fold at `UInt64.max`.
@@ -2721,60 +2729,27 @@ extension MessagesEngine {
         }
     }
 
-    /// How many countdowns this account sent in this chat in the last hour, and in the last 24
-    /// hours across chats, from the store (unsent ones count: the fold counts them, §14.8 R12;
-    /// void ones do not count toward the chat's hourly cap, owner 2026-12-14): the sender's own
-    /// caps (R20).
-    func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) {
-        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return (0, 0) }
-        let wallNow = nowMs
-        let serverNow = serverNowMs
-        return (try? await store.read { db -> (Int, Int) in
-            let me = own.account.uuidString
-            let day = try db.int(
-                "SELECT count(*) FROM countdown d JOIN message m ON m.id = d.message_id WHERE d.sender_account = ? AND d.void = 0 AND m.sent_at > ? AND m.state != ?",
-                // A send the server refused started nothing: it never uses up the day.
-                [me, Int64(wallNow) - Int64(MessagesRules.dayMs), StoredMessageState.failed.rawValue]
-            ) ?? 0
-            guard let row = try db.conversationRowID(conversation) else { return (0, Int(day)) }
-            let ids = try Int64.fetchAll(
-                db,
-                sql: "SELECT message_id FROM countdown WHERE conversation_id = ? AND void = 0",
-                arguments: [row]
-            )
-            guard !ids.isEmpty else { return (0, Int(day)) }
-            let reads = try Self.readCountdowns(
-                ids, conversationRow: row, me: me, serverNowMs: serverNow, wallNowMs: wallNow, in: db
-            )
-            let hourCutoffServer = serverNow >= MessagesRules.countdownCapWindowMs ? serverNow - MessagesRules.countdownCapWindowMs : 0
-            let hourCutoffWall = wallNow >= MessagesRules.countdownCapWindowMs ? wallNow - MessagesRules.countdownCapWindowMs : 0
-            var hour = 0
-            for read in reads.values where read.sender == own.account && !read.failed {
-                if let origin = read.origin {
-                    if origin.at > hourCutoffServer { hour += 1 }
-                } else if read.sentAtMs > hourCutoffWall {
-                    hour += 1
-                }
-            }
-            return (hour, Int(day))
-        }) ?? (0, 0)
-    }
-
     /// Wall-clock end time of any non-void countdown currently running in `conversationID` by
     /// server time (any sender, including this device's own provisional unacked countdown), or
     /// `nil` when none is running (owner, 2026-12-14).
     func runningCountdownEnd(conversationID: String) async -> Date? {
+        await runningCountdown(conversationID: conversationID)?.end
+    }
+
+    /// The non-void countdown running in `conversationID` now by server time (any sender,
+    /// including this device's own provisional unacked countdown), with its sender, or `nil`.
+    func runningCountdown(conversationID: String) async -> RunningCountdown? {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return nil }
         let serverNow = serverNowMs
         let wallNow = nowMs
-        return (try? await store.read { db -> Date? in
+        return (try? await store.read { db -> RunningCountdown? in
             guard let row = try db.conversationRowID(conversation) else { return nil }
             // Whether a countdown may start is the server's question, so the end goes to the wall
             // clock by the exact offset: never the bubbles' 2 s display tolerance, which would let
             // a phone a second ahead offer Countdown while the server still holds one running.
             return try Self.runningCountdown(
                 conversationRow: row, me: own.account, serverNowMs: serverNow, wallNowMs: wallNow, exactClock: true, in: db
-            )?.end
+            )
         }).flatMap { $0 }
     }
 
@@ -2794,7 +2769,7 @@ extension MessagesEngine {
         )
         guard !ids.isEmpty else { return nil }
         let reads = try readCountdowns(ids, conversationRow: row, me: me.uuidString, serverNowMs: serverNow, wallNowMs: wallNow, in: db)
-        var best: (start: UInt64, end: UInt64, client: ID16)?
+        var best: (start: UInt64, end: UInt64, client: ID16, sender: ID16)?
         for read in reads.values {
             var span: (start: UInt64, end: UInt64)?
             if let state = read.state, let origin = read.origin {
@@ -2806,7 +2781,7 @@ extension MessagesEngine {
                 let end = at + read.durationS * 1000
                 if serverNow < end { span = (at, end) }
             }
-            if let span, best.map({ span.end > $0.end }) ?? true { best = (span.start, span.end, read.client) }
+            if let span, best.map({ span.end > $0.end }) ?? true { best = (span.start, span.end, read.client, read.sender) }
         }
         guard let best else { return nil }
         // For display, HTTP `Date` headers have whole-second resolution: shift to the wall clock
@@ -2821,7 +2796,9 @@ extension MessagesEngine {
             }
             return Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
         }
-        return RunningCountdown(messageID: best.client.uuidString, start: wall(best.start), end: wall(best.end))
+        return RunningCountdown(
+            messageID: best.client.uuidString, start: wall(best.start), end: wall(best.end), sender: best.sender.uuidString.lowercased()
+        )
     }
 }
 

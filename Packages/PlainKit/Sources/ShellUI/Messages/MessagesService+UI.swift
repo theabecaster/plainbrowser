@@ -35,7 +35,7 @@ final class MessagesServiceModel: MessagesUIModel {
     /// (`members(of:)`) and the latest end of any running countdown in it, found with the
     /// conversion: off the main actor for a read.
     private typealias Kept = (
-        items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?, memberChange: String?, runningCountdownEnd: Date?
+        items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?, memberChange: String?, runningCountdown: RunningInWindow?
     )
     /// Whether the history last returned holds a hidden message or quote, when known from the read
     /// (`holdsHidden(in:)`).
@@ -46,27 +46,22 @@ final class MessagesServiceModel: MessagesUIModel {
     private var memberLists: [UUID: [ChatMember]] = [:]
     @ObservationIgnored private var memberLoads: Set<UUID> = []
     @ObservationIgnored private var drafts: [UUID: String] = [:]
-    /// Countdowns this account sent in the last day (the sender's cap, chat-timer-plan §14.8 R20),
-    /// read when a conversation opens and after each one sent.
-    private var countdownCounts: [UUID: (hour: Int, day: Int)] = [:]
     /// Wall-clock end of any non-void countdown currently running in each chat (any sender,
     /// including this device's own provisional send; owner, 2026-12-14).
-    private var runningCountdownEnds: [UUID: Date] = [:]
-    /// Chats whose `runningCountdownEnds` is the store's answer for the chat as it is now (none
+    private var runningCountdowns: [UUID: RunningInWindow] = [:]
+    /// Chats whose `runningCountdowns` is the store's answer for the chat as it is now (none
     /// running included): only until it lands does the loaded window's end stand in.
     private var countdownStateSettled: Set<UUID> = []
     /// Moves when a running countdown's expiry timer fires, waking composer observers.
     private var countdownClockTick = 0
-    /// When the store was last asked for a chat's caps from the composer (at most once a minute).
-    @ObservationIgnored private var countdownCountsAsked: [UUID: Date] = [:]
     /// Per-chat `messageChangeCount` as of the last countdown-state refresh.
     @ObservationIgnored private var countdownRefreshChanges: [UUID: Int] = [:]
     /// Monotonic per-chat generation so an older store read never overwrites a newer optimistic send.
     @ObservationIgnored private var countdownStateGeneration: [UUID: Int] = [:]
-    /// One-shot per-chat timers that re-evaluate `canStartCountdown(in:)` once a running countdown ends.
+    /// One-shot per-chat timers that re-evaluate `countdownStart(in:)` once a running countdown ends.
     @ObservationIgnored private var countdownEndTimers: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var countdownEndTimerDates: [UUID: Date] = [:]
-    /// Last expired `runningCountdownEnds` value we already kicked a store refresh for.
+    /// Last expired `runningCountdowns` end we already kicked a store refresh for.
     @ObservationIgnored private var countdownExpiredRefreshed: [UUID: Date] = [:]
     @ObservationIgnored private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     private(set) var failure: ChatFailure?
@@ -337,7 +332,7 @@ final class MessagesServiceModel: MessagesUIModel {
             #endif
             messages = made.messages
             anyHidden = made.anyHidden
-            keepConverted((items, made.messages, made.each, made.anyHidden, made.memberChange, made.runningCountdownEnd), for: conversation)
+            keepConverted((items, made.messages, made.each, made.anyHidden, made.memberChange, made.runningCountdown), for: conversation)
         } else {
             // Changed here on the main actor (a send's bubble before the store has it, the cut
             // back to one page): made here, from the last.
@@ -348,7 +343,7 @@ final class MessagesServiceModel: MessagesUIModel {
             messages = each.compactMap(\.self)
             anyHidden = nil
             keepConverted(
-                (items, messages, each, nil, Self.memberChange(items), converted[conversation]?.runningCountdownEnd),
+                (items, messages, each, nil, Self.memberChange(items), converted[conversation]?.runningCountdown),
                 for: conversation
             )
             #if DEBUG
@@ -407,17 +402,30 @@ final class MessagesServiceModel: MessagesUIModel {
         let anyHidden: Bool
         /// The newest join or leave line's id (`members(of:)`).
         let memberChange: String?
-        /// Latest wall-clock end of any `.running` countdown in this window (`canStartCountdown(in:)`).
-        let runningCountdownEnd: Date?
+        /// The `.running` countdown in this window with the latest end (`countdownStart(in:)`).
+        let runningCountdown: RunningInWindow?
+    }
+
+    /// A countdown running in a chat as the composer needs it: its end on this phone's clock,
+    /// whether it is this account's own (a new one replaces it, owner 2026-12-15), and whose.
+    nonisolated struct RunningInWindow: Equatable, Sendable {
+        let end: Date
+        let isMine: Bool
+        let name: String
+        /// The sender's account, when the store said it (the name is looked up again while empty).
+        var sender: UUID?
     }
 
     /// Latest wall-clock end of any `.running` countdown in a window.
-    nonisolated static func runningCountdownEnd(in messages: [ChatMessage]) -> Date? {
-        var latest: Date?
+    nonisolated static func runningCountdownEnd(in messages: [ChatMessage]) -> Date? { runningCountdown(in: messages)?.end }
+
+    /// The `.running` countdown in a window with the latest end.
+    nonisolated static func runningCountdown(in messages: [ChatMessage]) -> RunningInWindow? {
+        var latest: RunningInWindow?
         for m in messages {
             // A send the server refused never started a countdown anywhere.
             guard let c = m.countdown, c.phase == .running, m.delivery != .failed else { continue }
-            if latest.map({ c.end > $0 }) ?? true { latest = c.end }
+            if latest.map({ c.end > $0.end }) ?? true { latest = RunningInWindow(end: c.end, isMine: c.isMine, name: m.sender.name) }
         }
         return latest
     }
@@ -441,7 +449,7 @@ final class MessagesServiceModel: MessagesUIModel {
         let messages = each.compactMap(\.self)
         return Converted(
             messages: messages, each: each, anyHidden: messages.contains { $0.isHidden || $0.quote?.isHidden == true },
-            memberChange: memberChange(items), runningCountdownEnd: runningCountdownEnd(in: messages)
+            memberChange: memberChange(items), runningCountdown: runningCountdown(in: messages)
         )
     }
 
@@ -625,20 +633,18 @@ final class MessagesServiceModel: MessagesUIModel {
             countdown: OutgoingCountdown(durationS: countdown, words: CountdownWording.duration(countdown), emptyText: CountdownWording.emptyText(countdown))
         )
         let id = service.send(outgoing, in: Self.string(conversation))
-        let counts = countdownCounts[conversation] ?? (0, 0)
-        countdownCounts[conversation] = (counts.hour + 1, counts.day + 1)
-        // Block starting another countdown in this chat right away while this provisional one runs
-        // (owner, 2026-12-14); the engine's acked server end refines it once stored.
+        // This provisional one is the chat's running countdown at once (own: a next one replaces
+        // it, owner 2026-12-15); the engine's acked server end refines it once stored.
         let optimisticEnd = Date().addingTimeInterval(TimeInterval(countdown))
         countdownStateGeneration[conversation, default: 0] += 1
-        runningCountdownEnds[conversation] = optimisticEnd
+        runningCountdowns[conversation] = RunningInWindow(end: optimisticEnd, isMine: true, name: me.name)
         countdownStateSettled.insert(conversation)
         scheduleCountdownEndTimer(for: conversation, end: optimisticEnd)
         return UUID(uuidString: id) ?? UUID()
     }
 
-    /// Refreshes this chat's countdown start state (the sender's hourly/daily caps and whether
-    /// any non-void countdown is running now by server time) off the main thread.
+    /// Refreshes this chat's countdown start state (whether a non-void countdown is running now by
+    /// server time, and whose) off the main thread.
     private func refreshCountdownStartState(for conversation: UUID) {
         let chat = Self.string(conversation)
         countdownRefreshChanges[conversation] = service.messageChangeCount(for: chat)
@@ -647,22 +653,18 @@ final class MessagesServiceModel: MessagesUIModel {
         countdownStateGeneration[conversation] = generation
         Task { [weak self] in
             guard let self else { return }
-            let freshCounts = await self.service.ownCountdownCounts(conversationID: chat)
-            let freshEnd = await self.service.runningCountdownEnd(conversationID: chat)
+            let fresh = await self.service.runningCountdown(conversationID: chat)
             guard self.countdownStateGeneration[conversation] == generation else { return }
-            if self.countdownCounts[conversation].map({ $0 != freshCounts }) ?? true {
-                self.countdownCounts[conversation] = freshCounts
-            }
-            let liveEnd = freshEnd.flatMap { $0 > Date() ? $0 : nil }
-            if self.runningCountdownEnds[conversation] != liveEnd {
-                self.runningCountdownEnds[conversation] = liveEnd
+            let live = fresh.flatMap { $0.end > Date() ? self.runningInWindow($0, in: conversation) : nil }
+            if self.runningCountdowns[conversation] != live {
+                self.runningCountdowns[conversation] = live
             }
             self.countdownStateSettled.insert(conversation)
-            self.scheduleCountdownEndTimer(for: conversation, end: liveEnd)
+            self.scheduleCountdownEndTimer(for: conversation, end: live?.end)
         }
     }
 
-    /// Re-evaluates `canStartCountdown(in:)` right when a running countdown expires, so Hold Send
+    /// Re-evaluates `countdownStart(in:)` right when a running countdown expires, so Hold Send
     /// and `+ › Countdown` return without waiting for another message.
     private func scheduleCountdownEndTimer(for conversation: UUID, end: Date?) {
         countdownEndTimers.removeValue(forKey: conversation)?.cancel()
@@ -675,19 +677,33 @@ final class MessagesServiceModel: MessagesUIModel {
             guard !Task.isCancelled, let self else { return }
             self.countdownEndTimers.removeValue(forKey: conversation)
             self.countdownEndTimerDates.removeValue(forKey: conversation)
-            if let current = self.runningCountdownEnds[conversation], current <= Date() {
-                self.runningCountdownEnds[conversation] = nil
+            if let current = self.runningCountdowns[conversation], current.end <= Date() {
+                self.runningCountdowns[conversation] = nil
             }
             self.countdownClockTick &+= 1
             self.refreshCountdownStartState(for: conversation)
         }
     }
 
-    /// Whether a new countdown can start in `conversation`: no non-void countdown is running in
-    /// this chat now by server time (any sender, including this device's own provisional send;
-    /// owner, 2026-12-14), and the sender's caps (chat-timer-plan §14.8 R20: 4 an hour in this
-    /// chat, 12 a day across chats) have room.
-    func canStartCountdown(in conversation: UUID) -> Bool {
+    /// The store's running countdown as the composer needs it: this account's own or not, and
+    /// the sender's name from the chat's members (the window's name until they are read).
+    private func runningInWindow(_ running: RunningCountdown, in conversation: UUID) -> RunningInWindow {
+        let sender = UUID(uuidString: running.sender)
+        let isMine = sender != nil && sender == me.id
+        let member = memberLists[conversation]?.first { $0.person.id == sender }?.person.name
+        let window = (threads[conversation]?.derived?.output as? Converted)?.runningCountdown ?? converted[conversation]?.runningCountdown
+        let name = isMine ? me.name : (member ?? (window?.isMine == false ? window?.name : nil) ?? "")
+        return RunningInWindow(end: running.end, isMine: isMine, name: name, sender: sender)
+    }
+
+    /// Whether a new countdown can start in `conversation`, and if not, why (owner, 2026-12-15:
+    /// "you should be able to replace your own countdowns but not others in a group chat. no need
+    /// for a fancy workflow simply greyed out or a notice will work when another person has
+    /// already set a countdown"): one chat runs one countdown at a time by server time (any
+    /// sender, including this device's own provisional send; owner, 2026-12-14). This account's
+    /// own running one does not block: a new one replaces it. Someone else's does, until it ends.
+    /// No hourly or daily cap (owner, 2026-12-15).
+    func countdownStart(in conversation: UUID) -> CountdownStart {
         _ = countdownClockTick
         let now = Date()
         let chat = Self.string(conversation)
@@ -695,34 +711,31 @@ final class MessagesServiceModel: MessagesUIModel {
         if countdownRefreshChanges[conversation] != changeCount {
             refreshCountdownStartState(for: conversation)
         }
-        // Check both the store-backed running end (covers off-page countdowns and optimistic own
-        // sends) and the loaded thread's latest derived window (instant when a peer's countdown
-        // arrives before the store refresh completes).
-        let derivedEnd = (threads[conversation]?.derived?.output as? Converted)?.runningCountdownEnd
-            ?? converted[conversation]?.runningCountdownEnd
-        let storedEnd = runningCountdownEnds[conversation]
+        // Check both the store-backed running countdown (covers off-page countdowns and optimistic
+        // own sends) and the loaded thread's latest derived window (instant when a peer's
+        // countdown arrives before the store refresh completes).
+        let derived = (threads[conversation]?.derived?.output as? Converted)?.runningCountdown
+            ?? converted[conversation]?.runningCountdown
+        let stored = runningCountdowns[conversation]
         // The store's answer, by the exact server offset, decides once it is in; the loaded
         // window's (display clock, 2 s tolerance) only covers the moment before that read lands.
-        let activeEnd: Date? = countdownStateSettled.contains(conversation) ? storedEnd : (storedEnd ?? derivedEnd)
-        if let activeEnd, activeEnd > now {
-            if countdownEndTimerDates[conversation] != activeEnd {
-                scheduleCountdownEndTimer(for: conversation, end: activeEnd)
+        let active: RunningInWindow? = countdownStateSettled.contains(conversation) ? stored : (stored ?? derived)
+        if let active, active.end > now {
+            if countdownEndTimerDates[conversation] != active.end {
+                scheduleCountdownEndTimer(for: conversation, end: active.end)
             }
-            return false
+            guard !active.isMine else { return .allowed }
+            // The members may have been read after the store's answer: their name, once known.
+            let name = active.name.isEmpty
+                ? (active.sender.flatMap { id in memberLists[conversation]?.first { $0.person.id == id }?.person.name } ?? "")
+                : active.name
+            return .othersRunning(until: active.end, name: name)
         }
-        if let storedEnd, storedEnd <= now, countdownExpiredRefreshed[conversation] != storedEnd {
-            countdownExpiredRefreshed[conversation] = storedEnd
+        if let stored, stored.end <= now, countdownExpiredRefreshed[conversation] != stored.end {
+            countdownExpiredRefreshed[conversation] = stored.end
             refreshCountdownStartState(for: conversation)
         }
-        let counts = countdownCounts[conversation] ?? (0, 0)
-        // At the cap, ask the store again (the hour may have passed, code review B2 #16); the
-        // next look at the composer sees the answer.
-        if counts.hour >= MessagesRules.countdownsPerHour || counts.day >= FixedChoices.messagesCountdownsPerDay,
-           now.timeIntervalSince(countdownCountsAsked[conversation] ?? .distantPast) > 60 {
-            countdownCountsAsked[conversation] = now
-            refreshCountdownStartState(for: conversation)
-        }
-        return counts.hour < MessagesRules.countdownsPerHour && counts.day < FixedChoices.messagesCountdownsPerDay
+        return .allowed
     }
 
     func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {

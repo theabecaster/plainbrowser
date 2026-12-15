@@ -134,10 +134,11 @@ struct MessagesAdapterTests {
         #expect(MessagesServiceModel.runningCountdownEnd(in: [sent]) == sent.countdown?.end)
     }
 
-    /// Owner, 2026-12-14: `canStartCountdown(in:)` is false while any countdown runs in that chat
-    /// (including an own provisional send) and flips back to true when the countdown is cancelled
-    /// or ends by time.
-    @Test func canStartCountdownTracksRunningCancelAndExpiry() async throws {
+    /// Owner, 2026-12-14 and 2026-12-15: `countdownStart(in:)` dims Countdown while someone else's
+    /// countdown runs in that chat, with when it ends, and allows it again when that one is
+    /// cancelled or ends by time. The user's own running one (another phone's, or this device's
+    /// provisional send) never blocks: a new one replaces it.
+    @Test func countdownStartTracksWhoseRunsCancelAndExpiry() async throws {
         let backend = PreviewBackend(signedIn: true)
         let service = MessagesService(backend: backend)
         let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
@@ -146,38 +147,52 @@ struct MessagesAdapterTests {
         let chatID = chat.uuidString.lowercased()
         model.setVisible(true, conversation: chat)
         defer { model.setVisible(false, conversation: chat) }
+        func blocked() -> Date? {
+            if case .othersRunning(let until, _) = model.countdownStart(in: chat) { return until }
+            return nil
+        }
 
-        #expect(model.canStartCountdown(in: chat) == true)
+        #expect(model.countdownStart(in: chat) == .allowed)
 
-        // Another countdown running in this chat disables starting a new one.
-        await backend.setRunningCountdownEndForTests(Date().addingTimeInterval(60), in: chatID)
-        await until { !model.canStartCountdown(in: chat) }
-        #expect(model.canStartCountdown(in: chat) == false)
+        // Someone else's countdown running in this chat dims it, until its end.
+        let end = Date().addingTimeInterval(60)
+        await backend.setRunningCountdownEndForTests(end, in: chatID)
+        await until { blocked() != nil }
+        #expect(abs((blocked() ?? .distantPast).timeIntervalSince(end)) < 1)
 
-        // Cancelling it re-enables starting a new one.
+        // Cancelling it allows it again.
         await backend.setRunningCountdownEndForTests(nil, in: chatID)
-        await until { model.canStartCountdown(in: chat) }
-        #expect(model.canStartCountdown(in: chat) == true)
+        await until { model.countdownStart(in: chat) == .allowed }
+        #expect(model.countdownStart(in: chat) == .allowed)
 
-        // A running countdown that expires by time re-enables `canStartCountdown` via its timer
-        // and notifies `@Observable` observers without any new message arriving.
+        // The user's own running countdown (from another of their phones) does not block: the
+        // same running end, someone else's then the user's own, dims then allows.
+        let shared = Date().addingTimeInterval(60)
+        await backend.setRunningCountdownEndForTests(shared, in: chatID)
+        await until { blocked() != nil }
+        await backend.setRunningCountdownEndForTests(shared, mine: true, in: chatID)
+        await until { model.countdownStart(in: chat) == .allowed }
+        #expect(model.countdownStart(in: chat) == .allowed)
+        await backend.setRunningCountdownEndForTests(nil, in: chatID)
+
+        // Someone else's that expires by time allows it again via its timer and notifies
+        // `@Observable` observers without any new message arriving.
         await backend.setRunningCountdownEndForTests(Date().addingTimeInterval(0.25), in: chatID)
-        await until { !model.canStartCountdown(in: chat) }
-        #expect(model.canStartCountdown(in: chat) == false)
+        await until { blocked() != nil }
         let woke = MainFlag()
         withObservationTracking {
-            _ = model.canStartCountdown(in: chat)
+            _ = model.countdownStart(in: chat)
         } onChange: {
             Task { @MainActor in woke.value = true }
         }
-        await until { woke.value && model.canStartCountdown(in: chat) }
+        await until { woke.value && model.countdownStart(in: chat) == .allowed }
         #expect(woke.value == true)
-        #expect(model.canStartCountdown(in: chat) == true)
+        #expect(model.countdownStart(in: chat) == .allowed)
 
-        // Sending this device's own countdown immediately blocks starting a second one in the
-        // same frame (provisional).
+        // Sending this device's own countdown leaves Countdown offered at once (provisional): a
+        // next one replaces it.
         _ = model.send(text: "On in 5", mentions: [], card: nil, replyingTo: nil, countdown: 300, in: chat)
-        #expect(model.canStartCountdown(in: chat) == false)
+        #expect(model.countdownStart(in: chat) == .allowed)
     }
 }
 #endif

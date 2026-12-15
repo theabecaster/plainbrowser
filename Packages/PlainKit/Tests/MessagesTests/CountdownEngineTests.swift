@@ -343,8 +343,9 @@ import Testing
         await stop([ana, ben, cy])
     }
 
-    /// Owner, 2026-12-14 (replaces L1): a second countdown by the same sender while their first
-    /// still runs is void on every phone, and the first keeps running (never replaced).
+    /// L1, restored (owner, 2026-12-15: "you should be able to replace your own countdowns but
+    /// not others in a group chat"): a second countdown by the same sender while their first runs
+    /// replaces it on every phone.
     @Test func newerReplacesOlder() async throws {
         let ana = try await person("ana"), ben = try await person("ben")
         let group = try await group(of: ana, with: [ben])
@@ -364,10 +365,10 @@ import Testing
         let benFirstPhase = await countdown(ben, first, in: group)?.phase
         let anaSecond = await countdown(ana, second, in: group)
         let benSecond = await countdown(ben, second, in: group)
-        #expect(anaFirstPhase == .running)
-        #expect(benFirstPhase == .running)
-        #expect(anaSecond == nil)
-        #expect(benSecond == nil)
+        #expect(anaFirstPhase == .replaced)
+        #expect(benFirstPhase == .replaced)
+        #expect(anaSecond?.phase == .running)
+        #expect(benSecond?.phase == .running)
         await stop([ana, ben])
     }
 
@@ -2296,6 +2297,10 @@ import Testing
         let benFirstEnd = await ben.engine.runningCountdownEnd(conversationID: group)
         #expect(anaFirstEnd != nil)
         #expect(benFirstEnd != nil)
+        // The running one is Ana's, by her account (the composer: hers is replaced, not blocked).
+        let anaAccount = await ana.accountID
+        let benSeesSender = await ben.engine.runningCountdown(conversationID: group)?.sender
+        #expect(benSeesSender == anaAccount.lowercased())
 
         // Ben starts a second countdown while Ana's runs -> void on both; Ana's keeps running.
         let second = await sendCountdown(ben, "Mine too", seconds: 600, in: group)
@@ -2312,9 +2317,6 @@ import Testing
         #expect(benSecond == nil)
         #expect(anaFirstAfterSecond == .running)
         #expect(benFirstAfterSecond == .running)
-        // Void countdown did not burn Ben's hourly cap.
-        let benHourCount = await ben.engine.ownCountdownCounts(conversationID: group).hour
-        #expect(benHourCount == 0)
 
         // Ana cancels `first` -> `runningCountdownEnd` becomes nil and Ben can start `third`.
         try await ana.engine.changeCountdown(messageID: first, conversationID: group, change: .cancel, words: "Cancelled the countdown")
@@ -2406,9 +2408,10 @@ import Testing
         await stop([ana, ben])
     }
 
-    /// Owner, 2026-12-14: an unacked (provisional) second countdown while one is running reads as
-    /// void even before the server acknowledges it, so it never flashes a ring that vanishes on ack.
-    @Test func provisionalSecondCountdownWhileRunningIsVoidBeforeAck() async throws {
+    /// Owner, 2026-12-15: an unacked (provisional) second countdown by the same sender while
+    /// their first runs replaces the first at once, before the server acknowledges it, and both
+    /// phones agree after the ack.
+    @Test func provisionalOwnSecondCountdownReplacesTheFirstBeforeAck() async throws {
         let localServer = FakeServer()
         let anaPair = try await makeIsolatedEngine(name: "ana", server: localServer, serverTime: ServerTime())
         let benPair = try await makeIsolatedEngine(name: "ben", server: localServer, serverTime: ServerTime())
@@ -2436,11 +2439,9 @@ import Testing
         try await eventually("second stored locally while unacked") {
             await ana.messages(conversationID: groupID, limit: 200).items.contains { $0.id == second }
         }
-        // Provisional second is void before ack; first keeps running.
-        let anaProvisionalSecond = await countdownOn(ana, second, in: groupID)
+        // The provisional second replaces the first before ack.
         let anaFirstBeforeAck = await countdownOn(ana, first, in: groupID)?.phase
-        #expect(anaProvisionalSecond == nil)
-        #expect(anaFirstBeforeAck == .running)
+        #expect(anaFirstBeforeAck == .replaced)
 
         await localServer.release("POST /v1/bundles")
         try await eventually("second arrives on Ben") {
@@ -2450,9 +2451,9 @@ import Testing
         let benSecondAfterAck = await countdownOn(ben, second, in: groupID)
         let anaFirstAfterAck = await countdownOn(ana, first, in: groupID)?.phase
         let benFirstAfterAck = await countdownOn(ben, first, in: groupID)?.phase
-        #expect(anaSecondAfterAck == nil)
-        #expect(benSecondAfterAck == nil)
-        #expect(anaFirstAfterAck == .running)
-        #expect(benFirstAfterAck == .running)
+        #expect(anaSecondAfterAck?.phase == .running)
+        #expect(benSecondAfterAck?.phase == .running)
+        #expect(anaFirstAfterAck == .replaced)
+        #expect(benFirstAfterAck == .replaced)
     }
 }

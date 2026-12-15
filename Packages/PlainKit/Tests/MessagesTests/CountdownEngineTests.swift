@@ -9,8 +9,7 @@ import Testing
 /// scripted server; a countdown sent, answered, extended and cancelled, and what every phone folds.
 @Suite(.serialized, .timeLimit(.minutes(3))) struct CountdownEngineTests {
     let server = FakeServer()
-    // The engine's own back-off between retries, shortened (as GroupSeenTests does): never a wait
-    // before a check.
+    // Shortened engine retry back-off: real 5 ms sleep keeps retry loops from spinning the CPU on a loaded test Mac (same as EngineSupport.swift).
     static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
 
     private func person(_ name: String) async throws -> TestDevice {
@@ -569,6 +568,7 @@ import Testing
             let items = await ana.messages(conversationID: groupID, limit: 200).items
             return items.contains { $0.text == "hello unsampled" }
         }
+        // Negative-check pause: give the outbox a beat to prove unsampled countdown actions are not posted (slow load only makes it pass).
         try await Task.sleep(for: .milliseconds(100))
         let postedWhileUnsampled = await localServer.postedBundleClientIDs
         #expect(!postedWhileUnsampled.contains(firstAction.clientID))
@@ -584,6 +584,7 @@ import Testing
             let waiting = await localServer.waitingCount("POST /v1/bundles")
             return waiting == 1
         }
+        // Negative-check pause: give the outbox a beat to prove lc 2 stays queued while lc 1 is in flight (slow load only makes it pass).
         try await Task.sleep(for: .milliseconds(100))
         let waitingDuringFirst = await localServer.waitingCount("POST /v1/bundles")
         #expect(waitingDuringFirst == 1)
@@ -705,6 +706,7 @@ import Testing
         let heldAction = heldActions[0]
         #expect(heldAction.action.lc > unreadAction.lc)
 
+        // Negative-check pause: give the outbox a beat to prove held lc 2 stays blocked behind unread lc 1 (slow load only makes it pass).
         try await Task.sleep(for: .milliseconds(120))
         let postedWhileUnread = await localServer.postedBundleClientIDs
         #expect(!postedWhileUnread.contains(heldAction.clientID))
@@ -1458,6 +1460,7 @@ import Testing
             let observerID = await ben.serverTimeObserverID
             return observerID == nil
         }
+        // Negative-check pause: give the outbox a beat to prove it does not dispatch while inactive (slow load only makes it pass).
         try await Task.sleep(for: .milliseconds(120))
         let postedWhileInactive = await localServer.postedBundleClientIDs
         #expect(!postedWhileInactive.contains(heldAction.clientID))
@@ -1507,9 +1510,11 @@ import Testing
 
         let probe = ResetProbe()
         let benSleep: @Sendable (TimeInterval) async -> Void = { _ in
+            // Shortened retry back-off stand-in so retries do not spin the CPU on a loaded test Mac.
             try? await Task.sleep(for: .milliseconds(5))
             let deadline = ContinuousClock.now + .seconds(5)
             while probe.failures >= 2, !probe.healed, ContinuousClock.now < deadline {
+                // Poll interval inside bounded fake-sleep gate waiting for storage to heal.
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }
@@ -1638,6 +1643,7 @@ import Testing
         let benSleep: @Sendable (TimeInterval) async -> Void = { wait in
             let stepMs = max(UInt64(max(0, wait) * 1_000), 120_000)
             benClock.advance(byMs: stepMs)
+            // Shortened retry back-off stand-in so retries do not spin the CPU on a loaded test Mac.
             try? await Task.sleep(for: .milliseconds(5))
         }
 
@@ -1745,6 +1751,7 @@ import Testing
         let sleepRecorder = SleepRecorder()
         let benSleep: @Sendable (TimeInterval) async -> Void = { wait in
             sleepRecorder.record(wait)
+            // Shortened retry back-off stand-in so retries do not spin the CPU on a loaded test Mac.
             try? await Task.sleep(for: .milliseconds(5))
         }
 
@@ -1899,8 +1906,10 @@ import Testing
                         return releasedThrough >= index
                     }()
                     if canProceed || Task.isCancelled { break }
+                    // Poll interval inside bounded fake-sleep gate.
                     try? await Task.sleep(for: .milliseconds(5))
                 }
+                // Shortened retry back-off stand-in so retries do not spin the CPU on a loaded test Mac.
                 try? await Task.sleep(for: .milliseconds(5))
             }
 
@@ -2034,8 +2043,10 @@ import Testing
                         return releasedThrough >= index
                     }()
                     if canProceed || Task.isCancelled { break }
+                    // Poll interval inside bounded fake-sleep gate.
                     try? await Task.sleep(for: .milliseconds(5))
                 }
+                // Shortened retry back-off stand-in so retries do not spin the CPU on a loaded test Mac.
                 try? await Task.sleep(for: .milliseconds(5))
             }
 

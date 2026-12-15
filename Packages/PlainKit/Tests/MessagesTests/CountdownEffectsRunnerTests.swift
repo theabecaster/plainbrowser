@@ -417,9 +417,11 @@ import Testing
         return (holder, releaseCont)
     }
 
-    private static func waitForLockWaiter(_ lock: CountdownEffectLock, key: String) async {
-        while lock.waiterCount(key: key) == 0 {
-            try? await Task.sleep(for: .milliseconds(1))
+    private static func waitForLockWaiter(
+        _ lock: CountdownEffectLock, key: String, what: String = "lock waiter"
+    ) async throws {
+        try await eventually(what) {
+            lock.waiterCount(key: key) > 0
         }
     }
 
@@ -455,10 +457,7 @@ import Testing
             }
         }
         await env.runner.schedulePass()
-        let waiter1 = try await awaitBounded("B2.1 acct-switch pass waits on k1 lock") {
-            await Self.waitForLockWaiter(env.lock, key: lockKey)
-        }
-        guard waiter1 != nil else { return }
+        try await Self.waitForLockWaiter(env.lock, key: lockKey, what: "B2.1 acct-switch pass waits on k1 lock")
 
         // Account switches to acctB (unanswered on the same key "k1") during the lock wait.
         let foldB = Self.sampleFold(key: "k1", label: "AcctB Secret", answer: nil)
@@ -507,10 +506,7 @@ import Testing
             }
         }
         await envEpoch.runner.schedulePass()
-        let waiter2 = try await awaitBounded("B2.1 epoch-only pass waits on k1 lock") {
-            await Self.waitForLockWaiter(envEpoch.lock, key: lockKey)
-        }
-        guard waiter2 != nil else { return }
+        try await Self.waitForLockWaiter(envEpoch.lock, key: lockKey, what: "B2.1 epoch-only pass waits on k1 lock")
 
         let foldReenrolled = Self.sampleFold(key: "k1", label: "Reenrolled", answer: .going)
         let reenrolledRemID = CountdownEffects.reminderID(accountTag: Self.account, key: "k1")
@@ -610,14 +606,22 @@ import Testing
         let lockKey = CountdownEffectLock.lockKey(accountTag: Self.account, key: "k1")
 
         let held = try await Self.holdLock(env.lock, key: lockKey)
+        var heldReleased = false
+        defer {
+            if !heldReleased {
+                held.release.yield()
+                held.release.finish()
+            }
+        }
         await env.runner.schedulePass()
-        await Self.waitForLockWaiter(env.lock, key: lockKey)
+        try await Self.waitForLockWaiter(env.lock, key: lockKey, what: "B2.3 pass waits on k1 lock")
 
         // Fold disappears before the add acquires the lock.
         env.facts.mutate { s in
             s.foldsByKey.removeValue(forKey: "k1")
         }
 
+        heldReleased = true
         held.release.yield()
         held.release.finish()
         try await held.holder.value
@@ -749,10 +753,7 @@ import Testing
             }
         }
         await envLockWait.runner.schedulePass()
-        let waiter = try await awaitBounded("B2.4 lock-wait pass waits on k1 lock") {
-            await Self.waitForLockWaiter(envLockWait.lock, key: lockKey)
-        }
-        guard waiter != nil else { return }
+        try await Self.waitForLockWaiter(envLockWait.lock, key: lockKey, what: "B2.4 lock-wait pass waits on k1 lock")
 
         envLockWait.facts.mutate { s in
             s.signedInAccountTag = "acctB"
@@ -1505,11 +1506,17 @@ import Testing
         env.activityKit.clearUpdateCalls()
         let higherContent = CountdownCardContent(endServerMs: fold.endServerMs + 300_000, zero: false, stamp: 105)
         env.activityKit.deliverChannelContent(key: "k1", content: higherContent, staleWallMs: fold.endServerMs + 300_000)
-        for _ in 0..<200 {
-            if !env.activityKit.updateCalls.isEmpty { break }
-            try? await Task.sleep(for: .milliseconds(2))
+        let kitRef = env.activityKit
+        do {
+            try await eventually("higher w=105 update triggers redraw") {
+                !kitRef.updateCalls.isEmpty
+            }
+        } catch {
+            await env.runner.stop()
+            throw error
         }
         await env.runner.waitUntilIdle()
+        // Negative-check pause: allow any echoed .contentUpdated on the observation stream to settle so we prove it is ignored.
         try? await Task.sleep(for: .milliseconds(15))
         await env.runner.waitUntilIdle()
 
@@ -1523,7 +1530,6 @@ import Testing
         env.activityKit.clearUpdateCalls()
         env.facts.mutate { s in s.foldsByKey["k1"]?.label = "Moved" }
         let advanceGate = OneShotGate()
-        let kitRef = env.activityKit
         let endFor110 = fold.endServerMs + 600_000
         kitRef.setBeforeUpdateHook {
             guard advanceGate.claim() else { return }
@@ -1533,11 +1539,16 @@ import Testing
                 staleWallMs: endFor110
             )
         }
+        defer { kitRef.setBeforeUpdateHook(nil) }
         await env.runner.handleDrained(keys: ["k1"])
         await env.runner.waitUntilIdle()
-        for _ in 0..<200 {
-            if env.activityKit.updateCalls.count >= 2 { break }
-            try? await Task.sleep(for: .milliseconds(2))
+        do {
+            try await eventually("mid-update read-back advance retries redraw") {
+                kitRef.updateCalls.count >= 2
+            }
+        } catch {
+            await env.runner.stop()
+            throw error
         }
         await env.runner.waitUntilIdle()
         kitRef.setBeforeUpdateHook(nil)
@@ -2455,9 +2466,15 @@ import Testing
         }
 
         // Wait boundedly for card-2 to finish ending while card-1 is still stalled.
-        for _ in 0..<200 {
-            if !env.activityKit.liveSnapshot().contains(where: { $0.id == "card-2" }) { break }
-            try? await Task.sleep(for: .milliseconds(5))
+        let activityKit = env.activityKit
+        defer { activityKit.setBeforeEndHook(nil) }
+        do {
+            try await eventually("card-2 finishes ending while card-1 is stalled") {
+                !activityKit.liveSnapshot().contains(where: { $0.id == "card-2" })
+            }
+        } catch {
+            cantTask.cancel()
+            throw error
         }
 
         // card-2 MUST already be ended while card-1 is still stalled, and validation has not run yet.
@@ -3282,14 +3299,14 @@ import Testing
                 }
 
                 let passTask = Task { await env.runner.runPassAndWait() }
-                let reachedLock = try await awaitBounded("reconcileFirst: pass completes reconcileAll and waits on kA lock") {
-                    while env.lock.waiterCount(key: lockKey) == 0 {
-                        try await Task.sleep(for: .milliseconds(1))
+                let lock = env.lock
+                do {
+                    try await eventually("reconcileFirst: pass completes reconcileAll and waits on kA lock") {
+                        lock.waiterCount(key: lockKey) > 0
                     }
-                }
-                guard reachedLock != nil else {
+                } catch {
                     passTask.cancel()
-                    return
+                    throw error
                 }
 
                 // After `reconcileAll` over `kA` and `kA-row` (before `removeAtOnce`), A's
@@ -3672,7 +3689,10 @@ import Testing
         let waitTask = Task {
             await queue.waitForCalls(atLeast: 1)
         }
-        try await Task.sleep(for: .milliseconds(10))
+        defer { waitTask.cancel() }
+        try await eventually("waitTask suspends inside waitForCalls") {
+            queue.waiterCount == 1
+        }
         let cancelWaitDone = try await awaitBounded("waitForCalls returns on cancel", seconds: 2) {
             waitTask.cancel()
             await waitTask.value
@@ -5128,18 +5148,15 @@ import Testing
         releaseCont.finish()
         await holderTask.value
 
-        let armedAfterRetry = try await awaitBounded("F9 automatic retry arms reminder after lock release", seconds: 20) {
-            while !Task.isCancelled {
-                let pending = env.notifications.pendingSnapshot()
-                if pending.count == 1 {
-                    return true
-                }
-                try? await Task.sleep(for: .milliseconds(25))
+        let notifications = env.notifications
+        do {
+            try await eventually("F9 automatic retry arms reminder after lock release") {
+                notifications.pendingSnapshot().count == 1
             }
-            return false
+        } catch {
+            await env.runner.stop()
+            throw error
         }
-        let didArm = try #require(armedAfterRetry)
-        #expect(didArm == true)
         let pendingAfterRetry = env.notifications.pendingSnapshot()
         #expect(pendingAfterRetry.count == 1)
         await env.runner.stop()
@@ -5191,19 +5208,18 @@ import Testing
             _ = close(holderFD)
         }.value
 
-        let retriedAndDrained = try await awaitBounded("F9 deferred waiting tap retries automatically and drains", seconds: 20) {
-            while !Task.isCancelled {
-                let waiting = await env.runner.waitingTapCount(for: "k1")
-                let actions = env.facts.actions(for: "k1")
-                if waiting == 0 && actions.count == 1 {
-                    return true
-                }
-                try? await Task.sleep(for: .milliseconds(25))
+        let runner = env.runner
+        let facts = env.facts
+        do {
+            try await eventually("F9 deferred waiting tap retries automatically and drains") {
+                let waiting = await runner.waitingTapCount(for: "k1")
+                let actions = facts.actions(for: "k1")
+                return waiting == 0 && actions.count == 1
             }
-            return false
+        } catch {
+            await runner.stop()
+            throw error
         }
-        let didRetryAndDrain = try #require(retriedAndDrained)
-        #expect(didRetryAndDrain == true)
         let settled = try await awaitBounded("F9 runner settles after waiting tap retry", seconds: 15) {
             await env.runner.waitUntilSettled()
         }

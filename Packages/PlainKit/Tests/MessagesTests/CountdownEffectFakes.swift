@@ -114,6 +114,7 @@ final class FakeCallQueue<Call: Sendable>: @unchecked Sendable {
     private let state = Locked(State())
     var deferCalls: Bool { get { state.withLock { $0.deferCalls } } set { state.withLock { $0.deferCalls = newValue } } }
     var count: Int { state.withLock { $0.entries.count } }
+    var waiterCount: Int { state.withLock { $0.waiters.count } }
     var queuedCalls: [Call] { state.withLock { $0.entries.map(\.call) } }
 
     func submit<T: Sendable>(_ call: Call, perform: @escaping @Sendable () throws -> T) async throws -> T {
@@ -1742,6 +1743,7 @@ func awaitBounded<T: Sendable>(
     }
     let timerTask = Task {
         do {
+            // Hard deadline timer guarding against a hang (not a timing guess).
             try await Task.sleep(for: .seconds(seconds))
             gate.finish(.timedOut)
         } catch {

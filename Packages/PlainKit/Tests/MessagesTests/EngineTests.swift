@@ -93,7 +93,7 @@ import Testing
         }
         try MessagesStore.migrator.migrate(db)
         let after = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(after == before + ["m20.gallery", "m21.gallery-pin-time"])
+        #expect(after == before + ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq"])
         // Running the full migrator again changes nothing: the gallery migrations apply once.
         try MessagesStore.migrator.migrate(db)
         #expect(try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) } == after)
@@ -131,7 +131,7 @@ import Testing
     @Test func migrationsEndWithTheGalleryOnes() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(Array(applied.suffix(2)) == ["m20.gallery", "m21.gallery-pin-time"])
+        #expect(Array(applied.suffix(3)) == ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq"])
     }
 
     /// Lead ruling 2026-12-11 (3): a store at the last messages migration without countdowns takes

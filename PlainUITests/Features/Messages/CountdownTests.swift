@@ -94,8 +94,10 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(line.waitFor(timeout: 5), "the hold says whose countdown runs and its time left")
         pause(0.5)
         shot("countdown-hold-blocked")
-        // Dismiss the menu.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        // Dismiss the menu with a tap on the field below it (the menu covers the upper half on
+        // the smaller phones).
+        field.tap()
+        XCTAssertTrue(ten.waitForNonExistence(timeout: 5), "the hold menu closes")
         pause(0.5)
         let plus = app.buttons["chat.composer.attach"]
         XCTAssertTrue(plus.waitFor(timeout: 5))

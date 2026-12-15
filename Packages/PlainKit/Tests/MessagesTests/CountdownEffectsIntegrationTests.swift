@@ -9463,8 +9463,11 @@ final class FakeShortener: CountdownLabelShortening, @unchecked Sendable {
     var calls: [String] { lock.withLock { asked } }
     var calledOnMain: Bool { lock.withLock { onMain } }
 
+    /// Synchronous, so it may read `Thread.isMainThread`, which async code cannot.
+    private static func onMainThread() -> Bool { Thread.isMainThread }
+
     func shorten(_ text: String, maxCharacters: Int) async -> String? {
-        let main = Thread.isMainThread
+        let main = Self.onMainThread()
         lock.withLock {
             asked.append(text)
             if main { onMain = true }

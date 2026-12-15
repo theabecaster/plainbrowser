@@ -18,6 +18,8 @@ final class CountdownActivityShotsTests: XCTestCase {
     func testEveryPresentationDark() throws { try presentations(in: [.dark]) }
 
     private func presentations(in appearances: [XCUIDevice.Appearance]) throws {
+        // A design capture (minutes of screenshots): on request only, as the other captures.
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone).
         let styles = ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
             ?? ["answer", "mine", "alone", "long", "now", "two"]

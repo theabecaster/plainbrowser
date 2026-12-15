@@ -184,6 +184,25 @@ and what replaced them (lane flaky-load):
 - **A sleep is fine only for "nothing happens".** A check that something did not happen may wait a
   short while first: a slow Mac makes it pass, never fail. Say so in a comment.
 - **Polls stay bounded and say what they waited for**, so a failure names the step.
+- **A hang guard on a long pipeline times a stall, not the whole.** The countdown fakes count their
+  calls (`FakeProgress`), and `awaitBounded` fails only when none came for its bound: a pass with
+  failing stores took over 10 s in a full parallel run while every step went on (2026-12-15).
+- **Hold a hook until the work before it has ended.** A test hook installed while an earlier
+  publication was still reading ran in that read, and the subscriber the test then waited for
+  read too and waited on the hook: the run hung (CommentMentionsEngineTests, 2026-12-15). Wait
+  for the earlier work (`commentsDeletingUnderWay == 0`) first, and give a test's own waits a way
+  out on cancellation so its time limit can end them.
+- **A product timer under test runs on the test's clock.** A countdown that ends "in a quarter
+  second" had ended before a loaded Mac looked; `MessagesServiceModel.countdownNow` and
+  `countdownWait` let the test move the clock. Where the product gathers for a fixed time
+  (`NoticesCenter.askDelay`), the test holds the gathering (`askGatherForTests`) until its read
+  has landed.
+- **A step that must land mid-animation holds the drawn time still.** `layer.speed = 0` (with
+  `timeOffset` at the moment held) from the sample to the step, then on again: a loaded Mac let a
+  move run on for more frames than the check allowed (HiddenRevealCaptionTests).
+- **A cost compared across sizes counts instructions, not CPU time.** CPU time of the same work
+  moves 2-3x on a loaded Mac (clock speed, efficiency cores, caches); the instructions a thread
+  retired (`thread_selfcounts`) stay within about 2% (`ConversationStateCostTests.work()`).
 - **Give site-setting stores and `LiveBrowsingDataClearer` a private `NotificationCenter()`** (`scripts/lib/test_notices.py` enforces this): sharing `NotificationCenter.default` lets a clear in one test empty stores in a parallel test.
 
 `scripts/check.sh --lint` counts the sleeps in each test file against
@@ -263,7 +282,8 @@ build, test and matrix job runs on the test Macs through the job queue ("Waiting
 
   In both package phases (`--swift` and `--package-ios`), `scripts/test.sh` runs every cost suite
   (`*CostTests` under `Packages/PlainKit/Tests/<Target>/`) in its own invocation after the rest.
-  Those tests measure main-thread CPU (`CLOCK_THREAD_CPUTIME_ID`), and `@Suite(.serialized)` orders
+  Those tests measure the main thread's own work (its CPU time, `CLOCK_THREAD_CPUTIME_ID`, or in
+  `ConversationStateCostTests` the instructions it retired), and `@Suite(.serialized)` orders
   only inside one suite, so other suites' parallel main-actor tests would be counted in the
   measured window (`ShellUITests/ConversationStateCostTests/aMessageComingIn` went FLAKY in tier 1
   on 2026-12-13 for this reason). The cost invocation itself runs its tests one at a time

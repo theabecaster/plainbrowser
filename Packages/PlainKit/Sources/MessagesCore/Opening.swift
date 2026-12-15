@@ -118,13 +118,16 @@ public struct OpenedEnvelope: Equatable, Sendable {
     public let body: Body
     /// The header's `notify` after the `ping` rule: never higher than the sender set.
     public let notify: Notify
+    /// The body's accepted `mention_ranges`, cached from the single body JSON parse.
+    public let mentionRanges: [MentionRange]
 
     /// For an effect that passed `Opening.check` earlier and was parked until its target came
     /// (storage `pending_effect`).
-    public init(plaintext: EnvelopePlaintext, body: Body, notify: Notify) {
+    public init(plaintext: EnvelopePlaintext, body: Body, notify: Notify, mentionRanges: [MentionRange]? = nil) {
         self.plaintext = plaintext
         self.body = body
         self.notify = notify
+        self.mentionRanges = mentionRanges ?? MessageMentions.ranges(inBody: plaintext.body)
     }
 
     public var header: EnvelopeHeader { plaintext.header }
@@ -164,6 +167,13 @@ public enum Opening {
     /// hashes, and it repeats the queue row's cleartext fields. Checked when the row comes, before
     /// anything is stored to be checked later (a later check has no row to compare with).
     public static func bindingsHold(_ p: EnvelopePlaintext, row: QueueRowFields?, own: OwnIdentity, prekeyID: ID16) -> Bool {
+        let bodyJSON = row != nil ? (try? StrictJSON.parse(p.body)) : nil
+        return bindingsHold(p, row: row, own: own, prekeyID: prekeyID, bodyJSON: bodyJSON)
+    }
+
+    private static func bindingsHold(
+        _ p: EnvelopePlaintext, row: QueueRowFields?, own: OwnIdentity, prekeyID: ID16, bodyJSON: JSONValue?
+    ) -> Bool {
         let h = p.header
         guard h.recipientAccount == own.account, h.recipientDevice == own.device, h.prekeyID == prekeyID,
               Crypto.sha256(p.body) == h.bodyHash
@@ -177,7 +187,7 @@ public enum Opening {
             guard h.notify == row.notify || (h.notify == .ping && row.notify == .normal) else { return false }
             // Read on its own, so an unsend with a wrong `target_seq` is `malformed` here even when
             // another member of its body is invalid.
-            if let json = try? StrictJSON.parse(p.body), json.member("t") == .string("unsend") {
+            if let json = bodyJSON, json.member("t") == .string("unsend") {
                 guard case .int(let targetSeq)? = json.member("target_seq"), row.retractSeq == targetSeq else { return false }
             }
         }
@@ -192,10 +202,12 @@ public enum Opening {
     ) -> OpenOutcome {
         let h = p.header
         let place = row.map { Place(q: $0.q, seq: $0.seq) } ?? heldAt
-        let parsed = try? Body.parse(p.body)
+        // Parse the body JSON at most once: up front only when `row != nil` (step 4 checks
+        // `unsend.target_seq`), otherwise deferred until step 9 after cheap checks succeed.
+        var bodyJSON: JSONValue? = row != nil ? (try? StrictJSON.parse(p.body)) : nil
 
         // 4. Bindings.
-        guard bindingsHold(p, row: row, own: own, prekeyID: prekeyID) else { return .failed(.malformed) }
+        guard bindingsHold(p, row: row, own: own, prekeyID: prekeyID, bodyJSON: bodyJSON) else { return .failed(.malformed) }
 
         // 5. Sender device. 6. Signature.
         switch context.senderDevice(account: h.senderAccount, device: h.senderDevice, queue: place?.q) {
@@ -221,7 +233,8 @@ public enum Opening {
         }
 
         // 9. Body, the matrix, `self` only from the own account, and the sizes only a resend may use.
-        guard let body = parsed, EnvelopeMatrix.allows(kind: body.kind, envelopeClass: h.envelopeClass, notify: h.notify)
+        if row == nil { bodyJSON = try? StrictJSON.parse(p.body) }
+        guard let bodyJSON, let body = try? Body.parse(bodyJSON), EnvelopeMatrix.allows(kind: body.kind, envelopeClass: h.envelopeClass, notify: h.notify)
         else { return .failed(.malformed) }
         if h.envelopeClass == .selfCopy, h.senderAccount != own.account { return .failed(.malformed) }
         if body.kind != .resend, p.body.count > MessagesRules.maxBodyBytes || p.bucket == MessagesRules.resendBucket {
@@ -249,10 +262,11 @@ public enum Opening {
         // lowered value (the ping cap): it never counts as a mention or a reply to this account
         // (lower, never raise).
         let ceiling: Notify = row?.notify ?? (heldAt != nil && h.notify == .ping ? .normal : h.notify)
+        let mentionRanges = MessageMentions.ranges(inBody: bodyJSON)
         let notify = EnvelopeMatrix.effectiveNotify(
             ceiling, header: h, body: body, ownAccount: own.account, ownHandle: own.handle, ownName: own.name,
-            mentionRanges: MessageMentions.ranges(inBody: p.body), isGroup: context.isGroup(conversation: h.conversationID)
+            mentionRanges: mentionRanges, isGroup: context.isGroup(conversation: h.conversationID)
         )
-        return .accepted(OpenedEnvelope(plaintext: p, body: body, notify: notify))
+        return .accepted(OpenedEnvelope(plaintext: p, body: body, notify: notify, mentionRanges: mentionRanges))
     }
 }

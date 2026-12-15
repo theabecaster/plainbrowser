@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 )
 
 // The restore step's parts that auth owns (operations 7.4 steps 2 to 5).
@@ -129,6 +130,13 @@ func (s *Service) RestoreIdentities(ctx context.Context, tx pgx.Tx, list *Deleti
 			return err
 		}
 	}
+	// The moderation decisions follow the restored accounts and bans
+	// (design §6): missing ban decisions are added, decisions of bans
+	// lifted after the restore point are reversed, those of accounts that
+	// are gone go.
+	if _, err := modevents.Backfill(ctx, tx, now); err != nil {
+		return err
+	}
 	// 4. Removed sign-in methods.
 	for _, obj := range list.Removed {
 		var sub string
@@ -229,6 +237,9 @@ func (s *Service) RestoreIdentities(ctx context.Context, tx pgx.Tx, list *Deleti
 		`DELETE FROM email_purpose_codes`,
 		`UPDATE invites SET reserved_until = NULL, reserved_challenge = NULL WHERE reserved_challenge IS NOT NULL`,
 		`DELETE FROM idempotency_keys`,
+		// A Start Fresh notice from before the restore point is never sent
+		// (again) days later.
+		`DELETE FROM start_fresh_mail`,
 	} {
 		if _, err := tx.Exec(ctx, q); err != nil {
 			return err

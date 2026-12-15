@@ -67,6 +67,12 @@ final class MotionKindsTests: XCTestCase {
         XCTAssertTrue((1 ... 1.05).contains(Motion.pulseScale))
     }
 
+    /// Every close shrinks a little while it fades; never so small that it reads as a zoom.
+    func testCloseScaleDoesNotReadAsAZoom() {
+        XCTAssertGreaterThan(Motion.closeScale, 0.85)
+        XCTAssertLessThan(Motion.closeScale, 1)
+    }
+
     /// The typing dots make one wave and rest: the wave ends before the next begins, the lift
     /// stays inside the bubble, and the still dots read between rest and full ink.
     func testTypingDotsWaveThenRest() {
@@ -74,6 +80,22 @@ final class MotionKindsTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Motion.typingDotPeriod, 1, "slower than a spinner: a person writing")
         XCTAssertLessThanOrEqual(Motion.typingDotLift, 4)
         XCTAssertTrue((Motion.typingDotRest ..< 1).contains(Motion.typingDotStill))
+    }
+
+    /// When a spring's move first covers a share of its way (a hidden photo's caption waits for
+    /// the opening outline to pass its words): the spring is there then, and later shares come later.
+    func testTheTimeASpringReachesAShare() {
+        let spring = Motion.contentSpring
+        XCTAssertEqual(Motion.time(of: spring, toReach: -0.2), 0)
+        XCTAssertEqual(Motion.time(of: spring, toReach: 1.4), spring.settlingDuration)
+        var last = 0.0
+        for share in [0.1, 0.5, 0.9, 0.99] {
+            let t = Motion.time(of: spring, toReach: share)
+            XCTAssertEqual(spring.value(target: 1.0, time: t), share, accuracy: 0.001, "at \(share)")
+            XCTAssertGreaterThan(t, last, "at \(share)")
+            last = t
+        }
+        XCTAssertLessThan(Motion.time(of: spring, toReach: 0.9), spring.duration, "most of the way inside its perceived duration")
     }
 }
 #endif

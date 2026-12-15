@@ -115,7 +115,7 @@ final class MessageCardView: UIView {
     /// The play disc's diameter: a tap target, its glyph a plate's share of it.
     private static let playSide: CGFloat = 44
     private let durationLabel = UILabel()
-    private var layout = ChatCardLayout(card: PostCard(url: URL(string: "https://plainbrowser.com")!, platform: nil), width: 0, fonts: ChatFonts(category: .large))
+    private var layout = ChatCardLayout()
     private var hasPicturePlace = false
 
     override init(frame: CGRect) {

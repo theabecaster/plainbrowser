@@ -34,6 +34,12 @@ These are the key facts from seven research reports, kept for builders. The plan
 - **iOS 27.2:** a device-only `WKWebView` safe-area regression is reported (forum 853762).
 - **SwiftUI `WebPage` lacks:** a `createWebViewWith` hook, a `WKDownload` delegate, a media permission callback, `interactionState`, `takeSnapshot` and scroll-view access. This is why we use `WKWebView`.
 
+## Passkeys under Stolen Device Protection (checked 2026-12-14, fix-passkey-sdp lane)
+
+- **Stolen Device Protection (SDP), away from familiar places:** "Use passwords or passkeys saved in Keychain" and "Use payment methods saved in Safari (AutoFill)" need Face ID or Touch ID "with no passcode alternative or fallback" (Apple, [support 120340](https://support.apple.com/en-us/120340)). The page names no rule for third-party apps' `LAContext`; LocalAuthentication documents no SDP error code (`LAError.Code` list, checked through Context7). So a failed or cancelled biometric during a passkey sign-in ends in iOS's SDP sheet, not in a passcode field. That part is the system's, in every browser.
+- **Web passkeys never pass through Plain's code.** With the web-browser entitlement, `WKWebView` runs WebAuthn itself through `ASAuthorizationController`; Plain has no `LAContext`, Keychain access control or `ASAuthorization` call on that path (`WebEngine/SignIn.swift` only adds the no-entitlement fallback, off in TestFlight).
+- **WebKit cancels a modal passkey request when the web view leaves its window** (`WebAuthenticatorCoordinatorProxy::cancelModalRequestIfViewLeftWindow`, called from `WebPageProxy` when `ActivityState::IsInWindow` turns off). A conditional (AutoFill) request is paused instead and runs again when the window turns active (`makeActiveConditionalAssertion`). A modal `get` also needs the document focused, else it fails at once with `NotAllowedError` "The document is not focused." (WebCore `AuthenticatorCoordinator.cpp`). The sheet's anchor is the web view's window. Read in WebKit's source (main) on 2026-12-14. So the shell must never take the page's web view out of its window while a passkey sheet is up.
+
 ## Apple Pay and injected scripts (checked 2026-12-09, popup-notice lane)
 
 - The 2019 rule (WebKit blog, "Apple Pay in WKWebView"; bug 197751: Payment APIs disabled in
@@ -295,6 +301,78 @@ What shortens a page title for a cut row (docs/decisions.md, "Short tab titles")
 - **The model on top (same corpus, rules first, model only where the rules leave 4+ words).** The first prompt gave telegraph style and rewrites ("Ban cars downtown", "Are you robot?", "Fruit fly brain map", "Index of"), and on 1–3 word titles it leaked its instructions ("the product article subject question or name"). With the guard (`ShortTitleGuard`: one or two runs of the title's own words in order, no gap of only small words, no small word at the end, a leading number kept, one of the rules' longer words kept) it was accepted for 41 of 72: 32 clearly better than the rules (all 11 store product lines, e.g. "AirPods Pro", "Keurig K-Mini", "LEGO Millennium Falcon", "KALLAX Shelf unit"; headlines such as "Storm Darragh", "Hurricane season 2025", "Chiefs clinch playoff spot"), 7 about the same, 2 worse ("iPhone 17 Pro Max" for "iPhone 17 Pro and iPhone 17 Pro Max"; "SwiftUI ready 2025"). Refused answers fall back to the rules.
 - **Where the model adds.** Product pages and long headlines in narrow rows. Everywhere else the rules already give the person's short title, so most of the value needs no model and works on every phone.
 
+## A toggle and what it shows: state-driven presentation in UIKit (checked 2026-12-09, iOS 27.2 SDK)
+
+Why the bar's Messages button could disagree with the screen, and what makes that impossible
+(docs/decisions.md, "A control never stores the state it shows"). Apple pages read 2026-12-09.
+
+- **Observation in UIKit.** On by default since iOS 26 (iOS 18 with the Info.plist key
+  `UIObservationTrackingEnabled`); WWDC25 243, "What's new in UIKit". UIKit tracks `@Observable`
+  reads in `UIView.updateProperties()`, `layoutSubviews()`, `updateConstraints()`, `draw(_:)`;
+  `UIViewController.updateProperties()`, `viewWillLayoutSubviews()`, `viewDidLayoutSubviews()`,
+  `updateViewConstraints()`; a button's or a cell's `configurationUpdateHandler`
+  (developer.apple.com/documentation/uikit/automatic-observation-tracking). `updateProperties()`
+  runs before layout and can be asked for with `setNeedsUpdateProperties()`. It re-runs on the
+  next update pass, not in the tap's own turn: a tap handler that reads a face a tracked method
+  set can read one turn old. The rule that follows: a handler reads the owner, never a rendered
+  copy.
+- **`present` and `dismiss` during a transition.** Apple's pages say only when the completion
+  runs (after `viewDidAppear`, after `viewDidDisappear`). The console says "Attempt to present …
+  while a presentation is in progress" (developer.apple.com/forums/thread/758935, 2024) and the
+  call does nothing; whether its completion runs is not documented. `transitionCoordinator` is
+  non-nil while one runs. Apps that use `present` guard it: DuckDuckGo drops a tap while the
+  presenter `isBeingPresented` or `isBeingDismissed` (`MainViewController+Segues.swift`); Signal
+  dismisses, then calls itself again in the completion (`HomeTabBarController.swift`); Firefox
+  returns while `presentedViewController != nil` (`BrowserCoordinator.swift`). Each drops or
+  queues the tap; none turns the running motion around.
+- **A user's dismissal is an intent.** `presentationControllerDidDismiss` and `WillDismiss` are
+  "not called if the presentation is dismissed programmatically"; `ShouldDismiss` may be asked at
+  any time and promises nothing after it (UIAdaptivePresentationControllerDelegate, iOS 13). So a
+  swipe that closes a sheet must write the owner's state; the state never waits to be told.
+- **Motion that turns around.** WWDC18 803, "Designing Fluid Interfaces": "we want to allow for
+  constant redirection and interruption." `UIViewPropertyAnimator` (iOS 10) pauses, scrubs
+  (`fractionComplete`) and reverses (`isReversed`, `continueAnimation(withTimingParameters:
+  durationFactor:)`) only while `isInterruptible`. `UIView.animate(_:changes:completion:)` with a
+  SwiftUI animation (iOS 18; WWDC24 10145) retargets from the value on screen and keeps the
+  velocity, with no `CAAnimation`; when the completion of a retargeted run fires is not
+  documented, so a completion may never write state or assume it is the last. Plain's
+  `SpringDriver` is the same idea with the value in hand: `value` is what is on screen, a new
+  target keeps the velocity, one completion per rest.
+- **State first, as others write it.** Point-Free's UIKitNavigation: "When the state becomes
+  non-nil the corresponding form of navigation will be triggered", and a dismissal writes nil
+  back (github.com/pointfreeco/swift-navigation, `UIKitNavigation.md`; its `Presentation.swift`
+  ignores a repeat and chains a present onto a dismissal still running). Firefox iOS ADR 0005
+  (2024-10-17): "navigation is expressed as Redux state or actions (intents), not direct view
+  controller calls"; "UI only responds to state changes." The rule, without the frameworks: one
+  owner holds the wanted state; a tap, a swipe and the system's dismissal are intents to it; the
+  screen and every control are drawn from it.
+- **What Plain's own surfaces use.** None of the toggles in the bar goes through `present`:
+  Messages' surface, the side pane, the sidebar and the switcher are views Plain owns and moves
+  itself (containment), so no call can be dropped. The fault was not a dropped call. Measured
+  2026-12-09 (`MessagesButtonTapsTests`, the Duo closed, dev ec890a585): three taps at 0, 50, 120
+  or 250 ms left the state open, the button selected and the surface not hidden, opaque, with no
+  transform, yet not in the window's bounds and not taking touches (the page under it did). The
+  state flipped at each tap while the view's place was left to one `UIView.animate` per tap on
+  the same transform, and the third tap set `surface.view.frame` while the second's translation
+  (one screen down) was still on the view. `UIView.frame`'s page: with a transform that is not
+  the identity "the value of this property is undefined"; set under a translation it moves the
+  center the other way, so the return to the identity left the view one screen up. Bounds and
+  center are the properties to set under a transform.
+- **Safe area under a transform (measured 2026-12-09, iPhone 17 simulator).** A child
+  controller's view first laid out while translated off screen gets no safe area, and UIKit
+  does not work it out again when the transform returns to the identity: Messages' header
+  rested under the status bar. A view that is to slide in keeps its place and is moved on
+  screen only (a layer animation); its safe area is then right from the first frame.
+- **A system bar item's image and the next tap (measured 2026-12-09, iPhone Duo simulator, iOS
+  27.2, closed: the vertical bar).** `tap(withNumberOfTaps:)` on the Messages item, the action
+  toggling Messages and the face applied in the same turn. With `item.image` swapped (outline,
+  filled): 2 taps end open, 3 closed, so the second tap never reached the action. With only
+  `isSelected` changed, or only `badge`: 2 end closed, 3 open, every tap arrives. With
+  `setSymbolImage(_:contentTransition: .replace)`: lost again. Plain's own `UIButton` in the top
+  bar (iPad) gets every tap whatever its configuration's image does.
+- **Not verified:** the exact iOS version of `updateProperties()` from a primary page (the
+  observation page names it beside iOS 26); what objc.io wrote on this.
+
 ## A share extension's height (checked 2026-12-09)
 
 - **A custom share extension's sheet has only the large detent.** Its view controller's
@@ -310,3 +388,41 @@ What shortens a page title for a cut row (docs/decisions.md, "Short tab titles")
   stays opaque white (developer forums 806117, FB20934974, 2025-11 to 2026-04).
 - `NSExtensionActionWantsFullScreenPresentation` is an action-extension key; one report (developer
   forums 756469, June 2024) says a share extension ignores it.
+
+## Live Activities on narrow islands, and timer text that ticks by itself (checked 2026-12-15)
+
+Apple's documentation (developer.apple.com, ActivityKit and SwiftUI, read 2026-12-15).
+
+- **`isDynamicIslandLimitedInWidth`** (SwiftUI environment value): the system sometimes renders
+  the compact and minimal presentations with limited width, "on iPhone in landscape orientation,
+  on iPhone Duo, or on iPhone 18 Pro with two or more active Live Activities". A view reads the
+  value and adapts. It is the presentation cue to use; never the device model.
+- With several Live Activities, iPhone 18 Pro shows two at once, each as compact leading and
+  trailing with reduced width; other devices show both as minimal, one attached to the island and
+  one detached.
+- **`activityFamily`** (environment) with `.supplementalActivityFamilies([.small, .medium])`:
+  `.small` is Apple Watch and CarPlay, `.medium` the iPhone and iPad Lock Screen (StandBy too).
+- **`SystemFormatStyle.Timer`**: `Text(.currentDate, format: .timer(countingDownIn: start..<end,
+  showsHours:maxFieldCount:maxPrecision:))` counts down by itself. Defaults: `showsHours: true`
+  (hours appear once the value reaches an hour), `maxFieldCount: 2`, `maxPrecision: .seconds(1)`.
+  `maxPrecision: .seconds(60)` shows minute precision ("5 minutes"); `showsHours: false` lets
+  minutes run past 60.
+- **`SystemFormatStyle.DateOffset`**: `.offset(to:allowedFields:maxFieldCount:sign:)` picks a time
+  pattern ("1:23:45") or units ("3 minutes, 42 seconds") from the allowed fields and field count.
+- The exact strings these styles draw at each width are not documented: the countdown card's
+  narrow-island format is chosen from simulator and device screenshots (countdown-activity-v2).
+
+## On-device model: shortening countdown labels (checked 2026-12-15)
+
+Apple's Foundation Models documentation (developer.apple.com/documentation/foundationmodels,
+read 2026-12-15), for the countdown card's short label (countdown-activity-v2):
+
+- `SystemLanguageModel.isAvailable` is the quick check that the on-device model is ready.
+- `GenerationOptions(samplingMode:temperature:maximumResponseTokens:)`. When the model reaches
+  `maximumResponseTokens` it ends the answer early **without throwing**, so the caller must check
+  the answer's length itself.
+- `LanguageModelError.guardrailViolation` is thrown when the prompt or the answer fails the
+  safety check; `.contextSizeExceeded` when a request exceeds the context window, after which that
+  session stops answering (make a new one).
+- Plain already uses the on-device model only (`FoundationTitleWriter`, "Short tab titles"
+  above); the countdown shortener follows it and falls back to plain truncation.

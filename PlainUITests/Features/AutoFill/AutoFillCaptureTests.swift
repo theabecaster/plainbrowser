@@ -140,11 +140,12 @@ final class AutoFillCaptureTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
         app.buttons["menu.settings"].tap()
         let row = app.buttons["settings.autoFill"]
-        // Further down the list than a short screen shows.
-        for _ in 0..<5 where !row.waitFor(timeout: 2) {
-            let list = app.collectionViews.firstMatch
-            (list.exists ? list : app).swipeUp()
-        }
+        // Further down the list than a short screen shows. The sheet is swiped, not the first
+        // collection view: on a wide screen that is the tab strip, and Settings never scrolled
+        // (matrix row duo-inner, 2026-12-11).
+        let sheet = app.otherElements["settingsSheet"]
+        XCTAssertTrue(sheet.waitFor(timeout: 3))
+        for _ in 0..<5 where !row.waitFor(timeout: 2) { sheet.swipeUp() }
         XCTAssertTrue(row.waitFor(timeout: 2))
         pause(0.6)
         attachEveryScreen("autofill-settings-row")

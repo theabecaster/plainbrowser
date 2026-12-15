@@ -7,7 +7,7 @@ import PerfSignposts
 import UIKit
 
 /// One photo or video the viewer pages through, with who sent it and when.
-struct MediaViewerItem: Hashable {
+nonisolated struct MediaViewerItem: Hashable, Sendable {
     var media: ChatMedia
     var message: UUID
     var sender: String
@@ -36,8 +36,24 @@ protocol MediaViewerSource: AnyObject {
 /// pinches and double-taps to zoom, and a swipe down shrinks it back into its bubble. Share and
 /// Save (add-only photo access) in its chrome; videos play with the system's controls.
 final class MediaViewerController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate {
-    private let items: [MediaViewerItem]
+    private var items: [MediaViewerItem]
+    /// The photos and videos the viewer can page to, by media id, kept as its items change (the
+    /// gallery's lease asks it at each landing; review code-15).
+    private(set) var mediaIDs: Set<String> = []
     private(set) var index: Int
+    /// The message of the photo or video on screen.
+    var currentMessage: UUID? { items.indices.contains(index) ? items[index].message : nil }
+    /// Every message the viewer can page to.
+    var messages: Set<UUID> { Set(items.map(\.message)) }
+    /// More items after the last, read as the paging nears the end (the gallery's pages); nil
+    /// when the list is whole (the conversation's). It answers nil at the end of the list, and
+    /// may answer none for now (the next swipe near the end asks again).
+    var loadMore: (() async -> [MediaViewerItem]?)?
+    /// The gallery's gate for what leaves Plain (Save, Share): it holds them while the gallery
+    /// reads a change and refuses a photo gone or covered meanwhile (review code-10). Nil in the
+    /// conversation, whose list is the chat's own.
+    var gate: (@MainActor (MediaViewerItem) async -> Bool)?
+    private var loadingMore = false
     private weak var source: (any MediaViewerSource)?
     private let pictures: ChatMediaPictures
 
@@ -62,8 +78,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private var dragLatched = false
     private var openInterval: OSSignpostIntervalState?
 
-    init(items: [MediaViewerItem], index: Int, source: any MediaViewerSource, pictures: ChatMediaPictures) {
+    init(items: [MediaViewerItem], index: Int, source: any MediaViewerSource, pictures: ChatMediaPictures, mediaIDs: Set<String>? = nil) {
         self.items = items
+        self.mediaIDs = mediaIDs ?? Set(items.map(\.media.id))
         self.index = min(max(0, index), max(0, items.count - 1))
         self.source = source
         self.pictures = pictures
@@ -78,7 +95,50 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     override var prefersStatusBarHidden: Bool { chromeHidden }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 
+    #if DEBUG
+    /// Reports exclusive main-thread CPU spent in each opening phase of the viewer
+    /// (`viewDidLoad`, `viewWillAppear`, first `viewDidLayoutSubviews`, first
+    /// `collectionView(_:cellForItemAt:)`). Nested phases pause the enclosing phase so summing
+    /// reported durations never double-counts.
+    var onOpenPhaseCPUForTest: (@MainActor (_ phase: String, _ cpu: Duration) -> Void)?
+    private var openPhaseStackForTest: [(phase: String, started: Duration, accumulated: Duration)] = []
+    private var measuredViewWillAppearForTest = false
+    private var measuredFirstLayoutForTest = false
+    private var measuredFirstCellForTest = false
+
+    private nonisolated static func threadCPUForTest() -> Duration {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return .seconds(time.tv_sec) + .nanoseconds(time.tv_nsec)
+    }
+
+    private func beginOpenPhaseForTest(_ phase: String) -> Bool {
+        guard onOpenPhaseCPUForTest != nil else { return false }
+        let now = Self.threadCPUForTest()
+        if !openPhaseStackForTest.isEmpty {
+            let last = openPhaseStackForTest.count - 1
+            openPhaseStackForTest[last].accumulated += now - openPhaseStackForTest[last].started
+        }
+        openPhaseStackForTest.append((phase: phase, started: now, accumulated: .zero))
+        return true
+    }
+
+    private func endOpenPhaseForTest(_ active: Bool) {
+        guard active, let finished = openPhaseStackForTest.popLast() else { return }
+        let now = Self.threadCPUForTest()
+        let elapsed = finished.accumulated + (now - finished.started)
+        if !openPhaseStackForTest.isEmpty {
+            openPhaseStackForTest[openPhaseStackForTest.count - 1].started = now
+        }
+        onOpenPhaseCPUForTest?(finished.phase, elapsed)
+    }
+    #endif
+
     override func viewDidLoad() {
+        #if DEBUG
+        let openPhaseActive = beginOpenPhaseForTest("viewDidLoad")
+        defer { endOpenPhaseForTest(openPhaseActive) }
+        #endif
         super.viewDidLoad()
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "viewer"
@@ -91,6 +151,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         layout.minimumLineSpacing = pageGap
         layout.minimumInteritemSpacing = 0
         pages.isPagingEnabled = true
+        // A list read a page at a time: a swipe against its end asks again even with one page.
+        pages.alwaysBounceHorizontal = loadMore != nil
         pages.showsHorizontalScrollIndicator = false
         pages.backgroundColor = .clear
         pages.contentInsetAdjustmentBehavior = .never
@@ -150,7 +212,23 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         updateTitle()
     }
 
+    #if DEBUG
+    override func viewWillAppear(_ animated: Bool) {
+        let shouldMeasure = !measuredViewWillAppearForTest
+        if shouldMeasure { measuredViewWillAppearForTest = true }
+        let openPhaseActive = shouldMeasure ? beginOpenPhaseForTest("viewWillAppear") : false
+        defer { endOpenPhaseForTest(openPhaseActive) }
+        super.viewWillAppear(animated)
+    }
+    #endif
+
     override func viewDidLayoutSubviews() {
+        #if DEBUG
+        let shouldMeasure = !measuredFirstLayoutForTest && view.bounds.width > 0 && view.bounds.height > 0
+        if shouldMeasure { measuredFirstLayoutForTest = true }
+        let openPhaseActive = shouldMeasure ? beginOpenPhaseForTest("viewDidLayoutSubviews") : false
+        defer { endOpenPhaseForTest(openPhaseActive) }
+        #endif
         super.viewDidLayoutSubviews()
         backdrop.frame = view.bounds
         // Pages a gap apart: the scroll view is the gap wider than the screen.
@@ -174,6 +252,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         guard !didOpen else { return }
         didOpen = true
         zoomIn()
+        loadMoreIfNear()
     }
 
     override func accessibilityPerformEscape() -> Bool {
@@ -245,7 +324,14 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     /// Gone at once, with nothing flying back (its message covered): playback stops, the
     /// conversation's chrome and the source tile come back.
-    func closeNow() {
+    /// Stops every page at once (their decodes and playback), before the close that follows when
+    /// UIKit allows it (the gallery's lease, revoked during a transition).
+    func silenceNow() {
+        for case let page as MediaViewerPage in pages.visibleCells { page.silence() }
+        loadMore = nil
+    }
+
+    func closeNow(then closed: (() -> Void)? = nil) {
         let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
         page?.stop()
         view.layer.removeAllAnimations()
@@ -253,8 +339,12 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         source?.viewerSetChrome(visible: true)
         source?.viewerHide(nil)
         closing = true
-        presentedViewController?.dismiss(animated: false)
-        dismiss(animated: false)
+        if let presenter = presentingViewController {
+            presenter.dismiss(animated: false, completion: closed)
+        } else {
+            presentedViewController?.dismiss(animated: false)
+            closed?()
+        }
     }
 
     /// Back into the bubble it came from (or, if that is off screen, shrinking away in place).
@@ -352,6 +442,12 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        #if DEBUG
+        let shouldMeasure = !measuredFirstCellForTest
+        if shouldMeasure { measuredFirstCellForTest = true }
+        let openPhaseActive = shouldMeasure ? beginOpenPhaseForTest("cellForItemAt") : false
+        defer { endOpenPhaseForTest(openPhaseActive) }
+        #endif
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "page", for: indexPath)
         if let page = cell as? MediaViewerPage {
             let item = items[indexPath.item]
@@ -360,14 +456,48 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         return cell
     }
 
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        guard let page = cell as? MediaViewerPage, items.indices.contains(indexPath.item) else { return }
+        let mediaID = items[indexPath.item].media.id
+        if !(pictures.mayStart?(mediaID) ?? true) {
+            pictures.invalidateTickets(for: mediaID)
+            page.clearCovered()
+        }
+    }
+
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         let width = max(1, pages.bounds.width)
         let new = Int((scrollView.contentOffset.x / width).rounded())
-        guard new != index, items.indices.contains(new) else { return }
+        // A swipe against the end asks for more again (an earlier ask found none for now).
+        guard new != index, items.indices.contains(new) else { return loadMoreIfNear() }
         (pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage)?.stop()
         index = new
         Signposts.signposter.emitEvent(Signposts.messagesViewerPage)
         updateTitle()
+        loadMoreIfNear()
+    }
+
+    /// Three pages from the end, the next ones are read and join the end; nothing on screen moves.
+    private func loadMoreIfNear() {
+        guard let loadMore, !loadingMore, index >= items.count - 3 else { return }
+        loadingMore = true
+        Task { [weak self] in
+            let more = await loadMore()
+            guard let self else { return }
+            self.loadingMore = false
+            guard let more else {
+                self.loadMore = nil
+                return
+            }
+            let fresh = more.filter { !self.mediaIDs.contains($0.media.id) }
+            guard !fresh.isEmpty, !self.closing else { return }
+            let start = self.items.count
+            self.items += fresh
+            self.mediaIDs.formUnion(fresh.map(\.media.id))
+            self.pages.performBatchUpdates {
+                self.pages.insertItems(at: (start..<self.items.count).map { IndexPath(item: $0, section: 0) })
+            }
+        }
     }
 
     /// The page the title names: it follows the swipe, once the next page is more than half in
@@ -452,8 +582,17 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
 
     private func share() {
-        guard let file = shown?.media.file else { return }
+        guard let item = shown, let file = item.media.file else { return }
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "share")
+        guard let gate else { return presentShare(file) }
+        Task { [weak self] in
+            // Through the gallery's gate first; still this photo on screen once it answers.
+            guard await gate(item), let self, self.view.window != nil, !self.isBeingDismissed, self.shown == item else { return }
+            self.presentShare(file)
+        }
+    }
+
+    private func presentShare(_ file: URL) {
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = shareButton
         present(sheet, animated: true)
@@ -466,8 +605,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         Task { [weak self] in
             // The viewer closed meanwhile (its message covered): nothing is saved.
             let saved = await MediaSaving.save(file, video: video) { [weak self] in
-                guard let self else { return false }
-                return self.view.window != nil && !self.isBeingDismissed
+                await self?.saveAllowed(item) ?? false
             }
             guard let self else { return }
             if saved {
@@ -479,6 +617,28 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             }
         }
     }
+
+    /// Save's permission, asked after Photos' answer: the viewer still up, and the gallery's gate
+    /// (held during its read, refused once the photo is gone).
+    private func saveAllowed(_ item: MediaViewerItem) async -> Bool {
+        guard isUp else { return false }
+        guard let gate else { return true }
+        let allowed = await gate(item)
+        // Closed while the gate read (a swipe down, Info closing): nothing is saved (review
+        // code-12).
+        return allowed && isUp
+    }
+
+    /// On screen, and not on its way out.
+    private var isUp: Bool { view.window != nil && !isBeingDismissed && presentingViewController != nil }
+
+    #if DEBUG
+    /// What Save asks for the photo on show, as Save asks it.
+    func saveAllowedForTest() async -> Bool {
+        guard let shown else { return false }
+        return await saveAllowed(shown)
+    }
+    #endif
 
     /// One line over the viewer's foot, gone by itself.
     private func say(_ text: String) {
@@ -557,6 +717,101 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             break
         }
     }
+
+    /// Warms up one idle slice of the viewer's first-use UIKit caches
+    /// (`0..<FixedChoices.messagesViewerWarmUpSlices`). Each slice drops all throwaway objects
+    /// before returning and keeps no references.
+    static func warmUp(step: Int) {
+        #if DEBUG
+        _ = warmUp(step: step, returningWeak: true)
+        #else
+        performWarmUp(step: step)
+        #endif
+    }
+
+    private static func performWarmUp(step: Int, track: ((AnyObject) -> Void)? = nil) {
+        autoreleasepool {
+            switch step {
+            case 0:
+                let configuration = ViewerButton.symbolConfiguration
+                _ = UIImage(systemName: Glyph.close.rawValue, withConfiguration: configuration)
+                _ = UIImage(systemName: Glyph.share.rawValue, withConfiguration: configuration)
+                _ = UIImage(systemName: Glyph.save.rawValue, withConfiguration: configuration)
+            case 1:
+                let button = ViewerButton(symbol: Glyph.close.rawValue, label: MessagesWording.close, identifier: "viewer.close")
+                track?(button)
+            case 2:
+                _ = MessagesDesign.font(.subheadline, weight: .semibold)
+                _ = UIFont.preferredFont(forTextStyle: .caption1)
+            case 3:
+                let backdrop = UIView()
+                Paper.apply(to: backdrop)
+                track?(backdrop)
+            case 4:
+                let layout = UICollectionViewFlowLayout()
+                layout.scrollDirection = .horizontal
+                let collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+                collectionView.register(MediaViewerPage.self, forCellWithReuseIdentifier: "page")
+                let page = MediaViewerPage(frame: .zero)
+                track?(layout)
+                track?(collectionView)
+                track?(page)
+            default:
+                break
+            }
+        }
+    }
+
+    #if DEBUG
+    final class WeakRefForTest {
+        weak var object: AnyObject?
+        init(_ object: AnyObject) { self.object = object }
+    }
+
+    private static var warmUpWeakRefsForTest: [WeakRefForTest] = []
+
+    /// Throwaway objects created by `warmUp(step:)` that are still alive (must stay 0).
+    static var warmUpLiveObjectsForTest: Int {
+        warmUpWeakRefsForTest.reduce(0) { $0 + ($1.object != nil ? 1 : 0) }
+    }
+
+    static func resetWarmUpTrackingForTest() {
+        warmUpWeakRefsForTest.removeAll()
+    }
+
+    /// Runs warm-up `step` and returns weak references to the throwaway objects it created, so
+    /// tests can verify every throwaway object was released before the slice ended.
+    @discardableResult
+    static func warmUp(step: Int, returningWeak: Bool) -> [WeakRefForTest] {
+        var refs: [WeakRefForTest] = []
+        performWarmUp(step: step) { object in
+            guard returningWeak else { return }
+            let ref = WeakRefForTest(object)
+            refs.append(ref)
+            warmUpWeakRefsForTest.append(ref)
+        }
+        return refs
+    }
+
+    /// Pages directly to `mediaID` and lays out its cell so `MediaViewerPage.show` runs.
+    @discardableResult
+    func pageToForTest(_ mediaID: String) -> Bool {
+        guard let target = items.firstIndex(where: { $0.media.id == mediaID }) else { return false }
+        view.layoutIfNeeded()
+        let step = pages.bounds.width
+        guard step > 0 else { return false }
+        index = target
+        pages.contentOffset.x = CGFloat(target) * step
+        pages.layoutIfNeeded()
+        return pages.cellForItem(at: IndexPath(item: target, section: 0)) != nil
+    }
+
+    func pageImageForTest(_ mediaID: String) -> UIImage? {
+        guard let target = items.firstIndex(where: { $0.media.id == mediaID }),
+              let page = pages.cellForItem(at: IndexPath(item: target, section: 0)) as? MediaViewerPage else { return nil }
+        return page.image
+    }
+    #endif
 }
 
 /// One page of the viewer: the picture in a zooming scroll view, or a video's first frame with
@@ -608,8 +863,23 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The full picture's live authorization ticket: invalidated when the page shows another item,
+    /// leaves the screen, or its item is covered (the viewer decodes nothing more for covered items).
+    private var fullTicket: DecodeTicket?
+    private var fullTicketMediaID: String?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { fullTicket?.invalidate() }
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
+        fullTicket?.invalidate()
+        fullTicket = nil
+        fullTicketMediaID = nil
+        shownKey = nil
+        imageView.image = nil
         stop()
         content.transform = .identity
         zoom.zoomScale = 1
@@ -619,6 +889,16 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     var isZoomed: Bool { zoom.zoomScale > zoom.minimumZoomScale + 0.01 }
     var isPlaying: Bool { player != nil }
 
+    /// Clears any retained image and invalidates full decode when a kept cell redisplays after the
+    /// live visit covers its item before Info observes the change.
+    func clearCovered() {
+        fullTicket?.invalidate()
+        fullTicket = nil
+        fullTicketMediaID = nil
+        shownKey = nil
+        imageView.image = nil
+    }
+
     func show(_ item: MediaViewerItem, pictures: ChatMediaPictures, host: UIViewController) {
         self.item = item
         self.host = host
@@ -626,24 +906,100 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         playButton.isHidden = !video || item.media.file == nil
         imageView.accessibilityLabel = "\(video ? MessagesWording.video : MessagesWording.photo), \(item.sender)"
         let key = ChatMediaPictures.key(item.media)
+        if !(pictures.mayStart?(item.media.id) ?? true) {
+            pictures.invalidateTickets(for: item.media.id)
+            clearCovered()
+        }
         guard shownKey != key else { return }
         shownKey = key
-        // The bubble's picture at once (already decoded), the full one after.
+        // Gate (a): `pictures.cached` and `pictures.thumb` ask `mayStart` before delivering a cached image.
         imageView.image = pictures.cached(item.media)
         if imageView.image == nil { pictures.thumb(item.media) { [weak self] image in
-            guard let self, self.shownKey == key, self.imageView.image == nil else { return }
+            guard let self, self.shownKey == key, self.imageView.image == nil, pictures.mayStart?(item.media.id) ?? true else { return }
             self.imageView.image = image
         } }
         setNeedsLayout()
         guard let file = item.media.file else { return }
         let maxPixels = Int(max(bounds.width, bounds.height) * 3 * CGFloat(FixedChoices.messagesViewerDoubleTapZoom) / 2)
+        if let old = fullTicket {
+            old.invalidate()
+            if let oldID = fullTicketMediaID { pictures.releaseTicket(old, for: oldID) }
+        }
+        fullTicket = nil
+        fullTicketMediaID = nil
+        guard let ticket = pictures.authorize(item.media.id) else {
+            #if DEBUG
+            pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
+            #endif
+            return
+        }
+        fullTicket = ticket
+        fullTicketMediaID = item.media.id
+        #if DEBUG
+        pictures.noteViewerFullDecodeStartedForTest(item.media.id)
+        pictures.noteDecodeActiveForTest(item.media.id, delta: 1)
+        #endif
         Task { [weak self] in
+            #if DEBUG
+            defer { pictures.noteDecodeActiveForTest(item.media.id, delta: -1) }
+            #endif
+            defer { pictures.releaseTicket(ticket, for: item.media.id) }
+            // Gate (b): recheck permission on the main actor immediately before detached decode.
+            guard let self, self.shownKey == key, self.fullTicket === ticket, ticket.isValid else {
+                if !ticket.isValid {
+                    #if DEBUG
+                    pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
+                    #endif
+                }
+                return
+            }
+            guard pictures.mayStart?(item.media.id) ?? true else {
+                ticket.invalidate()
+                self.fullTicket = nil
+                self.fullTicketMediaID = nil
+                self.imageView.image = nil
+                #if DEBUG
+                pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
+                #endif
+                return
+            }
             let full = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                video ? await ChatMediaPictures.firstFrame(file, maxPixels: max(1200, maxPixels))
+                #if DEBUG
+                await pictures.waitIfHeldOffMainForTest(item.media.id, kind: .viewerFull)
+                #endif
+                guard ticket.isValid else { return nil }
+                #if DEBUG
+                pictures.recordViewerFullDecoderEntryForTest(item.media.id)
+                #endif
+                let decoded = video ? await ChatMediaPictures.firstFrame(file, maxPixels: max(1200, maxPixels))
                     : ChatPictures.decode(.file(file), maxPixels: max(1200, maxPixels))
+                guard ticket.isValid else { return nil }
+                return decoded
             }.value
-            guard let self, self.shownKey == key, let full else { return }
-            self.imageView.image = full
+            // Gate (c): recheck permission before assigning the decoded picture.
+            guard ticket.isValid else {
+                #if DEBUG
+                pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
+                #endif
+                return
+            }
+            guard self.shownKey == key, self.fullTicket === ticket else { return }
+            guard pictures.mayStart?(item.media.id) ?? true else {
+                ticket.invalidate()
+                self.fullTicket = nil
+                self.fullTicketMediaID = nil
+                self.imageView.image = nil
+                #if DEBUG
+                pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
+                #endif
+                return
+            }
+            if let full {
+                self.imageView.image = full
+                #if DEBUG
+                pictures.noteViewerFullImageDeliveredForTest(item.media.id)
+                #endif
+            }
         }
     }
 
@@ -709,6 +1065,13 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         controller.player?.play()
     }
 
+    /// Ends everything the page does now: its full picture's decode and its playback (the
+    /// viewer's lease revoked: nothing more is decoded or played for what it held).
+    func silence() {
+        fullTicket?.invalidate()
+        stop()
+    }
+
     func stop() {
         guard let player else { return }
         player.player?.pause()
@@ -722,11 +1085,13 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
 
 /// A round control on the viewer's chrome: a glass plate, the symbol in ink, 44 pt.
 private final class ViewerButton: UIButton {
+    static let symbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
+
     init(symbol: String, label: String, identifier: String) {
         super.init(frame: .zero)
         var configuration = UIButton.Configuration.plain()
         configuration.image = UIImage(systemName: symbol)
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
+        configuration.preferredSymbolConfigurationForImage = Self.symbolConfiguration
         configuration.baseForegroundColor = Palette.ink
         configuration.background.backgroundColor = Palette.paperCard
         configuration.background.strokeColor = Palette.paperHairline

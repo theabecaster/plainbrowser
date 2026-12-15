@@ -50,11 +50,54 @@ struct ShareSender: Sendable {
     }
 
     /// Before each request under the session: the session file unchanged, and no refusal of
-    /// this session another sheet heard meanwhile.
-    private func stillCurrent(_ session: MessagesSessionFile, token: Data) throws {
-        guard MessagesSessionFile.read(files.session) == session else { throw Refusal.failed(.signedOut) }
+    /// this session another sheet heard meanwhile. When `session-ended` is unreadable (and no end
+    /// is latched in memory), asks `/v1/account/status` so a real ban/end is still surfaced and
+    /// latched, and otherwise fails closed (`.needsPlain`) without proceeding.
+    private func stillCurrent(_ session: MessagesSessionFile, token: Data) async throws {
+        switch MessagesSessionFile.readThreeWay(files.session) {
+        case .present(let current):
+            guard current == session else { throw Refusal.failed(.signedOut) }
+            if current.isGenerationExhausted {
+                if case .present(let mark) = MessagesSignOutMark.readThreeWay(files.signOutMark),
+                   mark.applies(to: current, token: token)
+                {
+                    throw Refusal.failed(.signedOut)
+                }
+                throw Refusal.failed(.needsPlain)
+            }
+        case .absent:
+            throw Refusal.failed(.signedOut)
+        case .unreadable:
+            throw Refusal.failed(.needsPlain)
+        }
+        switch MessagesSignOutMark.readThreeWay(files.signOutMark) {
+        case .present(let mark):
+            guard let id = AccountLifecycle.tokenID(of: token) else {
+                throw Refusal.failed(.signedOut)
+            }
+            if mark.applies(to: session, tokenID: id) { throw Refusal.failed(.signedOut) }
+        case .absent:
+            break
+        case .unreadable:
+            throw Refusal.failed(.needsPlain)
+        }
         if let ended = heard.ended(for: session, token: token) { throw Refusal.ended(ended) }
-        if let mark = MessagesSessionEndMark.read(files.sessionEndMark), mark.applies(to: session, token: token) { throw Refusal.ended(mark.ended) }
+        switch MessagesSessionEndMark.readThreeWay(files.sessionEndMark) {
+        case .present(let mark):
+            if mark.applies(to: session, token: token) { throw Refusal.ended(mark.ended) }
+        case .absent:
+            break
+        case .unreadable:
+            let ended: MessagesSessionFile.Ended?
+            do {
+                let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: Base64URL.encode(token))
+                ended = status.state == "banned" ? .banned : nil
+            } catch {
+                ended = Self.ended(by: error.code)
+            }
+            if let ended { throw Refusal.ended(ended) }
+            throw Refusal.failed(.needsPlain)
+        }
     }
 
     /// Seals and posts one record. On `.offline` the stored bundle stays in the record (the
@@ -62,14 +105,43 @@ struct ShareSender: Sendable {
     /// bundle is left, so the app seals it afresh if the record is handed to it.
     func deliver(_ open: OpenHandoff, session: MessagesSessionFile) async -> Result<HandoffRecord.Sent, ShareFailure> {
         // An earlier attempt with no answer: the identical bytes (api §14 "Reseal rule").
-        var stored = open.bundle
+        // Unreadable bundle -> `.needsPlain` with original files untouched; never reseal or replace
+        // a bundle whose server outcome is unknown (round 6, Q6).
+        var stored: Data?
+        switch open.readBundleThreeWay() {
+        case .present(let data):
+            stored = data
+        case .absent:
+            stored = nil
+        case .unreadable:
+            return .failure(.needsPlain)
+        }
         for _ in 0..<ShareSendChoices.attempts {
             // Before sealing and before sending (protocol §14 "Generations and invalidation").
-            guard MessagesSessionFile.read(files.session) == session, session.signedIn, session.ended == nil,
-                  let token = (try? secrets.read(.session)).flatMap({ $0 })
-            else {
+            switch MessagesSessionFile.readThreeWay(files.session) {
+            case .present(let current):
+                guard current == session, session.signedIn, session.ended == nil else {
+                    open.removeBundle()
+                    return .failure(.signedOut)
+                }
+                if current.isGenerationExhausted {
+                    return .failure(.needsPlain)
+                }
+            case .absent:
                 open.removeBundle()
                 return .failure(.signedOut)
+            case .unreadable:
+                return .failure(.needsPlain)
+            }
+            let token: Data
+            switch secrets.readThreeWay(.session) {
+            case .present(let raw):
+                token = raw
+            case .absent:
+                open.removeBundle()
+                return .failure(.signedOut)
+            case .unreadable:
+                return .failure(.needsPlain)
             }
             if stored == nil {
                 // The card's picture goes up first, once: its ref is durable in the record before
@@ -77,7 +149,7 @@ struct ShareSender: Sendable {
                 // picture that did not go up leaves the card without one (as the app's send does).
                 let sealed: (bundle: Wire.BundleRequest, generation: UInt64)
                 do {
-                    try stillCurrent(session, token: token)
+                    try await stillCurrent(session, token: token)
                     let picture = try await uploadedPicture(for: open, session: session, token: token)
                     sealed = try await seal(open.record, picture: picture, session: session, token: token)
                 } catch Refusal.failed(let why) {
@@ -91,13 +163,26 @@ struct ShareSender: Sendable {
                 guard let data = try? Wire.encode(sealed.bundle), (try? open.publishBundle(data)) != nil else { return .failure(.notSaved) }
                 stored = data
             }
-            guard let body = stored, MessagesSessionFile.read(files.session) == session else { continue }
-            do { try stillCurrent(session, token: token) } catch Refusal.ended(let ended) {
+            guard let body = stored else { continue }
+            switch MessagesSessionFile.readThreeWay(files.session) {
+            case .present(let current) where current == session:
+                break
+            case .present, .absent:
+                continue
+            case .unreadable:
+                return .failure(.needsPlain)
+            }
+            do { try await stillCurrent(session, token: token) } catch Refusal.ended(let ended) {
+                return .failure(refused(ended, session: session, token: token, open: open))
+            } catch Refusal.failed(.signedOut) {
                 open.removeBundle()
-                return .failure(ended == .banned ? .banned : .signedOut)
+                return .failure(.signedOut)
+            } catch Refusal.failed(.needsPlain) {
+                return .failure(.needsPlain)
             } catch { continue }
             do {
-                let (data, _) = try await api.send(api.request("POST", "/v1/bundles", token: Base64URL.encode(token), body: body))
+                let request = try await api.request("POST", "/v1/bundles", token: Base64URL.encode(token), body: body)
+                let (data, _) = try await api.send(request)
                 guard let answer = try? Wire.decode(Wire.BundleResponse.self, from: data) else { return .failure(.offline) }
                 return .success(.init(seq: answer.seq, acceptedAt: answer.acceptedAt))
             } catch {
@@ -171,11 +256,89 @@ struct ShareSender: Sendable {
         var trust = [ID16: ContactTrust]()
         var offered = [ID16: [ID16: AudiencePlanner.Offered]]()
         let bearer = Base64URL.encode(token)
-        for member in conversation.members.map(\.account) {
+        let memberAccounts = conversation.members.map(\.account)
+        // Fetch the first member after checking `stillCurrent`, then fan out remaining members
+        // concurrently (bounded to `FixedChoices.messagesDeviceFetchConcurrency`) so a session end
+        // mark published during the first request stops before any subsequent member is fetched,
+        // while large groups avoid N sequential RTTs.
+        var answers = Array<Wire.DevicesResponse?>(repeating: nil, count: memberAccounts.count)
+        if let first = memberAccounts.first {
+            try await stillCurrent(session, token: token)
+            answers[0] = try await get("/v1/accounts/\(first.uuidString)/devices", bearer)
+        }
+        if memberAccounts.count > 1 {
+            try await stillCurrent(session, token: token)
+            let remaining = Array(memberAccounts.dropFirst())
+            let fetched: [Result<Wire.DevicesResponse, any Error>?] = await withTaskGroup(
+                of: (Int, Result<Wire.DevicesResponse, any Error>).self
+            ) { group in
+                let maxConcurrent = FixedChoices.messagesDeviceFetchConcurrency
+                var next = 0
+                var results = Array<Result<Wire.DevicesResponse, any Error>?>(repeating: nil, count: remaining.count)
+                var stopped = false
+                let initial = min(maxConcurrent, remaining.count)
+                while next < initial {
+                    let idx = next
+                    let member = remaining[idx]
+                    next += 1
+                    group.addTask {
+                        do {
+                            let answer: Wire.DevicesResponse = try await self.get("/v1/accounts/\(member.uuidString)/devices", bearer)
+                            return (idx, .success(answer))
+                        } catch {
+                            return (idx, .failure(error))
+                        }
+                    }
+                }
+                while let (idx, res) = await group.next() {
+                    results[idx] = res
+                    if case .failure(let error) = res, case Refusal.ended = error { stopped = true }
+                    if !stopped, next < remaining.count {
+                        do {
+                            try await self.stillCurrent(session, token: token)
+                            let launchIdx = next
+                            let member = remaining[launchIdx]
+                            next += 1
+                            group.addTask {
+                                do {
+                                    let answer: Wire.DevicesResponse = try await self.get("/v1/accounts/\(member.uuidString)/devices", bearer)
+                                    return (launchIdx, .success(answer))
+                                } catch {
+                                    return (launchIdx, .failure(error))
+                                }
+                            }
+                        } catch {
+                            stopped = true
+                            results[next] = .failure(error)
+                        }
+                    }
+                }
+                return results
+            }
+            // Scan all completed results for a session-ending outcome before throwing ordinary
+            // per-member errors (such as `.offline`), so session-end handling always runs.
+            for case .failure(let error)? in fetched {
+                if case Refusal.ended(let ended) = error {
+                    throw Refusal.ended(ended)
+                }
+            }
+            for case .failure(let error)? in fetched {
+                if case Refusal.failed(.signedOut) = error {
+                    throw Refusal.failed(.signedOut)
+                }
+            }
+            for (offset, res) in fetched.enumerated() {
+                guard let res else {
+                    try await stillCurrent(session, token: token)
+                    throw Refusal.failed(.needsPlain)
+                }
+                answers[offset + 1] = try res.get()
+            }
+        }
+        // Apply lists and trust rules sequentially in deterministic member order.
+        for (idx, member) in memberAccounts.enumerated() {
             let own = member == snapshot.accountID
-            guard var pin = pins[member] else { throw Refusal.failed(.needsPlain) }
-            try stillCurrent(session, token: token)
-            let answer: Wire.DevicesResponse = try await get("/v1/accounts/\(member.uuidString)/devices", bearer)
+            guard var pin = pins[member], let answer = answers[idx] else { throw Refusal.failed(.needsPlain) }
             if answer.deleted, !own {
                 // A deleted account is never sealed to (protocol §10 "Deleted accounts").
                 pin.markDeleted()
@@ -186,7 +349,7 @@ struct ShareSender: Sendable {
             var outcome = pin.offer([list], source: .outOfBand(nowMs: nowMs))
             if case .refused(.missingVersions(let after)) = outcome {
                 // The lists between the pinned one and the server's: one page, each one checked.
-                try stillCurrent(session, token: token)
+                try await stillCurrent(session, token: token)
                 let page: Wire.ListHistoryResponse = try await get("/v1/accounts/\(member.uuidString)/devices/history?after=\(after)&limit=100", bearer)
                 outcome = pin.offer(page.lists.compactMap { try? $0.parsed() }, source: .outOfBand(nowMs: nowMs))
             }
@@ -257,13 +420,20 @@ struct ShareSender: Sendable {
     private func uploadedPicture(for open: OpenHandoff, session: MessagesSessionFile, token: Data) async throws -> HandoffRecord.Picture? {
         let message = MessagesEngine.linkAsTextUnlessHTTPS(open.record.content.message)
         guard message.card != nil, let jpeg = message.cardImage else { return nil }
-        if let earlier = open.pictureRef { return earlier }
+        switch open.readPictureRefThreeWay() {
+        case .present(let earlier):
+            return earlier
+        case .absent:
+            break
+        case .unreadable:
+            throw Refusal.failed(.needsPlain)
+        }
         guard let size = MessagesEngine.pixelSize(jpeg) else { return nil }
         let key = Crypto.random32()
         guard let sealed = try? AttachmentCipher.seal(jpeg, key: key) else { return nil }
         let hash = Crypto.sha256(sealed)
         let bearer = Base64URL.encode(token)
-        try stillCurrent(session, token: token)
+        try await stillCurrent(session, token: token)
         do {
             let reserved: Wire.AttachmentReserveResponse = try await api.call(
                 "POST", "/v1/attachments", token: bearer,
@@ -271,13 +441,13 @@ struct ShareSender: Sendable {
                 idempotencyKey: Identifiers.makeClientID(nowMs: now()).uuidString
             )
             guard let url = URL(string: reserved.upload.url) else { return nil }
-            try stillCurrent(session, token: token)
+            try await stillCurrent(session, token: token)
             var put = URLRequest(url: url, timeoutInterval: ShareSendChoices.requestTimeout)
             put.httpMethod = reserved.upload.method
             for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
             put.httpBody = sealed
             guard let (_, response) = try? await api.transport.data(for: put), (200..<300).contains(response.statusCode) else { return nil }
-            try stillCurrent(session, token: token)
+            try await stillCurrent(session, token: token)
             let final: Wire.AttachmentFinalizeResponse = try await api.call(
                 "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: bearer
             )

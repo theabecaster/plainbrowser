@@ -25,6 +25,9 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
     private var insets: (obscured: UIEdgeInsets, minimum: UIEdgeInsets, maximum: UIEdgeInsets)?
 
     var isShowing: Bool { webView != nil }
+    /// The address of the article on screen (Site Comments' page capsule sends it with Reader
+    /// open); nil once the reader closes.
+    private(set) var articleURL: URL?
 
     isolated deinit {
         pool?.releaseAuxiliaryWebView(in: slot)
@@ -63,12 +66,14 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
     /// Renders `article` and loads it; the view fades in when the page has loaded.
     func show(_ article: ReaderArticle) async throws {
         guard let webView, let handler else { return }
+        articleURL = article.url
         try await handler.show(article, in: webView)
     }
 
     func close(animated: Bool) {
         guard let webView else { return }
         self.webView = nil
+        articleURL = nil
         handler = nil
         webView.navigationDelegate = nil
         webView.scrollView.delegate = nil

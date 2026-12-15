@@ -3,7 +3,7 @@
 One row per perf-gate run (`scripts/perf-gate.sh`), appended by the script. Values are the
 median of each test's iterations. SHA ends in `-dirty` when the tree had uncommitted changes.
 
-- `sim` rows come from the `plain-perf-duo` simulator. They track trends only: they are not
+- `sim` rows came from a per-lane `plain-perf-duo` simulator earlier, and from 2026-12-12 on come from the claimed set's iPhone Duo (new baseline). They track trends only: they are not
   comparable to the device budgets, and XCUITest automation inflates launch times there
   (main → focused field is ~0.2–0.4 s outside the test harness, ~2 s inside it).
 - `device` rows come from the phone and are held to `perf/budgets.json`.
@@ -26,7 +26,8 @@ contentful paint, measured by the pages (ms), gallery tab = a gallery card tappe
 rests (`gallery.openTab`, ms), new tab = New Tab until the keyboard rests under its field
 (`tab.newReady`, ms), memory = the app's footprint with ten tabs, after the gallery showed them
 (MB; WebKit's processes not counted), heavy hitch = hitch ratio scrolling a large page darkened by
-dark pages (ms/s, device only). Older rows have the result where these columns begin. The gate
+dark pages (ms/s, device only). Since 2026-12-09: sheet drag hitch = hitch ratio dragging the signed-out
+sign-in sheet down and back with the email keyboard up (ms/s, device only). Older rows have the result where these columns begin. The gate
 reads columns by header name, and its ratchet compares device rows against the best of the last 5
 passing device rows (perf/budgets.json, docs/research/perf-goals.md).
 
@@ -65,8 +66,8 @@ fixes; restored page committed 952, 894, 822 ms. Six local pages in six tabs (UI
 each); app plus WebKit memory 837.4, 830.6, 837.5 MB. Main-thread parse per list
 (`compileTimePerList`): 7.5–37.6 ms on an idle host, 13–52 ms on a loaded one.
 
-| Date | SHA | Target | Launch ms | Field ms | Hitch ms/s | Gallery ms | Swipe ms | Last tab ms | Focus ms | Suggest ms | Link paint ms | Gallery tab ms | New tab ms | Memory MB | Heavy hitch ms/s | Collapse hitch ms/s | OS | Result |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Date | SHA | Target | Launch ms | Field ms | Hitch ms/s | Gallery ms | Swipe ms | Last tab ms | Focus ms | Suggest ms | Link paint ms | Gallery tab ms | New tab ms | Memory MB | Heavy hitch ms/s | Sheet drag hitch ms/s | Collapse hitch ms/s | Chat hitch ms/s | OS | Result |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-11-26 05:23 | 9b9ba4e | sim | 3353.9 | 2064.4 | n/a | pass |
 | 2026-11-26 06:16 | 6ba5947 | sim | 3578.5 | 2035.5 | n/a | pass |
 | 2026-11-26 06:33 | 2c966cc | sim | 3529.1 | 1851.1 | n/a | pass |
@@ -192,3 +193,96 @@ before the rest of the device pass). No regression; every difference is within n
 | 2026-12-09 09:43 | 26e582d0 | sim-ab | 734 | 342.6 | n/a | 299.9 | 289.4 | 526.6 | 468.4 | 5.9 | 56 | 300.1 | 484.1 | 54 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 8 rounds on one test Mac, load 3.40-7.35) |
 | 2026-12-09 11:33 | ba3dfd42 | sim-ab | 751.1 | 347 | n/a | 299.7 | 298.1 | 528.1 | 468.4 | 5.9 | 56 | 300.3 | 485.9 | 53.2 | n/a | iOS 27.2 (24B91016s) | A/B base for 26fdd7d1 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 3.42-6.45) |
 | 2026-12-09 11:33 | 26fdd7d1 | sim-ab | 752.3 | 344.5 | n/a | 299.8 | 299.9 | 538 | 468.6 | 5.8 | 56 | 301.1 | 482 | 54.3 | n/a | iOS 27.2 (24B91016s) | inconclusive (A/B against the row above, 8 rounds on one test Mac, load 3.42-6.45; inconclusive: linkPaintMs) |
+| 2026-12-10 18:43 | e68259da7 | device | 322 | 254.7 | 0 | 317.1 | 291 | 232.3 | 533.3 | 6 | 62 | 305.8 | 549.3 | 92 | 0 | 0 | 0 | n/a | iOS 27.2.1 (24B156) | FAIL |
+| 2026-12-10 19:29 | ba3dfd42 | sim-ab | 507.5 | 247 | n/a | 300 | 301.4 | 351.3 | 452.9 | 4.4 | 51 | 303.9 | 455.1 | 66.5 | n/a | iOS 27.2 (24B91016s) | A/B base for a7ec4310 (scripts/perf-ab.sh, 7 rounds on one test Mac, load 2.74-8.64) |
+| 2026-12-10 19:29 | a7ec4310 | sim-ab | 504 | 248.2 | n/a | 300.2 | 292.5 | 352 | 452.2 | 4.1 | 50 | 305.9 | 455.8 | 67.8 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 7 rounds on one test Mac, load 2.74-8.64) |
+| 2026-12-13 15:40 | f4aecbf4 | sim-ab | 561.7 | 281.6 | n/a | 299.8 | 301.1 | 391.8 | 452 | 4.8 | 49 | 290.4 | 475.6 | 68.7 | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for 109f7a04 (scripts/perf-ab.sh, 7 rounds on one test Mac, load 2.11-7.97) |
+| 2026-12-13 15:40 | 109f7a04 | sim-ab | 569.3 | 282 | n/a | 299.8 | 292.6 | 393.6 | 452 | 4.6 | 49 | 289.3 | 474.7 | 68.3 | n/a | n/a | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 7 rounds on one test Mac, load 2.11-7.97) |
+| 2026-12-13 21:47 | feefa784 | sim-ab | 669.9 | 331.8 | n/a | 299.8 | 302.8 | 491 | 469.2 | 5.5 | 54 | 304.1 | 502.7 | 55.2 | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for 631b9028 (scripts/perf-ab.sh, 7 rounds on one test Mac, load 2.61-6.82) |
+| 2026-12-13 21:47 | 631b9028 | sim-ab | 672 | 335.2 | n/a | 299.9 | 304.4 | 485.6 | 469.1 | 5.3 | 54 | 303.8 | 502.8 | 54.5 | n/a | n/a | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 7 rounds on one test Mac, load 2.61-6.82). Side pane slide (pane-spring): close frame work p95 0.76-0.83 ms, max 1.54-2.36 ms; one 18.8 ms iPad close frame in an earlier run did not come back in 9+ runs (likely the test setup), the slide meter logs it if it does, and the device pass checks it at 120 Hz. A 228 pt step at a reopen mid-close on a loaded test Mac was one legal capped tick (1/30 s at about 4860 pt/s), not a jump: the turn test now judges each driver tick, with the after-stall allowance for a capped tick and no tick past the cap |
+| 2026-12-13 22:38 | ba3dfd42 | sim-ab | 675.8 | 315.1 | n/a | 299.7 | 303.1 | 478.4 | 468.8 | 4.4 | 54 | 304.4 | 477.2 | 53.2 | n/a | iOS 27.2 (24B91016s) | A/B base for 5521b9e1 (scripts/perf-ab.sh, 6 rounds on one test Mac, load 1.95-6.28) |
+| 2026-12-13 22:38 | 5521b9e1 | sim-ab | 666.4 | 329.2 | n/a | 299.7 | 304.4 | 483.3 | 468.9 | 4.7 | 55 | 304 | 502.9 | 55.1 | n/a | iOS 27.2 (24B91016s) | FAIL (A/B against the row above, 6 rounds on one test Mac, load 1.95-6.28; worse: newTabMs +24.0 ms, +5.0%). Not this lane: against its dev base 80414057 the same metric is the same (481.8 vs 474.4 ms, -0.7%, 4 rounds, load 3.02-7.67), so it is dev's drift from perf-baseline |
+| 2026-12-14 01:36 | ba3dfd42 | sim-ab | 672.7 | 318.9 | n/a | 299.8 | 294 | 479.4 | 468.8 | 5.1 | 53 | 305 | 473.1 | 53.3 | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for 60edd41d (scripts/perf-ab.sh, 8 rounds on one test Mac, load 2.19-7.32) |
+| 2026-12-14 01:36 | 60edd41d | sim-ab | 663.3 | 332.1 | n/a | 299.8 | 304.5 | 484.3 | 469.2 | 5.4 | 55 | 304.3 | 502.1 | 55 | n/a | n/a | n/a | iOS 27.2 (24B91016s) | FAIL (A/B against the row above, 8 rounds on one test Mac, load 2.19-7.32; worse: newTabMs; inconclusive: searchFieldMs). Dev drift since perf-baseline, lane same as dev: on the same test Mac, origin/dev feefa784 measured New Tab 502.7 ms and search field focus 331.8 ms (this head 502.1 and 332.1; search field focus +13.8 ms was inconclusive here); the lane A/B against origin/dev passed with all 11 metrics the same |
+| 2026-12-14 05:38 | ba3dfd42 | sim-ab | 443.8 | 264 | n/a | 300.1 | 303 | 373 | 451.5 | 1.5 | 67 | 305.6 | 459.9 | 62.8 | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for 35f55281 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 2.51-8.69) |
+| 2026-12-14 05:38 | 35f55281 | sim-ab | 450.8 | 275 | n/a | 300.1 | 335.4 | 373.8 | 452 | 1.5 | 68.5 | 293.6 | 486.2 | 69.5 | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | FAIL (A/B against the row above, 8 rounds on one test Mac, load 2.51-8.69; worse: swipeMs, newTabMs, memoryMB; inconclusive: launchMs, searchFieldMs) |
+| 2026-12-14 07:16 | ba3dfd42 | sim-ab | 444 | 264.9 | n/a | 300 | 302.3 | 365.7 | 451.6 | 1.4 | 67 | 305.5 | 462.3 | 60 | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for 904587e4 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 2.02-8.71) |
+| 2026-12-14 07:16 | 904587e4 | sim-ab | 450.9 | 275.4 | n/a | 300 | 338.2 | 374.1 | 451.8 | 1.5 | 69 | 293.2 | 486.4 | 67.7 | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | FAIL (A/B against the row above, 8 rounds on one test Mac, load 2.02-8.71; worse: swipeMs, newTabMs, memoryMB; inconclusive: launchMs, searchFieldMs) |
+| 2026-12-14 08:12 | 8fb2d1fe | sim-ab | 448 | 272.5 | n/a | — | 335.6 | — | — | — | — | — | 477 | 60.6 | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for 35f55281 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 2.29-8.20) |
+| 2026-12-14 08:12 | 35f55281 | sim-ab | 448.3 | 271.2 | n/a | — | 337 | — | — | — | — | — | 480.3 | 57.6 | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | inconclusive (A/B against the row above, 8 rounds on one test Mac, load 2.29-8.20; inconclusive: launchMs, memoryMB) |
+| 2026-12-14 08:52 | 8fb2d1fe | sim-ab | — | — | n/a | — | 335.9 | — | — | — | — | — | 484.2 | 61.9 | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for 52759742 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 1.97-8.99) |
+| 2026-12-14 08:52 | 52759742 | sim-ab | — | — | n/a | — | 336.5 | — | — | — | — | — | 486.5 | 61.2 | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | inconclusive (A/B against the row above, 8 rounds on one test Mac, load 1.97-8.99; inconclusive: memoryMB) |
+
+## Gallery pin tap A/B, 2026-12-14
+
+Lane `chat-gallery`, a Chat Info gallery with 2,400 items. Base `08629d70a` (the pin move starts when the
+model read returns) against head `b6be5cf30` (the tap moves the tile at once; the read-again reconciles).
+5 rounds, alternating base then head, both on test Mac 2, each run started below 1-minute load 15. Each
+run makes 5 taps, so each side has 25 taps. Both sides ran the same measuring file,
+`ChatGalleryTapMotionMeasureTests`.
+
+Stop rule, the same on both sides: the first display-link frame after the tap where the tapped tile visibly
+changes. A change is a difference in the presentation layer's opacity or position, or in a sublayer's
+opacity or hidden flag, against a snapshot taken at the tap.
+
+| Tap to first visible change (ms) | base 08629d70a | head b6be5cf30 |
+|---|---|---|
+| Median of 25 taps | 54.2 | 16.0 |
+| Per-round medians | 54.1, 54.2, 51.4, 51.5, 68.9 | 15.7, 17.1, 17.4, 15.0, 17.0 |
+| Slowest tap | 109.1 | 23.1 |
+
+Pass: the head is below the base and below the 100 ms cap. The head's `messagesGalleryPinTapToMotion`
+interval (tap to the first frame of the move) measured 21, 33 and 49 ms in the green run.
+
+## Gallery cost bounds, 2026-12-14 (logged for the end-of-work perf pass)
+
+Lane `chat-gallery`, `ChatGalleryCostTests` (2,400-item gallery, 1,200 tracked Hide Media items), main-thread
+thread CPU against one frame (8.3 ms). Two runs on this Mac through the queue, each started below 1-minute
+load 6, after three fixes: the conversation list skips its rebuild while off screen and updates only changed
+rows when its order holds; month header contents are cached; the media viewer warms up in idle slices.
+
+| Bound | Run 1 | Run 2 | Before the fixes (test Mac 2, load < 6) |
+|---|---|---|---|
+| Hide Media worst hold | 13.1 ms (miss) | 9.2 ms (miss) | 10.3-13.4 ms |
+| Hide Media worst landing | 6.4 ms | 3.3 ms | 7.3-9.2 ms |
+| Large gallery worst hold, seed 7 / 8 | 8.40 ms (miss) / 6.9 ms | 7.2 / 6.9 ms | 1.7-9.5 ms (viewer first open) |
+| Large gallery worst landing, seed 7 / 8 | 6.5 / 7.7 ms | 3.4 / 3.7 ms | 5.3-11.7 ms |
+| Viewer open, our own code | 3.9-4.0 ms | 2.0-4.3 ms | first open 8.3-9.5 ms |
+
+Open misses, for the perf pass:
+- Hide Media hold: the held Save during an unsend. Before the fixes, about 10 ms of it ran in other
+  observers of the model: the conversation list's refresh (6.3-6.8 ms) and the chat screen's
+  `modelChanged` (2.1-2.4 ms, its `measure` of the history). After the list fix the hold still reaches
+  9.2-13.1 ms, so the list is likely on screen in that test, or the unsend reorders it, and it takes the
+  full refresh path. Next step: measure which path the list takes there, then make the chat screen's
+  unsend update incremental.
+- Large gallery seed 7 hold 8.40 ms in one run: not profiled after the fixes.
+- Seed 8 landings are under the bound in both runs. If they spike again, the next step is applying only
+  the touched sections (`gallery-big-month`), with a frame-strip check of the pin tap.
+
+## Hidden visit index, 2026-12-15 (lane `hidden-visit-index`; misses logged for the end-of-work perf pass)
+
+A model change in a chat with something hidden, or under Hide Media, no longer passes over the whole
+loaded history on the main thread for its covers (`HiddenIndex`, `HiddenPatch`). Debug builds, iPhone 17
+simulator, package cost tests, dev 4a06400dc against the lane head, both on test Mac 2 within 15 minutes
+(the dev run on test Mac 1 is in brackets). Medians in ms of main-thread time.
+
+| Metric | dev | lane head | Goal |
+|---|---|---|---|
+| Arrival with hidden content, `modelChanged` at 60 / 3,000 (`ConversationCostTests.aMessageComingInWithHiddenContent`, change) | 0.56 / 35.48 [0.76 / 20.57] | 0.37-0.73 / 13.17-13.77 | flat |
+| Same, main-thread total at 60 / 3,000 | 3.05 / 37.79 [3.68 / 22.38] | 2.29-4.95 / 15.66-17.86 | within 2x (or +2 ms) of 60 |
+| Own send under Hide Media, thread CPU at 60 / 3,000 (`ConversationStateCostTests.aSendShowsUnderHideMedia`) | 28.43 / 107.96, ratio 3.80 [15.32 / 77.26, ratio 5.04] | 15.96-16.21 / 46.43-47.72, ratio 2.91-2.94 | ratio 2.0 |
+| The index alone per arrival at 60 / 3,000 (`HiddenIndexTests.aMessageComingInCostsTheSameAt60And3000`) | (whole passes) | 0.08 / 6.53-7.94 | flat |
+
+The gates are now regression guards at what the head reached, with room for a loaded Mac: the arrival
+within 6x (or +20 ms) of 60 scaled by the same-run reference (dev's whole passes fail it on test Mac 2;
+the test Mac 1 run of dev, 22.38 against 3.68 ms, would pass it: a coarse guard), the send under Hide
+Media within 3.5x (dev fails it on both), and the index never more than the whole passes it replaces.
+
+Open misses, for the perf pass:
+- Arrival is not flat: with no word from the model on which rows changed, the index compares every loaded
+  row on what hiding reads (mark, kind, media, quote), in place, about 2 µs a row in Debug. Next step: the
+  model hands the rows its conversion did not reuse (`MessagesServiceModel.convert(_:reusing:)` already
+  knows them) with a revision, so the index judges only those.
+- Send under Hide Media at 2.9x: the same compare runs for each model change a send makes, and the rest of
+  the send's main-thread work under Hide Media is not named yet (docs/feedback.md).

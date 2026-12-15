@@ -35,43 +35,44 @@ extension HistoryPlace {
     /// `AppDatabase.importHistory`) stands for that many visits and weighs as many, up to
     /// `FixedChoices.importVisitWeightCap`.
     static func rebuild(url: String, in db: Database) throws {
-        let visits = try Row.fetchAll(
-            db,
-            sql: "SELECT visitedAt, kind, count FROM \(Schema.historyVisit) WHERE url = ? ORDER BY visitedAt",
-            arguments: [url]
+        // One pass over the page's visits (borrowed cursor, cached statement) computes count,
+        // last visit, frecency and the newest non-empty title without materializing rows.
+        // Secondary `id DESC` makes the last non-empty title on equal timestamps pick the
+        // lowest-id row, matching the prior `ORDER BY visitedAt DESC LIMIT 1` tie-breaker.
+        let select = try db.cachedStatement(
+            sql: "SELECT visitedAt, kind, count, title FROM \(Schema.historyVisit) WHERE url = ? ORDER BY visitedAt ASC, id DESC"
         )
-        // Columns by position: visitedAt, kind, count.
-        guard let newest = visits.last else {
-            try db.execute(sql: "DELETE FROM \(Schema.historyPlace) WHERE url = ?", arguments: [url])
+        var last: Date?
+        var count = 0
+        var frecency: Double?
+        var title: String?
+        do {
+            let cursor = try Row.fetchCursor(select, arguments: [url])
+            // Columns by position: visitedAt, kind, count, title.
+            while let row = try cursor.next() {
+                let visitedAt: Date = row[0]
+                last = visitedAt
+                let kind = VisitKind(rawValue: row[1]) ?? .link
+                let stored: Int? = row[2]
+                let stands = stored.map { min($0, FixedChoices.importMaxVisitCount) }
+                count += max(1, stands ?? 1)
+                let weight = kind.weight * Double(min(max(1, stands ?? 1), FixedChoices.importVisitWeightCap))
+                frecency = Frecency.adding(visitAt: visitedAt, weight: weight, to: frecency)
+                if let rowTitle: String = row[3], !rowTitle.isEmpty {
+                    title = rowTitle
+                }
+            }
+        }
+        guard let last else {
+            let deletePlace = try db.cachedStatement(sql: "DELETE FROM \(Schema.historyPlace) WHERE url = ?")
+            try deletePlace.execute(arguments: [url])
             try InputHistory.delete(url: url, in: db)
             return
         }
-        let last: Date = newest[0]
-        var count = 0
-        var frecency: Double?
-        for row in visits {
-            let kind = VisitKind(rawValue: row[1]) ?? .link
-            let stored: Int? = row[2]
-            let stands = stored.map { min($0, FixedChoices.importMaxVisitCount) }
-            count += max(1, stands ?? 1)
-            let weight = kind.weight * Double(min(max(1, stands ?? 1), FixedChoices.importVisitWeightCap))
-            frecency = Frecency.adding(visitAt: row[0], weight: weight, to: frecency)
-        }
-        // The title the page had at its newest titled visit, so a title seen only in cleared
-        // time is no longer searchable, and a newer local title wins over an older import.
-        let title = try String.fetchOne(
-            db,
-            sql: """
-            SELECT title FROM \(Schema.historyVisit)
-            WHERE url = ? AND title IS NOT NULL AND title != ''
-            ORDER BY visitedAt DESC LIMIT 1
-            """,
-            arguments: [url]
+        let update = try db.cachedStatement(
+            sql: "UPDATE \(Schema.historyPlace) SET visitCount = ?, lastVisitedAt = ?, frecency = ?, title = ? WHERE url = ?"
         )
-        try db.execute(
-            sql: "UPDATE \(Schema.historyPlace) SET visitCount = ?, lastVisitedAt = ?, frecency = ?, title = ? WHERE url = ?",
-            arguments: [count, last, frecency ?? 0, title, url]
-        )
+        try update.execute(arguments: [count, last, frecency ?? 0, title, url])
         guard db.changesCount == 0, let pageURL = URL(string: url) else { return }
         var place = HistoryPlace(
             url: pageURL, address: searchableAddress(pageURL), title: title, visitCount: count,

@@ -34,7 +34,13 @@ public enum MessageMentions {
     /// changed under the text rules (its offsets would point elsewhere). Each range must then
     /// pass `valid(_:in:)`; one that fails is left out alone.
     public static func ranges(inBody bytes: Data) -> [MentionRange] {
-        guard let json = try? StrictJSON.parse(bytes), let list = json.member(member), let raw = json.member("text"),
+        guard let json = try? StrictJSON.parse(bytes) else { return [] }
+        return ranges(inBody: json)
+    }
+
+    /// Reads `mention_ranges` from an already-parsed `StrictJSON` body value without re-parsing.
+    public static func ranges(inBody json: JSONValue) -> [MentionRange] {
+        guard let list = json.member(member), let raw = json.member("text"),
               case .string(let text) = raw
         else { return [] }
         return ranges(list, rawText: text)
@@ -72,12 +78,53 @@ public enum MessageMentions {
     /// 2026-12-05).
     public static func links(in text: String) -> [(range: NSRange, url: URL, explicit: Bool)] {
         // Nothing that could be an address: no detector run (most messages).
-        guard text.contains(".") || text.contains("://"), let linkDetector else { return [] }
+        guard mightContainLink(text), let linkDetector else { return [] }
         let ns = text as NSString
         return linkDetector.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
             guard let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
             return (match.range, url, ns.substring(with: match.range).range(of: "://") != nil)
         }
+    }
+
+    /// Fast UTF-8 byte prefilter for `links(in:)`: true only when `text` contains `"://"` or an
+    /// ASCII `.` immediately flanked by host-label bytes (ASCII alphanumeric or UTF-8 non-ASCII
+    /// `>= 0x80` for IDN). Skips normal prose ending in `.`, `...`, `Mr. Smith`, or `1. `, while
+    /// never missing any valid HTTP/HTTPS URL or bare host.
+    static func mightContainLink(_ text: String) -> Bool {
+        @inline(__always)
+        func isHostByte(_ b: UInt8) -> Bool {
+            (b >= 0x61 && b <= 0x7A) || (b >= 0x41 && b <= 0x5A) || (b >= 0x30 && b <= 0x39) || b >= 0x80
+        }
+        func scan(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+            let count = bytes.count
+            guard count >= 3 else { return false }
+            var i = 1
+            let last = count - 1
+            while i < last {
+                let b = bytes[i]
+                if b == 0x2E {
+                    if isHostByte(bytes[i - 1]) && isHostByte(bytes[i + 1]) { return true }
+                } else if b == 0x2F {
+                    if bytes[i - 1] == 0x3A && bytes[i + 1] == 0x2F { return true }
+                }
+                i += 1
+            }
+            return false
+        }
+        if let found = text.utf8.withContiguousStorageIfAvailable(scan) { return found }
+        var prev2: UInt8 = 0
+        var prev1: UInt8 = 0
+        var seen = 0
+        for b in text.utf8 {
+            if seen >= 2 {
+                if prev1 == 0x2E && isHostByte(prev2) && isHostByte(b) { return true }
+                if prev1 == 0x2F && prev2 == 0x3A && b == 0x2F { return true }
+            }
+            prev2 = prev1
+            prev1 = b
+            seen += 1
+        }
+        return false
     }
 
     /// The ranges a reader keeps for a message: accounts that were members when it was sent

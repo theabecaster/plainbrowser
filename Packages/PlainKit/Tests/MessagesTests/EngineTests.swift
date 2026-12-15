@@ -19,18 +19,216 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "perf_message_indexes", "m18.countdowns", "m19.countdown-effects", "countdown-journal", "m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
                      "message", "message_evidence", "message_edit", "reaction", "pending_effect", "draft", "attachment", "outbox", "replay",
                      "held_envelope", "receive_failure", "report_outbox", "block", "trust_state", "engine_value", "held_commit", "message_exclusion",
-                     "hidden_mark"] {
+                     "hidden_mark", "comment_mention", "comment_retraction", "comment_mention_removed",
+                     "countdown", "countdown_event", "countdown_local", "countdown_card_local", "countdown_known",
+                     "countdown_action", "countdown_account_meta", "countdown_cut", "countdown_chat_cut"] {
             #expect(tables.contains(name), "missing table \(name)")
+        }
+        #expect(!tables.contains("countdown_suppressed"))
+        let indexes = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'") }
+        for name in ["message_on_unresolved_reply", "message_on_conversation_author_seq", "message_on_conversation_seq",
+                     "message_on_conversation_client", "reaction_on_client_id", "message_on_card_url"] {
+            #expect(indexes.contains(name), "missing index \(name)")
         }
         // Running the migrator again changes nothing.
         try MessagesStore.migrator.migrate(store.writer)
         #expect(try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) } == applied)
+    }
+
+    /// Review C1 item 10: a dev database from m16 keeps every reservation; only rows that never
+    /// had a card lose the id minted at Post (each gets a fresh one at enqueue).
+    @Test func test10d_c1_10_m17KeepsTheRowsAndClearsIdsOfCardsNeverQueued() throws {
+        let db = try InMemoryDatabase()
+        try MessagesStore.migrator.migrate(db, upTo: "m16.comment-mentions")
+        let minted = Identifiers.makeClientID(nowMs: 1_000).bytes
+        try db.bootstrapWrite { db in
+            for (account, state) in [("a", 0), ("b", 1), ("c", 2), ("d", 3), ("e", 4)] {
+                try db.execute(
+                    sql: """
+                        INSERT INTO comment_mention (comment_id, host, page, created_at, last_attempt_at, recipient_account, client_id, state, post_unknown)
+                        VALUES ('x', 'nytimes.com', NULL, 1, 2, ?, ?, ?, 1)
+                        """,
+                    arguments: [account, minted, state]
+                )
+            }
+        }
+        try MessagesStore.migrator.migrate(db)
+        let rows = try db.bootstrapRead { db in
+            try Row.fetchAll(db, sql: "SELECT recipient_account, client_id, state, post_unknown FROM comment_mention ORDER BY recipient_account")
+                .map { (account: $0["recipient_account"] as String, client: $0["client_id"] as Data?, state: $0["state"] as Int64, unknown: $0["post_unknown"] as Int64) }
+        }
+        #expect(rows.map(\.account) == ["a", "b", "c", "d", "e"])
+        #expect(rows.map(\.client) == [nil, nil, minted, nil, minted])
+        #expect(rows.map(\.state) == [0, 1, 2, 3, 4] && rows.allSatisfy { $0.unknown == 1 })
+        // A new reservation has no id; the index is back.
+        try db.bootstrapWrite { db in
+            try db.execute(sql: "INSERT INTO comment_mention (comment_id, host, created_at, last_attempt_at, recipient_account, state) VALUES ('y', 'h', 1, 1, 'a', 0)")
+        }
+        #expect(try db.bootstrapRead { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM sqlite_master WHERE name = 'comment_mention_on_recipient'") } == 1)
+    }
+
+    /// Upgrading from dev's last migration (`countdown-journal`) applies `m20.gallery` and
+    /// `m21.gallery-pin-time` once, creates `gallery_pin` with `pinned_at`, and preserves
+    /// pre-existing rows.
+    @Test func upgradesFromDevsLastMigrationToTheGalleryOnes() throws {
+        let db = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(db, upTo: "countdown-journal")
+        let before = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(before.last == "countdown-journal")
+        #expect(!before.contains("m20.gallery") && !before.contains("m21.gallery-pin-time"))
+        let conversation = ID16.random().uuidString
+        try db.bootstrapWrite { db in
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 0, 0, 123, 456)",
+                arguments: [conversation]
+            )
+        }
+        try MessagesStore.migrator.migrate(db)
+        let after = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(after == before + ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq"])
+        // Running the full migrator again changes nothing: the gallery migrations apply once.
+        try MessagesStore.migrator.migrate(db)
+        #expect(try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) } == after)
+        let hasGalleryPin = try db.bootstrapRead { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'gallery_pin'")
+        }
+        #expect(hasGalleryPin == 1)
+        let columns = try db.bootstrapRead { db in
+            try Row.fetchAll(db, sql: "PRAGMA table_info(gallery_pin)").map { $0["name"] as String }
+        }
+        #expect(columns.contains("pinned_at"))
+        let item = MessagesEngine.galleryKey(message: .random(), attachment: 0)
+        try db.bootstrapWrite { db in
+            try db.execute(
+                sql: "INSERT INTO gallery_pin (conversation, item, pinned_order, local_only, pinned_at) VALUES (?, ?, 1, 0, 789)",
+                arguments: [conversation, item]
+            )
+        }
+        let pinnedAt = try db.bootstrapRead { db in
+            try Int64.fetchOne(db, sql: "SELECT pinned_at FROM gallery_pin WHERE conversation = ? AND item = ?", arguments: [conversation, item])
+        }
+        #expect(pinnedAt == 789)
+        let kept = try db.bootstrapRead { db in
+            try Row.fetchOne(db, sql: "SELECT server_id, kind, state, last_activity_at, created_at FROM conversation WHERE server_id = ?", arguments: [conversation]).map {
+                (
+                    serverID: $0["server_id"] as String, kind: $0["kind"] as Int64, state: $0["state"] as Int64,
+                    lastActivityAt: $0["last_activity_at"] as Int64, createdAt: $0["created_at"] as Int64
+                )
+            }
+        }
+        #expect(kept?.serverID == conversation)
+        #expect(kept?.kind == 0 && kept?.state == 0 && kept?.lastActivityAt == 123 && kept?.createdAt == 456)
+    }
+
+    @Test func migrationsEndWithTheGalleryOnes() async throws {
+        let store = try MessagesStore.inMemory()
+        let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(Array(applied.suffix(3)) == ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq"])
+    }
+
+    /// Lead ruling 2026-12-11 (3): a store at the last messages migration without countdowns takes
+    /// `m18.countdowns` and ends in a fresh store's schema.
+    @Test func aStoreAtM17TakesCountdownsAndMatchesAFreshStore() throws {
+        let db = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(db, upTo: "m17.comment-mention-client-at-enqueue")
+        let authorAccount = ID16.random()
+        let clientID = Identifiers.makeClientID(nowMs: 1_000).bytes
+        let conversationServerID = ID16.random().uuidString
+        try db.bootstrapWrite { db in
+            let author = try db.contactID(authorAccount, nowMs: 1_000)
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 0, 0, 1000, 1000)",
+                arguments: [conversationServerID]
+            )
+            let conversation = db.lastInsertedRowID
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                    VALUES (?, ?, ?, 1, 1, 1, 1000, 1000, 0, 3, 'hello before countdowns')
+                    """,
+                arguments: [conversation, author, clientID]
+            )
+        }
+
+        try MessagesStore.migrator.migrate(db)
+
+        let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(applied.contains("m18.countdowns"))
+        #expect(applied.contains("countdown-journal"))
+        #expect(applied.contains("m20.gallery"))
+        #expect(applied.contains("m21.gallery-pin-time"))
+
+        let kept = try db.bootstrapRead { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.server_id, a.account_id, m.client_id, m.seq, m.sort_key, m.membership_version, m.sent_at, m.server_at, m.kind, m.state, m.body
+                    FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN contact a ON a.id = m.author_id
+                    """
+            ).map { row in
+                (
+                    conversation: row["server_id"] as String,
+                    author: row["account_id"] as String,
+                    clientID: row["client_id"] as Data,
+                    seq: row["seq"] as Int64?,
+                    sortKey: row["sort_key"] as Int64,
+                    version: row["membership_version"] as Int64,
+                    sentAt: row["sent_at"] as Int64,
+                    serverAt: row["server_at"] as Int64?,
+                    kind: row["kind"] as Int64,
+                    state: row["state"] as Int64,
+                    body: row["body"] as String?
+                )
+            }
+        }
+        #expect(kept.count == 1)
+        let row = try #require(kept.first)
+        #expect(row.conversation == conversationServerID)
+        #expect(row.author == authorAccount.uuidString)
+        #expect(row.clientID == clientID)
+        #expect(row.seq == 1 && row.sortKey == 1 && row.version == 1)
+        #expect(row.sentAt == 1_000 && row.serverAt == 1_000)
+        #expect(row.kind == StoredMessageKind.text.rawValue && row.state == StoredMessageState.received.rawValue)
+        #expect(row.body == "hello before countdowns")
+
+        struct SchemaEntry: Equatable, Sendable {
+            let type: String
+            let name: String
+            let table: String
+            let sql: String
+        }
+        func schema(of database: InMemoryDatabase) throws -> [SchemaEntry] {
+            try database.bootstrapRead { db in
+                try Row.fetchAll(
+                    db,
+                    sql: "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+                ).map { row in
+                    let raw: String? = row["sql"]
+                    let normalized = (raw ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    return SchemaEntry(
+                        type: row["type"] as String,
+                        name: row["name"] as String,
+                        table: row["tbl_name"] as String,
+                        sql: normalized
+                    )
+                }
+            }
+        }
+        let fresh = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(fresh)
+        #expect(try schema(of: db) == schema(of: fresh))
     }
 
     /// Storage S4.3: the file is opened with `synchronous = FULL` and `secure_delete = ON`, and
@@ -180,16 +378,21 @@ import Testing
     /// No answer from the server: the outbox waits 0.5, 1, 2 s and sends the same bundle again
     /// until it is taken. One message arrives.
     @Test func outboxRetriesWithBackoff() async throws {
+        #expect((1...3).map { MessagesEngine.outboxDelay(attempts: $0) } == [0.5, 1, 2])
         let pair = try await Pair.make()
         await pair.server.fail("/v1/bundles", times: 3)
         _ = await pair.ana.send("eventually", in: pair.conversation)
         #expect(await pair.ana.item("eventually", in: pair.conversation)?.delivery == .sending)
         try await eventually("delivered after the retries") { await pair.ben.texts(in: pair.conversation) == ["eventually"] }
         try await eventually("sent") { await pair.ana.item("eventually", in: pair.conversation)?.delivery ?? .sending >= .sent }
-        // The outbox's own waits, in order (a few milliseconds pass between scheduling and waiting).
-        let waits = pair.sleeps.all.map { ($0 * 10).rounded() / 10 }.filter { [0.5, 1, 2].contains($0) }
-        #expect(waits.contains(0.5) && waits.contains(1) && waits.contains(2))
-        #expect(waits.firstIndex(of: 0.5)! < waits.firstIndex(of: 2)!)
+        // The outbox's own waits, in order. Real time passing between scheduling and waiting (and the
+        // other device advancing the shared clock) only shortens recorded waits, so each step uses a
+        // downward-tolerant window.
+        let sleeps = pair.sleeps.all
+        let first = try #require(sleeps.firstIndex { $0 > 0.05 && $0 <= 0.55 }, "expected a 0.5s backoff wait in \(sleeps)")
+        let second = try #require(sleeps.firstIndex { $0 > 0.55 && $0 <= 1.05 }, "expected a 1s backoff wait in \(sleeps)")
+        let third = try #require(sleeps.firstIndex { $0 > 1.55 && $0 <= 2.05 }, "expected a 2s backoff wait in \(sleeps)")
+        #expect(first < second && second < third, "expected 0.5s, 1s, 2s backoff waits in order in \(sleeps)")
         #expect(await pair.server.count("POST /v1/bundles") >= 4)
         #expect(await pair.ana.probe.unsent == 0)
         await pair.stop()
@@ -409,6 +612,571 @@ import Testing
         await pair.stop()
     }
 
+    /// An incoming unsend bumps `MessagesService.galleryRevisions` on `.messagesCommitted`, before
+    /// the queue acknowledgement returns and `.messagesChanged` fires, so an open gallery's gate
+    /// cannot act on the stale applied list while acknowledgement is delayed.
+    @Test func unsendCommittedBumpsGalleryRevisionBeforeMessagesChanged() async throws {
+        let pair = try await Pair.make()
+        let ack = "POST /v1/queue"
+        do {
+            let service = await MainActor.run { MessagesService(backend: pair.ben.engine) }
+            try await eventually("Ben's service is ready") { await service.account.isReady }
+            let thread = await MainActor.run { service.thread(for: pair.conversation) }
+            try await eventually("Ben's thread loaded initial empty window") { await thread.isLoaded }
+
+            let text = "https://example.com/secret"
+            let mine = await pair.ana.send(text, in: pair.conversation)
+            try await eventually("Ben received and acknowledged the message") {
+                let inThread = await MainActor.run { thread.messages.contains { $0.id == mine } }
+                let delivered = await pair.ana.item(text, in: pair.conversation)?.delivery ?? .sending
+                let queued = await pair.server.queuedEnvelopes("ben")
+                return inThread && delivered >= .delivered && queued == 0
+            }
+
+            let chatKey = pair.conversation.lowercased()
+            let (revisionBefore, changesBefore) = await MainActor.run {
+                (service.galleryRevisions[chatKey] ?? 0, service.messageChangeCount(for: pair.conversation))
+            }
+
+            // Delay Ben's queue acknowledgement so `.messagesCommitted` lands before `.messagesChanged`.
+            await pair.server.hold(ack, of: "ben")
+            try await pair.ana.engine.unsend(messageID: mine, conversationID: pair.conversation)
+            try await eventually("Ben committed the unsend while ack is held") {
+                let waitingAck = await pair.server.waitingCount(ack) > 0
+                let committed = await pair.ben.texts(in: pair.conversation) == ["<unsent>"]
+                let changes = await service.messageChangeCount(for: pair.conversation)
+                return waitingAck && committed && changes > changesBefore
+            }
+
+            let (revisionAtCommit, threadStillHasOriginal) = await MainActor.run {
+                (
+                    service.galleryRevisions[chatKey] ?? 0,
+                    thread.messages.contains { $0.id == mine && $0.content != .unsent }
+                )
+            }
+            #expect(threadStillHasOriginal, "thread reload still waits for .messagesChanged")
+            #expect(revisionAtCommit > revisionBefore, "galleryRevisions bumps on .messagesCommitted before .messagesChanged")
+
+            await pair.server.release(ack)
+            try await eventually("Ben's thread reloads and galleryRevisions advances on .messagesChanged") {
+                let (revisionAfter, isUnsent) = await MainActor.run {
+                    (
+                        service.galleryRevisions[chatKey] ?? 0,
+                        thread.messages.first { $0.id == mine }?.content == .unsent
+                    )
+                }
+                return revisionAfter > revisionAtCommit && isUnsent
+            }
+            await pair.stop()
+        } catch {
+            await pair.server.release(ack)
+            await pair.stop()
+            throw error
+        }
+    }
+
+    /// Committed removals (incoming unsend with ack held, incoming edit removing a link, and local
+    /// delete) record their message ids in `MessagesService.galleryRemoved(in:since:)` on
+    /// `.messagesCommitted`, before `.messagesChanged`, so an open gallery blocks them right away.
+    @Test func unsendCommittedRecordsGalleryRemovalBeforeMessagesChanged() async throws {
+        let pair = try await Pair.make()
+        let ack = "POST /v1/queue"
+        do {
+            let service = await MainActor.run { MessagesService(backend: pair.ben.engine) }
+            try await eventually("Ben's service is ready") { await service.account.isReady }
+            let thread = await MainActor.run { service.thread(for: pair.conversation) }
+            try await eventually("Ben's thread loaded initial empty window") { await thread.isLoaded }
+
+            let text = "https://example.com/secret"
+            let mine = await pair.ana.send(text, in: pair.conversation)
+            let mineUUID = try #require(UUID(uuidString: mine))
+            try await eventually("Ben received and acknowledged the message") {
+                let inThread = await MainActor.run { thread.messages.contains { $0.id == mine } }
+                let delivered = await pair.ana.item(text, in: pair.conversation)?.delivery ?? .sending
+                let queued = await pair.server.queuedEnvelopes("ben")
+                return inThread && delivered >= .delivered && queued == 0
+            }
+
+            let chatKey = pair.conversation.lowercased()
+            let (cursorBefore, revisionBefore, changesBefore) = await MainActor.run {
+                (
+                    service.galleryRemoved(in: pair.conversation, since: nil),
+                    service.galleryRevisions[chatKey] ?? 0,
+                    service.messageChangeCount(for: pair.conversation)
+                )
+            }
+            #expect(cursorBefore.messages.isEmpty, "nil cursor returns only the current cursor")
+
+            // Delay Ben's queue acknowledgement so `.messagesCommitted` lands before `.messagesChanged`.
+            await pair.server.hold(ack, of: "ben")
+            try await pair.ana.engine.unsend(messageID: mine, conversationID: pair.conversation)
+            try await eventually("Ben committed the unsend while ack is held") {
+                let waitingAck = await pair.server.waitingCount(ack) > 0
+                let committed = await pair.ben.texts(in: pair.conversation) == ["<unsent>"]
+                let changes = await service.messageChangeCount(for: pair.conversation)
+                return waitingAck && committed && changes > changesBefore
+            }
+
+            let (removedAtCommit, nilAtCommit, afterCursor, revisionAtCommit, threadStillHasOriginal) = await MainActor.run {
+                let removed = service.galleryRemoved(in: pair.conversation, since: cursorBefore.cursor)
+                return (
+                    removed,
+                    service.galleryRemoved(in: pair.conversation, since: nil),
+                    service.galleryRemoved(in: pair.conversation, since: removed.cursor),
+                    service.galleryRevisions[chatKey] ?? 0,
+                    thread.messages.contains { $0.id == mine && $0.content != .unsent }
+                )
+            }
+            #expect(threadStillHasOriginal, "thread reload still waits for .messagesChanged")
+            #expect(revisionAtCommit > revisionBefore, "galleryRevisions bumps on .messagesCommitted before .messagesChanged")
+            #expect(removedAtCommit.cursor > cursorBefore.cursor)
+            #expect(removedAtCommit.messages.contains(mineUUID), "committed unsend reports the removed message id before .messagesChanged")
+            #expect(nilAtCommit == GalleryRemoved(cursor: removedAtCommit.cursor))
+            #expect(afterCursor == GalleryRemoved(cursor: removedAtCommit.cursor))
+
+            await pair.server.release(ack)
+            try await eventually("Ben's thread reloads as unsent") {
+                await MainActor.run { thread.messages.first { $0.id == mine }?.content == .unsent }
+            }
+
+            // Incoming edit that drops a link also records its message id on commit.
+            let linked = await pair.ana.send("see https://example.com/drop", in: pair.conversation)
+            let linkedUUID = try #require(UUID(uuidString: linked))
+            try await eventually("Ben received the linked message") {
+                let inThread = await MainActor.run { thread.messages.contains { $0.id == linked } }
+                let sent = await pair.ana.item("see https://example.com/drop", in: pair.conversation)?.delivery ?? .sending
+                return inThread && sent >= .delivered
+            }
+            let cursorBeforeEdit = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: nil).cursor }
+            try await pair.ana.engine.edit(messageID: linked, conversationID: pair.conversation, text: "plain words")
+            try await eventually("Ben recorded the link-removing edit") {
+                await MainActor.run {
+                    service.galleryRemoved(in: pair.conversation, since: cursorBeforeEdit).messages.contains(linkedUUID)
+                }
+            }
+
+            // Local delete records its message id immediately on commit.
+            let cursorBeforeDelete = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: nil).cursor }
+            await pair.ben.engine.deleteLocally(messageID: linked, conversationID: pair.conversation)
+            try await eventually("Ben recorded the local delete") {
+                await MainActor.run {
+                    service.galleryRemoved(in: pair.conversation, since: cursorBeforeDelete).messages.contains(linkedUUID)
+                }
+            }
+
+            await pair.stop()
+        } catch {
+            await pair.server.release(ack)
+            await pair.stop()
+            throw error
+        }
+    }
+
+    /// `MessagesService`'s per-conversation removal log stays bounded at `galleryRemovalLogLimit`,
+    /// ignores non-removal commits, isolates conversations, and returns only deltas since `cursor`.
+    @Test func galleryRemovalLogStaysBoundedAndReturnsOnlyDelta() async throws {
+        let server = FakeServer()
+        let device = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
+        let service = await MainActor.run { MessagesService(backend: device.engine) }
+        let chat = ID16.random().uuidString
+        let otherChat = ID16.random().uuidString
+        let limit = MessagesService.galleryRemovalLogLimit
+        let total = limit + 40
+        let ids = (0..<total).map { _ in UUID() }
+
+        await MainActor.run {
+            for id in ids {
+                service.apply(.messagesCommitted(conversationIDs: [chat], removedMessages: [chat: [id]]))
+            }
+            #expect(service.galleryRemovalLogCount(for: chat) == limit)
+            #expect(service.galleryRemoved(in: chat, since: nil) == GalleryRemoved(cursor: total))
+
+            let fromStart = service.galleryRemoved(in: chat, since: 0)
+            #expect(fromStart.cursor == total)
+            #expect(fromStart.messages.count == limit)
+            #expect(!fromStart.messages.contains(ids[0]))
+            #expect(!fromStart.messages.contains(ids[total - limit - 1]))
+            #expect(fromStart.messages.contains(ids[total - limit]))
+            #expect(fromStart.messages.contains(ids[total - 1]))
+
+            #expect(service.galleryRemoved(in: chat, since: total - 3) == GalleryRemoved(cursor: total, messages: Set(ids.suffix(3))))
+            #expect(service.galleryRemoved(in: otherChat, since: 0) == GalleryRemoved(cursor: 0))
+
+            // A commit without removals bumps revisions without advancing or evicting the removal log.
+            let revBefore = service.galleryRevisions[chat.lowercased()] ?? 0
+            service.apply(.messagesCommitted(conversationIDs: [chat]))
+            #expect((service.galleryRevisions[chat.lowercased()] ?? 0) == revBefore + 1)
+            #expect(service.galleryRemoved(in: chat, since: nil).cursor == total)
+            #expect(service.galleryRemovalLogCount(for: chat) == limit)
+        }
+
+        #expect(MessagesEngine.editRemovedLink(from: "see https://example.com/a", to: "never mind"))
+        #expect(MessagesEngine.editRemovedLink(from: "see https://example.com/a", to: "see https://example.com/b"))
+        #expect(!MessagesEngine.editRemovedLink(from: "see https://example.com/a", to: "updated https://example.com/a"))
+        #expect(!MessagesEngine.editRemovedLink(from: "plain text", to: "edited text"))
+
+        await device.engine.setActive(false)
+        await device.probe.stop()
+    }
+
+    private func secondPhone(
+        of first: TestDevice, name: String, server: FakeServer, clock: TestClock,
+        sleep: @escaping @Sendable (TimeInterval) async -> Void,
+        secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil
+    ) async throws -> TestDevice {
+        let account = try #require(ID16(uuidString: await first.accountID))
+        try secrets.store(try #require(try first.secrets.accountKey(account)), account: account)
+        let device = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory,
+            sleep: sleep, now: { clock.now }
+        )
+        try await device.engine.signInForDevelopment(name: name)
+        try await eventually("\(name) second phone ready") { await device.probe.account.isReady }
+        await device.engine.setActive(true)
+        try await eventually("\(name) second phone connected") { await device.probe.connection == .connected }
+        return device
+    }
+
+    /// 300 unsends in one conversation overflow the 256-entry removal log so
+    /// `galleryRemoved(in:since:)` reports `overflowed == true` for a cursor before the first.
+    @Test func threeHundredUnsendsReportRemovalLogOverflow() async throws {
+        let pair = try await Pair.make()
+        let bundles = "POST /v1/bundles"
+        do {
+            let service = await MainActor.run { MessagesService(backend: pair.ana.engine) }
+            try await eventually("Ana's service is ready") { await service.account.isReady }
+            // Hold bundle posts so 300 real engine unsends commit locally without 600 sealed bundles.
+            await pair.server.hold(bundles, of: "ana")
+
+            let cursorBefore = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: nil).cursor }
+            var ids = [UUID]()
+            ids.reserveCapacity(300)
+            for index in 0..<300 {
+                let id = await pair.ana.send("unsend-\(index)", in: pair.conversation)
+                ids.append(try #require(UUID(uuidString: id)))
+                try await pair.ana.engine.unsend(messageID: id, conversationID: pair.conversation)
+            }
+
+            try await eventually("all 300 unsends reached MessagesService") {
+                await MainActor.run { service.galleryRemoved(in: pair.conversation, since: nil).cursor >= cursorBefore + 300 }
+            }
+
+            await MainActor.run {
+                let fromBefore = service.galleryRemoved(in: pair.conversation, since: cursorBefore)
+                #expect(fromBefore.overflowed, "300 unsends overflow the 256-entry removal log")
+                #expect(fromBefore.cursor == cursorBefore + 300)
+                #expect(fromBefore.messages.count == MessagesService.galleryRemovalLogLimit)
+                #expect(!fromBefore.messages.contains(ids[0]))
+                #expect(fromBefore.messages.contains(ids[299]))
+
+                let recent = service.galleryRemoved(in: pair.conversation, since: fromBefore.cursor - 1)
+                #expect(!recent.overflowed, "cursor within the kept window does not report overflow")
+                #expect(recent.messages == [ids[299]])
+
+                let atHead = service.galleryRemoved(in: pair.conversation, since: fromBefore.cursor)
+                #expect(!atHead.overflowed && atHead.messages.isEmpty)
+            }
+            await pair.server.release(bundles)
+            await pair.stop()
+        } catch {
+            await pair.server.release(bundles)
+            await pair.stop()
+            throw error
+        }
+    }
+
+    /// Own unsend records the unsent message id in the sender's removal log on commit.
+    @Test func ownUnsendRecordsGalleryRemoval() async throws {
+        let pair = try await Pair.make()
+        do {
+            let service = await MainActor.run { MessagesService(backend: pair.ana.engine) }
+            try await eventually("Ana's service is ready") { await service.account.isReady }
+
+            let text = "https://example.com/own-unsend"
+            let id = await pair.ana.send(text, in: pair.conversation)
+            let uuid = try #require(UUID(uuidString: id))
+            try await eventually("Ana's message is confirmed sent") {
+                (await pair.ana.item(text, in: pair.conversation)?.delivery ?? .sending) >= .sent
+            }
+
+            let cursorBefore = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: nil).cursor }
+            try await pair.ana.engine.unsend(messageID: id, conversationID: pair.conversation)
+            try await eventually("Ana's removal log recorded her own unsend") {
+                await MainActor.run {
+                    let removed = service.galleryRemoved(in: pair.conversation, since: cursorBefore)
+                    return !removed.overflowed && removed.messages.contains(uuid)
+                }
+            }
+            await pair.stop()
+        } catch {
+            await pair.stop()
+            throw error
+        }
+    }
+
+    /// Delete for me synced from another phone via the history log records the deleted message id
+    /// in the receiving phone's removal log on commit.
+    @Test func deleteForMeFromAnotherDeviceRecordsGalleryRemoval() async throws {
+        let pair = try await Pair.make()
+        var ana2: TestDevice?
+        do {
+            let other = try await secondPhone(of: pair.ana, name: "ana", server: pair.server, clock: pair.clock, sleep: pair.sleep)
+            ana2 = other
+            let service2 = await MainActor.run { MessagesService(backend: other.engine) }
+            try await eventually("Ana's second phone service is ready") { await service2.account.isReady }
+
+            let text = "https://example.com/delete-sync"
+            let id = await pair.ana.send(text, in: pair.conversation)
+            let uuid = try #require(UUID(uuidString: id))
+            try await eventually("both phones hold the message") {
+                let onBen = await pair.ben.texts(in: pair.conversation) == [text]
+                let onAna2 = await other.texts(in: pair.conversation) == [text]
+                return onBen && onAna2
+            }
+
+            let cursorBefore = await MainActor.run { service2.galleryRemoved(in: pair.conversation, since: nil).cursor }
+            await pair.ana.engine.deleteLocally(messageID: id, conversationID: pair.conversation)
+            try await eventually("Ana's second phone recorded the synced delete-for-me") {
+                await MainActor.run {
+                    let removed = service2.galleryRemoved(in: pair.conversation, since: cursorBefore)
+                    return !removed.overflowed && removed.messages.contains(uuid)
+                }
+            }
+            await other.engine.setActive(false)
+            await other.probe.stop()
+            await pair.stop()
+        } catch {
+            if let other = ana2 {
+                await other.engine.setActive(false)
+                await other.probe.stop()
+            }
+            await pair.stop()
+            throw error
+        }
+    }
+
+    /// Own edit dropping a link (both locally in `edit` and when an outbox `.sent` edit supersedes
+    /// a lower-seq edit from another phone that added a link) records the message id in the log.
+    @Test func ownEditDroppingLinkRecordsGalleryRemoval() async throws {
+        let pair = try await Pair.make()
+        var ana2: TestDevice?
+        let bundles = "POST /v1/bundles"
+        do {
+            let service = await MainActor.run { MessagesService(backend: pair.ana.engine) }
+            try await eventually("Ana's service is ready") { await service.account.isReady }
+
+            let initial = "see https://example.com/own-drop"
+            let id = await pair.ana.send(initial, in: pair.conversation)
+            let uuid = try #require(UUID(uuidString: id))
+            try await eventually("initial message delivered") {
+                (await pair.ana.item(initial, in: pair.conversation)?.delivery ?? .sending) >= .delivered
+            }
+
+            // Editing while keeping the link does not record a removal.
+            let cursorKeep = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: nil).cursor }
+            try await pair.ana.engine.edit(messageID: id, conversationID: pair.conversation, text: "updated https://example.com/own-drop")
+            try await eventually("keep-link edit landed on Ben") {
+                await pair.ben.texts(in: pair.conversation) == ["updated https://example.com/own-drop"]
+            }
+            let afterKeep = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: cursorKeep) }
+            #expect(afterKeep.messages.isEmpty && !afterKeep.overflowed)
+
+            // Local own edit dropping the link logs the message id immediately.
+            let cursorDrop = await MainActor.run { service.galleryRemoved(in: pair.conversation, since: nil).cursor }
+            try await pair.ana.engine.edit(messageID: id, conversationID: pair.conversation, text: "plain words")
+            try await eventually("Ana recorded her local link-dropping edit") {
+                await MainActor.run {
+                    let removed = service.galleryRemoved(in: pair.conversation, since: cursorDrop)
+                    return !removed.overflowed && removed.messages.contains(uuid)
+                }
+            }
+            try await eventually("Ben received the plain edit") {
+                await pair.ben.texts(in: pair.conversation) == ["plain words"]
+            }
+
+            // Outbox-settled edit overwriting a lower-seq remote edit that held a link also logs.
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-edit-race-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let otherSecrets = InMemorySecretStore()
+            let other = try await secondPhone(
+                of: pair.ana, name: "ana", server: pair.server, clock: pair.clock, sleep: pair.sleep, secrets: otherSecrets, directory: directory
+            )
+            ana2 = other
+            let raceID = await pair.ana.send("start", in: pair.conversation)
+            let raceUUID = try #require(UUID(uuidString: raceID))
+            try await eventually("both phones hold the race message") {
+                let onBen = await pair.ben.texts(in: pair.conversation).last == "start"
+                let onAna2 = await other.texts(in: pair.conversation).last == "start"
+                return onBen && onAna2
+            }
+
+            // Relaunch phone 2 without activating it yet (its outbox loop has not started), so its
+            // plain edit queues locally while phone 1 posts a lower-seq edit containing a link.
+            await other.engine.setActive(false)
+            await other.probe.stop()
+            ana2 = nil
+            let relaunched = await TestDevice.make(
+                transport: pair.server, baseURL: Pair.base, secret: "x", secrets: otherSecrets, directory: directory,
+                sleep: pair.sleep, now: { pair.clock.now }
+            )
+            ana2 = relaunched
+            try await eventually("relaunched phone 2 is ready") { await relaunched.probe.account.isReady }
+            let service2 = await MainActor.run { MessagesService(backend: relaunched.engine) }
+            try await eventually("phone 2 service is ready") { await service2.account.isReady }
+
+            try await relaunched.engine.edit(messageID: raceID, conversationID: pair.conversation, text: "plain winner")
+            try await pair.ana.engine.edit(messageID: raceID, conversationID: pair.conversation, text: "see https://example.com/race")
+            try await eventually("Ben has phone 1's linked edit") {
+                await pair.ben.texts(in: pair.conversation).last == "see https://example.com/race"
+            }
+
+            // Hold bundles while phone 2 activates so it drains phone 1's linked edit before its
+            // own higher-seq plain edit posts and settles via `settle(.sent)`.
+            await pair.server.hold(bundles, of: "ana")
+            await relaunched.engine.setActive(true)
+            try await eventually("phone 2 applied phone 1's linked edit while its own edit waits") {
+                let hasLink = await relaunched.texts(in: pair.conversation).last == "see https://example.com/race"
+                let waiting = await pair.server.waitingCount(bundles) >= 1
+                return hasLink && waiting
+            }
+            let cursorBeforeSettle = await MainActor.run { service2.galleryRemoved(in: pair.conversation, since: nil).cursor }
+            await pair.server.release(bundles)
+            try await eventually("phone 2's settled edit dropped phone 1's link and logged removal") {
+                let text = await relaunched.texts(in: pair.conversation).last
+                let logged = await MainActor.run {
+                    service2.galleryRemoved(in: pair.conversation, since: cursorBeforeSettle).messages.contains(raceUUID)
+                }
+                return text == "plain winner" && logged
+            }
+
+            await relaunched.engine.setActive(false)
+            await relaunched.probe.stop()
+            await pair.stop()
+        } catch {
+            await pair.server.release(bundles)
+            if let other = ana2 {
+                await other.engine.setActive(false)
+                await other.probe.stop()
+            }
+            await pair.stop()
+            throw error
+        }
+    }
+
+    /// Leaving a group clears its messages and records their ids in the removal log on commit.
+    @Test func leavingGroupRecordsGalleryRemoval() async throws {
+        let pair = try await Pair.make()
+        do {
+            let service = await MainActor.run { MessagesService(backend: pair.ana.engine) }
+            try await eventually("Ana's service is ready") { await service.account.isReady }
+
+            let group = try await pair.ana.engine.createGroup(name: "Trail", memberAccountIDs: [await pair.ben.accountID])
+            let text = "https://example.com/group-link"
+            let msgID = await pair.ana.send(text, in: group)
+            let msgUUID = try #require(UUID(uuidString: msgID))
+            try await eventually("group message sent") {
+                (await pair.ana.item(text, in: group)?.delivery ?? .sending) >= .sent
+            }
+
+            let cursorBefore = await MainActor.run { service.galleryRemoved(in: group, since: nil).cursor }
+            try await pair.ana.engine.changeGroup(conversationID: group, change: .leave)
+            try await eventually("leaving group recorded its removed message id") {
+                await MainActor.run {
+                    let removed = service.galleryRemoved(in: group, since: cursorBefore)
+                    return !removed.overflowed && removed.messages.contains(msgUUID)
+                }
+            }
+            await pair.stop()
+        } catch {
+            await pair.stop()
+            throw error
+        }
+    }
+
+    /// Clearing a chat (locally via `deleteConversation`, remotely via settings `cleared`, and
+    /// remotely via `.sync(.deleteConversation)`) records cleared message ids in the removal log.
+    @Test func clearingChatRecordsGalleryRemoval() async throws {
+        let pair = try await Pair.make()
+        var ana2: TestDevice?
+        let bundles = "POST /v1/bundles"
+        let settingsPut = "PUT /v1/account/settings"
+        do {
+            let other = try await secondPhone(of: pair.ana, name: "ana", server: pair.server, clock: pair.clock, sleep: pair.sleep)
+            ana2 = other
+            let service1 = await MainActor.run { MessagesService(backend: pair.ana.engine) }
+            let service2 = await MainActor.run { MessagesService(backend: other.engine) }
+            try await eventually("both services ready") {
+                let a = await service1.account.isReady
+                let b = await service2.account.isReady
+                return a && b
+            }
+
+            // (1) Local deleteConversation on phone 1 + settings-record `cleared` on phone 2
+            // (bundles held so `.sync(.deleteConversation)` cannot reach phone 2 ahead of settings).
+            let text1 = "https://example.com/clear-via-settings"
+            let msg1 = await pair.ana.send(text1, in: pair.conversation)
+            let msg1UUID = try #require(UUID(uuidString: msg1))
+            try await eventually("both phones hold message 1") {
+                let onBen = await pair.ben.texts(in: pair.conversation) == [text1]
+                let onAna2 = await other.texts(in: pair.conversation) == [text1]
+                return onBen && onAna2
+            }
+            let cursor1 = await MainActor.run { service1.galleryRemoved(in: pair.conversation, since: nil).cursor }
+            let cursor2Settings = await MainActor.run { service2.galleryRemoved(in: pair.conversation, since: nil).cursor }
+
+            await pair.server.hold(bundles, of: "ana")
+            try await pair.ana.engine.deleteConversation(conversationID: pair.conversation)
+            try await eventually("phone 1 logged local deleteConversation removal") {
+                await MainActor.run {
+                    let removed = service1.galleryRemoved(in: pair.conversation, since: cursor1)
+                    return !removed.overflowed && removed.messages.contains(msg1UUID)
+                }
+            }
+            try await eventually("phone 2 logged settings-cleared removal while bundles are held") {
+                await MainActor.run {
+                    let removed = service2.galleryRemoved(in: pair.conversation, since: cursor2Settings)
+                    return !removed.overflowed && removed.messages.contains(msg1UUID)
+                }
+            }
+            await pair.server.release(bundles)
+
+            // (2) Remote `.sync(.deleteConversation)` on phone 2 (settings PUT held so only `.sync`
+            // clears phone 2).
+            let text2 = "https://example.com/clear-via-sync"
+            let msg2 = await pair.ben.send(text2, in: pair.conversation)
+            let msg2UUID = try #require(UUID(uuidString: msg2))
+            try await eventually("both phones reopened the chat with message 2") {
+                let onAna1 = await pair.ana.texts(in: pair.conversation) == [text2]
+                let onAna2 = await other.texts(in: pair.conversation) == [text2]
+                return onAna1 && onAna2
+            }
+            let cursor2Sync = await MainActor.run { service2.galleryRemoved(in: pair.conversation, since: nil).cursor }
+
+            await pair.server.hold(settingsPut, of: "ana")
+            try await pair.ana.engine.deleteConversation(conversationID: pair.conversation)
+            try await eventually("phone 2 logged .sync(.deleteConversation) removal while settings PUT is held") {
+                await MainActor.run {
+                    let removed = service2.galleryRemoved(in: pair.conversation, since: cursor2Sync)
+                    return !removed.overflowed && removed.messages.contains(msg2UUID)
+                }
+            }
+            await pair.server.release(settingsPut)
+
+            await other.engine.setActive(false)
+            await other.probe.stop()
+            await pair.stop()
+        } catch {
+            await pair.server.release(bundles)
+            await pair.server.release(settingsPut)
+            if let other = ana2 {
+                await other.engine.setActive(false)
+                await other.probe.stop()
+            }
+            await pair.stop()
+            throw error
+        }
+    }
+
     /// Reactions: one per person, replaced and removed; drafts stay on the device.
     @Test func reactionsAndDrafts() async throws {
         let pair = try await Pair.make()
@@ -464,13 +1232,18 @@ import Testing
     /// Sign-out removes the store's data, the session and the device's keys; the account key stays.
     @Test func signOutErasesTheDevice() async throws {
         let pair = try await Pair.make()
+        _ = try PushSecret.ensure(in: pair.ana.secrets)
+        _ = try CountdownTagKey.ensure(in: pair.ana.secrets)
         _ = await pair.ana.send("gone soon", in: pair.conversation)
         try await eventually("sent") { await pair.ana.item("gone soon", in: pair.conversation)?.delivery ?? .sending >= .sent }
-        let account = try #require(ID16(uuidString: await pair.ana.accountID))
-        await pair.ana.engine.signOut()
+        let accountStr = await pair.ana.accountID
+        let account = try #require(ID16(uuidString: accountStr))
+        try await pair.ana.engine.signOut()
         try await eventually("signed out") { await pair.ana.probe.account == .signedOut }
         try await eventually("lists emptied") { await pair.ana.probe.conversations.isEmpty }
         #expect(try pair.ana.secrets.read(.session) == nil)
+        #expect(try pair.ana.secrets.read(.pushSecret) == nil)
+        #expect(try pair.ana.secrets.read(.countdownTagKey) == nil)
         #expect(try pair.ana.secrets.deviceKey() == nil)
         #expect(try pair.ana.secrets.prekeyIDs().isEmpty)
         #expect(try pair.ana.secrets.accountKey(account) != nil)
@@ -498,16 +1271,16 @@ import Testing
         // The record's id is the message's id; a second import of it adds nothing.
         let id = Identifiers.makeClientID(nowMs: pair.clock.now).uuidString
         let shared = OutgoingMessage(text: "from the share sheet", card: MessageCard(url: URL(string: "https://example.com/a")!, title: "A"))
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString))
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString))
         try await eventually("Ben gets it once") { await pair.ben.texts(in: pair.conversation) == ["card:https://example.com/a:from the share sheet"] }
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString))
         #expect(await pair.ana.texts(in: pair.conversation).count == 1)
         #expect(await pair.ana.engine.messages(conversationID: pair.conversation, limit: 10).items.first?.id == id)
         // A conversation this device does not know keeps the record.
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: Identifiers.makeClientID(nowMs: pair.clock.now).uuidString, message: shared, conversationID: ID16.random().uuidString, createdAt: Date()) == false)
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: Identifiers.makeClientID(nowMs: pair.clock.now).uuidString, message: shared, conversationID: ID16.random().uuidString, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString) == false)
 
-        await pair.ana.engine.signOut()
+        try await pair.ana.engine.signOut()
         let after = try #require(MessagesSessionFile.read(files.session))
         #expect(!after.signedIn && after.generation > session.generation && after.accountID == nil)
         #expect(!FileManager.default.fileExists(atPath: files.trustSnapshot.path))

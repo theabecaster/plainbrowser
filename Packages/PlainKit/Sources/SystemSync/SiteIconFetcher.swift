@@ -35,35 +35,31 @@ public struct LiveSiteIconFetcher: SiteIconFetching {
         root.scheme = scheme
         root.host = host
         root.port = page.port
-        let guardian = RedirectGuard(page: page)
         for path in ["/apple-touch-icon.png", "/favicon.ico"] {
+            if Task.isCancelled { return nil }
             root.path = path
             guard let url = root.url else { continue }
             var request = URLRequest(url: url)
             request.setValue("image/png,image/*;q=0.9,*/*;q=0.5", forHTTPHeaderField: "Accept")
-            guard let data = await Self.download(request, in: session, guardian: guardian), let png = Self.normalized(data)
+            guard let data = await Self.download(request, page: page, in: session), let png = Self.normalized(data)
             else { continue }
             return png
         }
         return nil
     }
 
-    /// The body of a 2xx answer, read only up to `FixedChoices.faviconMaxBytes`.
-    private static func download(_ request: URLRequest, in session: URLSession, guardian: RedirectGuard) async -> Data? {
-        guard let (bytes, response) = try? await session.bytes(for: request, delegate: guardian),
-              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
-        let limit = FixedChoices.faviconMaxBytes
-        guard response.expectedContentLength <= Int64(limit) else { return nil }
-        var data = Data()
-        do {
-            for try await byte in bytes {
-                data.append(byte)
-                if data.count > limit { return nil }
+    /// The body of a 2xx answer, read in chunks only up to `FixedChoices.faviconMaxBytes`.
+    private static func download(_ request: URLRequest, page: URL, in session: URLSession) async -> Data? {
+        let reader = BoundedIconDownload(page: page, limit: FixedChoices.faviconMaxBytes)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let task = session.dataTask(with: request)
+                task.delegate = reader
+                reader.start(task, continuation: continuation)
             }
-        } catch {
-            return nil
+        } onCancel: {
+            reader.cancel()
         }
-        return data
     }
 
     private static let liveSession: URLSession = {
@@ -147,5 +143,107 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         }
         if !name.contains(".") || name.contains(":") { return true }
         return name.allSatisfy { $0.isNumber || $0 == "." }
+    }
+}
+
+/// Downloads a 2xx icon response in chunks up to `limit` bytes, enforcing `RedirectGuard` and
+/// cancelling as soon as status, declared length, received bytes, or task cancellation rejects it.
+private final class BoundedIconDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let page: URL
+    private let limit: Int
+    private let lock = NSLock()
+    private var task: URLSessionDataTask?
+    private var continuation: CheckedContinuation<Data?, Never>?
+    private var buffer = Data()
+    private var rejected = false
+    private var cancelled = false
+    private var resumed = false
+
+    init(page: URL, limit: Int) {
+        self.page = page
+        self.limit = limit
+    }
+
+    func start(_ task: URLSessionDataTask, continuation: CheckedContinuation<Data?, Never>) {
+        let shouldStart = lock.withLock { () -> Bool in
+            if cancelled { return false }
+            self.task = task
+            self.continuation = continuation
+            return true
+        }
+        guard shouldStart else {
+            task.delegate = nil
+            continuation.resume(returning: nil)
+            return
+        }
+        task.resume()
+        let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
+            resumed = true
+            return cancelled ? self.task : nil
+        }
+        taskToCancel?.cancel()
+    }
+
+    func cancel() {
+        let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
+            cancelled = true
+            return resumed ? task : nil
+        }
+        taskToCancel?.cancel()
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let url = request.url, RedirectGuard.allows(url, from: page) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              response.expectedContentLength <= Int64(limit)
+        else {
+            lock.withLock { rejected = true }
+            completionHandler(.cancel)
+            return
+        }
+        let expected = Int(max(0, min(response.expectedContentLength, Int64(limit))))
+        if expected > 0 {
+            lock.withLock { buffer.reserveCapacity(expected) }
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let exceeded = lock.withLock { () -> Bool in
+            guard !rejected && !cancelled else { return true }
+            if buffer.count + data.count > limit {
+                rejected = true
+                buffer = Data()
+                return true
+            }
+            buffer.append(data)
+            return false
+        }
+        if exceeded { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let result = lock.withLock { () -> (CheckedContinuation<Data?, Never>?, Data?) in
+            let cont = continuation
+            continuation = nil
+            self.task = nil
+            let data = (error == nil && !rejected && !cancelled) ? buffer : nil
+            buffer = Data()
+            return (cont, data)
+        }
+        result.0?.resume(returning: result.1)
     }
 }

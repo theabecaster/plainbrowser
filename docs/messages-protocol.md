@@ -69,9 +69,17 @@ Rules:
 
 1. Every item is a `kSecClassGenericPassword` with `kSecUseDataProtectionKeychain` true,
    `kSecAttrService` `<bundle-prefix>.messages`, `kSecAttrAccount` one of `account-key.<account
-   id hex>`, `device-key`, `prekey.<prekey id hex>`, `session`, `push-secret`, `snapshot-key`,
-   and `kSecValueData` the raw 32-byte value. Plain Dev and Plain use different bundle prefixes
-   and access groups. **[app]**
+   id hex>.<public key hex>`, `account-key.<account id hex>`, `device-key`, `prekey.<prekey id
+   hex>`, `session`, `push-secret`, `snapshot-key`, and `kSecValueData` the raw 32-byte value.
+   Plain Dev and Plain use different bundle prefixes and access groups. **[app]**
+   Each account key has its own synced item, named by its public key, written once and never
+   written over: iCloud Keychain merges two devices' writes to one item by the last one, so a
+   single item could end up holding a key the server had already retired, on every device. The
+   key that serves is the one whose public key signs the server's list. Builds before 2026-12-10
+   kept one item per account (`account-key.<account id hex>`): it is still read as one of the
+   keys, and written for those builds only while it is empty or holds the key a Start Fresh just
+   retired. A Start Fresh deletes the retired key's own item; a key retired another way (a late
+   answer settled after a newer Start Fresh) may stay, unused, as the server refuses it for good.
 2. The account key is reachable by the app only, never by an extension: no extension needs it, so
    a compromised extension process cannot rewrite the device list. It is `WhenUnlocked` because
    only foreground user actions use it (sign-up, adding or removing a device, replacing it). This
@@ -328,7 +336,7 @@ one) never replaces the key by itself:
    or an emailed code) and sends the same replacement again.
 4. **The new key reaches iCloud only after the server takes it.** It is made and kept as a
    device-only Keychain item (`pending-account-key.<id>`) until the replacement is accepted;
-   only then is it written as the account key, which syncs. Written first, a refused replacement
+   only then is it written as an account key (its own item, rule 1), which syncs. Written first, a refused replacement
    would overwrite the real key on the person's other devices. A replacement whose answer was
    lost is recognized on the next try (the server's list holds this device) and the key synced
    then.
@@ -387,6 +395,145 @@ Accepted limit: a thief with the account key and a valid session for the account
 that adds their own device before the owner replaces the key. Friends see "Ana added a device".
 The server's session check (auth spec) and that visible row are the defenses; the safety number
 (§13) is the proof.
+
+### 6A. Another device lets a new one in (2026-12-09, docs/research/key-recovery-design.md §4)
+
+A phone without the account key (another Apple Account, or iCloud Keychain off) gets it from a
+device of the account that has it, by a scan. The server relays bytes it cannot open (wire §4D).
+
+1. **The new device** (an unbound session) makes `join_id` (16 random bytes), a 32-byte secret
+   `S`, a one-time X25519 key `En`, and the device key `Dn` it will enroll with (kept with the
+   session, so enrollment reuses it). It registers `{join_id, kind, commit}`, `kind` 1 (iPhone) or
+   2 (iPad), `commit` = SHA-256(`label("plain.devicejoin.commit.v1")` ‖ `join_id` ‖ `En.pub` ‖
+   `Dn.pub` ‖ `kind`).
+2. **The code** is the text `plainjoin1:` and unpadded base64url of `account_id` (16) ‖ `join_id`
+   (16) ‖ `S` (32) ‖ `En.pub` (32) ‖ `Dn.pub` (32) ‖ `kind` (1), as a QR code read only by Plain's
+   scanner. `S` and `En` travel only through the camera. A new code replaces it 30 s before its 10
+   minutes end; the one replaced stays readable.
+3. **The old device** (bound, in the current list) refuses another account's code, reads the
+   join (`kind`, `commit`, `at_cap`), recomputes the commitment from the code it scanned and
+   refuses a mismatch, refuses at the device cap, asks ("Let another iPhone in?"), and after Face
+   ID or the passcode seals with HPKE PSK mode (RFC 9180): suite DHKEM(X25519, HKDF-SHA256),
+   HKDF-SHA256, ChaCha20-Poly1305; `psk` = `S`; `psk_id` = `label("plain.devicejoin.psk.v1")`;
+   `info` = `label("plain.devicejoin.v1")` ‖ `account_id` ‖ `join_id` ‖ `Dn.pub` ‖ `En.pub`; empty
+   AAD. The plaintext is the account key's seed (32) ‖ its accepted list's `version` (u64) ‖ that
+   list's `list_hash` (32). It answers once.
+4. **The new device** reads the answer (reading does not consume it), opens it, and requires the
+   seed's public key to sign the server's head list, and that head to be the sealed checkpoint or
+   a list chained after it link by link (`devices/history`), so a server replaying an older list
+   is refused. It keeps the seed **on this device only** (`local-account-key`, marked joined; never
+   in this Apple Account's iCloud Keychain) and enrolls with `POST /v1/devices` like any new
+   device; every enrollment with that key checks the chain again, the same key arriving from
+   iCloud Keychain meanwhile included. A failure ends the join as `failed` and shows a new code;
+   a list that could not be read (no answer, a limit, a 5xx) keeps the answer for the next look.
+5. **History stays with its key.** A device seeds the history log (`history_seed`) only under a
+   key it made or got from its own iCloud Keychain; under a joined key it uploads none of the
+   messages it held before.
+6. **Sign Out** of a device holding a joined key deletes it from the Keychain (after a question)
+   before Sign Out returns, whatever is still to send. The sign-out's removal from the list and
+   its settings left over (sealed only as they go) use a copy held in memory for that launch
+   only: offline, or quit first, they are dropped, and the device's entry goes at the account's
+   next enrollment. Its leftovers that are sealed already (history records, forgets, the saved
+   name) need no key: they wait on disk with the pending sign-out, as any device's, and go with
+   its session whatever list the server shows ("A joined phone's leftovers", below). Every other erase of
+   the session (a sign-out finished at launch, a switch to another account) deletes it too.
+   A Start Fresh on this device keeps its new key device-only too (marked made, with the key it
+   replaced); a late copy of the replaced key in iCloud Keychain sits beside the new key's own
+   item and never displaces it, and if that item is missing the device writes it back. A joined key that still signs the list is written over only after the server takes the
+   replacement: a refused Start Fresh leaves it, and once setup finishes with the account's key,
+   the refused key leaves the pending and local slots but is kept apart (`keptAccountKey`) until
+   it is promoted or the account is deleted, since the server may still hold it
+   (`aRefusedStartFreshKeyIsKeptApart`). A new key goes to iCloud Keychain only once a list read at
+   that moment is signed by it (another phone may have started fresh since the server's yes);
+   a newer key another phone wrote meanwhile keeps its own item, and the list says which serves.
+   A pending key that does not sign the list is sent again until the server says which it is:
+   refused as retired (`bad_signature` on the device's own list), a new key is made, but only
+   when the lists show it retired (the history holds a list it signed, and the head, newer, is
+   signed by another key): the refusal is not signed, and the key may be the account's only copy,
+   so without that it stays pending. Even then the refused key is never deleted: it becomes the
+   phone's own copy, which stays until the new key lands and a list read then is signed by it
+   (the lists are the server's, and a head signed by a key the server made could claim the
+   retirement). An older copy only this phone holds (an earlier Start Fresh's, not in iCloud
+   Keychain) gives way to it only when the lists show that key retired too. A server that
+   shows no list to a device holding such a key (or a pending one) is refused: no first key is
+   made over it.
+   A Start Fresh whose answer was lost, or came
+   after Sign Out, is settled by the sign-out with its token before the session ends: the key
+   that signs the list goes to iCloud Keychain, and without an answer the sign-out waits for its
+   next try. A key the list is not signed by proves nothing (the Start Fresh may still be on its
+   way to the server and land before the sign-out), nor does a session that can no longer ask:
+   the key stays on the phone until the account signs in there again. That enrollment uses it
+   if it signs the list, and drops it only after publishing a list of its own: the server takes
+   each list only on the one before, so an older Start Fresh can no longer land. That holds only
+   for an honest server: any key made here that iCloud Keychain lacks (pending, or this
+   device's own copy) may have been taken by the server, sent or not: whether it was sent is
+   never asked, since a note of the send in the app's folder would go with a reinstall while
+   the Keychain keeps the key, and an older build kept none. Such a key survives an enrollment
+   under any other key, since a replayed list and a made-up yes cost the server nothing; lists
+   showing it retired never decide it spent either (a server can sign one with a key it made).
+   When this device's own copy must take another key, such a key is kept apart first, in its
+   own item named by its public key (`keptAccountKey`, app-only, this device only); it is never
+   written over, serves again if a list it signs comes back, goes when it is promoted to iCloud
+   Keychain, and otherwise only with Delete Account. A refusal is the server's word too: an
+   enrollment under another key moves such a key out of the pending and own slots into its
+   kept item, so it never passes for the account's key there. A pending key sent again on a list another key signs names no replaced
+   key (which send lands is unknown): a replay of its first list never retires a newer key in
+   iCloud Keychain. On the old device, a second Allow after a lost answer that hears "used" or
+   "gone" waits for the new device in the list like the first, since the key may have gone. A joined phone's leftovers, sealed before Sign Out deleted its key, go
+   whatever list the server shows (none is read for them): sealed under that key, a device under
+   another key skips them, and a list could be replayed or made up. They go only on a final
+   refusal (a 4xx other than 408, 426 and 429) or an answer that ends the token or the account;
+   no answer, a 5xx or one that cannot be read keeps them for the next try. Settings and the
+   profile, which the phone writes with the key it still holds, go only while the list shows
+   that key; an older list signed by another key is a replay and they wait. A joined key leaving
+   a phone (Sign Out, a removal or a replacement elsewhere) is noted on disk before the
+   session's token goes, and the note stays until the key is gone: a locked phone finishes it
+   at the next start, and no session of that account starts meanwhile. Not covered: a note
+   that cannot be written while the key cannot be deleted either (a full disk on a locked
+   phone); the key then stays on the phone. Promoting the
+   key that signs the list never drops a different pending key. No list, or an account the
+   server says is gone, proves nothing either: the keys stay on the phone. A transient failure
+   reading the list that checks a delivered join answer keeps the answer; it opens again later. A
+   replacement elsewhere deletes this device's copy when another device holds it too (a
+   joined key; a made key iCloud Keychain holds); a made key iCloud Keychain lacks may be the
+   account's only copy and stays. A removal elsewhere deletes a joined one. Both act on the
+   server's unsigned reason, on purpose: a lost phone keeps no key, a joined key is still on the
+   device that let this one in, and a server could retire the key by itself anyway. A joined key whose list no longer chains from its checkpoint
+   is not used, and setup asks again; the key stays (a replay proves nothing against a key the
+   scan sealed), so the real list later sets the phone up with it, with no new scan. If iCloud
+   Keychain holds the same key, the list is refused.
+   The checkpoint stays with the session either way, kept with the key it came for, and is
+   checked whenever enrollment signs with that key, however it came; only a newer scan replaces
+   it. A removal or a replacement elsewhere drops it at once, before the key's own delete, which
+   a locked phone cannot do yet: without its checkpoint a joined key serves no later sign-in
+   (setup deletes it as an orphan), whatever became of its note. The session's end is written
+   before its token goes; when it cannot be (a full disk), the token stays, so the next start
+   hears the same answer and finishes it. A session found without its token and without a
+   recorded end drops its checkpoint too. Enrollment builds on no list it cannot check: a head not signed by the key it names, or
+   for another account, is refused before any key signs a successor to it. Under a checkpoint
+   the account has a list: a server showing none is refused, and no
+   first list is signed. An enrollment whose answer was lost takes a list with this device in
+   it only if a key this phone holds signs it and it passes that key's checkpoint. A pending
+   Start Fresh key is kept with the key it replaces from the moment it is sent; whichever path
+   later finds it in the list retires that key in iCloud Keychain and moves the older builds'
+   item off it. A new install drops the deleted install's settled copies (a joined key; a made key iCloud
+   Keychain holds) and keeps a key only that phone holds. Ending a session never drops an unsettled key (a pending key, or a made
+   key iCloud Keychain does not hold), even when the sign-out could not be kept on disk.
+   A copy is "made" only while a marker names its own public key, so a Start Fresh interrupted
+   between its writes leaves a copy that reads as joined. A list read right after the server
+   took a Start Fresh key that the new key does not sign (a replay, a broken signature) keeps
+   the key pending. A sign-out's leftovers keep the public key they were made under and are
+   written under that key alone; settings and the profile go up only while the list is still
+   signed by it. Without a pin, no key is guessed among several in iCloud Keychain.
+   A session's codes end with the session (`join_ended` `cancelled`); a code already answered
+   outlives renewals until it is read or expires; a failed renewal keeps the code on screen and
+   keeps looking for its answer; every code's life counts from when its request went out.
+
+The server can see that a join happened; it cannot open or forge an answer (no `S`, no `En`
+private key), pass off an older list (the checkpoint), or add a device (the list is signed by the
+account key). A photographed code is useless without `En`'s private half. Someone with only the
+email inbox can show a code, but gets the key only if the person scans it with their own device
+and allows it.
 
 ## 7. Prekeys
 
@@ -662,20 +809,35 @@ so two clients never read one signed body two ways:
 
 | `t` | Members (all lengths in Unicode scalars unless bytes) | Rules |
 |---|---|---|
-| `text` | `text` (1 to 4,000), `mentions` (optional list of account ids, at most 32: since 2026-12-09 only those whose `@handle` the text spells), `mention_ranges` (optional, below) | |
-| `card` | `url` (https, ≤ 2,048 bytes); optional: `title` ≤ 300, `caption` ≤ 1,000, `author` ≤ 100, `handle` ≤ 100, `image` (attachment ref), `video` (bool), `duration_ms`, `pages`, `text` ≤ 4,000 | Platform comes from the recipient's own URL recognizer, never from the body. A `card` with only `url` (and `text`) is a card still being built |
+| `text` | `text` (1 to 4,000), `mentions` (optional list of account ids, at most 32: since 2026-12-09 only those whose `@handle` the text spells), `mention_ranges` (optional, below), `countdown` (optional, below), `countdown_change` (optional, below; a change carries no `mentions` and no `mention_ranges`) | |
+| `card` | `url` (https, ≤ 2,048 bytes); optional: `title` ≤ 300, `caption` ≤ 1,000, `author` ≤ 100, `handle` ≤ 100, `image` (attachment ref), `video` (bool), `duration_ms`, `pages`, `text` ≤ 4,000; `mention` (object, optional; `research/comment-mentions-design.md` §2.1): optional `page` (string) | Platform comes from the recipient's own URL recognizer, never from the body. A `card` with only `url` (and `text`) is a card still being built. **[app, NSE]** A card is a mention card only when its `url` is a Site Comment link, `mention` is an object and the conversation is an accepted DM (no request, sender not blocked); otherwise it is an ordinary card. `page` is used only when it is a string, `https`, at most 2,048 bytes, with no user name, password or fragment, on the card's comment host; otherwise it is ignored. A wrong type inside `mention` never makes the body `malformed`. `userInfo` of its notification never holds the page |
 | `media` | `items` (1 to 10 attachment refs); optional `text` ≤ 4,000 | Photos and videos, in the order picked; `text` is the caption |
 | `file` | `file` (a file ref, below); optional `text` ≤ 4,000 | One document a message (2026-12-07). A build before `file` shows it as "This message needs a newer version of Plain." (the unknown-kind rule above): files never ride in `media`, whose items an older build would refuse as `malformed` |
-| `reaction` | `target` (client id), `target_author` (account id), `emoji` (one grapheme, ≤ 32 bytes), `remove` (bool) | The target is the message of this conversation with that author and client id (client ids are unique only per sender) |
+| `reaction` | `target` (client id), `target_author` (account id), `emoji` (one grapheme, ≤ 32 bytes), `remove` (bool), `answer` (optional: `in`, `late` or `out`, below) | The target is the message of this conversation with that author and client id (client ids are unique only per sender) |
 | `edit` (its bundle, and a `reaction`'s, MUST include a `self` envelope to the sending device: every device applies these from its queue, in `seq` order) | `target`; `mode` (`text` or `card_data`); for `text`: the new `text` (of a `text` message, or the caption of a `media` or `file` message; **[app]** a caption is edited only where one was sent); for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in conversation `seq` order (a `text` edit with a lower `seq` than a `text` edit already applied changes no text, and still counts toward the 5; storage S6.6). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
-| `unsend` | `target`; `target_seq` (the target's conversation `seq`, which the bundle also states in the clear so the server can recount, `messages-api.md` §7); optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account. **[sender]** within 2 minutes of the target's `sender_ts` (`unsendWindow`, owner 2026-12-07, as in iMessage); **[recipient]** within 24 h (`unsendAcceptWindow`), so an unsend from a build that still offers 24 hours lands on every phone, and the sender's and the friend's never disagree. A newer sender never sends one past 2 minutes, except for a target the server never confirmed to it (no `seq` yet: still uploading, or given up for want of an answer though it may have arrived), which it may take back within the 24 hours; a modified client could still unsend its own message for up to a day, which is no worse than before. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
+| `unsend` | `target`; `target_seq` (the target's conversation `seq`, which the bundle also states in the clear so the server can recount, `messages-api.md` §7); optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account. **[sender]** within 2 minutes of the target's `sender_ts` (`unsendWindow`, owner 2026-12-07, as in iMessage); **[recipient]** within 24 h (`unsendAcceptWindow`), so an unsend from a build that still offers 24 hours lands on every phone, and the sender's and the friend's never disagree. A newer sender never sends one past 2 minutes, except for a target the server never confirmed to it (no `seq` yet: still uploading, or given up for want of an answer though it may have arrived), which it may take back within the 24 hours, and for a **mention card** whose comment its writer deleted within 2 minutes of posting it (`research/comment-mentions-design.md` §2.2 step 5: the decision is made at the Delete, so its unsend may leave later, within the 24 hours); a modified client could still unsend its own message for up to a day, which is no worse than before. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
 | `receipt` | `state` (`delivered` or `read`), `targets` (1 to 100 client ids); optional `seq` (a group's `read` only: the conversation `seq` of the newest message read, ≥ 1) | DMs, and every `delivered`: to the targets' senders only. `read` only when the sender's read-receipt switch is on. A message read as it lands in the conversation on screen gets `read` with the batch's receipts, one per sender, in place of `delivered`. A group's `read` (2026-12-09) goes once to the devices of every other member it was queued for (not the reader's own, not a blocked account's, never someone added while it waited), naming the newest messages read (up to 100, whoever wrote them) with `seq`: the reader's position, sent only when it moves. A recipient keeps each member's position: the highest `seq` their receipts sent (`member.read_seq`; of a `read` without `seq`, the highest `seq` among the recipient's own messages it names), ignoring a `seq` at or past the receipt's own, or the newest message they wrote, whichever is higher; a member's row that ends (they leave) takes its position with it. `seq` 0, or `seq` on `delivered`: `malformed`. A build before `seq` reads the receipt as any `read` and ignores the member; it names other people's messages, which it skips. The position rides on `receipt`, not a kind of its own: builds before 2026-12-09 showed a `control` with an unknown `t` as a message (fixture `body-receipt-group.json`) |
 | `group_meta` | `commit` (`commit_hash` of the commit it describes, base64url); then **either** `name` ≤ 64 (the group's name; empty clears it), **or**, with no `name`, the photo: `photo` (attachment ref: a JPEG or PNG of at most 65,536 bytes) with `photo_hash` (SHA-256 of the picture's bytes, base64url), or `no_photo: true` (the group has none); a name or either of those may carry `of` (u64 ≥ 1: this body only says again what the change at that `seq` said); or `want_photo: true` (an ask for the photo; read and ignored, never sent, not kept in the history log) | `commit` MUST equal the envelope's own `membership_hash`. Else `malformed`. A body with `name` is the name and nothing else (a `photo` beside it MUST be an attachment ref and is not read); a body with neither `name`, nor `no_photo: true`, nor `want_photo: true`, nor `photo` with `photo_hash`, is `malformed`; so is `of` 0. **Any member** at the version that covers the row's `seq` may send either (owner, 2026-12-09; before, admins only: a sender who was not an admin was `malformed`), so step 10's membership check is the whole authorization, and someone removed changes nothing after the removal. **Older builds:** a build before 2026-12-09 requires `name` and an admin: it refuses a photo body and a member's name as `malformed` (a failure record, no row, nothing shown) and keeps what it had. The photo is never a new kind: an unknown kind in class `control` shows as a message on those builds. **[app] One order for both.** The name and the photo are ordered each on its own, by the same rule. A **change** (no `of`) is ordered at its envelope's `seq`. A **repeat** (`of` set: the same word said again, to someone added, to a device that asked, before the server's copy of the photo goes) is ordered at `min(of, seq)`: where the change it repeats was, never above its own envelope. A device takes a word whose order is above the one it holds; below, it drops it. At the order it holds: for the name, the greater name stands (only a false `of` makes two); for the photo with the same `photo_hash`, only the ref is news (a device that shows the picture notes that the server holds a copy until the ref's `expires_at`, and keeps the ref it checked itself; a device that does not show it fetches under this ref, in place of one that failed or is still on its way); for the photo with another `photo_hash` (only a false `of` makes that) the greater hash stands, no photo being the least. So any two devices that get the same words end on the same name and photo, in whatever order the queue and the history log bring them. Nobody is special: any member who holds the picture may repeat it, with the order it holds. A device believes no ref's `expires_at` beyond 31 days from when it came. **What shows:** only the picture the word held names. The one before it may stay on screen while the new one is being fetched; when that fetch fails for good the device shows no photo, so devices that hold the same word show the same. A device ignores a `group_meta` for a conversation its account deleted or is no longer in, and keeps no record of it. **Lines:** a "named the group" or "changed the group photo" line shows only for a change, and only where it differs from the line before it in `seq` order (a build before 2026-12-09 says a name again without `of`: the same name adds no line). A repeat adds none. **Known limit:** `of` is a claim nobody can check. A member running changed software can send a repeat whose `of` is its own `seq`: every device takes it as the newest word, with no line. That is changing the photo or the name, which any member may do, minus the line. **No asking:** `want_photo` is read (it is not `malformed`) and ignored; no device sends it and none answers (a build of 2026-12-09 did, and it could be turned into traffic). A device that misses the picture has it with the next change, the next repeat to someone added, or the next fresh copy. **History log:** only changes are recorded (§9C); repeats and asks are not |
-| `profile` | `name` ≤ 64, `avatar` (attachment ref, optional: the photo, a JPEG or PNG of at most 65,536 bytes), `no_avatar` (bool, optional: the sender has no photo) | Names and avatars are never sent to the server in the clear. **[app]** A sender's newest name wins by the envelope's server time `at` (it comes in every shared conversation, so `seq` does not compare), whatever order the queue and the history log bring them in. The photo the same way: `avatar` is a new photo (fetched, then shown in place of the one before), `no_avatar: true` removes it, and a profile with neither says nothing about it (the photo shown stays). A recipient keeps the photo it fetched; the server's copy is needed only once. A sender sends the same ref again in that conversation while the server keeps it 7 days more, and a fresh upload after |
+| `profile` | `name` ≤ 64, `avatar` (attachment ref, optional: the photo, a JPEG or PNG of at most 65,536 bytes), `no_avatar` (bool, optional: the sender has no photo) | Names and avatars are never sent to the server in the clear by this body. One exception, outside Messages: a friend who mentions you in a public Site Comment publishes the name they see for you with the comment (`research/comment-mentions-design.md` §1.1, and `privacy.md`, Messages). **[app]** A sender's newest name wins by the envelope's server time `at` (it comes in every shared conversation, so `seq` does not compare), whatever order the queue and the history log bring them in. The photo the same way: `avatar` is a new photo (fetched, then shown in place of the one before), `no_avatar: true` removes it, and a profile with neither says nothing about it (the photo shown stays). A recipient keeps the photo it fetched; the server's copy is needed only once. A sender sends the same ref again in that conversation while the server keeps it 7 days more, and a fresh upload after |
 | `resend_request` | `targets` (1 to 20 client ids) | §11 |
 | `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class` and `notify` as the wire's names, e.g. `"message"`, `"normal"`; `reply` optional: `client_id`, `sender_account`; `body_b64` = the original body bytes, base64url) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
 | `sync` | `op`: `delete_conversation` (`conversation_id`, `through_seq`: the receiving device deletes messages up to that `seq` and keeps newer ones), `mark_unread` (`conversation_id`, `unread` bool), `prefs` (`read_receipts` bool) | Class `self` only. Keeps the account's own devices in step for actions with no server state |
 | `typing` | `on` (bool) | Class `ephemeral` only; it has no `seq`, so membership is checked against the current receive state and a mismatch is dropped silently; dropped if `sender_ts` is more than 30 s old; never recorded against replay, so a recipient also drops one whose `sender_ts` is not above the last it took from that device in that conversation. **[app]** Sent only to the other members' devices (not the account's own), only in an accepted conversation that is not a request either way, never to or from a blocked account, never to an account whose key change waits, and only while Read Receipts is on; a recipient applies the same rules before showing it. A recipient ends "typing" 10 s after the last `on`, at a `message` envelope from that account, and when its stream ends. Every failure is dropped silently: no failure record, no resend request (decisions.md, "Messages: typing indicators") |
+
+**Countdowns** (2026-12-09, docs/research/chat-timer-plan.md §5.1, §13): optional members that a
+build before them ignores (the text shows, the reaction is a reaction). `countdown`
+`{"duration_s": n, "line": u}` on `text` and `card`: `n` an integer 60 to 14,400; `u` (optional)
+the UTF-16 length of the line the sender added at the end of `text` for older builds ("\n⏱ 10
+min"), which a newer build hides only when those units start with "\n⏱". Anything else, or the
+sender's fifth countdown in that chat within 3,600 s of server time, makes only the countdown void.
+The end is the row's `at` + `n` seconds. `countdown_change` on a `text` that replies to the
+countdown (its reply header names the target and its sender), with no `mentions`:
+`{"target": client id, "add_s": 300}` or `{"target": client id, "cancel": true}`, valid only from
+the countdown's sender, with a `seq` above the countdown's and an `at` below the end held at that
+point, at most three `add_s`. `answer` on a `reaction` with its own emoji (`in` 👍, `late` ⏳, `out`
+👎), not a removal; a person's answer is their newest such reaction by `seq` while it runs, and a
+plain reaction clears it; at the end the answers freeze. Every phone folds the same events
+(`CountdownTimeline`), so arrival order never changes the result.
 
 **Mention ranges** (2026-12-09, group mentions; docs/research/group-mentions-design.md §4):
 `mention_ranges`, optional on `text`, `card`, `media` and `file` (beside their `text`) and on an

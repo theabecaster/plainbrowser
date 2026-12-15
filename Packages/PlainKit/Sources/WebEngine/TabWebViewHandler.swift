@@ -104,6 +104,9 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab.navigationCount &+= 1
         pool.noteTappedNavigation(tab, action)
         let slot = pool.slot(for: tab)
+        if action.navigationType == .backForward, let slot, !slot.isRestoring, pool.isAttached(tab) {
+            pool.historyNavigations &+= 1
+        }
         slot?.pendingNavigationIsFormSubmission =
             action.request.httpMethod == "POST" || action.navigationType == .formResubmitted
         let mode = pool.contentMode(for: url, in: tab)
@@ -241,6 +244,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         // The site's icon, once per site (`FaviconService`): a dictionary lookup otherwise.
         if let tab, let pool { pool.favicons.pageDidFinish(webView, tab: tab) }
+        TestIsolation.note("pageLoaded")
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {

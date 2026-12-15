@@ -54,7 +54,56 @@ public struct KeychainAttributes: Equatable, Sendable {
     var accessibleValue: CFString {
         switch accessible {
         case .whenUnlocked: kSecAttrAccessibleWhenUnlocked
+        case .whenUnlockedThisDeviceOnly: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         case .afterFirstUnlockThisDeviceOnly: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        }
+    }
+}
+
+/// Errors thrown when `SecItemCopyMatching` succeeds (`errSecSuccess`) but returns an unexpected
+/// result type, a value of the wrong length, or a malformed matching item name. Never treated as
+/// confirmed absence (`errSecItemNotFound`).
+public enum KeychainDecodeError: Error, Equatable, Sendable {
+    case unexpectedResultType
+    case badLength(Int)
+    case malformedItemName(String)
+}
+
+/// Test seam: `Sendable` representation of a raw `SecItemCopyMatching` answer so unit tests can
+/// exercise `KeychainSecretStore`'s decode paths without touching the system Keychain. // test seam
+enum KeychainRawResult: Sendable {
+    enum AttributeValue: Sendable {
+        case string(String)
+        case int(Int)
+    }
+
+    case none
+    case data(Data)
+    case string(String)
+    case rows([[String: AttributeValue]])
+
+    var cfObject: Any? {
+        switch self {
+        case .none:
+            return nil
+        case .data(let data):
+            return data
+        case .string(let string):
+            return string
+        case .rows(let rows):
+            return rows.map { row -> [CFString: Any] in
+                var out: [CFString: Any] = [:]
+                for (key, value) in row {
+                    let cfKey = key as CFString
+                    switch value {
+                    case .string(let string):
+                        out[cfKey] = string
+                    case .int(let int):
+                        out[cfKey] = int
+                    }
+                }
+                return out
+            }
         }
     }
 }
@@ -64,12 +113,27 @@ public struct KeychainAttributes: Equatable, Sendable {
 public struct KeychainSecretStore: SecretStore {
     public let configuration: KeychainConfiguration
     public let process: SecretStoreProcess
+    /// Test seam: when non-nil, supplies `(OSStatus, KeychainRawResult)` in place of
+    /// `SecItemCopyMatching` for decode-path unit tests. // test seam
+    private let copyMatching: (@Sendable (String?) -> (OSStatus, KeychainRawResult))?
 
     /// Internal: callers outside MessagesCore get a store through `make(...)`, which returns an
     /// in-memory store under `TestIsolation`, so no test run can reach the owner's Keychain.
     init(configuration: KeychainConfiguration, process: SecretStoreProcess) {
         self.configuration = configuration
         self.process = process
+        self.copyMatching = nil
+    }
+
+    /// Test-only initializer with injectable `SecItemCopyMatching` answers. // test seam
+    init(
+        configuration: KeychainConfiguration,
+        process: SecretStoreProcess,
+        copyMatching: @escaping @Sendable (String?) -> (OSStatus, KeychainRawResult)
+    ) {
+        self.configuration = configuration
+        self.process = process
+        self.copyMatching = copyMatching
     }
 
     /// The store the app uses: the Keychain, except in an isolated test run (UI and perf tests run
@@ -89,17 +153,47 @@ public struct KeychainSecretStore: SecretStore {
         return KeychainAttributes(item, configuration)
     }
 
+    private func queryMatching(_ query: [CFString: Any]) -> (OSStatus, Any?) {
+        if let copyMatching {
+            let account = query[kSecAttrAccount] as? String
+            let (status, raw) = copyMatching(account)
+            return (status, raw.cfObject)
+        }
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        return (status, out)
+    }
+
+    static func decodeReadResult(status: OSStatus, result: Any?) throws -> Data? {
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
+        // Only `errSecItemNotFound` proves absence; an unexpected type or wrong length on a
+        // successful Keychain read throws so three-way readers treat it as unreadable.
+        guard let data = result as? Data else { throw KeychainDecodeError.unexpectedResultType }
+        guard data.count == 32 else { throw KeychainDecodeError.badLength(data.count) }
+        return data
+    }
+
+    static func decodeAttributeRows(status: OSStatus, result: Any?) throws -> [[CFString: Any]] {
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
+        guard let rows = result as? [[CFString: Any]] else { throw KeychainDecodeError.unexpectedResultType }
+        return rows
+    }
+
+    private static func accountName(in row: [CFString: Any]) throws -> String {
+        guard let name = row[kSecAttrAccount] as? String else {
+            throw KeychainDecodeError.unexpectedResultType
+        }
+        return name
+    }
+
     public func read(_ item: SecretItem) throws -> Data? {
         var query = try attributes(item).query
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
-        var out: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &out)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
-        // A value of another length is not one of ours; treat it as absent rather than use it.
-        guard let data = out as? Data, data.count == 32 else { return nil }
-        return data
+        let (status, out) = queryMatching(query)
+        return try Self.decodeReadResult(status: status, result: out)
     }
 
     public func write(_ item: SecretItem, _ value: Data) throws {
@@ -136,17 +230,150 @@ public struct KeychainSecretStore: SecretStore {
         var query = deviceItemsQuery
         query[kSecReturnAttributes] = true
         query[kSecMatchLimit] = kSecMatchLimitAll
-        var out: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &out)
-        if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
-        let rows = out as? [[CFString: Any]] ?? []
-        return rows.compactMap { row -> ID16? in
-            guard let account = row[kSecAttrAccount] as? String, account.hasPrefix("prekey."),
-                  let bytes = Hex.decode(String(account.dropFirst(7)))
-            else { return nil }
-            return ID16(bytes)
-        }.sorted()
+        let (status, out) = queryMatching(query)
+        let rows = try Self.decodeAttributeRows(status: status, result: out)
+        let prefix = "prekey."
+        var ids: [ID16] = []
+        for row in rows {
+            let name = try Self.accountName(in: row)
+            guard name.hasPrefix(prefix) else { continue }
+            guard let id = Hex.decode(String(name.dropFirst(prefix.count))).flatMap(ID16.init) else {
+                throw KeychainDecodeError.malformedItemName(name)
+            }
+            ids.append(id)
+        }
+        return ids.sorted()
+    }
+
+    public func localAccountKeyAccounts() throws -> [ID16] {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrService: configuration.service,
+            kSecAttrAccessGroup: configuration.appGroup,
+            kSecAttrSynchronizable: false,
+            kSecReturnAttributes: true,
+            kSecMatchLimit: kSecMatchLimitAll,
+        ]
+        guard process == .app else { throw SecretStoreError.appOnly }
+        let (status, out) = queryMatching(query)
+        let rows = try Self.decodeAttributeRows(status: status, result: out)
+        let prefix = "local-account-key."
+        var ids: [ID16] = []
+        for row in rows {
+            let name = try Self.accountName(in: row)
+            guard name.hasPrefix(prefix) else { continue }
+            guard let id = Hex.decode(String(name.dropFirst(prefix.count))).flatMap(ID16.init) else {
+                throw KeychainDecodeError.malformedItemName(name)
+            }
+            ids.append(id)
+        }
+        return ids.sorted { $0.hex < $1.hex }
+    }
+
+    public func signOutTokenIDs() throws -> [ID16] {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrService: configuration.service,
+            kSecAttrAccessGroup: configuration.appGroup,
+            kSecAttrSynchronizable: false,
+            kSecReturnAttributes: true,
+            kSecMatchLimit: kSecMatchLimitAll,
+        ]
+        guard process == .app else { throw SecretStoreError.appOnly }
+        let (status, out) = queryMatching(query)
+        let rows = try Self.decodeAttributeRows(status: status, result: out)
+        let prefix = "sign-out-token."
+        var ids: [ID16] = []
+        for row in rows {
+            let name = try Self.accountName(in: row)
+            guard name.hasPrefix(prefix) else { continue }
+            guard let id = Hex.decode(String(name.dropFirst(prefix.count))).flatMap(ID16.init) else {
+                throw KeychainDecodeError.malformedItemName(name)
+            }
+            ids.append(id)
+        }
+        return ids.sorted { $0.hex < $1.hex }
+    }
+
+    public func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrService: configuration.service,
+            kSecAttrAccessGroup: configuration.appGroup,
+            kSecAttrSynchronizable: false,
+            kSecReturnAttributes: true,
+            kSecMatchLimit: kSecMatchLimitAll,
+        ]
+        guard process == .app else { throw SecretStoreError.appOnly }
+        let (status, out) = queryMatching(query)
+        let rows = try Self.decodeAttributeRows(status: status, result: out)
+        let prefix = "kept-account-key.\(account.hex)."
+        var ids: [Bytes32] = []
+        for row in rows {
+            let name = try Self.accountName(in: row)
+            guard name.hasPrefix(prefix) else { continue }
+            guard let id = Hex.decode(String(name.dropFirst(prefix.count))).flatMap(Bytes32.init) else {
+                throw KeychainDecodeError.malformedItemName(name)
+            }
+            ids.append(id)
+        }
+        return ids.sorted { $0.hex < $1.hex }
+    }
+
+    public func resetProofNames() throws -> [ResetProofName] {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrService: configuration.service,
+            kSecAttrAccessGroup: configuration.appGroup,
+            kSecAttrSynchronizable: false,
+            kSecReturnAttributes: true,
+            kSecMatchLimit: kSecMatchLimitAll,
+        ]
+        guard process == .app else { throw SecretStoreError.appOnly }
+        let (status, out) = queryMatching(query)
+        let rows = try Self.decodeAttributeRows(status: status, result: out)
+        var names: [ResetProofName] = []
+        for row in rows {
+            let name = try Self.accountName(in: row)
+            guard name.hasPrefix(ResetProofName.Kind.proof.rawValue)
+                || name.hasPrefix(ResetProofName.Kind.toAsk.rawValue)
+            else { continue }
+            guard let parsed = ResetProofName(itemName: name) else {
+                throw KeychainDecodeError.malformedItemName(name)
+            }
+            names.append(parsed)
+        }
+        return names.sorted { $0.itemName < $1.itemName }
+    }
+
+    public func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrService: configuration.service,
+            kSecAttrAccessGroup: configuration.appGroup,
+            kSecAttrSynchronizable: true,
+            kSecReturnAttributes: true,
+            kSecMatchLimit: kSecMatchLimitAll,
+        ]
+        guard process == .app else { throw SecretStoreError.appOnly }
+        let (status, out) = queryMatching(query)
+        let rows = try Self.decodeAttributeRows(status: status, result: out)
+        let prefix = "account-key.\(account.hex)."
+        var ids: [Bytes32] = []
+        for row in rows {
+            let name = try Self.accountName(in: row)
+            guard name.hasPrefix(prefix) else { continue }
+            guard let id = Hex.decode(String(name.dropFirst(prefix.count))).flatMap(Bytes32.init) else {
+                throw KeychainDecodeError.malformedItemName(name)
+            }
+            ids.append(id)
+        }
+        return ids.sorted { $0.hex < $1.hex }
     }
 
     /// Whether any account key is here (this device's, or one iCloud Keychain synced from another
@@ -162,12 +389,13 @@ public struct KeychainSecretStore: SecretStore {
             kSecReturnAttributes: true,
             kSecMatchLimit: kSecMatchLimitAll,
         ]
-        var out: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &out)
-        if status == errSecItemNotFound { return false }
-        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
-        let rows = out as? [[CFString: Any]] ?? []
-        return rows.contains { ($0[kSecAttrAccount] as? String)?.hasPrefix("account-key.") == true }
+        let (status, out) = queryMatching(query)
+        let rows = try Self.decodeAttributeRows(status: status, result: out)
+        for row in rows {
+            let name = try Self.accountName(in: row)
+            if name.hasPrefix("account-key.") { return true }
+        }
+        return false
     }
 
     public func deleteDeviceItems() throws {

@@ -22,8 +22,14 @@ extension Signposts {
     public static let messagesOpenConversation: StaticString = "messages.openConversation"
     /// Event: a conversation left (Back, the edge swipe).
     public static let messagesLeaveConversation: StaticString = "messages.leaveConversation"
-    /// Interval: one window of a conversation measured off the main thread (message: the count).
+    /// Interval: one window of a conversation measured off the main thread (message: the count),
+    /// or a send's tail measured on the main thread ("tail N").
     public static let messagesMeasure: StaticString = "messages.measure"
+    /// Interval: measured rows shown on the main thread (message: the row count): the diff, the
+    /// layout's heights, the cells. What one arrival, a send or an earlier page costs a frame.
+    public static let messagesApply: StaticString = "messages.apply"
+    /// Interval: an earlier page asked for near the top of a conversation, until its rows show.
+    public static let messagesLoadEarlier: StaticString = "messages.loadEarlier"
     /// Interval: Send tapped, until the new bubble is on screen.
     public static let messagesSend: StaticString = "messages.send"
     /// Event: Retry on a message that did not leave.
@@ -40,10 +46,15 @@ extension Signposts {
     public static let messagesEdit: StaticString = "messages.edit"
     /// Event: a message unsent.
     public static let messagesUnsend: StaticString = "messages.unsend"
+    /// Event: Delete for Me on a message that left (message: "chat" or "gallery").
+    public static let messagesDeleteForMe: StaticString = "messages.deleteForMe"
     /// Event: a message's text or link copied.
     public static let messagesCopy: StaticString = "messages.copy"
     /// Event: jump to the latest message.
     public static let messagesJumpToLatest: StaticString = "messages.jumpToLatest"
+    /// Event: a conversation that follows its newest message found it below the view after a
+    /// change (message: the change and how far below, in points). Never expected: a bug's trace.
+    public static let messagesFollowBroken: StaticString = "messages.followBroken"
     /// Event: a quote tapped, the conversation jumps to the original.
     public static let messagesJumpToQuote: StaticString = "messages.jumpToQuote"
     /// Event: "Not delivered to … · Review" tapped, the conversation goes to the key change row.

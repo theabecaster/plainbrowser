@@ -164,17 +164,9 @@ final class AddFriendsCaptureTests: XCTestCase {
             pause(1.5)
             onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
             pause(1.2)
-            let infoTitle = app.staticTexts["Info"].firstMatch
-            if !app.buttons["chat.info.add"].firstMatch.isHittable, infoTitle.waitFor(timeout: 5) {
-                infoTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
-                pause(1)
-            }
-            for _ in 0..<3 where !app.buttons["chat.info.add"].firstMatch.isHittable {
-                let inSheet = app.staticTexts["Members"].firstMatch
-                (inSheet.exists && inSheet.isHittable ? inSheet : app).swipeUp()
-                pause(0.6)
-            }
+            // A group's members are their own screen, from Info's Members row (chat-gallery lane).
+            let members = app.descendants(matching: .any)["chat.info.members"].firstMatch
+            if members.waitFor(timeout: 5) { members.tap() }
             let add = app.buttons["chat.info.add"].firstMatch
             if add.waitFor(timeout: 5) {
                 add.tap()

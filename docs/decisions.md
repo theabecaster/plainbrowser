@@ -15606,9 +15606,9 @@ in docs/feedback.md).
   UIKit design module).
 - **Narrow islands (lead ruling 2026-12-15, option C):** the layout reads
   `isDynamicIslandLimitedInWidth` (Apple: landscape, iPhone Duo, two activities), never the device.
-  There the ring sits above minutes and seconds, "64:56" up to "240:00", in monospaced digits as
-  large as the column allows for the widest time (`FixedChoices.messagesCountdownNarrowIslandCharacters`),
-  so they never cut or jump size. Why not the owner's stacked "1h" / "04m": the system's timer
+  There the ring sits above minutes and seconds, "64:56" up to "240:00", in monospaced digits drawn
+  large and scaled to the column; the timer text reserves the same width whatever it shows, so the
+  scale holds as the time moves: no cut, no jump at 100 minutes. Why not the owner's stacked "1h" / "04m": the system's timer
   text, the only time that moves with no update, always carries seconds and spells units at minute
   precision ("1 hour, 4 minutes"), and cannot switch format at the hour (docs/research/notes.md,
   "The system's timer text"). Rejected: spelled units (too small in that column), "1:04:56" (smaller

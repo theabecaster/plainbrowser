@@ -31,8 +31,4 @@ extension FixedChoices {
     /// How long that press takes to show: the system's own quick press (ui-motion `Motion.quick`,
     /// 0.15 s), so a held finger sees it under it.
     public static let messagesCountdownCardPressSeconds = 0.15
-    /// The widest time a narrow Dynamic Island shows, in characters: "240:00", minutes and
-    /// seconds of the longest countdown (4 hours; lead ruling 2026-12-15, option C). The digits are
-    /// sized for it, so they never jump size when the time passes 100 minutes or shrinks to "9:01".
-    public static let messagesCountdownNarrowIslandCharacters = 6
 }

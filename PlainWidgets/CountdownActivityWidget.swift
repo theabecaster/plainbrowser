@@ -198,8 +198,6 @@ private struct CountdownTime: View {
     /// A narrow island (the Duo's outer screen stands it upright): minutes and seconds only,
     /// "64:56" up to "240:00" (lead ruling 2026-12-15, option C: the system's timer text always
     /// carries seconds and cannot switch format by itself, so an hours form would need redraws).
-    /// The digits are as large as the column allows for the widest time
-    /// (`FixedChoices.messagesCountdownNarrowIslandCharacters`), so they never jump size or cut.
     private var narrow: some View {
         let now = Date()
         let end = state.wallEnd(for: record)

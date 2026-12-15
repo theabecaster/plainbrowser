@@ -46,7 +46,8 @@ final class CountdownActivityShotsTests: XCTestCase {
                 // same view, without locking the phone (a locked test phone ends the run).
                 let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.002))
                 top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
-                settle(2)
+                // The cover sheet draws its cards a moment after it lands (longer on a device).
+                settle(5)
                 // The system's first-card question sits under the card until answered.
                 // Answering it plays the system's own highlight on the card: let it settle.
                 for title in ["Always Allow", "Allow"] where springboard.buttons[title].firstMatch.exists {

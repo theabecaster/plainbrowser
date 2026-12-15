@@ -59,12 +59,26 @@ final class PlainTeamCaptureTests: XCTestCase {
         if title.waitFor(timeout: 5) {
             title.tap()
             pause(1.5)
-            // The gallery shows Links alone in the help chat (lead, 2026-12-15).
-            let tabs = app.segmentedControls["chat.gallery.tabs"].firstMatch
-            XCTAssertTrue(tabs.waitFor(timeout: 5), "the gallery's tabs")
-            XCTAssertEqual(tabs.buttons.count, 1, "Links alone")
+            // The help chat's gallery has one kind, Links, and none of it: no switcher, no
+            // heading, no empty line (design lead, 2026-12-15).
+            XCTAssertFalse(app.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
+            XCTAssertFalse(app.descendants(matching: .any)["chat.gallery.heading"].firstMatch.exists, "no heading")
             shot("team-info")
         }
+        app.terminate()
+    }
+
+    /// Info on the help chat once Plain Team sent a link: the Links heading over it, no switcher.
+    func testCapture2InfoWithLinks() throws {
+        let app = launch("team-ai", extra: ["-PlainFixtureTeamLink"])
+        openPlainTeam(app)
+        let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
+        XCTAssertTrue(title.waitFor(timeout: 5), "the chat's title")
+        title.tap()
+        pause(1.5)
+        XCTAssertTrue(app.descendants(matching: .any)["chat.gallery.heading"].firstMatch.waitFor(timeout: 5), "the Links heading")
+        XCTAssertFalse(app.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
+        shot("team-info-links")
         app.terminate()
     }
 

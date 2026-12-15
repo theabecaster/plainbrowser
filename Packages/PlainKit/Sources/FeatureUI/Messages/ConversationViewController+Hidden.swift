@@ -572,7 +572,7 @@ extension ConversationViewController {
         showAll.accessibilityIdentifier = "chat.menu.showAll"
         actions.append(showAll)
         if let unhide = unhideAction(for: message) { actions.append(unhide) }
-        if message.delivery == .failed {
+        if message.delivery == .failed, takesRetries {
             actions.append(UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in
                 self?.retry(message)
             })

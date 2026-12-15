@@ -1422,7 +1422,8 @@ Design: `docs/research/team-friend-design.md` §2 (owner decisions at its top).
 | Message menu | any message in this chat | Copy only: no reply, reaction, swipe or tapback |
 | Info: AI Answers | once the person answered the consent card, while the server offers cloud answers (it does wherever there is a Plain Team) | Off stops sending at once; On shows the card again first |
 | Info: Hide Media | never in this chat | nothing in it to hide |
-| Info: the gallery's tabs | Links, selected when Info opens; Media or Files only when the chat holds one (lead, 2026-12-15) | the app gives no way to send a photo, video or file here (no + button, no share target) and Plain Team sends text; a tab that holds something (Plain Team's key changed, a message from before) still shows, so hiding never hides what exists |
+| Info: the gallery | Links, plus Media or Files only when the chat holds one (lead, 2026-12-15). A gallery of one kind has no switcher (any chat, the general rule): with items, that kind's heading over them, in the gallery's header style, taking no touch; with none, nothing at all (no heading, no "No links", no spinner while it is read). Several kinds: the switcher, as in every chat (design lead, 2026-12-15) | the app gives no way to send a photo, video or file here (no + button, no share target) and Plain Team sends text; a tab that holds something (Plain Team's key changed, a message from before) still shows, so hiding never hides what exists; a one-segment switcher is a control that does nothing |
+| A failed message | "Not sent" in the failed red with no Retry, a tap on it (footer included) offers Delete alone: this chat never takes a message (`plain_team`), so Retry could only fail again (r38, design lead 2026-12-15) | Retry, Try Again |
 | Send in Plain, the share sheet | never list Plain Team | |
 
 ## Notices (2026-12-09, mod-notices-app lane)

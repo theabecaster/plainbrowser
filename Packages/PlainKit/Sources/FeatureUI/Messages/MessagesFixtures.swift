@@ -1561,6 +1561,13 @@ extension MessagesFixtureModel {
 
     public func team(in conversation: UUID) -> TeamChat? { conversation == Conversation.plainTeam ? teamChat : nil }
 
+    /// A message from Plain Team with a link in it (`-PlainFixtureTeamLink`, and tests).
+    func addTeamLink(_ team: ChatPerson, at date: Date, to messages: inout [ChatMessage]) {
+        var link = ChatMessage(id: Self.id(1302), sender: team, isOwn: false, text: "More on that here: https://plainbrowser.com/help", date: date)
+        link.team = ChatTeamMark(byline: nil, isLocal: false)
+        messages.append(link)
+    }
+
     private func buildTeam(_ scenario: Scenario) {
         let team = ChatPerson(id: Self.id(13), name: "Plain Team", handle: "plain.team")
         let trusted = scenario != .teamUntrusted
@@ -1606,6 +1613,9 @@ extension MessagesFixtureModel {
             reply.team = ChatTeamMark(byline: nil, isLocal: false)
             messages.append(reply)
         }
+        // `-PlainFixtureTeamLink`: Plain Team sent a link, so Info's gallery has Links to show
+        // (its heading over them); without it the help chat's gallery is empty.
+        if trusted, ProcessInfo.processInfo.arguments.contains("-PlainFixtureTeamLink") { addTeamLink(team, at: at(1), to: &messages) }
         let deviceFacts = TeamDeviceFacts(version: "1.0", build: 2612091530, ios: "27.2", device: "phone-large", lang: "en")
         let deviceModel = "iPhone 17 Pro"
         if scenario == .teamDevice {

@@ -552,9 +552,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let resolvedTeam { return resolvedTeam }
         resolvedTeam = model.team(in: conversationID)
         if resolvedTeam != nil, isViewLoaded { composer.setHelpChat() }
+        // A failed message there offers no Retry (`takesRetries`): the rows change.
+        if resolvedTeam != nil { inputsVersion &+= 1 }
         return resolvedTeam
     }
     private var resolvedTeam: TeamChat?
+
+    /// Whether a failed message can go again here: never in the chat with Plain Team, which
+    /// refuses every message for good (the outbox's `plain_team`); Delete alone is offered.
+    var takesRetries: Bool { team == nil }
+
+    /// What a failed message's menu offers: Retry (when the chat takes it) and Delete.
+    nonisolated enum FailedAction: Equatable, Sendable { case retry, delete }
+    nonisolated static func failedActions(takesRetries: Bool) -> [FailedAction] {
+        takesRetries ? [.retry, .delete] : [.delete]
+    }
 
     /// What the conversation shows: the model's messages, and in Plain Team's chat the help log
     /// on this phone between them, in time order.
@@ -1185,6 +1197,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let retrying = Set(self.retrying.keys), failedAgain = self.failedAgain
         let watchedIDs = sendsInFlight.union(retrying).union(failedAgain)
         let acceptName = acceptName
+        let takesRetries = takesRetries
         let firstWindow = FixedChoices.messagesMeasureWindow
         let expanded = expandedStacks, editsShown = editsShown
         if !hasShownFirstRows {
@@ -1195,7 +1208,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let recent = HiddenPatch.apply(patches, to: messages.suffix(firstWindow))
             latestCountdowns = recent.compactMap(\.countdown)
             updateCountdownTicker()
-            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
+            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
             ), expanded: expanded, epoch: layoutEpoch, inputs: inputsVersion)
@@ -1220,7 +1233,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let shownHere = HiddenPatch.apply(patches, to: messages)
             latestCountdowns = shownHere.compactMap(\.countdown)
             updateCountdownTicker()
-            let timeline = ChatTimeline(messages: shownHere, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
+            let timeline = ChatTimeline(messages: shownHere, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
             ), expanded: expanded, epoch: layoutEpoch, inputs: inputsVersion)
@@ -1274,7 +1287,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
                 // Covers and covered quotes put in place here, off the main thread.
                 let shownAll = HiddenPatch.apply(patches, to: messages)
-                let timeline = ChatTimeline(messages: shownAll, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
+                let timeline = ChatTimeline(messages: shownAll, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
                 var cache = cache
                 let rows = ChatMeasurer.measure(
                     timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &cache
@@ -1513,7 +1526,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
         let suffix = HiddenPatch.apply(patches, to: messages[contextStart..<messages.count])
         let timeline = ChatTimeline(
-            messages: suffix, isGroup: isGroup, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName
+            messages: suffix, isGroup: isGroup, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName,
+            takesRetries: takesRetries
         )
         let firstTailMessage = messages[tailStart].id
         guard let timelineStart = timeline.rows.firstIndex(where: { $0.id.message == firstTailMessage }) else { return nil }
@@ -4173,8 +4187,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func retry(_ message: ChatMessage) {
         let id = message.id
-        // A second tap while it goes again does nothing more.
-        guard retrying[id] == nil else { return }
+        // A second tap while it goes again does nothing more; a chat that never takes it, none.
+        guard retrying[id] == nil, takesRetries else { return }
         Signposts.signposter.emitEvent(Signposts.messagesRetry)
         // Answered at once: a light tap and "Sending…", before the engine says anything.
         Haptic.tap.play(in: view)
@@ -4715,6 +4729,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // holds (a card, a photo, a link). Its footer's Retry stays one tap.
         if message.isOwn, message.delivery == .failed {
             switch part {
+            // A chat that never takes it again: its footer has no Retry, so the footer opens the
+            // menu too (Delete).
+            case .footer where !takesRetries: return showFailedMenu(for: message, at: point)
             case .footer, .none: break
             default: return showFailedMenu(for: message, at: point)
             }
@@ -5337,15 +5354,23 @@ extension ConversationViewController: UIEditMenuInteractionDelegate {
         guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
               let message = shownMessages().first(where: { $0.id == id }), message.delivery == .failed
         else { return nil }
-        let retry = UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in self?.retry(message) }
-        retry.accessibilityIdentifier = "chat.failed.retry"
-        let delete = UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
-            guard let self else { return }
-            Signposts.signposter.emitEvent(Signposts.messagesDiscard)
-            self.model.discard(message.id, in: self.conversationID)
+        let children = Self.failedActions(takesRetries: takesRetries).map { action -> UIMenuElement in
+            switch action {
+            case .retry:
+                let retry = UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in self?.retry(message) }
+                retry.accessibilityIdentifier = "chat.failed.retry"
+                return retry
+            case .delete:
+                let delete = UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
+                    guard let self else { return }
+                    Signposts.signposter.emitEvent(Signposts.messagesDiscard)
+                    self.model.discard(message.id, in: self.conversationID)
+                }
+                delete.accessibilityIdentifier = "chat.failed.delete"
+                return delete
+            }
         }
-        delete.accessibilityIdentifier = "chat.failed.delete"
-        return UIMenu(children: [retry, delete])
+        return UIMenu(children: children)
     }
 
     /// The menu points at the message itself (its bubble, card or photos), not at the finger.

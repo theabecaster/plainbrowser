@@ -321,7 +321,8 @@ control Messages: Plain Team's chat | Device card - off until the owner approves
 control Messages: Plain Team's chat | Message menu - Copy is the only item; nothing to explain
 control Messages: Plain Team's chat | Info: AI Answers = ai-answers
 control Messages: Plain Team's chat | Info: Hide Media - never in this chat
-control Messages: Plain Team's chat | Info: the gallery's tabs - the gallery every chat has, with fewer tabs; nothing to explain
+control Messages: Plain Team's chat | Info: the gallery - the gallery every chat has, one kind with its heading or nothing; nothing to explain
+control Messages: Plain Team's chat | A failed message - Delete alone; nothing to explain
 control Messages: Plain Team's chat | Send in Plain, the share sheet - Plain Team is never listed there; nothing to do
 control Search field | Messages beside the field = messages
 control Messages: the interface | The history follows the newest message - the history scrolls as in any messenger; no question of its own

@@ -315,6 +315,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             if holds != self.helpChatHolds {
                 self.helpChatHolds = holds
                 self.tabsBar.show(self.shownTabs)
+                // One kind or several: the heading, the switcher and the empty line follow.
+                if self.collectionView != nil { self.apply(animated: false) }
             }
             // The chat changed while it read: read again.
             let live = self.model.galleryRevision(of: self.conversation)
@@ -1922,6 +1924,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// The clock time used to reserve the current month section at the top of the months.
         var now: Date = Date()
         var galleryIDs: ChatGalleryIDs
+        /// The gallery shows one kind alone (`shownTabs`): no switcher, a heading over the items,
+        /// and nothing at all while it has none (state-rules, "every control earns its place").
+        var singleKind = false
         /// Optimistic local pin/unpin edits applied off main to `data` inside `plan(_:)`.
         var localPins: [LocalPinEdit] = []
         #if DEBUG
@@ -2080,7 +2085,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             structure: structure, tab: selectedTab, data: data, cover: cover,
             hidesMedia: hidesMedia, marks: marks, before: byID, shownItems: shownItems,
             applied: appliedSnapshot, basis: listApplies, now: currentNow(), galleryIDs: galleryIDs,
-            localPins: localPins,
+            singleKind: shownTabs.count == 1, localPins: localPins,
             planReleaseProbeForTest: probe
         )
         #else
@@ -2088,7 +2093,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             structure: structure, tab: selectedTab, data: data, cover: cover,
             hidesMedia: hidesMedia, marks: marks, before: byID, shownItems: shownItems,
             applied: appliedSnapshot, basis: listApplies, now: currentNow(), galleryIDs: galleryIDs,
-            localPins: localPins
+            singleKind: shownTabs.count == 1, localPins: localPins
         )
         #endif
     }
@@ -2237,19 +2242,25 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         snapshot.appendItems(
             structure.isHelpChat ? (structure.showsAIAnswers ? [.mute, .aiAnswers] : [.mute]) : [.mute, .hideMedia], toSection: .settings
         )
-        snapshot.appendItems([.tabs], toSection: .tabs)
         var byID = [String: ChatGalleryItem]()
         let tab = inputs.tab
-        if !data.loaded || (data.stale && !data.loading) {
+        let reading = !data.loaded || (data.stale && !data.loading)
+        // A gallery of one kind has no switcher: its heading shows over what it holds, and while
+        // it holds nothing (or is still being read) nothing shows at all: no heading, no empty
+        // line, no spinner (owner's design lead, 2026-12-15). The sections stay, empty, so the
+        // first items land as they do in any tab.
+        let showsNothing = inputs.singleKind && (reading || (shown.isEmpty && !shown.coverRow))
+        if !showsNothing { snapshot.appendItems([.tabs], toSection: .tabs) }
+        if reading {
             // Never seen, or the chat changed while another tab showed: nothing of the old read
             // shows (an item hidden or gone meanwhile) until it is read again (review round 3).
             snapshot.appendSections([.status])
-            snapshot.appendItems([.loading], toSection: .status)
+            if !showsNothing { snapshot.appendItems([.loading], toSection: .status) }
         } else if shown.isEmpty {
             // Nothing shows: the cover fills the tab when something is covered (or the chat hides
             // its media: an empty tab would tell), else the empty line.
             snapshot.appendSections([.status])
-            snapshot.appendItems([shown.coverRow ? .cover(fills: true) : .empty(tab)], toSection: .status)
+            if !showsNothing { snapshot.appendItems([shown.coverRow ? .cover(fills: true) : .empty(tab)], toSection: .status) }
         } else {
             // Keep an empty `.status` section from the loading snapshot so a tab's first page
             // lands via section steps (empty `.status` draws nothing and clears on the next whole
@@ -6084,6 +6095,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     func pickForTest(_ tab: ChatGalleryTab) { pick(tab) }
     /// The tabs' segments, in order.
     var galleryTabsForTest: [ChatGalleryTab] { tabsBar.tabs }
+    /// The gallery's top as applied: the switcher, the one kind's heading, or nothing.
+    enum GalleryTopForTest: Equatable { case switcher, heading, nothing }
+    var galleryTopForTest: GalleryTopForTest {
+        guard appliedSnapshot?.indexOfItem(.tabs) != nil else { return .nothing }
+        return tabsBar.isHeadingForTest ? .heading : .switcher
+    }
+    /// What fills the tab instead of items, as applied: the cover, the empty line or the spinner.
+    var galleryStatusForTest: [Item] {
+        guard let snapshot = appliedSnapshot, snapshot.indexOfSection(.status) != nil else { return [] }
+        return snapshot.itemIdentifiers(inSection: .status)
+    }
     /// The help chat's check of Media and Files is under way or due.
     var checkingHelpChatTabsForTest: Bool {
         helpChatCheck != nil || (structure?.isHelpChat == true && helpChatCheckedRevision != model.galleryRevision(of: conversation))
@@ -6800,13 +6822,17 @@ final class ViewerDelivered {
 // MARK: - The tabs
 
 /// Media | Links | Files: the system's segmented control on the sheet's paper, with the bar's
-/// hairline under it once it is pinned (design §5.1).
+/// hairline under it once it is pinned (design §5.1). A gallery of one kind has nothing to
+/// switch: the bar is that kind's heading, in the gallery's own header style, and takes no touch.
 final class ChatGalleryTabsBar: UIView {
     static let height: CGFloat = 52
     var onPick: ((ChatGalleryTab) -> Void)?
     /// The tabs on show, in order: every tab, or Links alone in the help chat.
     private(set) var tabs: [ChatGalleryTab] = ChatGalleryTab.allCases
     private let control = UISegmentedControl(items: ChatGalleryTab.allCases.map(MessagesWording.galleryTab))
+    private let heading = UIListContentView(configuration: ChatInfoViewController.headerContent(title: nil, mediaLeading: false))
+    /// One kind alone: the heading shows, not the switcher.
+    var isHeadingForTest: Bool { !heading.isHidden && control.isHidden }
     private let hairline = UIView()
     private let ground = UIView()
 
@@ -6829,6 +6855,12 @@ final class ChatGalleryTabsBar: UIView {
         control.showsLargeContentViewer = true
         control.addInteraction(UILargeContentViewerInteraction())
         addSubview(control)
+        heading.isHidden = true
+        heading.isUserInteractionEnabled = false
+        heading.isAccessibilityElement = true
+        heading.accessibilityTraits = .header
+        heading.accessibilityIdentifier = "chat.gallery.heading"
+        addSubview(heading)
         hairline.backgroundColor = Palette.paperHairline
         hairline.alpha = 0
         addSubview(hairline)
@@ -6842,13 +6874,18 @@ final class ChatGalleryTabsBar: UIView {
         ground.frame = bounds
         let inset = max(Spacing.l, safeAreaInsets.left + Spacing.xs)
         control.frame = CGRect(x: inset, y: (bounds.height - 36) / 2, width: bounds.width - inset * 2, height: 36)
+        let headingHeight = min(bounds.height, heading.systemLayoutSizeFitting(
+            CGSize(width: bounds.width - inset * 2, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+        ).height)
+        heading.frame = CGRect(x: inset, y: bounds.height - headingHeight, width: bounds.width - inset * 2, height: headingHeight)
         hairline.frame = CGRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5)
     }
 
     /// The whole bar is the control's (52 pt, over the 44 pt a target needs; the control draws
     /// 36): a touch above or below it lands on the segment under it.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard !isHidden, alpha > 0.01, isUserInteractionEnabled, bounds.contains(point) else { return nil }
+        guard !isHidden, alpha > 0.01, isUserInteractionEnabled, !control.isHidden, bounds.contains(point) else { return nil }
         let inside = CGPoint(x: point.x, y: min(max(point.y, control.frame.minY + 1), control.frame.maxY - 1))
         return control.hitTest(convert(inside, to: control), with: event) ?? super.hitTest(point, with: event)
     }
@@ -6868,6 +6905,12 @@ final class ChatGalleryTabsBar: UIView {
             control.insertSegment(withTitle: MessagesWording.galleryTab(tab), at: index, animated: false)
         }
         control.selectedSegmentIndex = selected.flatMap { shown.firstIndex(of: $0) } ?? 0
+        let single = shown.count == 1
+        control.isHidden = single
+        heading.isHidden = !single
+        heading.configuration = ChatInfoViewController.headerContent(title: single ? MessagesWording.galleryTab(shown[0]) : nil, mediaLeading: false)
+        heading.accessibilityLabel = single ? MessagesWording.galleryTab(shown[0]) : nil
+        setNeedsLayout()
     }
 
     /// Pinned under the bar: the paper behind it and the hairline under it, as the bar's own.

@@ -663,7 +663,7 @@ final class ChatMessageCell: UICollectionViewCell {
         }
         showCountdown(message, layout: layout, fonts: fonts, own: own)
         // A message that did not leave is dimmed: it is not in the conversation yet.
-        let failed = bubble.status == .failed || bubble.status == .failedAgain
+        let failed = bubble.status == .failed || bubble.status == .failedAgain || bubble.status == .refused
         // Lightly: its text keeps its contrast, and the red line under it says what happened.
         bubbleView.alpha = failed ? 0.82 : 1
         if hasCardView { cardView.alpha = failed ? 0.7 : 1 }

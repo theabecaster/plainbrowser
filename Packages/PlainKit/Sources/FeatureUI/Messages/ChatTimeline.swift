@@ -32,6 +32,9 @@ nonisolated struct ChatTimeline: Sendable {
         case retrying
         /// Retry was tapped and the send failed again: "Couldn't send · Try Again".
         case failedAgain
+        /// Not sent, in a chat that never takes it (the chat with Plain Team): "Not sent" with no
+        /// Retry, which could only fail again; Delete is in its menu.
+        case refused
         /// Sent, but not to these people yet: on every such message, not only the last.
         case notDelivered([String])
         /// Held until the other person accepts the user's request: the clock on every such
@@ -66,9 +69,11 @@ nonisolated struct ChatTimeline: Sendable {
     /// - Parameter retrying: messages whose Retry was just tapped; `failedAgain`: those whose
     ///   Retry failed again.
     /// - Parameter acceptName: who a held message waits for (a DM's other person).
+    /// - Parameter takesRetries: false in a chat that refuses every message for good (the chat
+    ///   with Plain Team): a failed message there is `.refused`, with no Retry.
     init(
         messages: [ChatMessage], isGroup: Bool, now: Date, calendar: Calendar = .current,
-        retrying: Set<UUID> = [], failedAgain: Set<UUID> = [], acceptName: String? = nil
+        retrying: Set<UUID> = [], failedAgain: Set<UUID> = [], acceptName: String? = nil, takesRetries: Bool = true
     ) {
         guard !messages.isEmpty else { return }
         rows.reserveCapacity(messages.count + messages.count / 8)
@@ -158,7 +163,9 @@ nonisolated struct ChatTimeline: Sendable {
                 let endsRun = nextSeparated || !Self.continues(message, next)
                 var status: Status?
                 if message.isOwn, let delivery = message.delivery {
-                    if retrying.contains(message.id), delivery == .failed || delivery == .sending {
+                    if !takesRetries, delivery == .failed {
+                        status = .refused
+                    } else if retrying.contains(message.id), delivery == .failed || delivery == .sending {
                         status = .retrying
                     } else if delivery == .failed {
                         status = failedAgain.contains(message.id) ? .failedAgain : .failed

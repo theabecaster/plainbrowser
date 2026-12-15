@@ -975,6 +975,10 @@ nonisolated enum ChatMeasurer {
             footerParts.append(MessagesWording.couldNotSend)
             footerParts.append(MessagesWording.tryAgain)
             layout.footerRetries = true
+        case .refused:
+            // In the failed red, as any send that did not go; no action in it.
+            footerParts.append(MessagesWording.notSent)
+            layout.footerWarns = true
         case .retrying:
             footerParts.append(MessagesWording.sendingAgain)
             layout.footerBusy = true

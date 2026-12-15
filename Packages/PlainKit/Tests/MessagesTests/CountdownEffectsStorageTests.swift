@@ -568,8 +568,6 @@ import Testing
 
     // MARK: 6. EngineCountdownFacts
 
-    static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
-
     private func makePerson(
         _ name: String,
         server: FakeServer,
@@ -578,7 +576,7 @@ import Testing
     ) async throws -> (device: TestDevice, secrets: InMemorySecretStore) {
         let d = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: secrets,
-            directory: directory, sleep: Self.fastSleep
+            directory: directory, sleep: CountdownEngineTests.fastSleep
         )
         try await d.signUp(name: name, handle: name)
         await d.engine.setActive(true)
@@ -1740,7 +1738,17 @@ import Testing
                 tappedWallMs: 2_000
             )
         }
-        try await Task.sleep(for: .milliseconds(40))
+        var released = false
+        defer {
+            if !released {
+                gate.release.signal()
+            }
+            instanceA.setBeforePublishHook(nil)
+        }
+        try await eventually("secondTask reaches journal.lock behind instanceA") {
+            instanceB.debugFileAccessCount > 0
+        }
+        released = true
         gate.release.signal()
         let firstEntry = try await firstTask.value
         let secondEntry = try await secondTask.value
@@ -3555,6 +3563,7 @@ import Testing
             }
 
             let probeStart = ContinuousClock.now
+            // Brief pause to let waiter tasks reach effects-store lock contention before probing (no per-instance waiter count exists).
             try await Task.sleep(for: .milliseconds(50))
             let probeResultOpt = try await awaitBounded("unrelated cooperative task while effects locks held", seconds: 2) {
                 await Task.detached(priority: .userInitiated) { 40 + 2 }.value
@@ -3661,8 +3670,10 @@ import Testing
                 for task in waiterTasks { task.cancel() }
             }
 
+            try await eventually("all journal waiters contend on journal.lock") {
+                journals.allSatisfy { $0.debugFileAccessCount > 0 }
+            }
             let probeStart = ContinuousClock.now
-            try await Task.sleep(for: .milliseconds(50))
             let probeResultOpt = try await awaitBounded("unrelated cooperative task while journal lock held", seconds: 2) {
                 await Task.detached(priority: .userInitiated) { 40 + 2 }.value
             }
@@ -3768,6 +3779,7 @@ import Testing
             }
 
             let probeStart = ContinuousClock.now
+            // Brief pause to let waiter tasks reach record.lock contention before probing (no per-instance waiter count exists).
             try await Task.sleep(for: .milliseconds(50))
             let probeResultOpt = try await awaitBounded("unrelated cooperative task while record lock held", seconds: 2) {
                 await Task.detached(priority: .userInitiated) { 40 + 2 }.value

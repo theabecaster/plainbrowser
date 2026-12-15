@@ -17284,4 +17284,18 @@ person has already set a countdown".
     "Now". Nothing outlives that countdown's own settle.
   - **An updated phone receiving an old sender's start:** old composers never offer a second
     while one runs (b73 to b75) or replace their own (b68 to b72), which is the same rule.
+- **Known limits (Codex review, 2026-12-15), accepted:**
+  - **History is read by today's rule.** Every phone folds a chat's whole history with the rule
+    it has now. A sender's second start that b73 to b75 voided, or a fifth in an hour that b68 to
+    b75 voided, is now kept on updated phones; if another sender's start came while it ran, that
+    one now reads as void (its ring and answers go, its words stay). Only countdowns from
+    2026-12-09 on exist, and a countdown matters for minutes.
+  - **A card or reminder on a phone where Plain does not run:** the sender's own second phone gets
+    no push for the sender's own messages, so its local card and reminder for a replaced
+    countdown end when Plain next runs there or at that countdown's own zero and settle, as for a
+    cancel today. Recipients' pushed cards end by the server's end push; their reminders by the
+    notification service.
+  - **The server's +5 and Cancel compare in microseconds** (`now.Before(ends_at)`), the start in
+    milliseconds, as before this lane; a change in the end's own millisecond is a sub-millisecond
+    race, left for a follow-up.
 

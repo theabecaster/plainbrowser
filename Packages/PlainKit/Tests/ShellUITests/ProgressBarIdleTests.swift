@@ -66,5 +66,26 @@ import UIKit
         #expect(bar.progress == 1)
         #expect(layer.affineTransform().tx == 0, "the fill's model value is the full bar")
     }
+
+    /// A bar button's fade between shown and hidden: a Core Animation spring too, for the same
+    /// reason (the idle probe caught it open after a link opened a new tab, ci-green-2).
+    @Test func aButtonsFadeIsACoreAnimationSpring() throws {
+        try #require(UIView.areAnimationsEnabled)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 100))
+        let bar = ButtonBar(frame: CGRect(x: 0, y: 0, width: 300, height: 50))
+        window.addSubview(bar)
+        window.isHidden = false
+        defer { withExtendedLifetime(window) {} }
+        bar.setVisibility(.shown, for: .back, animatesAlpha: false)
+        bar.layoutIfNeeded()
+        let layer = bar.button(.back).layer
+        layer.removeAllAnimations()
+        bar.setVisibility(.hidden, for: .back)
+        let keys = layer.animationKeys() ?? []
+        #expect(!keys.isEmpty, "the fade is a Core Animation animation on the button")
+        #expect(keys.allSatisfy { layer.animation(forKey: $0) is CASpringAnimation }, "the fade is a spring: \(keys)")
+        #expect(keys.contains { (layer.animation(forKey: $0) as? CASpringAnimation)?.keyPath == "opacity" }, "the spring moves the opacity: \(keys)")
+        #expect(bar.button(.back).alpha == 0)
+    }
 }
 #endif

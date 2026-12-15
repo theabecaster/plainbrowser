@@ -117,6 +117,9 @@ public enum Motion {
     public static let barGlide = Animation.spring(duration: 0.3, bounce: 0)
     /// Cards reflowing after a close (M2).
     public static let reflow = Animation.snappy(duration: 0.3)
+    /// `reflow`'s curve as a Core Animation spring (`animate(spring:)`): snappy is a spring with a
+    /// bounce of 0.15. For a layout pass a later change may cut (the bar's shape beside the pill).
+    public static let reflowSpring = Spring(duration: 0.3, bounce: 0.15)
     /// Sign-in opening its next part in place (the email field, the code, the profile): the room
     /// opens and the part fades in, no bounce, quick enough that the field and the keyboard
     /// arrive together (docs/research/messages-signin-flow.md, "One page that reveals itself").

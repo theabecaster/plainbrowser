@@ -1004,8 +1004,12 @@ extension MessagesEngine {
         }
 
         if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
-        if let answer = result.teamAnswer { emit(.teamAnswer(answer)) }
-        if result.teamHelpErase { emit(.teamChatCleared) }
+        // Never during a sign-out's quarantine (no account event then); an erase stays owed in
+        // the store and runs when an account is ready again (`eraseTeamHelpIfOwed`).
+        if !signOutQuarantined {
+            if let answer = result.teamAnswer { emit(.teamAnswer(answer)) }
+            if result.teamHelpErase { emit(.teamChatCleared) }
+        }
         if let account = result.acceptedBy {
             noteAccept(fields.conversationID)
             didAccept(fields.conversationID, by: account)

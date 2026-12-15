@@ -375,6 +375,9 @@ extension MessagesEngine {
             guard token != nil, !known, !admission.hasClaimedCommit else { return .failed }
             _ = await drainQueue()
             guard s.live else { return .failed }
+            // The queue may have brought the conversation: Plain Team's is never sent a message
+            // (a cold launch's notification reply then stays a draft, `replyFromNotification`).
+            if await isPlainTeamDM(conversation) { return .failed }
             if admission.isCancelled {
                 emit(.messagesChanged(conversationID: conversationID))
                 return .cancelled

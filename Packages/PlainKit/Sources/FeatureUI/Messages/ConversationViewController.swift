@@ -966,7 +966,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func refreshComposerCountdowns(for summary: ChatSummary? = nil) {
         guard let summary = summary ?? self.summary else { return }
-        let countdowns = !summary.isReadOnly && !summary.isWaitingForAccept && model.canStartCountdown(in: conversationID)
+        // Plain Team's chat takes questions only: no countdown (its send would drop it).
+        let countdowns = team == nil && !summary.isReadOnly && !summary.isWaitingForAccept && model.canStartCountdown(in: conversationID)
         if composer.countdownsAllowed != countdowns { composer.countdownsAllowed = countdowns }
     }
 

@@ -49,9 +49,8 @@ func TestBotRefusesToStartWithoutItsAIVariables(t *testing.T) {
 	}
 }
 
-// chatReadPolicy and the policy change together: while neither policy copy
-// holds chatReadMarker (the phrase the owner's reading-log sentences carry),
-// no version is approved and chatReadPolicy is ""; once both hold it,
+// chatReadPolicy and the policy change together: both policy copies hold the
+// owner's approved Plain Team sentences (the reading log among them) and
 // chatReadPolicy is their "Updated" date.
 func TestChatReadPolicyFollowsThePublishedPolicy(t *testing.T) {
 	re := regexp.MustCompile(`(?m)^Updated ([A-Z][a-z]+ \d{1,2}, \d{4})\.`)
@@ -61,13 +60,17 @@ func TestChatReadPolicyFollowsThePublishedPolicy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		has := strings.Contains(strings.ToLower(string(data)), strings.ToLower(chatReadMarker))
-		held = append(held, has)
-		if !has {
-			if chatReadPolicy != "" {
-				t.Fatalf("%s has no %q, so no version is approved, but chatReadPolicy is %q", p, chatReadMarker, chatReadPolicy)
+		// Reading is always on (no switch): both copies must hold the approved sentences.
+		for _, phrase := range []string{chatReadMarker, "Plain's owner reads that chat", "with emails and phone numbers masked",
+			"If Plain Team asks and you tap Share", "No Thanks, or AI Answers off, deletes at once",
+			"the chat kept for Plain's owner and your choice from Plain Team"} {
+			if !strings.Contains(string(data), phrase) {
+				t.Fatalf("%s lacks the approved %q", p, phrase)
 			}
-			continue
+		}
+		held = append(held, true)
+		if chatReadPolicy == "" {
+			t.Fatal("chatReadPolicy is empty while the bot always reads")
 		}
 		m := re.FindSubmatch(data)
 		if m == nil {

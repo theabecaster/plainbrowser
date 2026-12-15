@@ -1041,7 +1041,8 @@ import UIKit
 
     /// Review C5 item 1 (both reviewers): Post reads the daily counts first, and the account
     /// changed meanwhile (here to Robin's; then to none). The draft was the old account's:
-    /// nothing is sent, and the field still holds the words.
+    /// nothing is sent. Robin's sheet starts empty (owner, 2026-12-12: comment drafts clear on
+    /// account switch); signed out, the field still holds the words for the same person.
     @Test func row2_c5_1_anAccountChangeWhileTheCountsAreReadSendsNothing() async {
         for signsOut in [false, true] {
             let client = Client()
@@ -1066,9 +1067,9 @@ import UIKit
                 owner.id = Self.robinID
                 model.accountChanged(.signedIn(handle: "robin", hasConversations: true))
             }
-            // What the field holds for the new account (its names as its friends allow).
+            // What the field holds now: nothing for Robin, the words signed out.
             let draft = model.draft
-            #expect(!draft.isEmpty)
+            #expect(draft.isEmpty == !signsOut, "Robin never sees the old account's words (signed out: \(signsOut))")
             await hold.open()
             await until { !model.isPosting }
             await settle()
@@ -1081,9 +1082,10 @@ import UIKit
     }
 
     /// Review C5 item 1: the post was on its way when the account changed, and Messages refused
-    /// it (it sends a post only as the account that tapped). The new account's sheet gets the
-    /// words back as plain words, with no line and without being told it is signed out.
-    @Test func row2_c5_1b_aPostRefusedAfterAnAccountChangeGivesTheWordsBackQuietly() async {
+    /// it (it sends a post only as the account that tapped). The new account's sheet stays
+    /// quiet: no line, not told it is signed out, and (owner, 2026-12-12: comment drafts clear on
+    /// account switch) the old account's words never come back into its field.
+    @Test func row2_c5_1b_aPostRefusedAfterAnAccountChangeNeverGivesTheWordsToTheNewAccount() async {
         let client = Client()
         client.postFailure = .changed(.signedOut)
         let hold = Hold()
@@ -1104,7 +1106,7 @@ import UIKit
         #expect(model.account == .signedIn(handle: "robin", hasConversations: true), "still Robin's sheet")
         #expect(model.postFailure == nil, "no line")
         #expect(model.threads.isEmpty, "the faded comment went")
-        #expect(model.draft == "hi @robin", "the words, the name as plain words")
+        #expect(model.draft.isEmpty, "the old account's words stay away from Robin's field")
         #expect(field.tokens.isEmpty, "no names of the old account's friends")
     }
 

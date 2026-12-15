@@ -718,7 +718,7 @@ extension MessagesEngine {
                             UPDATE countdown SET unsent_seq = CASE WHEN unsent_seq IS NULL OR unsent_seq > ? THEN ? ELSE unsent_seq END
                             WHERE message_id = ?
                             """,
-                        arguments: [Int64(fields.seq), Int64(fields.seq), message["id"]]
+                        arguments: [Int64(fields.seq), Int64(fields.seq), message["id"] as Int64]
                     )
                     if db.changesCount > 0 { result.countdownTouched = true }
                 }

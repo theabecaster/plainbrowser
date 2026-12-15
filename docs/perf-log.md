@@ -275,8 +275,9 @@ simulator, package cost tests, dev 4a06400dc against the lane head, both on test
 | The index alone per arrival at 60 / 3,000 (`HiddenIndexTests.aMessageComingInCostsTheSameAt60And3000`) | (whole passes) | 0.08 / 6.53-7.94 | flat |
 
 The gates are now regression guards at what the head reached, with room for a loaded Mac: the arrival
-within 6x (or +20 ms) of 60 scaled by the same-run reference (dev's whole passes fail it), the send under
-Hide Media within 3.5x (dev fails it), and the index never more than the whole passes it replaces.
+within 6x (or +20 ms) of 60 scaled by the same-run reference (dev's whole passes fail it on test Mac 2;
+the test Mac 1 run of dev, 22.38 against 3.68 ms, would pass it: a coarse guard), the send under Hide
+Media within 3.5x (dev fails it on both), and the index never more than the whole passes it replaces.
 
 Open misses, for the perf pass:
 - Arrival is not flat: with no word from the model on which rows changed, the index compares every loaded

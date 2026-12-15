@@ -151,8 +151,11 @@ import Testing
     /// No hourly cap (owner, 2026-12-15): five starts in an hour by one sender in one chat, each
     /// after the one before ended, are all kept.
     @Test func noHourlyCap() {
-        let five = (1...5).map { i in
-            entry(UInt64(i * 2), at: UInt64(i) * 60_000, durationS: 60, sender: sender, events: [e(UInt64(i * 2 + 1), UInt64(i) * 60_000 + 1_000, sender, .cancel)])
+        var five: [CountdownTimeline.Entry] = []
+        for i in UInt64(1)...5 {
+            let at: UInt64 = i * 60_000
+            let cancel = e(i * 2 + 1, at + 1_000, sender, .cancel)
+            five.append(entry(i * 2, at: at, durationS: 60, sender: sender, events: [cancel]))
         }
         #expect(CountdownTimeline.voided(five).isEmpty)
     }

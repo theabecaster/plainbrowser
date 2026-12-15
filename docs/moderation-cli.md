@@ -900,10 +900,8 @@ group gets one "fixed" line per person.
 
 ### Reading and answering chats: `plain-team chats …` (2026-12-10, tfd-chat-access)
 
-Abe reads every Plain Team chat and may answer in it himself (owner, 2026-12-10). Off by
-default: `PLAIN_TEAM_CHAT_READ=on` on the bot's service turns it on, and with it off the bot
-keeps nothing and these commands refuse with `reading chats is off (PLAIN_TEAM_CHAT_READ=on turns
-it on)`.
+Abe reads every Plain Team chat and may answer in it himself (owner, 2026-12-10). Always on:
+there is no switch (lead ruling 2026-12-15).
 
 What the bot keeps (`chat_log`, 30 days by the maintenance pass, deleted at once with the
 account): each question a person asks after their device showed the welcome that says Abe can

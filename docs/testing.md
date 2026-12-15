@@ -343,8 +343,8 @@ notes, and holds the help to the lead's `--diff`/`--approve`. The risk is the as
 answering in production, so the bars sit on the production bot instead:
 - The image carries `eval/gates.json`, `eval/last-smoke.json` and `eval/last-retrieval.json`
   (`deploy/Dockerfile`, in `/usr/local/share/plain-team/eval`).
-- When the AI would be on in production (`PLAIN_TEAM_ENV` not `dev`, `PLAIN_TEAM_AI` not `off`,
-  `PLAIN_TEAM_AI_KEY` set), the bot needs both records: `last-retrieval.json` for its own
+- When the AI would be on in production (`PLAIN_TEAM_ENV` not `dev`; the key is then
+  required), the bot needs both records: `last-retrieval.json` for its own
   `PLAIN_TEAM_RETRIEVAL` mode, at or above the bar (`thresholds.retrieval`, 98 %), at the image's
   `help-dev.json` hash; and `last-smoke.json` at the bot's prompt hash, model and help hash.
 - A record missing, stale or under the bar keeps the AI off: the app answers from its own help,

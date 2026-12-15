@@ -333,10 +333,9 @@ cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev
 
 **Plain Team, chat reading:** the owner approved the reading-log policy sentences on 2026-12-11;
 they are in both policy copies, dated December 15, 2026 since the merge with dev (the sentences
-unchanged), and the build's `chatReadPolicy` is `2026-12-15`. To read chats in
-production, set `PLAIN_TEAM_CHAT_READ=on` and `PLAIN_TEAM_CHAT_READ_POLICY=2026-12-15` (section 11)
-only after the policy with those sentences is deployed. The bot refuses to start with reading on
-and any other date. Dev is not gated by this checklist.
+unchanged), and the build's `chatReadPolicy` is `2026-12-15`. Reading has no switch (lead ruling
+2026-12-15): the bot keeps the reading log from its first start, so deploy `plain-team` only after
+this server, whose policy pages carry those sentences, is promoted.
 
 The tests pin production's schema (`prodVersion` and `productionSums` in
 `server/internal/db/db_test.go`). After each promotion, move `prodVersion` to the newest
@@ -512,8 +511,10 @@ in a file, a commit, a log or a chat: generate them locally and pipe them into
 **Before:** the server side of the design is deployed (`POST /v1/auth/team`, `team_greet` rows,
 migration 0046 `plain_team`), and the Plain Team account exists in production with its handle. The
 bot's binary is built with `-tags plainteam` (the Dockerfile's default) and always links the AI
-layer; without `PLAIN_TEAM_AI_KEY`, with `PLAIN_TEAM_AI=off`, or while its production AI gate is
-shut (step 9), it never calls a provider.
+layer. There is no off switch (lead ruling 2026-12-15): production refuses to start without
+`PLAIN_TEAM_AI_PROVIDER` and `PLAIN_TEAM_AI_KEY`, and while its production AI gate is shut (step 9)
+it never calls a provider. A provider outage needs no switch: an answer that does not come in 6 s
+falls back to the phone's own help, with no error line.
 
 1. **Bucket** for the replica: a new private Railway bucket in `plainbrowser-prod`, separate
    from the server's. Its credentials fill `PLAIN_TEAM_BUCKET_*` below.
@@ -542,8 +543,7 @@ shut (step 9), it never calls a provider.
 | `PLAIN_TEAM_MAIL_KEY` | A new **sending-only** Resend key (Resend, API keys, permission "Sending access", domain `plainbrowser.com`) |
 | `PLAIN_TEAM_MAIL_TO` | The owner's inbox for bug reports |
 | `PLAIN_TEAM_MAIL_DAILY` | Unset (2) on Resend's free plan; raise it after Resend Pro |
-| `PLAIN_TEAM_AI` | Unset (`on`); `off` is the kill switch: the bot never calls the provider |
-| `PLAIN_TEAM_AI_PROVIDER`, `PLAIN_TEAM_AI_MODEL`, `PLAIN_TEAM_AI_KEY` | Read by the assist package (§18); the key is the one the owner made |
+| `PLAIN_TEAM_AI_PROVIDER`, `PLAIN_TEAM_AI_KEY` | **Required in production** (the bot does not start without them); the key is the one the owner made. `PLAIN_TEAM_AI_MODEL`: unset for the provider's default |
 | `PLAIN_TEAM_AI_CONCURRENCY`, `PLAIN_TEAM_AI_TOTAL_DAY` | Unset: 4 calls at once and 1,000 answers a day; for a launch at ten times today's caps, 12 and 5,000 (design §8.5) |
 | `PLAIN_TEAM_BUCKET_NAME`, `PLAIN_TEAM_BUCKET_ENDPOINT`, `PLAIN_TEAM_BUCKET_REGION`, `PLAIN_TEAM_BUCKET_ACCESS_KEY_ID`, `PLAIN_TEAM_BUCKET_SECRET_ACCESS_KEY` | Step 1, as references |
 | `PLAIN_TEAM_AGE_IDENTITY`, `PLAIN_TEAM_AGE_RECIPIENT` | Step 5 |
@@ -556,17 +556,14 @@ shut (step 9), it never calls a provider.
 | `PLAIN_TEAM_EMBED_DIR` | Unset on both: article vectors are cached beside the database (`/data`, the volume). Set it only to move the cache |
 | `PLAIN_TEAM_EVAL_GRADER_SMOKE`, `PLAIN_TEAM_EVAL_GRADER_RELEASE` | Production: unset. The dev service: unset (`gpt-6-luna` and `gpt-6.1-terra`); a model with no price in `assist/prices.go` is refused |
 
-   On **`plain-server`**, for Plain Team's cloud answers (`GET /v1/account/status`, `team_assist`):
+   On **`plain-server`**, for Plain Team's cloud answers (`GET /v1/account/status`, `team_assist`). With `PLAIN_TEAM_ACCOUNT` set, `PLAIN_TEAM_AI_PROVIDER` (the bot's value) and its processor name are **required**: the server refuses to start without them (no switch, lead ruling 2026-12-15):
 
 | Variable | Value |
 |---|---|
-| `PLAIN_TEAM_AI_PROCESSOR_OPENAI`, `PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC`, `PLAIN_TEAM_AI_PROCESSOR_GEMINI` | The company that processes the questions for that provider, as the consent card shows it: "Processed by <company>." (App Review 5.1.2(i)). One line, at most 64 characters, the same company the Privacy Policy names. Not a secret. A provider with no name never gets cloud answers: `team assist on --provider` refuses it, and `team_assist` answers `articles`. Set at least the one the bot's `PLAIN_TEAM_AI_PROVIDER` names. Dev: _(lead)_. Production: _(lead)_ |
+| `PLAIN_TEAM_AI_PROCESSOR_OPENAI`, `PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC`, `PLAIN_TEAM_AI_PROCESSOR_GEMINI` | The company that processes the questions for that provider, as the consent card shows it: "Processed by <company>." (App Review 5.1.2(i)). One line, at most 64 characters, the same company the Privacy Policy names. Not a secret. The one `PLAIN_TEAM_AI_PROVIDER` names is required; the others may stay unset. Dev: _(lead)_. Production: _(lead)_ |
 
-   `plain-server check-config` prints a `plain team:` line when `PLAIN_TEAM_ACCOUNT` is set: which
-   providers have a processor name; with no name at all it says `warning`. `plain-server team status` flags a switch that is on for a provider with
-   no name.
-| `PLAIN_TEAM_CHAT_READ` | Production: unset (`off`). `on` lets the owner read and answer chats (`docs/moderation-cli.md`); in production the bot refuses to start with it until a policy version that describes the reading log is approved and shipped (`PLAIN_TEAM_CHAT_READ_POLICY`). The dev service (`PLAIN_TEAM_ENV=dev`) may set `on` for testing with Plain Dev, with no policy variable (TestFlight builds use the production server) |
-| `PLAIN_TEAM_CHAT_READ_POLICY` | Production, with `PLAIN_TEAM_CHAT_READ=on`: the `Updated` date (`YYYY-MM-DD`) of the approved policy that holds the owner's reading-log sentences, which the build names in `chatReadPolicy` (`team_cli.go`; `2026-12-15`, the policy that holds the sentences the owner approved on 2026-12-11). Missing or another date: the bot refuses to start and says why, and the operator commands treat reading as off. Dev: not needed |
+   `plain-server check-config` prints `plain team: provider <id>, processor name set` when
+   `PLAIN_TEAM_ACCOUNT` is set, and exits 2 naming the variable when either is missing.
 
    Leave unset: `PLAIN_TEAM_SERVER` (`https://api.plainbrowser.com`), `PLAIN_TEAM_DB`
    (`/data/plain-team.db`), `PLAIN_TEAM_HELP_DIR` (the image's help bundles,
@@ -583,8 +580,8 @@ shut (step 9), it never calls a provider.
    true` within a minute. Send a test report from a TestFlight build on a staff account: it is
    mailed at once (the day's first), `plain-team feedback list` shows it, and a `feedback reply`
    comes back in the chat as Abe.
-9. **Before turning the AI on in production** (setting `PLAIN_TEAM_AI_KEY`, or unsetting
-   `PLAIN_TEAM_AI=off`), and after any change to the prompt, the model, the help or
+9. **Before the first production deploy** (the gate keeps the AI from calling out until the
+   records pass), and after any change to the prompt, the model, the help or
    `PLAIN_TEAM_RETRIEVAL`: run the smoke eval and the retrieval eval on dev with `-record`
    (`go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke`, then
    `-retrieval -mode <production's mode> -record`), commit `last-smoke.json` and

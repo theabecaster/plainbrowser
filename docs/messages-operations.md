@@ -564,7 +564,7 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 | `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned, every banned account without an object, and every tombstone whose account id has no object (a deleted account's half-finished unban), and every deleted ban whose object holds tags its tombstones lack (rows lost before migration 0044, or a stale object; the owner settles it) |
 | `accounts cap [<n>]` | With no number, prints `max_accounts` and the count of active accounts. With a whole number from 1 to 1,000,000, sets `max_accounts` (refused below the active count), prints old -> new and writes an `ops_log` row (`accounts cap`, note `old -> new`) |
 | Moderation's subcommands | Moderation 6.2 |
-| `team status`, `team assist on --provider <id>\|articles`, `team backfill [--dry-run] [--account <id>]` | Plain Team (9.7). `team status` takes `--database` |
+| `team status`, `team backfill [--dry-run] [--account <id>]` | Plain Team (9.7). `team status` takes `--database` |
 | `comments show\|hold\|remove\|restore <id>`, `comments host <host> open\|slow\|off`, `comments optout <host> add\|remove`, `comments mode on\|read-only\|off` | Site Comments (`research/site-comments.md` §10; moderation 6.2). `comments show` takes `--database` |
 
 ### 9.6 Deploys, rollbacks and fixing forward
@@ -600,11 +600,11 @@ Plain Team is everyone's first friend, an account the `plain-team` bot runs
 
 Commands:
 
-- `plain-server team status`: the account, the switch, the team's devices and its oldest unread
+- `plain-server team status`: the account, the provider, the team's devices and its oldest unread
   queue row, greetings by state with the oldest pending and today's backfill count, the watchdog.
-- `plain-server team assist on --provider openai|anthropic|gemini` and `team assist articles`: the
-  kill switch the app reads from `GET /v1/account/status` (at most once an hour). `on` needs the
-  provider the consent card names. Each change writes an `ops_log` row (`team assist`).
+- No switch for Plain Team's cloud answers (lead ruling 2026-12-15): they follow
+  `PLAIN_TEAM_AI_PROVIDER` and its `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>`, which a server with a Plain
+  Team needs to start.
 - `plain-server team backfill [--dry-run] [--account <id>]`: the friendship and a greeting for each
   eligible existing account (active, with keys, not Plain Team, not a review account, not banned, no
   block either way, no DM with Plain Team, never greeted), oldest first, at most 200 a UTC day

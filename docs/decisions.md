@@ -17554,3 +17554,13 @@ erased without capture, so the switch is never refused (owner, 2026-12-14).
   tab looking selected. Matches Safari and records the explicit exception to "Leaving an empty tab
   keeps it" in `docs/state-rules.md` principle 7.
 
+
+## No off switches for Plain Team (lead ruling, 2026-12-15, team-friend-design; the owner may overrule)
+
+**The ruling.** The owner's rule, repeated: "we shouldn't have anything off anywhere at anytime"; no off switch unless he asks, and existing ones go at merge. Removed: the bot's `PLAIN_TEAM_AI=off`, the server's `team assist on|articles` (and `team_state.assist`, `team_state.provider` in migration 0046), and `PLAIN_TEAM_CHAT_READ` with `PLAIN_TEAM_CHAT_READ_POLICY`. The feature is simply on. This supersedes the kill-switch parts of "No AI answers off anywhere" and of "The reading log, what the AI gets, and device details" above.
+- **Kept, as the person's own choice:** AI Answers in the chat's Info and No Thanks on the card (the approved sentences). They are settings, not flags.
+- **Kept, as configuration that must exist:** `plain-server` with `PLAIN_TEAM_ACCOUNT` needs `PLAIN_TEAM_AI_PROVIDER` and its `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>`, or it refuses to start (check-config exits 2 and names the variable). The production bot needs `PLAIN_TEAM_AI_PROVIDER` and `PLAIN_TEAM_AI_KEY` (the model defaults by provider). Nothing falls back silently to "help only".
+- **Kept, as data:** `chatReadPolicy` (the policy's `Updated` date, held to both policy copies by a test). The bot keeps the reading log from its first start; the policy pages that describe it ship with the server promotion that comes first.
+- **Kept, as a release gate, not a switch:** the production AI gate (eval records in the image, `team_aigate.go`). It is decided by what is built, and check-config and the start log say why it is shut.
+- **An outage needs no switch:** a cloud answer that does not come in 6 s, a provider error or a spent daily budget falls back to the phone's own help with no error line (design §3); reports and replies go on.
+- **Not changed here:** `PLAIN_TEAM_SIGNUP` (the staff-only rollout of the sign-up friendship). It is the same kind of switch; the lead decides whether it goes before production.

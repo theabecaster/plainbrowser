@@ -123,6 +123,7 @@ private struct CountdownTitle: View {
     let onIsland: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let ink = CountdownColors.ink(onIsland: onIsland, dark: scheme == .dark)
@@ -138,7 +139,9 @@ private struct CountdownTitle: View {
                 Text(message)
                     .font(.subheadline)
                     .foregroundStyle(ink.opacity(dimmed ? 0.65 : 0.75))
-                    .lineLimit(2)
+                    // One line at the accessibility sizes: the card stays under the Lock Screen's
+                    // 160 pt with the answers under it.
+                    .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
                     .truncationMode(.tail)
                     .privacySensitive(sensitive)
             }

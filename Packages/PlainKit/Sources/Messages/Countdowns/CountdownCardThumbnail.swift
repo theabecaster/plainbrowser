@@ -11,7 +11,14 @@ public enum CountdownCardThumbnail {
     /// unlock, as the records); false when the source cannot be read or decoded.
     @discardableResult
     public static func write(from source: URL, to destination: URL) -> Bool {
-        guard let data = make(from: source) else { return false }
+        guard let bytes = try? Data(contentsOf: source) else { return false }
+        return write(bytes, to: destination)
+    }
+
+    /// Writes the thumbnail of the image `bytes` to `destination`.
+    @discardableResult
+    public static func write(_ bytes: Data, to destination: URL) -> Bool {
+        guard let data = make(from: bytes) else { return false }
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -27,8 +34,8 @@ public enum CountdownCardThumbnail {
     }
 
     /// The thumbnail's JPEG bytes: the source's center square, scaled to fit the side.
-    public static func make(from source: URL, side: Int = FixedChoices.messagesCountdownCardPhotoPixels) -> Data? {
-        guard let image = CGImageSourceCreateWithURL(source as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+    public static func make(from bytes: Data, side: Int = FixedChoices.messagesCountdownCardPhotoPixels) -> Data? {
+        guard let image = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         // Decoded straight at about the size needed (twice the side keeps the crop sharp), never
         // the full photo.
         let options: [CFString: Any] = [

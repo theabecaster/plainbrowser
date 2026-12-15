@@ -451,7 +451,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         let newRev: Int
         do {
             newRev = try await withRecordLock {
-                self.removePhotosForSignOut(signOutTag: signOutTag, keepingAccountTag: keepingAccountTag)
+                try self.removePhotosForSignOut(signOutTag: signOutTag, keepingAccountTag: keepingAccountTag)
                 return try self.removeRecordsForSignOutLocked(
                     url: url,
                     signOutTag: signOutTag,
@@ -671,20 +671,28 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                   let file = CountdownCardPhotos.url(in: photosURL, accountTag: content.accountTag, photo: photo.id)
             else { continue }
             keep.insert(CountdownCardPhotoName(accountTag: content.accountTag, photo: photo.id))
-            if !FileManager.default.fileExists(atPath: file.path), let source = photo.source {
-                CountdownCardThumbnail.write(from: URL(fileURLWithPath: source), to: file)
+            // Only the photo the record names: the bytes read now must still be that photo (a
+            // person's or one's own photo file can change after the id was taken).
+            if !FileManager.default.fileExists(atPath: file.path), let source = photo.source,
+               let bytes = try? Data(contentsOf: URL(fileURLWithPath: source)), Crypto.sha256(bytes).hex == photo.id {
+                CountdownCardThumbnail.write(bytes, to: file)
             }
         }
         CountdownCardPhotos.prune(in: photosURL, keeping: keep)
     }
 
-    /// The card photos of the accounts a sign-out targets leave with their records.
-    private nonisolated func removePhotosForSignOut(signOutTag: String, keepingAccountTag: String?) {
+    /// The card photos of the accounts a sign-out targets leave with their records; throws when
+    /// one is still there, so the sign-out's clean-up is not counted done (it is retried).
+    private nonisolated func removePhotosForSignOut(signOutTag: String, keepingAccountTag: String?) throws {
         guard let photosURL else { return }
         let fm = FileManager.default
-        for tag in (try? fm.contentsOfDirectory(atPath: photosURL.path)) ?? []
-        where CountdownEffects.matchesSignOutTarget(artifactAccountTag: tag, signOutTag: signOutTag, signedInAccountTag: keepingAccountTag) {
-            try? fm.removeItem(at: photosURL.appending(path: tag, directoryHint: .isDirectory))
+        guard fm.fileExists(atPath: photosURL.path) else { return }
+        guard let tags = try? fm.contentsOfDirectory(atPath: photosURL.path) else { throw SignOutDeleteError.readFailed }
+        let keep = keepingAccountTag.flatMap { $0.isEmpty ? nil : $0 }
+        for tag in tags where CountdownEffects.matchesSignOutTarget(artifactAccountTag: tag, signOutTag: signOutTag, signedInAccountTag: keep) {
+            let folder = photosURL.appending(path: tag, directoryHint: .isDirectory)
+            try? fm.removeItem(at: folder)
+            if fm.fileExists(atPath: folder.path) { throw SignOutDeleteError.deleteFailed }
         }
     }
 

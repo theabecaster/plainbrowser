@@ -136,7 +136,8 @@ import Testing
             data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         ))
-        ctx.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1))
+        let shade = Double(name.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 200) / 255
+        ctx.setFillColor(CGColor(red: shade, green: 0.5, blue: 0.9, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
         let image = try #require(ctx.makeImage())
         let url = dir.appending(path: name + ".jpg")
@@ -144,6 +145,11 @@ import Testing
         CGImageDestinationAddImage(dest, image, nil)
         #expect(CGImageDestinationFinalize(dest))
         return url
+    }
+
+    /// The photo's ref as the engine gives it: its SHA-256 (hex) and its file.
+    static func ref(_ url: URL) throws -> CountdownPhotoRef {
+        CountdownPhotoRef(id: Crypto.sha256(try Data(contentsOf: url)).hex, source: url.path)
     }
 
     @Test func recordRoundTripsTheFace() async throws {
@@ -174,22 +180,35 @@ import Testing
     @Test func thumbnailIsMadeSmallAndReplacedWhenThePhotoChanges() async throws {
         let dir = try Self.folder()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appending(path: "countdowns.json")
-        let store = SystemCountdownRecordStore(url: url)
+        let store = SystemCountdownRecordStore(url: dir.appending(path: "countdowns.json"))
         let photos = try #require(store.photosURL)
-        let first = try Self.sourcePhoto(in: dir, name: "first")
-        try await store.write(revCounter: 1, records: ["k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "one", source: first.path))])
-        let thumb = try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: "one"))
+        let first = try Self.ref(Self.sourcePhoto(in: dir, name: "first"))
+        try await store.write(revCounter: 1, records: ["k1": Self.content(tag: "tagA", key: "k1", photo: first)])
+        let thumb = try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: first.id))
         #expect(FileManager.default.fileExists(atPath: thumb.path))
         let source = try #require(CGImageSourceCreateWithURL(thumb as CFURL, nil))
         let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
         #expect(props[kCGImagePropertyPixelWidth] as? Int == 120)
         #expect(props[kCGImagePropertyPixelHeight] as? Int == 120)
 
-        let second = try Self.sourcePhoto(in: dir, name: "second")
-        try await store.write(revCounter: 2, records: ["k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "two", source: second.path))])
+        let second = try Self.ref(Self.sourcePhoto(in: dir, name: "second"))
+        #expect(second.id != first.id)
+        try await store.write(revCounter: 2, records: ["k1": Self.content(tag: "tagA", key: "k1", photo: second)])
         #expect(!FileManager.default.fileExists(atPath: thumb.path))
-        #expect(FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: "two")).path))
+        #expect(FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: second.id)).path))
+    }
+
+    /// The file changed after its id was taken (one's own photo replaced): no thumbnail of the
+    /// other picture is made under the old id; the card shows the initial.
+    @Test func aPhotoWhoseBytesNoLongerMatchItsIdIsNotDrawn() async throws {
+        let dir = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SystemCountdownRecordStore(url: dir.appending(path: "countdowns.json"))
+        let photos = try #require(store.photosURL)
+        let url = try Self.sourcePhoto(in: dir, name: "own")
+        let stale = CountdownPhotoRef(id: Crypto.sha256(Data([1, 2, 3])).hex, source: url.path)
+        try await store.write(revCounter: 1, records: ["k1": Self.content(tag: "tagA", key: "k1", photo: stale)])
+        #expect(!FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: stale.id)).path))
     }
 
     @Test func thePhotoLeavesWithItsRecord() async throws {
@@ -197,14 +216,15 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = SystemCountdownRecordStore(url: dir.appending(path: "countdowns.json"))
         let photos = try #require(store.photosURL)
-        let src = try Self.sourcePhoto(in: dir, name: "p")
+        let one = try Self.ref(Self.sourcePhoto(in: dir, name: "one"))
+        let two = try Self.ref(Self.sourcePhoto(in: dir, name: "two"))
         try await store.write(revCounter: 1, records: [
-            "k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "one", source: src.path)),
-            "k2": Self.content(tag: "tagA", key: "k2", photo: .init(id: "two", source: src.path)),
+            "k1": Self.content(tag: "tagA", key: "k1", photo: one),
+            "k2": Self.content(tag: "tagA", key: "k2", photo: two),
         ])
-        try await store.write(revCounter: 2, records: ["k2": Self.content(tag: "tagA", key: "k2", photo: .init(id: "two", source: src.path))])
-        #expect(!FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: "one")).path))
-        #expect(FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: "two")).path))
+        try await store.write(revCounter: 2, records: ["k2": Self.content(tag: "tagA", key: "k2", photo: two)])
+        #expect(!FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: one.id)).path))
+        #expect(FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: two.id)).path))
         try await store.write(revCounter: 3, records: [:])
         #expect(!FileManager.default.fileExists(atPath: photos.path))
     }
@@ -216,16 +236,37 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = SystemCountdownRecordStore(url: dir.appending(path: "countdowns.json"))
         let photos = try #require(store.photosURL)
-        let src = try Self.sourcePhoto(in: dir, name: "p")
+        let one = try Self.ref(Self.sourcePhoto(in: dir, name: "one"))
+        let two = try Self.ref(Self.sourcePhoto(in: dir, name: "two"))
         try await store.write(revCounter: 1, records: [
-            "k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "one", source: src.path)),
-            "k2": Self.content(tag: "tagB", key: "k2", photo: .init(id: "two", source: src.path)),
+            "k1": Self.content(tag: "tagA", key: "k1", photo: one),
+            "k2": Self.content(tag: "tagB", key: "k2", photo: two),
         ])
+        #expect(FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: one.id)).path))
         try await store.removeRecordsForSignOut(signOutTag: "tagA", keepingAccountTag: "tagB")
         #expect(!FileManager.default.fileExists(atPath: photos.appending(path: "tagA").path))
-        #expect(FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagB", photo: "two")).path))
+        #expect(FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagB", photo: two.id)).path))
         try await store.removeRecordsForSignOut(signOutTag: "tagB", keepingAccountTag: nil)
         #expect(!FileManager.default.fileExists(atPath: photos.appending(path: "tagB").path))
+    }
+
+    /// Show Previews turned to Never while a record has no fold to compute from (an unmatched
+    /// pushed card waiting for a drain): its words and face leave at once.
+    @Test func neverRedactsARecordKeptWithoutAFold() {
+        var input = CountdownKeyInput(key: "k1", fold: nil)
+        input.record = Self.content(tag: Core.account, key: "k1", photo: .init(id: "abc"), sensitive: false)
+        input.liveCards = [Core.card(isPushed: true)]
+        let ctx = Self.context(always: false, whenUnlocked: false)
+        let work = CountdownEffects.cardStep(input, CountdownDesired(), ctx, Core.cfg)
+        guard case .writeRecord(_, let content)? = work else {
+            Issue.record("expected a record write, got \(String(describing: work))")
+            return
+        }
+        #expect(content.words == .redacted && content.label == nil && content.senderName == nil && content.face == nil)
+        // With previews on, the kept record is not rewritten.
+        if case .writeRecord? = CountdownEffects.cardStep(input, CountdownDesired(), Self.context(always: false, whenUnlocked: true), Core.cfg) {
+            Issue.record("a kept record was rewritten with previews on")
+        }
     }
 
     /// A photo left behind with no record (a crash between files) still leaves at sign-out.

@@ -845,6 +845,20 @@ public enum CountdownEffects {
            mine.isEmpty || !belongsToSignedInAccount(existing.accountTag, ctx) {
             return .deleteRecord(key: input.key)
         }
+        // A record kept with no fold to compute from (an unmatched pushed card waiting for a
+        // drain, a store read that failed) loses its words and face once Show Previews is Never,
+        // and its card is redrawn without them.
+        if !desired.needRecord, var existing = input.record, existing.words == .full,
+           !ctx.showPreviewsAlways, !ctx.showPreviewsWhenUnlocked {
+            existing.words = .redacted
+            existing.label = nil
+            existing.senderName = nil
+            existing.shortLabel = nil
+            existing.goingNames = []
+            existing.face = nil
+            existing.rev += 1
+            return .writeRecord(key: input.key, content: existing)
+        }
         if desired.start, let f = input.fold {
             let staleWall = staleWallMs(ctx, endServerMs: f.endServerMs) ?? f.endServerMs
             let wallSecCeil = Int64(clamping: saturatingAdd(ctx.wallNowMs, 999) / 1_000)

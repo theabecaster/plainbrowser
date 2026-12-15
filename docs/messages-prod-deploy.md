@@ -312,10 +312,7 @@ cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev
 #    beside 0031's triggers, which keep what the old build does consistent anyway.
 # 7. At promotion, read-only, on production's database: the bans the old build logged with a
 #    note (free text this build no longer writes). The lead decides what to do with any rows.
-#    SELECT count(*) FROM ops_log WHERE command = 'ban' AND note IS NOT NULL;
-#    Plan it before the promotion: production's database has no public proxy, so the query
-#    needs a way in (for example a read-only `plain-server` subcommand run with `railway run`).
-#    It was skipped at the 2026-12-11 promotion (server-prod d3d25e5e3) for that reason.
+#    plain-server ban-notes   (read only; run it where production's database is reachable, e.g. inside the production service)
 ```
 
 The tests pin production's schema (`prodVersion` and `productionSums` in

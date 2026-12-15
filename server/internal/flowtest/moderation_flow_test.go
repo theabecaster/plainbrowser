@@ -1,12 +1,14 @@
 package flowtest_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/protocol"
 )
 
@@ -820,4 +823,61 @@ func TestRestoreStep(t *testing.T) {
 func dbHost(t *testing.T, e *env) string {
 	t.Helper()
 	return e.app.Pool.Config().ConnConfig.Host
+}
+
+func TestBanNotes(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.Now()
+	const acc = "00000000-0000-7000-8000-000000000001"
+	e.exec(`INSERT INTO ops_log (at, command, account_id, rule, note) VALUES
+		($1, 'ban', $2::uuid, 3, 'spam ring'),
+		($1, 'ban', NULL, NULL, $3),
+		($1, 'ban', $2::uuid, 3, 'account'),
+		($1, 'ban', $2::uuid, 3, 'comments'),
+		($1, 'ban', $2::uuid, 3, NULL),
+		($1, 'unban', $2::uuid, NULL, 'free words'),
+		($1, 'comments host off', NULL, NULL, 'x')`,
+		now, acc, "line one\nline two")
+
+	before := e.count(`SELECT count(*) FROM ops_log`)
+	out := e.mustOps("ban-notes")
+	if after := e.count(`SELECT count(*) FROM ops_log`); after != before {
+		t.Fatalf("ops_log rows changed: %d -> %d", before, after)
+	}
+
+	const wantFirst = "ban notes: 4 ban rows with a note, 2 of them free text (not account or comments)"
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != 3 || lines[0] != wantFirst {
+		t.Fatalf("output:\n%s", out)
+	}
+	for _, want := range []string{`"spam ring"`, `"line one\nline two"`, "rule 3", " - "} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "free words") {
+		t.Fatalf("unexpected unban note in:\n%s", out)
+	}
+
+	var roOut bytes.Buffer
+	ro := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &roOut, Warn: io.Discard, ReadOnly: true, ServerEnv: "prod"}
+	if err := ro.Run(context.Background(), []string{"ban-notes"}); err != nil {
+		t.Fatalf("ReadOnly ban-notes: %v", err)
+	}
+	if first, _, _ := strings.Cut(roOut.String(), "\n"); first != wantFirst {
+		t.Fatalf("ReadOnly first line: %q", first)
+	}
+
+	if _, err := e.ops("ban-notes", "--json"); err == nil {
+		t.Fatal("ban-notes --json should fail")
+	}
+	if _, err := e.ops("ban-notes", "extra"); err == nil {
+		t.Fatal("ban-notes extra should fail")
+	}
+
+	e.exec(`DELETE FROM ops_log WHERE command = 'ban' AND note IS NOT NULL`)
+	empty := e.mustOps("ban-notes")
+	if want := "ban notes: 0 ban rows with a note, 0 of them free text (not account or comments)\n"; empty != want {
+		t.Fatalf("empty output: %q, want %q", empty, want)
+	}
 }

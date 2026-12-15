@@ -135,6 +135,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var fonts = ChatFonts(category: .large)
     private var measuredWidth: CGFloat = 0
     private(set) var measuredMessages: [ChatMessage] = []
+    /// How the rows of `measuredMessages` that show otherwise show (`hiddenModelChanged`): every
+    /// measure of them applies these, so a hidden message is never measured as it is.
+    private(set) var measuredPatches: [UUID: HiddenPatch] = [:]
     private var measureGeneration = 0
     /// The newest measure whose rows show: an older one that comes back later never shows over
     /// them.
@@ -482,10 +485,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// post): it closes when one of them covers.
     var openedHidden: Set<UUID> = []
     /// The messages covered at the last look: one covered since is revoked (`revoke`).
-    var lastCovered: Set<UUID> = []
+    var lastCovered: Set<UUID> = [] {
+        didSet { hiddenIndexStale = true }
+    }
     /// The messages whose quotes said only "Hidden message" at the last look, by the quoted
     /// message: a quote covered since (its message hidden outside what is loaded) is revoked too.
-    var lastCoveredQuotes: Set<UUID> = []
+    var lastCoveredQuotes: Set<UUID> = [] {
+        didSet { hiddenIndexStale = true }
+    }
+    /// What the visit judged of the loaded history, kept per message, so a model change in a chat
+    /// with something hidden costs what changed, not the history loaded (`hiddenModelChanged`).
+    var hiddenIndex = HiddenIndex()
+    /// The index did not see the last history, or the covered sets above changed outside it (a
+    /// Hide, Show All, Hide Again): its next update judges the history whole.
+    var hiddenIndexStale = true
     /// The message whose menu is open: it closes if the message covers.
     var menuMessage: UUID?
     /// Rows whose cover moves with the next layout: closing over the message (true), or opening
@@ -921,7 +934,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
         typingChanged(summary.isReadOnly ? [] : summary.typing)
-        let messages = hiddenModelChanged()
+        let (messages, patches) = hiddenModelChanged()
+        // A cover keeps who wrote it and its kind: the model's own messages answer for mentions.
         updateMentionPeople(messages)
         // Who a held message waits for: a DM's other person, by first name (the header has the
         // whole one), as the notifications line names them. A rename is an input of the rows.
@@ -937,11 +951,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             stopCountdownTicker()
             return
         }
-        guard renamed || !sameStorage(messages, measuredMessages) else {
+        guard renamed || !sameStorage(messages, measuredMessages) || patches != measuredPatches else {
             updateCountdownTicker()
             return
         }
-        measure(messages, width: columnWidth)
+        measure(messages, patches: patches, width: columnWidth)
     }
 
     /// A message this screen watches, as a history has it.
@@ -1091,10 +1105,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         retire(old)
     }
 
-    func measure(_ messages: [ChatMessage], width: CGFloat) {
+    /// - Parameter patches: how the rows of `messages` that show otherwise show (covers, quotes
+    ///   that read "Hidden message"): applied to the rows made here on the main thread, and to the
+    ///   whole history off it, so a long chat with something hidden is never copied here.
+    func measure(_ messages: [ChatMessage], patches: [UUID: HiddenPatch] = [:], width: CGFloat) {
         if width != measuredWidth { layoutEpoch += 1 }
         measuredWidth = width
         Self.swap(&measuredMessages, messages)
+        measuredPatches = patches
         measureGeneration += 1
         let generation = measureGeneration
         let group = isGroup
@@ -1110,7 +1128,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             onMainMeasuresForTests += 1
             lastMeasureRanOnMainForTests = true
             #endif
-            let recent = Array(messages.suffix(firstWindow))
+            let recent = HiddenPatch.apply(patches, to: messages.suffix(firstWindow))
             latestCountdowns = recent.compactMap(\.countdown)
             updateCountdownTicker()
             let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
@@ -1122,7 +1140,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard messages.count > firstWindow else {
                 shownGeneration = generation
                 if settleWatched(Self.watched(watchedIDs, in: messages)) {
-                    measure(measuredMessages, width: measuredWidth)
+                    measure(measuredMessages, patches: measuredPatches, width: measuredWidth)
                 } else {
                     #if DEBUG
                     if !measureInFlight, !measureQueued { onMeasureSettledForTests?() }
@@ -1135,15 +1153,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             onMainMeasuresForTests += 1
             lastMeasureRanOnMainForTests = true
             #endif
-            latestCountdowns = messages.compactMap(\.countdown)
+            let shownHere = HiddenPatch.apply(patches, to: messages)
+            latestCountdowns = shownHere.compactMap(\.countdown)
             updateCountdownTicker()
-            let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
+            let timeline = ChatTimeline(messages: shownHere, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
             ), expanded: expanded, epoch: layoutEpoch, inputs: inputsVersion)
             shownGeneration = generation
             if settleWatched(Self.watched(watchedIDs, in: messages)) {
-                measure(measuredMessages, width: measuredWidth)
+                measure(measuredMessages, patches: measuredPatches, width: measuredWidth)
             } else {
                 #if DEBUG
                 if !measureInFlight, !measureQueued { onMeasureSettledForTests?() }
@@ -1151,7 +1170,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             return
         } else if let splice = measureSendTail(
-            messages, width: width, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain,
+            messages, patches: patches, width: width, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain,
             acceptName: acceptName, expanded: expanded, editsShown: editsShown
         ) {
             // The user's own new send(s) at the end show in the same frame from a short tail
@@ -1160,7 +1179,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             #if DEBUG
             sendTailMeasuresForTests += 1
             #endif
-            let tailCountdowns = messages.suffix(splice.freshCount).compactMap(\.countdown)
+            let tailCountdowns = HiddenPatch.apply(patches, to: messages.suffix(splice.freshCount)).compactMap(\.countdown)
             if !tailCountdowns.isEmpty {
                 latestCountdowns = (latestCountdowns ?? []) + tailCountdowns
                 updateCountdownTicker()
@@ -1189,7 +1208,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 #endif
                 let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "\(messages.count)")
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
-                let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
+                // Covers and covered quotes put in place here, off the main thread.
+                let shownAll = HiddenPatch.apply(patches, to: messages)
+                let timeline = ChatTimeline(messages: shownAll, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
                 var cache = cache
                 let rows = ChatMeasurer.measure(
                     timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &cache
@@ -1197,8 +1218,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 var plan = ChatRowsPlan.make(old: shown, new: rows, basis: basis)
                 plan.expanded = expanded
                 // The messages its replies quote, for a cover put on meanwhile.
-                let quoted = Set(messages.lazy.compactMap { $0.quote?.messageID })
-                let countdowns = messages.compactMap(\.countdown)
+                let quoted = Set(shownAll.lazy.compactMap { $0.quote?.messageID })
+                let countdowns = shownAll.compactMap(\.countdown)
                 let watched = ConversationViewController.watched(watchedIDs, in: messages)
                 #if DEBUG
                 return (plan: plan, cache: cache, found: watched, quoted: quoted, countdowns: countdowns, ranOnMain: ranOnMain)
@@ -1263,7 +1284,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 self.measure(self.shownMessages(), width: self.measuredWidth)
             } else if self.measureQueued || generation != self.measureGeneration {
                 self.measureQueued = false
-                self.measure(self.measuredMessages, width: self.measuredWidth)
+                self.measure(self.measuredMessages, patches: self.measuredPatches, width: self.measuredWidth)
             } else {
                 #if DEBUG
                 if !self.measureInFlight, !self.measureQueued { self.onMeasureSettledForTests?() }
@@ -1327,7 +1348,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// before the off-main whole-window measure finishes. Returns nil whenever the change cannot
     /// be decided cheaply or matched to the whole-window measure's rows.
     private func measureSendTail(
-        _ messages: [ChatMessage], width: CGFloat, isGroup: Bool, now: Date, retrying: Set<UUID>, failedAgain: Set<UUID>,
+        _ messages: [ChatMessage], patches: [UUID: HiddenPatch], width: CGFloat, isGroup: Bool, now: Date, retrying: Set<UUID>, failedAgain: Set<UUID>,
         acceptName: String?, expanded: Set<UUID>, editsShown: Set<UUID>
     ) -> TailSplice? {
         guard !sendsInFlight.isEmpty, !messages.isEmpty,
@@ -1417,7 +1438,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 let message = messages[index]
                 guard let rowIndex = indexByMessage[message.id], rows.indices.contains(rowIndex), rowIndex > previousRow else { return nil }
                 if index == contextStart, contextStart < tailStart {
-                    guard rowIndex == spliceFrom - 1, Self.matchesShownMessage(rows[rowIndex], message) else { return nil }
+                    guard rowIndex == spliceFrom - 1, Self.matchesShownMessage(rows[rowIndex], patches[message.id]?.apply(to: message) ?? message) else { return nil }
                 }
                 previousRow = rowIndex
             }
@@ -1426,7 +1447,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "tail \(messages.count - tailStart)")
         defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
 
-        let suffix = Array(messages[contextStart..<messages.count])
+        let suffix = HiddenPatch.apply(patches, to: messages[contextStart..<messages.count])
         let timeline = ChatTimeline(
             messages: suffix, isGroup: isGroup, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName
         )

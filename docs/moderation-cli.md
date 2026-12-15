@@ -593,7 +593,8 @@ the command prints and behaves exactly as above.
   The same race exists for these commands without `--json`; this mode does not widen it. The
   `reconcile_bans` job (hourly, docs/messages-operations.md §5.4) puts it right at its next
   successful run where the database records the ban: a live account's object is written again
-  from its ban, or removed when it is not banned; a deleted account with tombstones gets a lost
+  from its ban, or removed when it is not banned (the job writes objects only, never tombstone
+  rows; each ban owns its own rows of a tag it shares with another, moderation 7.5); a deleted account with tombstones gets a lost
   object written again, and any object gets the tombstone tags it lacks (a restore rebuilds the
   tombstones from the objects). A deleted account with no tombstones is left as it is, because its object
   may be its ban's only record. There a stale object after an unban stays, and `plain-server

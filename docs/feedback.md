@@ -554,7 +554,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     DONE 2026-12-15 (lane `server-followups`): the notice payloads, the tampered one and the
     future-dated one pass through `e.secret`.
 
-- **OPEN: one tombstone tag shared by two banned accounts (Codex, lane `server-followups`, 2026-12-15; own lane, needs a migration):**
+- **One tombstone tag shared by two banned accounts (Codex, lane `server-followups`, 2026-12-15; own lane, needs a migration):**
   `tombstones` has `tag` as its primary key (0002_auth.sql), so a tag belongs to one account. Two
   accounts can carry the same tag: email aliases that canonicalize to one address give one email
   tag (`auth/email.go` ~202-207). Ban both: each `banned/` object lists the tag, but the second
@@ -576,6 +576,23 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   restore never runs then, so the old build never meets the new key. Sign-in's tag check works on
   both schemas. Index-only on a small table. Test: two accounts sharing a tag,
   both banned, a restore step, unban one: the tag still blocks sign-up.
+  DONE 2026-12-15 (lane `tombstone-key`): migration 0044 (`tombstone_owner_key`; renumber to
+  the next free number if another lands first) keys tombstones by `(tag, account_id)` and adds
+  `tombstones_account`; the ban and the restore step insert `ON CONFLICT (tag, account_id) DO
+  NOTHING`. `TestSharedTombstoneTag` (red on the old key: the shared address signed up while the
+  second ban stood); `TestUpgradeFromProduction` checks production's rows, the previous build's
+  reads and unban on the new key, its two inserts refused (42P10, nothing written), and both
+  lookups' indexes.
+- **OPEN: shared-tag rows production lost before 0044 (lane `tombstone-key`, 2026-12-15):**
+  0044 cannot bring back a second ban's row of a shared tag that the tag-only key dropped: the tags
+  are HMACs under `TOMBSTONE_KEY`, out of SQL's reach, and no path writes them again for a live
+  ban (a repeated `ban` rewrites only a missing object; `reconcile_bans` writes objects only). Both
+  `banned/` objects hold the tag, so a restore rebuilds it. Exposure: two banned accounts whose
+  addresses share a canonical form, then an unban of the one holding the row. Read-only check on
+  production, live accounts only (a deleted account's address is gone):
+  `WITH e AS (SELECT i.account_id, CASE WHEN split_part(i.email,'@',2) IN ('gmail.com','googlemail.com') THEN replace(split_part(split_part(i.email,'@',1),'+',1),'.','') || '@gmail.com' ELSE split_part(split_part(i.email,'@',1),'+',1) || '@' || split_part(i.email,'@',2) END AS canon FROM email_identities i JOIN accounts a ON a.id = i.account_id WHERE a.banned_at IS NOT NULL) SELECT canon, count(*) FROM e GROUP BY canon HAVING count(*) > 1;`
+  No rows: nothing to do. Any row: unban neither of that pair until a repair writes the missing
+  row (a lane: the repeated `ban` inserts its methods' tags `ON CONFLICT DO NOTHING`).
 
 - **`reconcile_bans`: the job's own bucket write can stall (Codex, lane `server-followups`, 2026-12-15):**
   the job decides under the ban's locks, but its DELETE or PUT of `banned/<id>.json` can stall past

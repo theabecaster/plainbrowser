@@ -273,7 +273,8 @@ part's name, and the process retries every 60 seconds; it never serves in betwee
    them: for each object, the account (if its row exists) gets `banned_at` (kept if already
    set, else the object's `at`), `ban_rule` = the object's `rule`, and, if it was not banned,
    the rest of moderation 7.1's step 4; the tombstone rows of that account id become exactly
-   the object's `tags`. Then every banned account and every tombstone whose account id has no
+   the object's `tags` (another account's rows of the same tag stay: each ban owns its own,
+   moderation 7.5). Then every banned account and every tombstone whose account id has no
    object is cleared (an unban made after the restore point).
 3. **Deletions.** List `deleted/`. For each object whose account row exists, run the body of
    the deletion transaction (5.1) inside this one. Every object, also one whose account the

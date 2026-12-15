@@ -442,9 +442,13 @@ names the rule, not the report. In a three-person group the reporter is easy to 
 
 ### 7.5 Ban evasion
 
-- **Tombstones.** Rows `tombstones(tag, account_id, rule, at)`, tags as auth §6.3 (HMAC-SHA256
-  with `TOMBSTONE_KEY`). Auth refuses a sign-up or a link whose tag matches (`account_banned`).
-  They outlive Delete Account and are deleted only by `unban`.
+- **Tombstones.** Rows `tombstones(tag, account_id, created_at)`, keyed by `(tag, account_id)`,
+  tags as auth §6.3 (HMAC-SHA256 with `TOMBSTONE_KEY`). Auth refuses a sign-up or a link whose
+  tag matches any row (`account_banned`). Each ban owns its own rows: two banned accounts can
+  hold one tag (two email aliases with one canonical form, auth §4A), each in a row of its own,
+  so lifting one ban leaves the other's block (migration 0044; before it the tag alone was the
+  key and an unban could take another ban's tag). They outlive Delete Account and are deleted
+  only by `unban` (that account's rows) and a restore (7.4).
 - **Pending case.** When an account that is named in `reported_account_ids` of an `open`
   report deletes itself, auth §8 step 1 writes `pending_cases(account_id, tags, handle)` in the
   deletion transaction: the tags of every identity and passkey. (No incident id is stored; the reports are found by the account id.) `ban
@@ -510,7 +514,7 @@ text only, with no link that signs in. Both wait 10 minutes in `mod_outbox`, so 
 
 `plain-server unban <account_id>` is one transaction with 7.1's locks: delete
 `banned/<account_id>.json` (3-second timeout; on failure roll back), then clear `banned_at`,
-delete the account's tombstones, append `sanctions(kind = unban)`, commit. The inviter's hold
+delete the account's tombstones (its own rows; another ban's row of the same tag stays), append `sanctions(kind = unban)`, commit. The inviter's hold
 is not cleared by it. It works for a deleted account too (only tombstones exist). If the
 commit fails after the object is gone, the owner runs the command again; `status` lists every
 banned account and every tombstone whose account id has no `banned/` object.

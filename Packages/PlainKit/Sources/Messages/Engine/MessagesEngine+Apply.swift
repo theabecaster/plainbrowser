@@ -973,7 +973,7 @@ extension MessagesEngine {
             // Publish the invalidation immediately after this transaction commits, before attachment
             // cleanup, trust snapshots, or later queue rows run (Codex round 47, item 1).
             var committed = [fields.conversationID.uuidString]
-            if case .sync(.deleteConversation(let target, _)) = body, target != fields.conversationID {
+            if case .sync(.deleteConversation(let target, _, _)) = body, target != fields.conversationID {
                 committed.append(target.uuidString)
             }
             emit(.messagesCommitted(conversationIDs: committed, removedMessages: Self.removedMessageUUIDs(result.removed)))

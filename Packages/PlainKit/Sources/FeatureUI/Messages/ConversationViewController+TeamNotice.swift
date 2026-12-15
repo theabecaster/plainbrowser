@@ -8,7 +8,9 @@ import UIKit
 // welcome seen while something covered the chat is noted at the next check (a scroll, the chat
 // appearing, a question sent): never early.
 extension ConversationViewController {
-    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+    /// A cell coming on screen (`collectionView(_:willDisplay:forItemAt:)`): a welcome with a notice
+    /// is checked once laid out.
+    func teamNoticeWillDisplay(_ cell: UICollectionViewCell) {
         // Only a welcome with a notice: every other cell costs one optional read.
         guard let notice = (cell as? ChatMessageCell)?.message?.team?.notice, notice >= TeamChat.readingNotice else { return }
         // Once laid out where it shows.

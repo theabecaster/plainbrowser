@@ -656,7 +656,7 @@ extension MessagesEngine {
                     for (prepared, result, conversation, _, _) in results {
                         notified.insert(conversation)
                         committed.insert(conversation.uuidString)
-                        if case .sync(.deleteConversation(let target, _)) = prepared.body {
+                        if case .sync(.deleteConversation(let target, _, _)) = prepared.body {
                             notified.insert(target)
                             committed.insert(target.uuidString)
                         }

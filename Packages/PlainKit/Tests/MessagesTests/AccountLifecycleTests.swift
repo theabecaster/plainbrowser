@@ -13004,7 +13004,7 @@ import UserNotifications
                 #expect(problem == nil)
             case .messagesCommitted, .messagesChanged, .transfer,
                  .commentDeleteRefused, .commentDeleteConfirmed,
-                 .commentDeletesCancelled, .commentNameRemoved:
+                 .commentDeletesCancelled, .commentNameRemoved, .teamAnswer, .teamChatCleared:
                 Issue.record("unexpected account-bearing event emitted while quarantined: \(event)")
             }
         }

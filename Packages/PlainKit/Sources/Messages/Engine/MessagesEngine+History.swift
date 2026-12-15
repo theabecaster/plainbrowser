@@ -1072,7 +1072,7 @@ extension MessagesEngine {
                         if result.changed {
                             batchTouched.insert(conv)
                             committed.insert(conv.uuidString)
-                            if case .sync(.deleteConversation(let target, _)) = prepared.body {
+                            if case .sync(.deleteConversation(let target, _, _)) = prepared.body {
                                 committed.insert(target.uuidString)
                             }
                             for (cid, ids) in result.removed {

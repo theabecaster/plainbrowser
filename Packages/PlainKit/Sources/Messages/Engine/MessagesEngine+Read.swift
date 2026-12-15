@@ -685,6 +685,7 @@ extension MessagesEngine {
                     items[items.count - 1].countdown = Self.countdownItem(
                         read, me: me, now: serverNow, sampledNow: sampledNow, wall: wall, people: countdownPeople, members: countdownMembers
                     )
+                }
                 if !isMe, let team = (r["team"] as String?).flatMap({ try? JSONDecoder().decode(TeamMark.self, from: Data($0.utf8)) }) {
                     items[items.count - 1].team = team
                 }

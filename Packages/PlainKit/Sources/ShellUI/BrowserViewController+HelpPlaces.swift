@@ -150,7 +150,7 @@ extension BrowserViewController: HelpPlaceOpening {
             clearSheetsForPlace(generation) { [weak self] in
                 guard let self, self.helpPlacesUI.generation == generation else { return }
                 let narrows = self.isMessagesInPane && self.sidePaneUI.takesOver && Self.isOnThePage(place)
-                if narrows { self.messagesMakeWayForPage() }
+                if narrows { self.givePageItsRoom(for: .chat, cause: .user) }
                 self.hideMessagesSurface(animated: true, cause: .user) { [weak self] in
                     guard let self, self.helpPlacesUI.generation == generation else { return }
                     // Messages could not leave (a post's zoom holds it): nothing opens behind it.
@@ -391,7 +391,7 @@ extension BrowserViewController: HelpPlaceOpening {
     private func openMessagesScreenPlace(_ place: HelpPlace, generation: Int) {
         clearSheetsForPlace(generation) { [weak self] in
             guard let self, self.helpPlacesUI.generation == generation else { return }
-            if !self.isMessagesSurfaceOpen, !self.isMessagesInPane { self.showMessages() }
+            if !self.isMessagesSurfaceOpen, !self.isMessagesInPane { self.showMessages(cause: .user) }
             guard let messages = self.shownMessages else { return self.finishPlace(.missing, generation: generation, detail: "openMessagesScreenPlace #1") }
             messages.showList(animated: true)
             let identifier: String? = switch place {
@@ -879,7 +879,7 @@ extension BrowserViewController: HelpPlaceOpening {
             // appearance and site reads land after the load; one that never applies goes on as it is).
             await self?.waitForTests(seconds: 20, step: "applies") { place.availability(in: $0.helpPlaceContext()) == .available }
             guard let self else { return }
-            self.showMessages()
+            self.showMessages(cause: .user)
             // Messages up and still: its arrival played out.
             await self.waitForTests(seconds: 10, step: "messages") { controller in
                 guard let messages = controller.shownMessages, messages.helpPlaces != nil, let window = messages.view.window else { return false }
@@ -889,7 +889,7 @@ extension BrowserViewController: HelpPlaceOpening {
             // `-PlainHelpPlaceFullWidth`: Messages takes the whole width first (its Full Width
             // button's way), so a wide test sees the page places narrow it and the others keep it.
             if arguments.contains("-PlainHelpPlaceFullWidth") {
-                if !self.sidePaneUI.takesOver { self.toggleSidePaneTakeOver() }
+                if !self.sidePaneUI.takesOver { _ = self.toggleSidePaneTakeOver(cause: .user) }
                 await self.waitForTests(seconds: 10) { controller in
                     guard controller.sidePaneUI.takesOver, let window = messages.view.window else { return false }
                     return Self.isStill(messages.view, in: window)

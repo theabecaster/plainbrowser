@@ -1418,7 +1418,7 @@ Design: `docs/research/team-friend-design.md` §2 (owner decisions at its top).
 | Consent card | the first question that would go to the cloud, and AI Answers turned on in Info; never while the server offers no cloud answers (switch off, or no processor name) | No Thanks and Sure until answered, the small Privacy Policy link under its words and the small grey "Processed by <company>." under the link (the server's company), then "AI Answers: On/Off". Sure only on a card that names the processor the server names now (an older build's card gets it at the first read); with no offer, an open card leaves the chat and its questions get the phone's answers |
 | Device card (2026-12-10, tfd-device-ask; `docs/research/team-assistant-next.md` §2) | Plain Team's cloud answer asks for the device details (kind `device`), cloud answers on, this build's card | The fixed ask line, the rows Share would send, Not Now and Share until one is tapped; then a capsule, a check and "Shared", or "Not shared". Never right after a choice; nothing goes before Share |
 | Message menu | any message in this chat | Copy only: no reply, reaction, swipe or tapback |
-| Info: AI Answers | once the person answered the consent card, while the server offers cloud answers (not with the switch off or no processor name) | Off stops sending at once; On shows the card again first |
+| Info: AI Answers | once the person answered the consent card, while the server offers cloud answers (it does wherever there is a Plain Team) | Off stops sending at once; On shows the card again first |
 | Info: Hide Media | never in this chat | nothing in it to hide |
 | Send in Plain, the share sheet | never list Plain Team | |
 

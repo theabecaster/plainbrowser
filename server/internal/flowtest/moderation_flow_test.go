@@ -1325,7 +1325,7 @@ func TestSharedTombstoneTag(t *testing.T) {
 		e.mustOps("ban", first.String(), "--rule", "3", "--reason", "account")
 		e.mustOps("ban", second.String(), "--rule", "3", "--reason", "account")
 		if got := owners(); len(got) != 2 || !objectHolds(first) || !objectHolds(second) {
-			t.Fatalf("after both bans the shared tag's rows %v; both objects hold it: %v %v", got, objectHolds(first), objectHolds(second))
+			t.Errorf("after both bans the shared tag's rows %v; both objects hold it: %v %v", got, objectHolds(first), objectHolds(second))
 		}
 		return first, second
 	}
@@ -1341,7 +1341,7 @@ func TestSharedTombstoneTag(t *testing.T) {
 	first, second := pair(1)
 	e.mustOps("unban", first.String())
 	if got := owners(); len(got) != 1 || got[0] != second {
-		t.Fatalf("after the first unban the shared tag's rows %v, want the second ban's %v", got, second)
+		t.Errorf("after the first unban the shared tag's rows %v, want the second ban's %v", got, second)
 	}
 	refused("one ban lifted")
 	e.mustOps("unban", second.String())

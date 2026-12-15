@@ -204,30 +204,21 @@ private struct CountdownTime: View {
         let now = Date()
         let end = state.wallEnd(for: record)
         let lagoon = CountdownColors.lagoon(onIsland: true, dark: true)
-        let running = !(state.z == 1 || end <= now)
-        // The largest size whose widest time fits the column wins (`ViewThatFits` measures the
-        // hidden template, never the moving timer), so the digits never jump or cut.
-        let template = String(repeating: "0", count: CountdownCardStyle.narrowIslandCharacters - 3) + ":00"
-        return ViewThatFits(in: .horizontal) {
-            ForEach([17, 15, 13, 11, 9], id: \.self) { size in
-                Text(template)
-                    .font(.system(size: CGFloat(size), weight: .semibold).monospacedDigit())
-                    .lineLimit(1)
-                    .hidden()
-                    .overlay {
-                        Group {
-                            if running {
-                                Text(timerInterval: now...end, countsDown: true, showsHours: false).foregroundStyle(lagoon)
-                            } else {
-                                Text(String(localized: "Now")).foregroundStyle(CountdownColors.coral)
-                            }
-                        }
-                        .font(.system(size: CGFloat(size), weight: .semibold).monospacedDigit())
-                        .lineLimit(1)
-                        .multilineTextAlignment(.center)
-                    }
+        // Drawn large and scaled down to the column: the system's timer text reserves the same
+        // width whatever it shows, so the scale it lands on holds as the time moves (no jump at
+        // 100 minutes, no cut). A narrow island's column fits about six characters of it.
+        return Group {
+            if state.z == 1 || end <= now {
+                Text(String(localized: "Now")).foregroundStyle(CountdownColors.coral)
+            } else {
+                Text(timerInterval: now...end, countsDown: true, showsHours: false).foregroundStyle(lagoon)
             }
         }
+        .font(.system(size: 17, weight: .semibold).monospacedDigit())
+        .lineLimit(1)
+        .minimumScaleFactor(0.3)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
     }
 
     private var font: Font {

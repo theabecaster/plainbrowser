@@ -190,7 +190,7 @@ CREATE TABLE eval_grades (
 );
 `,
 	// 5: the owner reads and answers every chat (team_chats.go): the reading
-	// log (30 days), the operator's audit (1 year) and the welcomes that say so.
+	// log (30 days), the operator's audit (30 days) and the welcomes that say so.
 	`
 CREATE TABLE chat_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

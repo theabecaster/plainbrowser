@@ -140,7 +140,7 @@ Owner requests of 2026-12-10 (docs/feedback.md). Every user-facing string here i
   - `plain-team chats list [--json]`: metadata only, at most 50 rows.
   - `plain-team chats show <account>`: one thread per call.
   - `plain-team chats reply <account> --text <base64url>`.
-  - Every show and reply is audited (time, account, action, `--operator`) and kept 1 year.
+  - Every show and reply is audited (time, account, action, `--operator`) and kept 30 days (was 1 year; owner, 2026-12-15, "cut to 30 days").
   - Limits: 60 shows and 30 replies an hour. No bulk export.
 - **Variables.** `PLAIN_TEAM_CHAT_READ=on|off`: dev on, production off until he approves. With A, also `PLAIN_TEAM_CHAT_DAYS=30`.
 - **Cost.** None new: storage only, no provider calls.

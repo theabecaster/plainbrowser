@@ -17712,3 +17712,10 @@ shipped first; this lane gives it its menu items.
 ## The reading log keeps the answer shown (lead, 2026-12-15, team-friend-design)
 
 The approved sentence says each question "and the answer shown" go to Plain Team for Abe. The bot used to log an AI answer when it queued it, before the phone showed it. Now it never logs what it sends: the phone sends a `team_log` with the answer it showed, the cloud's (`"ai": true`, kept as `ai`) or its own (kept as `automatic`), and only that is kept. An answer that never shows (it expired, the phone stayed offline) is never in the log.
+
+## The operator's audit is kept 30 days (owner, 2026-12-15, team-friend-design)
+
+**The decision.** Each `plain-team chats` command (and `flags`, `eval add-from`) writes a `chat_audit` row: the time, `--operator`, the account and the action. It was kept 365 days, which the approved reading-log sentence ("kept 30 days for him") does not cover. The owner chose among adding a policy sentence, cutting the row to 30 days, or dropping the account from it: "cut to 30 days". `chatAuditDays` in `tools/plain-friends/team_chats.go` is 30, the same as the reading log, so the approved sentence covers the audit and no policy sentence changes.
+
+- **What stays the same:** the maintenance pass and every chats command prune rows past 30 days first; deleting an account still unlinks its rows at once (account `''`); the hourly limits read only the last hour, so 30 days changes nothing there.
+- **Test:** `TestChatRetentionAndDeletion` and `TestChatsCommandsNeverShowAnOldChat` hold a row under 30 days and drop one past it, linked or unlinked.

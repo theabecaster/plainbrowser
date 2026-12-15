@@ -18,7 +18,7 @@ package main
 //     the assistant: only the owner's own replies reach the model, for an
 //     account that consented, after that consent (answerOne, ownerTurns).
 //   - The operator commands (plain-team chats list | show | reply), audited
-//     in chat_audit for a year, with hourly limits and no bulk export.
+//     in chat_audit for 30 days (owner, 2026-12-15), with hourly limits and no bulk export.
 //
 // Off, nothing here runs: team_log bodies are dropped unread, team_q's
 // "log" is ignored, the welcome carries no notice and no notice goes out,
@@ -47,8 +47,10 @@ const (
 	chatNotice = 2
 	// chatLogDays is how long the reading log is kept (owner, 2026-12-10).
 	chatLogDays = 30
-	// chatAuditDays is how long the operator's audit is kept.
-	chatAuditDays = 365
+	// chatAuditDays is how long the operator's audit is kept: 30 days, as the
+	// reading log (owner, 2026-12-15, "cut to 30 days"), so the approved
+	// reading-log sentence covers it.
+	chatAuditDays = 30
 	// chatAnswerMax bounds an answer the app logs (team_a answers are at most 1,000).
 	chatAnswerMax = 2000
 	// chatLogPerDay bounds what one account can add to the log in a day.
@@ -278,7 +280,7 @@ func (t *Team) ownerTurns(account string, epoch int64) []string {
 }
 
 // chatMaintain is the reading log's part of the maintenance pass: the log
-// past 30 days, the audit past a year and sent replies past a day go; with
+// past 30 days, the audit past 30 days and sent replies past a day go; with
 // reading on, the next notices are queued.
 func (t *Team) chatMaintain() error {
 	if err := t.chatPrune(); err != nil {
@@ -289,7 +291,7 @@ func (t *Team) chatMaintain() error {
 }
 
 // chatPrune deletes what is past its time: the log past 30 days, the audit
-// past a year, sent replies past a day. The maintenance pass runs it, and so
+// past 30 days, sent replies past a day. The maintenance pass runs it, and so
 // does every chats command first, so a stopped bot never shows an old chat.
 func (t *Team) chatPrune() error {
 	now := t.ms()

@@ -262,7 +262,7 @@ func TestChatLogOfAnsweredQuestions(t *testing.T) {
 	}
 }
 
-// 30 days, by the maintenance pass; the audit a year; an account's deletion
+// 30 days, by the maintenance pass, and the audit too (owner, 2026-12-15); an account's deletion
 // takes its log at once and keeps its audit rows without it; No Thanks and
 // AI off delete the AI thread and not the reading log.
 func TestChatRetentionAndDeletion(t *testing.T) {
@@ -277,13 +277,16 @@ func TestChatRetentionAndDeletion(t *testing.T) {
 	if len(chatTurns(t, fx, p)) != 4 {
 		t.Fatal("deleted before 30 days")
 	}
+	if fx.count(`SELECT count(*) FROM chat_audit`) != 1 {
+		t.Fatal("the audit went before 30 days")
+	}
 	fx.clock.add(2 * 24 * time.Hour)
 	fx.team.chatMaintain()
 	if got := chatTurns(t, fx, p); len(got) != 2 || got[0].text != "new question" {
 		t.Fatalf("kept past 30 days: %+v", got)
 	}
-	if fx.count(`SELECT count(*) FROM chat_audit`) != 1 {
-		t.Fatal("the audit went before a year")
+	if fx.count(`SELECT count(*) FROM chat_audit`) != 0 {
+		t.Fatal("the audit outlived 30 days")
 	}
 
 	// No Thanks / AI off: the AI thread goes, the reading log stays.
@@ -308,7 +311,7 @@ func TestChatRetentionAndDeletion(t *testing.T) {
 	if len(chatTurns(t, fx, p)) != 0 || fx.count(`SELECT count(*) FROM chat_notice WHERE account = ?`, p.id.String()) != 0 {
 		t.Fatal("deletion kept the log")
 	}
-	if fx.count(`SELECT count(*) FROM chat_audit WHERE account = ''`) != 2 || fx.count(`SELECT count(*) FROM chat_audit WHERE account = ?`, p.id.String()) != 0 {
+	if fx.count(`SELECT count(*) FROM chat_audit WHERE account = ''`) != 1 || fx.count(`SELECT count(*) FROM chat_audit WHERE account = ?`, p.id.String()) != 0 {
 		t.Fatal("the audit row was not unlinked")
 	}
 	if len(chatTurns(t, fx, q)) != 2 {
@@ -323,10 +326,16 @@ func TestChatRetentionAndDeletion(t *testing.T) {
 	if !found {
 		t.Fatal("the deletion check misses the reading log")
 	}
-	fx.clock.add(70 * 24 * time.Hour)
+	// The unlinked row goes at 30 days too, not before.
+	fx.clock.add(29 * 24 * time.Hour)
 	fx.team.chatMaintain()
 	if fx.count(`SELECT count(*) FROM chat_audit`) != 1 {
-		t.Fatal("the audit outlived a year")
+		t.Fatal("the unlinked audit row went before 30 days")
+	}
+	fx.clock.add(2 * 24 * time.Hour)
+	fx.team.chatMaintain()
+	if fx.count(`SELECT count(*) FROM chat_audit`) != 0 {
+		t.Fatal("the unlinked audit row outlived 30 days")
 	}
 }
 
@@ -577,7 +586,8 @@ func TestChatsCommandsNeverShowAnOldChat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fx.team.db.Exec(`INSERT INTO chat_audit (at, operator, account, action) VALUES (?, 'abe', '', 'show')`, now.Add(-366*24*time.Hour).UnixMilli())
+	fx.team.db.Exec(`INSERT INTO chat_audit (at, operator, account, action) VALUES (?, 'abe', '', 'show')`, now.Add(-31*24*time.Hour).UnixMilli())
+	fx.team.db.Exec(`INSERT INTO chat_audit (at, operator, account, action) VALUES (?, 'kept', '', 'show')`, now.Add(-29*24*time.Hour).UnixMilli())
 	var on map[string]string
 	out, e, code := runChats(t, fx, on, "chats", "list", "--json")
 	if code != 0 || strings.Contains(out, short(old)) || !strings.Contains(out, short(recent)) {
@@ -588,5 +598,8 @@ func TestChatsCommandsNeverShowAnOldChat(t *testing.T) {
 	}
 	if fx.count(`SELECT count(*) FROM chat_log WHERE account = ?`, old) != 0 || fx.count(`SELECT count(*) FROM chat_audit WHERE operator = 'abe'`) != 0 {
 		t.Fatal("past its time and kept")
+	}
+	if fx.count(`SELECT count(*) FROM chat_audit WHERE operator = 'kept'`) != 1 {
+		t.Fatal("an audit row under 30 days went")
 	}
 }

@@ -540,8 +540,8 @@ falls back to the phone's own help, with no error line.
 |---|---|
 | `PLAIN_TEAM_ACCOUNT_ID` | The Plain Team account's id (`plain-server`'s `PLAIN_TEAM_ACCOUNT`) |
 | `PLAIN_TEAM_SECRET`, `PLAIN_TEAM_ACCOUNT_KEY_SEED`, `PLAIN_TEAM_DEVICE_KEY_SEED`, `PLAIN_TEAM_PREKEY_SEED` | Step 4 |
-| `PLAIN_TEAM_MAIL_KEY` | A new **sending-only** Resend key (Resend, API keys, permission "Sending access", domain `plainbrowser.com`) |
-| `PLAIN_TEAM_MAIL_TO` | The owner's inbox for bug reports |
+| `PLAIN_TEAM_MAIL_KEY` | A reference to `plain-server`'s Resend key, `${{plain-server.PLAIN_RESEND_API_KEY}}` (owner, 2026-12-15: no new key) |
+| `PLAIN_TEAM_MAIL_TO` | The owner's inbox for bug reports (the lead's private notes hold it; never in the repo) |
 | `PLAIN_TEAM_MAIL_DAILY` | Unset (2) on Resend's free plan; raise it after Resend Pro |
 | `PLAIN_TEAM_AI_PROVIDER`, `PLAIN_TEAM_AI_KEY` | **Required in production** (the bot does not start without them); the key is the one the owner made. `PLAIN_TEAM_AI_MODEL`: unset for the provider's default |
 | `PLAIN_TEAM_AI_CONCURRENCY`, `PLAIN_TEAM_AI_TOTAL_DAY` | Unset: 4 calls at once and 1,000 answers a day; for a launch at ten times today's caps, 12 and 5,000 (design §8.5) |

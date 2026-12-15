@@ -862,12 +862,13 @@ import Testing
         #expect(chat.entries.first { $0.id == entry.id }?.device?.choice == .shared)
         await until("the details sent") { recorder.kinds() == ["team_q", "team_device"] }
         let body = recorder.sent[1]
-        #expect(Set(body.keys) == ["t", "v", "in_reply_to", "version", "build", "ios", "model", "device", "lang"])
+        // The card's rows and nothing else: the kind of device is not a row (policy, 2026-12-15).
+        #expect(Set(body.keys) == ["t", "v", "in_reply_to", "version", "build", "ios", "model", "lang"])
         #expect(body["in_reply_to"] as? String == card.questionID)
         // Read back, the body is the card's details exactly, so its rows are the rows shown.
         let sent = TeamDeviceDetails(
             version: body["version"] as? String ?? "", build: body["build"] as? Int ?? 0, ios: body["ios"] as? String ?? "",
-            model: body["model"] as? String ?? "", device: body["device"] as? String ?? "", lang: body["lang"] as? String ?? ""
+            model: body["model"] as? String ?? "", device: card.details.device, lang: body["lang"] as? String ?? ""
         )
         #expect(sent == card.details)
         #expect(sent.rows == card.details.rows)

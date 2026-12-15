@@ -14,7 +14,9 @@ extension MessagesService {
     ///   (`PlainKeychainGroup`, `PlainAppGroup`), as for the extensions.
     /// - In a test-isolated run the Keychain is replaced by memory and the files live under
     ///   `TestIsolation`'s folder, so a UI test never touches the owner's account.
-    public static func live(bundle: Bundle = .main) -> MessagesService {
+    /// - `countdownLabelShortener`: shortens a long countdown message for its Live Activity on
+    ///   this device (the app passes Apple's on-device model); nil cuts it at a word.
+    public static func live(bundle: Bundle = .main, countdownLabelShortener: (any CountdownLabelShortening)? = nil) -> MessagesService {
         #if DEBUG
         let debug = true
         #else
@@ -36,6 +38,7 @@ extension MessagesService {
         )
         configuration.shared = shared?.files
         configuration.trustNotification = shared?.trustNotification
+        configuration.countdownLabelShortener = countdownLabelShortener
         let engine = MessagesEngine(configuration)
         return MessagesService(backend: engine)
     }

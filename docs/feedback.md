@@ -6,6 +6,23 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 - **A group read with a position can be lost on a new phone (lane `fix-queue-receipt-waits`, Codex round 1, 2026-12-15, pre-existing):** a positioned group `read` never parks for a message that is not here yet (`MessagesEngine+Apply.swift`, receipt case: `!positioned`); it relies on the reader's position to mark the message read when it comes (`markCoveredRead`). If the reader leaves the group before the message reaches a new phone from the log, the position no longer counts, the receipt's log copy is already seen, and the message can stay on Delivered there. Fix: keep the reader's last position after they leave, or park a positioned read for named messages too. Also polish from the same review: a phone offline past `messagesParkedEffectLife` (61 days) expires parked receipts before its history catch-up, and receipts for cleared messages stay parked (up to 100 copies of the evidence each) until that expiry.
 
+- **Countdowns after TestFlight b70 (owner, 2026-12-14, lane `countdown-activity-v2`):** "tapping
+  the live activity should open the messages with that thread open; if you have multiple ones set
+  then open to messages all threads and show the countdowns in the thread list. … what if there's
+  multiple countdowns in the same thread … [have a] path where if the group chat or DM already has
+  one running then you can't start a new one till that one is done. Also in the live activity put
+  the message; if it's too long use the on-device model to shorten it. And style the live activity
+  with the premium look and feel of the app." Added 2026-12-15: the Duo's outer screen (vertical
+  island) truncates the time; the lock-screen answer buttons feel like nothing was pressed (keep
+  the slow change to the new state). Built on `countdown-activity-v2`: one running countdown per
+  chat (client fold, composer, server skip), the tap opens the chat at the message (one card per
+  countdown, so never the list), the list row shows a running countdown, the card shows the
+  message (shortened on the device past 32 characters), and the restyle with the narrow-island
+  time and the press feedback.
+- **Owed captures for the countdown Live Activity (lane `countdown-activity-v2`, 2026-12-15):** the
+  Duo outer screen in light appearance is partly captured (the light shots test hung once on the
+  Duo simulator; the dark run is complete), and the matrix's `duo-inner` row was not run (Device Hub
+  could not be driven on test Mac 1). Capture both on the next run that can drive Device Hub.
 - **Gallery Delete for Me on a message that never left (lane `delete-for-me-menus`, Codex round 1, 2026-12-15, polish):** the gallery lists every stored message but unsent tombstones (`MessagesEngine+Gallery.swift`), so an own item still queued, uploading or failed gets Delete for Me in its hold menu, where the chat's menu offers Delete (failed, held) or nothing (sending). The deletion works (the row goes, its record is harmless), but the word differs from the chat's. Fix: carry the message's delivery on `ChatGalleryItem` and give those items the chat's rule.
 
 - **Queue self-test: normal teardown signals unchecked pids (lane `engine-followups`, Codex round 2, 2026-12-15, pre-existing):** `stop_all` in `scripts/lib/plain-remote-test.zsh` kills every pid in `$T/pid.*` and `pids` without checking the process is still the test's own; a job that ended long before can have its pid reused by another process. The new SIGKILL watcher checks each pid's command line names the run's folder before it signals; `stop_all` could do the same. Also: `NotificationPictureTests.aSlowFetchLeavesTheRowAsTextOnTime` still waits on `loading.value` without a bound if the loader itself loses a continuation (the time limit then reports, but the test task only ends when the gates open).

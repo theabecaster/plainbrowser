@@ -43,3 +43,8 @@ extension Signposts {
     /// Sign-out countdown cleanup from `signOutOpen` until clean (interval/event).
     public static let messagesCountdownSignOut: StaticString = "messages.countdown.signOut"
 }
+
+extension Signposts {
+    /// The on-device model shortening a countdown's message for its Live Activity.
+    public static let countdownShortLabelModel: StaticString = "messages.countdown.shortLabel"
+}

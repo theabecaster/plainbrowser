@@ -1387,6 +1387,8 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM attachment WHERE message_id = ?", arguments: [id])
         // What was kept to copy to someone the message left out goes with it.
         try db.execute(sql: "UPDATE message_exclusion SET content = NULL, delivered = 1 WHERE message_id = ?", arguments: [id])
+        // A countdown card's short text, and the words it was made from, go with the words.
+        try db.execute(sql: "UPDATE countdown SET short_label = NULL, short_label_source = NULL WHERE message_id = ?", arguments: [id])
     }
 
     /// An edit of this phone to the message made after `sentAt` that is still on its way (copies

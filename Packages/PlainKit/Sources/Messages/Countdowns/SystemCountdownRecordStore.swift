@@ -575,7 +575,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 buttons: rec.canAnswer,
                 serverMinusWallMs: offsetMs,
                 goingNames: showWords ? rec.goingNames : [],
-                isMine: rec.isMine
+                isMine: rec.isMine,
+                shortLabel: showWords ? rec.shortLabel : nil
             )
         }
         return records
@@ -627,7 +628,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 offset: offsetSec,
                 accountTag: content.accountTag.isEmpty ? nil : content.accountTag,
                 goingNames: showWords ? content.goingNames : [],
-                isMine: content.isMine
+                isMine: content.isMine,
+                shortLabel: showWords ? content.shortLabel : nil
             )
         }
         let data: Data

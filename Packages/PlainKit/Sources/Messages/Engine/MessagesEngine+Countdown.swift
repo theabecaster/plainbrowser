@@ -2767,40 +2767,117 @@ extension MessagesEngine {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return nil }
         let serverNow = serverNowMs
         let wallNow = nowMs
-        // Whether a countdown may start is the server's question, so the end goes to the wall
-        // clock by the exact offset: never the bubbles' 2 s display tolerance, which would let
-        // a phone a second ahead offer Countdown while the server still holds one running.
-        let wall: @Sendable (UInt64) -> UInt64 = { serverMs in
-            if serverMs >= serverNow { return wallNow + (serverMs - serverNow) }
-            return wallNow - min(wallNow, serverNow - serverMs)
-        }
         return (try? await store.read { db -> Date? in
             guard let row = try db.conversationRowID(conversation) else { return nil }
-            let ids = try Int64.fetchAll(
-                db,
-                sql: "SELECT message_id FROM countdown WHERE conversation_id = ? AND void = 0",
-                arguments: [row]
-            )
-            guard !ids.isEmpty else { return nil }
-            let reads = try Self.readCountdowns(
-                ids, conversationRow: row, me: own.account.uuidString, serverNowMs: serverNow, wallNowMs: wallNow, in: db
-            )
-            var latestEndServerMs: UInt64?
-            for read in reads.values {
-                if let state = read.state {
-                    if state.isRunning(now: serverNow) {
-                        latestEndServerMs = max(latestEndServerMs ?? 0, state.end)
-                    }
-                } else if read.sender == own.account, !read.unsent, !read.failed {
-                    let at = Self.estimatedServerMs(read.sentAtMs, serverNowMs: serverNow, wallNowMs: wallNow)
-                    let end = at + read.durationS * 1000
-                    if serverNow < end {
-                        latestEndServerMs = max(latestEndServerMs ?? 0, end)
-                    }
-                }
-            }
-            return latestEndServerMs.map { Date(timeIntervalSince1970: TimeInterval(wall($0)) / 1000) }
+            // Whether a countdown may start is the server's question, so the end goes to the wall
+            // clock by the exact offset: never the bubbles' 2 s display tolerance, which would let
+            // a phone a second ahead offer Countdown while the server still holds one running.
+            return try Self.runningCountdown(
+                conversationRow: row, me: own.account, serverNowMs: serverNow, wallNowMs: wallNow, exactClock: true, in: db
+            )?.end
         }).flatMap { $0 }
+    }
+
+    /// The countdown running in a chat now (one at most since 2026-12-14; the latest end if old
+    /// data holds more), with its start and end on this phone's clock and its message's client id.
+    /// The same non-void rule and fold as the bubbles (`readCountdowns`), so the list, the composer
+    /// and the chat always agree. A provisional own send (not yet accepted) counts from its
+    /// estimated server time.
+    nonisolated static func runningCountdown(
+        conversationRow row: Int64, me: ID16, serverNowMs serverNow: UInt64, wallNowMs wallNow: UInt64, exactClock: Bool = false,
+        in db: Database
+    ) throws -> RunningCountdown? {
+        let ids = try Int64.fetchAll(
+            db,
+            sql: "SELECT message_id FROM countdown WHERE conversation_id = ? AND void = 0",
+            arguments: [row]
+        )
+        guard !ids.isEmpty else { return nil }
+        let reads = try readCountdowns(ids, conversationRow: row, me: me.uuidString, serverNowMs: serverNow, wallNowMs: wallNow, in: db)
+        var best: (start: UInt64, end: UInt64, client: ID16)?
+        for read in reads.values {
+            var span: (start: UInt64, end: UInt64)?
+            if let state = read.state, let origin = read.origin {
+                if state.isRunning(now: serverNow) { span = (origin.at, state.end) }
+            } else if read.state == nil, read.sender == me, !read.unsent, !read.failed {
+                // On its way: the composer's question goes by the server's clock; the row shows
+                // exactly what its bubble shows (`countdownItem` counts from the tap).
+                let at = exactClock ? estimatedServerMs(read.sentAtMs, serverNowMs: serverNow, wallNowMs: wallNow) : read.sentAtMs
+                let end = at + read.durationS * 1000
+                if serverNow < end { span = (at, end) }
+            }
+            if let span, best.map({ span.end > $0.end }) ?? true { best = (span.start, span.end, read.client) }
+        }
+        guard let best else { return nil }
+        // For display, HTTP `Date` headers have whole-second resolution: shift to the wall clock
+        // only when the clocks really differ (beyond §13.4's 2 s), as the bubbles do, so the row
+        // and the bubble show the same digits. `exactClock` always shifts.
+        let skew = serverNow >= wallNow ? serverNow - wallNow : wallNow - serverNow
+        let shift = exactClock || skew > CountdownChoices.dueWindowMs
+        func wall(_ serverMs: UInt64) -> Date {
+            var ms = serverMs
+            if shift {
+                ms = serverMs >= serverNow ? wallNow + (serverMs - serverNow) : wallNow - min(wallNow, serverNow - serverMs)
+            }
+            return Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+        }
+        return RunningCountdown(messageID: best.client.uuidString, start: wall(best.start), end: wall(best.end))
+    }
+}
+
+/// A long countdown message waiting for its short Live Activity text.
+struct CountdownShortLabelRequest: Hashable, Sendable {
+    var sender: String
+    var client: String
+    var label: String
+}
+
+extension MessagesEngine {
+    /// Makes the short Live Activity text for long countdown messages (owner, 2026-12-14), off
+    /// the main thread, on this device's model, once per message and words. The answer is kept
+    /// with the countdown (`countdown.short_label`), then a countdown pass redraws the card from
+    /// the rewritten record. With no shortener, or a model that is unavailable or answers badly,
+    /// nothing is stored and the card keeps the text cut at a word.
+    func requestCountdownShortLabels(_ requests: [CountdownShortLabelRequest]) {
+        guard let shortener = config.countdownLabelShortener, let store else { return }
+        for request in requests {
+            let id = "\(request.sender)/\(request.client)"
+            guard countdownShortLabelsInFlight.insert(id).inserted else { continue }
+            Task.detached(priority: .utility) { [weak self] in
+                let max = CountdownCardLabel.max
+                let answer = await shortener.shorten(request.label, maxCharacters: max)
+                let short = CountdownCardLabel.validated(answer, for: request.label, max: max)
+                // The attempt is kept even when the answer is unusable (the model unavailable, too
+                // long, refused): these words are not asked again, and the card keeps the cut. Only
+                // for a message still shown: an unsend meanwhile wiped the words, so nothing of
+                // them is written back.
+                var stored = false
+                if let client = ID16(uuidString: request.client) {
+                    stored = (try? await store.write { db -> Bool in
+                        try db.execute(
+                            sql: """
+                                UPDATE countdown SET short_label = ?, short_label_source = ?
+                                WHERE client_id = ? AND upper(sender_account) = upper(?)
+                                  AND message_id IN (SELECT id FROM message WHERE state != ?)
+                                """,
+                            arguments: [short, request.label, client.bytes, request.sender, StoredMessageState.unsent.rawValue]
+                        )
+                        return db.changesCount > 0
+                    }) ?? false
+                }
+                await self?.finishCountdownShortLabel(id, stored: stored && short != nil)
+            }
+        }
+    }
+
+    #if DEBUG
+    var countdownShortLabelsInFlightForTest: Bool { !countdownShortLabelsInFlight.isEmpty }
+    #endif
+
+    private func finishCountdownShortLabel(_ id: String, stored: Bool) async {
+        countdownShortLabelsInFlight.remove(id)
+        guard stored else { return }
+        await countdownEffectsRunner?.schedulePass()
     }
 }
 

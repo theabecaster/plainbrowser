@@ -223,6 +223,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         let storeReadFailed = rawStoreResult == nil
         let storeResult = rawStoreResult ?? StoreReadResult()
         hooks.replaceHidden(from: storeResult.foldsByKey)
+        if !storeResult.shortLabelRequests.isEmpty {
+            await engine.requestCountdownShortLabels(storeResult.shortLabelRequests)
+        }
 
         if let sampledServerNow, storeResult.hasUnstampedKnown || storeResult.hasExpiredKnown {
             try? await CountdownLocalStore.stampAndPruneKnown(nowMs: sampledServerNow, in: store)
@@ -553,6 +556,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         var hasUnstampedKnown: Bool = false
         var hasExpiredKnown: Bool = false
         var nextRetentionBoundaryMs: UInt64? = nil
+        /// Long countdown messages that have no short card text for their current words yet.
+        var shortLabelRequests: [CountdownShortLabelRequest] = []
     }
 
     private nonisolated static func readStoreSnapshot(
@@ -866,6 +871,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         }()
 
         var foldsByKey: [String: CountdownFoldSnapshot] = [:]
+        var shortLabelRequests: [CountdownShortLabelRequest] = []
         for c in conversations {
             let convRow: Int64 = c["id"]
             let convServerIDString: String = c["server_id"]
@@ -949,8 +955,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                     db,
                     sql: """
                         SELECT m.body, m.kind, m.card_title, a.handle, a.display_name,
-                          EXISTS (SELECT 1 FROM block b WHERE b.account_id = a.account_id) AS blocked
-                        FROM message m JOIN contact a ON a.id = m.author_id
+                          EXISTS (SELECT 1 FROM block b WHERE b.account_id = a.account_id) AS blocked,
+                          d.short_label, d.short_label_source
+                        FROM message m JOIN contact a ON a.id = m.author_id LEFT JOIN countdown d ON d.message_id = m.id
                         WHERE m.id = ?
                         """,
                     arguments: [messageID]
@@ -960,6 +967,24 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 let isMine = read.sender == ownAccount
                 let title = isGroup ? (groupTitle ?? senderName) : (isMine ? (peerName ?? CountdownWords.countdown) : senderName)
                 let label = MessagesEngine.countdownLabel(body: m["body"], cardTitle: m["card_title"], line: read.line)
+                // The card's words when the message is too long for it (owner, 2026-12-14): the
+                // model's short text made for these very words, else the words cut at a word while
+                // the model is asked (only for a countdown that can still show a card).
+                var shortLabel: String?
+                if CountdownCardLabel.needsShortening(label) {
+                    if (m["short_label_source"] as String?) == label {
+                        // Asked before for these words: the model's text, or the cut if it had none.
+                        shortLabel = (m["short_label"] as String?) ?? CountdownCardLabel.truncate(label)
+                    } else {
+                        shortLabel = CountdownCardLabel.truncate(label)
+                        // Only a countdown that still runs can show a card worth the model's time.
+                        if state.terminal == nil, let now = sampledServerNow, now < state.end {
+                            shortLabelRequests.append(CountdownShortLabelRequest(
+                                sender: read.sender.uuidString, client: read.client.uuidString, label: label
+                            ))
+                        }
+                    }
+                }
                 let isHidden = hiddenMarks.contains("\(convServerIDString)/\(read.client.uuidString)")
                     || (hidesMedia && (m["kind"] as Int64) == StoredMessageKind.card.rawValue)
                 let senderBlocked = (m["blocked"] as Int64) == 1
@@ -1019,6 +1044,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                     historyIncomplete: false,
                     orderState: orderState
                 )
+                foldsByKey[read.key]?.shortLabel = shortLabel
             }
 
             // Void countdowns (stored while conversation was a request; §1.2): exposed with
@@ -1113,7 +1139,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             dbNextLcFloor: dbNextLcFloor,
             hasUnstampedKnown: hasUnstampedKnown,
             hasExpiredKnown: hasExpiredKnown,
-            nextRetentionBoundaryMs: nextRetentionBoundaryMs
+            nextRetentionBoundaryMs: nextRetentionBoundaryMs,
+            shortLabelRequests: shortLabelRequests
         )
     }
 }

@@ -426,3 +426,48 @@ read 2026-12-15), for the countdown card's short label (countdown-activity-v2):
   session stops answering (make a new one).
 - Plain already uses the on-device model only (`FoundationTitleWriter`, "Short tab titles"
   above); the countdown shortener follows it and falls back to plain truncation.
+
+## Press feedback on a Live Activity's buttons (checked 2026-12-15)
+
+Owner, 2026-12-15: "the tap itself feels like nothing was pressed"; keep the slow change after.
+Apple's SwiftUI documentation (read 2026-12-15 via Context7):
+
+- **`invalidatableContent(_:)`**: "In an interactive widget a view is invalidated from the moment
+  the user interacts with a control on the widget to the moment when a new timeline update has
+  been presented"; the view changes its look while `invalidated` is in the environment. It marks
+  content as pending; it is not a press.
+- **`ButtonStyleConfiguration.isPressed`** exists on iOS 13+; a `ButtonStyle` is the documented
+  way to draw a press. Apple's documentation does not say whether a Live Activity's archived view
+  draws `isPressed` at touch-down. UNVERIFIED: settled by the device run on the test iPhone.
+- **Haptics:** no ActivityKit or WidgetKit API for a haptic from a card or its
+  `LiveActivityIntent` was found. UNVERIFIED whether the system plays its own tap haptic on a Lock
+  Screen button; settled on the device.
+- Plain's card: a `ButtonStyle` that sinks the capsule to 94% and deepens its fill while pressed
+  (`FixedChoices.messagesCountdownCardPressScale`, `…PressSeconds`), then the existing slower
+  change to the chosen state.
+
+## The system's timer text: what it can draw (checked 2026-12-15, macOS 27.2 SDK)
+
+Printed from `SystemFormatStyle` itself (`format(_:)` on a 1 h 4 min 56 s countdown), the only
+way a Live Activity's time moves with no update:
+
+- `.timer(countingDownIn:)` (and `Text(timerInterval:)`): the time pattern, always with seconds:
+  "1:04:56"; `showsHours: false` lets minutes run past 60: "64:56".
+- `maxPrecision: .seconds(60)` (or `.seconds(3600)`) switches to spelled units with no seconds:
+  "1 hour, 4 minutes", "1 hour"; with `showsHours: false`, "64 minutes".
+- `.offset(to:allowedFields: [.hour, .minute], maxFieldCount: 2)`: "1 hour, 4 minutes" too.
+- There is no "1h" / "04m" form, and a view cannot change format by itself when the time crosses
+  an hour: it keeps the format it was drawn with until the app or a push redraws it.
+
+## A Live Activity that renders blank on a device (checked 2026-12-15, iPhone 14 Pro, iOS 27.2)
+
+- `.fixedSize()` on `Text(timerInterval:)` inside the Lock Screen view made the whole card draw
+  as an empty background on the device (the Dynamic Island views of the same activity drew), while
+  the simulator drew it correctly. The system's timer text reaches for all the width it can; fixed
+  at its ideal size it appears to overflow what the Lock Screen allows, and the system then draws
+  nothing. Sizing the time by a hidden template of its widest form ("0:00:00") with the timer
+  overlaid draws correctly on both.
+- `GeometryReader` and `ViewThatFits` in the compact trailing region on a narrow island (the
+  iPhone Duo's outer screen, simulator) left the island empty or cut the time; a fixed size with
+  `minimumScaleFactor` draws it whole.
+- Device checks of a card's look are not optional: a simulator can draw a card a device will not.

@@ -1400,7 +1400,13 @@ public final class MessagesFixtureModel: MessagesUIModel {
         mutate(&history[conversation]![index])
         let after = Self.isHiddenOrQuotesHidden(history[conversation]![index])
         if before != after { updateHiddenHint(for: conversation, index: index, becameHidden: after) }
-        if index == (history[conversation]?.count ?? 0) - 1 { refreshSummary(conversation) }
+        if index == (history[conversation]?.count ?? 0) - 1 {
+            refreshSummary(conversation)
+        } else {
+            // A countdown further up (+5 Min, Cancel) still changes the row.
+            let countdown = rowCountdown(conversation)
+            if conversations.first(where: { $0.id == conversation })?.countdown != countdown { update(conversation) { $0.countdown = countdown } }
+        }
         // An open gallery reads the change (a download, a Hide).
         galleryRevisions[conversation, default: 0] += 1
     }
@@ -1410,6 +1416,15 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     /// The list's row follows the conversation's last message.
+    /// The row's countdown: the running one with the latest end, as the engine reads it.
+    private func rowCountdown(_ conversation: UUID) -> ChatRowCountdown? {
+        let now = Date()
+        return (history[conversation] ?? [])
+            .compactMap { m in m.countdown.flatMap { $0.isRunning(at: now) ? (m.id, $0) : nil } }
+            .max { $0.1.end < $1.1.end }
+            .map { ChatRowCountdown(messageID: $0.0, start: $0.1.start, end: $0.1.end) }
+    }
+
     private func refreshSummary(_ conversation: UUID) {
         guard let last = history[conversation]?.last(where: { $0.kind != .notice }) else {
             return update(conversation) {
@@ -1425,6 +1440,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             summary.hiddenMessageIDs = self.windows[conversation] == nil && self.hiddenHint[conversation] == false
                 ? []
                 : Set((self.history[conversation] ?? []).filter(\.isHidden).map(\.id))
+            summary.countdown = self.rowCountdown(conversation)
         }
         // The conversation with the newest message leads the list.
         conversations.sort { $0.date > $1.date }
@@ -1905,6 +1921,7 @@ extension MessagesFixtureModel {
             date: last?.date ?? now, unreadCount: unread, mutedUntil: mutedUntil, isPinned: pinned,
             isWaitingToSend: last?.delivery == .sending, hasFailed: last?.delivery == .failed
         ))
+        if let countdown = rowCountdown(id) { update(id) { $0.countdown = countdown } }
     }
 
     /// The made-up posts: a reel, a YouTube video, a TikTok, an X post with no picture, a link

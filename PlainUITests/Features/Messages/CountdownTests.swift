@@ -162,10 +162,7 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(answerMenu.waitFor(timeout: 5), "Ana's countdown menu offers answers")
         pause(1)
         shot("countdown-3-answer-menu")
-        for dy in [0.12, 0.3, 0.2] where answerMenu.exists {
-            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
-            _ = answerMenu.waitForNonExistence(timeout: 3)
-        }
+        dismissMenu(answerMenu, in: app)
         XCTAssertTrue(answerMenu.waitForNonExistence(timeout: 3), "the answer menu closes")
 
         // Answer via the In capsule.
@@ -173,6 +170,11 @@ final class CountdownTests: XCTestCase {
         capsule.tap()
         XCTAssertTrue(capsule.waitForNonExistence(timeout: 5), "the capsules go once answered")
         XCTAssertTrue(bubble(saying: "Squads in 10", and: "Your answer: I'm In", in: app).waitFor(timeout: 5), "the user's answer shows")
+        let reacted = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ AND (label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@)",
+            "Squads in 10", "❤️", "👍", "👎", "😆", "😮", "😢"
+        )).firstMatch
+        XCTAssertFalse(reacted.exists, "the answer adds no reaction")
         pause(1)
         shot("countdown-4-answered")
 
@@ -205,10 +207,7 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(ten.waitFor(timeout: 5), "holding Send offers the countdown presets")
         pause(1)
         shot("countdown-6-start-menu")
-        for dy in [0.15, 0.3, 0.2] where ten.exists {
-            history.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: dy)).tap()
-            _ = ten.waitForNonExistence(timeout: 3)
-        }
+        dismissMenu(ten, in: app)
         XCTAssertTrue(ten.waitForNonExistence(timeout: 3), "the start menu closes without sending")
     }
 
@@ -276,6 +275,19 @@ final class CountdownTests: XCTestCase {
             attachment.name = "\(name)\(suffix)"
             attachment.lifetime = .keepAlways
             add(attachment)
+        }
+    }
+
+    /// Dismisses a long-press menu by tapping the navigation bar's title area (never inside the
+    /// menu or its reaction row), falling back to the top 3% of the window when no bar is present.
+    private func dismissMenu(_ item: XCUIElement, in app: XCUIApplication) {
+        let navBar = app.navigationBars.firstMatch
+        let target: XCUICoordinate = navBar.exists
+            ? navBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            : app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03))
+        for _ in 0..<3 where item.exists {
+            target.tap()
+            _ = item.waitForNonExistence(timeout: 3)
         }
     }
 

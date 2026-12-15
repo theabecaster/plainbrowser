@@ -17366,7 +17366,7 @@ running with the new values".
 - **Deploy overlap:** while the previous server build still serves next to this one, a job of a
   moved countdown that the old build runs sends no `"k"`, and the card points at the replaced
   countdown again. Where Plain runs, A's record shows B within the wait above, so words, tap and
-  buttons stay B's; past it, or where Plain does not run, the card shows the replaced message with
-  the new time until B's next push. Deploy-time only; not gated, since nothing tells the server
+  buttons stay B's, and past it Plain ends the card; where Plain does not run, the card shows the
+  replaced message with the new time until B's next push. Deploy-time only; not gated, since nothing tells the server
   which build runs a job.
 

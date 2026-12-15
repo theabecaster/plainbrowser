@@ -1955,7 +1955,7 @@ func TestCountdownOneRunningPerConversation(t *testing.T) {
 		if r1.Status != http.StatusOK || r1.Body["countdown"] != "accepted" {
 			t.Fatalf("first start: %d %s", r1.Status, r1.Raw)
 		}
-		// 100 µs before the end in microseconds, the end's own millisecond.
+		// 800 µs before the end in microseconds, inside the end's own millisecond.
 		e.clock.Set(base.Add(600*time.Second + 100*time.Microsecond))
 		k2, r2 := e.sendCountdownBundle(conv, memHash, bob, []*cdUser{alice}, 600)
 		if r2.Status != http.StatusOK {

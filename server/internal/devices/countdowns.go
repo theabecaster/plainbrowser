@@ -612,14 +612,15 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	// at.UnixMilli()), and their fold decides which countdowns are real at
 	// that precision. So both checks below compare at milliseconds too, or a
 	// start within the same millisecond as an end would be judged one way here
-	// and the other way on every phone.
+	// and the other way on every phone. "Its millisecond is after nowMs" is
+	// written as ">= nowMs + 1 ms" so the columns stay plain for their indexes.
 	nowMs := now.Truncate(time.Millisecond)
 	// The phones' own per-chat cap (§13.1, R12): a fifth countdown in an hour
 	// is void everywhere (still bounds start/Cancel/start loops).
 	var inChat int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM countdown_starts WHERE sender = $1 AND conversation_id = $2
-		AND date_trunc('milliseconds', at) > $3`,
-		sender, c.ID, nowMs.Add(-time.Hour)).Scan(&inChat); err != nil {
+		AND at >= $3`,
+		sender, c.ID, nowMs.Add(-time.Hour+time.Millisecond)).Scan(&inChat); err != nil {
 		return nil, "", err
 	}
 	if inChat >= countdowns.StartsPerChatHour {
@@ -633,7 +634,7 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	// conversation's lock (bundles.go), which serializes them. FOR UPDATE then
 	// keeps a running row from changing under this check (lock order step 5).
 	rows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE conversation_id = $1 AND state = 'running'
-		AND date_trunc('milliseconds', ends_at) > $2 ORDER BY key FOR UPDATE`, c.ID, nowMs)
+		AND ends_at >= $2 ORDER BY key FOR UPDATE`, c.ID, nowMs.Add(time.Millisecond))
 	if err != nil {
 		return nil, "", err
 	}

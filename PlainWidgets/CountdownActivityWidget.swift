@@ -204,21 +204,29 @@ private struct CountdownTime: View {
         let now = Date()
         let end = state.wallEnd(for: record)
         let lagoon = CountdownColors.lagoon(onIsland: true, dark: true)
-        return GeometryReader { box in
-            // A monospaced digit is about 0.6 of the font's size wide; the colon a little less.
-            let size = max(8, box.size.width / (CGFloat(CountdownCardStyle.narrowIslandCharacters) * 0.6))
-            Group {
-                if state.z == 1 || end <= now {
-                    Text(String(localized: "Now")).foregroundStyle(CountdownColors.coral)
-                } else {
-                    Text(timerInterval: now...end, countsDown: true, showsHours: false).foregroundStyle(lagoon)
-                }
+        let running = !(state.z == 1 || end <= now)
+        // The largest size whose widest time fits the column wins (`ViewThatFits` measures the
+        // hidden template, never the moving timer), so the digits never jump or cut.
+        let template = String(repeating: "0", count: CountdownCardStyle.narrowIslandCharacters - 3) + ":00"
+        return ViewThatFits(in: .horizontal) {
+            ForEach([17, 15, 13, 11, 9], id: \.self) { size in
+                Text(template)
+                    .font(.system(size: CGFloat(size), weight: .semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .hidden()
+                    .overlay {
+                        Group {
+                            if running {
+                                Text(timerInterval: now...end, countsDown: true, showsHours: false).foregroundStyle(lagoon)
+                            } else {
+                                Text(String(localized: "Now")).foregroundStyle(CountdownColors.coral)
+                            }
+                        }
+                        .font(.system(size: CGFloat(size), weight: .semibold).monospacedDigit())
+                        .lineLimit(1)
+                        .multilineTextAlignment(.center)
+                    }
             }
-            .font(.system(size: size, weight: .semibold).monospacedDigit())
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .multilineTextAlignment(.center)
-            .frame(width: box.size.width, height: box.size.height, alignment: .center)
         }
     }
 

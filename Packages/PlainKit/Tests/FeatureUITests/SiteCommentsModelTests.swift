@@ -584,6 +584,160 @@ import Testing
         model.close()
     }
 
+    /// Owner, 2026-12-12: comment drafts clear on account switch. Another account never sees
+    /// the words in the field.
+    @Test func aDraftGoesWhenAnotherAccountSignsIn() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        let model = model(client, account: .signedIn(handle: "ana", hasConversations: false))
+        await model.load()
+        model.draft = "half a thought"
+        #expect(model.charactersLeft < FixedChoices.commentBodyLimit)
+        model.accountChanged(.signedIn(handle: "bob", hasConversations: false))
+        #expect(model.draft == "")
+        #expect(model.charactersLeft == FixedChoices.commentBodyLimit)
+        model.close()
+    }
+
+    /// Signed out between the two accounts: the words still never reach the second one.
+    @Test func aDraftGoesWhenAnotherAccountSignsInAfterASignOut() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        let model = model(client, account: .signedIn(handle: "ana", hasConversations: false))
+        await model.load()
+        model.draft = "half a thought"
+        model.accountChanged(.signedOut)
+        model.accountChanged(.settingUp)
+        model.accountChanged(.signedIn(handle: "bob", hasConversations: false))
+        #expect(model.draft == "")
+        model.close()
+    }
+
+    /// The same person keeps the words: signing in to post them, a session that ended and came
+    /// back, setting up, a ban, or another letter case of the handle.
+    @Test func aDraftStaysWithTheSamePerson() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        let model = model(client, account: .signedOut)
+        await model.load()
+        model.draft = "written signed out"
+        model.accountChanged(.signedIn(handle: "ana", hasConversations: false))
+        #expect(model.draft == "written signed out")
+        model.accountChanged(.signedIn(handle: "Ana", hasConversations: true))
+        model.accountChanged(.settingUp)
+        model.accountChanged(.banned(rule: nil))
+        model.accountChanged(.signedOut)
+        model.accountChanged(.signedIn(handle: "ana", hasConversations: true))
+        #expect(model.draft == "written signed out")
+        model.close()
+    }
+
+    /// A's post refused after B signed in: A's words never come back into B's field.
+    @Test func aRefusedPostNeverGivesItsWordsToTheNextAccount() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.postFailure = .offline
+        let started = ReadGate(), hold = ReadGate()
+        client.postStarted = started
+        client.postHold = hold
+        let model = model(client, account: .signedIn(handle: "ana", hasConversations: false))
+        await model.load()
+        model.draft = "for ana only"
+        model.post()
+        await started.wait()
+        model.accountChanged(.signedIn(handle: "bob", hasConversations: false))
+        await hold.open()
+        await until { !model.isPosting }
+        #expect(model.draft == "")
+        model.close()
+    }
+
+    @Test func theDraftOwnerChangesOnlyForAnotherHandle() {
+        var owner = SiteCommentDraftOwner(.signedOut)
+        #expect(owner.follow(.signedIn(handle: "ana", hasConversations: false)) == false)
+        #expect(owner.follow(.signedIn(handle: "ANA", hasConversations: true)) == false)
+        #expect(owner.follow(.settingUp) == false)
+        #expect(owner.follow(.banned(rule: nil)) == false)
+        #expect(owner.follow(.signedOut) == false)
+        #expect(owner.follow(.signedIn(handle: "bob", hasConversations: false)) == true)
+        #expect(owner.handle == "bob")
+    }
+
+    /// Drafts kept per host while the sheet is closed: a different account signing in drops
+    /// every host's, the same person keeps them.
+    @Test func keptDraftsBelongToTheAccountThatWroteThem() {
+        var kept = SiteCommentKeptDrafts()
+        let ana = SiteCommentsAccount.signedIn(handle: "ana", hasConversations: false)
+        let bob = SiteCommentsAccount.signedIn(handle: "bob", hasConversations: false)
+        let anas = SiteCommentDraftOwner(ana)
+        kept.keep("one", for: "a.com", owner: anas)
+        kept.keep("two", for: "b.com", owner: anas)
+        #expect(kept.draft(for: "a.com", as: ana).text == "one")
+        #expect(kept.draft(for: "b.com", as: .settingUp).text == "two")
+        #expect(kept.draft(for: "b.com", as: .settingUp).owner == anas, "the model must know whose words it opens with")
+        #expect(kept.draft(for: "a.com", as: bob).text == "")
+        #expect(kept.draft(for: "b.com", as: ana).text == "")
+        // An empty draft forgets the host's.
+        kept.keep("three", for: "a.com", owner: anas)
+        kept.keep("", for: "a.com", owner: anas)
+        #expect(kept.draft(for: "a.com", as: ana).text == "")
+    }
+
+    /// Codex r1: A keeps a draft and signs out; whoever opens the sheet signed out (B may have
+    /// signed in and out meanwhile, unseen while the sheet was closed) never sees it.
+    @Test func keptDraftsGoWhenTheSheetOpensSignedOut() {
+        var kept = SiteCommentKeptDrafts()
+        let ana = SiteCommentsAccount.signedIn(handle: "ana", hasConversations: false)
+        kept.keep("for ana", for: "a.com", owner: SiteCommentDraftOwner(ana))
+        #expect(kept.draft(for: "a.com", as: .signedOut).text == "")
+        #expect(kept.draft(for: "a.com", as: ana).text == "")
+        // Words written signed out stay for whoever signs in.
+        kept.keep("anyone's", for: "a.com", owner: SiteCommentDraftOwner(.signedOut))
+        #expect(kept.draft(for: "a.com", as: .signedOut).text == "anyone's")
+        #expect(kept.draft(for: "a.com", as: ana).text == "anyone's")
+    }
+
+    /// Codex r2: two hosts' drafts written signed out; one sheet open while A signs in, then
+    /// closed: the other host's words stay too (they go with whoever signs in).
+    @Test func signingInWithOneSheetOpenKeepsTheOtherHostsSignedOutDraft() {
+        var kept = SiteCommentKeptDrafts()
+        let ana = SiteCommentsAccount.signedIn(handle: "ana", hasConversations: false)
+        let nobody = SiteCommentDraftOwner(.signedOut)
+        kept.keep("first", for: "a.com", owner: nobody)
+        kept.keep("second", for: "b.com", owner: nobody)
+        kept.keep("first, signed in", for: "a.com", owner: SiteCommentDraftOwner(ana))
+        #expect(kept.draft(for: "b.com", as: ana).text == "second")
+    }
+
+    /// Codex r1: opened signed out, A signs in and writes, signs out, and the sheet closes: the
+    /// kept draft is still A's, so B never gets it.
+    @Test func aDraftKeptAfterASignOutIsStillItsWritersWords() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        let model = model(client, account: .signedOut)
+        await model.load()
+        model.accountChanged(.signedIn(handle: "ana", hasConversations: false))
+        model.draft = "for ana only"
+        model.accountChanged(.signedOut)
+        #expect(model.draft == "for ana only")
+        model.close()
+        var kept = SiteCommentKeptDrafts()
+        kept.keep(model.draft, for: "nytimes.com", owner: model.draftOwner)
+        #expect(kept.draft(for: "nytimes.com", as: .signedIn(handle: "bob", hasConversations: false)).text == "")
+    }
+
+    /// A model opened with a kept draft knows whose words they are, whatever the account at open.
+    @Test func aModelOpenedWithAKeptDraftKnowsItsWriter() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        let owner = SiteCommentDraftOwner(.signedIn(handle: "ana", hasConversations: false))
+        let model = SiteCommentsModel(host: "nytimes.com", account: .settingUp, client: client, draft: "for ana only", draftOwner: owner)
+        await model.load()
+        model.accountChanged(.signedIn(handle: "bob", hasConversations: false))
+        #expect(model.draft == "")
+        model.close()
+    }
+
     @Test func aSessionThatEndedOffersSignIn() async {
         let client = Client()
         client.pages = [nil: SiteCommentsPage(comments: [ana])]

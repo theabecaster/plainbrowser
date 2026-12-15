@@ -3002,6 +3002,25 @@ public enum CountdownChoices {
     /// lock timeout (`CountdownEffectLock.Failure.timedOut`, `journal.lock`, `record.lock`, or
     /// effects store lock) once the contending holder releases the lock (F9).
     public static let lockTimeoutRetryBackoff: [TimeInterval] = [0.1, 0.25, 0.5, 1, 2, 5, 15, 30]
+    /// Maximum UTF-8 byte length of a single account-tag or countdown-key filename component in
+    /// `nse/verify/<tag>.<key>.json` and `nse/marks/<tag>.<key>`, keeping every combined file name
+    /// well below the 255-byte filesystem component limit.
+    public static let nseMaxNameComponentBytes: Int = 100
+    /// Maximum time the Notification Service Extension waits for a countdown's shared effect lock
+    /// before removing without it (§13.3): the extension has about 30 s for the whole push (fetch,
+    /// picture, this); Plain holds a key's lock only around one add, so 5 s covers it and leaves
+    /// the rest of the budget.
+    public static let nseEffectLockDeadlineMs: UInt64 = 5_000
+    /// Minimum age (ms) before a leftover `.tmp.*` file in `nse/verify/` or `nse/marks/` is treated
+    /// as orphaned by a crash and deleted during sweep or scoped cleanup: 60 s is far longer than a
+    /// single atomic write-and-rename while still reclaiming crashed writes promptly. Sign Out
+    /// uses the same age, so it never unlinks a write the extension has in flight.
+    public static let nseTempFileMaxAgeMs: UInt64 = 60_000
+    /// How old another account's NSE record or mark must be before the sweep deletes it. Such files
+    /// are left when the extension writes a mark just after a Sign Out; an account that signed in
+    /// during the sweep writes fresh ones, and a minute is far longer than that race while still
+    /// clearing the leftovers at the next pass.
+    public static let nseForeignFileMinAgeMs: UInt64 = 60_000
 }
 
 /// Result of draining one head entry from `CountdownIntakeJournal` into SQLite.

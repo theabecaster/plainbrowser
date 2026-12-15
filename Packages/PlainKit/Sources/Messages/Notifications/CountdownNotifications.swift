@@ -3,7 +3,7 @@ import MessagesCore
 import UserNotifications
 
 /// Countdowns in notifications (docs/research/chat-timer-plan.md §5.2, §13.3, §14.8): the answer
-/// buttons on a countdown's row, the reminder at zero, and the extension's remove-only rule.
+/// buttons on a countdown's row, the reminder at zero, and the extension's row decoration.
 public enum CountdownNotifications {
     /// A countdown message's row: In, Late, Can't, which answer without opening Plain (`options: []`,
     /// as Reply: usable on a locked phone, D7).
@@ -17,8 +17,8 @@ public enum CountdownNotifications {
     public static let nudgeAction = "countdown.nudge"
     /// The reminder's identifier: one per countdown, so scheduling twice replaces it.
     public static let reminderPrefix = "countdown."
-    /// `userInfo` keys: the message's client id on a countdown's row; on a reminder, what the
-    /// extension checks before it removes one (§14.8 R1).
+    /// `userInfo` keys: the message's client id on a countdown's row, and reminder metadata kept
+    /// on local reminder requests (`SystemNotificationCenter`).
     public static let messageKey = "plain.m"
     public static let keyKey = "plain.k"
     public static let senderKey = "plain.s"
@@ -108,33 +108,6 @@ public enum CountdownNotifications {
         } else if c.categoryIdentifier == category {
             c.categoryIdentifier = ""
         }
-    }
-
-    /// Pending reminders the extension may remove for this push (§14.8 R1): a valid cancel of the
-    /// reminder's own countdown, or a newer countdown of the same sender in the same chat, each
-    /// only when the reminder's stored sender, chat, `seq` and end agree. Never adds or moves one.
-    static func removals(for plan: NotificationPlan, pending: [UNNotificationRequest], nowMs: UInt64) -> [String] {
-        guard let countdown = plan.countdown, let conversation = plan.conversation?.uuidString else { return [] }
-        var out = [String]()
-        for request in pending where request.identifier.hasPrefix(reminderPrefix) {
-            let info = request.content.userInfo
-            guard info[NotificationChoices.conversationKey] as? String == conversation, let sender = info[senderKey] as? String,
-                  let storedSeq = (info[seqKey] as? NSNumber)?.uint64Value, info[endKey] is NSNumber,
-                  let key = info[keyKey] as? String,
-                  // The extension has no server time. The reminder's own fire date is the end the
-                  // app set from server time on this phone's clock: a change that lands before it
-                  // was accepted (`at` ≤ its arrival) before the end, within the app's clock sample.
-                  let fires = (request.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate(),
-                  Double(nowMs) / 1000 < fires.timeIntervalSince1970
-            else { continue }
-            switch countdown {
-            case .change(let target, let by, let seq, let isCancel):
-                if isCancel, key == target, by.uuidString == sender, seq > storedSeq { out.append(request.identifier) }
-            case .countdown(let newKey, _, _, let by, let seq):
-                if newKey != key, by.uuidString == sender, seq > storedSeq { out.append(request.identifier) }
-            }
-        }
-        return out
     }
 }
 

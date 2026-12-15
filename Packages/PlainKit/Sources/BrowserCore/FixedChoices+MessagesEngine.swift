@@ -94,6 +94,11 @@ extension FixedChoices {
     /// tries over about 15 minutes instead of one every 15 s for ever (battery). After the last,
     /// history waits until the app comes back to the foreground.
     public static let messagesHistoryRetryBackoff: [TimeInterval] = [15, 30, 60, 120, 240, 480]
+    /// The waits before each new try of a history read the server refused as too many (429), each
+    /// at least the server's own `retry_after_s`. A phone held at the limit costs a few reads over
+    /// about 15 minutes instead of one per connect and stream event; after the last, reads wait
+    /// for one that gets through or for the foreground. Uploads are never held by it.
+    public static let messagesHistoryReadLimitBackoff: [TimeInterval] = [30, 60, 120, 240, 480]
     /// Maximum encoded size of records sent in one history upload (`POST /v1/history/records`).
     /// The server takes at most 4 MiB per history upload (`historyBodyLimit`), and records are
     /// base64 in JSON; 3 MiB of encoded records leaves room for the JSON around them.

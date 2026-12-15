@@ -172,6 +172,97 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(bubble(saying: "On in 1 min", and: "Countdown", in: app).waitFor(timeout: 10), "the second countdown message is visible")
     }
 
+    /// The matrix capture of the countdown states: running, ended and Now, the answer menu,
+    /// answered, cancelled, and the composer's start menu.
+    func testCaptureCountdownStates() throws {
+        let app = launch()
+        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
+            .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
+        let capsule = app.descendants(matching: .any)["chat.countdown.answer.in"].firstMatch
+        XCTAssertTrue(capsule.waitFor(timeout: 10), "Ana's countdown offers In")
+        XCTAssertTrue(bubble(saying: "Squads in 10", and: "minutes left", in: app).waitFor(timeout: 5), "Ana's running countdown is in view")
+        pause(1)
+        shot("countdown-1-running")
+
+        // Scroll up to the ended record and the Now bubble, then return to the bottom.
+        let ended = bubble(saying: "Rocket League at 9", and: "Countdown ended", in: app)
+        for _ in 0..<6 where !(ended.exists && ended.isHittable) {
+            history.swipeDown()
+            pause(0.5)
+        }
+        XCTAssertTrue(ended.waitFor(timeout: 5), "the ended countdown record is in view")
+        XCTAssertTrue(bubble(saying: "Round two?", and: "Countdown, now", in: app).waitFor(timeout: 5), "the Now countdown is in view")
+        pause(1)
+        shot("countdown-2-ended-and-now")
+
+        let jump = app.descendants(matching: .any)["chat.jump"].firstMatch
+        if jump.exists, jump.isHittable {
+            jump.tap()
+            pause(0.5)
+        }
+        for _ in 0..<6 where !(capsule.exists && capsule.isHittable) {
+            history.swipeUp()
+            pause(0.5)
+        }
+        XCTAssertTrue(capsule.waitFor(timeout: 5), "back at the bottom with Ana's countdown")
+
+        // Long-press Ana's countdown bubble to show its answer menu, then answer through the menu.
+        let ana = bubble(saying: "Squads in 10", and: "Countdown", in: app)
+        XCTAssertTrue(ana.waitFor(timeout: 5), "Ana's countdown bubble is ready")
+        ana.press(forDuration: 1.0)
+        let answerMenu = app.buttons["chat.menu.countdown.in"].firstMatch
+        XCTAssertTrue(answerMenu.waitFor(timeout: 5), "Ana's countdown menu offers answers")
+        pause(1)
+        shot("countdown-3-answer-menu")
+        answerMenu.tap()
+
+        // The answer through the menu dismisses the capsules and adds no reaction.
+        XCTAssertTrue(capsule.waitForNonExistence(timeout: 5), "the capsules go once answered")
+        XCTAssertTrue(bubble(saying: "Squads in 10", and: "Your answer: I'm In", in: app).waitFor(timeout: 5), "the user's answer shows")
+        let reacted = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ AND (label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@)",
+            "Squads in 10", "❤️", "👍", "👎", "😆", "😮", "😢"
+        )).firstMatch
+        XCTAssertFalse(reacted.exists, "the answer adds no reaction")
+        pause(1)
+        shot("countdown-4-answered")
+
+        // Long-press the user's own running countdown and cancel it.
+        let own = bubble(saying: "I'm on", and: "Countdown", in: app)
+        for _ in 0..<4 where !(own.exists && own.isHittable) {
+            history.swipeDown()
+            pause(0.5)
+        }
+        XCTAssertTrue(own.waitFor(timeout: 5), "the user's running countdown is in view")
+        own.press(forDuration: 1.0)
+        let cancel = app.buttons["chat.menu.countdown.cancel"].firstMatch
+        XCTAssertTrue(cancel.waitFor(timeout: 5), "Cancel Countdown is in the sender's menu")
+        cancel.tap()
+        let confirm = app.alerts.buttons["Cancel Countdown"].firstMatch
+        if confirm.waitFor(timeout: 1) { confirm.tap() }
+        XCTAssertTrue(bubble(saying: "I'm on", and: "Countdown cancelled", in: app).waitFor(timeout: 5), "the countdown shows Cancelled")
+        pause(1)
+        shot("countdown-5-cancelled")
+
+        // Hold Send with text in the composer to show the presets menu: in Run club, where no
+        // countdown runs (Ana's still runs in Game night, so it offers none there).
+        app.terminate()
+        let again = launch()
+        XCTAssertTrue(open("Run club", in: again), "Run club opens")
+        let field = again.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 5), "the composer field is ready")
+        field.tap()
+        field.typeText("Ready")
+        let send = again.buttons["chat.composer.send"].firstMatch
+        XCTAssertTrue(send.waitFor(timeout: 5), "the Send button is ready")
+        send.press(forDuration: 1.0)
+        let ten = again.buttons["chat.countdown.preset.600"].firstMatch
+        XCTAssertTrue(ten.waitFor(timeout: 5), "holding Send offers the countdown presets")
+        pause(1)
+        shot("countdown-6-start-menu")
+    }
+
     /// The frame strips: a capsule folding into its face, and zero's flip, at a quarter speed.
     func testCaptureStrips() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")

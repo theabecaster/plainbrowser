@@ -34,9 +34,11 @@ extension AppServices {
                 fromRecordsFileURL: CountdownActivityRecords.fileURL
             )
             let intakeJournal = CountdownIntakeJournal(directory: countdownsDirectory)
+            let nseFiles = CountdownNSEFiles(directory: countdownsDirectory)
             if let facts = EngineCountdownFacts(
                 service: service,
                 intakeJournal: intakeJournal,
+                nseFiles: nseFiles,
                 clock: clock,
                 isForeground: { await MainActor.run { UIApplication.shared.applicationState == .active } },
                 openConversationID: { await MainActor.run { service.visibleConversationID } }
@@ -53,7 +55,8 @@ extension AppServices {
                     recordStore: recordStore,
                     clock: clock,
                     lock: lock,
-                    facts: facts
+                    facts: facts,
+                    nseFiles: nseFiles
                 )
                 service.attachCountdownIntakeJournal(intakeJournal)
                 service.attachCountdownEffects(runner)

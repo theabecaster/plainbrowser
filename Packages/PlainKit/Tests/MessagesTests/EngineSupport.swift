@@ -315,13 +315,18 @@ struct Pair {
     static let base = URL(string: "https://fake.invalid")!
 
     /// `requests`: the server's 2026-12-07 rule, a new DM is a request for Ben until he accepts.
-    static func make(activate: Bool = true, shared: MessagesSharedFiles? = nil, requests: Bool = false) async throws -> Pair {
+    /// `beforeSleep`: runs at the start of every engine wait (a test holds one wait there).
+    static func make(
+        activate: Bool = true, shared: MessagesSharedFiles? = nil, requests: Bool = false,
+        beforeSleep: (@Sendable (TimeInterval) async -> Void)? = nil
+    ) async throws -> Pair {
         let server = FakeServer()
         if requests { await server.setDMRequestsAtCreate(true) }
         let sleeps = Sleeps()
         let clock = TestClock()
         // Waits are recorded and pass on the test clock, so a retry ladder runs in milliseconds.
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            if let beforeSleep { await beforeSleep(seconds) }
             sleeps.record(seconds)
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))

@@ -8,7 +8,9 @@ import UniformTypeIdentifiers
 
 /// Photos and files in notifications (owner, 2026-12-07): the body's words, which photo the row
 /// shows, and the extension's fetch of it (sealed, checked, opened, downscaled, on time).
-@Suite struct NotificationPictureTests {
+/// A minute each: a hang fails its test instead of holding the whole run (the gates open when the
+/// time limit cancels the test, `untilCancelled`).
+@Suite(.timeLimit(.minutes(1))) struct NotificationPictureTests {
     typealias World = NotificationsTests.World
 
     static func ref(id: ID16 = .random(), type: String = "image/jpeg", size: Int = 1000, sha256: Data = Crypto.random32(), key: Data = Crypto.random32())
@@ -105,6 +107,27 @@ import UniformTypeIdentifiers
                 return list
             }
             for c in pending { c.resume() }
+        }
+
+        /// The test was cancelled (its time limit): every wait on this gate ends, the test's own
+        /// `waitUntilEntered` too, so a hang fails the test instead of holding the run.
+        func giveUp() {
+            let entering = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                entered = true
+                let list = onEnter
+                onEnter.removeAll()
+                return list
+            }
+            for c in entering { c.resume() }
+            release()
+        }
+    }
+
+    /// Runs the test's own waits so that a cancel (the suite's time limit) opens `gates`: the
+    /// stub's stalled fetch still ignores cancellation, as the code under test sees it.
+    static func untilCancelled<T: Sendable>(opening gates: [Gate], _ body: () async throws -> T) async rethrows -> T {
+        try await withTaskCancellationHandler(operation: body) {
+            for gate in gates { gate.giveUp() }
         }
     }
 
@@ -226,11 +249,12 @@ import UniformTypeIdentifiers
             )
         }
 
-        await stall.waitUntilEntered()
-        await deadline.waitUntilEntered()
-        deadline.release()
-
-        let url = await loading.value
+        let url = await Self.untilCancelled(opening: [stall, deadline]) {
+            await stall.waitUntilEntered()
+            await deadline.waitUntilEntered()
+            deadline.release()
+            return await loading.value
+        }
         #expect(url == nil)
         #expect(requested.value == 0.3)
         #expect(!stall.isReleased && stall.isWaiting)

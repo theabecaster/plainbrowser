@@ -16993,6 +16993,24 @@ Replaces the "whole rows only" rule on the search sheet:
   Plain. Dropped: no countdown notification has shipped, so there are no old rows to rescue, and
   a second category id would have to be kept forever.
 
+## The notification service removes a countdown reminder only for a cancel (2026-12-15, countdowns-nse)
+
+- **Chosen:** when a push says a countdown was cancelled, the notification service removes that
+  countdown's pending reminder at once, so a cancelled reminder never fires while Plain is not
+  running. It acts only when a record Plain wrote before adding the reminder agrees on account,
+  chat, countdown, sender and a newer change, and only before the countdown's end. It writes a
+  mark first, then removes, then removes again under the same per-countdown lock Plain uses when
+  it adds a reminder. Plain reads the mark and never adds that reminder again. The records and
+  marks live in the App Group, are swept with the countdown's local state, and are deleted at
+  Sign Out.
+- **Why:** a person who cancels a countdown expects nobody's phone to ring at zero. Plain may not
+  run before then, and only the notification service is sure to wake. The record keeps the
+  service from removing a reminder on a push it cannot verify, and the mark keeps Plain from
+  putting it back.
+- **Considered:** also removing a sender's older reminder when the same sender starts a newer
+  countdown in the chat. Dropped (owner, 2026-12-14): a chat runs one countdown at a time, and the
+  server skips a new start while one runs, so the older reminder is still wanted.
+
 ## Pending sign-outs: Keychain item is the durable record, `signouts.json` is an index (2026-12-13, account-session-object)
 
 The durable sign-out record is the Keychain `.signOutToken(id)` item, written first; `signouts.json`

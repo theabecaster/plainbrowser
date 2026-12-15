@@ -91,3 +91,37 @@ struct HistoryRetry: Sendable {
         failures.removeValue(forKey: pass)
     }
 }
+
+/// How a history read the server refused as too many (429) is tried again
+/// (`FixedChoices.messagesHistoryReadLimitBackoff`): one timer at a time, each wait at least what
+/// the server asked, and no more timers past the last wait until a read gets through or the app
+/// comes back to the foreground. While a timer waits, other reads ask the server nothing, so the
+/// read budget is not spent on refusals. Uploads (flush) never wait on it.
+struct HistoryReadLimit: Sendable {
+    private(set) var refusals = 0
+    private(set) var pending = false
+
+    init() {}
+
+    /// A 429: the wait before the one retry; nil when a retry already waits or the ladder ran out.
+    mutating func refused(retryAfter: TimeInterval?) -> TimeInterval? {
+        if pending { return nil }
+        let ladder = FixedChoices.messagesHistoryReadLimitBackoff
+        guard refusals < ladder.count else { return nil }
+        let wait = max(retryAfter ?? 0, ladder[refusals])
+        refusals += 1
+        pending = true
+        return wait
+    }
+
+    /// The retry timer fired: its read may ask the server.
+    mutating func timerFired() {
+        pending = false
+    }
+
+    /// A read got to the log's head, or the app came back to the foreground: the ladder starts
+    /// over. A waiting timer keeps waiting (the server asked for it).
+    mutating func reset() {
+        refusals = 0
+    }
+}

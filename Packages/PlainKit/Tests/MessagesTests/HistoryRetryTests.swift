@@ -187,6 +187,82 @@ import Testing
         await pair.stop()
     }
 
+    /// A history read the server refused as too many (429) is read again by itself, after at
+    /// least the server's wait and along the read-limit ladder; before, nothing ever asked again
+    /// until the next connect or stream event.
+    @Test func aRateLimitedHistoryReadIsRetriedByItself() async throws {
+        let pair = try await Pair.make()
+        let store = try #require(await pair.ben.engine.store)
+        _ = await pair.ana.send("one", in: pair.conversation)
+        try await eventually("one arrives") { await pair.ben.texts(in: pair.conversation) == ["one"] }
+        try await eventually("ben's log holds a record") { await pair.server.historyCount("ben") >= 1 }
+        // Refused first, then the cursor cleared: only a read after the refusals can store it.
+        await pair.server.refuse("GET /v1/history/records", times: 2, status: 429, code: "rate_limited", retryAfter: 45, forAccount: "ben")
+        try await store.write { db in try db.setEngineValue("history.cursor", nil) }
+        _ = await pair.ben.engine.readHistory()
+        // No more calls from here: the engine's own retries bring the cursor back.
+        try await eventually("ben's history cursor is stored again") {
+            ((try? await store.read { db in try db.engineValue("history.cursor") }) ?? nil) != nil
+        }
+        let ladder = FixedChoices.messagesHistoryReadLimitBackoff
+        #expect(await pair.ben.engine.historyReadLimitDelaysRecorded() == [max(45, ladder[0]), max(45, ladder[1])])
+        #expect(!(await pair.ben.engine.historyRetryStoppedForTest()))
+        await pair.stop()
+    }
+
+    /// While a rate-limited read waits for its retry, other reads ask the server nothing: the
+    /// read budget is not spent on refusals (Codex: the extra read per connect spends it faster).
+    @Test func aRateLimitedHistoryReadDoesNotAskAgainWhileItWaits() async throws {
+        let held: TimeInterval = 777
+        let gate = RetryGate()
+        await gate.close()
+        defer { Task { await gate.open() } }
+        let pair = try await Pair.make(beforeSleep: { seconds in
+            if seconds == held { await gate.wait() }
+        })
+        let server = pair.server, ben = pair.ben
+        let reads: @Sendable () async -> Int = {
+            await server.requests(forAccount: "ben").filter { $0.contains("GET /v1/history/records") }.count
+        }
+
+        await server.refuse("GET /v1/history/records", times: 1, status: 429, code: "rate_limited", retryAfter: held, forAccount: "ben")
+        _ = await ben.engine.readHistory()
+        try await eventually("a retry waits") { await ben.engine.historyReadLimitDelaysRecorded() == [held] }
+        let asked = await reads()
+        for _ in 0..<3 { _ = await ben.engine.readHistory() }
+        #expect(await reads() == asked, "reads asked the server while the retry waited")
+
+        // The retry's own read goes through.
+        await gate.open()
+        try await eventually("the retry reads") { await reads() > asked }
+        await pair.stop()
+    }
+
+    /// Past the read-limit ladder no more retries wait, and uploads go on: a rate limit on reads
+    /// never stops history the way a failed write does.
+    @Test func aRateLimitedReadNeverStopsHistoryUploads() async throws {
+        let pair = try await Pair.make()
+        let ladder = FixedChoices.messagesHistoryReadLimitBackoff
+        // The first read and one retry per step, all refused.
+        await pair.server.refuse("GET /v1/history/records", times: ladder.count + 1, status: 429, code: "rate_limited", retryAfter: 1, forAccount: "ben")
+        _ = await pair.ben.engine.readHistory()
+        // Every refusal answered (the last one to the last retry), then no timer after it.
+        try await eventually("the ladder runs out") {
+            let left = await pair.server.refusalsLeft("GET /v1/history/records")
+            let waits = await pair.ben.engine.historyReadLimitDelaysRecorded().count
+            return left == 0 && waits == ladder.count
+        }
+        _ = await pair.ben.engine.readHistory()
+        #expect(await pair.ben.engine.historyReadLimitDelaysRecorded() == ladder)
+        #expect(!(await pair.ben.engine.historyRetryStoppedForTest()))
+
+        let before = await pair.server.historyCount("ben")
+        _ = await pair.ana.send("still", in: pair.conversation)
+        try await eventually("still arrives") { await pair.ben.texts(in: pair.conversation).contains("still") }
+        try await eventually("ben still uploads history") { await pair.server.historyCount("ben") > before }
+        await pair.stop()
+    }
+
     /// Sets up a pair where Ben has a deletion record in his history log, has read to its head,
     /// and looks like an upgraded phone waiting to rescan for deletions.
     private func makeUpgradedRescanPair() async throws -> (pair: Pair, store: SessionStore) {
@@ -477,6 +553,27 @@ import Testing
 
 /// Pure ladder rules for `HistoryRetry`, without an engine or store.
 struct HistoryRetryLadderTests {
+    /// One retry waits at a time, never sooner than the server asked, and none past the ladder
+    /// until a read gets through.
+    @Test func aRateLimitedReadWaitsAlongItsLadder() {
+        var limit = HistoryReadLimit()
+        let ladder = FixedChoices.messagesHistoryReadLimitBackoff
+        #expect(limit.refused(retryAfter: nil) == ladder[0])
+        #expect(limit.pending)
+        #expect(limit.refused(retryAfter: nil) == nil, "a second timer while one waits")
+        limit.timerFired()
+        #expect(!limit.pending)
+        #expect(limit.refused(retryAfter: 1_000) == 1_000, "sooner than the server asked")
+        limit.timerFired()
+        for step in ladder.dropFirst(2) {
+            #expect(limit.refused(retryAfter: 1) == step)
+            limit.timerFired()
+        }
+        #expect(limit.refused(retryAfter: 1) == nil, "a retry past the ladder")
+        limit.reset()
+        #expect(limit.refused(retryAfter: nil) == ladder[0])
+    }
+
     /// An unrelated flush succeeding must not reset a failing read ladder, or reads would retry forever and drain the battery.
     @Test func aFlushSuccessDoesNotResetTheReadLadder() {
         var r = HistoryRetry()

@@ -1190,6 +1190,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: every wait a history retry was scheduled with, in order. // test seam
     var historyRetryDelaysForTest: [TimeInterval] = [] // test seam
     func historyRetryDelaysRecorded() -> [TimeInterval] { historyRetryDelaysForTest } // test seam
+    /// Tests only: every wait a rate-limited history read was retried after, in order. // test seam
+    var historyReadLimitDelaysForTest: [TimeInterval] = [] // test seam
+    func historyReadLimitDelaysRecorded() -> [TimeInterval] { historyReadLimitDelaysForTest } // test seam
     /// Tests only: whether this session stopped its history retries (HistoryRetry). // test seam
     func historyRetryStoppedForTest() -> Bool { scope?.historyRetry.stopped ?? false } // test seam
     /// Tests only: whether this session's history stop is terminal (HistoryRetry). // test seam
@@ -3021,6 +3024,7 @@ actor MessagesEngine: MessagesBackend {
         if value {
             // History stopped by a busy spell runs again; the connect's catch-up reads it.
             scope?.historyRetry.resumeInForeground()
+            scope?.historyReadLimit.reset()
             if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent != nil
                 || pendingSignOutIntentClearOwed || sharedSignOutInvalidation != nil
             {

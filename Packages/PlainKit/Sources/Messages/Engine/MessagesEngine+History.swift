@@ -636,6 +636,8 @@ extension MessagesEngine {
             }) ?? 0
             let page: HistoryWire.Page
             do { page = try await api.call("GET", "/v1/history/records?after=\(cursor)&limit=200", token: token) } catch {
+                // Refused as too many: not done, and the read-limit retry runs the pass again.
+                if historyReadLimited(error) { return false }
                 handleSessionError(error, token: token)
                 return true
             }
@@ -842,7 +844,10 @@ extension MessagesEngine {
         var rescanOK = true
         if complete { rescanOK = await rescanDeletions(keys, touched: &touched) }
         await recountRestored(touched)
-        if complete && rescanOK { scope?.historyRetry.succeeded(.read) }
+        if complete && rescanOK {
+            scope?.historyRetry.succeeded(.read)
+            scope?.historyReadLimit.reset()
+        }
         return complete && rescanOK
     }
 
@@ -850,6 +855,9 @@ extension MessagesEngine {
     /// at a record that must wait.
     private func readHistoryPages(_ keys: AccountData.Keys, store: SessionStore, touched: inout Set<ID16>) async -> Bool {
         guard let s = scope else { return false }
+        // Refused as too many: only the waiting retry's pass asks the server again (the parked
+        // records' device-list fetches included).
+        guard !s.historyReadLimit.pending else { return false }
         guard await drainHistoryInbox(keys, touched: &touched), await drainHistoryWait(keys, touched: &touched) else { return false }
         guard s.live, store.sameLease(s.store) else { return false }
         // After a re-enrollment (a restored server), this phone's deletions go up again.
@@ -866,7 +874,7 @@ extension MessagesEngine {
             }) ?? 0
             let page: HistoryWire.Page
             do { page = try await api.call("GET", "/v1/history/records?after=\(cursor)&limit=200", token: token) } catch {
-                handleSessionError(error, token: token)
+                if !historyReadLimited(error) { handleSessionError(error, token: token) }
                 return false
             }
             guard s.live, s.token == token, store.sameLease(s.store) else { return false }
@@ -1276,6 +1284,36 @@ extension MessagesEngine {
                 await self.inSession(key) { await self.runHistoryRetry(pass) }
             }
         }
+    }
+
+    /// True when `error` is a 429 on a history read: the read-limit retry is scheduled.
+    private func historyReadLimited(_ error: any Error) -> Bool {
+        guard let limited = error as? APIError, limited.status == 429, case .http(_, _, _, let retryAfter) = limited else { return false }
+        retryHistoryReadAfterLimit(retryAfter: retryAfter)
+        return true
+    }
+
+    /// The server refused a history read as too many (429): one read again after the wait, in the
+    /// same session (`HistoryReadLimit`). Never stops history the way a failed write does: uploads go on.
+    private func retryHistoryReadAfterLimit(retryAfter: TimeInterval?) {
+        guard let s = scope else { return }
+        guard let delay = s.historyReadLimit.refused(retryAfter: retryAfter) else { return }
+        let key = s.key
+        #if DEBUG
+        historyReadLimitDelaysForTest.append(delay)
+        #endif
+        _ = Task { [weak self, sleep = config.sleep] in
+            await sleep(delay)
+            guard let self else { return }
+            await self.historyReadLimitTimerFired(key: key)
+            await self.inSession(key) { _ = await self.readHistory() }
+        }
+    }
+
+    /// Clears the waiting mark before `inSession`, so a refused wake never leaves reads held.
+    func historyReadLimitTimerFired(key: SessionKey) {
+        guard current.key == key else { return }
+        current.historyReadLimit.timerFired()
     }
 
     /// Clears a pending retry mark before `inSession` so a refused wake never sticks it.

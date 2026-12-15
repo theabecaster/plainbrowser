@@ -9,10 +9,14 @@ import PlainSQLite
 
 enum CountdownLocalStore {
     /// Reads every countdown key's `CountdownLocalState` and child card rows scoped to
-    /// `accountTag`. Legacy `m18` backfilled rows (stored with `account_tag = ''`) are adopted
-    /// when no row exists for `accountTag` yet; rows belonging to another non-empty `accountTag`
-    /// are never read.
-    nonisolated static func readAll(accountTag: String, in db: Database) throws -> [String: CountdownLocalState] {
+    /// `accountTag`, applying NSE removal marks from `markedKeys`. Legacy `m18` backfilled rows
+    /// (stored with `account_tag = ''`) are adopted when no row exists for `accountTag` yet; rows
+    /// belonging to another non-empty `accountTag` are never read.
+    nonisolated static func readAll(
+        accountTag: String,
+        markedKeys: Set<String> = [],
+        in db: Database
+    ) throws -> [String: CountdownLocalState] {
         guard !accountTag.isEmpty else { return [:] }
         var states: [String: CountdownLocalState] = [:]
         var chosenTagByKey: [String: String] = [:]
@@ -57,7 +61,7 @@ enum CountdownLocalStore {
                 stopMark: resolvedStopLc != nil,
                 stopRemoveOpen: ((row["stop_remove_open"] as Int64?) ?? 0) != 0,
                 stopEndOpen: [],
-                nseMark: false,
+                nseMark: markedKeys.contains(key),
                 seenCardIDs: [],
                 seenBoot: (row["seen_boot"] as Int64?) ?? 0,
                 seenLcByCardID: [:],
@@ -92,7 +96,7 @@ enum CountdownLocalStore {
                 guard tag == accountTag else { continue }
             }
             let activityID: String = row["activity_id"]
-            var state = states[key] ?? CountdownLocalState()
+            var state = states[key] ?? CountdownLocalState(nseMark: markedKeys.contains(key))
             if ((row["seen"] as Int64?) ?? 0) != 0 { state.seenCardIDs.append(activityID) }
             if ((row["verified"] as Int64?) ?? 0) != 0 { state.verifiedCardIDs.append(activityID) }
             if ((row["ending"] as Int64?) ?? 0) != 0 { state.endingCardIDs.append(activityID) }
@@ -289,9 +293,13 @@ enum CountdownLocalStore {
         }
     }
 
-    static func readAll(accountTag: String, from store: MessagesStore) async throws -> [String: CountdownLocalState] {
+    static func readAll(
+        accountTag: String,
+        markedKeys: Set<String> = [],
+        from store: MessagesStore
+    ) async throws -> [String: CountdownLocalState] {
         try await store.read { db in
-            try Self.readAll(accountTag: accountTag, in: db)
+            try Self.readAll(accountTag: accountTag, markedKeys: markedKeys, in: db)
         }
     }
 
@@ -311,10 +319,14 @@ enum CountdownLocalStore {
 extension MessagesEngine {
     /// Reads every countdown key's local state and card rows for the signed-in account, off the
     /// main thread.
-    func readCountdownLocalStates(accountTag: String) async -> [String: CountdownLocalState] {
+    func readCountdownLocalStates(accountTag: String, markedKeys: Set<String> = []) async -> [String: CountdownLocalState] {
         await boot()
         guard let store, !accountTag.isEmpty else { return [:] }
-        let loaded = try? await CountdownLocalStore.readAll(accountTag: accountTag, from: store.base)
+        let loaded = try? await CountdownLocalStore.readAll(
+            accountTag: accountTag,
+            markedKeys: markedKeys,
+            from: store.base
+        )
         return loaded ?? [:]
     }
 

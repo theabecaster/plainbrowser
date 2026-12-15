@@ -370,6 +370,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     enum FakeError: Error, Equatable, Sendable { case addFailed, orphaned }
     enum QueuedCallKind: Equatable, Sendable { case add(CountdownReminderPayload), removePending([String]), removeDelivered([String]) }
 
+    typealias BeforeAddHook = @Sendable (CountdownReminderPayload) async -> Void
     typealias BeforeDeliveredHook = @Sendable () async -> Void
     typealias BeforeRemoveTaggedDeliveredHook = @Sendable (String) async -> Void
 
@@ -392,6 +393,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
         var rings = 0, firedIDs: [String] = [], droppedIDs: [String] = [], removalsSubmitted = 0, addAttempts = 0
         var removedDeliveredIdentifiers: [String] = []
         var removeDeliveredTaggedCalls: [String] = []
+        var beforeAddHook: BeforeAddHook? = nil
         var beforeDeliveredHook: BeforeDeliveredHook? = nil
         var beforeRemoveTaggedDeliveredHook: BeforeRemoveTaggedDeliveredHook? = nil
         mutating func replaceDelivered(_ row: CountdownDeliveredRowSnapshot) {
@@ -413,6 +415,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     var addAttempts: Int { state.withLock { $0.addAttempts } }
     var removedDeliveredIdentifiers: [String] { state.withLock { $0.removedDeliveredIdentifiers } }
     var removeDeliveredTaggedCalls: [String] { state.withLock { $0.removeDeliveredTaggedCalls } }
+    func setBeforeAddHook(_ hook: BeforeAddHook?) { state.withLock { $0.beforeAddHook = hook } }
     func setBeforeDeliveredHook(_ hook: BeforeDeliveredHook?) { state.withLock { $0.beforeDeliveredHook = hook } }
     func setBeforeRemoveTaggedDeliveredHook(_ hook: BeforeRemoveTaggedDeliveredHook?) {
         state.withLock { $0.beforeRemoveTaggedDeliveredHook = hook }
@@ -428,7 +431,11 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     }
 
     func add(_ payload: CountdownReminderPayload) async throws {
-        state.withLock { $0.addAttempts += 1 }
+        let hook = state.withLock { s -> BeforeAddHook? in
+            s.addAttempts += 1
+            return s.beforeAddHook
+        }
+        if let hook { await hook(payload) }
         try await calls.submit(.add(payload)) { [self] in
             try state.withLock { s in
                 if s.failAllAdds { throw FakeError.addFailed }
@@ -817,6 +824,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     typealias AnswerHandler = @Sendable (CountdownAnswer?, String, Bool, inout CountdownFactsSnapshot) -> CountdownAnswerOutcome
     typealias BeforeAnswerHook = @Sendable (CountdownAnswer?, String, Bool) async -> Void
     typealias OnSaveLocalHook = @Sendable (CountdownLocalState, String, String?) async -> Void
+    typealias SnapshotMutationHook = @Sendable (inout CountdownFactsSnapshot) -> Void
     typealias CatchUpHandler = @Sendable (inout CountdownFactsSnapshot) -> Bool
     typealias BeforeCatchUpHook = @Sendable () async -> Void
     typealias BeforeTapCatchUpHook = @Sendable (Int64) async -> Void
@@ -837,6 +845,9 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         var beforeAnswerHook: BeforeAnswerHook? = nil
         var afterAnswerHook: BeforeAnswerHook? = nil
         var onSaveLocalHook: OnSaveLocalHook? = nil
+        var oneShotSnapshotHook: SnapshotMutationHook? = nil
+        var oneShotSnapshotHookCountdown: Int = 0
+        var failedReadsLeft: Int = 0
         var customCatchUpHandler: CatchUpHandler? = nil
         var beforeCatchUpHook: BeforeCatchUpHook? = nil
         var beforeTapCatchUpHook: BeforeTapCatchUpHook? = nil
@@ -973,6 +984,24 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     }
 
     func snapshot() async -> CountdownFactsSnapshot {
+        state.withLock { s in
+            guard s.oneShotSnapshotHook != nil else { return }
+            s.oneShotSnapshotHookCountdown -= 1
+            if s.oneShotSnapshotHookCountdown <= 0, let hook = s.oneShotSnapshotHook {
+                s.oneShotSnapshotHook = nil
+                s.oneShotSnapshotHookCountdown = 0
+                let beforeTag = s.snapshot.signedInAccountTag
+                let beforeIdentity = s.snapshot.accountIdentity
+                hook(&s.snapshot)
+                if s.snapshot.accountIdentity == beforeIdentity && s.snapshot.signedInAccountTag != beforeTag {
+                    if let tag = s.snapshot.signedInAccountTag, !tag.isEmpty {
+                        s.snapshot.accountIdentity = .signedIn(accountTag: tag)
+                    } else {
+                        s.snapshot.accountIdentity = .signedOut
+                    }
+                }
+            }
+        }
         let base = currentSnapshot()
         guard let tag = base.signedInAccountTag, !tag.isEmpty else { return base }
         journal.raiseLcFloor(to: base.nextLc, for: tag)
@@ -1007,8 +1036,22 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
             return snap
         }
         journal.raiseLcFloor(to: snap.nextLc, for: tag)
-        return snap
+        let failThisRead = state.withLock { s -> Bool in
+            guard s.failedReadsLeft > 0 else { return false }
+            s.failedReadsLeft -= 1
+            return true
+        }
+        guard failThisRead else { return snap }
+        // A failed store read, as `EngineCountdownFacts` reports it: no local rows, flagged.
+        var failed = snap
+        failed.localByKey = [:]
+        failed.storeReadFailed = true
+        return failed
     }
+
+    /// The next `count` `snapshot()` calls report a failed store read (no local rows,
+    /// `storeReadFailed`) without changing the live state.
+    func failNextSnapshotReads(_ count: Int) { state.withLock { $0.failedReadsLeft = max(0, count) } }
 
     func saveLocalState(
         _ local: CountdownLocalState,
@@ -1554,6 +1597,19 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     func setBeforeAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.beforeAnswerHook = hook } }
     func setAfterAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.afterAnswerHook = hook } }
     func setOnSaveLocalHook(_ hook: OnSaveLocalHook?) { state.withLock { $0.onSaveLocalHook = hook } }
+    /// Runs `hook` once against the live snapshot state at the start of the `onCall`-th subsequent
+    /// `snapshot()` call (1-based: `onCall == 1` runs on the very next `snapshot()`).
+    func setOneShotSnapshotHook(onCall: Int = 1, _ hook: SnapshotMutationHook?) {
+        state.withLock { s in
+            if let hook {
+                s.oneShotSnapshotHook = hook
+                s.oneShotSnapshotHookCountdown = max(1, onCall)
+            } else {
+                s.oneShotSnapshotHook = nil
+                s.oneShotSnapshotHookCountdown = 0
+            }
+        }
+    }
     func setCatchUpHandler(_ handler: CatchUpHandler?) { state.withLock { $0.customCatchUpHandler = handler } }
     func setBeforeCatchUpHook(_ hook: BeforeCatchUpHook?) { state.withLock { $0.beforeCatchUpHook = hook } }
     func setBeforeTapCatchUpHook(_ hook: BeforeTapCatchUpHook?) { state.withLock { $0.beforeTapCatchUpHook = hook } }
@@ -1624,7 +1680,8 @@ final class FakeCountdownEnvironment: @unchecked Sendable {
 
     init(
         accountTag: String? = "acctA", serverNowMs: UInt64 = 10_000_000, sampled: Bool = true,
-        config: CountdownEffectsConfig = .default, lockDirectory: URL? = nil
+        config: CountdownEffectsConfig = .default, lockDirectory: URL? = nil,
+        nseFiles: (any CountdownNSEFilesLike)? = nil
     ) {
         let clock = FakeClock(serverNowMs: serverNowMs, sampled: sampled), recordStore = FakeRecordStore()
         let notifications = FakeNotificationCenter(clock: clock, dueWindowMs: config.dueWindowMs)
@@ -1637,7 +1694,8 @@ final class FakeCountdownEnvironment: @unchecked Sendable {
         let factory: @Sendable (CountdownEffectLock) -> CountdownEffectsRunner = { lock in
             CountdownEffectsRunner(
                 notifications: notifications, activityKit: activityKit, recordStore: recordStore,
-                clock: clock, lock: lock, facts: facts, config: config, scheduleBoundaryTimer: false,
+                clock: clock, lock: lock, facts: facts, nseFiles: nseFiles,
+                config: config, scheduleBoundaryTimer: false,
                 onRuleHit: { rule in rules.withLock { $0.append(rule) } }
             )
         }

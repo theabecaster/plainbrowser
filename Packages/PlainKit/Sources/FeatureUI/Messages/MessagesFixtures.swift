@@ -702,7 +702,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         return id
     }
 
-    public func canStartCountdown(in conversation: UUID) -> Bool { summary(conversation)?.isReadOnly != true }
+    public func canStartCountdown(in conversation: UUID) -> Bool {
+        guard summary(conversation)?.isReadOnly != true else { return false }
+        let now = Date()
+        return !(history[conversation] ?? []).contains { $0.countdown?.isRunning(at: now) == true }
+    }
 
     public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
         change(message, in: conversation) { m in
@@ -980,6 +984,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             $0.file = nil
             $0.card = nil
             $0.reactions = []
+            $0.countdown = nil
         }
         transfers[message] = nil
         refreshSummary(conversation)

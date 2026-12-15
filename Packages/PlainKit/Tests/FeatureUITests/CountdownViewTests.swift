@@ -173,6 +173,152 @@ struct CountdownViewTests {
         #expect(controller.countdownTicker == nil)
         #expect(model.messagesReadCounts[conversation, default: 0] == readsBeforeShow)
     }
+
+    /// A link to a message that is not in the chat (gone, or past the window's cap) ends its
+    /// search when a page brings nothing, instead of reading forever on the main actor (Codex
+    /// review, countdown-activity-v2 r1). Fails on the old code: `finally` never runs.
+    @Test(.timeLimit(.minutes(1))) func revealOfMissingMessageStopsWhenPagingStalls() async {
+        let model = CountingCountdownModel(.countdown)
+        let conversation = MessagesFixtureModel.Conversation.gameNight
+        let host = CountdownTestHost()
+        let controller = ConversationViewController(conversation: conversation, model: model, host: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.isHidden = false
+        defer {
+            controller.isSurfaceShown = false
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.view.layoutIfNeeded()
+        controller.isSurfaceShown = true
+        await waitUntil("the first rows", on: controller) { !model.messages(in: conversation).isEmpty }
+        model.earlierStuck = true
+        var ended = false
+        controller.reveal(fromGallery: UUID(), flash: false, announceIfGone: false, finally: { ended = true })
+        await waitUntil("the search ends", on: controller) { ended }
+        #expect(ended)
+        #expect(model.earlierLoads <= 2)
+    }
+
+    /// Owner, 2026-12-14: the composer disables Hold Send presets and `+ › Countdown` while any
+    /// countdown is running in the chat, and re-enables them when that countdown is cancelled.
+    @Test(.timeLimit(.minutes(1))) func composerHidesCountdownOptionsWhileOneRuns() async {
+        let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
+        let conversation = MessagesFixtureModel.Conversation.ana
+        let host = CountdownTestHost()
+        let controller = ConversationViewController(conversation: conversation, model: model, host: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.isHidden = false
+        defer {
+            controller.isSurfaceShown = false
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.view.layoutIfNeeded()
+        controller.isSurfaceShown = true
+
+        #expect(model.canStartCountdown(in: conversation) == true)
+        #expect(controller.composer.countdownsAllowed == true)
+
+        let id = model.send(text: "On in 10", mentions: [], card: nil, replyingTo: nil, countdown: 600, in: conversation)
+        #expect(model.canStartCountdown(in: conversation) == false)
+        await waitUntil("composer disables countdown options", on: controller) {
+            !controller.composer.countdownsAllowed
+        }
+        #expect(controller.composer.countdownsAllowed == false)
+
+        model.changeCountdown(.cancel, on: id, in: conversation)
+        #expect(model.canStartCountdown(in: conversation) == true)
+        await waitUntil("composer re-enables countdown options", on: controller) {
+            controller.composer.countdownsAllowed
+        }
+        #expect(controller.composer.countdownsAllowed == true)
+    }
+
+    private func waitUntil(
+        _ what: String,
+        on controller: ConversationViewController,
+        timeout: TimeInterval = 30,
+        _ condition: @escaping @MainActor () -> Bool
+    ) async {
+        if condition() { return }
+        let waiter = CountdownComposerWaiter(what: what, controller: controller, condition: condition)
+        await withCheckedContinuation { continuation in
+            waiter.start(continuation: continuation, timeout: timeout)
+        }
+        withExtendedLifetime(waiter) {}
+    }
+}
+
+@MainActor
+private final class CountdownComposerWaiter {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var timer: Timer?
+    private let controller: ConversationViewController
+    private let what: String
+    private let condition: @MainActor () -> Bool
+    private let previousShown: ((ConversationViewController) -> Void)?
+    private let previousSettled: (() -> Void)?
+
+    init(
+        what: String,
+        controller: ConversationViewController,
+        condition: @escaping @MainActor () -> Bool
+    ) {
+        self.what = what
+        self.controller = controller
+        self.condition = condition
+        self.previousShown = controller.onRowsShownForTests
+        self.previousSettled = controller.onMeasureSettledForTests
+    }
+
+    func start(continuation: CheckedContinuation<Void, Never>, timeout: TimeInterval) {
+        self.continuation = continuation
+        controller.onRowsShownForTests = { [weak self] vc in
+            self?.previousShown?(vc)
+            self?.check()
+        }
+        controller.onMeasureSettledForTests = { [weak self] in
+            self?.previousSettled?()
+            self?.check()
+        }
+        // Deadline guard against a hang (docs/testing.md: 30 s for Plain's own pipelines).
+        let deadline = Timer(timeInterval: timeout, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.timedOut()
+            }
+        }
+        RunLoop.main.add(deadline, forMode: .common)
+        timer = deadline
+        Task { @MainActor [weak self] in
+            self?.check()
+        }
+    }
+
+    func check() {
+        if condition() {
+            finish(timedOut: false)
+        }
+    }
+
+    private func timedOut() {
+        finish(timedOut: !condition())
+    }
+
+    private func finish(timedOut: Bool) {
+        guard let continuation else { return }
+        self.continuation = nil
+        timer?.invalidate()
+        timer = nil
+        controller.onRowsShownForTests = previousShown
+        controller.onMeasureSettledForTests = previousSettled
+        if timedOut {
+            Issue.record("timed out waiting for \(what)")
+        }
+        continuation.resume()
+    }
 }
 
 @MainActor
@@ -212,8 +358,16 @@ private final class CountingCountdownModel: MessagesUIModel {
     var failure: ChatFailure? { base.failure }
     func clearFailure() { base.clearFailure() }
     func setVisible(_ visible: Bool, conversation: UUID) { base.setVisible(visible, conversation: conversation) }
-    func hasEarlier(in conversation: UUID) -> Bool { base.hasEarlier(in: conversation) }
-    func loadEarlier(in conversation: UUID) async { await base.loadEarlier(in: conversation) }
+    /// The window at its cap while the store still has more: `hasEarlier` stays true and a load
+    /// brings nothing (the real model stops at `capacity`).
+    var earlierStuck = false
+    private(set) var earlierLoads = 0
+    func hasEarlier(in conversation: UUID) -> Bool { earlierStuck || base.hasEarlier(in: conversation) }
+    func loadEarlier(in conversation: UUID) async {
+        earlierLoads += 1
+        if earlierStuck { return }
+        await base.loadEarlier(in: conversation)
+    }
     func dropEarlier(in conversation: UUID, screen: UUID) { base.dropEarlier(in: conversation, screen: screen) }
     func setLease(in conversation: UUID, screen: UUID, anchors: [UUID]) {
         base.setLease(in: conversation, screen: screen, anchors: anchors)

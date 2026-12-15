@@ -19,7 +19,7 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "perf_message_indexes", "m18.countdowns", "m19.countdown-effects", "countdown-journal", "m20.gallery", "m21.gallery-pin-time"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "perf_message_indexes", "m18.countdowns", "m19.countdown-effects", "countdown-journal", "m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
@@ -93,7 +93,7 @@ import Testing
         }
         try MessagesStore.migrator.migrate(db)
         let after = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(after == before + ["m20.gallery", "m21.gallery-pin-time"])
+        #expect(after == before + ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq"])
         // Running the full migrator again changes nothing: the gallery migrations apply once.
         try MessagesStore.migrator.migrate(db)
         #expect(try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) } == after)
@@ -131,7 +131,7 @@ import Testing
     @Test func migrationsEndWithTheGalleryOnes() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(Array(applied.suffix(2)) == ["m20.gallery", "m21.gallery-pin-time"])
+        #expect(Array(applied.suffix(3)) == ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq"])
     }
 
     /// Lead ruling 2026-12-11 (3): a store at the last messages migration without countdowns takes

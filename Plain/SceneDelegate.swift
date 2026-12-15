@@ -663,7 +663,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             // The command's page is the change: the intro's ending, if it still rings, goes.
             IntroMusic.commandArrived()
             let ticket = pending.ticket ?? browser.sidePaneTicket()
-            browser.perform(pending.command, cause: .late(ticket, door: "system.command"))
+            switch pending.command {
+            case .openChat(let conversationID, let messageID):
+                Signposts.signposter.emitEvent(Signposts.systemCommand, "\(pending.command.signpostName, privacy: .public)")
+                services.openMessagesFromLink(conversationID: conversationID, messageID: messageID, browser: browser, ticket: ticket)
+            case .openMessages:
+                Signposts.signposter.emitEvent(Signposts.systemCommand, "\(pending.command.signpostName, privacy: .public)")
+                services.openMessagesFromLink(conversationID: nil, messageID: nil, browser: browser, ticket: ticket)
+            default:
+                browser.perform(pending.command, cause: .late(ticket, door: "system.command"))
+            }
         }
     }
 

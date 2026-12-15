@@ -313,6 +313,14 @@ actor PreviewBackend: MessagesBackend {
     func setDeliveryForTests(_ delivery: MessageItem.Delivery, messageID: String, in conversationID: String) {
         try? change(messageID, in: conversationID) { $0.delivery = delivery }
     }
+
+    /// Running countdown end override for `MessagesAdapterTests` (`canStartCountdown(in:)`).
+    private var runningCountdownEndForTests: [String: Date] = [:]
+
+    func setRunningCountdownEndForTests(_ end: Date?, in conversationID: String) {
+        runningCountdownEndForTests[conversationID.lowercased()] = end
+        touch(conversationID)
+    }
     #endif
 
     // MARK: MessagesBackend
@@ -333,6 +341,15 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func setActive(_ active: Bool) {}
+
+    func runningCountdownEnd(conversationID: String) async -> Date? {
+        #if DEBUG
+        if let end = runningCountdownEndForTests[conversationID.lowercased()], end > Date() {
+            return end
+        }
+        #endif
+        return nil
+    }
 
     func appleNonce(purpose: AuthPurpose) throws -> String { Base64URL.encode(Crypto.random32()) }
 

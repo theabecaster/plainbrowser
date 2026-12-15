@@ -35,7 +35,8 @@ final class CountdownTests: XCTestCase {
     /// Hold Send: the presets; a pick sends the message with that countdown.
     func testHoldSendSendsWithACountdown() throws {
         let app = launch()
-        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        // Run club: no countdown runs there (Game night has one, so it offers none).
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
         let field = app.textViews["chat.composer.field"]
         XCTAssertTrue(field.waitFor(timeout: 5))
         field.tap()
@@ -56,7 +57,7 @@ final class CountdownTests: XCTestCase {
     /// + › Countdown: the chip, then Send with nothing typed sends "On in 20 min".
     func testPlusMenuCountdownWithNoWords() throws {
         let app = launch()
-        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
         let plus = app.buttons["chat.composer.attach"]
         XCTAssertTrue(plus.waitFor(timeout: 5))
         plus.tap()
@@ -71,6 +72,30 @@ final class CountdownTests: XCTestCase {
         shot("countdown-chip")
         app.buttons["chat.composer.send"].tap()
         XCTAssertTrue(bubble(saying: "On in 20 min", and: "Countdown", in: app).waitFor(timeout: 5), "an empty message says it")
+    }
+
+    /// Owner, 2026-12-14: while a countdown runs in a chat, nobody starts another there. Holding
+    /// Send offers no presets and + has no Countdown; Send still sends the words.
+    func testNoSecondCountdownWhileOneRuns() throws {
+        let app = launch()
+        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        let field = app.textViews["chat.composer.field"]
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        field.tap()
+        field.typeText("Me too")
+        let send = app.buttons["chat.composer.send"]
+        XCTAssertTrue(send.waitFor(timeout: 5))
+        send.press(forDuration: 1.0)
+        pause(0.5)
+        shot("countdown-hold-blocked")
+        XCTAssertFalse(app.buttons["chat.countdown.preset.600"].firstMatch.exists, "no presets while one runs")
+        let plus = app.buttons["chat.composer.attach"]
+        if plus.waitFor(timeout: 3) {
+            plus.tap()
+            pause(0.5)
+            shot("countdown-plus-blocked")
+            XCTAssertFalse(app.buttons["Countdown"].firstMatch.exists, "+ has no Countdown while one runs")
+        }
     }
 
     /// The sender's menu: +5 Min, then Cancel Countdown; the record says Cancelled.
@@ -117,6 +142,34 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(bubble(saying: "On in 1 min", and: "Countdown, now", in: app).waitFor(timeout: 30), "zero says Now")
         pause(1)
         shot("countdown-now")
+    }
+
+    /// Tapping a countdown Live Activity opens its chat link: Messages opens on that conversation
+    /// with the countdown message visible, both on a cold launch and while Plain is running.
+    func testCountdownLinkOpensChatAtTheMessage() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "countdown"]
+        // Game night (`id(113)`) and Ana's running countdown ("Squads in 10, bring snacks", `id(9005)`).
+        open(
+            app,
+            chatLink(
+                conversation: "00000000-0000-4000-8000-000000000113",
+                message: "00000000-0000-4000-8000-000000009005"
+            ),
+            cold: true
+        )
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 15), "the chat link opens the conversation")
+        XCTAssertTrue(bubble(saying: "Squads in 10", and: "minutes left", in: app).waitFor(timeout: 10), "the countdown message is visible")
+
+        // While running, another countdown link switches to Leo Park (`id(103)`) at "On in 1 min" (`id(9006)`).
+        open(
+            app,
+            chatLink(
+                conversation: "00000000-0000-4000-8000-000000000103",
+                message: "00000000-0000-4000-8000-000000009006"
+            )
+        )
+        XCTAssertTrue(bubble(saying: "On in 1 min", and: "Countdown", in: app).waitFor(timeout: 10), "the second countdown message is visible")
     }
 
     /// The matrix capture of the countdown states: running, ended and Now, the answer menu,
@@ -192,15 +245,19 @@ final class CountdownTests: XCTestCase {
         pause(1)
         shot("countdown-5-cancelled")
 
-        // Hold Send with text in the composer to show the presets menu.
-        let field = app.textViews["chat.composer.field"].firstMatch
+        // Hold Send with text in the composer to show the presets menu: in Run club, where no
+        // countdown runs (Ana's still runs in Game night, so it offers none there).
+        app.terminate()
+        let again = launch()
+        XCTAssertTrue(open("Run club", in: again), "Run club opens")
+        let field = again.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitFor(timeout: 5), "the composer field is ready")
         field.tap()
         field.typeText("Ready")
-        let send = app.buttons["chat.composer.send"].firstMatch
+        let send = again.buttons["chat.composer.send"].firstMatch
         XCTAssertTrue(send.waitFor(timeout: 5), "the Send button is ready")
         send.press(forDuration: 1.0)
-        let ten = app.buttons["chat.countdown.preset.600"].firstMatch
+        let ten = again.buttons["chat.countdown.preset.600"].firstMatch
         XCTAssertTrue(ten.waitFor(timeout: 5), "holding Send offers the countdown presets")
         pause(1)
         shot("countdown-6-start-menu")
@@ -234,6 +291,27 @@ final class CountdownTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// The app under test's scheme from this bundle's Info.plist, matching `SystemTests`.
+    private static let scheme: String = {
+        guard let scheme = Bundle(for: CountdownTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String,
+              scheme.hasPrefix("plainbrowser") else { preconditionFailure("PlainUITests/Info.plist has no PlainLinkScheme") }
+        return scheme
+    }()
+
+    private func chatLink(conversation: String, message: String? = nil) -> URL {
+        var components = URLComponents(string: "\(Self.scheme)://chat")!
+        var items = [URLQueryItem(name: "c", value: conversation)]
+        if let message { items.append(URLQueryItem(name: "m", value: message)) }
+        components.queryItems = items
+        return components.url!
+    }
+
+    private func open(_ app: XCUIApplication, _ url: URL, cold: Bool = false) {
+        if cold { app.open(url) } else { XCUIDevice.shared.system.open(url) }
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if confirm.waitFor(timeout: 3) { confirm.tap() }
+    }
 
     private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()

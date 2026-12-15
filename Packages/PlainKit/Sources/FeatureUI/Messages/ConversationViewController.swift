@@ -296,6 +296,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// (`runWaiting`).
     private enum WaitingMove: Equatable {
         case jump(UUID, flash: Bool)
+        case find(UUID, flash: Bool, announceIfGone: Bool)
         case reveal(UUID)
         case newest
     }
@@ -343,6 +344,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Tests: where the last animated scroll of this screen was sent (a package test has no display
     /// to run UIKit's animation, so it lands the scroll itself).
     private(set) var lastScrollTarget: CGFloat?
+    /// Tests: the last message `scroll(to:flash:)` revealed, and whether it flashed.
+    private(set) var lastScrolledMessageForTests: (id: UUID, flash: Bool)?
     /// Tests: `messages.send` is open (a send whose row has not shown).
     var sendSignpostOpen: Bool { sendInterval != nil }
     /// Tests: whether this screen may move the history now (no hold and no glide).
@@ -911,6 +914,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     // MARK: Model
 
+    func refreshComposerCountdowns(for summary: ChatSummary? = nil) {
+        guard let summary = summary ?? self.summary else { return }
+        let countdowns = !summary.isReadOnly && !summary.isWaitingForAccept && model.canStartCountdown(in: conversationID)
+        if composer.countdownsAllowed != countdowns { composer.countdownsAllowed = countdowns }
+    }
+
     private func modelChanged() {
         #if DEBUG
         let started = ContinuousClock.now
@@ -926,10 +935,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         titleButton.show(summary, animated: viewIfLoaded?.window != nil)
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
-        // Countdowns only in a chat that can take them: not a request, not read-only, within the
-        // sender's own caps (chat-timer-plan §4.1, §14.8 R20).
-        let countdowns = !summary.isReadOnly && !summary.isWaitingForAccept && model.canStartCountdown(in: conversationID)
-        if composer.countdownsAllowed != countdowns { composer.countdownsAllowed = countdowns }
+        // Countdowns only in a chat that can take them: not a request, not read-only, no
+        // countdown running now (owner, 2026-12-14), and within the sender's caps (§4.1, §14.8 R20).
+        refreshComposerCountdowns(for: summary)
         // A DM whose other side's key change waits: what is sent waits too, and the field says
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
@@ -2563,6 +2571,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             case .jump: flags += "pjump"
             case .reveal: flags += "preveal"
             case .newest: flags += "pnewest"
+            case .find: flags += "pfind"
             }
         }
         if let keys = collectionView.layer.animationKeys(), !keys.isEmpty {
@@ -3396,6 +3405,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         case .jump(let id, let flash)? where indexByMessage[id] != nil:
             pending = nil
             return scroll(to: id, flash: flash)
+        case .find(let id, let flash, let announceIfGone)? where !rows.isEmpty:
+            pending = nil
+            return reveal(fromGallery: id, flash: flash, announceIfGone: announceIfGone)
         case .reveal(let id)? where shownExpanded.contains(id):
             pending = nil
             reveal(id)
@@ -3656,6 +3668,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         pending = nil
         guard let index = indexByMessage[message] else { return }
+        #if DEBUG
+        lastScrolledMessageForTests = (message, flash)
+        #endif
         let indexPath = IndexPath(item: index, section: 0)
         // Centered, as far as the history allows. The view follows the newest message again only
         // if that is where the jump ends (`glideEnded`).
@@ -3669,10 +3684,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    /// The gallery's Show in Chat (chat-gallery design §6.1): the message comes on screen, earlier
-    /// pages read until it is there, and flashes. `then` runs once it is in the history.
-    /// `finally` runs once whatever happened (found, gone, or a search already under way).
-    func reveal(fromGallery message: UUID, flash: Bool = true, then: (() -> Void)? = nil, finally: (() -> Void)? = nil) {
+    /// The gallery's Show in Chat (chat-gallery design §6.1) and a deep link to a specific message
+    /// (such as a countdown Live Activity tap): the message comes on screen, earlier pages read
+    /// until it is there, and flashes. `then` runs once it is in the history. `finally` runs once
+    /// whatever happened (found, gone, or a search already under way). When `announceIfGone` is
+    /// false, a missing message leaves the chat open where it is without a notice toast.
+    func reveal(
+        fromGallery message: UUID, flash: Bool = true, announceIfGone: Bool = true,
+        then: (() -> Void)? = nil, finally: (() -> Void)? = nil
+    ) {
         if indexByMessage[message] != nil {
             scroll(to: message, flash: flash)
             then?()
@@ -3681,16 +3701,24 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         // In the history but not laid out yet (its rows are being measured): the jump waits
         // for them, as a found quote's does (review, indep-5).
-        if model.messages(in: conversationID).contains(where: { $0.id == message }) {
+        let loaded = model.messages(in: conversationID)
+        if loaded.contains(where: { $0.id == message }) {
             intents += 1
             pending = .jump(message, flash: flash)
             then?()
             finally?()
             return
         }
+        // Cold open of a chat whose first page has not come back from storage yet: wait for the
+        // first rows to arrive before deciding whether earlier pages hold the message.
+        if loaded.isEmpty, rows.isEmpty, then == nil, finally == nil {
+            intents += 1
+            pending = .find(message, flash: flash, announceIfGone: announceIfGone)
+            return
+        }
         findEarlier(pages: .max, flash: flash, where: { $0.id == message }) { [weak self] in
             defer { finally?() }
-            guard let self else { return }
+            guard let self, announceIfGone else { return }
             self.host?.conversation(self, say: MessagesWording.originalGone)
         } found: {
             then?()
@@ -3755,9 +3783,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             for _ in 0..<pages {
                 if found != nil { break }
                 guard !superseded, self.model.hasEarlier(in: self.conversationID) else { break }
+                let before = self.model.messages(in: self.conversationID)
                 await self.model.loadEarlier(in: self.conversationID)
                 self.galleryHistoryCache = nil
                 found = self.shownMessages().last(where: matches)?.id
+                // A page that brought nothing (the window is at its cap while the store still
+                // has more): reading on would never end, so the search stops here. Nothing means
+                // the same oldest message and no more of them (a page of edits or of photos
+                // folded into one bubble still moves the oldest one back).
+                let after = self.model.messages(in: self.conversationID)
+                if found == nil, after.count <= before.count, after.first?.id == before.first?.id { break }
             }
             self.loadingEarlier = false
             guard !superseded else { supersededThen?(); return }

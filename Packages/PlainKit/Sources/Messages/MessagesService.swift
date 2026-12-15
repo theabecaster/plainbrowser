@@ -739,6 +739,10 @@ public final class MessagesService {
         await backend.ownCountdownCounts(conversationID: conversationID)
     }
 
+    public func runningCountdownEnd(conversationID: String) async -> Date? {
+        await backend.runningCountdownEnd(conversationID: conversationID)
+    }
+
     /// Every open conversation reads again: a wall-clock change moves where a countdown's end
     /// falls on this phone's clock.
     public func reloadOpenThreads() {

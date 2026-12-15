@@ -61,6 +61,9 @@ struct MessagesEngineConfiguration: Sendable {
     var serverTime: ServerTime = .shared
     /// How long Sign Out waits for its best-effort pre-erase flush (`FixedChoices`); tests shorten it.
     var signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait
+    /// Shortens a long countdown message for its Live Activity, on this device (the app's
+    /// on-device model). Nil: the card cuts the text at a word.
+    var countdownLabelShortener: (any CountdownLabelShortening)? = nil
 }
 
 /// A signed prekey an enrollment sent, kept until the answer is known: when the answer was lost
@@ -764,6 +767,9 @@ actor MessagesEngine: MessagesBackend {
     /// Process-wide countdown effects runner (weakly held on the engine actor — no main-thread lock
     /// and no retain cycle through `EngineCountdownFacts`).
     weak var countdownEffectsRunner: CountdownEffectsRunner?
+    /// Countdown messages whose short Live Activity text is being made now ("<sender>/<client>"),
+    /// so one message is shortened once at a time.
+    var countdownShortLabelsInFlight: Set<String> = []
     var countdownEffects: CountdownEffectsRunner? { countdownEffectsRunner }
     /// Ordered countdown triggers buffered while no runner is attached or while attach replay /
     /// serial delivery is in flight (L2 r1 #15).

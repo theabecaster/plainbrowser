@@ -172,7 +172,8 @@ public enum CountdownEffects {
             buttons: !fold.isMine && running(fold, ctx) && answerable(fold, ctx),
             serverMinusWallMs: serverMinusWallMs(ctx) ?? 0,
             goingNames: showWords ? fold.goingNames : [],
-            isMine: fold.isMine
+            isMine: fold.isMine,
+            shortLabel: showWords ? fold.shortLabel : nil
         )
     }
 

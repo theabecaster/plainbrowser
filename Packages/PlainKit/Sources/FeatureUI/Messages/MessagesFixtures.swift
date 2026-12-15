@@ -922,6 +922,30 @@ public final class MessagesFixtureModel: MessagesUIModel {
         refreshSummary(conversation)
     }
 
+    /// As the service does it: the message goes, and a reply to it quotes it as gone
+    /// ("Original message not available", the engine's quote with no sender and no text).
+    public func deleteForMe(_ message: UUID, in conversation: UUID, as account: UUID) async -> Bool {
+        deleteForMeNow(message, in: conversation)
+        return true
+    }
+
+    func deleteForMeNow(_ message: UUID, in conversation: UUID) {
+        discard(message, in: conversation)
+        // Trail Crew's items live in its gallery only: they go there too.
+        if var only = galleryOnly[conversation], only.contains(where: { $0.message == message }) {
+            let gone = only.filter { $0.message == message }.map(\.id)
+            only.removeAll { $0.message == message }
+            galleryOnly[conversation] = only
+            galleryOnlyPlaces[conversation] = Dictionary(uniqueKeysWithValues: only.enumerated().map { ($0.element.id, $0.offset) })
+            recordGalleryRemoval(messages: [message], items: gone, in: conversation)
+            galleryRevisions[conversation, default: 0] += 1
+        }
+        guard let replies = history[conversation]?.filter({ $0.quote?.messageID == message }).map(\.id), !replies.isEmpty else { return }
+        for reply in replies {
+            change(reply, in: conversation) { $0.quote = ChatQuote(messageID: message, author: "", text: nil) }
+        }
+    }
+
     public func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
         change(message, in: conversation) { message in
             // One reaction per person: a new one replaces the user's old one.
@@ -1392,7 +1416,13 @@ public final class MessagesFixtureModel: MessagesUIModel {
         mutate(&history[conversation]![index])
         let after = Self.isHiddenOrQuotesHidden(history[conversation]![index])
         if before != after { updateHiddenHint(for: conversation, index: index, becameHidden: after) }
-        if index == (history[conversation]?.count ?? 0) - 1 { refreshSummary(conversation) }
+        if index == (history[conversation]?.count ?? 0) - 1 {
+            refreshSummary(conversation)
+        } else {
+            // A countdown further up (+5 Min, Cancel) still changes the row.
+            let countdown = rowCountdown(conversation)
+            if conversations.first(where: { $0.id == conversation })?.countdown != countdown { update(conversation) { $0.countdown = countdown } }
+        }
         // An open gallery reads the change (a download, a Hide).
         galleryRevisions[conversation, default: 0] += 1
     }
@@ -1402,6 +1432,15 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     /// The list's row follows the conversation's last message.
+    /// The row's countdown: the running one with the latest end, as the engine reads it.
+    private func rowCountdown(_ conversation: UUID) -> ChatRowCountdown? {
+        let now = Date()
+        return (history[conversation] ?? [])
+            .compactMap { m in m.countdown.flatMap { $0.isRunning(at: now) ? (m.id, $0) : nil } }
+            .max { $0.1.end < $1.1.end }
+            .map { ChatRowCountdown(messageID: $0.0, start: $0.1.start, end: $0.1.end) }
+    }
+
     private func refreshSummary(_ conversation: UUID) {
         guard let last = history[conversation]?.last(where: { $0.kind != .notice }) else {
             return update(conversation) {
@@ -1417,6 +1456,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             summary.hiddenMessageIDs = self.windows[conversation] == nil && self.hiddenHint[conversation] == false
                 ? []
                 : Set((self.history[conversation] ?? []).filter(\.isHidden).map(\.id))
+            summary.countdown = self.rowCountdown(conversation)
         }
         // The conversation with the newest message leads the list.
         conversations.sort { $0.date > $1.date }
@@ -1995,6 +2035,7 @@ extension MessagesFixtureModel {
             date: last?.date ?? now, unreadCount: unread, mutedUntil: mutedUntil, isPinned: pinned,
             isWaitingToSend: last?.delivery == .sending, hasFailed: last?.delivery == .failed
         ))
+        if let countdown = rowCountdown(id) { update(id) { $0.countdown = countdown } }
     }
 
     /// The made-up posts: a reel, a YouTube video, a TikTok, an X post with no picture, a link

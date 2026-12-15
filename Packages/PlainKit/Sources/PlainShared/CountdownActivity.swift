@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 #if canImport(ActivityKit) && os(iOS)
 import ActivityKit
@@ -136,11 +137,16 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     public var goingNames: [String]
     /// Whether this countdown was sent by the signed-in account.
     public var isMine: Bool
+    /// The card's words when `label` is too long (the on-device model's short text, or `label`
+    /// cut at a word); nil when `label` fits or is redacted. Written by the app, never the widget.
+    public var shortLabel: String?
 
     public init(
         key: String, conversationID: String, messageID: String, label: String?, sender: String?, start: Double, canAnswer: Bool, answer: String?,
-        rev: Int = 0, offset: Double = 0, accountTag: String? = nil, goingNames: [String] = [], isMine: Bool = false
+        rev: Int = 0, offset: Double = 0, accountTag: String? = nil, goingNames: [String] = [], isMine: Bool = false,
+        shortLabel: String? = nil
     ) {
+        self.shortLabel = shortLabel
         self.key = key
         self.conversationID = conversationID
         self.messageID = messageID
@@ -157,7 +163,7 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine
+        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel
     }
 
     public init(from decoder: any Decoder) throws {
@@ -175,7 +181,11 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         accountTag = try c.decodeIfPresent(String.self, forKey: .accountTag)
         goingNames = try c.decodeIfPresent([String].self, forKey: .goingNames) ?? []
         isMine = try c.decodeIfPresent(Bool.self, forKey: .isMine) ?? false
+        shortLabel = try c.decodeIfPresent(String.self, forKey: .shortLabel)
     }
+
+    /// The card's title: the short text when the message is too long, else the message.
+    public var cardLabel: String? { shortLabel ?? label }
 
     /// True only when both tags are non-empty and equal (§13.4). Shared by the widget's record
     /// lookup and the app's Live Activity button intent revalidation so two accounts in the same
@@ -230,4 +240,27 @@ public enum CountdownActivityRecords {
 /// launch, before any intent can run.
 public enum CountdownActivityActions {
     @MainActor public static var answer: (@MainActor (_ key: String, _ answer: String, _ accountTag: String?) async -> Void)?
+}
+
+/// The countdown card's look, for the widget extension (which reads `FixedChoices` only through
+/// here): Paper & Lagoon (Brand/identity.md), mirrored from DesignSystem's `Palette` so the
+/// extension needs no UIKit module. Each value names its Palette source.
+public enum CountdownCardStyle {
+    /// `Palette.Mark.paper` / the background's night (`Palette.background`): the card is paper by
+    /// day and Deep Lagoon by night, as Plain's sheets.
+    public static let paper: UInt32 = 0xFFF6E6
+    public static let night: UInt32 = 0x0A2133
+    /// `Palette.ink`: Deep Lagoon ink on paper, Paper ink by night.
+    public static let inkDay: UInt32 = 0x0A2133
+    public static let inkNight: UInt32 = 0xFFF6E6
+    /// `Palette.accent` by day, `Palette.accentOnGlass` night (#8DB6FF): Lagoon on paper, the
+    /// lighter Lagoon on deep lagoon and on the island's black, both above 3:1 for the ring.
+    public static let lagoonDay: UInt32 = 0x2973FF
+    public static let lagoonNight: UInt32 = 0x8DB6FF
+    /// `Palette.coral`: the one thing that matters on the card, the moment it reaches Now.
+    public static let coral: UInt32 = 0xFF6E5E
+    /// `Palette.mint`: the ring's track tint, the brand's progress language (mint into blue).
+    public static let mint: UInt32 = 0x33DBC7
+    public static var pressScale: Double { FixedChoices.messagesCountdownCardPressScale }
+    public static var pressSeconds: Double { FixedChoices.messagesCountdownCardPressSeconds }
 }

@@ -831,7 +831,8 @@
       ],
       "classes": [
         "CountdownTests",
-        "CountdownActivityProbeTests"
+        "CountdownActivityProbeTests",
+        "CountdownActivityShotsTests"
       ]
     },
     "notices": {

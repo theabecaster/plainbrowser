@@ -646,6 +646,19 @@ docs/research/comment-mentions-design.md §5.
   and fades on the crossfade (tint only, no scale); VoiceOver focus lands on it, nothing spoken
   added. Under Reduce Motion the tint comes and goes on linear fades.
 
+## Delete for Me (2026-12-15, delete-for-me-menus lane)
+
+Rules: docs/state-rules.md, "Message menu: Delete for Me"; docs/decisions.md, "Delete for Me in
+the menus".
+
+- **The words:** "Delete for Me", with the trash glyph, red, the menu's last item, on every message
+  that left and every gallery item. "Undo Send" (its own glyph, the arrow back) stays the one that
+  takes a message back from everyone; on the user's own message in its 2 minutes both show, Undo
+  Send first. A message that never left keeps its plain "Delete". No subtitle, no footer, no
+  confirmation: it acts on one message, as a swipe acts on one row.
+- **Motion:** none of its own. The row leaves the chat as any removed row does, the tile leaves
+  the gallery as an Undo Send's does; a reply's quote turns to "Original message not available".
+
 ## Hidden messages (2026-12-08, hidden-media lane)
 
 Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hidden messages".
@@ -698,7 +711,8 @@ comparison: docs/research/chat-gallery-design.md.
   site's symbol, or the file's, the title, and "site · Dec 3" or "2.4 MB · PDF · Dec 3".
 - **Pinned first**, under "Pinned"; then a month's label (the lists' header style) over its items,
   newest first. A pin is the user's own, on every device of the account.
-- **The hold menu:** Pin or Unpin, Show in Chat, then what the chat offers for the item.
+- **The hold menu:** Pin or Unpin, Show in Chat, then what the chat offers for the item, Delete
+  for Me last.
 - **Motion:** a tab change crossfades the items (`Motion.crossfadeDuration`) and each tab keeps
   its place; Pin and Unpin move the item on `Motion.content`, with the `tap` haptic only when the
   pinned group is off screen; the viewer zooms out of the tile (ui-motion §4.1).

@@ -176,6 +176,7 @@ struct TestDevice: Sendable {
         enrollRetry: TimeInterval? = nil, bootHold: (@Sendable () async -> Void)? = nil,
         serverTime: ServerTime = ServerTime(),
         signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait,
+        countdownLabelShortener: (any CountdownLabelShortening)? = nil,
         configure: (@Sendable (inout MessagesEngineConfiguration) -> Void)? = nil
     ) async -> TestDevice {
         // With `cloud`, the account key lives in a store the person's devices share (iCloud
@@ -193,6 +194,7 @@ struct TestDevice: Sendable {
         config.signOutFlushWait = signOutFlushWait
         config.baseURL = baseURL
         config.shared = shared
+        config.countdownLabelShortener = countdownLabelShortener
         // Typing's waits poll: a test moves the clock, and the wait ends within a few milliseconds.
         config.typingWait = { _ in try? await Task.sleep(for: .milliseconds(10)) }
         if let sleep { config.sleep = sleep }

@@ -15587,6 +15587,53 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
     an earlier `seq` can carry a later `at`; every earlier-seq start since the cutoff counts, on
     the server and in the fold alike.
 
+## Countdown Live Activity: tap, words, look (2026-12-14, countdown-activity-v2)
+
+Owner, 2026-12-14, after b70; 2026-12-15 on the Duo's outer screen and the answer buttons (quoted
+in docs/feedback.md).
+
+- **A tap opens its chat at the countdown message.** Plain starts one card per countdown, so a card
+  always has one chat; the "several countdowns" list case never arises with today's cards. The card
+  links `plainbrowser://chat?c=<conversation>&m=<message>`; without its record (another account,
+  or a record not written yet) it links `plainbrowser://messages`, the list. Both go through the
+  notification tap's own route, so a cold launch waits for the window and the account, a chat this
+  account does not have opens the list, and the message is revealed and flashed once (earlier pages
+  read until it is there; a page that brings nothing ends the search). Any app may open these
+  links: they do only what a tap in Plain does.
+- **The list row shows a running countdown:** ring and time left in place of the row's time, from
+  the same fold as the bubble, ticking only while a row on screen counts.
+- **The card shows the message.** Up to 32 characters as is
+  (`FixedChoices.messagesCountdownCardLabelMax`: one line of the expanded island on the narrowest
+  iPhone). Longer: Apple's on-device model writes a short version in the app when the countdown is
+  read for its card, once per message and words, never in the widget or the notification
+  extension, never a server model; it is kept with the countdown (`countdown.short_label`) and the
+  card is redrawn. Until then, and whenever the model is unavailable or answers with something too
+  long, the card shows the message cut at a word. The short text follows the message's own
+  privacy rule (Show Previews, Hide). Considered: shortening in the widget (no model there, and
+  the widget never computes words), and always truncating (the owner asked for the model).
+- **The look:** paper by day and Deep Lagoon by night, ink type, a Lagoon ring the system draws on
+  a faint mint track, Coral only at Now; the time is the system's own timer text, so it ticks with
+  no update. The widget mirrors Palette's values in `CountdownCardStyle` (the extension links no
+  UIKit design module).
+- **Narrow islands (lead ruling 2026-12-15, option C):** the layout reads
+  `isDynamicIslandLimitedInWidth` (Apple: landscape, iPhone Duo, two activities), never the device.
+  There the ring sits above minutes and seconds, "64:56" up to "240:00", in monospaced digits drawn
+  large and scaled to the column, whole at every length (simulator: "8:59", "18:36", "64:54",
+  "239:54"). The scale is chosen when the card is drawn and holds while the system ticks it; a
+  redraw at another digit count may land on another size (a 6-digit time is smaller). Accepted:
+  whole and legible beats one size. Why not the owner's stacked "1h" / "04m": the system's timer
+  text, the only time that moves with no update, always carries seconds and spells units at minute
+  precision ("1 hour, 4 minutes"), and cannot switch format at the hour (docs/research/notes.md,
+  "The system's timer text"). Rejected: spelled units (too small in that column), "1:04:56" (smaller
+  digits), and a stacked form Plain redraws each minute (stale whenever Plain is suspended).
+  Everywhere else keeps "1:04:43".
+- **Press feedback on the answer buttons (owner, 2026-12-15: "the tap itself feels like nothing
+  was pressed"; keep the slow change):** a custom button style reads `isPressed`: the capsule sinks
+  to 94% and its fill deepens at touch-down (`FixedChoices.messagesCountdownCardPressScale`,
+  `…PressSeconds`, ui-motion's quick 0.15 s), then the existing slower change to the chosen state
+  runs as before. Whether the system draws `isPressed` on a Lock Screen card, and whether any haptic
+  is possible from the card's intent, is settled only on a device (docs/research/notes.md).
+
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 
 Owner, 2026-12-09, after using "Plain" in another app's share sheet on his phone: "the share
@@ -17624,3 +17671,34 @@ erased without capture, so the switch is never refused (owner, 2026-12-14).
 - **Kept, as a release gate, not a switch:** the production AI gate (eval records in the image, `team_aigate.go`). It is decided by what is built, and check-config and the start log say why it is shut.
 - **An outage needs no switch:** a cloud answer that does not come in 6 s, a provider error or a spent daily budget falls back to the phone's own help with no error line (design §3); reports and replies go on.
 - **Not changed here:** `PLAIN_TEAM_SIGNUP` (the staff-only rollout of the sign-up friendship). It is the same kind of switch; the lead decides whether it goes before production.
+
+## Delete for Me in the menus (owner, 2026-12-11; 2026-12-15, delete-for-me-menus)
+
+Owner, 2026-12-11: "Delete for Me on delivered messages: yes, in the chat and the gallery". The
+engine part (one deletion that follows the account, "Delete for me follows the account" above)
+shipped first; this lane gives it its menu items.
+
+- **Chosen: "Delete for Me" on every message that left and every gallery item, last and red.**
+  Own or someone else's, text, card, photos or file. One rule (`ChatMessageMenuRules.removals`,
+  `ChatGalleryRules.actions`) decides the menu's last section: Delete on a message that never
+  left, Undo Send then Delete for Me on an own message in its 2 minutes, Delete for Me alone
+  otherwise. The section moved after Report, so a destructive item is always last
+  (docs/ui-reference.md, "Options live on the object").
+- **The name says the difference.** "Undo Send" (everyone) and "Delete for Me" (this account's
+  phones) side by side, each with its own glyph. Not chosen: a subtitle ("On all your devices")
+  under it: the words already say who loses it, and a second line is the explanatory text the
+  owner removes (2026-12-09).
+- **No confirmation.** It acts on one message (docs/ui-reference.md: confirmations only for
+  actions that affect a lot). Not chosen: an Undo toast. The engine's deletion record goes to the
+  account's other phones at the next upload, and the words leave the history log; an Undo would
+  need a second record kind that shipped builds cannot read.
+- **Bound to the account of the tap.** The menu reads the signed-in account in the tap's own turn
+  and the engine deletes only while that account is still signed in (as Remove My Name does), so
+  a menu chosen before an account switch never deletes the same message from the next account.
+  By ids, not the loaded thread, so a gallery item older than the chat's window goes too. The
+  gallery marks the tile gone only after the deletion committed.
+- **Nothing new can fail on screen.** The deletion is one local transaction; offline its record
+  waits in `history_out`. If the write itself fails the message simply stays, as the person sees
+  it, so no new error line was added.
+- **No setting, no fixed value.** The item has no timing or threshold of its own.
+

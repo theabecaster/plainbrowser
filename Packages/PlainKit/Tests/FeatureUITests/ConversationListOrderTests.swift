@@ -108,6 +108,55 @@ import UIKit
         CATransaction.flush()
     }
 
+    /// Owner, 2026-12-14 ("show the countdowns in the thread list"): a chat with a running
+    /// countdown shows its ring and time left in place of the time; the list ticks only while one
+    /// on screen runs, and the row gives the time back once it ends.
+    @Test func runningCountdownShowsInItsRowAndTheTickerStopsAtItsEnd() async {
+        let model = Self.makeModel()
+        let now = Date()
+        model.conversations[0].countdown = ChatRowCountdown(
+            messageID: UUID(), start: now.addingTimeInterval(-60), end: now.addingTimeInterval(18 * 60 + 42)
+        )
+        let host = StubListHost()
+        let controller = ConversationListViewController(model: model, host: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        defer { Self.tearDownWindow(window) }
+        window.rootViewController = controller
+        window.isHidden = false
+        window.layoutIfNeeded()
+        CATransaction.flush()
+        await Self.flushMain()
+
+        let counting = controller.rowCellForTest(model.conversations[0].id)
+        let quiet = controller.rowCellForTest(model.conversations[1].id)
+        #expect(counting?.countdownTextForTest == "18:42" || counting?.countdownTextForTest == "18:41")
+        #expect(counting?.showsTimeForTest == false)
+        #expect(quiet?.countdownTextForTest == nil)
+        #expect(quiet?.showsTimeForTest == true)
+        #expect(controller.countdownTicker != nil)
+
+        // Past its end: the time comes back and nothing ticks.
+        controller.tickCountdowns(now: now.addingTimeInterval(20 * 60))
+        #expect(counting?.countdownTextForTest == nil)
+        #expect(counting?.showsTimeForTest == true)
+        #expect(controller.countdownTicker == nil)
+    }
+
+    /// No running countdown on screen: the list never starts its ticker.
+    @Test func listWithoutCountdownsNeverTicks() async {
+        let model = Self.makeModel()
+        let controller = ConversationListViewController(model: model, host: StubListHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        defer { Self.tearDownWindow(window) }
+        window.rootViewController = controller
+        window.isHidden = false
+        window.layoutIfNeeded()
+        CATransaction.flush()
+        await Self.flushMain()
+        #expect(controller.countdownTicker == nil)
+        #expect(controller.rowCellForTest(model.conversations[0].id)?.showsTimeForTest == true)
+    }
+
     /// Out of a window, model changes mark the list stale without running `refresh` while keeping
     /// observation armed; joining a window refreshes once to match a newly made list.
     @Test func offScreenListSkipsModelRefreshesAndCatchesUpOnceOnWindowJoin() async {

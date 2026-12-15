@@ -179,6 +179,9 @@ final class MessagesServiceModel: MessagesUIModel {
             case nil: summary.isReadOnly ? .removed : nil
             }
             row.keyChanged = summary.keyChanged.map(Self.person)
+            row.countdown = summary.runningCountdown.flatMap { c in
+                UUID(uuidString: c.messageID).map { ChatRowCountdown(messageID: $0, start: c.start, end: c.end) }
+            }
             row.hasUnreadMention = summary.kind == .group && summary.unreadMentions > 0
             // Live, from the engine: nobody shows as typing in a chat nothing can be sent in.
             if !summary.isReadOnly, let typing = service.typing[summary.id] { row.typing = typing.map(Self.person) }
@@ -830,6 +833,14 @@ final class MessagesServiceModel: MessagesUIModel {
             service.deleteLocally(item)
             refreshCountdownStartState(for: conversation)
         }
+    }
+
+    /// By its ids (an older gallery item is not in the loaded thread): the durable path, its
+    /// deletion record going to the account's other phones (offline, at the next upload).
+    func deleteForMe(_ message: UUID, in conversation: UUID, as account: UUID) async -> Bool {
+        await service.deleteForMe(
+            messageID: Self.string(message), conversationID: Self.string(conversation), account: account.uuidString.lowercased()
+        )
     }
 
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {

@@ -711,7 +711,15 @@ final class MessagesStore: Sendable {
             // later countdown so they never block one.
             try db.execute(sql: "ALTER TABLE countdown ADD COLUMN unsent_seq INTEGER")
         }
-        m.registerMigration("m23.plain-team") { db in
+        m.registerMigration("m23.countdown-short-label") { db in
+            // The Live Activity's short text for a long countdown message (owner, 2026-12-14),
+            // made on this device by the on-device model, and the words it was made from: an
+            // edit of the message makes a new one. NULL until made (the card cuts the text at a
+            // word meanwhile). Local only, like the message it shortens.
+            try db.execute(sql: "ALTER TABLE countdown ADD COLUMN short_label TEXT")
+            try db.execute(sql: "ALTER TABLE countdown ADD COLUMN short_label_source TEXT")
+        }
+        m.registerMigration("m24.plain-team") { db in
             // Plain Team (docs/research/team-friend-design.md §6.2, §18): a text from Plain Team
             // keeps its `team` mark (JSON: who wrote it, the place, the report it answers), shown
             // only while Plain Team's key is the one the app ships.

@@ -336,6 +336,9 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private var query = ""
     private var openInterval: OSSignpostIntervalState?
     private var hasDrawn = false
+    /// Once a second while a row on screen shows a running countdown: only those rows' digits
+    /// move (ui-motion §5.6: nothing ticks off screen).
+    private(set) var countdownTicker: Timer?
     private var banner: String?
     /// The Passport's picture in the header: the user's own avatar.
     private var passportAvatar: ChatAvatarView?
@@ -364,6 +367,10 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         set { isStale = newValue }
     }
     var hasDrawnForTest: Bool { hasDrawn }
+    /// The row on screen for a conversation, if it is laid out.
+    func rowCellForTest(_ id: UUID) -> ConversationRowCell? {
+        dataSource.indexPath(for: .conversation(id)).flatMap { collectionView.cellForItem(at: $0) as? ConversationRowCell }
+    }
     var snapshotItemsForTest: [Item] { dataSource.snapshot().itemIdentifiers }
     var conversationIDsForTest: [UUID] {
         dataSource.snapshot().itemIdentifiers.compactMap { item in
@@ -408,6 +415,59 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         header.crossfade(with: transitionCoordinator, appearing: false)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        stopCountdownTicker()
+    }
+
+    // MARK: Countdowns in the rows
+
+    /// A row prepared ahead of the scroll (prefetch) comes on screen here: its countdown starts
+    /// the ticker if a tick already stopped it while the row was off screen.
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if let row = cell as? ConversationRowCell, row.countdown != nil { startCountdownTickerIfNeeded() }
+    }
+
+    /// Starts the ticker when a row with a running countdown is on screen.
+    func startCountdownTickerIfNeeded() {
+        guard countdownTicker == nil, viewIfLoaded?.window != nil else { return }
+        let now = Date()
+        guard summaries.values.contains(where: { $0.countdown?.isRunning(at: now) == true }) else { return }
+        // On the next whole second, as the bubbles tick, so a row and its chat never disagree.
+        let timer = Timer(fire: Date(timeIntervalSince1970: ceil(now.timeIntervalSince1970)), interval: 1, repeats: true) { [weak self] timer in
+            let alive = MainActor.assumeIsolated { () -> Bool in
+                guard let self else { return false }
+                self.tickCountdowns()
+                return true
+            }
+            if !alive { timer.invalidate() }
+        }
+        timer.tolerance = 0.05
+        RunLoop.main.add(timer, forMode: .common)
+        countdownTicker = timer
+    }
+
+    func stopCountdownTicker() {
+        countdownTicker?.invalidate()
+        countdownTicker = nil
+    }
+
+    /// One tick: the visible rows' digits; stops once no row on screen counts.
+    func tickCountdowns(now: Date = Date()) {
+        guard viewIfLoaded?.window != nil else {
+            stopCountdownTicker()
+            return
+        }
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesCountdownTick)
+        var counting = false
+        for cell in collectionView.visibleCells {
+            guard let row = cell as? ConversationRowCell, row.countdown != nil else { continue }
+            if row.tickCountdown(now: now) { counting = true }
+        }
+        Signposts.signposter.endInterval(Signposts.messagesCountdownTick, interval)
+        if !counting { stopCountdownTicker() }
     }
 
     override func viewDidLoad() {
@@ -466,6 +526,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let row = UICollectionView.CellRegistration<ConversationRowCell, UUID> { [weak self] cell, _, id in
             guard let self, let summary = self.summaries[id] else { return }
             cell.show(summary, now: Date(), showsPin: summary.isPinned && self.pinned.isEmpty)
+            if cell.countdown != nil { self.startCountdownTickerIfNeeded() }
             // A swipe put away: an order that waited for it moves now, after the row has settled.
             cell.onSwipeEnded = { [weak self] in DispatchQueue.main.async { self?.reorderIfWaiting() } }
         }
@@ -593,6 +654,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             self.openInterval = nil
         }
         hasDrawn = true
+        startCountdownTickerIfNeeded()
         #if DEBUG
         // Frame strips (`-PlainAnimationSpeed`, `MessagesListOrderTests`): the window's animations
         // run at that share of their speed, so screenshots sample a row's move.
@@ -1044,6 +1106,13 @@ final class ConversationRowCell: UICollectionViewListCell {
     /// `@`: a group with an unread mention of the user or reply to them (group mentions).
     private let mentionMark = UIImageView(image: UIImage(glyph: .mention))
     private let top = UIStackView()
+    /// A running countdown here (owner, 2026-12-14): its ring and the time left take the time
+    /// label's place, drawn by the bubble's own ring and digits.
+    private let countdownRing = CountdownRingView()
+    private let countdownTime = UILabel()
+    private var ringSide: NSLayoutConstraint?
+    /// The countdown shown, while it runs; nil once it ends (the time label is back).
+    private(set) var countdown: ChatRowCountdown?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1071,7 +1140,24 @@ final class ConversationRowCell: UICollectionViewListCell {
         count.setContentHuggingPriority(.required, for: .horizontal)
         count.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let meta = UIStackView(arrangedSubviews: [state, time])
+        countdownTime.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .semibold)
+        countdownTime.adjustsFontForContentSizeCategory = false
+        countdownTime.textColor = Palette.accentOnPaper
+        countdownTime.setContentHuggingPriority(.required, for: .horizontal)
+        countdownTime.setContentCompressionResistancePriority(.required, for: .horizontal)
+        countdownRing.setColors(ink: Palette.accentOnPaper, track: Palette.accentOnPaper.withAlphaComponent(0.22))
+        countdownRing.translatesAutoresizingMaskIntoConstraints = false
+        let side = countdownRing.widthAnchor.constraint(equalToConstant: 12)
+        // Below required, so the stack's own zero width wins while the ring is hidden.
+        side.priority = .init(999)
+        ringSide = side
+        NSLayoutConstraint.activate([side, countdownRing.heightAnchor.constraint(equalTo: countdownRing.widthAnchor)])
+        // Ring and digits sit in the meta row on its first baseline: the ring, as tall as the
+        // digits' cap height, rests on the baseline beside them.
+        countdownRing.isHidden = true
+        countdownTime.isHidden = true
+        countdownTime.accessibilityIdentifier = "conversationRowCountdown"
+        let meta = UIStackView(arrangedSubviews: [state, countdownRing, countdownTime, time])
         meta.spacing = Spacing.xs + Spacing.xxs
         meta.alignment = .firstBaseline
         top.addArrangedSubview(title)
@@ -1190,15 +1276,57 @@ final class ConversationRowCell: UICollectionViewListCell {
         mentionMark.isHidden = !(summary.hasUnreadMention && unread)
         count.isHidden = summary.unreadCount < 2
         count.text = summary.unreadCount > 99 ? "99+" : " \(summary.unreadCount) "
+        showCountdown(summary.countdown, now: now)
         isAccessibilityElement = true
         accessibilityLabel = [
             summary.title, unread ? MessagesWording.unread : nil, summary.hasUnreadMention && unread ? MessagesWording.mentionedYou : nil,
-            preview.attributedText?.string ?? preview.text, time.text,
+            preview.attributedText?.string ?? preview.text, countdown.map { CountdownWording.spoken($0.asChatCountdown, at: now) } ?? time.text,
             summary.keyChanged.isEmpty ? nil : MessagesWording.keyChangedMark(summary.keyChanged),
             muted ? MessagesWording.muted : nil,
         ].compactMap { $0 }.joined(separator: ", ")
         accessibilityTraits = .button
         accessibilityIdentifier = "messages.row"
+    }
+}
+
+extension ConversationRowCell {
+    #if DEBUG
+    /// Tests: the countdown's digits while they show, nil while the time label shows instead.
+    var countdownTextForTest: String? { countdownTime.isHidden ? nil : countdownTime.text }
+    var showsTimeForTest: Bool { !time.isHidden }
+    #endif
+
+    /// Shows the chat's running countdown in place of the time, or the time once it has ended.
+    func showCountdown(_ c: ChatRowCountdown?, now: Date) {
+        let running = c.flatMap { $0.isRunning(at: now) ? $0 : nil }
+        countdown = running
+        countdownRing.isHidden = running == nil
+        countdownTime.isHidden = running == nil
+        time.isHidden = running != nil
+        guard let running else { return }
+        // The digits at the footnote size the time label uses, scaled with Dynamic Type; the
+        // ring matches their cap height.
+        let size = UIFontMetrics(forTextStyle: .footnote).scaledValue(for: 13)
+        countdownTime.font = .monospacedDigitSystemFont(ofSize: size, weight: .semibold)
+        ringSide?.constant = round(size * 0.72)
+        countdownTime.text = CountdownWording.clock(running.end.timeIntervalSince(now))
+        countdownRing.show(running.asChatCountdown, now: now, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+    }
+
+    /// The list's ticker, once a second: only the digits change (monospaced, so no layout
+    /// unless an hour boundary changes their count). Returns whether it still runs.
+    @discardableResult
+    func tickCountdown(now: Date) -> Bool {
+        guard let c = countdown else { return false }
+        guard c.isRunning(at: now) else {
+            showCountdown(nil, now: now)
+            return false
+        }
+        countdownTime.text = CountdownWording.clock(c.end.timeIntervalSince(now))
+        if UIAccessibility.isReduceMotionEnabled {
+            countdownRing.show(c.asChatCountdown, now: now, reduceMotion: true)
+        }
+        return true
     }
 }
 

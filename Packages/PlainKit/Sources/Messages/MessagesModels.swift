@@ -137,6 +137,20 @@ public struct FriendRequest: Identifiable, Hashable, Sendable {
 }
 
 /// One row of the conversation list.
+/// A chat's running countdown as its list row shows it: the countdown message's client id, and
+/// its start and end on this phone's clock.
+public struct RunningCountdown: Hashable, Sendable {
+    public var messageID: String
+    public var start: Date
+    public var end: Date
+
+    public init(messageID: String, start: Date, end: Date) {
+        self.messageID = messageID
+        self.start = start
+        self.end = end
+    }
+}
+
 public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable { case dm, group }
 
@@ -189,6 +203,9 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     /// Members whose key change waits for this account's Accept. In a DM, what is sent waits for
     /// it too; in a group it goes to everyone else.
     public var keyChanged: [Friend] = []
+    /// The countdown running here now, for the list row's ring and time (owner, 2026-12-14). Nil
+    /// when none runs. The row hides it by itself once `end` passes, so no read is needed then.
+    public var runningCountdown: RunningCountdown?
 
     public enum ReadOnlyReason: Hashable, Sendable {
         /// This account left the group from another of its devices.

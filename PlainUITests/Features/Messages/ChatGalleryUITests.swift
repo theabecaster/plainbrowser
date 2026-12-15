@@ -106,7 +106,7 @@ final class ChatGalleryUITests: XCTestCase {
         let pin = app.buttons["chat.gallery.pin"].firstMatch
         XCTAssertTrue(pin.waitFor(timeout: 5), "the menu offers Pin")
         XCTAssertTrue(app.buttons["chat.gallery.showInChat"].firstMatch.exists, "and Show in Chat")
-        XCTAssertFalse(app.buttons["Delete"].exists, "no Delete (the chat's menu has none)")
+        XCTAssertFalse(app.buttons["Delete"].exists, "no plain Delete: the delivered item offers Delete for Me")
         pin.tap()
         let first = tiles(app).firstMatch
         let end = Date().addingTimeInterval(5)
@@ -119,6 +119,27 @@ final class ChatGalleryUITests: XCTestCase {
         unpin.tap()
         pause(1)
         XCTAssertNotEqual(tiles(app).firstMatch.label, label, "unpinned, it goes back to its month")
+    }
+
+    /// Delete for Me on a tile (owner, 2026-12-11): last in the hold menu, red; the tile leaves
+    /// the gallery. Ivy's chat has two videos: the one that is here goes, the other stays.
+    func testDeleteForMeTakesATileAway() throws {
+        let app = launch("media")
+        openInfo(app)
+        raiseTabs(app)
+        let videos = tiles(app).matching(NSPredicate(format: "label BEGINSWITH %@", "Video"))
+        let ready = NSPredicate { _, _ in videos.count == 2 }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 10), .completed, "both videos are listed")
+        let tile = try XCTUnwrap(videos.allElementsBoundByIndex.first { $0.isHittable && ($0.value as? String ?? "").isEmpty }, "the video that is here")
+        tile.press(forDuration: 0.8)
+        let delete = app.buttons["chat.gallery.deleteForMe"].firstMatch
+        XCTAssertTrue(delete.waitFor(timeout: 5), "the menu offers Delete for Me")
+        XCTAssertFalse(app.buttons["Undo Send"].exists, "someone else's item has no Undo Send")
+        delete.tap()
+        // The one left is the other video, still on the server: the held one went.
+        let one = NSPredicate { _, _ in videos.count == 1 && (videos.firstMatch.value as? String ?? "").contains("Tap to load") }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: one, object: nil)], timeout: 5), .completed, "the held tile leaves the gallery, the other stays")
+        XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].exists, "Info stays open")
     }
 
     /// Links pin too: hold a link, Pin, and it shows first with the pin's mark.

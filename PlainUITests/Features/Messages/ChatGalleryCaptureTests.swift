@@ -104,6 +104,63 @@ final class ChatGalleryCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// Delete for Me (delete-for-me-menus lane): someone's message's menu, the chat after it
+    /// went, the user's own just-sent message's menu (Undo Send and Delete for Me), a tile's menu
+    /// in Info and the gallery after the tile went.
+    func testCapture5DeleteForMe() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "media", "-PlainMessagesOpen", "conversation:0", "-PlainFixturePhotos"]
+        app.launch()
+        dismissSearch(app)
+        pause(1.5)
+        let theirs = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", "Send me the group shot?")
+        ).firstMatch
+        XCTAssertTrue(theirs.waitFor(timeout: 10), "Ivy's last message")
+        pressAtFrame(app, theirs, at: CGPoint(x: 40, y: min(18, theirs.frame.height / 2)))
+        let delete = app.descendants(matching: .any)["chat.menu.deleteForMe"].firstMatch
+        XCTAssertTrue(delete.waitFor(timeout: 5), "the menu offers Delete for Me")
+        pause(0.6)
+        shot("dfm-a-chat-menu-theirs")
+        delete.tap()
+        XCTAssertTrue(theirs.waitForAbsence(timeout: 5), "the message leaves")
+        pause(1.2)
+        shot("dfm-b-chat-after")
+
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        tapAtFrame(app, field)
+        field.typeText("On my way")
+        app.buttons["chat.composer.send"].firstMatch.tap()
+        let own = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "On my way")
+        ).firstMatch
+        XCTAssertTrue(own.waitFor(timeout: 5), "the new message shows")
+        pause(1.5)
+        pressAtFrame(app, own, at: CGPoint(x: own.frame.width - 44, y: min(20, own.frame.height / 2)))
+        XCTAssertTrue(app.descendants(matching: .any)["chat.menu.unsend"].firstMatch.waitFor(timeout: 5), "Undo Send shows")
+        XCTAssertTrue(delete.exists, "and Delete for Me")
+        pause(0.6)
+        shot("dfm-c-chat-menu-own")
+        delete.tap()
+        XCTAssertTrue(own.waitForAbsence(timeout: 5), "the own message leaves")
+        pause(1)
+
+        openInfo(app)
+        pause(1.5)
+        let tile = app.descendants(matching: .any).matching(identifier: "chat.gallery.tile").allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(tile, "a tile on screen to hold")
+        tile?.press(forDuration: 0.8)
+        let galleryDelete = app.buttons["chat.gallery.deleteForMe"].firstMatch
+        XCTAssertTrue(galleryDelete.waitFor(timeout: 5), "the tile's menu offers Delete for Me")
+        pause(0.6)
+        shot("dfm-d-gallery-menu")
+        galleryDelete.tap()
+        pause(1.5)
+        shot("dfm-e-gallery-after")
+        app.terminate()
+    }
+
     // MARK: Pieces
 
     /// Info open at launch (`info:0`): the side pane's header is not always hittable on the
@@ -137,6 +194,17 @@ final class ChatGalleryCaptureTests: XCTestCase {
     }
 
     private func shot(_ name: String) { attachEveryScreen(name) }
+
+    /// A long press at `point` inside `element`'s frame, in the window's coordinates (as
+    /// `tapAtFrame`), so it lands on the Duo's inner screen too.
+    private func pressAtFrame(_ app: XCUIApplication, _ element: XCUIElement, at point: CGPoint) {
+        let window = app.windows.firstMatch
+        let frame = element.frame
+        guard window.exists, !frame.isEmpty else { return element.press(forDuration: 0.9) }
+        window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.minX + point.x - window.frame.minX, dy: frame.minY + point.y - window.frame.minY))
+            .press(forDuration: 0.9)
+    }
 
     /// A tap at the middle of `element`'s frame, in the window's coordinates: the window and the
     /// elements share axes on every screen, where an element's own tap missed on the Duo's inner

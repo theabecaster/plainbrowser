@@ -345,20 +345,116 @@ extension MessagesEngine {
                            let expectedOldTokenID = oldStored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
                            oldTokenID == expectedOldTokenID
                         {
-                            if self.current.store == nil, self.storeFilesExist() {
-                                throw MessagesError.server(code: "keychain")
-                            }
-                            if self.current.store != nil,
-                               let oldAccount = ID16(uuidString: oldStored.accountID),
-                               self.current.trust[oldAccount] == nil
-                            {
-                                _ = await self.pin(of: oldAccount)
-                            }
-                            let captured: SignOutLeftovers?
-                            do {
-                                captured = try await self.accountDataLeftovers(strict: true)
-                            } catch {
-                                throw MessagesError.server(code: "keychain")
+                            var captured: SignOutLeftovers?
+                            if self.current.store == nil, self.storeFilesExist(), let directory = self.config.directory {
+                                let openedStore: MessagesStore?
+                                switch FileRead.stat(at: directory.appending(path: "messages.sqlite")) {
+                                case .absent:
+                                    openedStore = nil
+                                case .unreadable(let error):
+                                    Self.logFailure("messages.storeOpen", error)
+                                    Self.logSwitchSkippedLeftoversCapture(reason: "store_unreadable")
+                                    openedStore = nil
+                                case .present:
+                                    do {
+                                        openedStore = try MessagesStore.open(directory: directory)
+                                    } catch {
+                                        Self.logFailure("messages.storeOpen", error)
+                                        Self.logSwitchSkippedLeftoversCapture(reason: "store_unreadable")
+                                        openedStore = nil
+                                    }
+                                }
+                                if let rawStore = openedStore {
+                                    let rowAccountID: String?
+                                    var readFailed = false
+                                    do {
+                                        rowAccountID = try await rawStore.read { db in
+                                            try Row.fetchOne(db, sql: "SELECT account_id FROM account WHERE id = 1")
+                                                .flatMap { $0["account_id"] as String? }
+                                        }
+                                    } catch {
+                                        rawStore.close()
+                                        Self.logFailure("messages.storeOpen", error)
+                                        Self.logSwitchSkippedLeftoversCapture(reason: "store_unreadable")
+                                        readFailed = true
+                                        rowAccountID = nil
+                                    }
+                                    if !readFailed {
+                                        guard self.current.key == expectedKey, self.current.live else {
+                                            rawStore.close()
+                                            if self.pendingSwitch?.originKey == expectedKey { self.pendingSwitch = nil }
+                                            return nil
+                                        }
+                                        if let oldAccount = ID16(uuidString: oldStored.accountID),
+                                           let rowAccountID,
+                                           ID16(uuidString: rowAccountID) == oldAccount
+                                        {
+                                            let captureKey = self.current.key
+                                            let savedStore = self.current.store
+                                            let savedToken = self.current.token
+                                            let savedDeviceKey = self.current.deviceKey
+                                            let savedOwn = self.current.own
+                                            let savedDataKeys = self.current.dataKeys
+                                            let savedAccountKey = self.current.cachedAccountKey
+                                            let savedPrekeyCache = self.current.prekeyCache
+                                            let savedTrust = self.current.trust
+                                            let savedLastSettings = self.current.lastSettings
+                                            let savedProfilePhoto = self.current.profilePhoto
+                                            let savedProfilePhotoLoaded = self.current.profilePhotoLoaded
+                                            let sessionStore = SessionStore(base: rawStore)
+                                            self.current.store = sessionStore
+                                            self.current.dataKeys = nil
+                                            self.current.cachedAccountKey = nil
+                                            self.current.prekeyCache = [:]
+                                            self.current.trust = [:]
+                                            self.current.lastSettings = nil
+                                            self.current.profilePhoto = nil
+                                            self.current.profilePhotoLoaded = false
+                                            defer {
+                                                sessionStore.lease.revoke()
+                                                sessionStore.close()
+                                                if self.current.key == captureKey {
+                                                    self.current.store = savedStore
+                                                    self.current.token = savedToken
+                                                    self.current.deviceKey = savedDeviceKey
+                                                    self.current.own = savedOwn
+                                                    self.current.dataKeys = savedDataKeys
+                                                    self.current.cachedAccountKey = savedAccountKey
+                                                    self.current.prekeyCache = savedPrekeyCache
+                                                    self.current.trust = savedTrust
+                                                    self.current.lastSettings = savedLastSettings
+                                                    self.current.profilePhoto = savedProfilePhoto
+                                                    self.current.profilePhotoLoaded = savedProfilePhotoLoaded
+                                                }
+                                            }
+                                            do {
+                                                captured = try await MessagesEngine.$bound.withValue(captureKey) {
+                                                    if self.current.trust[oldAccount] == nil {
+                                                        _ = await self.pin(of: oldAccount)
+                                                    }
+                                                    return try await self.accountDataLeftovers(strict: true)
+                                                }
+                                            } catch {
+                                                throw MessagesError.server(code: "keychain")
+                                            }
+                                        } else {
+                                            rawStore.close()
+                                            Self.logSwitchSkippedLeftoversCapture(reason: "store_unattributed")
+                                        }
+                                    }
+                                }
+                            } else {
+                                if self.current.store != nil,
+                                   let oldAccount = ID16(uuidString: oldStored.accountID),
+                                   self.current.trust[oldAccount] == nil
+                                {
+                                    _ = await self.pin(of: oldAccount)
+                                }
+                                do {
+                                    captured = try await self.accountDataLeftovers(strict: true)
+                                } catch {
+                                    throw MessagesError.server(code: "keychain")
+                                }
                             }
                             guard self.current.key == expectedKey, self.current.live else {
                                 if self.pendingSwitch?.originKey == expectedKey { self.pendingSwitch = nil }

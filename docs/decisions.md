@@ -17017,7 +17017,9 @@ replaced, lets them go on with one public log line, because those rows were neve
 this phone (owner: a switch must never be blocked forever). Rows captured under a session that is
 not bound to a device (an enrolment that failed) are kept on the phone in a per-account file and
 sent with that account's next bound session here, never with another account's token, and the
-switch is never refused for them (owner, 2026-12-14).
+switch is never refused for them (owner, 2026-12-14). A switch whose store is closed (a relaunch
+after a failed enrolment) opens it for the capture only; a store it cannot open or attribute is
+erased without capture, so the switch is never refused (owner, 2026-12-14).
 
 ## Switch to Tab closes the empty tab it started from (2026-12-14)
 

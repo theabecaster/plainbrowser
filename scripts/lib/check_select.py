@@ -14,6 +14,7 @@ no feature claims selects the Check plan. Docs, scripts and tools select nothing
 """
 import argparse
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -34,6 +35,7 @@ NO_TESTS = ["docs/**", "*.md", "**/*.md", "LICENSE*", "scripts/**", "tools/**", 
 APP_SOURCES = [f"{PKG}/Sources/**", "Plain/**", "PlainWidgets/**", "project.yml", f"{PKG}/Package.swift"]
 
 
+@functools.lru_cache(maxsize=None)
 def glob_re(pattern):
     """A glob as a regex: ** crosses folders, * and ? stay inside one."""
     out, i = "", 0

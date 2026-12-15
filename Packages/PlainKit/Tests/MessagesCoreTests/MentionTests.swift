@@ -1,5 +1,5 @@
 import Foundation
-import MessagesCore
+@testable import MessagesCore
 import Testing
 
 /// `mention_ranges` (docs/research/group-mentions-design.md §4): ranges in UTF-16 units of the
@@ -173,5 +173,35 @@ import Testing
         #expect(MessageMentions.wordsName("Ana", name: "ana", handle: "ana_m"))
         #expect(MessageMentions.wordsName("@ANA_M", name: "Ana", handle: "ana_m"))
         #expect(!MessageMentions.wordsName("I approve this payment", name: "Ana", handle: "ana_m"))
+    }
+
+    @Test func linkPrefilterSkipsProseAndKeepsEveryURL() {
+        // Normal prose and punctuation that must skip NSDataDetector.
+        for prose in [
+            "", "a", "hi", "Hello world.", "First sentence. Second sentence.",
+            "Wait...", "Wait... what?", "Mr. Smith went to Dr. Jones.",
+            "Item 1. Next item 2. Done.", ".hidden", "foo.", "a..b", ":/", "a:b/c",
+        ] {
+            #expect(!MessageMentions.mightContainLink(prose), "\(prose)")
+            #expect(MessageMentions.links(in: prose).isEmpty, "\(prose)")
+        }
+        // Valid URLs and bare hosts that must pass the prefilter and be found.
+        for candidate in [
+            "http://localhost",
+            "http://localhost:8080/path",
+            "https://1.2.3.4",
+            "https://robin.dev",
+            "example.com",
+            "foo.co.uk",
+            "münchen.de",
+            "café.fr",
+            "Check out https://example.com/a/b now.",
+        ] {
+            #expect(MessageMentions.mightContainLink(candidate), "\(candidate)")
+            #expect(!MessageMentions.links(in: candidate).isEmpty, "\(candidate)")
+        }
+        // Bare new gTLDs & non-ASCII TLDs pass the prefilter so NSDataDetector can judge them on iOS/macOS.
+        #expect(MessageMentions.mightContainLink("robin.dev"))
+        #expect(MessageMentions.mightContainLink("пример.рф"))
     }
 }

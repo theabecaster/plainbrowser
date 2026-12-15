@@ -54,6 +54,7 @@ breaks. `plain-server check-config` runs that check alone (section 9).
 | `PLAIN_DB_VOLUME_BYTES` | The Postgres volume size in bytes (required; the `disk` check) |
 | `PLAIN_BLOCKED_WORDS` | The Site Comments word list, private: base64 of the gzip of the list (required; section 10). `builtin` runs the public built-in list. Malformed or unset: the deploy stops before migrating |
 | `PLAIN_REPORT_ALERT_EMAIL` | Optional. The operator's address for report alerts and the daily digest (moderation §6.1a). Unset: no email, one start log line says so. It must receive mail; see `docs/moderation-cli.md`, "Receiving mail at plainbrowser.com" |
+| `PLAIN_OPERATOR` | Optional, for `plain-server` commands: who decides, recorded on every decision and appeal answer (`decided_by`, `answered_by`). Unset: `owner` |
 | `GET_PLAIN_URL` | The public TestFlight link (later the App Store link). Unset: `/get` says Plain isn't available yet |
 | `RAILWAY_HEALTHCHECK_TIMEOUT_SEC` | Unset (300) |
 
@@ -74,6 +75,8 @@ four to turn the review sign-in off.
 
 Never set in prod: `PLAIN_DEV_AUTH_SECRET` (prod refuses to start with it). Set only by the
 restore runbook: `PLAIN_RESTORE_ID`, `PLAIN_DB_MOVED` (operations 7.6).
+
+`PLAIN_MOD_NOTICES` was removed (2026-12-12): notices are always on; delete the variable from Railway when convenient (it is ignored).
 
 ## 3. Domains and DNS
 
@@ -207,6 +210,79 @@ Delete Account knows nothing of them, so 0018 makes their rows go with the accou
 it that delete failed on the new foreign keys; `TestUpgradeFromProduction` covers both). Its
 streams drop the new `history` and `settings` events; a phone catches up at its next sync.
 
+**The policy pages ship with this build.** It serves the privacy policy and terms it embeds,
+which describe in-app notices, appeals and the ban emails (R3 and R4 of
+docs/research/mod-notices-design.md §12). Deploy it only after the owner's word on that wording
+and with the app that shows Notices; an earlier deploy first takes those sentences back to the R0
+text (§10, §12).
+
+**0031 and 0032 (moderation decisions) during the overlap.** No step waits for the old build to
+stop. 0031 (`report_revisions`) runs first, in a transaction of its own: a `rev` column
+(constant default, no rewrite) and a trigger on the three report tables, a column on
+`sanctions` (exclusive locks), and triggers on `comments`, `accounts` and `ops_log` (a share lock each:
+reads and row locks go on, writes to that table wait). Those count every change of a target in
+`target_changes`, whichever build writes it: a comment's insert, delete, state (any write of
+held or removed, even one that leaves it: the previous build's removal of a removed comment
+under another rule) and whether it has text; the previous build's log row of a comment hold,
+remove or restore, which it commits after the state (this build's rows, written with their
+decision, mark their transaction and are not counted); an account's ban. Each counted change also
+sets the target's stamp (`target_stamps`, a new table: no lock on an existing one), which the
+operator's tokens name. It also adds an insert trigger on `comments`, `comment_reports` and
+`reports`, on the same locks: an id a decision, hold or keep still names is refused to a new row
+from either build, as the unique violation the old handlers already answer as a reused id (409),
+so the old build cannot give an expired comment's or a purged report's id to someone else's new
+row. It lets every insert through until 0032's tables exist, then guards from 0032's commit on,
+with no gap. Its locks last until it commits, a few statements. While it waits for a lock,
+writes to that table queue behind it; it gives up any one wait after 3 seconds, rolls back and
+is tried again, like 0018, which lets them through. 0032 (`mod_notices`) alters no existing
+table; its backfill takes row locks only (the banned accounts' rows, the held and removed
+comments' rows, then the reports'; the log is read once per kind, not once per comment): a ban,
+unban or comment change the old build has under way is waited for, so each decision notes the
+count of the very state it records. The old build knows nothing of
+decisions: a ban, unban, hold, removal, deletion or expiry it makes in the overlap has none.
+Each decision notes its target's count when it is made and at each new revision, so one the old
+build changed since no longer agrees with its target: every command and answer on it is refused
+(`the target changed since this decision`), and its pending push or email is cancelled
+(`moved_on`), until the backfill decides it again from what the target is. The daily
+`expire_mod_events` job runs the backfill, which gives each its decision or repairs it (and tells
+the person as the live command would; a ban the old build lifted and gave again ends its old
+decision without a toast, push or email, since the account is still closed) within a day; `plain-server notices backfill` does the
+same at once and is safe to run at any time, beside every live command (each target under the
+locks the live paths take). The old build's `expire_reports` cannot delete a report a decision
+rests on: the new build moves that report's `hold_released_at` to 7 days before the decision's
+180-day cap, which the old query already honours, and puts it back once no decision needs the
+report. The old build's `reports hold <id> off` writes now over it: 0031's `report_kept` trigger
+(on `reports` and `comment_reports`, beside the id triggers and on the same locks; `report_keeps`
+comes with 0031 too) records that release, whatever its value, as the one put back and
+keeps the later of it and the moved time (only the keep's own writes, marked in their
+transaction, pass unrecorded),
+so neither build's purge deletes the report while a decision rests on it. A ban the old build
+makes keeps its report from its own transaction: 0031's `sanctions_kept` trigger (on `sanctions`,
+on the same locks; from 0031's commit on, so a ban made while 0032 runs is not missed) gives the
+report a keep and moves its
+release time, so the old purge skips it, and the new build's purge and release of keeps leave it
+until the backfill gives the ban its decision, which holds the report. A hold or removal the old
+build makes keeps the comment's reports the same way (0031's `comments_kept` on `comments`),
+until the backfill gives the comment its decision. An appeal of a decision
+the old build changed is answered 409 `moved` until the backfill decides again, and an unseen
+reversal whose ban was given again asks for no toast. Its `reports close` moves the report's `rev` (the trigger), so a close typed on the new
+build against an older revision is refused.
+
+**0044 (tombstones keyed by tag and account) during the overlap.** One transaction: the
+tag-only primary key goes and `(tag, account_id)` takes its place, with an index on
+`account_id`; the exclusive lock on `tombstones` (a small table) lasts while the key's index
+builds, its wait capped at 3 seconds and retried like 0018. Sign-up and link look a tag
+up alone (`EXISTS ... WHERE tag = $1`): the new key's leading column, true while any banned
+account holds it, on both builds. Every per-account read (the ban counts, `status`,
+`reconcile_bans`, reports) and the old build's unban (`DELETE ... WHERE account_id = $1`) work
+unchanged. The old build's two inserts name `ON CONFLICT (tag)`, which matches no unique index
+now, so each is refused (42P10) and rolls back before it writes the row or the bucket: its `ban`
+(step 6: no moderation command during the overlap) and its restore step, which runs only at a
+start, after the migrations, and the old build cannot start on this schema
+(`TestUpgradeFromProduction` checks each). Rows a second ban of a shared tag lost before 0044
+come back with the new build's first `reconcile_bans` run (hourly) for a live banned account; a
+deleted one's do not (docs/feedback.md). The old build's run writes none.
+
 ### Fix forward
 
 Once a deploy has migrated, the old build cannot start again (`db.ErrSchemaAhead`). So:
@@ -224,19 +300,21 @@ cd ~/plainbrowser && git fetch origin
 sha=$(git rev-parse origin/messages); echo "candidate $sha"
 # 1. A fast-forward, from what production runs. Prints "ff ok".
 git merge-base --is-ancestor origin/server-prod $sha && echo "ff ok"
-# 2. The schema production is at, and what this promotion adds. Expect 0015, then 0016-0018.
+# 2. The schema production is at, and what this promotion adds. Expect production's newest
+#    migration (prodVersion in server/internal/db/db_test.go), then what this promotion adds.
 git ls-tree --name-only origin/server-prod server/internal/db/migrations/ | tail -1
 git diff --stat origin/server-prod $sha -- server/internal/db/migrations/
-#    Any migration past 0018: read it first. It must be additive and safe for the old build
+#    Any migration past prodVersion: read it first. It must be additive and safe for the old build
 #    during the overlap (no dropped or renamed column or table the old build uses, no new
 #    NOT NULL column without a default, no foreign key the old build's deletes would trip).
 # 3. Every server test, on a throwaway Postgres (the script makes and removes it).
 wt switch --create promote-check --base $sha --no-cd
 cd ~/plainbrowser/.claude/worktrees/promote-check/server
 scripts/test.sh -race ./...
-# 4. The dry run: production's state (0001-0015, pinned to the checksums production applied),
-#    then every later migration; the old build refused on the new schema; its Delete Account
-#    still works; 0018 waits out a busy accounts table instead of failing.
+# 4. The dry run: production's state (migrations up to prodVersion, pinned to the checksums
+#    production applied), then every later migration; the old build refused on the new schema;
+#    its Delete Account still works; a migration waits out a busy accounts table instead of
+#    failing. With no migration past prodVersion the dry run says so and skips.
 scripts/test.sh -v -run 'TestUpgradeFromProduction|TestProductionMigrationsUnchanged|TestMigrationWaitsOutAnAccountWrite' ./internal/db/
 # 5. Optional: production's variables parse (both keys, every required setting). Nothing is
 #    printed but "config ok" and the word list's source, count and hash (section 10), or the
@@ -244,15 +322,23 @@ scripts/test.sh -v -run 'TestUpgradeFromProduction|TestProductionMigrationsUncha
 #    migrating anyway, so this only saves a failed deploy. Required for section 10's step 2.
 railway run --environment production --service plain-server -- go run ./cmd/plain-server check-config
 cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev/null   # nothing left behind
+# 6. During the overlap (from the push until the old deployment stops), run no moderation command
+#    (ban, unban, comments, reports, appeals, invite, moderators) on either build. A second guard
+#    beside 0031's triggers, which keep what the old build does consistent anyway.
+# 7. Read-only, on production's database: the bans older builds logged with a free-text note
+#    (this build writes only `account` or `comments`). The lead decides what to do with any rows.
+#    plain-server ban-notes   (read only; production's own build must have the command, so run it
+#    after the first promotion that brings it, inside the production service where the database is reachable)
 ```
 
 **Plain Team, chat reading:** the owner approved the reading-log policy sentences on 2026-12-11;
-they are in both policy copies, and the build's `chatReadPolicy` is `2026-12-11`. To read chats in
-production, set `PLAIN_TEAM_CHAT_READ=on` and `PLAIN_TEAM_CHAT_READ_POLICY=2026-12-11` (section 11)
+they are in both policy copies, dated December 15, 2026 since the merge with dev (the sentences
+unchanged), and the build's `chatReadPolicy` is `2026-12-15`. To read chats in
+production, set `PLAIN_TEAM_CHAT_READ=on` and `PLAIN_TEAM_CHAT_READ_POLICY=2026-12-15` (section 11)
 only after the policy with those sentences is deployed. The bot refuses to start with reading on
 and any other date. Dev is not gated by this checklist.
 
-The tests pin production at 0015 (`prodVersion` and `productionSums` in
+The tests pin production's schema (`prodVersion` and `productionSums` in
 `server/internal/db/db_test.go`). After each promotion, move `prodVersion` to the newest
 migration and add its checksums.
 
@@ -424,7 +510,7 @@ in a file, a commit, a log or a chat: generate them locally and pipe them into
 `railway variables set … --skip-deploys` from stdin.
 
 **Before:** the server side of the design is deployed (`POST /v1/auth/team`, `team_greet` rows,
-migrations 0036 and up), and the Plain Team account exists in production with its handle. The
+migration 0046 `plain_team`), and the Plain Team account exists in production with its handle. The
 bot's binary is built with `-tags plainteam` (the Dockerfile's default) and always links the AI
 layer; without `PLAIN_TEAM_AI_KEY`, with `PLAIN_TEAM_AI=off`, or while its production AI gate is
 shut (step 9), it never calls a provider.
@@ -480,7 +566,7 @@ shut (step 9), it never calls a provider.
    providers have a processor name; with no name at all it says `warning`. `plain-server team status` flags a switch that is on for a provider with
    no name.
 | `PLAIN_TEAM_CHAT_READ` | Production: unset (`off`). `on` lets the owner read and answer chats (`docs/moderation-cli.md`); in production the bot refuses to start with it until a policy version that describes the reading log is approved and shipped (`PLAIN_TEAM_CHAT_READ_POLICY`). The dev service (`PLAIN_TEAM_ENV=dev`) may set `on` for testing with Plain Dev, with no policy variable (TestFlight builds use the production server) |
-| `PLAIN_TEAM_CHAT_READ_POLICY` | Production, with `PLAIN_TEAM_CHAT_READ=on`: the `Updated` date (`YYYY-MM-DD`) of the approved policy that holds the owner's reading-log sentences, which the build names in `chatReadPolicy` (`team_cli.go`; `2026-12-11`, the policy the owner approved them in). Missing or another date: the bot refuses to start and says why, and the operator commands treat reading as off. Dev: not needed |
+| `PLAIN_TEAM_CHAT_READ_POLICY` | Production, with `PLAIN_TEAM_CHAT_READ=on`: the `Updated` date (`YYYY-MM-DD`) of the approved policy that holds the owner's reading-log sentences, which the build names in `chatReadPolicy` (`team_cli.go`; `2026-12-15`, the policy that holds the sentences the owner approved on 2026-12-11). Missing or another date: the bot refuses to start and says why, and the operator commands treat reading as off. Dev: not needed |
 
    Leave unset: `PLAIN_TEAM_SERVER` (`https://api.plainbrowser.com`), `PLAIN_TEAM_DB`
    (`/data/plain-team.db`), `PLAIN_TEAM_HELP_DIR` (the image's help bundles,

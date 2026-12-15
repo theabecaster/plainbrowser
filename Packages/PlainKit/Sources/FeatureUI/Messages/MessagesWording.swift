@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Every string of the Messages interface (`messages-placement.md` §9, "String inventory").
 nonisolated enum MessagesWording {
@@ -27,14 +28,16 @@ nonisolated enum MessagesWording {
         }
     }
 
-    static func setupDetail(_ setup: ChatSetup) -> String {
+    /// The card's one line (key-recovery-design §0.1, the tightened words): none while setup
+    /// works, the one fact that decides what to do otherwise.
+    static func setupDetail(_ setup: ChatSetup) -> String? {
         switch setup {
-        case .publishing: String(localized: "This takes a moment.")
-        case .waitingForKey: String(localized: "This takes a moment.")
-        case .keyMissing: String(localized: "They arrive on their own from a device that shares your iCloud Keychain.")
-        case .tooManyDevices: String(localized: "Sign out of Messages on a device you don't use, then try again.")
+        case .publishing, .waitingForKey: nil
+        case .keyMissing: String(localized: "They arrive on their own with iCloud Keychain.")
+        case .tooManyDevices: String(localized: "Sign out on one you don't use.")
         }
     }
+
 
     /// The list's way to the Passport's setup rows with too many devices (Try Again).
     static let setupOptions = String(localized: "Open Passport")
@@ -45,9 +48,7 @@ nonisolated enum MessagesWording {
         isPad ? String(localized: "Start fresh on this iPad?") : String(localized: "Start fresh on this iPhone?")
     }
     static func startFreshWarning(isPad: Bool) -> String {
-        isPad
-            ? String(localized: "This iPad won't get your earlier messages. Your other devices are signed out of Messages. Friends see that your key changed.")
-            : String(localized: "This iPhone won't get your earlier messages. Your other devices are signed out of Messages. Friends see that your key changed.")
+        String(localized: "Earlier messages stay on your other devices, which are signed out. Friends see a new key.")
     }
     static let startFreshFailed = String(localized: "Couldn't set up Messages. Try again.")
     /// The intro's Start Fresh met a sign-in too old to prove itself there.
@@ -164,8 +165,6 @@ nonisolated enum MessagesWording {
     // Show All: `showAll` below (the same words as a pile's).
     static let hideAgain = String(localized: "Hide Again")
     static let hideMedia = String(localized: "Hide Media")
-    /// Under the switch: what it covers is not in its name.
-    static let hideMediaNote = String(localized: "Photos, videos, files and links in this chat stay covered until you show them.")
     /// Show All's subtitle on a cover: it lasts until the chat is left, unlike Unhide.
     static let untilYouLeave = String(localized: "Until you leave")
     /// Unhide's subtitle: the mark goes on every device of the account.
@@ -289,6 +288,39 @@ nonisolated enum MessagesWording {
         return bytes > 0 ? "\(kind) · \(size(bytes))" : kind
     }
 
+    // A chat's gallery in Info (chat-gallery lane, docs/research/chat-gallery-design.md §10).
+    static let more = String(localized: "More")
+    static let galleryMedia = String(localized: "Media")
+    static let galleryLinks = String(localized: "Links")
+    static let galleryFiles = String(localized: "Files")
+    static let pinned = String(localized: "Pinned")
+    static let showInChat = String(localized: "Show in Chat")
+    static let noMedia = String(localized: "No photos or videos")
+    static let noLinks = String(localized: "No links")
+    static let noFiles = String(localized: "No files")
+
+    static func galleryTab(_ tab: ChatGalleryTab) -> String {
+        switch tab {
+        case .media: galleryMedia
+        case .links: galleryLinks
+        case .files: galleryFiles
+        }
+    }
+
+    static func galleryEmpty(_ tab: ChatGalleryTab) -> String {
+        switch tab {
+        case .media: noMedia
+        case .links: noLinks
+        case .files: noFiles
+        }
+    }
+
+    /// VoiceOver for a tile: "Photo from Ana, December 3", "Video from Ana, December 3, 0:34".
+    static func galleryPhoto(from sender: String, date: String) -> String { String(localized: "Photo from \(sender), \(date)") }
+    static func galleryVideo(from sender: String, date: String, length: String) -> String {
+        String(localized: "Video from \(sender), \(date), \(length)")
+    }
+
     /// "Edited · 2 earlier versions" for VoiceOver's footer.
     static func earlierVersions(_ count: Int) -> String {
         count == 1 ? String(localized: "1 earlier version") : String(localized: "\(count) earlier versions")
@@ -407,11 +439,123 @@ nonisolated enum MessagesWording {
 /// Dates as the list and the conversation say them. The formatters are made once: creating one
 /// costs about a millisecond.
 nonisolated enum MessagesDates {
-    nonisolated(unsafe) private static let time: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        return formatter
+    /// Time formatting has minute granularity (at most 1,440 strings for one locale and time zone).
+    /// Caching by local minute-of-day turns thousands of formatter calls during chat measurement
+    /// into lock-guarded array lookups, while resetting whenever locale, 12h/24h, or time zone
+    /// changes.
+    nonisolated struct TimeCache: @unchecked Sendable {
+        var formatter: DateFormatter
+        var byMinute: [String?]
+        var offsetStart: TimeInterval = .infinity
+        var offsetEnd: TimeInterval = -.infinity
+        var offsetSeconds = 0
+        var timeZoneID: String
+        var localeID: String
+        var hourCycle: Locale.HourCycle
+        let tracksSystemEnvironment: Bool
+
+        init() {
+            let tz = TimeZone.autoupdatingCurrent
+            let locale = Locale.autoupdatingCurrent
+            timeZoneID = tz.identifier
+            localeID = locale.identifier
+            hourCycle = locale.hourCycle
+            tracksSystemEnvironment = true
+            formatter = Self.makeSystemFormatter(timeZoneID: timeZoneID)
+            byMinute = Array(repeating: nil, count: 1440)
+        }
+
+        /// Explicit time zone and locale instance for deterministic DST and 12h/24h tests.
+        init(timeZone: TimeZone, locale: Locale) {
+            timeZoneID = timeZone.identifier
+            localeID = locale.identifier
+            hourCycle = locale.hourCycle
+            tracksSystemEnvironment = false
+            let formatter = DateFormatter()
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            formatter.timeZone = timeZone
+            formatter.locale = locale
+            self.formatter = formatter
+            byMinute = Array(repeating: nil, count: 1440)
+        }
+
+        mutating func reset() {
+            if tracksSystemEnvironment {
+                let tz = TimeZone.autoupdatingCurrent
+                let locale = Locale.autoupdatingCurrent
+                timeZoneID = tz.identifier
+                localeID = locale.identifier
+                hourCycle = locale.hourCycle
+                formatter = Self.makeSystemFormatter(timeZoneID: timeZoneID)
+            }
+            byMinute = Array(repeating: nil, count: 1440)
+            offsetStart = .infinity
+            offsetEnd = -.infinity
+            offsetSeconds = 0
+        }
+
+        mutating func format(_ date: Date) -> String {
+            if tracksSystemEnvironment {
+                let currentTZ = TimeZone.autoupdatingCurrent.identifier
+                let currentLocale = Locale.autoupdatingCurrent
+                if currentTZ != timeZoneID
+                    || currentLocale.identifier != localeID
+                    || currentLocale.hourCycle != hourCycle {
+                    reset()
+                }
+            }
+            let t = date.timeIntervalSinceReferenceDate
+            guard t.isFinite, abs(t) < 1e15 else {
+                return formatter.string(from: date)
+            }
+            let offset: Int
+            if t >= offsetStart && t < offsetEnd {
+                offset = offsetSeconds
+            } else {
+                let tz = formatter.timeZone ?? .current
+                let off = tz.secondsFromGMT(for: date)
+                let next = tz.nextDaylightSavingTimeTransition(after: date)?.timeIntervalSinceReferenceDate ?? .infinity
+                if next == offsetEnd && off == offsetSeconds {
+                    offsetStart = min(offsetStart, t)
+                } else {
+                    offsetStart = t
+                    offsetEnd = next
+                    offsetSeconds = off
+                }
+                offset = off
+            }
+            let wholeSeconds = Int64(floor(t))
+            let localSeconds = wholeSeconds + Int64(offset)
+            let secInDay = ((localSeconds % 86400) + 86400) % 86400
+            let minute = Int(secInDay / 60)
+            if let cached = byMinute[minute] { return cached }
+            let formatted = formatter.string(from: date)
+            byMinute[minute] = formatted
+            return formatted
+        }
+
+        private static func makeSystemFormatter(timeZoneID: String) -> DateFormatter {
+            let formatter = DateFormatter()
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            if let fixed = TimeZone(identifier: timeZoneID) {
+                formatter.timeZone = fixed
+            }
+            return formatter
+        }
+    }
+
+    private static let timeCache: OSAllocatedUnfairLock<TimeCache> = {
+        let lock = OSAllocatedUnfairLock(initialState: TimeCache())
+        let center = NotificationCenter.default
+        _ = center.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: nil) { _ in
+            lock.withLock { $0.reset() }
+        }
+        _ = center.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil) { _ in
+            lock.withLock { $0.reset() }
+        }
+        return lock
     }()
 
     nonisolated(unsafe) private static let weekday: DateFormatter = {
@@ -432,18 +576,39 @@ nonisolated enum MessagesDates {
         return formatter
     }()
 
-    /// DateFormatter is safe to read from several threads; these are never changed after setup.
-    static func time(_ date: Date) -> String { time.string(from: date) }
+    /// Thread-safe, minute-bucketed short time formatting (at most 1,440 formatted strings per
+    /// locale/time zone).
+    static func time(_ date: Date) -> String {
+        timeCache.withLock { $0.format(date) }
+    }
+
+    static func resetTimeCache() {
+        timeCache.withLock { $0.reset() }
+    }
 
     /// The day as a separator says it: Today, Yesterday, the weekday within a week, then the date.
     static func day(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        day(
+            date,
+            dayStart: calendar.startOfDay(for: date),
+            nowStart: calendar.startOfDay(for: now),
+            nowYear: calendar.component(.year, from: now),
+            calendar: calendar
+        )
+    }
+
+    /// Same as `day(_:now:calendar:)`, reusing precomputed `dayStart`, `nowStart`, and `nowYear`
+    /// when formatting many separators in one timeline pass.
+    static func day(
+        _ date: Date, dayStart: Date, nowStart: Date, nowYear: Int, calendar: Calendar = .current
+    ) -> String {
+        let days = calendar.dateComponents([.day], from: dayStart, to: nowStart).day ?? 0
         switch days {
         case ...0: return MessagesWording.today
         case 1: return MessagesWording.yesterday
         case 2...6: return weekday.string(from: date)
         default:
-            return calendar.component(.year, from: date) == calendar.component(.year, from: now)
+            return calendar.component(.year, from: date) == nowYear
                 ? monthDay.string(from: date) : full.string(from: date)
         }
     }

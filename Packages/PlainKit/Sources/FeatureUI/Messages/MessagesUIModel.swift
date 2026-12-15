@@ -79,6 +79,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// The chat with Plain Team (design §2.1): never a target of Send in Plain or a share.
     public var isHelpChat = false
 
+    /// The messages marked hidden here (Hide), loaded or not, as the store has them: what reads
+    /// a chat's messages outside the conversation (its gallery) judges them by.
+    public var hiddenMessageIDs: Set<UUID> = []
     /// A group with an unread message that mentions the user or replies to them: the row's `@`.
     public var hasUnreadMention = false
 
@@ -372,8 +375,13 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     /// opens and its card. Nil everywhere else.
     public var team: ChatTeamMark?
 
+    /// The countdown this message carries (docs/research/chat-timer-plan.md §4.1, §13).
+    public var countdown: ChatCountdown?
     /// The people the text mentions (a group's), in order.
     public var mentions: [ChatMention] = []
+    /// A comment card that tells the user they were mentioned (comment mentions, design §2.1):
+    /// the comment, and whether Remove My Name already went through. Nil for any other card.
+    public var commentMention: ChatCommentMention?
 
     /// The text as the bubble shows it: each mention drawn as the person's current name
     /// (`MentionDisplay`). Copy copies this.
@@ -466,6 +474,73 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var hasCard: Bool { !places.isEmpty || report != nil || consent != nil || device != nil }
 }
 
+/// A countdown on a message, as the bubble draws it (docs/research/chat-timer-plan.md §4.1, §13):
+/// the ring and the time while it runs, "Now" from zero until settle, then the quiet record.
+nonisolated public struct ChatCountdown: Hashable, Sendable {
+    public enum Phase: Hashable, Sendable { case running, ended, cancelled, replaced }
+
+    public struct Answer: Hashable, Sendable {
+        public var person: ChatPerson
+        public var answer: CountdownAnswer
+
+        public init(person: ChatPerson, answer: CountdownAnswer) {
+            self.person = person
+            self.answer = answer
+        }
+    }
+
+    public var key: String
+    public var phase: Phase
+    /// When it started (the countdown message's time) and ends, on this phone's clock: the ring
+    /// is the share of that span gone.
+    public var start: Date
+    public var end: Date
+    public var extensions: Int
+    /// In first, then Late, then Can't.
+    public var answers: [Answer]
+    /// This account's answer (a recipient's); nil for none or for the sender.
+    public var myAnswer: CountdownAnswer?
+    public var isMine: Bool
+    /// The sender's Nudge: who it would mention (empty: no Nudge).
+    public var nudgeHandles: [String]
+
+    public init(
+        key: String, phase: Phase, start: Date, end: Date, extensions: Int = 0, answers: [Answer] = [], myAnswer: CountdownAnswer? = nil,
+        isMine: Bool, nudgeHandles: [String] = []
+    ) {
+        self.key = key
+        self.phase = phase
+        self.start = start
+        self.end = end
+        self.extensions = extensions
+        self.answers = answers
+        self.myAnswer = myAnswer
+        self.isMine = isMine
+        self.nudgeHandles = nudgeHandles
+    }
+
+    /// Still counting at `now` (the phase is read when the history was; the clock moves on).
+    public func isRunning(at now: Date) -> Bool { phase == .running && now < end }
+    /// From zero until settle: "Now".
+    public func isNow(at now: Date) -> Bool {
+        (phase == .running || phase == .ended) && now >= end && now < end.addingTimeInterval(TimeInterval(FixedChoices.messagesCountdownSettle))
+    }
+    public var canExtend: Bool { isMine && phase == .running && extensions < 3 }
+    public var canCancel: Bool { isMine && phase == .running }
+    /// The share of the span gone at `now`, 0 to 1.
+    public func progress(at now: Date) -> Double {
+        let span = end.timeIntervalSince(start)
+        guard span > 0 else { return 1 }
+        return min(1, max(0, now.timeIntervalSince(start) / span))
+    }
+}
+
+/// The sender's two changes to a countdown.
+nonisolated public enum ChatCountdownChange: Hashable, Sendable {
+    case extend
+    case cancel
+}
+
 /// Where someone's key change stands, for its row in the conversation.
 nonisolated public struct ChatKeyChange: Hashable, Sendable {
     /// Waiting for Accept: the row offers Accept and Check Code.
@@ -548,7 +623,7 @@ public enum GroupPhotoResult: Hashable, Sendable {
 /// the screens show in memory); writes return at once and show optimistically, as the outbox
 /// does. Everything here is main-actor state: the work behind it is the implementation's.
 @MainActor
-public protocol MessagesUIModel: AnyObject {
+public protocol MessagesUIModel: ChatGalleryModel {
     var me: ChatPerson { get }
     /// Every conversation, newest first; the list puts the pinned ones on top itself.
     var conversations: [ChatSummary] { get }
@@ -561,10 +636,26 @@ public protocol MessagesUIModel: AnyObject {
     var connection: ChatConnection { get }
     /// Nil once Messages is ready on this phone.
     var setup: ChatSetup? { get }
+    /// A scan can bring this phone the key (key-recovery-design §2): Use Another Device.
+    var joinAvailable: Bool { get }
+    /// Another device of the account shows a code now: the Scan Code row (true: an iPad's).
+    var pendingJoinIsPad: Bool? { get }
+    /// Setup is not moving: true offline, false the server unreachable, nil it moves.
+    var setupProblemIsOffline: Bool? { get }
+    /// The list came on screen: the codes other devices show, and whether a scan can work.
+    func refreshJoins()
     var capabilities: ChatCapabilities { get }
     /// The last action that did not happen; the conversation says it once and clears it.
     var failure: ChatFailure? { get }
     func clearFailure()
+    /// Remove My Name from an incoming mention card's menu (comment mentions, design §1.4): true
+    /// once the server has it, and the card's `commentMention.nameRemoved` follows. `account`:
+    /// the account signed in at the tap (`removalAccount`), read before anything suspends; the
+    /// request goes only while it is still the one signed in.
+    func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool
+    /// The account Remove My Name acts as: `me`'s, and the session's while banned, when `me` names
+    /// no account (a banned account still removes its name, design §1.4).
+    var removalAccount: UUID { get }
 
     /// A conversation came on screen or left it: while it shows, what arrives is read at once.
     func setVisible(_ visible: Bool, conversation: UUID)
@@ -572,6 +663,20 @@ public protocol MessagesUIModel: AnyObject {
     func hasEarlier(in conversation: UUID) -> Bool
     /// Reads one more page of older messages; returns when they are in `messages(in:)`.
     func loadEarlier(in conversation: UUID) async
+    /// The person is back at the newest message on screen `screen`: the earlier pages read on the
+    /// way up may go, so a long conversation's every change costs one page again. Only what no
+    /// other screen on the conversation shows goes (`setLease`).
+    func dropEarlier(in conversation: UUID, screen: UUID)
+    /// Screen `screen` shows the history from each of `anchors` on (after each change it shows:
+    /// the message of its first row, and of the first row a menu holds back): the window keeps
+    /// them, and everything newer, whatever comes in.
+    func setLease(in conversation: UUID, screen: UUID, anchors: [UUID])
+    /// Screen `screen` closed: its pages go unless another screen shows them. Safe to call twice.
+    func endLease(in conversation: UUID, screen: UUID)
+    /// Whether the history `messages(in:)` returned last holds a hidden message or a hidden
+    /// quote, when the model worked it out with its read (off the main thread); nil when it did
+    /// not, and the screen looks itself.
+    func holdsHidden(in conversation: UUID) -> Bool?
 
     /// The conversation's history, oldest first.
     func messages(in conversation: UUID) -> [ChatMessage]
@@ -591,6 +696,16 @@ public protocol MessagesUIModel: AnyObject {
     /// `mentions`: the names picked in the composer, in `text`'s UTF-16 units as typed (the
     /// service trims and cleans, keeping each on its name).
     func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID
+    /// A text or card message with a countdown of `countdown` seconds (chat-timer-plan §4.1);
+    /// with nothing typed, the text says it ("On in 10 min").
+    func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID
+    /// Whether this account may put another countdown in this chat now (its own caps: 4 an hour
+    /// here, 12 a day, §14.8 R20). The composer offers Countdown only when it may.
+    func canStartCountdown(in conversation: UUID) -> Bool
+    /// An answer on someone's countdown (nil takes it back), §13.2.
+    func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID)
+    /// The sender's +5 Min or Cancel Countdown, §13.1.
+    func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID)
     /// Sends photos and videos (one message, the text as its caption) and documents (one message
     /// each; the text goes with the first message). Returns the new messages' ids, in order; each
     /// shows at once as `sending`, with its upload in `transfer(of:)`.
@@ -666,10 +781,52 @@ extension ChatQuote {
     }
 }
 
+/// No gallery: a model that has none (a test's) shows the tabs empty.
+extension ChatGalleryModel {
+    public func galleryPage(_ tab: ChatGalleryTab, in conversation: UUID, after cursor: ChatGalleryCursor?, includeHidden: Bool) async -> ChatGalleryPage {
+        ChatGalleryPage(items: [], next: nil)
+    }
+
+    public func galleryPinned(_ tab: ChatGalleryTab, in conversation: UUID, includeHidden: Bool) async -> [ChatGalleryItem] { [] }
+    public func galleryItem(_ id: String, in conversation: UUID) async -> ChatGalleryItem? { nil }
+    public func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID) {}
+    public func galleryRevision(of conversation: UUID) -> Int { 0 }
+    public func galleryRemoved(in conversation: UUID, since cursor: Int?) -> ChatGalleryRemoved { .empty }
+    public func loadGalleryItem(_ item: ChatGalleryItem, in conversation: UUID) {}
+}
+
+/// A mention card's comment (comment mentions, design §1.4).
+nonisolated public struct ChatCommentMention: Hashable, Sendable {
+    public var comment: UUID
+    /// Remove My Name went through from this phone: the menu no longer offers it.
+    public var nameRemoved: Bool
+
+    public init(comment: UUID, nameRemoved: Bool) {
+        self.comment = comment
+        self.nameRemoved = nameRemoved
+    }
+}
+
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
+    public func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
+        send(text: text, mentions: mentions, card: card, replyingTo: replyingTo, in: conversation)
+    }
+    public func canStartCountdown(in conversation: UUID) -> Bool { false }
+    public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {}
+    public func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {}
+    public var joinAvailable: Bool { false }
+    public var pendingJoinIsPad: Bool? { nil }
+    public var setupProblemIsOffline: Bool? { nil }
+    public func refreshJoins() {}
     public var requested: [ChatPerson] { [] }
     public func team(in conversation: UUID) -> TeamChat? { nil }
+
+    /// Remove My Name from an incoming mention card's menu (`MessagesService.removeMyName`):
+    /// true once the server has it. A model without it says no.
+    public func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool { false }
+
+    public var removalAccount: UUID { me.id }
 
     public func summary(_ conversation: UUID) -> ChatSummary? {
         conversations.first { $0.id == conversation }
@@ -679,6 +836,18 @@ extension MessagesUIModel {
 /// Runs `apply` now and again after every change to what it read from an `@Observable` model,
 /// until `owner` goes away. One re-read per run loop turn, however many values changed.
 @MainActor
+public extension MessagesUIModel {
+    func holdsHidden(in conversation: UUID) -> Bool? { nil }
+}
+
+/// Whether two arrays are the same storage: a step, where `==` walks them when they hold the
+/// same values (chat-send-scroll lane: a history that is the same array has not changed).
+public nonisolated func sameStorage<T>(_ a: [T], _ b: [T]) -> Bool {
+    guard a.count == b.count else { return false }
+    guard !a.isEmpty else { return true }
+    return a.withUnsafeBufferPointer { left in b.withUnsafeBufferPointer { right in left.baseAddress == right.baseAddress } }
+}
+
 enum MessagesObservation {
     private final class Weak: @unchecked Sendable {
         weak var object: AnyObject?

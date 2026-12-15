@@ -61,6 +61,20 @@ final class AppServices {
     var messages: MessagesService?
     /// A notification's tap waiting for the window and the account (`openFromNotification`).
     var notificationOpen: Task<Void, Never>?
+    /// A mention row's tap waiting for the account, a catch-up and the window (comment mentions).
+    var commentMentionRoute: CommentMentionRoute?
+    /// Recently activated window scenes, newest first, for `CommentMentionRoute` when a tap has no scene id.
+    let commentMentionScenes = CommentMentionSceneHistory()
+    /// Tracks pending notification taps from receipt and binds cold-launch taps to the first
+    /// browser's initial side-pane ticket when it registers (B2).
+    let notificationTargets = NotificationTargetBinder()
+    /// The account's moderation notices (`startMessages`, AppMessages.swift): nil until Messages.
+    var notices: NoticesCenter?
+    /// Keeps Notices following the account (`watchNoticesAccount`).
+    var noticesWatch: NoticesAccountWatch?
+    /// The open's toast offer under way (`offerOpenToast`), so overlapping triggers run once.
+    var noticeOffer: Task<Void, Never>?
+    var noticeOfferID = 0
     /// The windows Messages has met (`connectMessages`), once each.
     let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)
@@ -90,6 +104,13 @@ final class AppServices {
     /// A window's address bar data, to keep its settings in step with the others'.
     func register(_ data: LiveAddressBarData) {
         addressBars.add(data)
+    }
+
+    /// Registers a newly created browser window and immediately binds any pending cold-launch
+    /// notification targets to its initial side-pane ticket before any user input arrives (B2).
+    func register(_ browser: BrowserViewController) {
+        browsers.add(browser)
+        notificationTargets.registerBrowser(browser)
     }
 
     /// A window saved `settings`: every other window's address bar uses them too.
@@ -128,7 +149,8 @@ final class AppServices {
         let device = UIDevice.current
         let kind: OtherDevice.Kind = device.userInterfaceIdiom == .pad ? .pad : .phone
         let sync = CloudKitSync(
-            containerIdentifier: container, main: database, host: syncHost, device: SyncDeviceInfo(name: device.name, kind: kind))
+            containerIdentifier: container, main: database, host: syncHost,
+            device: SyncDeviceInfo(name: DeviceModelName.current(fallback: device.name), kind: kind))
         cloudSync = sync
         Task.detached(priority: .background) {
             try? await Task.sleep(for: FixedChoices.cloudSyncLaunchDelay)
@@ -208,9 +230,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// The browser was built (on launch, or when the intro finished).
     private var browserShown = false
     weak var browser: BrowserViewController?
+    /// A queued system command paired with the window's side-pane ticket taken when it was
+    /// received (or nil on cold launch before a browser exists, backfilled when the browser becomes
+    /// interactive; F3).
+    struct PendingCommand {
+        let command: PlainCommand
+        var ticket: IntentGate.Ticket?
+    }
+
     /// What the system asked for before the browser could do it: web links from other apps,
     /// widget links, App Intents, Spotlight results and Handoff (docs/research/system-integration.md).
-    var pendingCommands: [PlainCommand] = []
+    var pendingCommands: [PendingCommand] = []
     /// Another browser's data the system brought before the browser was up (`receiveBrowserData`).
     var pendingImportToken: UUID?
     /// The address bar has the saved search engine, so a search goes to the right engine.
@@ -228,6 +258,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// (docs/research/update-intro.md; `SceneDelegate+UpdateIntro`).
     var updateIntroWindow: UIWindow?
     var updateIntroController: IntroViewController?
+    /// The scene currently marked covered by this scene's update intro window.
+    var updateIntroCoveredScene: ObjectIdentifier?
     /// A splash that ended before the scene was active (a missed one, before the first frame):
     /// the update intro hears of it once the scene is.
     var updateIntroEndingWaitsForActive: String?
@@ -255,6 +287,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             LaunchFirstFrame.endAtNextFrame()
             return
         }
+        #if DEBUG && canImport(ActivityKit) && os(iOS)
+        if let probePhase = CountdownActivityProbe.requestedPhase(in: ProcessInfo.processInfo.arguments) {
+            let window = UIWindow(windowScene: windowScene)
+            window.rootViewController = CountdownActivityProbeViewController(phase: probePhase)
+            window.makeKeyAndVisible()
+            TestIsolationMarker.install(in: window)
+            self.window = window
+            LaunchFirstFrame.endAtNextFrame()
+            return
+        }
+        #endif
         newWindowRequest = options.userActivities.lazy.compactMap(Windows.request(in:)).first
         // Another window opening for a link or as a new window: an update intro in the first
         // one gives way (docs/research/update-intro.md §3.4, "Any scene's command ends it").
@@ -272,6 +315,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         Self.debugWindowSize(windowScene, arguments: arguments)
         #endif
         pendingCommands = Self.commands(urls: options.urlContexts.map(\.url), activities: Array(options.userActivities))
+            .map { PendingCommand(command: $0, ticket: nil) }
         // A web link that launched Plain: iOS sends those only to the default browser.
         if !options.urlContexts.isEmpty { DefaultBrowserStatus.recordLinkFromAnotherApp(options.urlContexts.map(\.url)) }
         // A launch for another browser's data: the browser comes up (no intro) and imports it.
@@ -362,7 +406,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             services.settingsSaved(settings, by: addressBarData)
         }
         // Read when a clear runs: the sync starts once the database is open.
-        sheets.didClearBrowsingData = { [services] in await services.systemSync?.browsingDataCleared() }
+        // An appeal's unsent words go with the clear too (review 105-1).
+        sheets.didClearBrowsingData = { [services] in
+            await services.systemSync?.browsingDataCleared()
+            await MainActor.run { services.notices?.clearDrafts() }
+        }
         let browser = BrowserViewController(
             session: self.session, data: addressBarData, sheets: sheets, launch: launch
         ) { [weak self] in
@@ -374,6 +422,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             // Links that launched the app open once the launch focus is done, so the search
             // field never comes up over their page. A new window's page opens the same way. Each
             // meets Messages first when it has something to open (`meetMessages`).
+            // Cold-launch commands received before a browser existed take their side-pane ticket at
+            // the moment the browser becomes interactive, so a user pane choice before a queued
+            // search drains drops only its pane effect (F3).
+            self?.stampPendingCommandTickets()
             self?.openNewWindowRequest()
             self?.performPendingCommands()
             self?.performPendingImport()
@@ -402,7 +454,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         TestIsolationMarker.install(in: window)
         self.window = window
         self.browser = browser
-        services.browsers.add(browser)
+        services.register(browser)
         browser.onProfileDatabaseChange = { [services] database in services.followFavorites(of: database) }
         LaunchFirstFrame.endAtNextFrame()
         attachDatabase(to: browser)
@@ -436,6 +488,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         browser.debugSlowMotion()
         if let delay = value(after: "-PlainSidebarToggleAfter").flatMap(Double.init) { browser.debugSidebarToggle(after: delay) }
         if let delay = value(after: "-PlainMessagesGlyphAfter").flatMap(Double.init) { browser.debugMessagesGlyph(after: delay) }
+        browser.debugMessagesTaps(value(after: "-PlainMessagesTaps"))
         if let delay = value(after: "-PlainListenAfter").flatMap(Double.init) { browser.debugListen(after: delay) }
         browser.debugSidePane(value(after: "-PlainSidePane"), find: value(after: "-PlainFind"))
         browser.debugNewWindow(value(after: "-PlainNewWindow"))
@@ -490,6 +543,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// The window the user is in takes App Intents' commands.
     func sceneDidBecomeActive(_ scene: UIScene) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        services.commentMentionScenes.recordActive(windowScene)
         takeCommandInbox(in: windowScene)
         launchSplash?.sceneDidBecomeActive()
         updateIntroSceneBecameActive()
@@ -560,13 +614,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     /// Does `commands` in the browser; while the intro is up it gives way, unseen, so the page
-    /// shows now and the intro comes back on the next launch.
+    /// shows now and the intro comes back on the next launch. Captures the window's side-pane
+    /// ticket synchronously when each command is received (F3).
     private func receive(_ commands: [PlainCommand], in scene: UIScene) {
         guard !commands.isEmpty else { return }
         // A link always wins: an update intro and the splash give way at once.
         UpdateIntroAttempt.shared.commandArrived()
         launchSplash?.end()
-        pendingCommands += commands
+        let ticket = browser?.sidePaneTicket()
+        for command in commands {
+            pendingCommands.append(PendingCommand(command: command, ticket: ticket))
+        }
         if browser?.viewIfLoaded?.window != nil {
             performPendingCommands()
             return
@@ -575,6 +633,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         introWindow?.isHidden = true
         introWindow = nil
         showBrowser(in: windowScene)
+    }
+
+    /// Backfills cold-launch commands (received before a browser existed) with the window's
+    /// side-pane ticket at the moment the browser becomes interactive (F3).
+    private func stampPendingCommandTickets() {
+        guard let browser, !pendingCommands.isEmpty else { return }
+        let ticket = browser.sidePaneTicket()
+        for index in pendingCommands.indices where pendingCommands[index].ticket == nil {
+            pendingCommands[index].ticket = ticket
+        }
     }
 
     private func performPendingImport() {
@@ -589,12 +657,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let browser, !pendingCommands.isEmpty else { return }
         // Before the links: a comment's link (`/c#`) finds Site Comments.
         meetMessages()
-        while let command = pendingCommands.first {
-            if case .search = command, !addressBarReady { return }
+        while let pending = pendingCommands.first {
+            if case .search = pending.command, !addressBarReady { return }
             pendingCommands.removeFirst()
             // The command's page is the change: the intro's ending, if it still rings, goes.
             IntroMusic.commandArrived()
-            browser.perform(command)
+            let ticket = pending.ticket ?? browser.sidePaneTicket()
+            browser.perform(pending.command, cause: .late(ticket, door: "system.command"))
         }
     }
 
@@ -613,7 +682,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         newWindowRequest = nil
         guard let url = request.url else { return }
         meetMessages()
-        browser.openInThisWindow(url, isPrivate: request.isPrivate)
+        browser.openInThisWindow(url, isPrivate: request.isPrivate, cause: .late(browser.sidePaneTicket(), door: "newWindow"))
     }
 
     private static func commands(urls: [URL], activities: [NSUserActivity]) -> [PlainCommand] {
@@ -690,9 +759,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// tabs, so the scene comes back to it; the app delegate closes it if the session is discarded.
     /// Intents wait in the inbox for the next window.
     func sceneDidDisconnect(_ scene: UIScene) {
+        services.commentMentionScenes.remove(scene)
         launchSplash?.sceneDidLeave()
         if showedIntro || showedUpdateIntro { IntroMusic.introSceneDisconnected() }
         UpdateIntroAttempt.shared.sceneDisconnected(self)
+        if let sceneID = updateIntroCoveredScene {
+            updateIntroCoveredScene = nil
+            BrowserViewController.setSceneCover(.updateIntro, in: sceneID, covered: false)
+        }
         if let replayObserver { NotificationCenter.default.removeObserver(replayObserver) }
         CommandInbox.shared.handler = nil
         browser?.privateSceneDidLeave()
@@ -940,6 +1014,13 @@ enum TestIsolationMarker {
     /// Key events that reached a browser window (Debug): the value's `keys:N`, so a UI test can
     /// tell a key the simulator never delivered from one Plain ignored.
     private static var keyEvents = 0
+    /// A tab switch is running or queued (Debug): the value's `swiping:1`, so a UI test sends its
+    /// next key once the slide before it ended.
+    private static var switching = false
+    /// Next Tab / Previous Tab presses that waited behind a running switch (Debug): `queued:N`.
+    private static var queuedPresses = 0
+    /// The moments UI tests wait on, counted (`TestIsolation.note`, Debug): `ev:name=N;...`.
+    private static var events: [String: Int] = [:]
 
     static func install(in window: UIWindow) {
         guard TestIsolation.isActive else { return }
@@ -962,6 +1043,18 @@ enum TestIsolationMarker {
             keyEvents += 1
             for marker in markers.allObjects { marker.accessibilityValue = value }
         }
+        BrowserWindow.tabSwitchChanged = { now in
+            switching = now
+            for marker in markers.allObjects { marker.accessibilityValue = value }
+        }
+        TestIsolation.noted = { event in
+            events[event, default: 0] += 1
+            for marker in markers.allObjects { marker.accessibilityValue = value }
+        }
+        BrowserWindow.tabSwitchQueued = {
+            queuedPresses += 1
+            for marker in markers.allObjects { marker.accessibilityValue = value }
+        }
         #endif
     }
 
@@ -976,7 +1069,7 @@ enum TestIsolationMarker {
         let mode = TestIsolation.mode.rawValue
         let base = storeReady ? "\(mode) \(TestIsolation.storeReadyValue)" : mode
         #if DEBUG
-        return "\(base) keys:\(keyEvents)"
+        return "\(base) keys:\(keyEvents) swiping:\(switching ? 1 : 0) queued:\(queuedPresses) ev:\(events.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ";"))"
         #else
         return base
         #endif

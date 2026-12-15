@@ -108,6 +108,11 @@ import WebKit
 
     // MARK: Extraction
 
+    #if DEBUG
+    /// How many reads went to the page (Readability ran), not to what was kept: tests count it.
+    private(set) var extractions = 0
+    #endif
+
     /// The page's article, or `nil` when the page isn't readerable. Repeated calls for the same
     /// document return the article already found (with `install(in:)`, a reload starts over).
     /// Throws `CancellationError` when the web view navigates away or reloads while extracting.
@@ -125,6 +130,9 @@ import WebKit
            try await documentToken(in: webView) == entry.document {
             return entry.article
         }
+        #if DEBUG
+        extractions += 1
+        #endif
         let (document, article) = try await extract(in: webView)
         // The page navigated or reloaded while extracting: the result belongs to a page no longer shown.
         guard webView.url == url, try await documentToken(in: webView) == document else {

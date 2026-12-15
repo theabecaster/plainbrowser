@@ -2,6 +2,8 @@
 import BrowserCore
 import DesignSystem
 import Messages
+import MessagesCore
+import PerfSignposts
 import Observation
 import UIKit
 
@@ -245,6 +247,49 @@ final class ChatMessageCell: UICollectionViewCell {
     private var hasSeenView = false
     /// The faces' view when this row has made one (never makes it).
     var seenViewIfLoaded: ChatSeenFacesView? { hasSeenView ? seenView : nil }
+    /// A countdown's parts (chat-timer-plan §4.1), made the first time a row has one.
+    private lazy var countdownRing: CountdownRingView = {
+        let view = CountdownRingView()
+        body.addSubview(view)
+        return view
+    }()
+    private lazy var countdownTime: UILabel = {
+        let label = UILabel()
+        label.isAccessibilityElement = false
+        body.addSubview(label)
+        return label
+    }()
+    private var countdownCapsules: [CountdownCapsule] = []
+    private var countdownFaces: [CountdownFaceView] = []
+    /// The faces sit in one button whose menu is Answers (names by answer; a recipient changes
+    /// theirs there), as the seen faces open "Seen by".
+    private lazy var answersButton: UIButton = {
+        let button = UIButton(type: .custom)
+        button.showsMenuAsPrimaryAction = true
+        button.menu = UIMenu(title: CountdownWording.answers, children: [
+            UIDeferredMenuElement.uncached { [weak self] done in done(self?.answersMenu?() ?? []) },
+        ])
+        button.accessibilityIdentifier = "chat.countdown.answers"
+        body.addSubview(button)
+        return button
+    }()
+    /// The Answers menu's items, from the conversation.
+    var answersMenu: (() -> [UIMenuElement])?
+    private lazy var countdownMore: UILabel = {
+        let label = UILabel()
+        label.textColor = Palette.inkSecondary
+        body.addSubview(label)
+        return label
+    }()
+    private var hasCountdownViews = false
+    /// The message whose capsules were showing: an answer turns them into faces in place, in a
+    /// crossfade (ui-motion §4.2: the content changes, the place does not).
+    private var capsulesShownFor: UUID?
+    /// The countdown shown, and whether its time already said "Now" (the flip plays once).
+    private(set) var countdown: ChatCountdown?
+    private var countdownSaidNow = false
+    /// What VoiceOver hears around the countdown's own words, which change as it counts (§14 A1).
+    private var spokenAround: (before: [String], after: [String])?
     /// The cover is moving between the message's size and its own (`beginCover`, `beginReveal`):
     /// a reconfigure leaves its frame to the transition.
     private var coverHeld = false
@@ -301,12 +346,28 @@ final class ChatMessageCell: UICollectionViewCell {
         if hasCoverView {
             coverHeld = false
             coverPending = false
+            moveID = nil
+            endRevealClip()
+            heldChrome = []
+            chromeBefore = []
             coverView.layer.removeAllAnimations()
             coverView.isHidden = true
+            coverView.alpha = 1
+            // A fade still waiting to bring in the last message's parts (its caption's words, its
+            // reactions) never holds the next one's unseen.
+            var waiting: [UIView] = [textLabel, reactions]
+            for (bubble, label) in editBubbles { waiting += [bubble, label] }
+            for part in waiting { part.layer.removeAnimation(forKey: "opacity") }
             releaseContent()
         }
         // A row reused as a separator or a notice never shows the last bubble's faces.
         if hasSeenView { seenView.clear() }
+        countdown = nil
+        countdownSaidNow = false
+        // A flip cut short by reuse never leaves the time invisible.
+        countdownTime.layer.removeAllAnimations()
+        countdownTime.alpha = 1
+        capsulesShownFor = nil
         // A row reused as a separator or a notice never shows the last bubble's spinner.
         footerSpinner.stopAnimating()
         footerGlyph.isHidden = true
@@ -342,6 +403,11 @@ final class ChatMessageCell: UICollectionViewCell {
 
         guard case .bubble(_, let bubble) = layout.row else {
             coverHeld = false
+            coverPending = false
+            moveID = nil
+            endRevealClip()
+            heldChrome = []
+            chromeBefore = []
             for view in body.subviews where view !== lineLabel { view.isHidden = true }
             lineLabel.isHidden = false
             lineLabel.frame = layout.line
@@ -459,6 +525,24 @@ final class ChatMessageCell: UICollectionViewCell {
             hasCoverView = true
             coverView.isHidden = false
             coverView.setStyle(own: own)
+            if coverHeld, revealing {
+                // A reveal cut short (Hide Again while it opened): the cover is opaque again now,
+                // and closes from the outline as drawn, never snapping out to the whole message
+                // first; the message's parts wait unseen (Codex round 50).
+                let moving = !(coverView.layer.animationKeys() ?? []).isEmpty
+                endRevealClip()
+                coverView.pinDrawn()
+                coverView.layer.removeAllAnimations()
+                coverView.alpha = 1
+                if !moving { coverView.frame = placed(frame) }
+                coverView.setGlyphShown(true)
+                holdContent()
+                // Hold the drawn outline until the off-main covered layout arrives and `beginCover`
+                // starts the close: the cancelled reveal's completion can fire first and must not
+                // snap `coverView.frame` out to `coveredInPlace`.
+                moveID = nil
+                coverPending = true
+            }
             if !coverHeld {
                 coverView.frame = placed(frame)
                 coverView.alpha = 1
@@ -577,13 +661,15 @@ final class ChatMessageCell: UICollectionViewCell {
         } else if hasSeenView {
             seenView.clear()
         }
+        showCountdown(message, layout: layout, fonts: fonts, own: own)
         // A message that did not leave is dimmed: it is not in the conversation yet.
         let failed = bubble.status == .failed || bubble.status == .failedAgain
         // Lightly: its text keeps its contrast, and the red line under it says what happened.
         bubbleView.alpha = failed ? 0.82 : 1
         if hasCardView { cardView.alpha = failed ? 0.7 : 1 }
         if hasMediaView { mediaView.alpha = failed ? 0.7 : 1 }
-        if coverHeld, layout.cover == nil { holdContent() }
+        // A reveal shows the message through its opening cover (`holdShapeForMove`).
+        if coverHeld, layout.cover == nil, !revealing { holdContent() }
 
         timeLabel.text = layout.time
         timeLabel.sizeToFit()
@@ -618,6 +704,18 @@ final class ChatMessageCell: UICollectionViewCell {
         spoken.append(layout.time ?? "")
         if let footer = layout.footerSpoken ?? layout.footerText { spoken.append(footer) }
         if let seen = MessagesWording.seenBy(message.seenBy) { spoken.append(seen) }
+        // A countdown (§14 A1): where it stands and who answered; its actions are the
+        // conversation's (`ConversationViewController.countdownActions`).
+        spokenAround = nil
+        if let c = message.countdown {
+            let now = Date()
+            var after: [String] = []
+            let answers = CountdownWording.answersSpoken(c)
+            if !answers.isEmpty { after.append(answers) }
+            if let mine = c.myAnswer { after.append(CountdownWording.yourAnswer(mine)) }
+            spokenAround = (spoken, after)
+            spoken += [CountdownWording.spoken(c, at: now)] + after
+        }
         if let byline = layout.bylineText { spoken.append(byline) }
         accessibilityLabel = spoken.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
@@ -651,8 +749,15 @@ final class ChatMessageCell: UICollectionViewCell {
     func beginCover() {
         guard let layout, let content = layout.contentFrame, case .bubble(_, let bubble) = layout.row else { return }
         let own = bubble.message.isOwn
+        // A reveal still opening: the cover closes from its outline as drawn (Codex round 50); its
+        // content goes unseen now (`holdContent` below), unclipped.
+        // (Also when a reconfigure has already stopped it there: `configure`, a reveal cut short.)
+        let fromDrawn = coverHeld && (revealing || coverView.frame != placed(content))
+        endRevealClip()
+        if fromDrawn { coverView.pinDrawn() }
         hasCoverView = true
         coverHeld = true
+        holdChrome()
         // Covered in place already (`coveredInPlace`): nothing is pending.
         coverPending = layout.cover == nil
         // VoiceOver hears the cover from now on, never the message under it.
@@ -664,52 +769,300 @@ final class ChatMessageCell: UICollectionViewCell {
         coverView.setStyle(own: own)
         coverView.isHidden = false
         coverView.alpha = 1
-        coverView.frame = placed(content)
-        coverView.setGlyphShown(true)
+        // Hide: over the whole message at once. Cut short mid-reveal: from where it is drawn.
+        if !fromDrawn { coverView.frame = placed(content) }
+        coverView.setGlyphShown(false)
         liftView.bringSubviewToFront(coverView)
         // Nothing of the message shows around the cover either (its reactions, an edit's bubbles).
         holdContent()
     }
 
-    /// Show: the glyph goes first; `settleCover` then opens the cover to the message's size with
-    /// the row, and `endCoverTransition` lifts it off.
+    /// Show: the cover opens from its own size to the message's with the row (`settleCover`),
+    /// and the message shows through it as it opens: `liftView` is cut to the opening cover's
+    /// outline (`holdShapeForMove`) while the cover's tint lifts off in a short crossfade
+    /// (`Motion.suggestionFade`, the two contents of one place). One motion, nothing after it.
     func beginReveal() {
-        guard hasCoverView, layout?.cover != nil, !coverPending else { return }
+        guard hasCoverView, layout?.cover != nil else { return }
         coverHeld = true
-        Motion.animate(Motion.quick) { self.coverView.setGlyphShown(false) }
+        coverPending = false
+        revealing = true
+        holdChrome()
+        // A cover still closing (Hide Again a moment ago) opens again from where it is drawn,
+        // never from its closed size (independent Codex review, round 29).
+        coverView.pinDrawn()
+        coverView.layer.removeAllAnimations()
+        coverView.alpha = 1
+        UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
+            self.coverView.alpha = 0
+        }
     }
 
-    /// Inside the row's animation: the cover takes its new size (its own, or the message's).
+    /// After the row took its new layout, before the move: what moves starts from where it was.
+    /// The parts around the message (its name, picture, footer, time, faces) go back to where
+    /// they stood; a reveal's content shows only through the cover's outline, and what lies
+    /// outside the message's outline (its reactions, earlier versions) waits for the end.
+    /// - Parameter carried: the row's move was under way (`carryMove`): a caption already
+    ///   coming in is left to finish.
+    func holdShapeForMove(carried: Bool = false) {
+        // What the message holds is laid out at its new size now, not grown from a corner in
+        // the move (a photo's grid, a card): the opening outline shows it as it will stand.
+        if revealing { UIView.performWithoutAnimation { liftView.layoutIfNeeded() } }
+        heldChrome = chromeBefore.compactMap { view, from in
+            let to = view.center
+            return abs(from.x - to.x) < 0.5 && abs(from.y - to.y) < 0.5 ? nil : (view, from, to)
+        }
+        chromeBefore = []
+        for (view, from, _) in heldChrome { view.center = from }
+        guard revealing, coverHeld, layout?.cover == nil else { return }
+        // `configure` held every part under the lifting cover: the message's own parts show
+        // again, cut to the cover; the rest waits.
+        releaseContent()
+        var waiting: [UIView] = [reactions]
+        for (bubble, label) in editBubbles { waiting += [bubble, label] }
+        holdContent(waiting)
+        clipLift(to: coverView.frame, radius: coverView.layer.cornerRadius)
+        // Carried: a caption already coming in keeps its fade when its words still lie inside the
+        // outline as drawn; one the change made longer waits for the outline again (Codex round 47).
+        if captionView != nil, let target = layout?.contentFrame,
+           !(carried && captionComingIn && coverView.frame.insetBy(dx: -1, dy: -1).contains(captionLines(in: textLabel.frame))) {
+            holdCaptionWords(opening: coverView.frame, to: placed(target))
+        }
+        // It comes in where it stands once the outline has reached it (the spring's perceptual
+        // duration), not at the end of the spring's long settling tail. A Hide meanwhile stops
+        // this fade (`holdContent`).
+        UIView.animate(withDuration: Motion.suggestionFade, delay: Motion.contentSpring.duration, options: [.curveLinear, .allowUserInteraction]) {
+            self.releaseContent()
+        }
+    }
+
+    /// Inside the row's animation: the cover takes its new size (its own, or the message's), the
+    /// outline a reveal shows through opens with it, and the parts around the message move.
     func settleCover() {
+        for (view, _, to) in heldChrome { view.center = to }
+        heldChrome = []
         guard coverHeld, !coverPending, let layout, let target = layout.cover ?? layout.contentFrame else { return }
         coverView.frame = placed(target)
         coverView.setGlyphShown(layout.cover != nil)
+        if revealing, liftClipped { clipLift(to: placed(target), radius: contentRadius) }
     }
 
-    /// After the row's animation: a covered row keeps its cover; a shown one sees it lifted off
-    /// as the message comes in under it.
+    /// A photo's caption under an opening cover: its words come in once the outline holds their
+    /// whole line, never as letters cut by the outline's moving edge (Codex design rounds 1 and 2).
+    /// The outline goes from `from` to `to` on `Motion.contentSpring`; the caption's bubble opens
+    /// with it. A Hide meanwhile stops this fade (`holdContent`).
+    private func holdCaptionWords(opening from: CGRect, to: CGRect) {
+        // The lines as drawn (the label centers them in its frame, whose spare height reaches the
+        // outline's last points), with two points of room at the sides for the outline's rounded
+        // corners; never more than the outline at rest holds.
+        let drawn = captionLines(in: textLabel.frame).insetBy(dx: -2, dy: 0)
+        let words = drawn.intersection(to).isNull ? drawn : drawn.intersection(to)
+        let needed = Self.shareToHold(words, opening: from, to: to)
+        let delay = Motion.time(of: Motion.contentSpring, toReach: needed)
+        #if DEBUG
+        debugCaptionHolds.append("from \(from) to \(to) words \(words) share \(needed) delay \(delay)")
+        #endif
+        // The wait is counted in the label's own layer time, the clock the outline's spring runs
+        // on: a `UIView.animate` delay passes in wall time, so a window slowed for frame strips
+        // (`-PlainAnimationSpeed`) showed the words long before the outline held them.
+        let layer = textLabel.layer
+        layer.removeAnimation(forKey: "opacity")
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = Float(textLabel.alpha)
+        fade.duration = Motion.suggestionFade
+        fade.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+        fade.fillMode = .backwards
+        fade.timingFunction = CAMediaTimingFunction(name: .linear)
+        layer.add(fade, forKey: "opacity")
+    }
+
+    /// The caption's words are drawn, or their fade has begun.
+    private var captionComingIn: Bool { (textLabel.layer.presentation()?.opacity ?? 0) > 0.01 }
+
+    /// The caption's lines within the label's `frame`: the label centers them, and its spare
+    /// height is empty.
+    private func captionLines(in frame: CGRect) -> CGRect {
+        let lines = min(frame.height, textLabel.textRect(forBounds: textLabel.bounds, limitedToNumberOfLines: textLabel.numberOfLines).height)
+        return CGRect(x: frame.minX, y: frame.midY - lines / 2, width: frame.width, height: lines)
+    }
+
+    /// How far along its way (0 to 1) an outline opening from `from` to `to` must be before it
+    /// holds all of `words`: the latest of its four edges. With no bounce an edge moves one way
+    /// only: one that ends short of the words waits for the end (1); one past them from start to
+    /// end never cuts them (0).
+    nonisolated static func shareToHold(_ words: CGRect, opening from: CGRect, to: CGRect) -> Double {
+        // `outward`: a trailing or bottom edge, which must reach past the words.
+        func share(_ start: CGFloat, _ end: CGFloat, _ words: CGFloat, outward: Bool) -> Double {
+            let past = { (edge: CGFloat) in outward ? edge >= words : edge <= words }
+            guard past(end) else { return 1 }
+            if past(start) { return 0 }
+            return Double((words - start) / (end - start))
+        }
+        return max(
+            share(from.minX, to.minX, words.minX, outward: false), share(from.maxX, to.maxX, words.maxX, outward: true),
+            share(from.minY, to.minY, words.minY, outward: false), share(from.maxY, to.maxY, words.maxY, outward: true)
+        )
+    }
+
+    /// After the row's animation: a covered row keeps its cover; a shown one is the message.
     func endCoverTransition() {
         // Covered early and still waiting for its covered layout: the cover stays.
         guard coverHeld, !coverPending else { return }
         coverHeld = false
-        guard layout?.cover == nil else { return }
-        Motion.animate(Motion.quick) {
-            self.coverView.alpha = 0
+        moveID = nil
+        endRevealClip()
+        if let frame = layout?.cover {
+            // Covered at the end (a hide, or a reveal Hide Again turned back): whole and opaque.
+            coverView.layer.removeAllAnimations()
+            coverView.alpha = 1
+            coverView.frame = placed(frame)
+            coverView.setGlyphShown(true)
+            return
+        }
+        coverView.isHidden = true
+        coverView.alpha = 1
+        // What waited outside the message's outline comes in where it stands.
+        UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
             self.releaseContent()
-        } completion: {
-            guard !self.coverHeld, self.layout?.cover == nil else { return }
-            self.coverView.isHidden = true
-            self.coverView.alpha = 1
         }
     }
 
+    /// The move this row's cover is part of (`ConversationViewController.apply`): a move's end
+    /// touches only its own rows, so a second tap mid-flight is never cut short by the first's.
+    var moveID: Int?
+
+    /// A reveal under way: `liftView` shows the message through the opening cover.
+    private var revealing = false
+    private var liftClipped = false
+    /// The opening cover's outline, as `liftView`'s mask: `liftView` itself never moves for it,
+    /// so a menu holding it (`LiftView`) keeps its own geometry and animations.
+    private lazy var revealMask: UIView = {
+        let mask = UIView()
+        mask.backgroundColor = .black
+        mask.layer.cornerCurve = .continuous
+        return mask
+    }()
+    /// The parts around the message, where they stood before the move (`holdChrome`), and where
+    /// they go (`holdShapeForMove`).
+    private var chromeBefore: [(UIView, CGPoint)] = []
+    private var heldChrome: [(UIView, CGPoint, CGPoint)] = []
+
+    private func holdChrome() {
+        var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerSpinner, timeLabel, replyGlyph]
+        if hasSeenView { views.append(seenView) }
+        // Only what is drawn now: a part that comes in with the new shape appears where it goes.
+        // A part still on its way from the last move starts from where it is drawn.
+        chromeBefore = views.filter { !$0.isHidden && !$0.bounds.isEmpty }.map { view in
+            if let drawn = view.layer.presentation(), Self.stopMoves(of: view.layer) { view.center = drawn.position }
+            return (view, view.center)
+        }
+    }
+
+    /// Stops the moves (place, size, corner) running on `layer`, not its fades or its transform.
+    /// Returns whether one was running.
+    @discardableResult
+    static func stopMoves(of layer: CALayer) -> Bool {
+        let moves = (layer.animationKeys() ?? []).filter { $0.hasPrefix("position") || $0.hasPrefix("bounds") || $0.hasPrefix("cornerRadius") }
+        for key in moves { layer.removeAnimation(forKey: key) }
+        return !moves.isEmpty
+    }
+
+    /// The outline a reveal shows through, where it is drawn now, its move stopped.
+    private func pinDrawnOutline() {
+        guard liftClipped, let drawn = revealMask.layer.presentation(), Self.stopMoves(of: revealMask.layer) else { return }
+        revealMask.frame = drawn.frame
+        revealMask.layer.cornerRadius = drawn.cornerRadius
+    }
+
+    /// This row's cover is on its way (`beginCover`, `beginReveal`) and the move has not ended.
+    var coverMoving: Bool { coverHeld && !coverPending && moveID != nil }
+
+    /// The row changes again while its cover moves (an edit, a picture's size, another row's
+    /// Show or Hide): the move goes on from where it is drawn to the new shape, as a moving row
+    /// of the next move (`holdShapeForMove(carried:)`, `settleCover`), and that move ends it. Before
+    /// the row takes its new layout.
+    func carryMove() {
+        guard coverMoving else { return }
+        coverView.pinDrawn()
+        pinDrawnOutline()
+        holdChrome()
+    }
+
+    /// The message's outline as it shows at rest: its bubble's corner, which its photos and its
+    /// card share (a grid's inner corners are smaller, inside it).
+    private var contentRadius: CGFloat {
+        guard let frame = layout?.contentFrame else { return 0 }
+        return min(MessagesDesign.bubbleRadius, frame.height / 2)
+    }
+
+    /// `liftView` (the message's own parts) seen only inside `rect` of its own coordinates.
+    private func clipLift(to rect: CGRect, radius: CGFloat) {
+        if !liftClipped {
+            liftClipped = true
+            revealMask.layer.removeAllAnimations()
+            liftView.mask = revealMask
+        }
+        revealMask.layer.cornerRadius = radius
+        revealMask.frame = rect
+    }
+
+    /// `liftView` whole again, over the row.
+    private func endRevealClip() {
+        revealing = false
+        guard liftClipped else { return }
+        liftClipped = false
+        revealMask.layer.removeAllAnimations()
+        liftView.mask = nil
+    }
+
+    #if DEBUG
+    /// Each caption hold of this row, as set up (`HiddenRevealCaptionTests`).
+    var debugCaptionHolds: [String] = []
+
+    /// A photo's caption as drawn now: its lines (`captionLines`), their opacity, and the opening outline it shows
+    /// through (nil once the outline is gone), all in `liftView`'s space (`HiddenRevealCaptionTests`).
+    func debugCaptionClip() -> (words: CGRect, opacity: Float, outline: CGRect?)? {
+        // Only what has been drawn: nil before the first frame of it.
+        guard captionView != nil, !textLabel.isHidden, let words = textLabel.layer.presentation() else { return nil }
+        if liftClipped {
+            guard let outline = revealMask.layer.presentation() else { return nil }
+            return (captionLines(in: words.frame), words.opacity, outline.frame)
+        }
+        return (captionLines(in: words.frame), words.opacity, nil)
+    }
+
+    /// The outline a reveal shows through, as drawn now (nil when the message is not cut to one),
+    /// the cover as drawn, and where the message's content stands at rest, all in `liftView`'s
+    /// space (`HiddenRevealCaptionTests`).
+    func debugRevealOutline() -> (outline: CGRect?, cover: CGRect?, content: CGRect?) {
+        let outline = liftClipped ? (revealMask.layer.presentation() ?? revealMask.layer).frame : nil
+        let cover = hasCoverView && !coverView.isHidden ? (coverView.layer.presentation() ?? coverView.layer).frame : nil
+        return (outline, cover, layout?.contentFrame.map(placed))
+    }
+
+    /// The cover and the message's parts as drawn now, in the row (`HiddenTrace`).
+    func debugCoverParts() -> (cover: CGRect?, coverAlpha: CGFloat?, glyphAlpha: CGFloat?, contentAlpha: CGFloat?, footerY: CGFloat?) {
+        func shown(_ view: UIView) -> CALayer { view.layer.presentation() ?? view.layer }
+        let cover = hasCoverView && !coverView.isHidden ? coverView : nil
+        let content: UIView? = hasMediaView && !mediaView.isHidden ? mediaView : hasCardView && !cardView.isHidden ? cardView
+            : !bubbleView.isHidden ? bubbleView : nil
+        return (
+            cover.map { shown($0).frame }, cover.map { CGFloat(shown($0).opacity) }, cover.map { CGFloat(shown($0.glyphView).opacity) },
+            content.map { CGFloat(shown($0).opacity) }, footerLabel.isHidden ? nil : shown(footerLabel).frame.minY
+        )
+    }
+    #endif
+
     /// What the message holds (not who sent it, when, or how its send stands) waits unseen, each
     /// part keeping the alpha it comes back to.
-    private func holdContent() {
+    private func holdContent(_ only: [UIView]? = nil) {
         var parts: [UIView] = [bubbleView, textLabel, quoteRule, quoteAuthor, quoteText, reactions]
         if hasCardView { parts.append(cardView) }
         if hasMediaView { parts.append(mediaView) }
         for (bubble, label) in editBubbles { parts += [bubble, label] }
+        if let only { parts = only }
+        // A fade-in still running (`endCoverTransition`) stops here, not after the cover is up.
+        for part in parts { part.layer.removeAnimation(forKey: "opacity") }
         // A part this configure set again (a failed send's dimming) keeps the new value.
         heldAlphas = parts.map { part in (part, part.alpha > 0 ? part.alpha : heldAlphas.first { $0.view === part }?.alpha ?? 1) }
         for part in parts { part.alpha = 0 }
@@ -722,9 +1075,16 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// The cover, at once and with no motion (Reduce Motion, or a cell that was not on screen).
     func endCoverNow() {
-        guard coverHeld, !coverPending else { return }
+        // A move still under way is its own to end.
+        guard coverHeld, !coverPending, moveID == nil else { return }
         coverHeld = false
+        moveID = nil
+        endRevealClip()
+        for (view, _, to) in heldChrome { view.center = to }
+        heldChrome = []
+        chromeBefore = []
         coverView.layer.removeAllAnimations()
+        coverView.alpha = 1
         if let frame = layout?.cover {
             coverView.frame = placed(frame)
             coverView.setGlyphShown(true)
@@ -795,9 +1155,12 @@ final class ChatMessageCell: UICollectionViewCell {
             if let layout, let open = onOpenMention, !message.isCovered {
                 let text = (layout.attributedText?.string ?? "") as NSString
                 var seen = Set<UUID>()
+                let id = message.id
                 for (range, mention) in layout.mentions where seen.insert(mention.person).inserted && NSMaxRange(range) <= text.length {
                     let name = text.substring(with: range)
-                    actions.append(UIAccessibilityCustomAction(name: MessagesWording.openPerson(name)) { _ in
+                    actions.append(UIAccessibilityCustomAction(name: MessagesWording.openPerson(name)) { [weak self] _ in
+                        // Held by VoiceOver: it runs only while this row still shows that message.
+                        guard let shown = self?.message, shown.id == id, !shown.isCovered else { return false }
                         open(mention)
                         return true
                     })
@@ -841,7 +1204,7 @@ final class ChatMessageCell: UICollectionViewCell {
     // MARK: Hit testing
 
     /// What a touch at `point` (in the cell) is on.
-    enum Part { case card, bubble, quote, footer, link(URL), mention(ChatMention), media(ChatMediaView.Part), cover, none }
+    enum Part { case card, bubble, quote, footer, link(URL), mention(ChatMention), media(ChatMediaView.Part), cover, countdownAnswer(CountdownAnswer), none }
 
     /// Where the message itself is drawn in the cell (its card, photos or bubble), as placed:
     /// what a menu about the message points at.
@@ -867,12 +1230,19 @@ final class ChatMessageCell: UICollectionViewCell {
             if part != .none { return .media(part) }
         }
         if !quoteText.isHidden, quoteAuthor.frame.union(quoteText.frame).insetBy(dx: -10, dy: -6).contains(inBody) { return .quote }
+        // A capsule answers; its target is 44 pt tall whatever its drawn height.
+        for capsule in countdownCapsules where !capsule.isHidden {
+            let extra = max(0, (44 - capsule.frame.height) / 2)
+            if capsule.frame.insetBy(dx: -2, dy: -extra).contains(inBody) { return .countdownAnswer(capsule.answer) }
+        }
         if !textLabel.isHidden, textLabel.frame.insetBy(dx: -12, dy: -8).contains(inBody) {
             let inText = body.convert(inBody, to: textLabel)
             if let mention = mention(at: inText) { return .mention(mention) }
             if let url = link(at: inText) { return .link(url) }
             return .bubble
         }
+        // The countdown's ring, time and record are the bubble too (Neon review B #11).
+        if !countdownTime.isHidden, countdownTime.frame.union(countdownRing.frame).insetBy(dx: -12, dy: -8).contains(inBody) { return .bubble }
         return .none
     }
 
@@ -968,6 +1338,170 @@ final class ChatMessageCell: UICollectionViewCell {
     /// The caption's bubble, when a message with photos has one (a lifted message shows both).
     var captionView: UIView? { layout?.media != nil && layout?.bubble != nil ? bubbleView : nil }
 
+    // MARK: Countdowns (chat-timer-plan §4.1)
+
+    private func showCountdown(_ message: ChatMessage, layout: ChatRowLayout, fonts: ChatFonts, own: Bool) {
+        let c = coverShows ? nil : message.countdown
+        countdown = c
+        guard let c, let line = layout.countdownLine else {
+            if hasCountdownViews {
+                countdownRing.isHidden = true
+                countdownTime.isHidden = true
+                countdownMore.isHidden = true
+                countdownCapsules.forEach { $0.isHidden = true }
+                countdownFaces.forEach { $0.isHidden = true }
+                answersButton.isHidden = true
+            }
+            return
+        }
+        hasCountdownViews = true
+        let ink = own ? fonts.ownText : fonts.theirText
+        let now = Date()
+        if let ring = layout.countdownRing, let time = layout.countdownTime {
+            countdownRing.isHidden = false
+            countdownRing.frame = placed(ring)
+            countdownRing.setColors(ink: ink, track: ink.withAlphaComponent(0.22))
+            countdownRing.show(c, now: now, reduceMotion: Motion.prefersCrossfade)
+            countdownTime.isHidden = false
+            countdownTime.frame = placed(time)
+            countdownTime.font = ChatMeasurer.countdownFont(fonts)
+            countdownTime.textColor = ink
+            countdownTime.textAlignment = effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
+            countdownSaidNow = c.isNow(at: now)
+            // Mid-flip (zero re-measures the row while the digits fade): the flip puts "Now" in
+            // itself, after the digits are gone.
+            if countdownTime.layer.animationKeys()?.isEmpty ?? true {
+                countdownTime.text = countdownSaidNow ? CountdownWording.now : CountdownWording.clock(c.end.timeIntervalSince(now))
+            }
+        } else {
+            countdownRing.isHidden = true
+            countdownTime.isHidden = false
+            countdownTime.frame = placed(line)
+            countdownTime.font = fonts.footer
+            countdownTime.textColor = own ? ink.withAlphaComponent(0.75) : Palette.inkSecondary
+            countdownTime.numberOfLines = 0
+            countdownTime.text = layout.countdownRecord
+        }
+        // The answers row: capsules or faces. Capsules that give way to faces on the same message
+        // fade as the faces come (`Motion.crossfadeDuration`), never pop.
+        let answered = capsulesShownFor == message.id && layout.answerCapsules.isEmpty && window != nil
+        if answered {
+            for capsule in countdownCapsules where !capsule.isHidden {
+                guard let ghost = capsule.snapshotView(afterScreenUpdates: false) else { continue }
+                ghost.frame = capsule.frame
+                body.addSubview(ghost)
+                UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
+                    ghost.alpha = 0
+                } completion: { _ in ghost.removeFromSuperview() }
+            }
+        }
+        capsulesShownFor = layout.answerCapsules.isEmpty ? nil : message.id
+        while countdownCapsules.count < layout.answerCapsules.count {
+            // Drawn here, tapped through the conversation's tap (`part(at:)`): its recognizer
+            // would cancel a button's own touch.
+            let capsule = CountdownCapsule(type: .system)
+            capsule.isUserInteractionEnabled = false
+            body.addSubview(capsule)
+            countdownCapsules.append(capsule)
+        }
+        for (i, capsule) in countdownCapsules.enumerated() {
+            guard i < layout.answerCapsules.count else {
+                capsule.isHidden = true
+                continue
+            }
+            let item = layout.answerCapsules[i]
+            capsule.isHidden = false
+            capsule.answer = item.answer
+            capsule.frame = placed(item.frame)
+            var config = UIButton.Configuration.filled()
+            config.title = CountdownWording.capsule(item.answer)
+            // Three equal choices: none looks picked before a tap (design read, Codex #2).
+            config.baseBackgroundColor = Palette.paperCard
+            config.baseForegroundColor = Palette.ink
+            config.background.strokeColor = Palette.paperHairline
+            config.background.strokeWidth = 0.5
+            config.cornerStyle = .capsule
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
+                var a = attrs
+                a.font = fonts.footerStrong
+                return a
+            }
+            capsule.configuration = config
+            capsule.accessibilityLabel = CountdownWording.answer(item.answer)
+            capsule.accessibilityIdentifier = "chat.countdown.answer.\(item.answer.rawValue)"
+        }
+        let row = layout.answerFaces.isEmpty ? nil : layout.answers.map(placed)
+        answersButton.isHidden = row == nil
+        if let row { answersButton.frame = row.insetBy(dx: 0, dy: -max(0, (44 - row.height) / 2)) }
+        while countdownFaces.count < layout.answerFaces.count {
+            let face = CountdownFaceView()
+            answersButton.addSubview(face)
+            countdownFaces.append(face)
+        }
+        for (i, face) in countdownFaces.enumerated() {
+            guard i < layout.answerFaces.count, i < c.answers.count else {
+                face.isHidden = true
+                continue
+            }
+            face.isHidden = false
+            let frame = body.convert(placed(layout.answerFaces[i].frame), to: answersButton)
+            face.frame = frame
+            face.show(c.answers[i], side: frame.width)
+        }
+        if answered, !answersButton.isHidden {
+            answersButton.alpha = 0
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) { self.answersButton.alpha = 1 }
+        } else {
+            answersButton.alpha = 1
+        }
+        countdownMore.isHidden = layout.answerMore == nil
+        if let more = layout.answerMore {
+            countdownMore.frame = placed(more)
+            countdownMore.font = fonts.footerStrong
+            countdownMore.text = layout.answerMoreText
+        }
+    }
+
+    /// Once a second while on screen (the conversation's ticker): the time moves on; at zero the
+    /// digits cross-fade to "Now" and the bubble pulses once (Reduce Motion: the cross-fade alone).
+    /// Returns true when the row reached a moment that needs a new layout (settle).
+    @discardableResult
+    func tickCountdown(now: Date) -> Bool {
+        guard let c = countdown, !countdownTime.isHidden, layout?.countdownRing != nil else { return false }
+        if Motion.prefersCrossfade, c.isRunning(at: now) { countdownRing.show(c, now: now, reduceMotion: true) }
+        // VoiceOver hears the time as it is now when it reads the bubble, not as it was.
+        if let around = spokenAround {
+            accessibilityLabel = (around.before + [CountdownWording.spoken(c, at: now)] + around.after).filter { !$0.isEmpty }.joined(separator: ", ")
+        }
+        if c.isNow(at: now) {
+            guard !countdownSaidNow else { return false }
+            countdownSaidNow = true
+            Signposts.signposter.emitEvent(Signposts.messagesCountdownZero)
+            // One announcement at zero, only for a chat on screen (§14 A1).
+            if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: CountdownWording.endedAnnouncement) }
+            // The digits go, then "Now" comes, in the same place: two words never share pixels
+            // (ui-motion §4.2; design read, Codex #1).
+            let half = Motion.crossfadeDuration / 2
+            UIView.animate(withDuration: half, delay: 0, options: [.beginFromCurrentState, .curveEaseIn]) {
+                self.countdownTime.alpha = 0
+            } completion: { _ in
+                self.countdownTime.text = CountdownWording.now
+                UIView.animate(withDuration: half, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) { self.countdownTime.alpha = 1 }
+            }
+            countdownRing.show(c, now: now, reduceMotion: Motion.prefersCrossfade)
+            flash()
+            // Zero changes what the row offers (the capsules go): measured again once.
+            return true
+        }
+        if c.isRunning(at: now) {
+            countdownTime.text = CountdownWording.clock(c.end.timeIntervalSince(now))
+            return false
+        }
+        // Past settle: the record replaces the ring.
+        return true
+    }
+
     /// The outline a hold lifts, in `liftView`: the bubble (or the card, the photos, the cover)
     /// in its own corners, with a photo's caption (they are one message) and the reactions' pill
     /// (it overlaps the bubble's foot). `hasPlate`: false for text that has no bubble behind it.
@@ -1026,6 +1560,9 @@ final class LiftView: UIView {
 final class HiddenCoverView: UIView {
     private let glyph = UIImageView(image: UIImage(systemName: "eye.slash"))
     private var own: Bool?
+    #if DEBUG
+    var glyphView: UIView { glyph }
+    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1058,6 +1595,16 @@ final class HiddenCoverView: UIView {
         glyph.transform = shown ? .identity : CGAffineTransform(scaleX: 0.6, y: 0.6)
     }
 
+    /// A move of the cover's place or size is under way: where it is drawn now becomes where it
+    /// is, and that move stops, so the next one starts from what is on screen (ui-motion §4.3).
+    /// Its fades go on.
+    func pinDrawn() {
+        guard let drawn = layer.presentation(), ChatMessageCell.stopMoves(of: layer) else { return }
+        ChatMessageCell.stopMoves(of: glyph.layer)
+        frame = drawn.frame
+        layoutIfNeeded()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         layer.cornerRadius = min(MessagesDesign.bubbleRadius, bounds.height / 2)
@@ -1082,11 +1629,12 @@ final class ChatCollectionLayout: UICollectionViewLayout {
     private var tops: [CGFloat] = []
     private var heights: [CGFloat] = []
     private var total: CGFloat = 0
-    private var width: CGFloat = 0
+    private(set) var width: CGFloat = 0
     /// Room under the last row.
     static let bottomPadding: CGFloat = Spacing.s
 
     func setHeights(_ heights: [CGFloat], width: CGFloat) {
+        if self.width == width { before = (tops, self.heights) } else { forgetBefore() }
         self.heights = heights
         self.width = width
         tops = []
@@ -1101,7 +1649,75 @@ final class ChatCollectionLayout: UICollectionViewLayout {
         invalidateLayout()
     }
 
+    /// The rows' heights and tops worked out already (`ChatRowsPlan`, off the main thread for a
+    /// long history): nothing here walks the rows.
+    func setLayout(heights: [CGFloat], tops: [CGFloat], rowsHeight: CGFloat, width: CGFloat) {
+        if self.width == width { before = (self.tops, self.heights) } else { forgetBefore() }
+        self.heights = heights
+        self.tops = tops
+        self.width = width
+        self.rowsHeight = rowsHeight
+        total = rowsHeight + footer + Self.bottomPadding
+        invalidateLayout()
+    }
+
+    /// Replaces heights and tops from `start` to the end in place (a send's tail on the main
+    /// thread): nothing before `start` is walked or copied.
+    func replaceTail(from start: Int, heights tailHeights: [CGFloat], width: CGFloat) {
+        forgetBefore()
+        let clamped = min(max(0, start), heights.count)
+        var y: CGFloat = clamped == 0 ? 0 : (clamped < tops.count ? tops[clamped] : rowsHeight)
+        heights.removeSubrange(clamped..<heights.count)
+        tops.removeSubrange(clamped..<tops.count)
+        for height in tailHeights {
+            tops.append(y)
+            heights.append(height)
+            y += height
+        }
+        self.width = width
+        rowsHeight = y
+        total = y + footer + Self.bottomPadding
+        invalidateLayout()
+    }
+
+    /// The first row whose bottom is past `y` (binary search), or nil past the last row.
+    func firstIndex(below y: CGFloat) -> Int? {
+        guard !heights.isEmpty else { return nil }
+        var low = 0
+        var high = heights.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if tops[mid] + heights[mid] <= y { low = mid + 1 } else { high = mid }
+        }
+        return tops[low] + heights[low] > y ? low : nil
+    }
+
+    var rowCount: Int { heights.count }
+
     private var rowsHeight: CGFloat = 0
+    /// The rows' places before the last `setHeights`, until the move that follows it is laid out
+    /// (`forgetBefore`): a row that comes on screen or leaves it in that move slides with the
+    /// others instead of fading in or out where it stands.
+    private var before: (tops: [CGFloat], heights: [CGFloat]) = ([], [])
+
+    func forgetBefore() { before = ([], []) }
+
+    override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        let index = itemIndexPath.item
+        guard before.heights.count == heights.count, before.heights.indices.contains(index) else {
+            return super.initialLayoutAttributesForAppearingItem(at: itemIndexPath)
+        }
+        let item = UICollectionViewLayoutAttributes(forCellWith: itemIndexPath)
+        item.frame = CGRect(x: originX, y: before.tops[index], width: width, height: before.heights[index])
+        return item
+    }
+
+    override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard before.heights.count == heights.count, !before.heights.isEmpty else {
+            return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath)
+        }
+        return layoutAttributesForItem(at: itemIndexPath)
+    }
     /// Room kept under the last row, above the padding: the typing bubble's. Changing it moves
     /// no row.
     var footer: CGFloat = 0 {

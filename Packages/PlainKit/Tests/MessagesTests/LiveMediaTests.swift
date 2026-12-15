@@ -162,8 +162,8 @@ struct LiveMediaTests {
 
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)
-        await ana.engine.signOut()
-        await ben.engine.signOut()
+        try await ana.engine.signOut()
+        try await ben.engine.signOut()
     }
 
     /// A movie of `seconds` at 30 fps, frames of moving bars, written with H.264.

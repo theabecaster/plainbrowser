@@ -99,6 +99,17 @@ pending settings operations, history records and forgets, a saved name. What cou
 operations), and the sign-out's retry sends it with that session before ending it. The session,
 and the device's entry in the list, stay until then.
 
+The seed rides the same leftovers. Messages still waiting in `history_seed` (history from before
+the log, not yet sent up as snapshots) are read in the same transaction as `history_out` and go
+into the leftovers as sealed snapshot (or unsent place) records, so a seed write that fails during
+Sign Out's last flush loses nothing. They are sealed under the account's key and sent only with
+that account's own sign-out token: another account signing in on the phone never reads, sends or
+deletes them, and its log never holds them. Ids are the records' own, so the account's log keeps
+one copy even when the phone signs back in to the same account. A failed read of `history_seed`
+defers Sign Out (nothing is erased) and it runs again on recovery; a record that cannot be sealed
+follows the `history_out` rule (`FixedChoices.unsendableHistoryRowSealAttempts`). Deleting the
+account ends the sign-out token, and its leftovers go with it.
+
 **Read Receipts (M18).** A phone that has not read the record yet treats the switch as Off: it
 sends no `read` receipts and shows no one's Read, and the Read Receipts row says Off; a choice
 made on that phone is in force at once. Turning the switch Off also deletes the `read`

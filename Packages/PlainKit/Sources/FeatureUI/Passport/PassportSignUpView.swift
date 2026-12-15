@@ -103,15 +103,24 @@ struct PassportTermsLine: View {
 /// fill cannot be read.
 private struct PassportMainButton: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.passportQuiet) private var quiet
 
     func body(content: Content) -> some View {
         content
             .buttonStyle(.borderedProminent)
-            .tint(IntroStyle.action)
-            .foregroundStyle(isEnabled ? Color.white : Style.inkSecondary)
+            // Under an alert, no color: the alert's material lets a bright fill under it shine
+            // through, as a blue glow behind its words or its red button (`passportQuiet`).
+            .tint(quiet ? Style.ink.opacity(0.14) : IntroStyle.action)
+            .foregroundStyle(quiet ? Style.inkSecondary : isEnabled ? Color.white : Style.inkSecondary)
             .controlSize(.large)
             .buttonBorderShape(.capsule)
+            .animation(Motion.crossfadeAnimation, value: quiet)
     }
+}
+
+extension EnvironmentValues {
+    /// An alert is up over the Passport: its main buttons lose their color until it goes.
+    @Entry var passportQuiet = false
 }
 
 /// A problem's words on paper: system red is 3.6:1 on the paper in light, so the light value is
@@ -162,10 +171,16 @@ struct PassportSignUpView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = SheetDragTrace.body("page")
+        #endif
         GeometryReader { proxy in
             // The page is the room over the keyboard: the reader keeps the sheet's full height
             // with the keyboard up, which left the card and the heading above the visible part.
             let height = room > 0 ? min(room, proxy.size.height) : proxy.size.height
+            #if DEBUG
+            let _ = SheetDragTrace.body("reader")
+            #endif
             let isShort = height < 560
             ScrollViewReader { scroll in
                 ScrollView {
@@ -366,6 +381,10 @@ struct PassportPage: Equatable {
 enum PassportMotion {
     /// How long a leaving part's ink takes to go (s).
     static let partOut: TimeInterval = 0.15
+
+    /// A layout change or a scroll the app makes: none under Reduce Motion, where it snaps
+    /// (docs/ui-motion.md §4.4: a crossfade's curve would still move the content).
+    static func layout(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : Motion.reflow }
 
     static func swap(reduceMotion: Bool) -> AnyTransition {
         reduceMotion ? still : .asymmetric(

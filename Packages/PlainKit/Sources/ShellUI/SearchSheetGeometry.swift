@@ -70,4 +70,25 @@ enum SearchSheetGeometry {
         let closed = 1 - min(max(progress, 0), 1)
         return CGSize(width: 1 + (rest.width / open.width - 1) * closed, height: 1 + (rest.height / open.height - 1) * closed)
     }
+
+    /// Which trailing controls fit beside a top-bar dropdown's field in `available` trailing room
+    /// without resizing the field: Cancel hides first when Messages plus Cancel do not fit, and
+    /// when Messages alone does not fit it hides while Cancel stays if it fits alone.
+    static func dropdownTrailing(
+        wantsMessages: Bool, messagesWidth: CGFloat, cancelWidth: CGFloat, available: CGFloat
+    ) -> (showsMessages: Bool, showsCancel: Bool) {
+        let limit = available + 0.5
+        if wantsMessages {
+            guard messagesWidth <= limit else { return (false, cancelWidth <= limit) }
+            return (true, messagesWidth + cancelWidth <= limit)
+        }
+        return (false, cancelWidth <= limit)
+    }
+
+    /// Whether `point` (in the search sheet's coordinates) lands on the visible side pane
+    /// (`paneFrame`, in the same coordinates), so the sheet's background lets the touch through.
+    static func passesToPane(_ point: CGPoint, paneFrame: CGRect?) -> Bool {
+        guard let paneFrame, !paneFrame.isEmpty else { return false }
+        return paneFrame.contains(point)
+    }
 }

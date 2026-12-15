@@ -206,7 +206,7 @@ func TestEmailBanCoversTags(t *testing.T) {
 	tok := e.emailSignIn("a.na@gmail.com", 201)
 	e.setHandle(tok, "ana")
 	acct := e.accountID(tok)
-	e.mustOps("ban", acct.String(), "--rule", "3", "--reason", "x")
+	e.mustOps("ban", acct.String(), "--rule", "3", "--reason", "account")
 	for i, addr := range []string{"a.na+again@gmail.com", "ana@googlemail.com", "ANA+x@gmail.com"} {
 		e.clock.Advance(31 * time.Second)
 		e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": addr}), 204, "")

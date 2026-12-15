@@ -59,6 +59,14 @@ public struct HandoffRecord: Equatable, Sendable {
     /// `Messages/session`'s generation when the record was written: the app imports only records
     /// of the current one (S11.6).
     public var generation: UInt64
+    /// Originating account and device from `Messages/session` when the record was written
+    /// (design §13 [r25]). Nil when reading a pre-update legacy record without provenance (`isLegacy`);
+    /// legacy records are never imported and stay on disk until normal 30-day expiry removes them.
+    public var accountID: ID16?
+    public var deviceID: ID16?
+    /// True only for genuine pre-update legacy records whose JSON omitted both `account_id` and
+    /// `device_id` keys (not for explicit nulls, malformed, or partially populated provenance).
+    public var isLegacy: Bool
     public var conversationID: ID16
     public var content: Content
     public var createdAt: UInt64
@@ -106,9 +114,15 @@ public struct HandoffRecord: Equatable, Sendable {
         enum CodingKeys: String, CodingKey { case seq, acceptedAt = "accepted_at" }
     }
 
-    public init(clientID: ID16, generation: UInt64, conversationID: ID16, content: Content, createdAt: UInt64) {
+    public init(
+        clientID: ID16, generation: UInt64, accountID: ID16? = nil, deviceID: ID16? = nil,
+        conversationID: ID16, content: Content, createdAt: UInt64, isLegacy: Bool? = nil
+    ) {
         self.clientID = clientID
         self.generation = generation
+        self.accountID = accountID
+        self.deviceID = deviceID
+        self.isLegacy = isLegacy ?? (accountID == nil && deviceID == nil)
         self.conversationID = conversationID
         self.content = content
         self.createdAt = createdAt
@@ -117,6 +131,9 @@ public struct HandoffRecord: Equatable, Sendable {
     private struct File: Codable {
         var v: UInt64
         var generation: UInt64?
+        var account_id: String?
+        var device_id: String?
+        var hasProvenanceKey: Bool = false
         var client_id: String?
         var conversation_id: String?
         var url: String?
@@ -124,6 +141,60 @@ public struct HandoffRecord: Equatable, Sendable {
         var text: String?
         var created_at: UInt64
         var card: Card?
+
+        enum CodingKeys: String, CodingKey {
+            case v, generation, account_id, device_id, client_id, conversation_id, url, title, text, created_at, card
+        }
+
+        init(
+            v: UInt64, generation: UInt64?, account_id: String?, device_id: String?,
+            client_id: String?, conversation_id: String?, url: String?, title: String?,
+            text: String?, created_at: UInt64, card: Card?
+        ) {
+            self.v = v
+            self.generation = generation
+            self.account_id = account_id
+            self.device_id = device_id
+            self.hasProvenanceKey = account_id != nil || device_id != nil
+            self.client_id = client_id
+            self.conversation_id = conversation_id
+            self.url = url
+            self.title = title
+            self.text = text
+            self.created_at = created_at
+            self.card = card
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            v = try c.decode(UInt64.self, forKey: .v)
+            generation = try c.decodeIfPresent(UInt64.self, forKey: .generation)
+            hasProvenanceKey = c.contains(.account_id) || c.contains(.device_id)
+            account_id = try c.decodeIfPresent(String.self, forKey: .account_id)
+            device_id = try c.decodeIfPresent(String.self, forKey: .device_id)
+            client_id = try c.decodeIfPresent(String.self, forKey: .client_id)
+            conversation_id = try c.decodeIfPresent(String.self, forKey: .conversation_id)
+            url = try c.decodeIfPresent(String.self, forKey: .url)
+            title = try c.decodeIfPresent(String.self, forKey: .title)
+            text = try c.decodeIfPresent(String.self, forKey: .text)
+            created_at = try c.decode(UInt64.self, forKey: .created_at)
+            card = try c.decodeIfPresent(Card.self, forKey: .card)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(v, forKey: .v)
+            try c.encodeIfPresent(generation, forKey: .generation)
+            try c.encodeIfPresent(account_id, forKey: .account_id)
+            try c.encodeIfPresent(device_id, forKey: .device_id)
+            try c.encodeIfPresent(client_id, forKey: .client_id)
+            try c.encodeIfPresent(conversation_id, forKey: .conversation_id)
+            try c.encodeIfPresent(url, forKey: .url)
+            try c.encodeIfPresent(title, forKey: .title)
+            try c.encodeIfPresent(text, forKey: .text)
+            try c.encode(created_at, forKey: .created_at)
+            try c.encodeIfPresent(card, forKey: .card)
+        }
     }
 
     /// The built card's words in `record.json` (its picture is `picture.jpg`).
@@ -159,7 +230,8 @@ public struct HandoffRecord: Equatable, Sendable {
 
     var json: Data {
         let f = File(
-            v: Self.version, generation: generation, client_id: clientID.uuidString, conversation_id: conversationID.uuidString,
+            v: Self.version, generation: generation, account_id: accountID?.uuidString, device_id: deviceID?.uuidString,
+            client_id: clientID.uuidString, conversation_id: conversationID.uuidString,
             url: content.url?.absoluteString, title: content.title, text: content.text, created_at: createdAt,
             card: content.card.map(Card.init)
         )
@@ -172,10 +244,20 @@ public struct HandoffRecord: Equatable, Sendable {
         guard let f = try? JSONDecoder().decode(File.self, from: data), f.v == version, let generation = f.generation,
               let client = f.client_id.flatMap(ID16.init(uuidString:)), let conversation = f.conversation_id.flatMap(ID16.init(uuidString:))
         else { return nil }
+        // Pre-update legacy records omit both `account_id` and `device_id` keys (`isLegacy == true`).
+        // Records carrying explicit null, malformed, or partial provenance fail parsing (`nil`) so
+        // they are never treated as legacy records and are discarded as malformed.
+        let isLegacy = !f.hasProvenanceKey
+        let account = f.account_id.flatMap(ID16.init(uuidString:))
+        let device = f.device_id.flatMap(ID16.init(uuidString:))
+        if !isLegacy, account == nil || device == nil { return nil }
         var content = Content(url: f.url.flatMap(URL.init(string:)), title: f.title, text: f.text)
         guard !content.isEmpty else { return nil }
         if content.url != nil { content.card = f.card?.card }
-        return HandoffRecord(clientID: client, generation: generation, conversationID: conversation, content: content, createdAt: f.created_at)
+        return HandoffRecord(
+            clientID: client, generation: generation, accountID: account, deviceID: device,
+            conversationID: conversation, content: content, createdAt: f.created_at, isLegacy: isLegacy
+        )
     }
 }
 
@@ -202,9 +284,32 @@ public struct HandoffStore: Sendable {
     static let recordLifeMs: UInt64 = MessagesRules.submitMaxAgeMs
 
     public let directory: URL
+    let readRecordData: @Sendable (URL) throws -> Data
 
-    public init(files: MessagesSharedFiles) { directory = files.handoff }
-    public init(directory: URL) { self.directory = directory }
+    public init(files: MessagesSharedFiles) {
+        self.init(directory: files.handoff)
+    }
+
+    public init(directory: URL) {
+        self.directory = directory
+        self.readRecordData = { url in
+            switch FileRead.bytes(at: url) {
+            case .present(let data): return data
+            case .absent: throw CocoaError(.fileReadNoSuchFile)
+            case .unreadable(let error): throw error
+            }
+        }
+    }
+
+    init(files: MessagesSharedFiles, readRecordData: @escaping @Sendable (URL) throws -> Data) {
+        self.directory = files.handoff
+        self.readRecordData = readRecordData
+    }
+
+    init(directory: URL, readRecordData: @escaping @Sendable (URL) throws -> Data) {
+        self.directory = directory
+        self.readRecordData = readRecordData
+    }
 
     // MARK: Writing (extension)
 
@@ -275,13 +380,19 @@ public struct HandoffStore: Sendable {
     // MARK: Import (app)
 
     /// Imports every record whose lock can be taken (S6.21). `commit` puts one record in the
-    /// outbox and returns true once that is durable; only then is the record deleted. Records of
-    /// another generation are deleted unread; a record that does not parse or is over 30 days old
-    /// is deleted. Old `.tmp-`
-    /// folders go too; Save for Later's old records are not this import's (`savedPrefix`).
+    /// outbox and returns true once that is durable; only then is the record deleted. Records with
+    /// known provenance whose generation, account or device does not match are deleted unread.
+    /// Legacy (no-provenance) pre-update records are NEVER imported and NEVER deleted at import;
+    /// they stay on disk until normal 30-day expiry (`recordLifeMs`) removes them. Records that
+    /// were successfully read and fail parsing or are over 30 days old are deleted; I/O read
+    /// failures leave the folder untouched so a later readable pass can import or expire it (C5).
+    /// Old `.tmp-` folders go too; Save for Later's old records are not this import's (`savedPrefix`).
     /// Returns the number imported.
     @discardableResult
-    public func importAll(generation: UInt64, nowMs: UInt64, commit: @Sendable (HandoffRecord) async -> Bool) async -> Int {
+    public func importAll(
+        generation: UInt64, accountID: ID16, deviceID: ID16, nowMs: UInt64,
+        commit: @Sendable (HandoffRecord) async -> Bool
+    ) async -> Int {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return 0 }
         var imported = 0
@@ -296,29 +407,141 @@ public struct HandoffStore: Sendable {
             // another importer, keeps it and this pass leaves the record alone.
             guard let lock = Lock(folder.appending(path: Self.lockName)) else { continue }
             defer { lock.release() }
-            guard let data = try? Data(contentsOf: folder.appending(path: Self.recordName)), var record = HandoffRecord.parse(data),
-                  record.clientID.uuidString == name, record.generation == generation,
-                  nowMs < record.createdAt + Self.recordLifeMs
+            var record: HandoffRecord
+            switch readRecord(in: folder, expectedName: name) {
+            case .unreadable:
+                continue
+            case .invalid:
+                try? fm.removeItem(at: folder)
+                continue
+            case .valid(let parsed):
+                record = parsed
+            }
+            if Self.isExpired(record, nowMs: nowMs) {
+                try? fm.removeItem(at: folder)
+                continue
+            }
+            if record.isLegacy {
+                // Legacy pre-update record without provenance: never imported and never deleted
+                // at import; stays on disk until normal 30-day record expiry removes it.
+                continue
+            }
+            guard record.generation == generation,
+                  record.accountID == accountID,
+                  record.deviceID == deviceID
             else {
                 try? fm.removeItem(at: folder)
                 continue
             }
             let picture = folder.appending(path: Self.pictureName)
-            if let size = (try? fm.attributesOfItem(atPath: picture.path))?[.size] as? Int, size <= Self.pictureMaxBytes {
-                record.content.picture = try? Data(contentsOf: picture)
+            switch FileRead.stat(at: picture) {
+            case .absent:
+                record.content.picture = nil
+            case .unreadable:
+                continue
+            case .present(let stat):
+                guard let size = stat.size else { continue }
+                if size <= Int64(Self.pictureMaxBytes) {
+                    switch FileRead.bytes(at: picture) {
+                    case .present(let data):
+                        record.content.picture = data
+                    case .absent:
+                        record.content.picture = nil
+                    case .unreadable:
+                        continue
+                    }
+                }
             }
             // What the extension's own send left: its sealed bundle, the server's answer, and
-            // the picture it uploaded for that bundle's card.
-            record.bundle = try? Data(contentsOf: folder.appending(path: Self.bundleName))
-            record.sent = (try? Data(contentsOf: folder.appending(path: Self.sentName))).flatMap { try? JSONDecoder().decode(HandoffRecord.Sent.self, from: $0) }
-            record.pictureRef = (try? Data(contentsOf: folder.appending(path: Self.pictureRefName)))
-                .flatMap { try? JSONDecoder().decode(HandoffRecord.Picture.self, from: $0) }
+            // the picture it uploaded for that bundle's card. Any unreadable sidecar (I/O or
+            // decode failure) preserves the folder untouched so a later pass can import it whole.
+            switch FileRead.bytes(at: folder.appending(path: Self.bundleName)) {
+            case .present(let data):
+                record.bundle = data
+            case .absent:
+                record.bundle = nil
+            case .unreadable:
+                continue
+            }
+            switch FileRead.decode(HandoffRecord.Sent.self, at: folder.appending(path: Self.sentName)) {
+            case .present(let sent):
+                record.sent = sent
+            case .absent:
+                record.sent = nil
+            case .unreadable:
+                continue
+            }
+            switch FileRead.decode(HandoffRecord.Picture.self, at: folder.appending(path: Self.pictureRefName)) {
+            case .present(let pictureRef):
+                record.pictureRef = pictureRef
+            case .absent:
+                record.pictureRef = nil
+            case .unreadable:
+                continue
+            }
             if await commit(record) {
                 try? fm.removeItem(at: folder)
                 imported += 1
             }
         }
         return imported
+    }
+
+    /// Removes abandoned `.tmp-` folders, successfully read unparseable entries, and records past
+    /// their 30-day expiry without importing or deleting any non-expired waiting record. I/O read
+    /// failures leave the folder untouched (C5).
+    public func pruneExpired(nowMs: UInt64) async {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names.sorted() {
+            let folder = directory.appending(path: name, directoryHint: .isDirectory)
+            if name.hasPrefix(Self.tmpPrefix) {
+                if age(of: folder, nowMs: nowMs) > Self.tmpLifeMs { try? fm.removeItem(at: folder) }
+                continue
+            }
+            if name.hasPrefix(Self.savedPrefix) { continue }
+            guard let lock = Lock(folder.appending(path: Self.lockName)) else { continue }
+            defer { lock.release() }
+            let record: HandoffRecord
+            switch readRecord(in: folder, expectedName: name) {
+            case .unreadable:
+                continue
+            case .invalid:
+                try? fm.removeItem(at: folder)
+                continue
+            case .valid(let parsed):
+                record = parsed
+            }
+            if Self.isExpired(record, nowMs: nowMs) {
+                try? fm.removeItem(at: folder)
+            }
+        }
+    }
+
+    private enum ReadRecord {
+        case valid(HandoffRecord)
+        case invalid
+        case unreadable
+    }
+
+    private func readRecord(in folder: URL, expectedName: String) -> ReadRecord {
+        let data: Data
+        do {
+            data = try readRecordData(folder.appending(path: Self.recordName))
+        } catch {
+            // Preserve the folder on I/O read failures; only prune or reject after a successful
+            // read establishes a malformed or expired record (C5).
+            return .unreadable
+        }
+        guard let record = HandoffRecord.parse(data), record.clientID.uuidString == expectedName else {
+            return .invalid
+        }
+        return .valid(record)
+    }
+
+    private static func isExpired(_ record: HandoffRecord, nowMs: UInt64) -> Bool {
+        let (expiresAt, overflow) = record.createdAt.addingReportingOverflow(Self.recordLifeMs)
+        return !overflow && nowMs >= expiresAt
     }
 
     /// How many records wait for the app ("1 waiting to send").
@@ -372,14 +595,26 @@ public final class OpenHandoff: @unchecked Sendable {
 
     deinit { lock?.release() }
 
+    /// Three-way read of the bundle stored by an earlier attempt whose answer never came: `.absent`
+    /// only on confirmed missing-file errors; `.unreadable` on any I/O or injected fault so a retry
+    /// never reseals over a bundle whose server outcome is unknown (round 6, Q6).
+    func readBundleThreeWay() -> ThreeWayRead<Data> {
+        FileRead.bytes(at: folder.appending(path: HandoffStore.bundleName))
+    }
+
+    /// Three-way read of the picture ref stored by an earlier seal of this record: `.absent` only
+    /// on confirmed missing-file errors; `.unreadable` on any I/O, decode, or injected fault so a
+    /// retry never silently drops or replaces an existing picture ref (round 6, Q6).
+    func readPictureRefThreeWay() -> ThreeWayRead<HandoffRecord.Picture> {
+        FileRead.decode(HandoffRecord.Picture.self, at: folder.appending(path: HandoffStore.pictureRefName))
+    }
+
     /// The bundle stored by an earlier attempt whose answer never came: the next attempt posts
     /// these bytes again (protocol §14 "Handoff records" rule 3).
-    var bundle: Data? { try? Data(contentsOf: folder.appending(path: HandoffStore.bundleName)) }
+    var bundle: Data? { try? readBundleThreeWay().valueOrAbsent() }
 
     /// The picture an earlier seal of this record uploaded: the next seal carries the same one.
-    var pictureRef: HandoffRecord.Picture? {
-        (try? Data(contentsOf: folder.appending(path: HandoffStore.pictureRefName))).flatMap { try? JSONDecoder().decode(HandoffRecord.Picture.self, from: $0) }
-    }
+    var pictureRef: HandoffRecord.Picture? { try? readPictureRefThreeWay().valueOrAbsent() }
 
     /// Stores the uploaded picture's ref, durable before the bundle that carries it: a record
     /// with a bundle and this file is a card with its picture; with a bundle and without it, a
@@ -721,7 +956,16 @@ public struct ShareSession: Sendable {
     }
 
     public func state() -> State {
-        guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return .signedOut }
+        guard case .present(let session) = MessagesSessionFile.readThreeWay(environment.files.session),
+              session.signedIn,
+              !session.isGenerationExhausted
+        else { return .signedOut }
+        switch readSignOutMark(session) {
+        case .present(true), .unreadable:
+            return .signedOut
+        case .present(false), .absent:
+            break
+        }
         if let ended = ended(session) { return .ended(ended) }
         guard let snapshot = environment.files.snapshot(secrets: secrets, session: session) else { return .signedOut }
         let server = FixedChoices.MessagesServer.allCases.first { $0.apiBaseURL == environment.api }
@@ -733,15 +977,97 @@ public struct ShareSession: Sendable {
         })
     }
 
+    /// Three-way check of whether `Messages/sign-out` marks `session` as signed out locally:
+    /// `.present(true)` when a sign-out mark applies (or the session token is absent), `.present(false)`
+    /// when a stale mark belongs to another session/token, `.absent` when no mark exists, and
+    /// `.unreadable(error)` when the mark or Keychain `.session` cannot be read.
+    func readSignOutMark(_ session: MessagesSessionFile) -> ThreeWayRead<Bool> {
+        switch MessagesSignOutMark.readThreeWay(environment.files.signOutMark) {
+        case .absent:
+            return .absent
+        case .unreadable(let error):
+            return .unreadable(error)
+        case .present(let mark):
+            switch secrets.readThreeWay(.session) {
+            case .present(let raw):
+                guard let id = AccountLifecycle.tokenID(of: raw) else { return .present(true) }
+                return .present(mark.applies(to: session, tokenID: id))
+            case .absent:
+                return .present(true)
+            case .unreadable(let error):
+                return .unreadable(error)
+            }
+        }
+    }
+
+    /// Three-way check of whether `session` has ended: `.present(ended)` when confirmed ended,
+    /// `.absent` when active, and `.unreadable(error)` when Keychain `.session` or `session-ended`
+    /// cannot be read (so `send` never discards kept records on transient read errors).
+    func readEnded(_ session: MessagesSessionFile) -> ThreeWayRead<MessagesSessionFile.Ended> {
+        if let ended = session.ended { return .present(ended) }
+        let token: Data
+        switch secrets.readThreeWay(.session) {
+        case .present(let raw):
+            token = raw
+        case .absent:
+            return .present(.signInAgain)
+        case .unreadable(let error):
+            return .unreadable(error)
+        }
+        if let ended = heard.ended(for: session, token: token) { return .present(ended) }
+        switch MessagesSessionEndMark.readThreeWay(environment.files.sessionEndMark) {
+        case .present(let mark):
+            return mark.applies(to: session, token: token) ? .present(mark.ended) : .absent
+        case .absent:
+            return .absent
+        case .unreadable(let error):
+            return .unreadable(error)
+        }
+    }
+
     /// Why this signed-in session cannot send: what the app wrote in the session file, no session
-    /// token (the app deleted it when the server ended the session), or this extension's own mark
-    /// of a refusal from the server for this very session and token (`MessagesSessionEndMark`).
+    /// token (the app deleted it when the server ended the session), this sheet's in-memory latch,
+    /// or this extension's own mark of a refusal from the server for this very session and token
+    /// (`MessagesSessionEndMark`). An unreadable mark never reads as active; an in-memory heard
+    /// end still wins (checked before the mark in `readEnded`).
     func ended(_ session: MessagesSessionFile) -> MessagesSessionFile.Ended? {
-        if let ended = session.ended { return ended }
-        guard let token = (try? secrets.read(.session)).flatMap({ $0 }) else { return .signInAgain }
-        if let ended = heard.ended(for: session, token: token) { return ended }
-        guard let mark = MessagesSessionEndMark.read(environment.files.sessionEndMark), mark.applies(to: session, token: token) else { return nil }
-        return mark.ended
+        switch readEnded(session) {
+        case .present(let ended): return ended
+        case .absent: return nil
+        case .unreadable: return .signInAgain
+        }
+    }
+
+    private enum CurrentSessionCheck {
+        case active(MessagesSessionFile)
+        case ended(ShareFailure)
+        case unreadable
+        case unreadableMark(MessagesSessionFile, token: Data)
+    }
+
+    /// When `session-ended` cannot be read (and no end was latched in memory yet), asks the server
+    /// whether this session has ended instead of proceeding blindly or dropping a real ban/end.
+    /// If the server confirms `.banned` or `.signInAgain`, latches it in `heard` so this and every
+    /// later pick stops even if the mark still cannot be written; otherwise returns `nil` so the
+    /// caller stays fail-closed (`.needsPlain`) without discarding kept records.
+    private func checkUnreadableMarkStatus(session: MessagesSessionFile, token: Data) async -> MessagesSessionFile.Ended? {
+        let api = MessagesAPI(
+            baseURL: environment.api, clientHeader: clientHeader, transport: transport,
+            timeout: ShareSendChoices.requestTimeout
+        )
+        let ended: MessagesSessionFile.Ended?
+        do {
+            let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: Base64URL.encode(token))
+            ended = status.state == "banned" ? .banned : nil
+        } catch {
+            ended = ShareSender.ended(by: error.code)
+        }
+        if let ended {
+            let mark = MessagesSessionEndMark(generation: session.generation, token: token, ended: ended)
+            heard.set(mark)
+            mark.publish(in: environment.files)
+        }
+        return ended
     }
 
     /// Sends to each pick, itself: one record per recipient, durable before anything leaves, then
@@ -767,19 +1093,88 @@ public struct ShareSession: Sendable {
     ) async -> ShareResult {
         // Read again right before writing (protocol §14 "Generations and invalidation").
         // The picks were made under one session; a sign-out or another account since then ends them.
-        // A session the server ended or banned since sends nothing either.
-        var endedReason = ShareFailure.signedOut
-        func current() -> MessagesSessionFile? {
-            guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return nil }
-            if let ended = ended(session) {
-                endedReason = ended == .banned ? .banned : .signedOut
-                return nil
+        // A session the server ended or banned since sends nothing either. A transient read failure
+        // on `Messages/session` or Keychain `.session` never discards kept records.
+        func current() -> CurrentSessionCheck {
+            let session: MessagesSessionFile
+            switch MessagesSessionFile.readThreeWay(environment.files.session) {
+            case .present(let file):
+                session = file
+            case .absent:
+                return .ended(.signedOut)
+            case .unreadable:
+                return .unreadable
             }
-            return targets.allSatisfy({ $0.session == session }) ? session : nil
+            guard session.signedIn, session.accountID != nil, session.deviceID != nil else {
+                return .ended(.signedOut)
+            }
+            if session.isGenerationExhausted {
+                switch readSignOutMark(session) {
+                case .present(true):
+                    return .ended(.signedOut)
+                case .present(false), .absent, .unreadable:
+                    return .unreadable
+                }
+            }
+            let token: Data
+            switch secrets.readThreeWay(.session) {
+            case .present(let raw):
+                token = raw
+            case .absent:
+                return .ended(.signedOut)
+            case .unreadable:
+                return .unreadable
+            }
+            switch MessagesSignOutMark.readThreeWay(environment.files.signOutMark) {
+            case .present(let mark):
+                guard let id = AccountLifecycle.tokenID(of: token) else {
+                    return .ended(.signedOut)
+                }
+                if mark.applies(to: session, tokenID: id) {
+                    return .ended(.signedOut)
+                }
+            case .absent:
+                break
+            case .unreadable:
+                return .unreadable
+            }
+            if let ended = session.ended {
+                return .ended(ended == .banned ? .banned : .signedOut)
+            }
+            if let ended = heard.ended(for: session, token: token) {
+                return .ended(ended == .banned ? .banned : .signedOut)
+            }
+            switch MessagesSessionEndMark.readThreeWay(environment.files.sessionEndMark) {
+            case .present(let mark):
+                if mark.applies(to: session, token: token) {
+                    return .ended(mark.ended == .banned ? .banned : .signedOut)
+                }
+            case .absent:
+                break
+            case .unreadable:
+                return targets.allSatisfy({ $0.session == session })
+                    ? .unreadableMark(session, token: token)
+                    : .ended(.signedOut)
+            }
+            return targets.allSatisfy({ $0.session == session }) ? .active(session) : .ended(.signedOut)
         }
-        guard let session = current() else {
+        let session: MessagesSessionFile
+        switch current() {
+        case .active(let active):
+            session = active
+        case .ended(let reason):
             kept.discardAll()
-            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: endedReason) })
+            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: reason) })
+        case .unreadable:
+            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .needsPlain) })
+        case .unreadableMark(let candidate, let token):
+            let ended = await checkUnreadableMarkStatus(session: candidate, token: token)
+            if let ended {
+                let reason: ShareFailure = ended == .banned ? .banned : .signedOut
+                kept.discardAll()
+                return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: reason) })
+            }
+            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .needsPlain) })
         }
         // A conversation that left the snapshot since the sheet opened is gone. Only a snapshot
         // well under its size limit is complete (a full one leaves the oldest conversations out,
@@ -791,10 +1186,28 @@ public struct ShareSession: Sendable {
         var result = ShareResult(sent: [], failed: [])
         for target in targets {
             // A sign-out between two sends: the picks not yet sent are not sent.
-            if !result.sent.isEmpty || !result.failed.isEmpty, current() == nil {
-                kept.take(target.id)?.discard()
-                result.failed.append(.init(target: target, reason: endedReason))
-                continue
+            if !result.sent.isEmpty || !result.failed.isEmpty {
+                switch current() {
+                case .active:
+                    break
+                case .ended(let reason):
+                    kept.take(target.id)?.discard()
+                    result.failed.append(.init(target: target, reason: reason))
+                    continue
+                case .unreadable:
+                    result.failed.append(.init(target: target, reason: .needsPlain))
+                    continue
+                case .unreadableMark(let candidate, let token):
+                    let ended = await checkUnreadableMarkStatus(session: candidate, token: token)
+                    if let ended {
+                        let reason: ShareFailure = ended == .banned ? .banned : .signedOut
+                        kept.take(target.id)?.discard()
+                        result.failed.append(.init(target: target, reason: reason))
+                    } else {
+                        result.failed.append(.init(target: target, reason: .needsPlain))
+                    }
+                    continue
+                }
             }
             if let listed, !listed.contains(target.id) {
                 kept.take(target.id)?.discard()
@@ -809,8 +1222,9 @@ public struct ShareSession: Sendable {
             } else {
                 do {
                     record = try open(HandoffRecord(
-                        clientID: Identifiers.makeClientID(nowMs: now), generation: session.generation, conversationID: target.id,
-                        content: content, createdAt: now
+                        clientID: Identifiers.makeClientID(nowMs: now), generation: session.generation,
+                        accountID: session.accountID, deviceID: session.deviceID,
+                        conversationID: target.id, content: content, createdAt: now
                     ))
                 } catch {
                     result.failed.append(.init(target: target, reason: .notSaved))
@@ -913,7 +1327,9 @@ public protocol HandoffOutbox: Sendable {
     /// bytes, never a fresh seal, until the server's answer is known. `sent`: that answer, when
     /// the extension had it.
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?,
+        sealed: Data?, sent: HandoffRecord.Sent?
     ) async -> Bool
 
     /// The same, for a record whose bundle may carry the card's picture. With `sealed`, the
@@ -922,23 +1338,34 @@ public protocol HandoffOutbox: Sendable {
     /// nil means the sealed card has no picture, and the bubble shows none either. Without
     /// `sealed` nothing was sealed and the outbox uploads `message.cardImage` itself.
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?,
-        picture: HandoffRecord.Picture?
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?,
+        sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool
 }
 
 extension HandoffOutbox {
     /// An outbox that keeps no pictures of its own (the fixtures' stand-in, tests).
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?,
-        picture: HandoffRecord.Picture?
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?,
+        sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
-        await enqueueHandoff(clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt, sealed: sealed, sent: sent)
+        await enqueueHandoff(
+            clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt,
+            generation: generation, accountID: accountID, deviceID: deviceID, sealed: sealed, sent: sent
+        )
     }
 
     /// A record the extension never sealed.
-    func enqueueHandoff(clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date) async -> Bool {
-        await enqueueHandoff(clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt, sealed: nil, sent: nil)
+    func enqueueHandoff(
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?
+    ) async -> Bool {
+        await enqueueHandoff(
+            clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt,
+            generation: generation, accountID: accountID, deviceID: deviceID, sealed: nil, sent: nil
+        )
     }
 }
 
@@ -948,9 +1375,14 @@ struct ServiceHandoffOutbox: HandoffOutbox {
     let service: MessagesService
 
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?,
+        sealed: Data?, sent: HandoffRecord.Sent?
     ) async -> Bool {
         await MainActor.run {
+            guard let accountID, let deviceID, !deviceID.isEmpty,
+                  service.account.account?.id == accountID
+            else { return false }
             // A conversation this device does not list (yet): keep the record.
             guard service.conversations.contains(where: { $0.id == conversationID }) else { return false }
             // The extension saw it accepted: it is sent, and a second send would be a duplicate.
@@ -966,16 +1398,58 @@ extension MessagesService {
     /// Messages is ready, at each foreground, and on `handoffNotification`.
     @discardableResult
     public func importHandoff(
-        environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil, cards: CardBuilder? = nil
+        environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil, cards: CardBuilder? = nil,
+        nowMs: UInt64? = nil
     ) async -> Int {
-        guard case .ready = account, let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return 0 }
+        await importHandoff(
+            environment: environment, outbox: outbox, cards: cards, nowMs: nowMs,
+            store: HandoffStore(files: environment.files)
+        )
+    }
+
+    @discardableResult
+    func importHandoff(
+        environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil, cards: CardBuilder? = nil,
+        nowMs: UInt64? = nil, store: HandoffStore
+    ) async -> Int {
+        let now = nowMs ?? UInt64(max(0, Date().timeIntervalSince1970 * 1000))
+        guard case .ready = account else {
+            await store.pruneExpired(nowMs: now)
+            return 0
+        }
+        let session: MessagesSessionFile
+        switch MessagesSessionFile.readThreeWay(environment.files.session) {
+        case .present(let file) where file.signedIn:
+            if file.isGenerationExhausted { return 0 }
+            session = file
+        case .present, .absent:
+            await store.pruneExpired(nowMs: now)
+            return 0
+        case .unreadable:
+            return 0
+        }
+        switch MessagesSignOutMark.readThreeWay(environment.files.signOutMark) {
+        case .absent:
+            break
+        case .unreadable:
+            return 0
+        case .present(let mark):
+            if mark.generation == session.generation || mark.generation == 0 {
+                return 0
+            }
+        }
+        guard let accountID = session.accountID, let deviceID = session.deviceID else {
+            await store.pruneExpired(nowMs: now)
+            return 0
+        }
         // The engine imports under the record's own id, durably; the fixtures have no outbox.
         let outbox: any HandoffOutbox = outbox ?? (backend as? any HandoffOutbox) ?? ServiceHandoffOutbox(service: self)
         // The made-up world (`-PlainMessagesFixtures`, UI tests) asks no site: a shared link goes
         // with what the sharing app gave.
         let builder = cards ?? (Self.wantsFixtures ? nil : CardBuilder())
-        return await HandoffStore(files: environment.files).importAll(
-            generation: session.generation, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000))
+        return await store.importAll(
+            generation: session.generation, accountID: accountID, deviceID: deviceID,
+            nowMs: now
         ) { record in await Self.enqueue(record, into: outbox, builder: builder) }
     }
 
@@ -987,6 +1461,10 @@ extension MessagesService {
     /// end in time, an older record) gets its card built here, on the sender's phone, as a
     /// pasted link's is; the outbox seals it once.
     nonisolated static func enqueue(_ record: HandoffRecord, into outbox: any HandoffOutbox, builder: CardBuilder?) async -> Bool {
+        guard !record.isLegacy,
+              let accountID = record.accountID?.uuidString,
+              let deviceID = record.deviceID?.uuidString
+        else { return false }
         var content = record.content
         if record.bundle == nil, content.card == nil, let shared = await shareCard(content, builder: builder) {
             content.card = shared.card
@@ -995,6 +1473,7 @@ extension MessagesService {
         return await outbox.enqueueHandoff(
             clientID: record.clientID.uuidString, message: content.message,
             conversationID: record.conversationID.uuidString, createdAt: Date(timeIntervalSince1970: Double(record.createdAt) / 1000),
+            generation: record.generation, accountID: accountID, deviceID: deviceID,
             sealed: record.bundle, sent: record.sent, picture: record.bundle == nil ? nil : record.pictureRef
         )
     }

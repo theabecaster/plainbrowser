@@ -352,7 +352,7 @@ extension BrowserViewController {
     var sidebarEdgeSwipeMayBegin: Bool {
         guard let layout = duo.layout, layout.showsSidebar, layout.sidebar == .hidden else { return false }
         guard !isEditingAddress, !isShowingGallery, presentedViewController == nil, !duo.isDraggingSidebar,
-              !sidePaneUI.isAnimating, !messagesUI.isSurfaceShown, !isShowingPostViewer else { return false }
+              !sidePaneUI.isAnimating, !isMessagesSurfaceOpen, !isShowingPostViewer else { return false }
         return !sidebarEdgeHasHistory(onRight: layout.sidebarOnRight)
     }
 
@@ -634,7 +634,7 @@ extension BrowserViewController {
             for _ in 0..<300 where !canSplit {
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            if let current = currentTab { openInOtherPane(current) }
+            if let current = currentTab { openInOtherPane(current, cause: .late(sidePaneUI.ticket(), door: "debug.split")) }
         }
     }
 

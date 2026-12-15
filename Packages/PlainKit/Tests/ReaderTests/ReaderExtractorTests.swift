@@ -78,26 +78,21 @@ import WebKit
         #expect(types == "function undefined")
 
         guard name != FixtureServer.nonArticle else { return }
-        let clock = ContinuousClock()
-        let start = clock.now
         let article = try await extractor.article(in: webView)
-        let first = milliseconds(clock.now - start)
-        // The kept article, five times: the best is held to the budget. A read that went back to
-        // the page is slow every time; a loaded test Mac slows only some.
-        var keptTimes: [Double] = []
-        var kept: ReaderArticle?
-        for _ in 0..<5 {
-            let again = clock.now
-            kept = try await extractor.article(in: webView)
-            keptTimes.append(milliseconds(clock.now - again))
-        }
-        let keptMs = keptTimes.min()!
-        print("reader.extract \(name) on open: \(format(first)), kept \(format(keptMs)) (best of 5)")
         #expect(article != nil)
-        #expect(kept == article)
-        // Under 5 ms, or, when host load stretches every run, still a fifth of the first read: a
-        // kept read that went back to Readability costs about as much as the first one.
-        #expect(keptMs < 5 || keptMs < first / 5, "kept \(keptMs) ms, first \(first) ms")
+        #if DEBUG
+        #expect(extractor.extractions == 1, "the first read runs Readability")
+        #endif
+        // The kept article, five times: every one is served from what was kept, never by running
+        // Readability again (asserted by the reads that went to the page, not by their time: a
+        // loaded host stretched the kept reads, batch b57).
+        for _ in 0..<5 {
+            let kept = try await extractor.article(in: webView)
+            #expect(kept == article)
+        }
+        #if DEBUG
+        #expect(extractor.extractions == 1, "the kept article never goes back to the page")
+        #endif
     }
 
     /// Readability is not a sanitizer: active markup is stripped before the article leaves the page.

@@ -79,6 +79,69 @@ import Testing
         #expect(try tracker("https://ads.example/broad-exception.js", page: "strict.test") == "ads.example")
     }
 
+    @Test func genericIfDomainExactWildcardUnlessAndInvalidRegex() throws {
+        let exceptions = """
+            [
+              {"filter": ".*", "ifDomain": ["exact.test"]},
+              {"filter": "\\\\/special\\\\.js", "ifDomain": ["*alpha.test", "Beta.Test"], "unlessDomain": ["*blocked.alpha.test"]},
+              {"filter": ".*", "ifDomain": []},
+              {"filter": "[invalid", "ifDomain": ["*broken-regex.test"]}
+            ]
+            """
+        let index = try TrackerIndex(trackers: Data(Self.trackers.utf8), exceptions: Data(exceptions.utf8))
+        func match(_ url: String, page: String) -> String? {
+            index.tracker(for: BlockedLoad(url: url, resourceType: "image"), pageHost: page, pageIsSecure: true)?.tracker
+        }
+        // Exact ifDomain matches only itself, never a subdomain.
+        #expect(match("https://ads.example/a.png", page: "exact.test") == nil)
+        #expect(match("https://ads.example/a.png", page: "sub.exact.test") == "ads.example")
+        // Multi-entry ifDomain with both wildcard and exact + unlessDomain.
+        #expect(match("https://ads.example/special.js", page: "www.alpha.test") == nil)
+        #expect(match("https://ads.example/special.js", page: "alpha.test") == nil)
+        #expect(match("https://ads.example/special.js", page: "blocked.alpha.test") == "ads.example")
+        #expect(match("https://ads.example/special.js", page: "sub.blocked.alpha.test") == "ads.example")
+        #expect(match("https://ads.example/special.js", page: "beta.test") == nil)
+        #expect(match("https://ads.example/special.js", page: "sub.beta.test") == "ads.example")
+        // Empty ifDomain matches nothing.
+        #expect(match("https://ads.example/a.png", page: "other.test") == "ads.example")
+        // Uncompilable exception regex still suppresses count on its domain.
+        #expect(match("https://ads.example/a.png", page: "www.broken-regex.test") == nil)
+        // Repeated rule.rest lookups stay consistent with cached rule regex.
+        #expect(match("https://cdn.example/pixel.gif?id=1", page: "other.test") == "cdn.example")
+        #expect(match("https://cdn.example/pixel.gif?id=2", page: "other.test") == "cdn.example")
+        #expect(match("https://cdn.example/other.gif", page: "other.test") == nil)
+    }
+
+    @Test func ruleRegexCacheStaysBoundedAcrossManyPathRules() throws {
+        let count = FixedChoices.trackerRuleRegexCacheLimit + 40
+        var lines = ["# plain-tracker-index 2", "# blocklist-01 0000"]
+        lines.reserveCapacity(count + 2)
+        for i in 0..<count {
+            let host = String(format: "r%04d.example", i)
+            lines.append("\(host)\t\t\\/pixel\\.gif")
+        }
+        let text = lines.joined(separator: "\n") + "\n"
+        let index = try TrackerIndex(trackers: Data(text.utf8), exceptions: Data("[]".utf8))
+        for i in 0..<count {
+            let host = String(format: "r%04d.example", i)
+            let matched = index.tracker(
+                for: BlockedLoad(url: "https://\(host)/pixel.gif", resourceType: "image"),
+                pageHost: "news.test",
+                pageIsSecure: true
+            )?.tracker
+            #expect(matched == host)
+            #expect(index.cachedRuleRegexCount <= FixedChoices.trackerRuleRegexCacheLimit)
+        }
+        // A rule evicted by the cache cap still matches when queried again.
+        let again = index.tracker(
+            for: BlockedLoad(url: "https://r0000.example/pixel.gif", resourceType: "image"),
+            pageHost: "news.test",
+            pageIsSecure: true
+        )?.tracker
+        #expect(again == "r0000.example")
+        #expect(index.cachedRuleRegexCount <= FixedChoices.trackerRuleRegexCacheLimit)
+    }
+
     @Test func addressesPlainCantJudgeAreLeftOut() throws {
         #expect(try tracker("http://ads.example/a.png", secure: true) == nil, "mixed content")
         #expect(try tracker("http://ads.example/a.png", secure: false) == "ads.example")

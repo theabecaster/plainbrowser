@@ -10,9 +10,32 @@ public enum AccountData {
     public static let minBlobBytes = 1 + 16 + 12 + 16
     public static let settingsMaxBlobBytes = 65_536
     public static let settingsPadding = 1_024
+    /// Settings plaintext header: format version (u8) + JSON byte count (u32).
+    public static let settingsHeaderBytes = 1 + 4
     /// The envelope buckets, and 32,768 for the largest snapshot.
     public static let historyBuckets = MessagesRules.paddingBuckets + [32_768]
     public static var historyMaxBlobBytes: Int { minBlobBytes + historyBuckets.last! }
+
+    /// The sealed blob size for a settings JSON payload of `jsonBytes`, matching `sealSettings`;
+    /// nil when negative or too large to encode its length.
+    public static func settingsSealedBytes(jsonBytes: Int) -> Int? {
+        guard jsonBytes >= 0, jsonBytes <= Int(UInt32.max) else { return nil }
+        let (unpadded, overflow1) = jsonBytes.addingReportingOverflow(settingsHeaderBytes)
+        guard !overflow1 else { return nil }
+        let (plusPad, overflow2) = unpadded.addingReportingOverflow(settingsPadding - 1)
+        guard !overflow2 else { return nil }
+        let padded = (plusPad / settingsPadding) * settingsPadding
+        let (total, overflow3) = padded.addingReportingOverflow(minBlobBytes)
+        guard !overflow3 else { return nil }
+        return total
+    }
+
+    /// Whether a settings JSON payload of `jsonBytes` fits within `settingsMaxBlobBytes` once
+    /// framed, padded to `settingsPadding`, and sealed.
+    public static func settingsCanSeal(jsonBytes: Int) -> Bool {
+        guard let total = settingsSealedBytes(jsonBytes: jsonBytes) else { return false }
+        return total <= settingsMaxBlobBytes
+    }
 
     public enum Opened: Equatable, Sendable {
         case plaintext(Data)
@@ -59,6 +82,7 @@ public enum AccountData {
         // MARK: Settings (§9B)
 
         public func sealSettings(_ json: Data) throws -> Data {
+            guard AccountData.settingsCanSeal(jsonBytes: json.count) else { throw SealError.tooLarge }
             var w = ByteWriter(capacity: json.count + 8)
             w.u8(1)
             w.u32(UInt32(json.count))

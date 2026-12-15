@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"log/slog"
 	"net"
@@ -29,9 +30,12 @@ import (
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/health"
 	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/jobs"
 	"plainbrowser.com/server/internal/mail"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/nearby"
+	"plainbrowser.com/server/internal/notices"
 	"plainbrowser.com/server/internal/ratelimit"
 	"plainbrowser.com/server/internal/reportalerts"
 	"plainbrowser.com/server/internal/web"
@@ -76,7 +80,11 @@ type App struct {
 	Cmts   *comments.Service
 	Near   *nearby.Service
 	AIRep  *aireports.Service
+	Notes  *notices.Service
 	Jobs   *jobs.Runner
+	// Patterns are the API routes' patterns, in the order routes() made
+	// them (the banned-session test walks them).
+	Patterns []string
 
 	apiLn    net.Listener
 	healthLn net.Listener
@@ -258,6 +266,12 @@ func (a *App) open(ctx context.Context) {
 		go func() {
 			defer a.bg.Done()
 			a.Devs.RunPush(bgCtx)
+		}()
+		// The countdown worker, apart, so a fan-out never holds up messages.
+		a.bg.Add(1)
+		go func() {
+			defer a.bg.Done()
+			a.Devs.RunCountdowns(bgCtx)
 		}()
 	}
 	a.bg.Add(1)
@@ -477,10 +491,19 @@ func (a *App) buildAuth() error {
 		}
 		deps.Push = client
 	}
+	publishCap := cfg.CountdownPublishConcurrency
+	if publishCap <= 0 {
+		publishCap = config.DefaultCountdownPublishConcurrency(a.Pool.Config().MaxConns)
+	}
+	poolMax := int(a.Pool.Config().MaxConns)
+	if poolMax < 4 || publishCap < 1 || publishCap > poolMax-2 {
+		return fmt.Errorf("app: PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY (%d) is invalid for PLAIN_DB_MAX_CONNS (%d): pool must be at least 4 and leave 2 connections for the scheduler and normal queries", publishCap, poolMax)
+	}
 	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx,
 		Bucket: deps.Bucket, Push: deps.Push, PushTopic: cfg.APNs.Topic, JoinBase: "https://" + cfg.WebHost,
-		StorageBudget: cfg.StorageBudgetBytes,
-		History:       devices.HistoryCaps{ReadAccount: cfg.HistoryReadAccountBytes, ReadTotal: cfg.HistoryReadTotalBytes}}
+		StorageBudget:               cfg.StorageBudgetBytes,
+		History:                     devices.HistoryCaps{ReadAccount: cfg.HistoryReadAccountBytes, ReadTotal: cfg.HistoryReadTotalBytes},
+		CountdownPublishConcurrency: publishCap}
 	a.Auth.NotifyDeletes = a.Devs.NotifyDeletes
 	a.Auth.ProfileStep = a.Devs.ProfileChanged
 	// The hub's listening connection is its own, never one of the pool's.
@@ -488,7 +511,13 @@ func (a *App) buildAuth() error {
 		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())
 	}, deps.Log)
 	// Site Comments: the same binary and database (site-comments §11).
-	a.Auth.BanStep, a.Auth.UnbanStep = comments.BanTx, comments.UnbanTx
+	a.Auth.BanStep, a.Auth.UnbanStep = func(ctx context.Context, tx pgx.Tx, account ids.ID, already bool) error {
+		if err := comments.BanTx(ctx, tx, account, already); err != nil {
+			return err
+		}
+		// Countdowns (plan P10): a banned sender's cards end at once.
+		return a.Devs.BanCountdowns(ctx, tx, account, already)
+	}, comments.UnbanTx
 	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey, cfg.BlockedWords)
 	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
 	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})
@@ -513,6 +542,9 @@ func (a *App) buildAuth() error {
 	a.Jobs.Add(jobs.Job{Name: "expire_history", Interval: 24 * time.Hour, Run: a.Devs.ExpireHistory})
 	a.Jobs.Add(jobs.Job{Name: "expire_queue", Interval: 10 * time.Minute, Run: a.Devs.ExpireQueue})
 	a.Jobs.Add(jobs.Job{Name: "expire_ended_sessions", Interval: 24 * time.Hour, Run: a.Auth.SweepEnded})
+	a.Jobs.Add(jobs.Job{Name: "start_fresh_mail", Interval: time.Minute, Run: a.Auth.SendStartFreshMail})
+	a.Jobs.Add(jobs.Job{Name: "expire_joins", Interval: time.Minute, Run: a.Devs.ExpireJoins})
+	a.Devs.OnReplaced = func() { a.Jobs.Wake("start_fresh_mail") }
 	a.Jobs.Add(jobs.Job{Name: "expire_keys", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
 		if _, err := a.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1`, deps.Clock.Now().Add(-24*time.Hour)); err != nil {
 			return err
@@ -531,8 +563,18 @@ func (a *App) buildAuth() error {
 		}
 		return a.Devs.ExpireVisible(ctx)
 	}})
+	// Countdowns tier B (devices/countdowns.go): rows and channels past their 8 hours.
+	a.Jobs.Add(jobs.Job{Name: "countdown_sweep", Interval: 10 * time.Minute, Run: a.Devs.SweepCountdowns})
+	a.Jobs.Add(jobs.Job{Name: "countdown_reconcile", Interval: 6 * time.Hour, Run: a.Devs.ReconcileChannels})
 	a.Jobs.Add(jobs.Job{Name: "report_reminder", Interval: time.Hour, Run: a.Devs.RemindReports})
-	a.Jobs.Add(jobs.Job{Name: "expire_reports", Interval: 24 * time.Hour, Run: a.Devs.ExpireReports})
+	// The decisions' repair first: a ban a previous build made during a
+	// deploy holds its reports (KeepReports) before the purge can take them.
+	a.Jobs.Add(jobs.Job{Name: "expire_reports", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
+		if _, err := comments.BackfillDecisions(ctx, a.Pool, deps.Clock.Now()); err != nil {
+			return err
+		}
+		return a.Devs.ExpireReports(ctx)
+	}})
 	// Report alerts and the automatic hold (moderation §6.1a, §5.5).
 	rules := cfg.ReportAlerts
 	if rules == (config.ReportAlerts{}) {
@@ -560,6 +602,24 @@ func (a *App) buildAuth() error {
 	// and the watchdog, by email through the report alerts' address and budget.
 	a.Jobs.Add(jobs.Job{Name: "team_greetings", Interval: 10 * time.Minute, Run: a.Devs.RequeueGreetings})
 	a.Jobs.Add(jobs.Job{Name: "team_watch", Interval: 5 * time.Minute, Run: alerts.TeamWatch(a.Devs.TeamProblems)})
+	// Moderation notices (docs/research/mod-notices-design.md): decisions
+	// are recorded and the app's routes, push and email are on.
+	a.Notes = &notices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, RateKey: cfg.RateKey,
+		Push: deps.Push, Topic: cfg.APNs.Topic, Mail: deps.Mail, WebHost: cfg.WebHost}
+	a.Jobs.Add(jobs.Job{Name: "mod_notices", Interval: time.Minute, Run: a.Notes.Send})
+	// The daily retention, then the backfill: what a previous build did
+	// during a deploy (a ban, an unban, a hold or a removal without its
+	// decision) is repaired within a day, with no step for the operator.
+	a.Jobs.Add(jobs.Job{Name: "expire_mod_events", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
+		if err := modevents.Expire(ctx, a.Pool, deps.Clock.Now()); err != nil {
+			return err
+		}
+		if err := modevents.ForgetBanCounts(ctx, a.Pool); err != nil {
+			return err
+		}
+		_, err := comments.BackfillDecisions(ctx, a.Pool, deps.Clock.Now())
+		return err
+	}})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		if err := a.Devs.ExpireTyping(ctx); err != nil {
 			return err

@@ -19,6 +19,7 @@ import (
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
@@ -239,6 +240,13 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		// An id a purged report's entry, hold or keep still names is not a
+		// new report's (modevents.ReportIDNamed).
+		if named, err := modevents.ReportIDNamed(ctx, tx, modevents.ReportMessage, req.ReportID); err != nil {
+			return err
+		} else if named {
+			return errReportConflict
+		}
 		// 4. The daily limit.
 		if err := ratelimit.Count(ctx, tx, now, sess.Account, "report", reportsPerDay, 1, ratelimit.Day); err != nil {
 			return err
@@ -332,8 +340,9 @@ func (s *Service) RemindReports(ctx context.Context) error {
 // pending cases that no open report names, ops_log after 12 months.
 func (s *Service) ExpireReports(ctx context.Context) error {
 	now := s.now()
-	if _, err := s.Pool.Exec(ctx, `DELETE FROM reports WHERE NOT hold AND received_at < $1
-		AND (hold_released_at IS NULL OR hold_released_at < $2)`, now.Add(-90*24*time.Hour), now.Add(-7*24*time.Hour)); err != nil {
+	// A report a moderation decision rests on (report_holds) stays while
+	// that decision can be appealed (docs/research/mod-notices-design.md §9).
+	if err := modevents.PurgeReports(ctx, s.Pool, modevents.ReportTables[0], "received_at", now); err != nil {
 		return err
 	}
 	if err := comments.ExpireReports(ctx, s.Pool, now); err != nil {

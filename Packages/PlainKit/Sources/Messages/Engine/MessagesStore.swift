@@ -287,7 +287,422 @@ final class MessagesStore: Sendable {
             try MessagesEngine.repairThreadOrder(in: db)
             try MessagesEngine.repairListTimes(in: db)
         }
-        m.registerMigration("m16.plain-team") { db in
+        // Comment mentions (2026-12-10, docs/research/comment-mentions-design.md §2.2, §1.4).
+        // `comment_mention`: one row per friend a comment's post told, until its card is in the
+        // outbox (`state` is `CommentMentionState`; `post_unknown` 1 once a post of that comment
+        // may have left: marked before it is sent, cleared only by a definite refusal). `comment_retraction`: a Delete within 2 minutes, owned by the engine
+        // until the server's answer is definite (`phase`: 0 deleting, 1 confirmed; `unknown` 1
+        // after a request with no answer; `needs_mine` 1 once a later one was refused or never
+        // left, so `GET …/mine` settles it; `unsends_done` 1 once the cards were taken back).
+        // `comment_mention_removed`: the comments this account removed its name from, by a card.
+        // Ids are lowercase UUID text, as the comments API spells them.
+        m.registerMigration("m16.comment-mentions") { db in
+            try db.execute(sql: """
+                CREATE TABLE comment_mention (
+                  comment_id TEXT NOT NULL,
+                  host TEXT NOT NULL,
+                  page TEXT,
+                  created_at INTEGER NOT NULL,
+                  last_attempt_at INTEGER NOT NULL,
+                  recipient_account TEXT NOT NULL,
+                  client_id BLOB NOT NULL,
+                  state INTEGER NOT NULL,
+                  post_unknown INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (comment_id, recipient_account)
+                ) WITHOUT ROWID;
+                CREATE INDEX comment_mention_on_recipient ON comment_mention(recipient_account, created_at);
+                CREATE TABLE comment_retraction (
+                  comment_id TEXT PRIMARY KEY NOT NULL,
+                  host TEXT NOT NULL,
+                  tapped_at INTEGER NOT NULL,
+                  phase INTEGER NOT NULL DEFAULT 0,
+                  unknown INTEGER NOT NULL DEFAULT 0,
+                  needs_mine INTEGER NOT NULL DEFAULT 0,
+                  last_sent_at INTEGER,
+                  unsends_done INTEGER NOT NULL DEFAULT 0
+                ) WITHOUT ROWID;
+                CREATE TABLE comment_mention_removed (
+                  comment_id TEXT PRIMARY KEY NOT NULL,
+                  removed_at INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                """)
+        }
+        // Comment mentions, review C1 (2026-12-10, design §2.2 steps 1 and 2): a row is the
+        // reservation, keyed by comment and recipient; its card's `client_id` (a UUIDv7 the
+        // server refuses after 30 days, the NSE after 7) is minted only when the card first
+        // enters the outbox, so `client_id` is NULL until then. Rows from m16 that never had a
+        // card lose the id minted at Post; `queued` and `unsent` rows keep theirs.
+        m.registerMigration("m17.comment-mention-client-at-enqueue") { db in
+            try db.execute(sql: """
+                CREATE TABLE comment_mention_new (
+                  comment_id TEXT NOT NULL,
+                  host TEXT NOT NULL,
+                  page TEXT,
+                  created_at INTEGER NOT NULL,
+                  last_attempt_at INTEGER NOT NULL,
+                  recipient_account TEXT NOT NULL,
+                  client_id BLOB,
+                  state INTEGER NOT NULL,
+                  post_unknown INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (comment_id, recipient_account)
+                ) WITHOUT ROWID;
+                INSERT INTO comment_mention_new
+                  (comment_id, host, page, created_at, last_attempt_at, recipient_account, client_id, state, post_unknown)
+                  SELECT comment_id, host, page, created_at, last_attempt_at, recipient_account,
+                    CASE WHEN state IN (2, 4) THEN client_id END, state, post_unknown
+                  FROM comment_mention;
+                DROP TABLE comment_mention;
+                ALTER TABLE comment_mention_new RENAME TO comment_mention;
+                CREATE INDEX comment_mention_on_recipient ON comment_mention(recipient_account, created_at);
+                """)
+        }
+        m.registerMigration("perf_message_indexes") { db in
+            try db.execute(sql: MessagesSchema.perfMessageIndexes)
+        }
+        m.registerMigration("m18.countdowns") { db in
+            // Countdowns on messages (docs/research/chat-timer-plan.md §13). `countdown`: the
+            // member a text or card message carried (`void` 1: stored while the chat was a
+            // request, never a countdown). `countdown_event`: every change and every reaction on a
+            // countdown, keyed by its sender and client id, with its own `seq` and `at`, so the
+            // fold runs over all of them in `seq` order whatever order they came in (a change may
+            // land before its countdown). `countdown_local`: what this phone did for a countdown
+            // (its reminder, its Live Activity), never shared. `reaction.answer`: the answer a
+            // reaction of this account carries while it is on its way (the shown reaction).
+            try db.execute(sql: """
+                CREATE TABLE countdown (
+                  message_id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+                  conversation_id INTEGER NOT NULL,
+                  sender_account TEXT NOT NULL,
+                  client_id BLOB NOT NULL,
+                  duration_s INTEGER NOT NULL,
+                  line INTEGER,
+                  void INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX countdown_on_sender ON countdown(conversation_id, sender_account);
+                CREATE TABLE countdown_event (
+                  account TEXT NOT NULL,
+                  client_id BLOB NOT NULL,
+                  conversation_id INTEGER NOT NULL,
+                  target_sender TEXT NOT NULL,
+                  target_client BLOB NOT NULL,
+                  kind INTEGER NOT NULL,
+                  answer TEXT,
+                  seq INTEGER,
+                  at INTEGER,
+                  PRIMARY KEY (account, client_id)
+                ) WITHOUT ROWID;
+                CREATE INDEX countdown_event_on_target ON countdown_event(conversation_id, target_sender, target_client);
+                CREATE TABLE countdown_local (
+                  key TEXT PRIMARY KEY,
+                  scheduled_for INTEGER,
+                  fired INTEGER NOT NULL DEFAULT 0,
+                  activity_id TEXT,
+                  activity_boot INTEGER,
+                  dismissed INTEGER NOT NULL DEFAULT 0,
+                  suppressed INTEGER NOT NULL DEFAULT 0
+                ) WITHOUT ROWID;
+                ALTER TABLE reaction ADD COLUMN answer TEXT;
+                ALTER TABLE held_envelope ADD COLUMN server_at INTEGER;
+                -- A leave or a block suppresses every countdown of that chat or sender on this
+                -- phone, in the same transaction (§14.8 R4, R13 of the code review): only a tap
+                -- here clears it, never an unblock or a rejoin.
+                CREATE TABLE countdown_suppressed (message_id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE);
+                CREATE TRIGGER countdown_suppress_left AFTER UPDATE OF state ON conversation
+                  WHEN NEW.state = 2 AND OLD.state != 2 BEGIN
+                  INSERT OR IGNORE INTO countdown_suppressed (message_id) SELECT message_id FROM countdown WHERE conversation_id = NEW.id;
+                END;
+                CREATE TRIGGER countdown_suppress_blocked AFTER INSERT ON block BEGIN
+                  INSERT OR IGNORE INTO countdown_suppressed (message_id) SELECT message_id FROM countdown WHERE sender_account = NEW.account_id;
+                END;
+                """)
+        }
+        m.registerMigration("m19.countdown-effects") { db in
+            // Durable state for the countdown effects runner (build/l2-design-plan.md §5.4):
+            // account-scoped `countdown_local` (with rem state machine, stop intents, per-boot
+            // card sightings, and delivered-row flags), `countdown_card_local` per-card rows,
+            // and `countdown_known` so conversation-left checks (`13.4#8left`) stay true even
+            // after `clearConversation` deletes message/countdown rows on Leave Group.
+            try db.execute(sql: """
+                CREATE TABLE countdown_local_new (
+                  account_tag TEXT NOT NULL DEFAULT '',
+                  key TEXT NOT NULL,
+                  scheduled_for INTEGER,
+                  fired INTEGER NOT NULL DEFAULT 0,
+                  activity_id TEXT,
+                  activity_boot INTEGER,
+                  dismissed INTEGER NOT NULL DEFAULT 0,
+                  suppressed INTEGER NOT NULL DEFAULT 0,
+                  rem_state INTEGER NOT NULL DEFAULT 0,
+                  rem_fire_ms INTEGER,
+                  rem_arming_fire_ms INTEGER,
+                  rem_redacted INTEGER NOT NULL DEFAULT 0,
+                  rem_decided_consumed INTEGER NOT NULL DEFAULT 0,
+                  verification_end_ms INTEGER,
+                  stop_mark INTEGER NOT NULL DEFAULT 0,
+                  stop_remove_open INTEGER NOT NULL DEFAULT 0,
+                  seen_boot INTEGER,
+                  gone_boot INTEGER,
+                  delivered_end_ms INTEGER,
+                  chat_opened INTEGER NOT NULL DEFAULT 0,
+                  row_answered_nothing INTEGER NOT NULL DEFAULT 0,
+                  start_intent TEXT,
+                  PRIMARY KEY (account_tag, key)
+                ) WITHOUT ROWID;
+                INSERT INTO countdown_local_new (
+                  account_tag, key, scheduled_for, fired, activity_id, activity_boot, dismissed, suppressed
+                )
+                SELECT '', key, scheduled_for, fired, activity_id, activity_boot, dismissed, suppressed
+                FROM countdown_local;
+                DROP TABLE countdown_local;
+                ALTER TABLE countdown_local_new RENAME TO countdown_local;
+                UPDATE countdown_local SET rem_state = 4 WHERE fired = 1;
+                UPDATE countdown_local SET rem_state = 2, rem_fire_ms = scheduled_for WHERE fired = 0 AND scheduled_for IS NOT NULL;
+                CREATE TABLE countdown_card_local (
+                  account_tag TEXT NOT NULL DEFAULT '',
+                  key TEXT NOT NULL,
+                  activity_id TEXT NOT NULL,
+                  is_local INTEGER NOT NULL DEFAULT 0,
+                  seen INTEGER NOT NULL DEFAULT 0,
+                  verified INTEGER NOT NULL DEFAULT 0,
+                  ending INTEGER NOT NULL DEFAULT 0,
+                  stop_end_open INTEGER NOT NULL DEFAULT 0,
+                  seen_drain INTEGER,
+                  PRIMARY KEY (account_tag, key, activity_id)
+                ) WITHOUT ROWID;
+                CREATE TABLE countdown_known (
+                  conversation_id INTEGER NOT NULL,
+                  sender_account TEXT NOT NULL,
+                  client_id BLOB NOT NULL,
+                  created_at INTEGER,
+                  PRIMARY KEY (conversation_id, sender_account, client_id)
+                ) WITHOUT ROWID;
+                CREATE INDEX countdown_known_on_conversation ON countdown_known(conversation_id);
+                INSERT OR IGNORE INTO countdown_known (conversation_id, sender_account, client_id, created_at)
+                  SELECT d.conversation_id, d.sender_account, d.client_id, m.server_at
+                  FROM countdown d LEFT JOIN message m ON m.id = d.message_id;
+                CREATE TRIGGER countdown_remember_insert AFTER INSERT ON countdown BEGIN
+                  INSERT OR IGNORE INTO countdown_known (conversation_id, sender_account, client_id, created_at)
+                  VALUES (
+                    NEW.conversation_id,
+                    NEW.sender_account,
+                    NEW.client_id,
+                    (SELECT server_at FROM message WHERE id = NEW.message_id)
+                  );
+                END;
+                CREATE TRIGGER countdown_remember_server_at AFTER UPDATE OF server_at ON message
+                  WHEN NEW.server_at IS NOT NULL BEGIN
+                  UPDATE countdown_known
+                  SET created_at = NEW.server_at
+                  WHERE conversation_id = NEW.conversation_id
+                    AND client_id = NEW.client_id
+                    AND sender_account = (SELECT account_id FROM contact WHERE id = NEW.author_id);
+                END;
+                """)
+        }
+        m.registerMigration("countdown-journal") { db in
+            // Countdowns L3b durable action log, suppression cuts, chat leave counters, and
+            // per-account read watermarks (build/l3b-design-plan.md §3.1; lead rulings Q3, Q6–Q8).
+            // Backfills legacy `countdown_suppressed` into `countdown_cut`, then drops the legacy
+            // table and triggers.
+            try db.execute(sql: """
+                CREATE TABLE countdown_action (
+                  account_tag TEXT NOT NULL,
+                  lc INTEGER NOT NULL,
+                  key TEXT NOT NULL,
+                  client_id BLOB NOT NULL,
+                  value INTEGER NOT NULL,
+                  moment_ms INTEGER,
+                  tapped_at_ms INTEGER NOT NULL,
+                  sent_state INTEGER NOT NULL,
+                  sent_seq INTEGER,
+                  post_end INTEGER NOT NULL DEFAULT 0,
+                  unread INTEGER NOT NULL DEFAULT 0,
+                  from_row INTEGER NOT NULL DEFAULT 0,
+                  expires_at_ms INTEGER NOT NULL,
+                  target_conversation_id TEXT,
+                  target_sender TEXT,
+                  target_client_id TEXT,
+                  PRIMARY KEY (account_tag, lc)
+                ) WITHOUT ROWID;
+                CREATE INDEX countdown_action_by_key ON countdown_action (account_tag, key, lc);
+                CREATE UNIQUE INDEX countdown_action_client ON countdown_action (account_tag, client_id);
+                CREATE INDEX countdown_action_unread ON countdown_action (account_tag, key) WHERE unread = 1;
+                CREATE INDEX countdown_action_expiry ON countdown_action (expires_at_ms);
+
+                CREATE TABLE countdown_account_meta (
+                  account_tag TEXT PRIMARY KEY,
+                  read_lc INTEGER NOT NULL DEFAULT -1,
+                  full_read_lc INTEGER NOT NULL DEFAULT -1
+                ) WITHOUT ROWID;
+
+                CREATE TABLE countdown_cut (
+                  account_tag TEXT NOT NULL,
+                  key TEXT NOT NULL,
+                  cut_lc INTEGER NOT NULL,
+                  provisional_at_ms INTEGER,
+                  expires_at_ms INTEGER NOT NULL,
+                  PRIMARY KEY (account_tag, key)
+                ) WITHOUT ROWID;
+
+                CREATE TABLE countdown_chat_cut (
+                  account_tag TEXT NOT NULL,
+                  conversation_server_id TEXT NOT NULL,
+                  leaves_seen INTEGER NOT NULL DEFAULT 0,
+                  leaves_cut INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (account_tag, conversation_server_id)
+                ) WITHOUT ROWID;
+
+                ALTER TABLE countdown_local ADD COLUMN stop_lc INTEGER;
+                ALTER TABLE countdown_local ADD COLUMN cant_rem_applied_lc INTEGER;
+                ALTER TABLE countdown_card_local ADD COLUMN seen_lc INTEGER;
+                ALTER TABLE outbox ADD COLUMN countdown_action_lc INTEGER;
+                ALTER TABLE countdown_event ADD COLUMN author_device TEXT;
+
+                UPDATE countdown_local SET stop_lc = 0 WHERE stop_mark = 1 AND stop_lc IS NULL;
+                UPDATE countdown_card_local SET seen_lc = seen_drain WHERE seen_drain IS NOT NULL AND seen_lc IS NULL;
+                """)
+
+            // Backfill legacy `countdown_suppressed` (keyed by `message_id`) into `countdown_cut`
+            // using `CountdownBody.key` and G12 unread/cut retention from the message's server_at
+            // (falling back to sent_at), then drop the legacy triggers and table.
+            let suppressedRows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.server_id, d.sender_account, d.client_id, coalesce(m.server_at, m.sent_at, 0) AS base_at
+                    FROM countdown_suppressed s
+                    JOIN countdown d ON d.message_id = s.message_id
+                    JOIN conversation c ON c.id = d.conversation_id
+                    JOIN message m ON m.id = d.message_id
+                    """
+            )
+            let cutRetention = Int64(clamping: CountdownChoices.unreadAndCutRetentionMs)
+            for row in suppressedRows {
+                guard let conversationID = ID16(uuidString: row["server_id"] as String),
+                      let sender = ID16(uuidString: row["sender_account"] as String),
+                      let client = ID16(blob: row["client_id"] as Data)
+                else { continue }
+                let key = CountdownBody.key(conversation: conversationID, sender: sender, clientID: client)
+                let baseAt = max(Int64(0), (row["base_at"] as Int64?) ?? 0)
+                let expiresAt = baseAt <= Int64.max - cutRetention ? baseAt + cutRetention : Int64.max
+                try db.execute(
+                    sql: """
+                        INSERT OR IGNORE INTO countdown_cut (account_tag, key, cut_lc, provisional_at_ms, expires_at_ms)
+                        VALUES ('', ?, 0, NULL, ?)
+                        """,
+                    arguments: [key, expiresAt]
+                )
+            }
+            try db.execute(sql: """
+                DROP TRIGGER IF EXISTS countdown_suppress_left;
+                DROP TRIGGER IF EXISTS countdown_suppress_blocked;
+                DROP TABLE IF EXISTS countdown_suppressed;
+                """)
+
+            // F15: convert any pre-existing L2 pending countdown reactions in `outbox`
+            // (`state IN (0, 1, 2)`, preserving any sealed `bundle` and `state`) into
+            // `countdown_action` rows with legacy `account_tag = ''` and link
+            // `outbox.countdown_action_lc` so they follow the sampled-clock gate, `lc` ordering,
+            // dispatch expiry check, and selection.
+            let pendingCountdownReactions = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT o.id, o.client_id, o.content, o.created_at,
+                           c.server_id, d.sender_account, d.client_id AS target_client_id, d.duration_s,
+                           m.server_at, m.sent_at
+                    FROM outbox o
+                    JOIN countdown d ON d.message_id = o.message_id
+                    JOIN conversation c ON c.id = d.conversation_id
+                    JOIN message m ON m.id = d.message_id
+                    WHERE o.kind = ? AND o.state IN (?, ?, ?)
+                      AND o.countdown_action_lc IS NULL AND d.void = 0
+                    ORDER BY o.id ASC
+                    """,
+                arguments: [
+                    StoredOutboxKind.reaction.rawValue,
+                    StoredOutboxState.waiting.rawValue,
+                    StoredOutboxState.ready.rawValue,
+                    StoredOutboxState.sealed.rawValue,
+                ]
+            )
+            var nextMigratedLc = CountdownChoices.initialLc
+            var maxMigratedLcByKey: [String: Int64] = [:]
+            for row in pendingCountdownReactions {
+                let outboxID: Int64 = row["id"]
+                guard let clientBlob = row["client_id"] as Data?,
+                      let contentBlob = row["content"] as Data?,
+                      let conversationID = ID16(uuidString: row["server_id"] as String),
+                      let sender = ID16(uuidString: row["sender_account"] as String),
+                      let targetClient = ID16(blob: row["target_client_id"] as Data),
+                      let content = try? JSONDecoder().decode(OutboxContent.self, from: contentBlob),
+                      case .reaction(_, _, let emoji, let remove)? = try? Body.parse(content.body)
+                else { continue }
+                let answer = CountdownBody.answer(inBody: content.body, emoji: emoji, remove: remove)
+                let encodedValue: Int64 = switch answer {
+                case nil: 0
+                case .going: 1
+                case .late: 2
+                case .out: 3
+                }
+                let key = CountdownBody.key(conversation: conversationID, sender: sender, clientID: targetClient)
+                let lc = nextMigratedLc
+                nextMigratedLc += 1
+                let tappedAtMs = UInt64(max(Int64(0), (row["created_at"] as Int64?) ?? 0))
+                let durationS = UInt64(max(Int64(0), (row["duration_s"] as Int64?) ?? 0))
+                let expiresAtMs: UInt64
+                if let startRaw = (row["server_at"] as Int64?) ?? (row["sent_at"] as Int64?), startRaw > 0 {
+                    let startMs = UInt64(startRaw)
+                    let durationMsMul = durationS.multipliedReportingOverflow(by: 1_000)
+                    let endSum = durationMsMul.overflow
+                        ? (partialValue: UInt64.max, overflow: true)
+                        : startMs.addingReportingOverflow(durationMsMul.partialValue)
+                    expiresAtMs = CountdownActionStore.heldExpiresAtMs(endServerMs: endSum.overflow ? UInt64.max : endSum.partialValue)
+                } else {
+                    expiresAtMs = CountdownActionStore.unreadAndCutExpiresAtMs(from: tappedAtMs)
+                }
+                try db.execute(
+                    sql: """
+                        INSERT OR IGNORE INTO countdown_action (
+                          account_tag, lc, key, client_id, value, moment_ms, tapped_at_ms,
+                          sent_state, sent_seq, post_end, unread, from_row, expires_at_ms,
+                          target_conversation_id, target_sender, target_client_id
+                        ) VALUES ('', ?, ?, ?, ?, NULL, ?, 0, NULL, 0, 0, 0, ?, NULL, NULL, NULL)
+                        """,
+                    arguments: [
+                        lc,
+                        key,
+                        clientBlob,
+                        encodedValue,
+                        Int64(clamping: tappedAtMs),
+                        Int64(clamping: expiresAtMs),
+                    ]
+                )
+                if db.changesCount > 0 {
+                    try db.execute(
+                        sql: "UPDATE outbox SET countdown_action_lc = ? WHERE id = ?",
+                        arguments: [lc, outboxID]
+                    )
+                    maxMigratedLcByKey[key] = max(maxMigratedLcByKey[key] ?? lc, lc)
+                }
+            }
+            for (key, maxLc) in maxMigratedLcByKey {
+                try db.execute(
+                    sql: "UPDATE countdown_cut SET cut_lc = max(cut_lc, ?) WHERE account_tag = '' AND key = ?",
+                    arguments: [maxLc, key]
+                )
+            }
+        }
+        m.registerMigration("m20.gallery") { db in
+            // A chat's gallery (docs/research/chat-gallery-design.md §4.1): an index per kind, the
+            // addresses found in its messages, and the user's pins.
+            try db.execute(sql: MessagesEngine.gallerySchema)
+        }
+        m.registerMigration("m21.gallery-pin-time") { db in
+            // When each gallery pin was pinned (milliseconds since 1970; NULL = unknown, older
+            // than any known time), so synced and phone-only pins stay in cross-device
+            // chronological order.
+            try db.execute(sql: "ALTER TABLE gallery_pin ADD COLUMN pinned_at INTEGER")
+        }
+        m.registerMigration("m22.plain-team") { db in
             // Plain Team (docs/research/team-friend-design.md §6.2, §18): a text from Plain Team
             // keeps its `team` mark (JSON: who wrote it, the place, the report it answers), shown
             // only while Plain Team's key is the one the app ships.
@@ -352,10 +767,7 @@ final class MessagesStore: Sendable {
 
     /// A write whose failure is reported (`WriteFailures`, under `site`) and then passed up.
     func write<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
-        do { return try await writer.write(body) } catch {
-            WriteFailures.note(site, error)
-            throw error
-        }
+        do { return try await writer.write(body) } catch { WriteFailures.note(site, error); throw error }
     }
 
     /// A best-effort write: nil when it failed, and the failure is reported under `site`. Only for
@@ -363,13 +775,22 @@ final class MessagesStore: Sendable {
     /// row that is written again on the next pass); every other write passes its error up.
     @discardableResult
     func attempt<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> T? {
-        do { return try await writer.write(body) } catch {
-            WriteFailures.note(site, error)
-            return nil
-        }
+        do { return try await writer.write(body) } catch { WriteFailures.note(site, error); return nil }
+    }
+
+    /// `attempt`, but a failure comes back as the error (reported under `site` as well).
+    func attemptReporting<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> Result<T, any Error> {
+        do { return .success(try await writer.write(body)) } catch { WriteFailures.note(site, error); return .failure(error) }
     }
 
     func close() { try? writer.close() }
+
+    /// Reads `account.account_id` synchronously during store opening (construction only, C6/A5).
+    func storedAccountID() throws -> String? {
+        try writer.bootstrapRead { db in
+            try String.fetchOne(db, sql: "SELECT account_id FROM account WHERE id = 1")
+        }
+    }
 }
 
 /// A write that had to commit did not (its error was reported where it failed): the work that
@@ -445,6 +866,9 @@ struct OutboxContent: Codable, Sendable, Equatable {
     /// A `profile` that goes with a message of this account's: it may go to a DM that still
     /// waits for its accept (`MessagesEngine.mayPost`).
     var withMessage: Bool?
+    /// Countdowns tier B: what the bundle tells the server (messages-api.md "Countdowns").
+    var countdownStart: Wire.BundleRequest.CountdownStart?
+    var countdownChange: Wire.BundleRequest.CountdownChange?
     /// An edit's: the membership version its ranges were checked at, kept for its acknowledgement
     /// (whatever the message's row holds by then).
     var mentionVersion: UInt64?
@@ -458,6 +882,13 @@ struct StoredCardData: Codable, Sendable, Equatable {
     var imageAspect: Double?
     var thumb: Data?
     var attachmentRowID: Int64?
+    /// The card's `mention` member (comment mentions, design §2.1): present, the card is a
+    /// mention card by its body; `page` as sent, checked again wherever it is used.
+    var mention: Bool?
+    var page: String?
+
+    /// The `mention` member as stored.
+    var cardMention: CardMention? { mention == true ? CardMention(page: page) : nil }
 }
 
 /// What a `system` message row says (`message.card_data`): a group's new name, or its new photo.

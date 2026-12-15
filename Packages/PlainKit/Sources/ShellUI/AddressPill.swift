@@ -1,6 +1,8 @@
 #if canImport(UIKit)
 import BrowserCore
+import CoreText
 import DesignSystem
+import os
 import PerfSignposts
 import UIKit
 
@@ -246,6 +248,36 @@ final class AddressPill: UIView {
     /// and the tests.
     var glassView: UIView { glass }
     var wideHostView: UILabel? { wideHostShown ? wideHost : nil }
+    /// The host the two drawings share, drawn once mid-crossover and revealed at the glass's
+    /// leading edge (`applyHostWidening`).
+    var wideHostTailView: UIView? { wideHostShown && !hostReveal.isHidden ? hostReveal : nil }
+    /// The line `wideHostTailView` shows (drawn plain), and its strips' opacities.
+    var hostRevealSourceForTest: HostLabel { wideHostTail }
+    var hostRevealOpacitiesForTest: [Float] { hostReveal.opacitiesForTest }
+    /// How many times the shared line's image was made, and at which scale.
+    var hostRevealLoadsForTest: Int { hostReveal.loadsForTest }
+    var hostRevealScaleForTest: CGFloat { hostReveal.scaleForTest }
+    /// The resting drawing while it stands in for the resting label (`restingLead`), else that label.
+    var restingHostDrawingView: UILabel { wideHostShown && !restLeadReveal.isHidden ? restingLead : hostLabel }
+    /// The small pill's drawing as shown: its lead while it stands in mid-crossover
+    /// (`wideLead`), else the whole label.
+    var smallHostDrawingView: UILabel? { wideHostShown ? (wideLeadReveal.isHidden ? wideHost : wideLead) : nil }
+    /// Whether the two drawings share a part (drawn once by `wideHostTail` while they cross over).
+    var hostSharedForTest: Bool { wideHostShown && hostShareKey?.share != nil }
+    /// The host labels a frame shows (not hidden, not clear), bottom first.
+    var shownHostLabelsForTest: [UILabel] {
+        glass.contentView.subviews.compactMap { $0 as? HostLabel }.filter { !$0.isHidden && $0.alpha > 0 }
+    }
+    /// How far the two drawings have crossed over (0 to 1) while the small pill's is shown.
+    var hostCrossoverForTest: CGFloat? { wideHostShown ? hostCrossover : nil }
+    /// The least room the host keeps from the glass's edges.
+    var hostInsetForTest: CGFloat { hostLeading.constant }
+    /// Where the resting host started in the glass as the widening began.
+    var restingHostLeftForTest: CGFloat { restingHostLeft }
+    #if DEBUG
+    /// How many times the two lines were compared to find what they share.
+    private(set) var hostShareComparisonsForTest = 0
+    #endif
     var rimViewForTest: UIView { rim }
     /// The width of the glass's content, where the host's drawings are placed.
     var glassContentWidthForTest: CGFloat { glass.contentView.bounds.width }
@@ -298,7 +330,10 @@ final class AddressPill: UIView {
         if Self.leanFieldExperiment { applyPredictionTraits(lean: true) }
         textField.clearButtonMode = .whileEditing
         textField.enablesReturnKeyAutomatically = false
-        textField.translatesAutoresizingMaskIntoConstraints = false
+        // The field takes its frame in the same pass as the glass (`placeGlass`), not by
+        // constraints: a field bound to a hand-framed glass by constraints lags a pass behind it,
+        // and a layout forced in between (the keyboard's) once left its text off-centre for good.
+        textField.translatesAutoresizingMaskIntoConstraints = true
         // A long address must scroll inside the field, never widen the pill: the pill's width
         // (750 in the shell) has to beat the text's natural width.
         textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -322,6 +357,7 @@ final class AddressPill: UIView {
         addSubview(rim)
         resolveColors()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (pill: AddressPill, _) in pill.resolveColors() }
+        registerForTraitChanges([UITraitDisplayScale.self]) { (pill: AddressPill, _) in pill.displayScaleChanged() }
 
         let radius = ChromeGeometry.pillHeight / 2
         hostLeading = hostLabel.leadingAnchor.constraint(greaterThanOrEqualTo: glass.contentView.leadingAnchor, constant: Spacing.l)
@@ -336,11 +372,6 @@ final class AddressPill: UIView {
             }(),
             hostLeading,
             hostTrailing,
-
-            textField.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
-            textField.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
-            textField.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: Spacing.l + Spacing.xs),
-            textField.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -Spacing.s),
 
             // Along the bottom edge, inside the capsule's straight run.
             progressBar.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: radius - Spacing.xs),
@@ -417,12 +448,32 @@ final class AddressPill: UIView {
         }
     }
 
-    /// The glass, the rim and the soft ground under them, as drawn: the frame, less the skinny
-    /// bar's insets, widened by the collapse's outset. Frames only, the pill's own views: the
-    /// collapse calls it every frame without laying the pill out.
+    /// The glass, the address field, the rim and the soft ground under them, as drawn: the frame,
+    /// less the skinny bar's insets, widened by the collapse's outset. Frames only: the collapse
+    /// calls it every frame without laying the pill out.
     private func placeGlass() {
         let drawn = drawnBounds.insetBy(dx: 0, dy: drawnInset)
         if glass.frame != drawn { glass.frame = drawn }
+        // Framed in the same pass as the glass: a field bound to a hand-framed glass by
+        // constraints lags a pass behind it, and a layout forced in between (the keyboard's) once
+        // left its text off-centre for good.
+        let contentBounds = CGRect(origin: .zero, size: drawn.size)
+        let leading = Spacing.l + Spacing.xs
+        let trailing = Spacing.s
+        let x = effectiveUserInterfaceLayoutDirection == .rightToLeft ? trailing : leading
+        let fieldFrame = CGRect(
+            x: x, y: 0,
+            width: max(0, contentBounds.width - leading - trailing),
+            height: max(0, contentBounds.height)
+        )
+        if textField.transform.isIdentity {
+            if textField.frame != fieldFrame { textField.frame = fieldFrame }
+        } else {
+            let fieldBounds = CGRect(origin: .zero, size: fieldFrame.size)
+            let fieldCenter = CGPoint(x: fieldFrame.midX, y: fieldFrame.midY)
+            if textField.bounds != fieldBounds { textField.bounds = fieldBounds }
+            if textField.center != fieldCenter { textField.center = fieldCenter }
+        }
         if rim.frame != drawn { rim.frame = drawn }
         updateRimShape()
         scrim.shapes = [drawnBounds]
@@ -486,19 +537,98 @@ final class AddressPill: UIView {
         setNeedsLayout()
     }
 
+    /// The display's scale changed (a window moved to another screen): drop the cached crossover
+    /// geometry, share and wide-host fit and lay the pill and its glass content out on the new
+    /// pixel grid (`layoutSubviews` then re-applies any active widening).
+    private func displayScaleChanged() {
+        crossoverGeometry = nil
+        hostShareKey = nil
+        wideHostKey = nil
+        hostLabel.invalidateIntrinsicContentSize()
+        glass.contentView.setNeedsLayout()
+        setNeedsLayout()
+    }
+
     /// The host as the small pill shows it, fitted to the wide glass: shown only where that
     /// differs from the resting drawing (a lead in words, a host no longer drawn smaller or cut).
     private lazy var wideHost: HostLabel = {
+        let label = Self.wideHostLabel()
+        glass.contentView.insertSubview(label, aboveSubview: hostLabel)
+        return label
+    }()
+    /// What the two drawings share (the host, or all of the line) is drawn once through the
+    /// widening, by `hostReveal`: the small pill's line drawn plain by `wideHostTail` (its host
+    /// from the end, whole, from the first shared character; never shown itself), revealed at the
+    /// glass's leading edge behind the same fade the host has at rest, so the text always fills
+    /// the pill. Only what differs crosses over: the leads, `restingLead` (the resting drawing up
+    /// to there, standing in for `hostLabel`) and `wideLead` (the small pill's, up to there,
+    /// standing in for `wideHost`), both at the glass's leading edge. Two drawings of the same
+    /// letters on each other read bolder (their soft edges add up), however well they lie. All of
+    /// it shows only while the two cross over: at either rest one label alone shows, whole
+    /// (`applyHostWidening`).
+    private lazy var wideHostTail: HostLabel = {
+        let label = Self.wideHostLabel()
+        label.drawsPlain = true
+        // Never shown: a trait that redraws it has the pill copy it again on its next layout.
+        label.onTraitRedraw = { [weak self] in self?.hostDrawingChanged() }
+        glass.contentView.insertSubview(label, aboveSubview: wideHost)
+        return label
+    }()
+    private lazy var hostReveal: HostReveal = {
+        let view = HostReveal()
+        view.isHidden = true
+        glass.contentView.insertSubview(view, aboveSubview: wideHostTail)
+        return view
+    }()
+    /// The leads as shown mid-crossover: `restingLead` and `wideLead` are drawn, never shown
+    /// themselves, and revealed so, each faded at its end where the host's head is cut.
+    private lazy var restLeadReveal: HostReveal = {
+        let view = HostReveal()
+        view.isHidden = true
+        glass.contentView.insertSubview(view, aboveSubview: hostReveal)
+        return view
+    }()
+    private lazy var wideLeadReveal: HostReveal = {
+        let view = HostReveal()
+        view.isHidden = true
+        glass.contentView.insertSubview(view, aboveSubview: restLeadReveal)
+        return view
+    }()
+    private lazy var restingLead: HostLabel = {
+        let label = Self.wideHostLabel()
+        label.onTraitRedraw = { [weak self] in self?.hostDrawingChanged() }
+        glass.contentView.insertSubview(label, aboveSubview: hostLabel)
+        return label
+    }()
+    /// The small pill's drawing up to the shared part, standing in for `wideHost` (drawn whole,
+    /// for the rest after the crossover) while the two cross over.
+    private lazy var wideLead: HostLabel = {
+        let label = Self.wideHostLabel()
+        label.onTraitRedraw = { [weak self] in self?.hostDrawingChanged() }
+        glass.contentView.insertSubview(label, aboveSubview: wideHost)
+        return label
+    }()
+    private static func wideHostLabel() -> HostLabel {
         let label = HostLabel()
         label.textAlignment = .center
         label.contentMode = .center
         label.isAccessibilityElement = false
         label.isUserInteractionEnabled = false
-        label.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        // Placed by hand each frame (`applyHostWidening`): resized with the glass, a transformed
+        // view's bounds drift by fractions of a point, and each drift drew its text again.
+        label.autoresizingMask = []
         label.isHidden = true
-        glass.contentView.insertSubview(label, aboveSubview: hostLabel)
         return label
-    }()
+    }
+    /// What the two drawings share, for the labels' widths it was found at (`hostShare`): found
+    /// once per widening, not per frame.
+    private var hostShareKey: (rest: CGFloat, wide: CGFloat, share: HostShare?)?
+    /// Cached carets, lead spans and resting host start for the active crossover
+    /// (`resolveCrossoverGeometry`): recomputed only when a drawing, width, resting inset or
+    /// share changes.
+    private var crossoverGeometry: CrossoverGeometry?
+    /// Whether the pill currently shows a search query rather than a host (`display(url:)`).
+    private var isSearchQuery = false
     /// What `wideHost` was fitted from: the resting label's text, the room, the font, and whether
     /// the resting label draws its text whole (a narrower rest can draw the same text smaller).
     private var wideHostKey: (text: NSAttributedString?, room: CGFloat, font: UIFont?, restWhole: Bool)?
@@ -510,14 +640,17 @@ final class AddressPill: UIView {
     /// The last widening and wide width the host was placed for.
     private var hostWidening: CGFloat = 0
     private var wideHostWidth: CGFloat = 0
+    private var hostCrossover: CGFloat = 0
+    /// Where the resting host starts in the glass at widening 0 (`restingHostStart`).
+    private var restingHostLeft: CGFloat = 0
 
     /// The host's text over the small pill's widening, `widening` from 0 (as it rests) to 1 (the
     /// whole row). Where the small pill shows the host differently (the words "Not Secure" back
     /// beside it, a long host no longer drawn smaller or faded at its head), the two drawings
     /// cross over the widening: the resting one fades out as the small pill's fades in, their ends
     /// kept together and their letters the same size, so the site's name never jumps and nothing
-    /// is measured or laid out per frame (transforms and alpha only). The text is fitted once per
-    /// collapse, as the widening starts. Where both are the same, nothing happens at all.
+    /// is measured, laid out or drawn per frame (transforms and alpha only). The text is fitted
+    /// once per collapse, as the widening starts. Where both are the same, nothing happens at all.
     private func applyHostWidening(_ widening: CGFloat, wideWidth: CGFloat) {
         let e = min(max(widening, 0), 1)
         hostWidening = e
@@ -550,19 +683,356 @@ final class AddressPill: UIView {
         // The ends are the drawn text's, not the labels': a text drawn smaller sits centred in
         // its label (`HostLabel.drawnTrailingInset`).
         let content = glass.contentView.bounds.width, lead = hostLeading.constant
+        // Centred in the glass as it is now, on the resting host's line.
+        let wideCenter = CGPoint(x: content / 2, y: hostLabel.center.y)
+        if wideHost.center != wideCenter { wideHost.center = wideCenter }
         let restHalf = rest / 2 - hostLabel.drawnTrailingInset, wideHalf = wide / 2 - wideHost.drawnTrailingInset
         let restEnd = hostLabel.center.x + restHalf, wideEnd = content / 2 + wideHalf
         let end = min(restEnd + (wideEnd - restEnd) * e, content - lead)
         let m = k * restScale / wideScale
-        UIView.performWithoutAnimation {
-            hostLabel.transform = CGAffineTransform(translationX: end - (hostLabel.center.x + k * restHalf), y: 0).scaledBy(x: k, y: k)
-            // One of the two always fully drawn: the small pill's comes in over the first half,
-            // the resting one leaves over the second, so the host's own letters, drawn by both,
-            // never lighten midway (two half-faded drawings cover only three quarters).
-            hostLabel.alpha = min(1, 2 * (1 - e))
-            wideHost.transform = CGAffineTransform(translationX: end - (wideHost.center.x + m * wideHalf), y: 0).scaledBy(x: m, y: m)
-            wideHost.alpha = min(1, 2 * e)
+        // Their baselines together too, from the resting one's to the small pill's: each label
+        // places its own drawing on a whole point, which the two scales would part, and a lead's
+        // symbol or word can make one line taller than the other.
+        let restBase = hostLabel.drawnBaselineOffset, wideBase = wideHost.drawnBaselineOffset
+        let base = hostLabel.center.y + restBase + (wideHost.center.y + wideBase - hostLabel.center.y - restBase) * e
+        let share = hostShare()
+        let geometry = resolveCrossoverGeometry(share: share)
+        restingHostLeft = geometry.restingHostLeft
+        let restTransform = CGAffineTransform(
+            translationX: end - (hostLabel.center.x + k * restHalf), y: base - (hostLabel.center.y + k * restBase)
+        ).scaledBy(x: k, y: k)
+        let wideTransform = CGAffineTransform(
+            translationX: end - (wideHost.center.x + m * wideHalf), y: base - (wideHost.center.y + m * wideBase)
+        ).scaledBy(x: m, y: m)
+        guard let share, let shared = geometry.shared else {
+            // Nothing shared (a line set differently, a search's words, or a non-LTR shared run):
+            // the two drawings cross over whole. The small pill's is never cut at the glass's
+            // start (the glass can be narrower than it well into the widening): the crossover goes
+            // no further than the glass holds it, none while its start is outside the glass, all
+            // once it is three insets inside (or where it ends, if that is nearer).
+            let wideStart = end - m * (wideHalf + wide / 2)
+            let finalStart = min(wideWidth / 2 + wideHalf, wideWidth - lead) - (wideHalf + wide / 2)
+            let ramp = max(1, min(finalStart, 3 * lead))
+            let crossover = e >= 1 ? 1 : min(e, min(max(wideStart / ramp, 0), 1))
+            hostCrossover = crossover
+            UIView.performWithoutAnimation {
+                hostLabel.transform = restTransform
+                wideHost.transform = wideTransform
+                hostLabel.alpha = min(1, 2 * (1 - crossover))
+                wideHost.alpha = min(1, 2 * crossover)
+                for view in [restLeadReveal, wideLeadReveal, hostReveal] where !view.isHidden { view.isHidden = true }
+            }
+            return
         }
+        // The crossover runs with the widening, the leads at the glass's leading edge: nothing
+        // waits for the small pill's line to fit.
+        let crossover = e
+        hostCrossover = crossover
+        let hostStart = shared.hostStart, restLead = shared.restLead, wideLead = shared.wideLead
+        func onGlass(_ label: UIView, _ t: CGAffineTransform, _ x: CGFloat) -> CGFloat {
+            label.center.x + t.tx + t.a * (x - label.bounds.width / 2)
+        }
+        // The text's leading edge follows the glass's: from where the resting host sits at
+        // widening 0 to the small pill's inset, as far from the glass's leading edge as the
+        // widening has gone (the resting label itself drifts right as the glass widens, its room
+        // centred; the text does not). Where a line fits whole, it starts where it is centred
+        // instead (`leadStart`).
+        let edge = restingHostLeft + (lead - restingHostLeft) * e
+        let leadWidth = k * restLead.width * (1 - crossover) + m * wideLead.width * crossover
+        let hostOnGlass = onGlass(wideHost, wideTransform, hostStart)
+        // The lead at the edge, or where the line puts it once the line fits; the host after it,
+        // its head cut there and faded over the fade's width, as at rest.
+        let leadStart = max(edge, hostOnGlass - leadWidth)
+        let cut = leadStart + leadWidth
+        let hidden = cut - hostOnGlass
+        let fadeWidth = CGFloat(FixedChoices.pillHostFadeWidth)
+        // The fade narrows to nothing as the head comes whole into the glass, so the line goes
+        // from cut to whole without a step; where the resting head was cut by less than a fade,
+        // it narrows from that much, so the first frame is the rest's own fade.
+        let restHidden = shared.restHidden
+        let fade = fadeWidth * min(1, max(hidden, 0) / min(fadeWidth, max(restHidden, 0.5)))
+        UIView.performWithoutAnimation {
+            hostLabel.transform = restTransform
+            wideHost.transform = wideTransform
+            // Each part set as the widening starts and drawn while hidden: a drawing shown first
+            // mid-crossover would draw on the scroll's frame.
+            restingLead.part = .before(share.rest)
+            self.wideLead.part = .before(share.wide)
+            wideHostTail.part = .from(share.wide)
+            for (label, model) in [(restingLead, hostLabel), (self.wideLead, wideHost), (wideHostTail, wideHost)] {
+                // Exactly where the label each stands for is, whatever resized the glass since.
+                if label.bounds != model.bounds { label.bounds = model.bounds }
+                if label.center != model.center { label.center = model.center }
+                label.layer.displayIfNeeded()
+            }
+            wideHost.layer.displayIfNeeded()
+            if self.crossoverGeometry?.key.wideGeneration != self.wideHost.drawGeneration {
+                self.crossoverGeometry?.key.wideGeneration = self.wideHost.drawGeneration
+            }
+            // Each image made once: again only if its line drew again, or its label or strip
+            // span changed. The host's strips cover the head the crossover can cut at its start
+            // plus a fade, from a point before its first letter (a glyph can reach past its
+            // origin), and the line past that is one layer; the leads are stripped whole.
+            func show(_ reveal: HostReveal, _ label: HostLabel, from: CGFloat, to: CGFloat) {
+                if reveal.bounds != label.bounds { reveal.bounds = label.bounds }
+                if reveal.center != label.center { reveal.center = label.center }
+                let loaded = reveal.source
+                if loaded == nil || loaded?.label != ObjectIdentifier(label) || loaded?.generation != label.drawGeneration
+                    || loaded?.from != from || loaded?.to != to {
+                    reveal.load(label, from: from, to: to)
+                }
+            }
+            show(hostReveal, wideHostTail, from: hostStart - 1, to: shared.hostStripEnd)
+            show(restLeadReveal, restingLead, from: restLead.start - 1, to: restLead.start + restLead.width + 1)
+            show(wideLeadReveal, self.wideLead, from: wideLead.start - 1, to: wideLead.start + wideLead.width + 1)
+            // At either rest, no crossover running (none yet, or all of it), one label alone:
+            // the resting drawing or the small pill's, each whole. The shared drawing and the
+            // leads show only while the two cross over, so a resting bar is the plain label by
+            // construction.
+            guard crossover > 0, crossover < 1 else {
+                let small = crossover >= 1
+                hostLabel.alpha = small ? 0 : 1
+                wideHost.alpha = small ? 1 : 0
+                for view in [restLeadReveal, wideLeadReveal, hostReveal] where !view.isHidden { view.isHidden = true }
+                return
+            }
+            hostLabel.alpha = 0
+            wideHost.alpha = 0
+            // One of the two leads always fully drawn: the small pill's comes in over the first
+            // half, the resting one leaves over the second, so a lead never lightens midway.
+            // Both leads start at the edge; the host's head is cut after the lead's width as far
+            // as the crossover has gone, so the wider lead (the warning's words) is revealed from
+            // its start as it comes in, its end faded where the host's head fades in, and the
+            // narrower one never meets the host. Each fade narrows to nothing as its lead comes
+            // whole, so at either end each lead is whole.
+            let hasLeads = share.rest > 0 || share.wide > 0
+            for (reveal, label, model, span, transform, scale, alpha) in [
+                (restLeadReveal, restingLead, hostLabel as HostLabel, restLead, restTransform, k, min(1, 2 * (1 - crossover))),
+                (wideLeadReveal, self.wideLead, wideHost, wideLead, wideTransform, m, min(1, 2 * crossover)),
+            ] {
+                let placed = transform.concatenating(CGAffineTransform(translationX: leadStart - onGlass(model, transform, span.start), y: 0))
+                // The label stays hidden (its pixels are the reveal's); placed and faded the same,
+                // for the bar's probe and the tests.
+                label.transform = placed
+                label.alpha = alpha
+                reveal.transform = placed
+                reveal.alpha = alpha
+                let over = leadStart + scale * span.width - cut
+                let leadFade = min(fadeWidth, max(over, 0))
+                reveal.reveal { x in
+                    guard over > 0 else { return 1 }
+                    let at = model.center.x + placed.tx + placed.a * (x - model.bounds.width / 2)
+                    return leadFade > 0.001 ? (cut - at) / leadFade : (at < cut ? 1 : 0)
+                }
+                reveal.isHidden = !hasLeads
+            }
+            hostReveal.transform = wideTransform
+            hostReveal.reveal { x in
+                guard hidden > 0 else { return 1 }
+                let at = onGlass(wideHost, wideTransform, x)
+                return fade > 0.001 ? (at - cut) / fade : (at >= cut ? 1 : 0)
+            }
+            hostReveal.isHidden = false
+        }
+    }
+
+    /// What the two drawings share mid-crossover: the first shared character in each.
+    struct HostShare: Equatable {
+        let rest: Int
+        let wide: Int
+    }
+
+    /// Carets, lead spans and resting host start for one prepared pair of drawings, widths,
+    /// resting insets and share (`resolveCrossoverGeometry`).
+    private struct CrossoverGeometry {
+        struct Key {
+            var restGeneration: Int
+            var wideGeneration: Int
+            let restText: NSAttributedString?
+            let wideText: NSAttributedString?
+            let restWidth: CGFloat
+            let wideWidth: CGFloat
+            let restGlassWidth: CGFloat
+            let restLeft: CGFloat
+            let restRight: CGFloat
+            let displayScale: CGFloat
+            let share: HostShare?
+
+            func matches(_ other: Key) -> Bool {
+                restGeneration == other.restGeneration
+                    && wideGeneration == other.wideGeneration
+                    && restText === other.restText
+                    && wideText === other.wideText
+                    && restWidth == other.restWidth
+                    && wideWidth == other.wideWidth
+                    && restGlassWidth == other.restGlassWidth
+                    && restLeft == other.restLeft
+                    && restRight == other.restRight
+                    && displayScale == other.displayScale
+                    && share == other.share
+            }
+        }
+
+        struct Shared {
+            let hostStart: CGFloat
+            let restLead: (start: CGFloat, width: CGFloat)
+            let wideLead: (start: CGFloat, width: CGFloat)
+            let restHidden: CGFloat
+            let hostStripEnd: CGFloat
+        }
+
+        var key: Key
+        let restingHostLeft: CGFloat
+        let shared: Shared?
+    }
+
+    /// Carets, lead spans and resting host start for the current drawings and share, recomputed
+    /// only when a drawing, width, resting inset or share changes.
+    private func resolveCrossoverGeometry(share: HostShare?) -> CrossoverGeometry {
+        let restFit = hostLabel.drawing, wideFit = wideHost.drawing
+        let restWidth = hostLabel.bounds.width, wideWidth = wideHost.bounds.width
+        let restGlassWidth = bounds.width
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let leading = max(hostLeading.constant, hostClearsGlyphs.isActive ? hostClearsGlyphs.constant : 0)
+        let trailing = -hostTrailing.constant
+        let restLeft = rtl ? trailing : leading
+        let restRight = rtl ? leading : trailing
+        let key = CrossoverGeometry.Key(
+            restGeneration: hostLabel.drawGeneration,
+            wideGeneration: wideHost.drawGeneration,
+            restText: restFit?.text,
+            wideText: wideFit?.text,
+            restWidth: restWidth,
+            wideWidth: wideWidth,
+            restGlassWidth: restGlassWidth,
+            restLeft: restLeft,
+            restRight: restRight,
+            displayScale: traitCollection.displayScale,
+            share: share
+        )
+        if let cached = crossoverGeometry, cached.key.matches(key) { return cached }
+        let restingLeft = restingHostStart(labelWidth: restWidth, restGlassWidth: restGlassWidth, left: restLeft, right: restRight)
+        // A drawing whose head fades draws its lead apart from its host: shared there is the host.
+        func leadLength(_ label: HostLabel) -> Int { (label.attributedText?.length ?? 0) - (label.hostLength ?? 0) }
+        let shared: CrossoverGeometry.Shared?
+        if let share, let restFit, let wideFit,
+           !restFit.fades || share.rest == leadLength(hostLabel),
+           !wideFit.fades || share.wide == leadLength(wideHost),
+           let hostStart = wideHost.caretX(share.wide) {
+            let restCaret = hostLabel.caretX(share.rest)
+            // Where each drawing's lead starts and how wide it is, in its own points: a head that
+            // fades draws its lead from the label's start; a whole line is centred.
+            let restLead: (start: CGFloat, width: CGFloat)
+            if restFit.fades {
+                restLead = (0, restFit.leadWidth)
+            } else {
+                let start = restFit.centredOrigin(in: restWidth)
+                restLead = (start, max(0, (restCaret ?? start) - start))
+            }
+            let wideLead: (start: CGFloat, width: CGFloat)
+            if wideFit.fades {
+                wideLead = (0, wideFit.leadWidth)
+            } else {
+                let start = wideFit.centredOrigin(in: wideWidth)
+                wideLead = (start, max(0, hostStart - start))
+            }
+            let restHidden = restLead.start + restLead.width - (restCaret ?? 0)
+            let m = restFit.scale / wideFit.scale
+            let restEnd = restingLeft + restWidth - hostLabel.drawnTrailingInset
+            let end = min(restEnd, restGlassWidth - hostLeading.constant)
+            let wideHalf = wideWidth / 2 - wideHost.drawnTrailingInset
+            let wideMid = end - m * wideHalf
+            let hostOnGlass = wideMid + m * (hostStart - wideWidth / 2)
+            let cut = max(restingLeft, hostOnGlass - restLead.width) + restLead.width
+            let cutOnLine = (cut - wideMid) / m + wideWidth / 2
+            let hostStripEnd = min(wideWidth, cutOnLine + CGFloat(FixedChoices.pillHostFadeWidth) / m + 1)
+            shared = CrossoverGeometry.Shared(
+                hostStart: hostStart, restLead: restLead, wideLead: wideLead, restHidden: restHidden, hostStripEnd: hostStripEnd
+            )
+        } else {
+            shared = nil
+        }
+        let geometry = CrossoverGeometry(key: key, restingHostLeft: restingLeft, shared: shared)
+        crossoverGeometry = geometry
+        return geometry
+    }
+
+    /// Where `hostLabel` starts from the glass's left edge at widening 0 (under `hostLeading`,
+    /// `hostClearsGlyphs`, `hostTrailing` and the centred constraint), independent of how far the
+    /// glass is currently widened.
+    private func restingHostStart(labelWidth: CGFloat, restGlassWidth: CGFloat, left: CGFloat, right: CGFloat) -> CGFloat {
+        let room = max(0, restGlassWidth - left - right)
+        let width = min(labelWidth, room)
+        let x = min(max((restGlassWidth - width) / 2, left), restGlassWidth - right - width)
+        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : hostLabel.contentScaleFactor
+        guard scale > 1 else { return x }
+        return (x * scale).rounded() / scale
+    }
+
+    /// The most the two drawings share: the longest end of their texts alike in letters and look,
+    /// where both lines set it the same way (the same glyphs at the same places from the line's
+    /// end), both can hand it over between whole glyphs (never inside a ligature or a composed
+    /// character), and the shared run is wholly left-to-right. A drawing whose host's head fades
+    /// draws its lead apart from the line, so there the share is the host at most. Nil for search
+    /// words or where nothing can be shared: the two then cross over whole. Found once per pair
+    /// of label widths.
+    private func hostShare() -> HostShare? {
+        let restWidth = hostLabel.bounds.width, wideWidth = wideHost.bounds.width
+        if let key = hostShareKey, key.rest == restWidth, key.wide == wideWidth { return key.share }
+        let share = findHostShare()
+        hostShareKey = (restWidth, wideWidth, share)
+        return share
+    }
+
+    private func findHostShare() -> HostShare? {
+        // Search words (e.g. a private search query) always cross over whole, never through the
+        // host's shared reveal.
+        guard !isSearchQuery,
+              let host = hostLabel.hostLength, let restText = hostLabel.attributedText, let wideText = wideHost.attributedText,
+              let restDrawing = hostLabel.drawing, let wideDrawing = wideHost.drawing else { return nil }
+        var most = Self.sameEndLength(restText, wideText)
+        if restDrawing.fades || wideDrawing.fades { most = min(most, host) }
+        // The longest end both lines set alike: an end set alike stays so shortened, so it is
+        // found by halving (a few comparisons of the lines, however long the text), then
+        // shortened to where both can hand it over between whole glyphs.
+        var shared = 0
+        while shared < most {
+            let mid = (shared + most + 1) / 2
+            #if DEBUG
+            hostShareComparisonsForTest += 1
+            #endif
+            if HostLabel.setAlike(hostLabel, wideHost, last: mid) { shared = mid } else { most = mid - 1 }
+        }
+        while shared > 0, !(hostLabel.canSplit(at: restText.length - shared) && wideHost.canSplit(at: wideText.length - shared)) {
+            shared -= 1
+        }
+        guard shared > 0 else { return nil }
+        // The shared reveal cuts and fades from the shared run's logical start rightward, so the
+        // revealed run must be wholly left-to-right with its visual start at its logical start.
+        if !(hostLabel.isLeftToRightShare(from: restText.length - shared) && wideHost.isLeftToRightShare(from: wideText.length - shared)) {
+            // An RTL lead that shared trailing characters ahead of an LTR host: share only the
+            // host when it is wholly left-to-right, else cross over whole.
+            guard shared > host,
+                  hostLabel.canSplit(at: restText.length - host), wideHost.canSplit(at: wideText.length - host),
+                  hostLabel.isLeftToRightShare(from: restText.length - host),
+                  wideHost.isLeftToRightShare(from: wideText.length - host) else { return nil }
+            shared = host
+        }
+        return HostShare(rest: restText.length - shared, wide: wideText.length - shared)
+    }
+
+    /// How many last characters two texts share, letter and look alike.
+    private static func sameEndLength(_ a: NSAttributedString, _ b: NSAttributedString) -> Int {
+        let x = Array(a.string.utf16), y = Array(b.string.utf16)
+        var length = 0
+        while length < min(x.count, y.count), x[x.count - 1 - length] == y[y.count - 1 - length] { length += 1 }
+        while length > 0 {
+            let endA = a.attributedSubstring(from: NSRange(location: a.length - length, length: length))
+            let endB = b.attributedSubstring(from: NSRange(location: b.length - length, length: length))
+            if endA.isEqual(to: endB) { return length }
+            length -= 1
+        }
+        return 0
     }
 
     /// The resting drawing back alone (the bar came back, the field opened).
@@ -573,6 +1043,10 @@ final class AddressPill: UIView {
         wideHost.isHidden = true
         wideHost.alpha = 0
         wideHost.transform = .identity
+        wideHostTail.isHidden = true
+        hostReveal.isHidden = true
+        restLeadReveal.isHidden = true
+        wideLeadReveal.isHidden = true
         hostLabel.transform = .identity
         hostLabel.alpha = isEditing ? 0 : 1
     }
@@ -606,17 +1080,29 @@ final class AddressPill: UIView {
         // The same drawing: the same text, drawn whole at its size where it rests.
         wideHostDiffers = !((hostLabel.attributedText.map { text.isEqual(to: $0) } ?? false) && restWhole)
         guard wideHostDiffers else { return }
-        let label = wideHost
-        label.font = hostLabel.font
-        label.textColor = hostLabel.textColor
-        label.lineBreakMode = hostLabel.lineBreakMode
-        label.attributedText = text
-        label.hostLength = hostLabel.hostLength
         let natural = Self.width(of: text, font: hostLabel.font)
         let size = CGSize(width: min(natural, room), height: hostLabel.bounds.height)
         let content = glass.contentView.bounds
-        label.transform = .identity
-        label.frame = CGRect(x: content.midX - size.width / 2, y: hostLabel.center.y - size.height / 2, width: size.width, height: size.height)
+        for label in [wideHost, wideLead, wideHostTail] {
+            label.font = hostLabel.font
+            label.textColor = hostLabel.textColor
+            label.lineBreakMode = hostLabel.lineBreakMode
+            label.attributedText = text
+            label.hostLength = hostLabel.hostLength
+            label.transform = .identity
+            label.frame = CGRect(x: content.midX - size.width / 2, y: hostLabel.center.y - size.height / 2, width: size.width, height: size.height)
+        }
+        // The resting drawing, to stand in for the resting label while the two cross over.
+        restingLead.font = hostLabel.font
+        restingLead.textColor = hostLabel.textColor
+        restingLead.lineBreakMode = hostLabel.lineBreakMode
+        restingLead.attributedText = hostLabel.attributedText
+        restingLead.hostLength = hostLabel.hostLength
+        restingLead.transform = .identity
+        restingLead.bounds = hostLabel.bounds
+        restingLead.center = hostLabel.center
+        hostShareKey = nil
+        crossoverGeometry = nil
     }
 
     /// The widened glass takes taps too: the collapsed pill is a tap anywhere on it.
@@ -1357,7 +1843,13 @@ final class AddressPill: UIView {
     func display(url: URL?, notSecure: Bool = false) {
         self.url = url
         self.notSecure = notSecure
-        let query = url.flatMap(searchQuery)
+        let query = url.flatMap(searchQuery).map(Self.oneLine)
+        let showsSearch = query != nil && lead == nil
+        if showsSearch != isSearchQuery {
+            isSearchQuery = showsSearch
+            hostShareKey = nil
+            crossoverGeometry = nil
+        }
         let parts = Self.hostParts(of: url, query: query, lead: lead)
         hostParts = parts
         wholeHostTexts = hostTexts(url: url, query: query, siteAlone: false)
@@ -1427,6 +1919,12 @@ final class AddressPill: UIView {
     /// answers from Settings' engine), so the pill reads what was searched, as Safari's does.
     var searchQuery: (URL) -> String? = { _ in nil }
 
+    /// A search's words on one line, as the pill shows them: a link can search for words with a
+    /// line break in them ("%0A"), and the pill's one line would draw the rest below it, cut.
+    static func oneLine(_ query: String) -> String {
+        query.split(whereSeparator: \.isNewline).joined(separator: " ")
+    }
+
     /// What the resting pill says for `url`: the search on the engine's results page, otherwise
     /// its host without `www.`, after the lead word ("Not Secure —", "Reader —") when there is
     /// one; the placeholder without a page. Private, the private mark and word lead, whatever follows.
@@ -1482,15 +1980,35 @@ final class AddressPill: UIView {
     /// The private mark at the pill's text size, in the private accent, centered on the capitals.
     private static func privateMark(style: UIFont.TextStyle) -> NSTextAttachment {
         let font = UIFont.preferredFont(forTextStyle: style, compatibleWith: cappedTraits)
-        let configuration = UIImage.SymbolConfiguration(font: font, scale: .small)
-        guard let symbol = UIImage(systemName: "hand.raised.fill", withConfiguration: configuration)?
-            .withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal) else { return NSTextAttachment() }
-        let attachment = NSTextAttachment(image: symbol)
-        attachment.bounds = CGRect(
-            x: 0, y: ((font.capHeight - symbol.size.height) / 2).rounded(), width: symbol.size.width, height: symbol.size.height
-        )
+        return sharedAttachment("hand.raised.fill \(font.fontName) \(font.pointSize)") {
+            let configuration = UIImage.SymbolConfiguration(font: font, scale: .small)
+            guard let symbol = UIImage(systemName: "hand.raised.fill", withConfiguration: configuration)?
+                .withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal) else { return NSTextAttachment() }
+            let attachment = NSTextAttachment(image: symbol)
+            attachment.bounds = CGRect(
+                x: 0, y: ((font.capHeight - symbol.size.height) / 2).rounded(), width: symbol.size.width, height: symbol.size.height
+            )
+            return attachment
+        }
+    }
+
+    /// One attachment per symbol and size, made once: an attachment is equal only to itself, so
+    /// two texts that show the same symbol (the resting pill's and the small pill's) are equal
+    /// only when they hold the same one, and the small pill's crossover then draws it once
+    /// (`hostShare`), never two copies on each other.
+    private static func sharedAttachment(_ key: String, make: () -> NSTextAttachment) -> NSTextAttachment {
+        if let attachment = attachments[key] { return attachment }
+        let attachment = make()
+        attachments[key] = attachment
         return attachment
     }
+    private static var attachments: [String: NSTextAttachment] = [:]
+
+    #if DEBUG
+    static func privateMarkedForTest(_ host: String, onPage: Bool) -> NSAttributedString {
+        privateMarked(NSAttributedString(string: host), onPage: onPage, style: .body)
+    }
+    #endif
 
     private static func hostText(
         for url: URL?, query: String? = nil, lead: PillLead?, placeholder: String, siteAlone: Bool = false
@@ -1592,7 +2110,10 @@ final class AddressPill: UIView {
             renderingMode: .alwaysOriginal
         )
         let text = NSMutableAttributedString()
-        if let symbol { text.append(NSAttributedString(attachment: NSTextAttachment(image: symbol))) }
+        if let symbol {
+            let attachment = sharedAttachment("\(glyph.rawValue) \(font.fontName) \(font.pointSize) \(onNight)") { NSTextAttachment(image: symbol) }
+            text.append(NSAttributedString(attachment: attachment))
+        }
         text.append(NSAttributedString(string: " ", attributes: [.foregroundColor: Palette.textPrimary]))
         text.append(name)
         return text
@@ -1708,7 +2229,7 @@ final class AddressPill: UIView {
         // Its own page's cut, not the leaving one's: an empty tab's "New Tab" at its end, an
         // address at its head.
         label.lineBreakMode = url == nil ? .byTruncatingTail : .byTruncatingHead
-        let query = url.flatMap(searchQuery)
+        let query = url.flatMap(searchQuery).map(Self.oneLine)
         func text(siteAlone: Bool) -> NSAttributedString {
             Self.hostText(
                 for: url, query: query, lead: nil, placeholder: "New Tab", isPrivate: isPrivateTint, style: hostStyle, siteAlone: siteAlone
@@ -2106,6 +2627,12 @@ final class AddressPill: UIView {
 
     /// The host's width while the pill morphs to a narrower rest: the rest's own room, so the
     /// host is cut as it will rest from the morph's first frame instead of changing at its end.
+    /// The search sheet's morph scales the pill now (`setMorphScale`): the chrome probe notes it,
+    /// so a frame of the morph is never read as the bar at rest. Debug builds only (the probe's).
+    #if DEBUG
+    private(set) var isSheetMorphing = false
+    #endif
+
     private lazy var hostMorphRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
 
     /// The search sheet's morph scales the whole pill between the open field and the resting pill
@@ -2121,6 +2648,9 @@ final class AddressPill: UIView {
     /// the scale is still 1: the host is laid out as it will rest from then on.
     func setMorphScale(x sx: CGFloat, y sy: CGFloat, restWidth: CGFloat?, landing: Bool = false) {
         let morphing = abs(sx - 1) > 0.001 || abs(sy - 1) > 0.001 || (landing && restWidth != nil)
+        #if DEBUG
+        isSheetMorphing = morphing
+        #endif
         let content = glass.contentView
         if content.clipsToBounds != morphing { content.clipsToBounds = morphing }
         // The completion sits over the glass, outside the content's counter-scale and clip: it
@@ -2381,6 +2911,54 @@ final class HostLabel: UILabel {
     /// Called when what the label draws changes (its text, font or host): the pill's small-pill
     /// drawing follows it (`AddressPill.hostDrawingChanged`).
     var onDrawingChange: (() -> Void)?
+    /// Called when a trait changed the line's pixels: a label never shown itself (the small
+    /// pill's shared line, copied into `HostReveal`) has its copy made again through it.
+    var onTraitRedraw: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        watchTraits()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        watchTraits()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { syncDisplayScale(forceRedraw: false) }
+    }
+
+    /// Every trait that changes the line's pixels draws it again: it is this label's own drawing
+    /// (`Canvas`), not UIKit's, so nothing else would (and a copy of it, `snapshot`, follows).
+    /// A new screen's scale (a window moved to another display) is the label's scale and theirs.
+    private func watchTraits() {
+        let traits: [UITrait] = [
+            UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self, UITraitLegibilityWeight.self,
+            UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self, UITraitDisplayGamut.self, UITraitUserInterfaceLevel.self,
+        ]
+        registerForTraitChanges(traits) { (label: HostLabel, _) in
+            label.syncDisplayScale(forceRedraw: true)
+            label.onTraitRedraw?()
+        }
+    }
+
+    /// Syncs `contentScaleFactor` to the trait collection's display scale, clearing cached
+    /// drawings and asking to draw again when the scale changes (or always when `forceRedraw`).
+    private func syncDisplayScale(forceRedraw: Bool) {
+        let scale = traitCollection.displayScale
+        let scaleChanged = scale > 0 && contentScaleFactor != scale
+        if scaleChanged {
+            contentScaleFactor = scale
+            invalidateIntrinsicContentSize()
+        }
+        guard scaleChanged || forceRedraw else { return }
+        lastFit = nil
+        lastShape = nil
+        partText = nil
+        setNeedsDisplay()
+    }
 
     var hostLength: Int? {
         didSet {
@@ -2407,26 +2985,145 @@ final class HostLabel: UILabel {
         }
     }
 
-    /// How far the drawn text ends before the label's trailing edge: a text drawn smaller and
-    /// whole is centred in the label (`drawText`); otherwise its end is the label's.
+    /// How far the drawn text ends before the label's trailing edge: a text drawn whole is
+    /// centred in the label (`drawText`); a faded one ends at the label's end.
     var drawnTrailingInset: CGFloat {
-        guard let fit, !fit.fades else { return 0 }
-        return bounds.width - (((bounds.width - fit.width) / 2).rounded() + fit.width)
+        guard let drawing, !drawing.fades else { return 0 }
+        return bounds.width - (drawing.centredOrigin(in: bounds.width) + drawing.inkWidth)
     }
 
-    /// How the text is drawn where it is too wide: at which size, how wide the lead before the
-    /// host is, and whether the host's head still has to fade.
+    /// The drawn text's baseline below the label's middle (0 for a plain label, which UIKit draws).
+    var drawnBaselineOffset: CGFloat {
+        guard let drawing else { return 0 }
+        return drawing.origin(height: drawing.height, in: bounds.height) + drawing.baseline - bounds.height / 2
+    }
+
+    /// Which characters of its text the label draws: all, or only those before or from a
+    /// character index (`canSplit`). The others are drawn clear: the line is set the same way (a
+    /// colour does not change its shaping), so two labels that split a text between them draw
+    /// every glyph once, each glyph whole, wherever the letters touch. The small pill's
+    /// crossover draws what the two drawings share once, so it never doubles; only the parts
+    /// that differ cross over (`AddressPill.applyHostWidening`).
+    enum Part: Equatable {
+        case whole
+        case before(Int)
+        case from(Int)
+    }
+
+    var part: Part = .whole {
+        didSet {
+            guard part != oldValue else { return }
+            partText = nil
+            setNeedsDisplay()
+        }
+    }
+    /// The drawing's text with the characters outside `part` clear, made once per part and text.
+    private var partText: (whole: NSAttributedString, shown: NSAttributedString)?
+
+    /// Draws the line plain: its host from the end, whole, neither cut nor faded (`Look.plain`).
+    /// The small pill's shared host is drawn so once as the widening starts, and shown through
+    /// `HostReveal`, whose strips fade its head at the glass's leading edge frame by frame.
+    var drawsPlain = false {
+        didSet {
+            guard drawsPlain != oldValue else { return }
+            setNeedsDisplay()
+        }
+    }
+
+    /// Counts the label's drawings, so a copy of its pixels (`snapshot`) is made again only when
+    /// it drew again (a new text, width or trait), never per frame.
+    private(set) var drawGeneration = 0
+
+    /// The label's pixels as it draws them, by its one rasterizer (`Canvas`), on the pixels its
+    /// own drawing lies on: an image a whole number of pixels, centred on the label as its
+    /// backing is (`contentMode` centre: a label 20.33 points tall at 2x has 41 rows, a sixth of
+    /// a point above and below), and that image's frame in the label's points.
+    func snapshot() -> (image: CGImage, frame: CGRect)? {
+        let scale = contentScaleFactor
+        guard bounds.width > 0, bounds.height > 0, scale > 0 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let size = CGSize(width: ceil(bounds.width * scale - 0.001) / scale, height: ceil(bounds.height * scale - 0.001) / scale)
+        let inset = CGPoint(x: (size.width - bounds.width) / 2, y: (size.height - bounds.height) / 2)
+        var made: CGImage?
+        traitCollection.performAsCurrent {
+            made = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                context.cgContext.translateBy(x: inset.x, y: inset.y)
+                drawLine()
+            }.cgImage
+        }
+        return made.map { ($0, CGRect(origin: CGPoint(x: -inset.x, y: -inset.y), size: size)) }
+    }
+
+    #if DEBUG
+    /// Draws the line plain (the tests' reference for a head).
+    var plainLineForTest: Bool {
+        get { drawsPlain }
+        set { drawsPlain = newValue }
+    }
+    #endif
+
+    private func shown(_ text: NSAttributedString) -> NSAttributedString {
+        let hidden: NSRange
+        switch part {
+        case .whole: return text
+        case .before(let index): hidden = NSRange(location: min(index, text.length), length: text.length - min(index, text.length))
+        case .from(let index): hidden = NSRange(location: 0, length: min(max(0, index), text.length))
+        }
+        if let partText, partText.whole === text { return partText.shown }
+        let result = NSMutableAttributedString(attributedString: text)
+        result.addAttribute(.foregroundColor, value: UIColor.clear, range: hidden)
+        // An attachment (a lead's symbol) keeps its image's colours whatever the text's colour:
+        // one laid out by the attachment itself and drawn clear, so its size, its baseline and
+        // the line stay exactly as they are. (A copy of a symbol's image drawn clear was set
+        // narrower than the symbol, which moved the rest of the line.)
+        result.enumerateAttribute(.attachment, in: hidden) { value, range, _ in
+            guard let attachment = value as? NSTextAttachment else { return }
+            result.addAttribute(.attachment, value: HiddenAttachment(attachment), range: range)
+        }
+        partText = (text, result)
+        return result
+    }
+
+    /// How the text is drawn: at which size, how wide the lead before the host is, and whether
+    /// the host's head has to fade. `text` is the text at its full size, drawn scaled by `scale`:
+    /// the same letters, spacing and kerning as at full size, so a full-size drawing scaled the
+    /// same lies exactly on it (the small pill's crossover).
     struct Fit {
         let text: NSAttributedString
+        /// The room the drawing takes, whole points.
         let width: CGFloat
+        /// The drawn text's own width: where its last letter ends, which the small pill's drawing
+        /// lines up with to the fraction of a point.
+        let inkWidth: CGFloat
+        /// The drawn text's height, and its baseline below its top.
+        let height: CGFloat
+        let baseline: CGFloat
         let leadWidth: CGFloat
         let scale: CGFloat
         let fades: Bool
+        /// The text's width at its full size.
+        let natural: CGFloat
+
+        /// Where a whole drawing starts, centred in `room` on a whole point.
+        func centredOrigin(in room: CGFloat) -> CGFloat { origin(height: width, in: room) }
+        /// Where a drawing `height` long starts, centred in `room` on a whole point.
+        func origin(height: CGFloat, in room: CGFloat) -> CGFloat { ((room - height) / 2).rounded() }
     }
 
-    /// Nil where the text fits as it is (or the label is a plain one). Measured once per text
-    /// and width.
+    /// How the text is drawn where it is too wide (smaller, or faded at its head); nil where it
+    /// fits as it is, or the label is a plain one.
     var fit: Fit? {
+        guard let drawing, drawing.scale < 1 || drawing.fades else { return nil }
+        return drawing
+    }
+
+    /// What the label draws: its fit, or the text at its size where it fits. A host's label
+    /// always draws its own text, so the small pill's crossover can line two drawings up exactly
+    /// and draw a part of each. Nil for a plain label (a search's words), which UIKit draws.
+    /// Measured once per text and width.
+    var drawing: Fit? {
         let room = bounds.width
         if let last = lastFit, last.room == room { return last.fit }
         let fit = makeFit(room: room)
@@ -2435,27 +3132,189 @@ final class HostLabel: UILabel {
     }
     private var lastFit: (room: CGFloat, fit: Fit?)?
 
+    /// Where the drawn line starts, in the label's points: centred where it is whole, its end at
+    /// the label's end where its head fades (`drawText`).
+    var lineOrigin: CGFloat {
+        guard let drawing else { return 0 }
+        return drawing.fades ? bounds.width - drawing.inkWidth : drawing.centredOrigin(in: bounds.width)
+    }
+
+    /// Where, in the label's own points, the drawn line's character `index` starts (its caret in
+    /// the line as drawn, ligatures, kerning and a symbol's width included: the text system's
+    /// own layout, which draws it; Core Text sets an attachment with no width).
+    func caretX(_ index: Int) -> CGFloat? {
+        guard let drawing, index >= 0, index <= drawing.text.length else { return nil }
+        let storage = NSTextStorage(attributedString: drawing.text)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        let x: CGFloat
+        if index == drawing.text.length {
+            x = layout.usedRect(for: container).maxX
+        } else {
+            x = layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: index)).x
+        }
+        return lineOrigin + x * drawing.scale
+    }
+
+    /// Whether the label's line can be split before character `index` between two labels
+    /// (`part`): at its start, or between whole glyphs: never inside a composed character (an
+    /// accent, an emoji) or a glyph that sets several characters (a ligature such as "fi"),
+    /// which one colour draws whole.
+    func canSplit(at index: Int) -> Bool {
+        guard let text = attributedText, index >= 0, index < text.length else { return false }
+        guard index > 0 else { return true }
+        guard (text.string as NSString).rangeOfComposedCharacterSequence(at: index).location == index,
+              let shape = lineShape else { return false }
+        return shape.glyphStarts.contains(index)
+    }
+
+    /// Whether the suffix from `start` (UTF-16 units) is wholly left-to-right and starts visually
+    /// at its logical start, with nothing from the lead laid out after it (`AddressPill.findHostShare`).
+    func isLeftToRightShare(from start: Int) -> Bool {
+        guard let text = attributedText, start >= 0, start < text.length, let shape = lineShape else { return false }
+        let suffix = (text.string as NSString).substring(from: start)
+        for scalar in suffix.unicodeScalars {
+            switch scalar.value {
+            case 0x061C, 0x200F, 0x202A...0x202E, 0x2066...0x2069:
+                return false
+            default:
+                break
+            }
+        }
+        var sawShared = false
+        var lastSharedEnd = start
+        for run in CTLineGetGlyphRuns(shape.line) as? [CTRun] ?? [] {
+            let range = CTRunGetStringRange(run)
+            guard range.length > 0 else { continue }
+            let runEnd = range.location + range.length
+            if runEnd <= start {
+                // A lead run laid out visually to the right of the shared run (an RTL line).
+                if sawShared { return false }
+                continue
+            }
+            if CTRunGetStatus(run).contains(.rightToLeft) { return false }
+            let overlapStart = max(range.location, start)
+            if overlapStart < lastSharedEnd { return false }
+            lastSharedEnd = runEnd
+            sawShared = true
+        }
+        guard sawShared else { return false }
+        let startOffset = CTLineGetOffsetForStringIndex(shape.line, start, nil)
+        let endOffset = CTLineGetOffsetForStringIndex(shape.line, text.length, nil)
+        guard endOffset > startOffset else { return false }
+        var firstLogicalX: CGFloat?
+        var minSharedX = CGFloat.greatestFiniteMagnitude
+        for glyph in shape.glyphs where glyph.index >= start {
+            if firstLogicalX == nil { firstLogicalX = glyph.x }
+            if glyph.x < minSharedX { minSharedX = glyph.x }
+        }
+        guard let firstLogicalX, minSharedX >= firstLogicalX - 1 else { return false }
+        return true
+    }
+
+    /// Whether two labels' lines set their last `count` characters alike: the same glyphs at the
+    /// same places from the line's end (full size), so their drawings, ends together, lie on each
+    /// other there.
+    static func setAlike(_ a: HostLabel, _ b: HostLabel, last count: Int) -> Bool {
+        guard let shapeA = a.lineShape, let shapeB = b.lineShape, let lengthA = a.attributedText?.length,
+              let lengthB = b.attributedText?.length, count > 0, count <= lengthA, count <= lengthB else { return false }
+        func end(_ shape: LineShape, from start: Int) -> [LineShape.Glyph] {
+            shape.glyphs.filter { $0.index >= start }.map { .init(index: $0.index - start, glyph: $0.glyph, x: $0.x - shape.width) }
+        }
+        let endA = end(shapeA, from: lengthA - count), endB = end(shapeB, from: lengthB - count)
+        return endA.count == endB.count && zip(endA, endB).allSatisfy { $0.index == $1.index && $0.glyph == $1.glyph && abs($0.x - $1.x) < 0.01 }
+    }
+
+    /// The label's text set as one line at its full size: its glyphs, where each starts, and
+    /// the characters each sets. Made once per text and font.
+    struct LineShape {
+        struct Glyph {
+            /// The first character the glyph sets.
+            let index: Int
+            let glyph: CGGlyph
+            let x: CGFloat
+        }
+        let line: CTLine
+        let width: CGFloat
+        let glyphs: [Glyph]
+        let glyphStarts: Set<Int>
+    }
+
+    var lineShape: LineShape? {
+        guard let text = attributedText, text.length > 0 else { return nil }
+        if let last = lastShape, last.text === text, last.font == font { return last.shape }
+        let line = CTLineCreateWithAttributedString(scaled(text, by: 1))
+        var glyphs: [LineShape.Glyph] = []
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0 else { continue }
+            var indices = [CFIndex](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            var ids = [CGGlyph](repeating: 0, count: count)
+            let all = CFRange(location: 0, length: count)
+            CTRunGetStringIndices(run, all, &indices)
+            CTRunGetPositions(run, all, &positions)
+            CTRunGetGlyphs(run, all, &ids)
+            for i in 0..<count { glyphs.append(.init(index: indices[i], glyph: ids[i], x: positions[i].x)) }
+        }
+        glyphs.sort { ($0.index, $0.x) < ($1.index, $1.x) }
+        let shape = LineShape(line: line, width: CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)), glyphs: glyphs,
+                              glyphStarts: Set(glyphs.map(\.index)))
+        lastShape = (text, font, shape)
+        return shape
+    }
+    private var lastShape: (text: NSAttributedString, font: UIFont?, shape: LineShape)?
+
     private func makeFit(room: CGFloat) -> Fit? {
         guard let hostLength, let text = attributedText, text.length > 0, room > 0 else { return nil }
-        let whole = scaled(text, by: 1)
-        let wholeWidth = ceil(whole.size().width)
-        guard wholeWidth > ceil(room) + 0.5 else { return nil }
-        let least = CGFloat(FixedChoices.pillHostMinimumScale)
-        // From the exact share down by hundredths until it fits: the system font's spacing
-        // changes with its size, so a text at 95% is not 95% as wide. At most ten measurements,
-        // once per text and width.
-        var scale = max(least, (room / wholeWidth * 100).rounded(.down) / 100)
-        var drawn = scaled(text, by: scale)
-        var width = ceil(drawn.size().width)
-        while width > ceil(room) + 0.5, scale > least {
-            scale = max(least, ((scale - 0.01) * 100).rounded() / 100)
-            drawn = scaled(text, by: scale)
-            width = ceil(drawn.size().width)
+        func measure() -> Fit {
+            let whole = scaled(text, by: 1)
+            let natural = whole.size().width
+            let line = Self.line(of: whole)
+            let leadLength = max(0, text.length - hostLength)
+            func leadWidth(_ scale: CGFloat) -> CGFloat {
+                leadLength > 0 ? ceil(whole.attributedSubstring(from: NSRange(location: 0, length: leadLength)).size().width * scale) : 0
+            }
+            guard ceil(natural) > ceil(room) + 0.5 else {
+                return Fit(text: whole, width: ceil(natural), inkWidth: natural, height: line.height, baseline: line.baseline,
+                           leadWidth: leadWidth(1), scale: 1, fades: false, natural: natural)
+            }
+            let least = CGFloat(FixedChoices.pillHostMinimumScale)
+            // The full-size text drawn scaled (`drawText`), so its width is exactly proportional:
+            // the largest hundredth that fits, at least the smallest size.
+            var scale = max(least, (room / natural * 100).rounded(.down) / 100)
+            while ceil(natural * scale) > ceil(room) + 0.5, scale > least {
+                scale = max(least, ((scale - 0.01) * 100).rounded() / 100)
+            }
+            let width = ceil(natural * scale)
+            return Fit(text: whole, width: width, inkWidth: natural * scale, height: line.height * scale, baseline: line.baseline * scale,
+                       leadWidth: leadWidth(scale), scale: scale, fades: width > ceil(room) + 0.5, natural: natural)
         }
-        let leadLength = max(0, text.length - hostLength)
-        let leadWidth = leadLength > 0
-            ? ceil(drawn.attributedSubstring(from: NSRange(location: 0, length: leadLength)).size().width) : 0
-        return Fit(text: drawn, width: width, leadWidth: leadWidth, scale: scale, fades: width > ceil(room) + 0.5)
+        guard window != nil && traitCollection.displayScale > 0 else { return measure() }
+        var fit: Fit?
+        traitCollection.performAsCurrent { fit = measure() }
+        return fit
+    }
+
+    /// One line of `text` as `draw(at:)` sets it: its height as UIKit measures it (the height a
+    /// label centres, so a line drawn here lies where a stock label draws it), and its baseline
+    /// below its top (the line's tallest font or symbol sets both). The layout's line fragment is
+    /// taller than that by the space it keeps below the text: centring the fragment drew the line
+    /// a point above a stock label's.
+    private static func line(of text: NSAttributedString) -> (height: CGFloat, baseline: CGFloat) {
+        let storage = NSTextStorage(attributedString: text)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        guard layout.numberOfGlyphs > 0 else { return (text.size().height, 0) }
+        return (text.size().height, layout.location(forGlyphAt: layout.numberOfGlyphs - 1).y)
     }
 
     /// `text` with every font given (the label's where a range has none) at `scale` of its size.
@@ -2469,7 +3328,6 @@ final class HostLabel: UILabel {
         return result
     }
 
-    private let fadeMask = CAGradientLayer()
     private var laidOutSize = CGSize.zero
 
     override func layoutSubviews() {
@@ -2480,44 +3338,350 @@ final class HostLabel: UILabel {
             laidOutSize = bounds.size
             if hostLength != nil { setNeedsDisplay() }
         }
-        guard let fit, fit.fades, bounds.width > 0 else {
-            if layer.mask != nil { layer.mask = nil }
-            return
-        }
-        // Whole over the lead, clear at the host's cut edge, whole again a fade's width on.
-        let start = min(fit.leadWidth, bounds.width) / bounds.width
-        let end = min(fit.leadWidth + CGFloat(FixedChoices.pillHostFadeWidth), bounds.width) / bounds.width
-        let whole = UIColor.black.cgColor
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        fadeMask.frame = bounds
-        fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
-        fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
-        fadeMask.colors = [whole, whole, UIColor.clear.cgColor, whole, whole]
-        fadeMask.locations = [0, NSNumber(value: start), NSNumber(value: start), NSNumber(value: end), 1]
-        CATransaction.commit()
-        if layer.mask !== fadeMask { layer.mask = fadeMask }
     }
 
+    #if DEBUG
+    /// How many times the label drew its text, for the tests.
+    private(set) var drawCountForTest = 0
+    #endif
+
     override func drawText(in rect: CGRect) {
-        guard let fit, let context = UIGraphicsGetCurrentContext() else { return super.drawText(in: rect) }
-        let height = fit.text.size().height
-        let y = ((bounds.height - height) / 2).rounded()
+        #if DEBUG
+        drawCountForTest += 1
+        #endif
+        drawGeneration += 1
+        guard drawing != nil else { return super.drawText(in: rect) }
+        drawLine()
+    }
+
+    /// The line on the current context: its own look, or plain (`drawsPlain`), by `Canvas`.
+    private func drawLine() {
+        guard let fit = drawing, let context = UIGraphicsGetCurrentContext(), let canvas = Canvas(label: self, target: context),
+              let pixels = canvas.render({ drawLine(fit, in: $0, look: drawsPlain ? .plain : .own) }) else { return }
+        canvas.put(pixels, in: context)
+    }
+
+    /// The pixels of a context a host label (or a drawing laid exactly on it) draws into, and the
+    /// one way its line becomes them: `drawLine` into a bitmap of those very pixels, through the
+    /// context's own mapping from points to pixels, copied onto them one for one. The line at
+    /// rest, in motion, and both looks of a faded head all come from it, so no two drawings of
+    /// one line can lie a fraction of a pixel apart: there is one rasterizer, and its pixels are
+    /// never resampled on the way in.
+    struct Canvas {
+        /// The target's pixels the label covers, and its mapping from the label's points to them.
+        let box: CGRect
+        let device: CGAffineTransform
+        let width: Int
+        let height: Int
+        let space: CGColorSpace
+        /// How the target resamples images (an emoji's glyphs are images): the same here.
+        let interpolation: CGInterpolationQuality
+
+
+        init?(label: HostLabel, target: CGContext) {
+            interpolation = target.interpolationQuality
+            // The context's CTM: a bitmap's own mapping, rows from the bottom, as a bitmap of our
+            // own has. A layer's backing reports a device space flipped from it by a whole number
+            // of rows (`userSpaceToDeviceSpaceTransform`), the same pixels the other way up; a
+            // canvas built on that one drew the line upside down and put it back 1.5 points high.
+            device = target.ctm
+            box = label.bounds.applying(device).integral
+            width = Int(box.width)
+            height = Int(box.height)
+            // The target's own colours where it has them (a wide-colour screen's), so nothing is
+            // matched on the way in either.
+            let own = target.colorSpace.flatMap { space in
+                CGContext(
+                    data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) == nil ? nil : space
+            }
+            guard width > 0, height > 0, let space = own ?? CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+            self.space = space
+        }
+
+        /// What `draw` draws, in the label's points, on these pixels: premultiplied RGBA rows,
+        /// top first.
+        func render(_ draw: (CGContext) -> Void) -> [UInt8]? {
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+                guard let context = CGContext(
+                    data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return false }
+                // The label's points as the target maps them, from the box's corner: a whole
+                // number of pixels apart, so every edge falls where it falls in the target.
+                context.translateBy(x: -box.minX, y: -box.minY)
+                context.concatenate(device)
+                context.interpolationQuality = interpolation
+                UIGraphicsPushContext(context)
+                draw(context)
+                UIGraphicsPopContext()
+                return true
+            }
+            return drawn ? pixels : nil
+        }
+
+        /// How many columns, from the left, lie before `x` in the label's points (rounded out).
+        func columns(before x: CGFloat) -> Int {
+            min(width, max(0, Int((CGPoint(x: x, y: 0).applying(device).x - box.minX).rounded(.up))))
+        }
+
+        /// `pixels` back on the target's own, one for one.
+        func put(_ pixels: [UInt8], in target: CGContext) {
+            guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+                  let image = CGImage(
+                      width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                      space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
+                      decode: nil, shouldInterpolate: false, intent: .defaultIntent
+                  ) else { return }
+            target.saveGState()
+            target.concatenate(device.inverted())
+            target.interpolationQuality = .none
+            target.draw(image, in: box)
+            target.restoreGState()
+        }
+    }
+
+    /// Which way the line is drawn: as the label shows it (`own`), or with no cut or fade over
+    /// its host (`plain`).
+    enum Look {
+        case own
+        case plain
+    }
+
+    private func drawLine(_ fit: Fit, in context: CGContext, look: Look) {
+        let text = shown(fit.text)
+        let y = fit.origin(height: fit.height, in: bounds.height)
+        // The full-size text, scaled from its origin at `x`.
+        func draw(at x: CGFloat) {
+            context.saveGState()
+            context.translateBy(x: x, y: y)
+            context.scaleBy(x: fit.scale, y: fit.scale)
+            text.draw(at: .zero)
+            context.restoreGState()
+        }
+        let colors = [UIColor.clear.cgColor, UIColor.black.cgColor] as CFArray
+        // A fade drawn into the drawing itself: clear before `start`, whole from `end`. Not a mask
+        // on the layer, which moves with the bar's collapse (`docs/ui-motion.md`: no masks on
+        // moving content).
+        func fade(from start: CGFloat, to end: CGFloat) {
+            guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) else { return }
+            context.saveGState()
+            context.setBlendMode(.destinationIn)
+            context.drawLinearGradient(
+                gradient, start: CGPoint(x: start, y: 0), end: CGPoint(x: max(end, start + 0.01), y: 0),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+            context.restoreGState()
+        }
         guard fit.fades else {
-            // Smaller, and whole: centred in the room it now fits.
-            return fit.text.draw(at: CGPoint(x: ((bounds.width - fit.width) / 2).rounded(), y: y))
+            // Whole (at its size, or smaller): centred in the room it fits.
+            draw(at: fit.centredOrigin(in: bounds.width))
+            return
+        }
+        guard look == .own else {
+            // Plain: the host from the end, its head neither cut nor faded (the lead, drawn
+            // apart, left out: only a shared host is drawn this way).
+            draw(at: bounds.width - fit.inkWidth)
+            return
         }
         // The same text twice, so both parts share a baseline: from its start for the lead, and
-        // from its end for the host, each clipped to its side. A host is always left to right.
+        // from its end for the host, each clipped to its side. A host is always left to right. Its
+        // last letter ends at the label's end exactly (`drawnTrailingInset` 0). The host's head
+        // fades: clear at its cut edge, whole a fade's width on.
         context.saveGState()
         context.clip(to: CGRect(x: 0, y: 0, width: fit.leadWidth, height: bounds.height))
-        fit.text.draw(at: CGPoint(x: 0, y: y))
+        draw(at: 0)
         context.restoreGState()
         context.saveGState()
         context.clip(to: CGRect(x: fit.leadWidth, y: 0, width: max(0, bounds.width - fit.leadWidth), height: bounds.height))
-        fit.text.draw(at: CGPoint(x: bounds.width - fit.width, y: y))
+        draw(at: bounds.width - fit.inkWidth)
+        fade(from: fit.leadWidth, to: fit.leadWidth + CGFloat(FixedChoices.pillHostFadeWidth))
         context.restoreGState()
     }
+}
+
+/// An attachment laid out exactly as another (its bounds asked of it) and drawn clear: the part
+/// of a line a host label does not draw (`HostLabel.Part`).
+nonisolated private final class HiddenAttachment: NSTextAttachment {
+    private let original: NSTextAttachment
+
+    init(_ original: NSTextAttachment) {
+        self.original = original
+        super.init(data: nil, ofType: nil)
+        image = original.image
+        bounds = original.bounds
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func attachmentBounds(
+        for textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect, glyphPosition position: CGPoint, characterIndex charIndex: Int
+    ) -> CGRect {
+        original.attachmentBounds(for: textContainer, proposedLineFragment: lineFrag, glyphPosition: position, characterIndex: charIndex)
+    }
+
+    override func attachmentBounds(
+        for attributes: [NSAttributedString.Key: Any], location: any NSTextLocation, textContainer: NSTextContainer?,
+        proposedLineFragment: CGRect, position: CGPoint
+    ) -> CGRect {
+        original.attachmentBounds(
+            for: attributes, location: location, textContainer: textContainer, proposedLineFragment: proposedLineFragment, position: position
+        )
+    }
+
+    override func image(forBounds imageBounds: CGRect, textContainer: NSTextContainer?, characterIndex charIndex: Int) -> UIImage? {
+        Self.clear()
+    }
+
+    override func image(
+        for bounds: CGRect, attributes: [NSAttributedString.Key: Any], location: any NSTextLocation, textContainer: NSTextContainer?
+    ) -> UIImage? {
+        Self.clear()
+    }
+
+    /// One clear pixel: drawn into the attachment's bounds, nothing.
+    private static func clear() -> UIImage? {
+        guard let context = CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let image = context.makeImage() else { return nil }
+        return UIImage(cgImage: image)
+    }
+}
+
+/// The small pill's shared host through the widening, drawn once and revealed at the glass's
+/// leading edge (`AddressPill.applyHostWidening`): one image of the line drawn plain (its host
+/// from the end, whole; `HostLabel.snapshot`), shown through strips of that image a point wide
+/// over the head and one strip for the rest. The fade is the strips' opacities, a step a point
+/// wide (a thirty-sixth of the fade's 18 pt at most off a smooth ramp), so it moves with the
+/// glass while only opacities change: nothing draws per frame and nothing is masked
+/// (`docs/ui-motion.md`). The strips tile the image on its own pixels (their edges fall between
+/// its pixels, and a layer's edges are not antialiased), so every pixel of the host is drawn once.
+final class HostReveal: UIView {
+    /// The strips over the head, in this view's points (the label's), and the strip past them.
+    private var strips: [(layer: CALayer, mid: CGFloat)] = []
+    private let rest = CALayer()
+    /// The image the strips show, its frame in this view's points, and its scale.
+    private var image: (image: CGImage, frame: CGRect, scale: CGFloat)?
+    /// The label drawing the generation the image was made from (`HostLabel.drawGeneration`).
+    private(set) var source: (label: ObjectIdentifier, generation: Int, from: CGFloat, to: CGFloat)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        layer.addSublayer(rest)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Shows `label`'s pixels: strips from `from` to `to` (its points, whole pixels apart), the
+    /// rest past them in one. Made as the widening starts, and again only if the label drew again.
+    func load(_ label: HostLabel, from: CGFloat, to: CGFloat) {
+        guard let (image, frame) = label.snapshot() else { return }
+        self.image = (image, frame, label.contentScaleFactor)
+        source = (ObjectIdentifier(label), label.drawGeneration, from, to)
+        #if DEBUG
+        loadsForTest += 1
+        #endif
+        let scale = label.contentScaleFactor
+        // On the image's pixel grid: each strip's edges between whole pixels.
+        func px(_ x: CGFloat) -> CGFloat { min(max(0, ((x - frame.minX) * scale).rounded()), CGFloat(image.width)) }
+        let first = px(from), last = max(first, px(to))
+        let step = max(1, (scale * CGFloat(FixedChoices.pillHostRevealStrip)).rounded())
+        var edges: [CGFloat] = []
+        var x = first
+        while x < last {
+            edges.append(x)
+            x += step
+        }
+        edges.append(last)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (old, _) in strips { old.removeFromSuperlayer() }
+        strips = []
+        func strip(_ layer: CALayer, from a: CGFloat, to b: CGFloat) {
+            layer.contents = image
+            layer.contentsScale = scale
+            layer.frame = CGRect(x: frame.minX + a / scale, y: frame.minY, width: (b - a) / scale, height: frame.height)
+            layer.contentsRect = CGRect(x: a / CGFloat(image.width), y: 0, width: (b - a) / CGFloat(image.width), height: 1)
+            layer.allowsEdgeAntialiasing = false
+        }
+        for (a, b) in zip(edges, edges.dropFirst()) where b > a {
+            let layer = CALayer()
+            strip(layer, from: a, to: b)
+            self.layer.insertSublayer(layer, below: rest)
+            strips.append((layer, frame.minX + (a + b) / 2 / scale))
+        }
+        strip(rest, from: last, to: CGFloat(image.width))
+        // The image's head before `from` (a lead the label leaves clear) shows nothing.
+        CATransaction.commit()
+    }
+
+    /// Each strip's opacity, from the shown share of its middle (this view's points).
+    func reveal(_ shown: (CGFloat) -> CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (layer, mid) in strips {
+            let alpha = Float(min(max(shown(mid), 0), 1))
+            if layer.opacity != alpha { layer.opacity = alpha }
+        }
+        CATransaction.commit()
+    }
+
+    #if DEBUG
+    /// The strips as one image with each strip's opacity applied to its columns, shown in one
+    /// layer instead of the strips: what the strips show where they tile the image's pixels, as
+    /// the screen's compositor draws them (its layer edges are not antialiased). A software
+    /// render (`CALayer.render(in:)`, the tests') antialiases every layer's edges, which would
+    /// blend each strip's edge columns twice.
+    var compositedForTest = false {
+        didSet {
+            guard compositedForTest != oldValue else { return }
+            composite.removeFromSuperlayer()
+            for (layer, _) in strips { layer.isHidden = compositedForTest }
+            rest.isHidden = compositedForTest
+            // Before the first strip (a lead the line leaves clear) nothing shows.
+            let head = (image?.frame.minX ?? 0, strips.first?.layer.frame.minX ?? rest.frame.minX, Float(0))
+            guard compositedForTest, let image, let baked = Self.baked(image.image, opacities: [head] + strips.map {
+                ($0.layer.frame.minX, $0.layer.frame.maxX, $0.layer.opacity)
+            }, frame: image.frame, scale: image.scale) else { return }
+            composite.contents = baked
+            composite.contentsScale = image.scale
+            composite.frame = image.frame
+            layer.addSublayer(composite)
+        }
+    }
+    private let composite = CALayer()
+
+    /// `image` with the columns between each span's ends (this view's points) at its opacity.
+    private static func baked(_ image: CGImage, opacities: [(CGFloat, CGFloat, Float)], frame: CGRect, scale: CGFloat) -> CGImage? {
+        let w = image.width, h = image.height
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let pixels = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        for (a, b, opacity) in opacities {
+            let from = max(0, Int(((a - frame.minX) * scale).rounded())), to = min(w, Int(((b - frame.minX) * scale).rounded()))
+            guard from < to else { continue }
+            for y in 0..<h {
+                for x in from..<to {
+                    for c in 0..<4 { pixels[(y * w + x) * 4 + c] = UInt8((Float(pixels[(y * w + x) * 4 + c]) * opacity).rounded()) }
+                }
+            }
+        }
+        return context.makeImage()
+    }
+
+    private(set) var loadsForTest = 0
+    var scaleForTest: CGFloat { strips.first?.layer.contentsScale ?? rest.contentsScale }
+    /// The strips' opacities, first to last, and the rest's.
+    var opacitiesForTest: [Float] { strips.map(\.layer.opacity) + [rest.opacity] }
+    #endif
 }
 
 private final class ReloadButton: MenuReportingButton {
@@ -2679,10 +3843,173 @@ private final class AddressField: UITextField, InlineCompletionField {
         if !hidden, tintColor == .clear { tintColor = nil }
     }
 
+    private struct LayoutLog: Equatable {
+        let bounds: CGRect
+        let textRect: CGRect
+        let editingRect: CGRect
+        let placeholderRect: CGRect
+        let editorFrame: CGRect?
+        let editorType: String?
+        let fragmentFrame: CGRect?
+        let fragmentType: String?
+        let fontSize: CGFloat?
+        let lineHeight: CGFloat?
+        let category: String
+        let verticalAlignment: Int
+        let transform: CGAffineTransform
+        let superviewTransform: CGAffineTransform?
+        let windowSize: CGSize?
+        let windowSafeArea: UIEdgeInsets?
+        let displayScale: CGFloat
+        let windowTransform: CGAffineTransform?
+        let windowContentsScale: CGFloat?
+        let fieldContentsScale: CGFloat
+    }
+    private var lastLogged: LayoutLog?
+    private weak var loggedEditor: UIView?
+    private weak var loggedFragment: UIView?
+    private var loggedEditorType: String?
+    private var loggedFragmentType: String?
+    private var logSequence = 0
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { logLayoutIfChanged(refreshSubviews: true) }
+        return became
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        if isFirstResponder { logLayoutIfChanged() }
         guard completion != nil else { return }
         if canDrawCompletion { layoutCompletion() } else { onCompletionUndrawable() }
+    }
+
+    /// Logs the field's text layout geometry (`duo` category, notice level) on focus and whenever
+    /// it changes while editing, numbers and view type names only, never text or addresses.
+    private func logLayoutIfChanged(refreshSubviews: Bool = false) {
+        let editorValid = loggedEditor.map { $0.isDescendant(of: self) && !$0.isHidden } ?? false
+        let fragmentValid = loggedFragment.map { $0.isDescendant(of: self) && !$0.isHidden } ?? false
+        if refreshSubviews || !editorValid || !fragmentValid {
+            let found = findTextSubviews()
+            loggedEditor = found.editor?.view
+            loggedEditorType = found.editor?.type
+            loggedFragment = found.fragment?.view
+            loggedFragmentType = found.fragment?.type
+        }
+        let fieldBounds = bounds
+        let textRect = textRect(forBounds: fieldBounds)
+        let editingRect = editingRect(forBounds: fieldBounds)
+        let placeholderRect = placeholderRect(forBounds: fieldBounds)
+        let editorFrame = loggedEditor.map { $0.convert($0.bounds, to: self) }
+        let editorType = loggedEditor == nil ? nil : loggedEditorType
+        let fragmentFrame = loggedFragment.map { $0.convert($0.bounds, to: self) }
+        let fragmentType = loggedFragment == nil ? nil : loggedFragmentType
+        let fontSize = font?.pointSize
+        let lineHeight = font?.lineHeight
+        let category = traitCollection.preferredContentSizeCategory.rawValue
+        let verticalAlignment = contentVerticalAlignment.rawValue
+        let fieldTransform = transform
+        let superviewTransform = superview?.transform
+        let windowSize = window?.bounds.size
+        let windowSafeArea = window?.safeAreaInsets
+        let displayScale = traitCollection.displayScale
+        let windowTransform = window?.transform
+        let windowContentsScale = window?.layer.contentsScale
+        let fieldContentsScale = layer.contentsScale
+        let snapshot = LayoutLog(
+            bounds: fieldBounds, textRect: textRect, editingRect: editingRect, placeholderRect: placeholderRect,
+            editorFrame: editorFrame, editorType: editorType, fragmentFrame: fragmentFrame, fragmentType: fragmentType,
+            fontSize: fontSize, lineHeight: lineHeight, category: category, verticalAlignment: verticalAlignment,
+            transform: fieldTransform, superviewTransform: superviewTransform,
+            windowSize: windowSize, windowSafeArea: windowSafeArea,
+            displayScale: displayScale, windowTransform: windowTransform,
+            windowContentsScale: windowContentsScale, fieldContentsScale: fieldContentsScale
+        )
+        if snapshot == lastLogged { return }
+        lastLogged = snapshot
+        logSequence += 1
+        let seq = logSequence
+        Task.detached(priority: .utility) {
+            func rect(_ r: CGRect?) -> String {
+                guard let r else { return "none" }
+                return String(format: "%.1f,%.1f %.1fx%.1f", r.minX, r.minY, r.width, r.height)
+            }
+            func num(_ value: CGFloat?) -> String {
+                guard let value else { return "none" }
+                return String(format: "%.1f", value)
+            }
+            func size(_ s: CGSize?) -> String {
+                guard let s else { return "none" }
+                return String(format: "%.1fx%.1f", s.width, s.height)
+            }
+            func insets(_ i: UIEdgeInsets?) -> String {
+                guard let i else { return "none" }
+                return String(format: "%.1f,%.1f,%.1f,%.1f", i.top, i.left, i.bottom, i.right)
+            }
+            func xform(_ t: CGAffineTransform?) -> String {
+                guard let t else { return "none" }
+                if t == .identity { return "id" }
+                return String(format: "[%.3f,%.3f,%.3f,%.3f %.1f,%.1f]", t.a, t.b, t.c, t.d, t.tx, t.ty)
+            }
+            func subview(_ frame: CGRect?, _ typeName: String?) -> String {
+                guard let frame else { return "none" }
+                return "\(typeName ?? "?") \(rect(frame))"
+            }
+            DuoUIState.logger.notice("""
+                field #\(seq, privacy: .public): bounds \(rect(fieldBounds), privacy: .public) \
+                text \(rect(textRect), privacy: .public) \
+                edit \(rect(editingRect), privacy: .public) \
+                placeholder \(rect(placeholderRect), privacy: .public) \
+                editor \(subview(editorFrame, editorType), privacy: .public) \
+                frag \(subview(fragmentFrame, fragmentType), privacy: .public) \
+                font \(num(fontSize), privacy: .public)/\(num(lineHeight), privacy: .public) \
+                cat \(category, privacy: .public) \
+                valign \(verticalAlignment, privacy: .public) \
+                xf \(xform(fieldTransform), privacy: .public) \
+                sxf \(xform(superviewTransform), privacy: .public) \
+                win \(size(windowSize), privacy: .public) \
+                safe \(insets(windowSafeArea), privacy: .public) \
+                scale \(num(displayScale), privacy: .public) \
+                wxf \(xform(windowTransform), privacy: .public) \
+                wcs \(num(windowContentsScale), privacy: .public) \
+                fcs \(num(fieldContentsScale), privacy: .public)
+                """)
+        }
+    }
+
+    private func findTextSubviews() -> (editor: (view: UIView, type: String)?, fragment: (view: UIView, type: String)?) {
+        var editor: (view: UIView, type: String)?
+        var fragment: (view: UIView, type: String)?
+        var label: (view: UIView, type: String)?
+        var queue: [(view: UIView, depth: Int)] = []
+        queue.reserveCapacity(16)
+        let maxViews = 64
+        for child in subviews where !child.isHidden {
+            if queue.count >= maxViews { break }
+            queue.append((child, 1))
+        }
+        var index = 0
+        while index < queue.count, editor == nil || fragment == nil {
+            let (view, depth) = queue[index]
+            index += 1
+            let name = String(describing: type(of: view))
+            if editor == nil, name.contains("FieldEditor") {
+                editor = (view, name)
+            }
+            if fragment == nil, name.contains("LayoutFragment") {
+                fragment = (view, name)
+            } else if fragment == nil, label == nil, name.contains("UITextFieldLabel") {
+                label = (view, name)
+            }
+            if depth < 3, queue.count < maxViews {
+                for child in view.subviews where !child.isHidden {
+                    if queue.count >= maxViews { break }
+                    queue.append((child, depth + 1))
+                }
+            }
+        }
+        return (editor, fragment ?? label)
     }
 
     override func tintColorDidChange() {

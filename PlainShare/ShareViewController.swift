@@ -31,6 +31,8 @@ import UniformTypeIdentifiers
 /// (`ShareSaveInbox`) that Plain puts in its reading list or favorites.
 final class ShareViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UITextFieldDelegate {
     private enum Phase: Equatable { case loading, signedOut, ended(MessagesSessionFile.Ended), ready, done }
+    /// Signed in and setting Messages up (the app's mark): the signed-out line says to finish.
+    private var isSettingUp = false
 
     /// The App Group and the shared Keychain; nil when the extension is not signed with them, which
     /// shows as signed out. A test sets it, with `input`, before the view loads.
@@ -400,7 +402,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         note.translatesAutoresizingMaskIntoConstraints = false
         noteRow.backgroundColor = Palette.ink.withAlphaComponent(0.07)
         noteRow.layer.cornerRadius = ShareChoices.noteRadius
-        noteRow.layer.cornerCurve = .continuous
+        noteRow.layer.cornerCurve = .circular
         noteRow.addSubview(note)
 
         var plate = UIButton.Configuration.filled()
@@ -433,9 +435,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         pickCount.accessibilityIdentifier = "share.count"
         pickCount.translatesAutoresizingMaskIntoConstraints = false
         noteRow.addSubview(pickCount)
-        let inset = (Metrics.tapTarget - ShareChoices.plate) / 2
+        let inset = ShareChoices.plateInset
         // Just under required: a hidden row is held at no height by its stack.
-        noteHeight = noteRow.heightAnchor.constraint(equalToConstant: Metrics.tapTarget).withPriority(.required - 1)
+        noteHeight = noteRow.heightAnchor.constraint(equalToConstant: ShareChoices.noteMinHeight).withPriority(.required - 1)
         plateSide = sendButton.widthAnchor.constraint(equalToConstant: ShareChoices.plate)
         NSLayoutConstraint.activate([
             note.topAnchor.constraint(equalTo: noteRow.topAnchor),
@@ -453,7 +455,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             pickCount.heightAnchor.constraint(equalToConstant: ShareChoices.countSide),
             pickCount.widthAnchor.constraint(greaterThanOrEqualToConstant: ShareChoices.countSide),
         ])
-        footRows.append(noteHeight)
         sizeFootRows()
         noteLine.text = Self.noteCut
         noteLine.font = .preferredFont(forTextStyle: .footnote)
@@ -530,7 +531,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let metrics = UIFontMetrics(forTextStyle: .body)
         let row = ceil(metrics.scaledValue(for: Metrics.tapTarget, compatibleWith: traitCollection))
         for constraint in footRows where constraint.constant != row { constraint.constant = row }
-        plateSide.constant = row - (Metrics.tapTarget - ShareChoices.plate)
+        let noteHeightValue = ceil(metrics.scaledValue(for: ShareChoices.noteMinHeight, compatibleWith: traitCollection))
+        if noteHeight.constant != noteHeightValue { noteHeight.constant = noteHeightValue }
+        plateSide.constant = noteHeightValue - 2 * ShareChoices.plateInset
+        noteRow.layer.cornerRadius = plateSide.constant / 2 + ShareChoices.plateInset
     }
 
     /// The foot's content, or none: with none, the body runs to the keyboard's top.
@@ -761,7 +765,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         preview.show(content)
         // The snapshot is read and verified off the main thread.
         let source = source
-        let state = await Task.detached(priority: .userInitiated) { source?.state() ?? .signedOut }.value
+        let (state, settingUp) = await Task.detached(priority: .userInitiated) {
+            (source?.state() ?? .signedOut, Self.readSettingUp())
+        }.value
+        isSettingUp = settingUp
         switch state {
         case .signedOut:
             phase = .signedOut
@@ -797,7 +804,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// picker, or when the line above the link already says it.
     private var hintLine: (text: String, symbol: String)? {
         switch phase {
-        case .signedOut: (Self.signedOutLine, Glyph.passport.rawValue)
+        case .signedOut: (isSettingUp ? Self.settingUpLine : Self.signedOutLine, Glyph.passport.rawValue)
         case .ended(.signInAgain): (Self.signInAgain, Self.signInAgainSymbol)
         case .ended(.banned): (ShareSession.bannedLine, Glyph.block.rawValue)
         case .ready where targets.isEmpty && notice.isHidden: (Self.noOneYet, Glyph.messages.rawValue)
@@ -894,7 +901,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             status.show(.init(symbol: Glyph.copyLink.rawValue, text: "Plain can send links and text.", action: nil))
         case .signedOut:
             // Shared text: nothing to keep it in, only a chat.
-            status.show(.init(symbol: Glyph.passport.rawValue, text: Self.signedOutLine, action: nil))
+            status.show(.init(symbol: Glyph.passport.rawValue, text: isSettingUp ? Self.settingUpLine : Self.signedOutLine, action: nil))
         case .ended(.signInAgain):
             // The session ended on the server: Plain's Passport has Sign In Again.
             status.show(.init(symbol: Self.signInAgainSymbol, text: Self.signInAgain, action: nil))
@@ -1332,6 +1339,14 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// In the fewest words that still say what to do and where: the extension cannot sign in or
     /// open Plain (owner, 2026-12-09: no explanatory hints).
     static let signedOutLine = "Sign in to Messages in Plain to send."
+    /// Signed in, Messages still setting up on this phone (key-recovery-design §3, J19).
+    static let settingUpLine = "Finish setting up Messages in Plain."
+    /// Plain leaves this mark while the phone is signed in and setting up. Read off the main
+    /// thread, with the session.
+    nonisolated static func readSettingUp() -> Bool {
+        guard let files = MessagesSharedEnvironment.current()?.files else { return false }
+        return FileManager.default.fileExists(atPath: files.settingUp.path)
+    }
     /// The session ended on the server.
     static let signInAgain = "Sign in again in Plain to send."
     static let signInAgainSymbol = "person.crop.circle.badge.exclamationmark"
@@ -1446,11 +1461,15 @@ enum ShareChoices {
     /// Decoded faces kept at once: over a hundred at the grid's size (56 pt at 3x, 113 KB each),
     /// far inside the extension's 60 MB budget (messages-placement.md §4); more are decoded again.
     static let avatarCacheBytes = 16 * 1024 * 1024
-    /// The note field's corner: a capsule at its 44 pt, as Send in Plain's.
-    static let noteRadius: CGFloat = 22
-    /// Send's plate inside the note's field: a 34 pt circle, 5 pt inside the 44 pt field, as the
-    /// chat composer's plate sits in its field.
-    static let plate: CGFloat = 34
+    /// Equal inset between Send's plate and the note field's top, bottom and trailing edges.
+    static let plateInset: CGFloat = 5
+    /// One-line note field height: the tap target's 44 pt (`Metrics.tapTarget`, written out because
+    /// `ShareChoices` is not main-actor isolated), so every foot row shares one height.
+    static let noteMinHeight: CGFloat = 44
+    /// Send's plate inside the note's field: a 34 pt circle at the default text size, concentric with `noteMinHeight`.
+    static let plate: CGFloat = noteMinHeight - 2 * plateInset
+    /// Note field corner radius, concentric with Send (inner radius = outer radius − inset).
+    static let noteRadius: CGFloat = plate / 2 + plateInset
     /// The hairline Plain's paper sheets draw between rows (here, over the card's foot).
     static let hairline: CGFloat = 0.5
     /// The card's top corners: the radius of Plain's own bottom sheets (the page sheet's

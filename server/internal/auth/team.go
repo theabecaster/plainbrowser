@@ -209,7 +209,7 @@ func (s *Service) teamSignIn(ctx context.Context, req *teamSignInRequest) (*sign
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, db.IdentityGate(a.ID)); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, db.AdvisoryKey(db.AdvisoryPrefixIdentity, a.ID[:])); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM account_identity WHERE account_id = $1 FOR SHARE`, a.ID); err != nil {

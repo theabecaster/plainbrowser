@@ -156,8 +156,9 @@ public struct PaymentCard: Sendable, Hashable, Codable, Identifiable {
             case .isoMonth: return ["\(year4)-\(month)"]
             }
         case .cardExpiryMonth:
-            let names = DateFormatter().monthSymbols ?? []
-            let short = DateFormatter().shortMonthSymbols ?? []
+            let calendar = Calendar.current
+            let names = calendar.monthSymbols
+            let short = calendar.shortMonthSymbols
             let english = CardNumber.englishMonths[expiryMonth - 1]
             return [month, String(expiryMonth), english, String(english.prefix(3))]
                 + [names, short].compactMap { $0.indices.contains(expiryMonth - 1) ? $0[expiryMonth - 1] : nil }

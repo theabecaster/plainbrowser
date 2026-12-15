@@ -151,10 +151,10 @@ extension BrowserViewController: HelpPlaceOpening {
                 guard let self, self.helpPlacesUI.generation == generation else { return }
                 let narrows = self.isMessagesInPane && self.sidePaneUI.takesOver && Self.isOnThePage(place)
                 if narrows { self.messagesMakeWayForPage() }
-                self.hideMessagesSurface(animated: true) { [weak self] in
+                self.hideMessagesSurface(animated: true, cause: .user) { [weak self] in
                     guard let self, self.helpPlacesUI.generation == generation else { return }
                     // Messages could not leave (a post's zoom holds it): nothing opens behind it.
-                    guard !self.messagesUI.isSurfaceShown else {
+                    guard !self.isMessagesSurfaceOpen else {
                         Haptic.nothingThere.play(in: self.view)
                         return self.finishPlace(.missing, generation: generation, detail: "openHelpPlace #1")
                     }
@@ -345,7 +345,7 @@ extension BrowserViewController: HelpPlaceOpening {
         let open = { [weak self] in
             guard let self, self.isPlaceOpen(generation) else { return }
             // Over this window, whichever window is in front by now.
-            guard let coordinator = host.present(over: self.navigationController ?? self) else {
+            guard let coordinator = host.present(from: self.navigationController ?? self) else {
                 return self.finishPlace(.missing, generation: generation, detail: "openPassportPlace #1")
             }
             guard place != .passport else {
@@ -391,7 +391,7 @@ extension BrowserViewController: HelpPlaceOpening {
     private func openMessagesScreenPlace(_ place: HelpPlace, generation: Int) {
         clearSheetsForPlace(generation) { [weak self] in
             guard let self, self.helpPlacesUI.generation == generation else { return }
-            if !self.messagesUI.isSurfaceShown, !self.isMessagesInPane { self.showMessages() }
+            if !self.isMessagesSurfaceOpen, !self.isMessagesInPane { self.showMessages() }
             guard let messages = self.shownMessages else { return self.finishPlace(.missing, generation: generation, detail: "openMessagesScreenPlace #1") }
             messages.showList(animated: true)
             let identifier: String? = switch place {
@@ -464,7 +464,7 @@ extension BrowserViewController: HelpPlaceOpening {
 
     /// Messages on screen in this window: the full-screen surface, or the pane's section.
     var shownMessages: MessagesViewController? {
-        if messagesUI.isSurfaceShown { return messagesUI.surface }
+        if isMessagesSurfaceOpen { return messagesUI.surface }
         return isMessagesInPane ? sidePaneUI.controller?.messages : nil
     }
 
@@ -601,7 +601,7 @@ extension BrowserViewController: HelpPlaceOpening {
     /// open in the side pane: the pane keeps Messages, and the place is where the card said.
     private func openListPlace(_ place: HelpPlace, generation: Int) {
         switch place {
-        case .history: showHistory(asSheet: true)
+        case .history: showHistory(cause: .user, asSheet: true)
         case .readingList: showReadingList()
         case .favorites: showFavoritesEditor()
         case .downloads: showDownloads()
@@ -629,7 +629,7 @@ extension BrowserViewController: HelpPlaceOpening {
         // Still this Open's, Messages not back over the page, and More (or the pill) still there.
         showPageSheet(from: source) { [weak self] in
             guard let self else { return false }
-            return self.isPlaceOpen(generation) && !self.messagesUI.isSurfaceShown && Self.isOnScreen(source)
+            return self.isPlaceOpen(generation) && !self.isMessagesSurfaceOpen && Self.isOnScreen(source)
         }
         // The sheet reads the page's marks first (off the main thread), so it comes a moment
         // later. One that never came (a sheet still going, the switcher up): the place says so.

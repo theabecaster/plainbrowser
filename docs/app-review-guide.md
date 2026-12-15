@@ -163,6 +163,37 @@ NOTIFICATIONS block says the same):
   update after Apple grants it, with the checklist in `docs/research/messages-notifications.md`
   §13.
 
+## Countdowns on the Lock Screen (tier B): why it is not spam (4.5.3)
+
+Guideline 4.5.3: "Do not use Apple Services to spam, phish, or send unsolicited messages to
+customers, including ... Push Notifications, Live Activities". A countdown ("on in 20 minutes")
+started by a friend shows as a Live Activity on the recipients' Lock Screens, started by Plain's
+server with push-to-start (plan `docs/research/chat-timer-plan.md` §5.3). It is always on. For the
+review notes:
+
+- **Only from people you accepted, in chats you did not mute.** The server starts a card only on
+  devices the message itself was sent to, of members who accepted the chat (never a request from
+  someone they have not accepted), who did not mute it, and with no block either way. Never the
+  sender's own devices, never someone who joined after.
+- **One alert, not two.** The card's start is the only alert: the message's own notification on
+  those phones arrives passive (list only, no sound), as the HIG asks ("don't use push
+  notifications alongside Live Activities for the same updates"). No sound is requested on the
+  start; +5, cancel, zero and the end carry no alert at all.
+- **Hard quotas on the server**, whatever a modified app sends: 4 countdowns an hour per sender
+  per chat, 12 a day per sender, 2 running at once per sender, at most 6 starts an hour on any one
+  phone, durations 1 minute to 4 hours, 3 extensions of 5 minutes. Every card ends 15 minutes
+  after zero, or at once when the sender cancels or unsends; all are gone within 8 hours.
+- **The person stays in control.** Every card has Can't, which ends it on that phone; the chat
+  can be muted (no further cards) and the sender blocked or reported, as for any message. iOS
+  itself asks "Allow Live Activities from Plain?" under the first card, and Plain never adds words
+  to that prompt or asks again; Don't Allow, or Live Activities off in Settings, stops every card
+  (the app then tells the server to forget its token).
+- **Content-free pushes.** The pushes carry only a random-looking key and the end time; the words
+  and the sender's name are filled in on the phone from the encrypted message. No ads, no
+  promotions, nothing Plain itself sends.
+- **For the reviewer:** a countdown from Plain Team shows the card on the review phone; it needs
+  the Broadcast capability on the App ID (a lead step).
+
 ## The review accounts
 
 | Account | Handle | Who signs in | Credentials |
@@ -413,7 +444,9 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
    Messages key, which sits in their iCloud Keychain. A second reviewer's phone waits 10 seconds,
    then shows "Looking for your messages" with Start Fresh, which replaces the key (protocol §6;
    docs/research/new-device-keys.md). The notes tell them to tap it: "If Messages says 'Looking
-   for your messages', tap Start Fresh." Plain Team takes the review account's new key by itself
+   for your messages', tap Start Fresh." A review account never sees Use Another Device (the
+   server answers `can_join` "none" for it, wire §4D), and its Start Freshes are not limited
+   per day and send no email. Plain Team takes the review account's new key by itself
    and says hello again under each new key (`tools/plain-friends`, `reviewTick`). Not tested end
    to end: that hello after a key change on the dev server (`PLAIN_FRIENDS_REVIEW_E2E`). Recommendations: run the reset before each submission; test a key replacement
    against the bot on the dev server once; if a rejection names it, add a second review account.

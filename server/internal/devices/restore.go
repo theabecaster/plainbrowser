@@ -26,7 +26,7 @@ func (s *Service) RestoreStopDelivery(ctx context.Context, tx pgx.Tx, now time.T
 		`UPDATE prekeys p SET retired_at = $1, watermark = coalesce((SELECT last_q FROM device_queues q WHERE q.device_id = p.device_id), 0)
 			WHERE p.retired_at IS NULL`,
 		`UPDATE devices SET signed_out_at = coalesce(signed_out_at, $1), push_token = NULL, push_environment = NULL,
-			push_secret = NULL, push_filtering = false WHERE $1::timestamptz IS NOT NULL`,
+			push_secret = NULL, push_filtering = false, activity_token = NULL, activity_token_at = NULL, activity_tag = NULL WHERE $1::timestamptz IS NOT NULL`,
 	} {
 		if _, err := tx.Exec(ctx, q, now); err != nil {
 			return err
@@ -35,6 +35,12 @@ func (s *Service) RestoreStopDelivery(ctx context.Context, tx pgx.Tx, now time.T
 	for _, q := range []string{
 		`DELETE FROM queue_rows`, `DELETE FROM device_queues`, `DELETE FROM push_jobs`, `DELETE FROM push_rows`,
 		`DELETE FROM visible`, `DELETE FROM typing_marks`,
+		// Countdowns from the backup never send again; their channels stay for
+		// the reconcile to delete.
+		`DELETE FROM countdown_jobs WHERE key IS NOT NULL`, `DELETE FROM countdowns`,
+		`DELETE FROM countdown_starts`, `DELETE FROM countdown_device_starts`,
+		// A sealed key waiting in the relay belongs to a session that is gone.
+		`DELETE FROM device_joins`,
 	} {
 		if _, err := tx.Exec(ctx, q); err != nil {
 			return err

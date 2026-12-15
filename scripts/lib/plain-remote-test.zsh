@@ -11,8 +11,28 @@ setopt null_glob
 zmodload zsh/datetime
 queue=${PLAIN_REMOTE_UNDER_TEST:-${0:A:h}/plain-remote.zsh}
 [[ -f $queue ]] || { print -u2 "no queue script at $queue"; exit 2; }
+self=${0:A}
 T=$(mktemp -d -t plain-remote-test) || exit 2
 T=${T:A}
+# The run's owner: its pid and that process's start time, so a reused pid never reads as this run.
+# (Unquoted: one space between words, none around, however ps pads its column.)
+started_at() { print -r -- $(ps -o lstart= -p $1 2>/dev/null); }
+owner_start=$(started_at $$)
+print -r -- "$$ $owner_start" >$T/owner
+[[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && : >$T/keep
+# A run killed outright (SIGKILL: no trap runs) leaves its folder. Removed here only when it is
+# surely one of these runs, surely over: its owner file names a pid whose process is gone or
+# started at another time, it is over 10 minutes old, and it was not kept on purpose. A folder
+# without an owner file (a copy from before 2026-12-15 may still be running) is left alone.
+for d in ${T:h}/plain-remote-test.*(N/); do
+  [[ $d == $T || ! -s $d/owner || -e $d/keep ]] && continue
+  read -r opid ostart <$d/owner || continue
+  [[ $opid == <-> && -n $ostart ]] || continue
+  # Over only when ps says so: no such process, or one that started at another time.
+  if ps -p $opid >/dev/null 2>&1; then now=$(started_at $opid); [[ -n $now && $now != $ostart ]] || continue; fi
+  [[ -n $(find $d -maxdepth 0 -mmin +10 2>/dev/null) ]] || continue
+  chmod -R u+w $d 2>/dev/null; rm -rf $d
+done
 pids=() holds=()
 fails=0 checks=0 current=""
 
@@ -32,6 +52,38 @@ stop_all() {
 cleanup() { stop_all; chmod -R u+w $T 2>/dev/null; if [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]]; then print "kept $T"; else rm -rf $T; fi; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+trap 'exit 129' HUP
+# The run killed outright (SIGKILL, a batch restart): no trap runs, and its fake-lock holders and
+# loops wait for $T/stop or a free file for ever (2026-12-12: four lockf/sh waiters ran 3 h on a
+# test Mac). This watcher outlives the test only to end what the test started, then its folder.
+# Disowned (&!), so stop_all's `wait` never waits for it.
+( trap '' HUP INT TERM
+  # $$ is the test's own pid in a subshell too; its start time tells it from a reused pid.
+  # Gone only when two looks a second apart agree, so one failed `ps` never ends a live run.
+  while :; do
+    [[ $(started_at $$) == $owner_start ]] && { sleep 1; continue; }
+    sleep 1; [[ $(started_at $$) == $owner_start ]] || break
+  done
+  [[ -d $T && -s $T/owner ]] || exit 0
+  touch $T/stop; for f in $T/hold.*(N); do touch $T/free.${${f:t}#hold.}; done
+  sleep 5
+  # Still running: this run's queued jobs (pid.*, a stopped one resumed so it can end) and any
+  # fake-lock holder (lockf or sh naming this run's folder) that missed its stop file.
+  # A job's own children too (stopped_waiter stops them with it): each resumed and ended.
+  ours() {
+    local f p c
+    for f in $T/pid.*(N); do
+      p=$(<$f); ps -o command= -p $p 2>/dev/null | grep -qF -- "$T/" || continue
+      print $p; for c in $(pgrep -P $p); do print $c; pgrep -P $c; done
+    done
+    pgrep -f "^(/usr/bin/lockf|/bin/sh -c) .*$T/"
+  }
+  left=($(ours)); (( ${#left} )) && { kill -CONT $left; kill $left; } 2>/dev/null
+  sleep 2
+  left=($(ours)); (( ${#left} )) && kill -KILL $left 2>/dev/null
+  [[ -e $T/keep ]] && exit 0
+  chmod -R u+w $T 2>/dev/null; rm -rf $T
+) </dev/null >/dev/null 2>&1 &!
 
 mkdir -p $T/bin $T/repo $T/repo2 $T/kept
 for h in local fake1 fake2; do mkdir -p $T/hosts/$h/home $T/hosts/$h/tmp; done
@@ -719,7 +771,35 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once)
+# A run killed outright (SIGKILL) leaves no process and no folder: a nested run of the chain test,
+# killed while it holds a fake lock. PLAIN_REMOTE_TEST_NESTED=<file> nests another copy of this
+# test (an older one, to see it fail). The nested run's folder is the new plain-remote-test.*
+# folder next to this run's that holds a fake lock (mktemp -t on macOS ignores TMPDIR).
+nested_folder() {
+  local d
+  for d in ${T:h}/plain-remote-test.*(N/); do
+    (( ${before[(Ie)$d]} )) && continue
+    [[ -n $(print -l $d/hold.*(N)) ]] && { print $d; return 0; }
+  done
+  return 1
+}
+test_killed_run() {
+  local pid left nest="" script=${PLAIN_REMOTE_TEST_NESTED:-$self}
+  local -a before=(${T:h}/plain-remote-test.*(N/))
+  ( exec zsh $script chain ) >$T/out.nested 2>&1 &
+  pid=$!; pids+=($pid)
+  if wait_for 'nest=$(nested_folder)' 60; then ok "the nested run holds a fake lock"
+  else bad "the nested run holds a fake lock"; tail -5 $T/out.nested; kill -KILL $pid 2>/dev/null; return; fi
+  kill -KILL $pid 2>/dev/null
+  check "no process of the killed run is left" wait_for "! pgrep -f \"$nest/\" >/dev/null" 30
+  check "nor its folder" wait_for "[[ ! -e $nest ]]" 30
+  # Whatever an older copy left (a red run) ends here, by pid, and its folder goes: everything
+  # naming the nested run's own fresh mktemp folder, which nothing else names.
+  for left in $(pgrep -f "$nest/"); do kill -CONT $left; kill -KILL $left; done 2>/dev/null
+  [[ -d $nest ]] && { chmod -R u+w $nest; rm -rf $nest; } 2>/dev/null
+}
+
+all=(chain first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

@@ -91,6 +91,53 @@ final class MessageHoldTests: XCTestCase {
         }
     }
 
+    /// Delete for Me (owner, 2026-12-11): on someone's delivered message it is the menu's last
+    /// item, with no Undo Send; the message leaves the chat and the reply that quoted it reads
+    /// "Original message not available". On the user's own message, just sent, Undo Send and
+    /// Delete for Me both show, Undo Send first; Delete for Me leaves no "You unsent" line.
+    func testDeleteForMeTakesAMessageAway() throws {
+        let app = launch("standard")
+        XCTAssertTrue(open("Ana Reyes", in: app), "Ana's conversation opens")
+        let asked = try XCTUnwrap(row(saying: "Did you see what they posted this morning?", in: app), "Ana's question")
+        XCTAssertTrue(asked.waitForStableFrame(timeout: 5))
+        pause(1)
+        hold(asked, at: CGVector(dx: 40, dy: 18), in: app, showing: "chat.menu.deleteForMe")
+        XCTAssertFalse(app.descendants(matching: .any)["chat.menu.unsend"].exists, "no Undo Send on someone else's message")
+        app.descendants(matching: .any)["chat.menu.deleteForMe"].firstMatch.tap()
+        XCTAssertTrue(asked.waitForAbsence(timeout: 5), "the message leaves the chat")
+        let reply = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", "Not yet, send it")
+        ).firstMatch
+        XCTAssertTrue(reply.waitFor(timeout: 5), "the reply stays")
+        let gone = NSPredicate { _, _ in reply.label.contains("Original message not available") }
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 5), .completed,
+            "the reply's quote reads as gone (label: \(reply.label))"
+        )
+
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        field.tap()
+        field.typeText("Delete me later")
+        app.buttons["chat.composer.send"].firstMatch.tap()
+        let sent = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "Delete me later")
+        ).firstMatch
+        XCTAssertTrue(sent.waitFor(timeout: 5), "the new message shows")
+        // Held with the keyboard up: the history keeps the newest message whole above the
+        // composer (a swipe to put the keyboard away scrolled it off screen, tier 1 092ac6eb7).
+        XCTAssertTrue(sent.waitForStableFrame(timeout: 5), "the new message is at rest")
+        XCTAssertTrue(sent.isHittable, "the new message is on screen")
+        hold(sent, at: CGVector(dx: sent.frame.width - 44, dy: min(20, sent.frame.height / 2)), in: app, showing: "chat.menu.deleteForMe")
+        let undo = app.descendants(matching: .any)["chat.menu.unsend"].firstMatch
+        let delete = app.descendants(matching: .any)["chat.menu.deleteForMe"].firstMatch
+        XCTAssertTrue(undo.exists, "Undo Send shows beside Delete for Me in its 2 minutes")
+        XCTAssertLessThan(undo.frame.minY, delete.frame.minY, "Undo Send first, Delete for Me last")
+        delete.tap()
+        XCTAssertTrue(sent.waitForAbsence(timeout: 5), "the own message leaves the chat")
+        XCTAssertFalse(app.staticTexts["You unsent a message."].exists, "Delete for Me is no unsend")
+    }
+
     /// A message of every kind, held: one shot each with the menu up (the matrix's sheets).
     func testCaptureHolds() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")

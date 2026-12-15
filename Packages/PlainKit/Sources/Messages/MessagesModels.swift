@@ -137,6 +137,20 @@ public struct FriendRequest: Identifiable, Hashable, Sendable {
 }
 
 /// One row of the conversation list.
+/// A chat's running countdown as its list row shows it: the countdown message's client id, and
+/// its start and end on this phone's clock.
+public struct RunningCountdown: Hashable, Sendable {
+    public var messageID: String
+    public var start: Date
+    public var end: Date
+
+    public init(messageID: String, start: Date, end: Date) {
+        self.messageID = messageID
+        self.start = start
+        self.end = end
+    }
+}
+
 public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable { case dm, group }
 
@@ -189,6 +203,9 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     /// Members whose key change waits for this account's Accept. In a DM, what is sent waits for
     /// it too; in a group it goes to everyone else.
     public var keyChanged: [Friend] = []
+    /// The countdown running here now, for the list row's ring and time (owner, 2026-12-14). Nil
+    /// when none runs. The row hides it by itself once `end` passes, so no read is needed then.
+    public var runningCountdown: RunningCountdown?
 
     public enum ReadOnlyReason: Hashable, Sendable {
         /// This account left the group from another of its devices.
@@ -257,6 +274,27 @@ public struct MessageCard: Hashable, Sendable {
         self.imageThumb = imageThumb
         self.imageFile = imageFile
         self.imageUnavailable = imageUnavailable
+    }
+
+    /// A mention card (comment mentions, docs/research/comment-mentions-design.md §2.1): set only
+    /// when the card passes the recipient rules in its conversation (a DM, accepted, not a
+    /// request, the sender not blocked). Nil for an ordinary card, a comment card in a group or a
+    /// request included, whose `page` is never used.
+    public var commentMention: CommentMentionCard?
+}
+
+/// What a mention card adds to a comment card.
+public struct CommentMentionCard: Hashable, Sendable {
+    /// The exact page the card opens, when its `page` passed the rules; nil opens the host's
+    /// root.
+    public var page: URL?
+    /// This account removed its name from the comment (design §1.4): Remove My Name leaves the
+    /// card's menu.
+    public var nameRemoved: Bool
+
+    public init(page: URL?, nameRemoved: Bool = false) {
+        self.page = page
+        self.nameRemoved = nameRemoved
     }
 }
 
@@ -514,6 +552,11 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     /// each under it, group-seen). Never this account, never the message's own author, never
     /// with Read Receipts off. In the order of their names.
     public var seenBy: [Sender] = []
+    /// The countdown this message carries (docs/research/chat-timer-plan.md §13), nil for none
+    /// (or a void one: the message is text).
+    public var countdown: MessageCountdown?
+    /// This message is a countdown's +5 or cancel (chat-timer-plan §5.1): drawn as a centered line.
+    public var countdownChange: CountdownChange?
 
     public init(
         id: String, conversationID: String, sender: Sender, sentAt: Date, content: Content, reply: ReplyQuote? = nil,
@@ -549,6 +592,75 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     }
 }
 
+/// A countdown on a message, as the conversation shows it (docs/research/chat-timer-plan.md §13):
+/// the shared state from the fold, read against server time when the screen asked.
+public struct MessageCountdown: Hashable, Sendable {
+    public enum Phase: Hashable, Sendable { case running, ended, cancelled, replaced }
+
+    public struct Answer: Hashable, Sendable {
+        public var person: MessageItem.Sender
+        public var answer: CountdownAnswer
+
+        public init(person: MessageItem.Sender, answer: CountdownAnswer) {
+            self.person = person
+            self.answer = answer
+        }
+    }
+
+    /// The countdown's key (`CountdownBody.key`): its reminder's and its Live Activity's name.
+    public var key: String
+    public var phase: Phase
+    /// The end, on this phone's clock (server time converted, chat-timer-plan §14 G2).
+    public var end: Date
+    public var durationS: Int
+    public var extensions: Int
+    /// Who answered what, In first, then Late, then Can't; by name within each.
+    public var answers: [Answer]
+    /// This account's answer, the one it tapped included while it is on its way.
+    public var myAnswer: CountdownAnswer?
+    /// The sender is this account.
+    public var isMine: Bool
+    /// Own and not accepted by the server yet: the end is the tap's plus the duration.
+    public var isProvisional: Bool
+    /// The members a Nudge would mention: current members who answered Late or nothing, by
+    /// handle (the sender's own view, from zero until settle; empty otherwise).
+    public var nudgeHandles: [String]
+
+    public init(
+        key: String, phase: Phase, end: Date, durationS: Int, extensions: Int, answers: [Answer], myAnswer: CountdownAnswer?, isMine: Bool,
+        isProvisional: Bool = false, nudgeHandles: [String] = []
+    ) {
+        self.key = key
+        self.phase = phase
+        self.end = end
+        self.durationS = durationS
+        self.extensions = extensions
+        self.answers = answers
+        self.myAnswer = myAnswer
+        self.isMine = isMine
+        self.isProvisional = isProvisional
+        self.nudgeHandles = nudgeHandles
+    }
+
+    public var canExtend: Bool { isMine && phase == .running && extensions < MessagesRules.countdownMaxExtensions }
+    public var canCancel: Bool { isMine && phase == .running }
+}
+
+/// A countdown to attach to an outgoing message (chat-timer-plan §4.1).
+public struct OutgoingCountdown: Hashable, Sendable {
+    public var durationS: Int
+    /// The duration in the sender's words ("10 min"): the line old builds read ("⏱ 10 min").
+    public var words: String
+    /// The text sent when nothing was typed ("On in 10 min").
+    public var emptyText: String
+
+    public init(durationS: Int, words: String, emptyText: String) {
+        self.durationS = durationS
+        self.words = words
+        self.emptyText = emptyText
+    }
+}
+
 /// What the composer hands over.
 public struct OutgoingMessage: Hashable, Sendable {
     public var text: String
@@ -560,18 +672,21 @@ public struct OutgoingMessage: Hashable, Sendable {
     /// Photos and videos (one `media` message, `text` its caption), or one file (a `file`
     /// message). Never with a card.
     public var attachments: [OutgoingAttachment]
+    /// A countdown on a text or card message; never with attachments (chat-timer-plan §4.1).
+    public var countdown: OutgoingCountdown?
     /// The names picked in the composer (group mentions), in `text`'s UTF-16 units as typed.
     public var mentions: [OutgoingMention]
 
     public init(
         text: String, card: MessageCard? = nil, cardImage: Data? = nil, replyTo: String? = nil, attachments: [OutgoingAttachment] = [],
-        mentions: [OutgoingMention] = []
+        mentions: [OutgoingMention] = [], countdown: OutgoingCountdown? = nil
     ) {
         self.text = text
         self.card = card
         self.cardImage = cardImage
         self.replyTo = replyTo
         self.attachments = attachments
+        self.countdown = countdown
         self.mentions = mentions
     }
 }

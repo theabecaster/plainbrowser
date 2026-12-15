@@ -718,3 +718,190 @@ func TestPushTokenBelongsToOneDeviceAndEnvironment(t *testing.T) {
 		t.Fatalf("%d devices hold the token", n)
 	}
 }
+
+// Regression: bulk busy-group coalescing updates unclaimed jobs across multiple
+// devices while leaving an already-claimed job untouched (inserting a replacement
+// job instead); and concurrent HandleAck / setMute committing while claimPush is
+// blocked on a push_rows lock are observed before claiming or reserving sound.
+func TestPushBulkCoalesceAndLockWaitRevalidation(t *testing.T) {
+	t.Run("BulkCoalesceWithClaimed", func(t *testing.T) {
+		e := newDeviceEnv(t)
+		e.gateOff()
+		ana, _, atok := e.signUp("ana")
+		ad := ana.first(atok)
+		ben, benPK, btok := e.signUp("ben")
+		b1 := ben.first(btok)
+		b2, r := ben.enroll(benPK)
+		e.want(r, 200, "")
+		cat, _, ctok := e.signUp("cat")
+		c1 := cat.first(ctok)
+		e.friends(ana, ben, cat)
+		g, r := e.group(ad, ana, ben, cat)
+		e.want(r, 200, "")
+		e.registerPush(btok, 0xb1, false)
+		e.registerPush(b2.token, 0xb2, false)
+		e.registerPush(ctok, 0xc1, false)
+
+		for i := 0; i < 19; i++ {
+			g.say(ana, atok, protocol.NotifyNormal)
+		}
+		if got := e.pushes(); len(got) != 19*3 {
+			t.Fatalf("warmup pushes = %d, want %d", len(got), 19*3)
+		}
+
+		// 20th message flips the group to busy and queues 1 coalesced job per device.
+		e.clock.Advance(time.Minute)
+		seq20 := g.say(ana, atok, protocol.NotifyNormal)
+		e.noPush()
+		if n := e.count(`SELECT count(*) FROM push_jobs WHERE done_at IS NULL`); n != 3 {
+			t.Fatalf("busy pending jobs = %d, want 3", n)
+		}
+
+		// Simulate a worker claiming b1's job while b2 and c1 stay unclaimed.
+		e.exec(`UPDATE push_jobs SET claimed_at = $1 WHERE device_id = $2 AND done_at IS NULL`, e.clock.Now(), b1.id)
+
+		// 21st message: b2 and c1 coalesce in place; b1 keeps its claimed job
+		// at seq20 and receives a new unclaimed replacement job at seq21.
+		e.clock.Advance(10 * time.Second)
+		seq21 := g.say(ana, atok, protocol.NotifyNormal)
+		if n := e.count(`SELECT count(*) FROM push_jobs WHERE device_id = $1 AND done_at IS NULL AND seq = $2`, b2.id, seq21); n != 1 {
+			t.Fatalf("b2 did not coalesce to seq21: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM push_jobs WHERE device_id = $1 AND done_at IS NULL`, b2.id); n != 1 {
+			t.Fatalf("b2 job count = %d, want 1", n)
+		}
+		if n := e.count(`SELECT count(*) FROM push_jobs WHERE device_id = $1 AND done_at IS NULL AND seq = $2`, c1.id, seq21); n != 1 {
+			t.Fatalf("c1 did not coalesce to seq21: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM push_jobs WHERE device_id = $1 AND done_at IS NULL`, c1.id); n != 1 {
+			t.Fatalf("c1 job count = %d, want 1", n)
+		}
+		if n := e.count(`SELECT count(*) FROM push_jobs WHERE device_id = $1 AND done_at IS NULL AND claimed_at IS NOT NULL AND seq = $2`, b1.id, seq20); n != 1 {
+			t.Fatalf("b1 claimed job changed: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM push_jobs WHERE device_id = $1 AND done_at IS NULL AND claimed_at IS NULL AND seq = $2`, b1.id, seq21); n != 1 {
+			t.Fatalf("b1 missing replacement job for seq21: %d", n)
+		}
+
+		// After the lease + coalesce delay, all 4 jobs deliver cleanly.
+		e.clock.Advance(61 * time.Second)
+		if got := e.pushes(); len(got) != 4 {
+			t.Fatalf("delivered = %d, want 4", len(got))
+		}
+	})
+
+	t.Run("AckAndMuteDuringPushRowsLockWait", func(t *testing.T) {
+		e := newDeviceEnv(t)
+		e.gateOff()
+		ana, _, atok := e.signUp("ana")
+		ad := ana.first(atok)
+		ben, _, btok := e.signUp("ben")
+		bd := ben.first(btok)
+		cat, _, ctok := e.signUp("cat")
+		cd := cat.first(ctok)
+		e.friends(ana, ben)
+		e.friends(ana, cat)
+		dmBen := e.dmChat(ana, ad, ben)
+		dmCat := e.dmChat(ana, ad, cat)
+		e.registerPush(btok, 0xb0, false)
+		e.registerPush(ctok, 0xc0, false)
+
+		// Seed push_rows for (ben, dmBen, 'm') and advance past dmSoundGate so
+		// the next claimPush locks that row to decide sound.
+		dmBen.say(ana, atok, protocol.NotifyNormal)
+		if p := e.onePush(); !p.sound() {
+			t.Fatal("initial push had no sound")
+		}
+		e.clock.Advance(3 * time.Minute)
+
+		// Queue two due jobs that will be claimed in one PushOnce batch.
+		dmBen.say(ana, atok, protocol.NotifyNormal)
+		dmCat.say(ana, atok, protocol.NotifyNormal)
+
+		ctx := context.Background()
+		lockTx, err := e.app.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lockTx.Rollback(ctx) }()
+
+		var blockerPID int32
+		if err := lockTx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&blockerPID); err != nil {
+			t.Fatal(err)
+		}
+		var lockedSeq int64
+		if err := lockTx.QueryRow(ctx, `SELECT seq FROM push_rows WHERE device_id = $1 AND conversation_id = $2 AND row = 'm' FOR UPDATE`,
+			bd.id, dmBen.id).Scan(&lockedSeq); err != nil {
+			t.Fatal(err)
+		}
+
+		type pushRes struct {
+			n   int
+			err error
+		}
+		done := make(chan pushRes, 1)
+		go func() {
+			n, err := e.app.Devs.PushOnce(ctx)
+			done <- pushRes{n: n, err: err}
+		}()
+
+		// Wait deterministically until claimPush is blocked on our push_rows lock.
+		deadline := time.Now().Add(5 * time.Second)
+		blocked := false
+		for time.Now().Before(deadline) {
+			if err := e.app.Pool.QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM pg_stat_activity
+				WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
+			)`, blockerPID).Scan(&blocked); err != nil {
+				t.Fatal(err)
+			}
+			if blocked {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if !blocked {
+			t.Fatal("claimPush never blocked on push_rows lock")
+		}
+
+		// While claimPush is blocked on push_rows:
+		// 1) ben acknowledges its queued envelope (HandleAck commits).
+		// 2) cat mutes dmCat (setMute commits).
+		head := e.count(`SELECT last_q FROM device_queues WHERE device_id = $1`, bd.id)
+		e.want(e.call("POST", "/v1/queue/ack", btok, map[string]any{"through": head}), 200, "")
+		e.want(e.call("PUT", "/v1/conversations/"+dmCat.id.String()+"/mute", ctok, map[string]any{"until": nil}), 204, "")
+
+		// Release the push_rows lock and let PushOnce finish.
+		if err := lockTx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		res := <-done
+		if res.err != nil || res.n != 0 {
+			t.Fatalf("PushOnce after lock wait: n=%d err=%v, want n=0 err=nil", res.n, res.err)
+		}
+		e.noPush()
+
+		if n := e.count(`SELECT count(*) FROM push_jobs WHERE device_id = $1 AND conversation_id = $2 AND outcome = 'acknowledged' AND done_at IS NOT NULL`,
+			bd.id, dmBen.id); n != 1 {
+			t.Fatalf("acked job outcome count = %d, want 1", n)
+		}
+		if n := e.count(`SELECT count(*) FROM push_jobs WHERE device_id = $1 AND conversation_id = $2 AND outcome = 'muted' AND done_at IS NOT NULL`,
+			cd.id, dmCat.id); n != 1 {
+			t.Fatalf("muted job outcome count = %d, want 1", n)
+		}
+		if seq := e.count(`SELECT seq FROM push_rows WHERE device_id = $1 AND conversation_id = $2 AND row = 'm'`, bd.id, dmBen.id); int64(seq) != lockedSeq {
+			t.Fatalf("acked job mutated push_rows seq: got %d, want %d", seq, lockedSeq)
+		}
+
+		// Neither dropped job consumed its sound gate: fresh messages still sound.
+		e.want(e.call("DELETE", "/v1/conversations/"+dmCat.id.String()+"/mute", ctok, nil), 204, "")
+		dmCat.say(ana, atok, protocol.NotifyNormal)
+		if p := e.onePush(); !p.sound() {
+			t.Fatal("dropped muted job burned cat's sound gate")
+		}
+		dmBen.say(ana, atok, protocol.NotifyNormal)
+		if p := e.onePush(); !p.sound() {
+			t.Fatal("dropped acknowledged job burned ben's sound gate")
+		}
+	})
+}

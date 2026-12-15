@@ -179,7 +179,7 @@ final class MediaTests: XCTestCase {
     func testNativePlayerRotatesToLandscapeAndBack() throws {
         // The Duo (two screens) turns only with Device Hub (scripts/duo-fold.sh), not XCUIDevice:
         // skipped before the launch.
-        try XCTSkipIf(XCUIScreen.screens.count > 1, "the Duo turns with Device Hub, not XCUIDevice")
+        try skipIfDuoRotation()
         let app = try launch()
         go(app, to: "/video?exit=12&slack=24")
         tapPageButton(app, "Play Video")

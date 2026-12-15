@@ -106,5 +106,12 @@ extension Motion {
     /// A pulse on a thing the screen jumped to (the quoted message): out on `quick`, back on
     /// `cardReturn`. Once, never on a loop.
     public static let pulseScale: CGFloat = 1.04
+
+    // MARK: Closing
+
+    /// Every close in Plain (a strip tab, a sidebar row, a gallery card, the page on screen)
+    /// shrinks to this share of its size while it fades, so a close reads as the thing going away,
+    /// one close language everywhere; not smaller, which reads as a zoom.
+    public static let closeScale: CGFloat = 0.9
 }
 #endif

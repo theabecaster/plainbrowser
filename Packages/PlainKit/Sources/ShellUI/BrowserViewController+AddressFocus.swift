@@ -48,6 +48,10 @@ final class AddressFocusState {
     var shownTabMatches: [OpenTabSearch.Candidate]?
     /// The field's inline completion, made once the pill is wired (`installInlineCompletion`).
     var completion: InlineCompletionController?
+    #if DEBUG
+    /// Number of times `beginAddressEditing()` was invoked on this window (unit tests).
+    var debugBeginAddressEditingCount = 0
+    #endif
 }
 
 // MARK: - The focused field's content
@@ -135,7 +139,13 @@ extension BrowserViewController {
         guard isEditingAddress else { return }
         let text = pill.textField.text ?? ""
         let untouched = text.isEmpty || text == pageAddress?.absoluteString
-        guard untouched || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard untouched || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            // A page that redirected behind an untouched field leaves `text != pageAddress` while
+            // favorites are still shown; apply any favorites header change without searching for
+            // the old address.
+            if sheet.showsFavorites { sheet.applyHeaderNow() }
+            return
+        }
         queryChanged()
     }
 
@@ -185,6 +195,7 @@ extension BrowserViewController {
             // A pasted address, as a typed one: corrected if its site can't be found, and without
             // its click identifiers (`LinkTracking`).
             let clean = LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
+            dismissPostViewer()
             load(clean, kind: .typed, typed: clean.absoluteString)
         case .reopen(let batch):
             signposter.emitEvent(Signposts.focusAction, "closed")

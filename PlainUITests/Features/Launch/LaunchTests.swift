@@ -142,9 +142,7 @@ final class LaunchTests: XCTestCase {
         let app = try launch(["-PlainTestStore", "-PlainResetStore"] + Self.longAway)
         type(app, "/launch")
         app.waitForPage("Launch Page")
-        XCUIApplication.leaveForAnotherApp()
-        app.waitForBackground()
-        app.activate()
+        leaveAppAndReturn(app)
 
         let field = app.textFields["searchField"]
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "back after a long time: a fresh search")

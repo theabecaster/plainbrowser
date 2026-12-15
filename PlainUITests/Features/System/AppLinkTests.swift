@@ -36,12 +36,12 @@ final class AppLinkTests: XCTestCase {
     /// Hands Plain a web link as another app does. The simulator's default browser is Safari, so
     /// a web link opened through the system never reaches Plain; a Debug build's Plain link with
     /// `from=app` takes the same path as one that does (`PlainLink.command(from:)`).
-    private func openFromAnotherApp(_ address: String) {
+    private func openFromAnotherApp(_ address: String, confirmTimeout: TimeInterval = 3) {
         var components = URLComponents(string: "\(Self.scheme)://open")!
         components.queryItems = [URLQueryItem(name: "url", value: address), URLQueryItem(name: "from", value: "app")]
         XCUIDevice.shared.system.open(components.url!)
         let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
-        if confirm.waitFor(timeout: 3) { confirm.tap() }
+        if confirm.waitFor(timeout: confirmTimeout) { confirm.tap() }
     }
 
     private func page(_ path: String) -> String { "http://" + server.address(path) }
@@ -107,6 +107,31 @@ final class AppLinkTests: XCTestCase {
         app.waitForPage("Page B", timeout: 15)
     }
 
+    /// Restoring a window whose side pane was left open at launch must not invalidate the intent
+    /// ticket of a link from another app that cold-launched Plain.
+    func testAColdLaunchLinkOpensWhenThePaneWasLeftOpen() throws {
+        try skipUnlessAWideWindowIsPossible()
+        let first = launch(["-PlainTestStore", "-PlainResetStore"])
+        let width = first.windows.firstMatch.frame.width
+        if width < 600 { first.terminate() }
+        try XCTSkipUnless(width >= 600, "needs a wide window for the side pane (window is \(Int(width)) pt wide)")
+        first.go(to: server.address("/a"), heading: "Page A", timeout: 15)
+        first.buttons["more"].firstMatch.tap()
+        let history = first.buttons["menu.history"]
+        XCTAssertTrue(history.waitFor(timeout: 3), "\"menu.history\" is not in More")
+        history.tap()
+        XCTAssertTrue(first.otherElements["sidePane"].waitFor(timeout: 3), "History opens in the side pane")
+        XCUIApplication.leaveForAnotherApp()
+        first.waitForBackground()
+        first.terminate()
+
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainTestStore"]
+        app.open(URL(string: page("/b"))!)
+        app.waitForPage("Page B", timeout: 15)
+        XCTAssertTrue(app.otherElements["sidePane"].waitFor(timeout: 5), "the saved side pane restored alongside the link")
+    }
+
     func testTwoLinksOpenTwoTabsInOrder() {
         let app = launch()
         openFromAnotherApp(page("/a"))
@@ -169,6 +194,14 @@ final class AppLinkTests: XCTestCase {
         expectTabCount(app, 2)
     }
 
+    private func messagesOnScreen(_ app: XCUIApplication) -> Bool {
+        let window = app.windows.firstMatch.frame
+        let messages = app.descendants(matching: .any)["messages"].firstMatch
+        guard messages.exists else { return false }
+        let seen = messages.frame.intersection(window)
+        return !seen.isNull && seen.width > messages.frame.width - 1 && seen.height > messages.frame.height - 1
+    }
+
     // MARK: The late answer
 
     func testALinkWithNoAnswerShowsItsTabUnloaded() {
@@ -181,6 +214,87 @@ final class AppLinkTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: held, object: nil)], timeout: 10), .completed)
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists)
         XCTAssertFalse(app.webViews.staticTexts["Page A"].exists)
+        expectTabCount(app, 2)
+    }
+
+    /// A link from another app whose app check answers late after Messages opened still opens its
+    /// tab once, while Messages stays on screen.
+    func testALinkFromAnotherAppAnsweredLateLeavesMessagesOpenedAfterIt() {
+        let app = launch(["-PlainMessagesDesign", "standard", "-PlainAppLinkAnswer", "late:2500"])
+        app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
+        let messagesButton = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(messagesButton.waitFor(timeout: 10), "the bar has Messages")
+        let arrivals = app.descendants(matching: .any)["debug.arrivals"].firstMatch
+        openFromAnotherApp(page("/b"), confirmTimeout: 0.7)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { (arrivals.value as? String)?.contains("arrival=pending") == true },
+            "arrival must be pending before tapping Messages (\(arrivals.value as? String ?? "nil"))"
+        )
+        let start = Date()
+        messagesButton.tap()
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertLessThan(elapsed, 2, "Messages opened while arrival was pending (\(elapsed) s)")
+        XCTAssertTrue(waitUntil(timeout: 3) { self.messagesOnScreen(app) }, "Messages opened")
+        pause(4)
+        XCTAssertTrue(messagesOnScreen(app), "Messages opened after the link stays on screen once iOS answers")
+        let done = app.buttons["messages.done"].firstMatch
+        if done.exists {
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 3))
+        }
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                let value = arrivals.value as? String ?? ""
+                return value.contains("arrival=answered loads=1") && value.contains("droppedPane=1")
+            },
+            "arrival resolved after Messages tap with exactly one tab load and dropped pane effect (\(arrivals.value as? String ?? "nil"))"
+        )
+        app.waitForPage("Page B", timeout: 10)
+        let pill = app.buttons["addressPill"]
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { (pill.value as? String) == self.page("/b") },
+            "final URL is Page B (got \(pill.value as? String ?? "nil"))"
+        )
+        expectTabCount(app, 2)
+    }
+
+    /// A link from another app whose 3 s arrival wait times out after Messages opened still opens
+    /// its unloaded tab and loads it once on the late answer, while Messages stays on screen.
+    func testALinkFromAnotherAppTimedOutLeavesMessagesOpenedAfterIt() {
+        let app = launch(["-PlainMessagesDesign", "standard", "-PlainAppLinkAnswer", "late:6000"])
+        app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
+        let messagesButton = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(messagesButton.waitFor(timeout: 10), "the bar has Messages")
+        let arrivals = app.descendants(matching: .any)["debug.arrivals"].firstMatch
+        openFromAnotherApp(page("/b"), confirmTimeout: 1.5)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { (arrivals.value as? String)?.contains("arrival=pending") == true },
+            "arrival must be pending before tapping Messages (\(arrivals.value as? String ?? "nil"))"
+        )
+        let start = Date()
+        messagesButton.tap()
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertLessThan(elapsed, 2.5, "Messages opened while arrival was pending (\(elapsed) s)")
+        XCTAssertTrue(waitUntil(timeout: 3) { self.messagesOnScreen(app) }, "Messages opened")
+        pause(7)
+        XCTAssertTrue(messagesOnScreen(app), "Messages opened after the link stays on screen after the 3 s unloaded-tab timeout and late answer")
+        let done = app.buttons["messages.done"].firstMatch
+        if done.exists {
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 3))
+        }
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                (arrivals.value as? String) == "arrival=answered loads=1 timedout=1 droppedPane=1"
+            },
+            "timed-out arrival resolved after Messages tap with exactly one held-tab load and dropped pane effect (\(arrivals.value as? String ?? "nil"))"
+        )
+        app.waitForPage("Page B", timeout: 10)
+        let pill = app.buttons["addressPill"]
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { (pill.value as? String) == self.page("/b") },
+            "final URL is Page B (got \(pill.value as? String ?? "nil"))"
+        )
         expectTabCount(app, 2)
     }
 

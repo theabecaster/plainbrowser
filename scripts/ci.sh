@@ -9,7 +9,7 @@
 #
 #   scripts/ci.sh [--tests '<PlainUITests/Class[/test]> ...'] [--shards 1-4] [--devices duo,17]
 #                 [--matrix none|quick|full] [--rows <id,id>] [--matrix-tests '<test> ...']
-#                 [--no-unit] [--no-smoke] [--package-ios] [--out <dir>] [--keep]
+#                 [--no-unit] [--no-smoke] [--package-ios] [--server] [--out <dir>] [--keep]
 #
 #   --tests         only these tests (on each device) instead of the whole Smoke plan
 #   --shards        Smoke runners per device (default 3; ignored with --tests)
@@ -18,6 +18,7 @@
 #                   (default build/ci-matrix), made here (ImageMagick).
 #   --no-smoke      skip the Smoke plan (e.g. a matrix-only run)
 #   --package-ios   also the PlainKit tests on an iOS simulator (dev's own push runs them)
+#   --server        also go vet and the server's tests (server/scripts/test.sh, throwaway Postgres)
 #
 # What goes up: one commit with no parents (this checkout's HEAD tree, uncommitted changes NOT
 # included, plus .github/ci-request.json), by "Plain CI", pushed to ci/<lane> (PLAIN_LANE or the
@@ -27,7 +28,7 @@
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 
-tests="" shards=3 devices="duo,17" matrix=none rows="" matrix_tests="" unit=true smoke=1 package_ios=false out=build/ci-matrix keep=0
+tests="" shards=3 devices="duo,17" matrix=none rows="" matrix_tests="" unit=true smoke=1 package_ios=false server=false out=build/ci-matrix keep=0
 while (( $# )); do
   case $1 in
     --tests) tests=$2; shift ;;
@@ -39,6 +40,7 @@ while (( $# )); do
     --no-unit) unit=false ;;
     --no-smoke) smoke=0 ;;
     --package-ios) package_ios=true ;;
+    --server) server=true ;;
     --out) out=$2; shift ;;
     --keep) keep=1 ;;
     -h|--help) sed -n '2,26p' $0; exit 0 ;;
@@ -56,9 +58,9 @@ git diff --quiet HEAD -- && git diff --cached --quiet HEAD -- \
 devices_json=$(print -r -- ${(s:,:)devices} | tr ' ' '\n' | jq -R . | jq -sc 'map(select(length > 0))')
 (( smoke )) || devices_json='[]'
 request=$(jq -n --arg tests "$tests" --argjson shards $shards --argjson devices "$devices_json" \
-  --arg matrix $matrix --arg rows "$rows" --arg mt "$matrix_tests" --argjson unit $unit --argjson pkg $package_ios '
+  --arg matrix $matrix --arg rows "$rows" --arg mt "$matrix_tests" --argjson unit $unit --argjson pkg $package_ios --argjson server $server '
   {tests: ($tests | split(" ") | map(select(length > 0))), shards: $shards, devices: $devices,
-   matrix: $matrix, rows: $rows, matrixTests: ($mt | split(" ") | map(select(length > 0))), unit: $unit, packageIOS: $pkg}')
+   matrix: $matrix, rows: $rows, matrixTests: ($mt | split(" ") | map(select(length > 0))), unit: $unit, packageIOS: $pkg, server: $server}')
 
 # A parentless commit of HEAD's tree plus the request, in a throwaway index (the checkout, its
 # index and its branches are untouched).

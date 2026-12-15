@@ -43,9 +43,27 @@ public final class SpringDriver {
     /// cutting to its end.
     private static let longestStep: TimeInterval = 1 / 30
     #if DEBUG
+    /// A single display tick of a running spring. Frame strips and tests read each tick to prove a
+    /// late frame moves the spring by `longestStep` at most.
+    public struct DebugTick: Sendable {
+        public let time: TimeInterval
+        public let springTime: TimeInterval
+        public let springStep: TimeInterval
+        public let value: CGFloat
+        public let previousValue: CGFloat
+        public let capped: Bool
+        public let first: Bool
+    }
+
     /// Frame strips (`-PlainAnimationSpeed`, Debug builds): springs run at this share of their
     /// speed, as the window's Core Animation does.
     public static var debugTimeScale: Double = 1
+
+    /// Frame strips and tests read each tick to prove a late frame moves the spring by
+    /// `longestStep` at most.
+    public static var debugOnTick: (@MainActor (SpringDriver, DebugTick) -> Void)?
+
+    private var lastElapsed: TimeInterval = 0
     #endif
     private var onFrame: ((CGFloat) -> Void)?
     private var completion: (() -> Void)?
@@ -105,6 +123,9 @@ public final class SpringDriver {
         initialVelocity = startVelocity
         startTime = now
         lastTime = now
+        #if DEBUG
+        lastElapsed = 0
+        #endif
         awaitsFirstFrame = fromFirstFrame && link == nil
         showsWholeMotion = fromFirstFrame
         duration = self.spring.settlingDuration(target: target - origin, initialVelocity: startVelocity, epsilon: 0.001)
@@ -135,6 +156,27 @@ public final class SpringDriver {
         target = value
     }
 
+    /// Moves the value to `value` when the frame it is measured from moved: what is drawn stays
+    /// where it is, and a running motion goes on at the same speed and clock.
+    public func shift(to value: CGFloat) {
+        if isRunning {
+            let delta = value - self.value
+            origin += delta
+            target += delta
+            self.value = value
+        } else {
+            self.value = value
+            target = value
+        }
+    }
+
+    /// Advances a running spring by `delta` seconds without a display link, so tests can sample
+    /// and settle frame-driven motion deterministically.
+    @_spi(Testing) public func stepForTesting(by delta: TimeInterval) {
+        guard isRunning else { return }
+        step(to: lastTime + delta)
+    }
+
     private func velocity(at time: TimeInterval) -> CGFloat {
         guard isRunning else { return 0 }
         return spring.velocity(target: target - origin, initialVelocity: initialVelocity, time: time - startTime)
@@ -146,21 +188,65 @@ public final class SpringDriver {
             awaitsFirstFrame = false
             startTime = time
             lastTime = time
+            #if DEBUG
+            lastElapsed = 0
+            let current = value
+            #endif
             onFrame?(value)
+            #if DEBUG
+            Self.debugOnTick?(
+                self,
+                DebugTick(
+                    time: time,
+                    springTime: 0,
+                    springStep: 0,
+                    value: current,
+                    previousValue: current,
+                    capped: false,
+                    first: true
+                )
+            )
+            #endif
             return
         }
         let previousTime = lastTime
+        #if DEBUG
+        let previousValue = value
+        var capped = false
+        #endif
         if showsWholeMotion, time - previousTime > Self.longestStep {
             // A late frame: the spring's clock skips the stall.
             startTime += time - previousTime - Self.longestStep
+            #if DEBUG
+            capped = true
+            #endif
         }
         lastTime = max(time, startTime)
-        var elapsed = lastTime - startTime
         #if DEBUG
-        elapsed *= Self.debugTimeScale
+        let springTime = lastTime - startTime
+        let springStep = springTime - lastElapsed
+        lastElapsed = springTime
+        let elapsed = springTime * Self.debugTimeScale
+        #else
+        let elapsed = lastTime - startTime
         #endif
         guard elapsed < duration else {
+            #if DEBUG
+            finish(
+                at: target,
+                tick: DebugTick(
+                    time: time,
+                    springTime: springTime,
+                    springStep: springStep,
+                    value: target,
+                    previousValue: previousValue,
+                    capped: capped,
+                    first: false
+                )
+            )
+            #else
             finish(at: target)
+            #endif
             return
         }
         let next = origin + spring.value(target: target - origin, initialVelocity: initialVelocity, time: elapsed)
@@ -171,18 +257,62 @@ public final class SpringDriver {
             let frame = max(lastTime - previousTime, Self.shortestFrame)
             let speed = abs(spring.velocity(target: target - origin, initialVelocity: initialVelocity, time: elapsed))
             if speed * frame <= restDistance {
+                #if DEBUG
+                finish(
+                    at: target,
+                    tick: DebugTick(
+                        time: time,
+                        springTime: springTime,
+                        springStep: springStep,
+                        value: target,
+                        previousValue: previousValue,
+                        capped: capped,
+                        first: false
+                    )
+                )
+                #else
                 finish(at: target)
+                #endif
                 return
             }
         }
         value = next
         onFrame?(value)
+        #if DEBUG
+        Self.debugOnTick?(
+            self,
+            DebugTick(
+                time: time,
+                springTime: springTime,
+                springStep: springStep,
+                value: next,
+                previousValue: previousValue,
+                capped: capped,
+                first: false
+            )
+        )
+        #endif
     }
 
     /// The top rate's frame (`frameRateRange`), the shortest interval a rest check assumes.
     private static let shortestFrame: TimeInterval = 1 / 120
 
+    #if DEBUG
+    private func finish(at target: CGFloat, tick: DebugTick? = nil) {
+        let completion = finishFrame(at: target)
+        if let tick {
+            Self.debugOnTick?(self, tick)
+        }
+        completion?()
+    }
+    #else
     private func finish(at target: CGFloat) {
+        let completion = finishFrame(at: target)
+        completion?()
+    }
+    #endif
+
+    private func finishFrame(at target: CGFloat) -> (() -> Void)? {
         endLink()
         value = target
         self.target = target
@@ -191,7 +321,7 @@ public final class SpringDriver {
         self.onFrame = nil
         self.completion = nil
         onFrame?(target)
-        completion?()
+        return completion
     }
 
     private func endLink() {

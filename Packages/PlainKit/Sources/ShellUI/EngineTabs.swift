@@ -43,6 +43,8 @@ final class EngineTabs {
     /// A tab of another window changed its address or title (`AppTabs.pageChanged`), once per
     /// turn of the run loop however many did.
     var onPagesChangedElsewhere: (() -> Void)?
+    /// The saved session came in late (`sessionLoadedLate`), in that turn.
+    var onSessionLoadedLate: (() -> Void)?
     private var pagesChangedElsewhereScheduled = false
 
     func pagesChangedElsewhere() {
@@ -114,6 +116,11 @@ final class EngineTabs {
     /// The scene went away; its window stays in the store for when it comes back.
     func releaseWindow() {
         app.release(windowID)
+    }
+
+    /// Whether a load asked for in this window's engine tab `id` still waits to start.
+    func isLoadWaiting(_ id: TabID) -> Bool {
+        engineTabs[id]?.askedURL != nil
     }
 
     /// Whether this window's engine tab `id` must stay open (media, a download).
@@ -286,7 +293,8 @@ final class EngineTabs {
     /// screen (the rules' `start`), and it is a tab like any other: a card, a row, a neighbour and
     /// one of the "others" (owner, 2026-11-29).
     func isEmpty(_ id: TabID) -> Bool {
-        if let tab = engineTabs[id] { return tab.url == nil && !tab.isLoading && tab.loadError == nil }
+        // A load asked for and still waiting (the saved cookies, a restore) is not nothing.
+        if let tab = engineTabs[id] { return tab.url == nil && tab.askedURL == nil && !tab.isLoading && tab.loadError == nil }
         return store.tabs[id]?.url == nil
     }
 
@@ -410,13 +418,18 @@ final class EngineTabs {
         pool.close(tab, keepingSavedState: false)
     }
 
+    /// Moves the window's selection to `tab`. The lists (strip, sidebar, switcher) draw the
+    /// selection from the store, so a change of it is a change they must hear of; `scheduleChange`
+    /// coalesces per run-loop turn.
     func select(_ tab: Tab, pickingProfile: Bool = false) {
-        guard store.selectedTabID(in: window) != tab.id else { return }
+        let before = store.selectedTabID(in: window)
+        guard before != tab.id else { return }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSelect, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.tabSelect, interval) }
         store.select(tab.id, pickingProfile: pickingProfile)
         checkProfile()
+        if store.selectedTabID(in: window) != before { scheduleChange() }
     }
 
     // MARK: Panes
@@ -737,6 +750,7 @@ final class EngineTabs {
         checkProfile()
         refreshArchiveState()
         scheduleChange()
+        onSessionLoadedLate?()
     }
 
     /// Deletes files no tab row names any more: state files left by a crash between two writes,
@@ -841,7 +855,7 @@ private final class TabWatch {
     private weak var tab: Tab?
     private let changed: (Tab) -> Void
     private var isCancelled = false
-    private var last: (URL?, String, Int)?
+    private var last: (URL?, String, Int, URL?)?
 
     init(_ tab: Tab, changed: @escaping (Tab) -> Void) {
         self.tab = tab
@@ -856,7 +870,7 @@ private final class TabWatch {
     private func track() {
         guard !isCancelled, let tab else { return }
         let value = withObservationTracking {
-            (tab.savedURL, tab.title, tab.thumbnailRevision)
+            (tab.savedURL, tab.title, tab.thumbnailRevision, tab.askedURL)
         } onChange: { [weak self] in
             Task { @MainActor in self?.track() }
         }

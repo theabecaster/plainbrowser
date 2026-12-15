@@ -3,8 +3,9 @@ import BrowserCore
 import FeatureUI
 import Foundation
 import Messages
-import Network
+import MessagesCore
 import Observation
+import PerfSignposts
 import UniformTypeIdentifiers
 
 /// `MessagesService` as the Messages interface reads it (`FeatureUI.MessagesUIModel`): the one
@@ -22,14 +23,79 @@ final class MessagesServiceModel: MessagesUIModel {
     /// The conversations whose history is on screen (or was read): the engine keeps a thread
     /// alive only while something holds it.
     @ObservationIgnored private var threads: [UUID: MessagesThread] = [:]
+    /// Each thread's last window and its bubbles' messages: a screen asks again on every change of
+    /// the model (someone typing, another chat's message), and the window is the same array then,
+    /// so its messages are not made again (chat-send-scroll lane: 4 ms at 3,000, Debug).
+    /// Also each item's message in the items' order (nil: not a bubble), so a window that slid or
+    /// changed converts only the items that are new or changed: they are matched by place, from
+    /// where the last window's first item went, with no hashing (chat-send-scroll lane: a message
+    /// that comes in costs the main thread what it changed, not the 3,000 messages read).
+    @ObservationIgnored private var converted: [UUID: Kept] = [:]
+    /// A window's conversion kept for the next read, with the newest join or leave line in it
+    /// (`members(of:)`) and the latest end of any running countdown in it, found with the
+    /// conversion: off the main actor for a read.
+    private typealias Kept = (
+        items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?, memberChange: String?, runningCountdownEnd: Date?
+    )
+    /// Whether the history last returned holds a hidden message or quote, when known from the read
+    /// (`holdsHidden(in:)`).
+    @ObservationIgnored private var hiddenHint: [UUID: Bool] = [:]
     @ObservationIgnored private let builder = CardBuilder()
     @ObservationIgnored private let defaults: UserDefaults
     /// Members by group, as last read from the engine.
     private var memberLists: [UUID: [ChatMember]] = [:]
     @ObservationIgnored private var memberLoads: Set<UUID> = []
     @ObservationIgnored private var drafts: [UUID: String] = [:]
+    /// Countdowns this account sent in the last day (the sender's cap, chat-timer-plan §14.8 R20),
+    /// read when a conversation opens and after each one sent.
+    private var countdownCounts: [UUID: (hour: Int, day: Int)] = [:]
+    /// Wall-clock end of any non-void countdown currently running in each chat (any sender,
+    /// including this device's own provisional send; owner, 2026-12-14).
+    private var runningCountdownEnds: [UUID: Date] = [:]
+    /// Chats whose `runningCountdownEnds` is the store's answer for the chat as it is now (none
+    /// running included): only until it lands does the loaded window's end stand in.
+    private var countdownStateSettled: Set<UUID> = []
+    /// Moves when a running countdown's expiry timer fires, waking composer observers.
+    private var countdownClockTick = 0
+    /// When the store was last asked for a chat's caps from the composer (at most once a minute).
+    @ObservationIgnored private var countdownCountsAsked: [UUID: Date] = [:]
+    /// Per-chat `messageChangeCount` as of the last countdown-state refresh.
+    @ObservationIgnored private var countdownRefreshChanges: [UUID: Int] = [:]
+    /// Monotonic per-chat generation so an older store read never overwrites a newer optimistic send.
+    @ObservationIgnored private var countdownStateGeneration: [UUID: Int] = [:]
+    /// One-shot per-chat timers that re-evaluate `canStartCountdown(in:)` once a running countdown ends.
+    @ObservationIgnored private var countdownEndTimers: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var countdownEndTimerDates: [UUID: Date] = [:]
+    /// Last expired `runningCountdownEnds` value we already kicked a store refresh for.
+    @ObservationIgnored private var countdownExpiredRefreshed: [UUID: Date] = [:]
     @ObservationIgnored private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     private(set) var failure: ChatFailure?
+
+    #if DEBUG
+    /// Per-adapter counts and main-thread times of message-list reads and whole-history walks
+    /// (`ConversationStateCostTests`).
+    struct ReadsForTests: Equatable {
+        var sameLast = 0
+        var derived = 0
+        var convertedHere = 0
+        var convertMs: Double = 0
+        var hiddenCopies = 0
+        var hiddenCopyMs: Double = 0
+        var memberChangeWalks = 0
+        var memberChangeMs: Double = 0
+        var itemLookups = 0
+        var itemLookupMs: Double = 0
+    }
+    @ObservationIgnored private(set) var readsForTests = ReadsForTests()
+
+    func resetReadsForTests() {
+        readsForTests = ReadsForTests()
+    }
+
+    private nonisolated static func ms(_ duration: Duration) -> Double {
+        Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1000
+    }
+    #endif
 
     /// Where pins lived before they belonged to the account: moved to the account once.
     private static let pinnedKey = "messages.pinned"
@@ -72,6 +138,15 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             row.isReadOnly = summary.isReadOnly
             row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
+            // With the Hide and Unhide made on this phone that the store has not taken yet, so the
+            // chat's other window (its gallery) agrees with this one at once (Codex round 52).
+            var marked = Set(summary.hiddenMessageIDs.compactMap { UUID(uuidString: $0) })
+            let chat = summary.id.lowercased()
+            for (id, ahead) in service.hiddenAhead where ahead.conversationID == chat {
+                guard let message = UUID(uuidString: id) else { continue }
+                if ahead.hidden { marked.insert(message) } else { marked.remove(message) }
+            }
+            row.hiddenMessageIDs = marked
             // A Hide set here that the line may not know of yet: no line until it does, rather
             // than the words the Hide was for (its search reads the same).
             if service.hidesAhead(in: summary.id, published: summary.hidesMedia) { row.preview = "" }
@@ -91,6 +166,9 @@ final class MessagesServiceModel: MessagesUIModel {
             case nil: summary.isReadOnly ? .removed : nil
             }
             row.keyChanged = summary.keyChanged.map(Self.person)
+            row.countdown = summary.runningCountdown.flatMap { c in
+                UUID(uuidString: c.messageID).map { ChatRowCountdown(messageID: $0, start: c.start, end: c.end) }
+            }
             row.hasUnreadMention = summary.kind == .group && summary.unreadMentions > 0
             // Live, from the engine: nobody shows as typing in a chat nothing can be sent in.
             if !summary.isReadOnly, let typing = service.typing[summary.id] { row.typing = typing.map(Self.person) }
@@ -136,8 +214,15 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// Whether this phone has a network at all, for the line above (`MessagesNetwork`).
-    @ObservationIgnored private let network = MessagesNetwork()
+    var joinAvailable: Bool { service.joinAvailability != .none }
+    var pendingJoinIsPad: Bool? { service.account.isReady ? service.pendingJoins.first?.isPad : nil }
+    var setupProblemIsOffline: Bool? { service.setupProblem.map { $0 == .offline } }
+    func refreshJoins() {
+        if service.account.isReady { service.refreshLiveJoins() } else { service.refreshJoinAvailability() }
+    }
+
+    /// Whether this phone has a network at all, for the line above: the app's one watcher.
+    @ObservationIgnored private let network = NetworkPath.shared
 
     /// Set by the shell with the app's state: before the first `setActive(true)` the stream is
     /// off by design, and that is no reason to say "You're offline."
@@ -147,17 +232,50 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func clearFailure() { failure = nil }
 
+    /// Remove My Name from an incoming mention card (comment mentions, design §1.4): Messages
+    /// sends `DELETE /v1/comments/{id}/mention` and, on the server's yes, marks the card, so its
+    /// menu no longer offers it. False on any failure: the menu says so and keeps the item.
+    /// `me`'s account, or the session's while banned (`account` names none then).
+    var removalAccount: UUID {
+        service.sessionAccountID.flatMap { UUID(uuidString: $0) } ?? me.id
+    }
+
+    func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool {
+        do {
+            // `account` is the tap's (`me.id`, read in the menu action's own turn): Messages
+            // sends the request only while it is still the one signed in.
+            try await service.removeMyName(fromComment: comment, as: account.uuidString.lowercased())
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// The conversations on screen: their threads are never let go here.
     @ObservationIgnored private var visible: Set<UUID> = []
 
+    /// How many screens show each conversation now (two windows may show one): the service hears
+    /// visible on the first and invisible (and stopped typing) only when the last leaves.
+    @ObservationIgnored private(set) var screensShowing: [UUID: Int] = [:]
+
     func setVisible(_ visible: Bool, conversation: UUID) {
-        if visible { self.visible.insert(conversation) } else { self.visible.remove(conversation) }
-        service.setVisible(visible, conversationID: Self.string(conversation))
-        // Off screen, nothing is being written here (the engine ends it too).
-        if !visible { service.setTyping(false, conversationID: Self.string(conversation)) }
-        if visible {
+        let before = screensShowing[conversation] ?? 0
+        let screens = max(0, before + (visible ? 1 : -1))
+        screensShowing[conversation] = screens == 0 ? nil : screens
+        if screens > 0 { self.visible.insert(conversation) } else { self.visible.remove(conversation) }
+        if visible, before == 0 {
+            service.setVisible(true, conversationID: Self.string(conversation))
             service.markRead(Self.string(conversation))
             loadMembers(of: conversation)
+            refreshCountdownStartState(for: conversation)
+        } else if !visible, before > 0, screens == 0 {
+            service.setVisible(false, conversationID: Self.string(conversation))
+            // Off screen, nothing is being written here (the engine ends it too).
+            service.setTyping(false, conversationID: Self.string(conversation))
+            countdownEndTimers.removeValue(forKey: conversation)?.cancel()
+            countdownEndTimerDates.removeValue(forKey: conversation)
+            // A store read still on its way for this chat must not set the timer again offscreen.
+            countdownStateGeneration[conversation, default: 0] += 1
         }
     }
 
@@ -168,6 +286,8 @@ final class MessagesServiceModel: MessagesUIModel {
     private func thread(_ conversation: UUID) -> MessagesThread {
         if let thread = threads[conversation] { return thread }
         let thread = service.thread(for: Self.string(conversation))
+        // Each read's bubbles' messages are made off the main actor, from the last read's.
+        thread.derive = { items, last in Self.derive(items, last: last) }
         // A few are kept: the one on screen, and the ones a post tab's Back returns to. One a
         // send is being watched in stays (`holdThreads`).
         if threads.count >= 4, let other = threads.keys.first(where: { held[$0] == nil }) { threads[other] = nil }
@@ -199,14 +319,60 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func messages(in conversation: UUID) -> [ChatMessage] {
-        let messages = thread(conversation).messages.compactMap(Self.message)
+        let thread = self.thread(conversation)
+        let items = thread.messages
+        let messages: [ChatMessage]
+        let anyHidden: Bool?
+        // By storage, never by walking the items: the same array as last time, or the one the
+        // read made its messages for off the main actor, is found in a step.
+        if let last = converted[conversation], sameStorage(last.items, items) {
+            #if DEBUG
+            readsForTests.sameLast += 1
+            #endif
+            messages = last.messages
+            anyHidden = last.anyHidden
+        } else if let derived = thread.derived, sameStorage(derived.items, items), let made = derived.output as? Converted {
+            #if DEBUG
+            readsForTests.derived += 1
+            #endif
+            messages = made.messages
+            anyHidden = made.anyHidden
+            keepConverted((items, made.messages, made.each, made.anyHidden, made.memberChange, made.runningCountdownEnd), for: conversation)
+        } else {
+            // Changed here on the main actor (a send's bubble before the store has it, the cut
+            // back to one page): made here, from the last.
+            #if DEBUG
+            let started = ContinuousClock.now
+            #endif
+            let each = Self.convert(items, reusing: converted[conversation].map { ($0.items, $0.each) })
+            messages = each.compactMap(\.self)
+            anyHidden = nil
+            keepConverted(
+                (items, messages, each, nil, Self.memberChange(items), converted[conversation]?.runningCountdownEnd),
+                for: conversation
+            )
+            #if DEBUG
+            readsForTests.convertedHere += 1
+            readsForTests.convertMs += Self.ms(ContinuousClock.now - started)
+            #endif
+        }
         let chat = Self.string(conversation)
-        let marks = service.hiddenAhead
+        // Only this conversation's marks: a Hide waiting in another chat never sends this one's
+        // whole history through the copy below (Codex review on c18035c3d).
+        let marks = service.hiddenAhead.filter { $0.value.conversationID == chat }
         // Hide Media set here, until every publication has it: a quote of a message outside the
         // loaded window holds back, as its target can't be judged (the conversation judges the
         // loaded ones, `HiddenVisit.apply`).
         let quotesAhead = service.hidesMediaAhead[chat] == true
+        hiddenHint[conversation] = marks.isEmpty && !quotesAhead ? anyHidden : nil
         guard !marks.isEmpty || quotesAhead else { return messages }
+        #if DEBUG
+        let copyStarted = ContinuousClock.now
+        defer {
+            readsForTests.hiddenCopies += 1
+            readsForTests.hiddenCopyMs += Self.ms(ContinuousClock.now - copyStarted)
+        }
+        #endif
         let loaded = quotesAhead ? Set(messages.map(\.id)) : []
         return messages.map { message in
             var message = message
@@ -220,8 +386,107 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
 
+    /// The conversion kept for the next read. The one it replaces, and those of threads no longer
+    /// kept, are as long as their histories: they are let go off the main actor, so a message
+    /// coming in never frees a history's worth of messages on it (Codex review on 3ed2fb811).
+    private func keepConverted(_ entry: Kept, for conversation: UUID) {
+        var gone = [Kept]()
+        for key in Array(converted.keys) where threads[key] == nil {
+            if let old = converted.removeValue(forKey: key) { gone.append(old) }
+        }
+        if let old = converted.updateValue(entry, forKey: conversation) { gone.append(old) }
+        if !gone.isEmpty { releaseOffMain(gone) }
+    }
+
+    /// A window's bubbles' messages, and each item's (nil: not a bubble), made off the main actor
+    /// with the thread's read (`MessagesThread.derive`).
+    nonisolated struct Converted: Sendable {
+        let messages: [ChatMessage]
+        let each: [ChatMessage?]
+        /// A hidden message or a hidden quote among them (`HiddenVisit.touches`).
+        let anyHidden: Bool
+        /// The newest join or leave line's id (`members(of:)`).
+        let memberChange: String?
+        /// Latest wall-clock end of any `.running` countdown in this window (`canStartCountdown(in:)`).
+        let runningCountdownEnd: Date?
+    }
+
+    /// Latest wall-clock end of any `.running` countdown in a window.
+    nonisolated static func runningCountdownEnd(in messages: [ChatMessage]) -> Date? {
+        var latest: Date?
+        for m in messages {
+            // A send the server refused never started a countdown anywhere.
+            guard let c = m.countdown, c.phase == .running, m.delivery != .failed else { continue }
+            if latest.map({ c.end > $0 }) ?? true { latest = c.end }
+        }
+        return latest
+    }
+
+    /// The newest join or leave line in a window, from its end.
+    nonisolated static func memberChange(_ items: [MessageItem]) -> String? {
+        items.last { item in
+            if case .notice(let notice) = item.content {
+                switch notice {
+                case .added, .removed, .left, .created: return true
+                case .renamed, .photoChanged, .keyChanged: return false
+                }
+            }
+            return false
+        }?.id
+    }
+
+    nonisolated static func derive(_ items: [MessageItem], last: MessagesThread.Derived?) -> any Sendable {
+        let previous = last.flatMap { last in (last.output as? Converted).map { (items: last.items, each: $0.each) } }
+        let each = convert(items, reusing: previous)
+        let messages = each.compactMap(\.self)
+        return Converted(
+            messages: messages, each: each, anyHidden: messages.contains { $0.isHidden || $0.quote?.isHidden == true },
+            memberChange: memberChange(items), runningCountdownEnd: runningCountdownEnd(in: messages)
+        )
+    }
+
+    /// Each item's message, the last window's reused where its item is the same in the same place
+    /// (the window slid by however many left at the top, or grew above or below).
+    nonisolated static func convert(_ items: [MessageItem], reusing last: (items: [MessageItem], each: [ChatMessage?])?) -> [ChatMessage?] {
+        guard let last, let first = items.first else { return items.map(message) }
+        // Where the new first item stood in the last window (it slid by that many), or where the
+        // last first item stands now (pages came in above).
+        // Where it would stand if the window was cut back to its newest messages (the cut to one
+        // page) is looked at first, in a step: the cut is converted on the main actor, and a
+        // search from the top would walk the pages let go (class A of the chat-send-scroll lane).
+        var shift = 0
+        let cut = last.items.count - items.count
+        if cut > 0, last.items[cut].id == first.id {
+            shift = cut
+        } else if let index = last.items.firstIndex(where: { $0.id == first.id }) {
+            shift = index
+        } else if let lastFirst = last.items.first, let index = items.firstIndex(where: { $0.id == lastFirst.id }) {
+            shift = -index
+        }
+        return items.indices.map { index in
+            let old = index + shift
+            if last.items.indices.contains(old), last.items[old] == items[index] { return last.each[old] }
+            return message(items[index])
+        }
+    }
+
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }
+    /// The thread is shared by every screen on the conversation, on screen or not: one at its
+    /// newest message never cuts the pages another shows (`MessagesThread` leases; Codex reviews
+    /// on c18035c3d and 7e097947e).
+    func dropEarlier(in conversation: UUID, screen: UUID) {
+        threads[conversation]?.dropEarlier(lease: screen)
+    }
+
+    func setLease(in conversation: UUID, screen: UUID, anchors: [UUID]) {
+        threads[conversation]?.setLease(screen, anchors: anchors.map(Self.string))
+    }
+
+    func endLease(in conversation: UUID, screen: UUID) {
+        threads[conversation]?.endLease(screen)
+    }
+    func holdsHidden(in conversation: UUID) -> Bool? { hiddenHint[conversation] }
 
     /// What was last read. The list is read again whenever the group's row changed since (a
     /// join, a leave, a swap of one member for another at the same size, an admin change, a
@@ -231,16 +496,26 @@ final class MessagesServiceModel: MessagesUIModel {
         let cached = memberLists[conversation]
         let row = service.conversations.first { $0.id == Self.string(conversation) }
         // The newest join or leave line of the history on screen: a swap of one member for
-        // another leaves the row's size alone, but adds these lines.
-        let change = threads[conversation]?.messages.last { item in
-            if case .notice(let notice) = item.content {
-                switch notice {
-                case .added, .removed, .left, .created: return true
-                case .renamed, .photoChanged, .keyChanged: return false
-                }
+        // another leaves the row's size alone, but adds these lines. Found with the window's
+        // conversion (off the main actor for a read), so a message coming in never walks a long
+        // history here (Codex review on d01f5bc30).
+        let change: String?
+        if let items = threads[conversation]?.messages {
+            if let kept = converted[conversation], sameStorage(kept.items, items) {
+                change = kept.memberChange
+            } else {
+                #if DEBUG
+                let started = ContinuousClock.now
+                #endif
+                change = Self.memberChange(items)
+                #if DEBUG
+                readsForTests.memberChangeWalks += 1
+                readsForTests.memberChangeMs += Self.ms(ContinuousClock.now - started)
+                #endif
             }
-            return false
-        }?.id
+        } else {
+            change = nil
+        }
         let mark = row.map { MemberMark($0, change: change) }
         if cached == nil || (mark != nil && memberMarks[conversation] != mark) {
             if let mark { memberMarks[conversation] = mark }
@@ -335,6 +610,145 @@ final class MessagesServiceModel: MessagesUIModel {
         return UUID(uuidString: id) ?? UUID()
     }
 
+    func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
+        _ = thread(conversation)
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownSend, "\(countdown / 60)")
+        let outgoing = OutgoingMessage(
+            text: text,
+            card: card.map {
+                MessageCard(
+                    url: $0.url, title: $0.title, caption: $0.caption, authorName: $0.authorName, handle: $0.handle,
+                    isVideo: $0.isVideo, durationSeconds: $0.durationSeconds, imageAspect: $0.imageAspect
+                )
+            },
+            cardImage: card?.imageData, replyTo: replyingTo.map(Self.string), mentions: mentions.map(Self.outgoing),
+            countdown: OutgoingCountdown(durationS: countdown, words: CountdownWording.duration(countdown), emptyText: CountdownWording.emptyText(countdown))
+        )
+        let id = service.send(outgoing, in: Self.string(conversation))
+        let counts = countdownCounts[conversation] ?? (0, 0)
+        countdownCounts[conversation] = (counts.hour + 1, counts.day + 1)
+        // Block starting another countdown in this chat right away while this provisional one runs
+        // (owner, 2026-12-14); the engine's acked server end refines it once stored.
+        let optimisticEnd = Date().addingTimeInterval(TimeInterval(countdown))
+        countdownStateGeneration[conversation, default: 0] += 1
+        runningCountdownEnds[conversation] = optimisticEnd
+        countdownStateSettled.insert(conversation)
+        scheduleCountdownEndTimer(for: conversation, end: optimisticEnd)
+        return UUID(uuidString: id) ?? UUID()
+    }
+
+    /// Refreshes this chat's countdown start state (the sender's hourly/daily caps and whether
+    /// any non-void countdown is running now by server time) off the main thread.
+    private func refreshCountdownStartState(for conversation: UUID) {
+        let chat = Self.string(conversation)
+        countdownRefreshChanges[conversation] = service.messageChangeCount(for: chat)
+        countdownStateSettled.remove(conversation)
+        let generation = (countdownStateGeneration[conversation] ?? 0) + 1
+        countdownStateGeneration[conversation] = generation
+        Task { [weak self] in
+            guard let self else { return }
+            let freshCounts = await self.service.ownCountdownCounts(conversationID: chat)
+            let freshEnd = await self.service.runningCountdownEnd(conversationID: chat)
+            guard self.countdownStateGeneration[conversation] == generation else { return }
+            if self.countdownCounts[conversation].map({ $0 != freshCounts }) ?? true {
+                self.countdownCounts[conversation] = freshCounts
+            }
+            let liveEnd = freshEnd.flatMap { $0 > Date() ? $0 : nil }
+            if self.runningCountdownEnds[conversation] != liveEnd {
+                self.runningCountdownEnds[conversation] = liveEnd
+            }
+            self.countdownStateSettled.insert(conversation)
+            self.scheduleCountdownEndTimer(for: conversation, end: liveEnd)
+        }
+    }
+
+    /// Re-evaluates `canStartCountdown(in:)` right when a running countdown expires, so Hold Send
+    /// and `+ › Countdown` return without waiting for another message.
+    private func scheduleCountdownEndTimer(for conversation: UUID, end: Date?) {
+        countdownEndTimers.removeValue(forKey: conversation)?.cancel()
+        countdownEndTimerDates.removeValue(forKey: conversation)
+        guard let end, end > Date() else { return }
+        countdownEndTimerDates[conversation] = end
+        let delay = max(0.05, end.timeIntervalSinceNow + 0.05)
+        countdownEndTimers[conversation] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.countdownEndTimers.removeValue(forKey: conversation)
+            self.countdownEndTimerDates.removeValue(forKey: conversation)
+            if let current = self.runningCountdownEnds[conversation], current <= Date() {
+                self.runningCountdownEnds[conversation] = nil
+            }
+            self.countdownClockTick &+= 1
+            self.refreshCountdownStartState(for: conversation)
+        }
+    }
+
+    /// Whether a new countdown can start in `conversation`: no non-void countdown is running in
+    /// this chat now by server time (any sender, including this device's own provisional send;
+    /// owner, 2026-12-14), and the sender's caps (chat-timer-plan §14.8 R20: 4 an hour in this
+    /// chat, 12 a day across chats) have room.
+    func canStartCountdown(in conversation: UUID) -> Bool {
+        _ = countdownClockTick
+        let now = Date()
+        let chat = Self.string(conversation)
+        let changeCount = service.messageChangeCount(for: chat)
+        if countdownRefreshChanges[conversation] != changeCount {
+            refreshCountdownStartState(for: conversation)
+        }
+        // Check both the store-backed running end (covers off-page countdowns and optimistic own
+        // sends) and the loaded thread's latest derived window (instant when a peer's countdown
+        // arrives before the store refresh completes).
+        let derivedEnd = (threads[conversation]?.derived?.output as? Converted)?.runningCountdownEnd
+            ?? converted[conversation]?.runningCountdownEnd
+        let storedEnd = runningCountdownEnds[conversation]
+        // The store's answer, by the exact server offset, decides once it is in; the loaded
+        // window's (display clock, 2 s tolerance) only covers the moment before that read lands.
+        let activeEnd: Date? = countdownStateSettled.contains(conversation) ? storedEnd : (storedEnd ?? derivedEnd)
+        if let activeEnd, activeEnd > now {
+            if countdownEndTimerDates[conversation] != activeEnd {
+                scheduleCountdownEndTimer(for: conversation, end: activeEnd)
+            }
+            return false
+        }
+        if let storedEnd, storedEnd <= now, countdownExpiredRefreshed[conversation] != storedEnd {
+            countdownExpiredRefreshed[conversation] = storedEnd
+            refreshCountdownStartState(for: conversation)
+        }
+        let counts = countdownCounts[conversation] ?? (0, 0)
+        // At the cap, ask the store again (the hour may have passed, code review B2 #16); the
+        // next look at the composer sees the answer.
+        if counts.hour >= MessagesRules.countdownsPerHour || counts.day >= FixedChoices.messagesCountdownsPerDay,
+           now.timeIntervalSince(countdownCountsAsked[conversation] ?? .distantPast) > 60 {
+            countdownCountsAsked[conversation] = now
+            refreshCountdownStartState(for: conversation)
+        }
+        return counts.hour < MessagesRules.countdownsPerHour && counts.day < FixedChoices.messagesCountdownsPerDay
+    }
+
+    func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
+        guard let item = item(message, in: conversation) else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "bubble")
+        run { try await self.service.answerCountdown(answer, to: item) }
+    }
+
+    func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {
+        guard let item = item(message, in: conversation) else { return }
+        switch change {
+        case .extend:
+            Signposts.signposter.emitEvent(Signposts.messagesCountdownExtend)
+            run {
+                try await self.service.changeCountdown(.extend, of: item, words: CountdownWording.addedFive)
+                self.refreshCountdownStartState(for: conversation)
+            }
+        case .cancel:
+            Signposts.signposter.emitEvent(Signposts.messagesCountdownCancel)
+            run {
+                try await self.service.changeCountdown(.cancel, of: item, words: CountdownWording.cancelled)
+                self.refreshCountdownStartState(for: conversation)
+            }
+        }
+    }
+
     /// Photos and videos go as one message (the text its caption); each document as its own
     /// message, the text with the first one when there are no photos.
     @discardableResult
@@ -385,7 +799,14 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     private func item(_ message: UUID, in conversation: UUID) -> MessageItem? {
-        thread(conversation).message(Self.string(message))
+        #if DEBUG
+        let started = ContinuousClock.now
+        defer {
+            readsForTests.itemLookups += 1
+            readsForTests.itemLookupMs += Self.ms(ContinuousClock.now - started)
+        }
+        #endif
+        return thread(conversation).message(Self.string(message))
     }
 
     func retry(_ message: UUID, in conversation: UUID) {
@@ -393,7 +814,18 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func discard(_ message: UUID, in conversation: UUID) {
-        if let item = item(message, in: conversation) { service.deleteLocally(item) }
+        if let item = item(message, in: conversation) {
+            service.deleteLocally(item)
+            refreshCountdownStartState(for: conversation)
+        }
+    }
+
+    /// By its ids (an older gallery item is not in the loaded thread): the durable path, its
+    /// deletion record going to the account's other phones (offline, at the next upload).
+    func deleteForMe(_ message: UUID, in conversation: UUID, as account: UUID) async -> Bool {
+        await service.deleteForMe(
+            messageID: Self.string(message), conversationID: Self.string(conversation), account: account.uuidString.lowercased()
+        )
     }
 
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
@@ -414,8 +846,19 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func unsend(_ message: UUID, in conversation: UUID) {
-        guard let item = item(message, in: conversation) else { return }
-        run { try await self.service.unsend(item) }
+        guard let item = item(message, in: conversation) else {
+            // Not in the loaded thread (the gallery's older items): by its ids.
+            let id = Self.string(message), chat = Self.string(conversation)
+            run {
+                try await self.service.unsend(messageID: id, conversationID: chat)
+                self.refreshCountdownStartState(for: conversation)
+            }
+            return
+        }
+        run {
+            try await self.service.unsend(item)
+            self.refreshCountdownStartState(for: conversation)
+        }
     }
 
     /// Runs an action that may be refused, and says so once when it is.
@@ -590,6 +1033,27 @@ final class MessagesServiceModel: MessagesUIModel {
         message.seenBy = item.seenBy.map(person)
         message.editHistory = item.editHistory
         message.isHidden = item.isHidden
+        if let c = item.countdown {
+            let phase: ChatCountdown.Phase = switch c.phase {
+            case .running: .running
+            case .ended: .ended
+            case .cancelled: .cancelled
+            case .replaced: .replaced
+            }
+            let span = TimeInterval(c.durationS + c.extensions * Int(MessagesRules.countdownExtendSeconds))
+            message.countdown = ChatCountdown(
+                key: c.key, phase: phase, start: c.end.addingTimeInterval(-span), end: c.end, extensions: c.extensions,
+                answers: c.answers.map { .init(person: person($0.person), answer: $0.answer) }, myAnswer: c.myAnswer, isMine: c.isMine,
+                nudgeHandles: c.nudgeHandles
+            )
+        }
+        // A countdown's +5 or cancel: a centered line, as every new build draws it (chat-timer-plan §5.1).
+        if let change = item.countdownChange {
+            message.kind = .notice
+            let who = item.sender.isMe ? String(localized: "You") : sender.name
+            message.text = change == .extend ? String(localized: "\(who) added 5 min") : String(localized: "\(who) cancelled the countdown")
+            return message
+        }
         message.mentions = item.mentions.compactMap { m in
             UUID(uuidString: m.accountID).map {
                 ChatMention(
@@ -611,6 +1075,13 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             message.cardImageFile = card.imageFile
             message.cardThumb = card.imageThumb
+            // A mention card: the engine set `commentMention` only where the recipient rules hold
+            // (comment mentions, design §2.1: a DM, accepted, not a request, the sender not
+            // blocked; a `url` naming a comment; `mention` an object). Its menu then offers Remove
+            // My Name until it went through.
+            if let mention = card.commentMention, let named = SiteCommentLink.target(of: card.url) {
+                message.commentMention = ChatCommentMention(comment: named.comment, nameRemoved: mention.nameRemoved)
+            }
         case .media(let items, let text):
             message.text = text ?? ""
             message.media = items.map { media(item.id, $0) }
@@ -693,29 +1164,5 @@ final class MessagesServiceModel: MessagesUIModel {
                 : (change.isDevicesOnly ? String(localized: "You accepted \(who)'s devices.") : String(localized: "You accepted \(who)'s new key."))
         }
     }
-}
-/// The phone's network path, followed for Messages' connection line: "You're offline." only when
-/// there is no network; with one, a gone connection means the server can't be reached.
-@Observable
-@MainActor
-final class MessagesNetwork {
-    enum State { case unknown, online, offline, cellularOff }
-    private(set) var state = State.unknown
-    @ObservationIgnored private let monitor = NWPathMonitor()
-
-    init() {
-        // On a queue of its own: the handler is @Sendable and hops to the main actor.
-        monitor.pathUpdateHandler = { @Sendable [weak self] path in
-            let state: State = path.status == .satisfied ? .online
-                : path.unsatisfiedReason == .cellularDenied ? .cellularOff : .offline
-            Task { @MainActor in
-                guard let self, self.state != state else { return }
-                self.state = state
-            }
-        }
-        monitor.start(queue: DispatchQueue(label: "Plain.Messages.path", qos: .utility))
-    }
-
-    isolated deinit { monitor.cancel() }
 }
 #endif

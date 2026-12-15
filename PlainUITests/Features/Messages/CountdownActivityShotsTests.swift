@@ -1,0 +1,106 @@
+#if DEBUG
+import XCTest
+
+/// Design proof for the countdown Live Activity (countdown-activity-v2): every presentation the
+/// system shows (Lock Screen, compact, minimal, expanded) in light and dark, from cards the probe
+/// starts with real-looking records (`-PlainActivityProbe show`). Screenshots only; the lead reads
+/// them. On the iPhone Duo's outer screen the island is narrow (`isDynamicIslandLimitedInWidth`).
+@MainActor
+final class CountdownActivityShotsTests: XCTestCase {
+    override func setUp() async throws {
+        continueAfterFailure = true
+        // Five looks, four shots each: past the plan's default allowance, never a hang.
+        executionTimeAllowance = 600
+    }
+
+    func testEveryPresentationLight() throws { try presentations(in: [.light]) }
+
+    func testEveryPresentationDark() throws { try presentations(in: [.dark]) }
+
+    private func presentations(in appearances: [XCUIDevice.Appearance]) throws {
+        // A design capture (minutes of screenshots): on request only, as the other captures.
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone).
+        let styles = ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
+            ?? ["answer", "mine", "alone", "long", "now", "two"]
+        for appearance in appearances {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            for style in styles {
+                let app = show(style)
+                // Away from Plain (its own card hides in the island while it is in front).
+                let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+                springboard.activate()
+                // The island takes the card a moment after Plain leaves.
+                settle(4)
+                shot("\(style)-\(mode)-island")
+                // The expanded island: a long press on it, near the top centre.
+                // On a wide, short screen (the Duo's outer one) the island stands upright at the
+                // top right; elsewhere it lies at the top centre.
+                let frame = springboard.frame
+                let upright = frame.width / max(frame.height, 1) > 0.6
+                let island = upright ? CGVector(dx: 0.9, dy: 0.12) : CGVector(dx: 0.5, dy: 0.03)
+                springboard.coordinate(withNormalizedOffset: island).press(forDuration: 1.2)
+                settle(1.5)
+                shot("\(style)-\(mode)-expanded")
+                XCUIDevice.shared.press(.home)
+                settle(1)
+                // The Lock Screen's card, seen in the cover sheet pulled down from the top: the
+                // same view, without locking the phone (a locked test phone ends the run).
+                let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.002))
+                top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
+                // The cover sheet draws its cards a moment after it lands (longer on a device).
+                settle(5)
+                // The system's first-card question sits under the card until answered.
+                // Answering it plays the system's own highlight on the card: let it settle.
+                for title in ["Always Allow", "Allow"] where springboard.buttons[title].firstMatch.exists {
+                    springboard.buttons[title].firstMatch.tap()
+                    settle(4)
+                }
+                shot("\(style)-\(mode)-lock")
+                let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
+                bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+                settle(1.5)
+                app.terminate()
+            }
+        }
+        XCUIDevice.shared.appearance = .light
+        _ = phase("end")
+    }
+
+    // MARK: Helpers
+
+    private func show(_ style: String) -> XCUIApplication {
+        let app = phase("show", extra: ["-PlainActivityProbeStyle", style])
+        let text = app.staticTexts["activity.probe"].firstMatch.label
+        let cards = style == "two" ? 2 : 1
+        XCTAssertTrue(text.contains("style=\(style) started=\(cards) live=\(cards) done"), "probe show \(style): \(text)")
+        return app
+    }
+
+    @discardableResult
+    private func phase(_ phase: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainActivityProbe", phase] + extra
+        app.launch()
+        let label = app.staticTexts["activity.probe"].firstMatch
+        XCTAssertTrue(label.waitFor(timeout: 30), "probe label for \(phase)")
+        let done = NSPredicate { _, _ in label.exists && label.label.hasSuffix(" done") }
+        let finished = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 30)
+        XCTAssertEqual(finished, .completed, "probe \(phase) did not finish")
+        return app
+    }
+
+    /// Lets the system draw the card (no event to wait for outside the app's process).
+    private func settle(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+#endif

@@ -39,6 +39,13 @@ extension ControlRules {
     /// the button with it.
     public var messagesButton: ControlVisibility { state.offersMessages ? .shown : .hidden }
 
+    /// The search sheet's Messages button (owner, 2026-12-13: the keyboard covers the bar on an
+    /// empty tab, so Messages would be unreachable): sits at the open field's trailing end while
+    /// editing on an empty tab, wherever the app has Messages.
+    public var messagesInSearch: ControlVisibility {
+        state.offersMessages && state.isEditing && state.hasTab && !state.hasPage ? .shown : .hidden
+    }
+
     /// The button's face: selected while Messages is on screen (the side pane's section, or its
     /// full-screen surface beside the Duo's vertical bar). A tap then goes back to the page.
     public var messagesButtonSelected: Bool { state.isMessagesInPane || state.isMessagesSurfaceOpen }

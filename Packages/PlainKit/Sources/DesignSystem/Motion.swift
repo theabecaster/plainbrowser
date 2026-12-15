@@ -18,11 +18,6 @@ public enum Motion {
     public static let searchSheet = Spring(duration: 0.28, bounce: 0)
     /// Small state changes: a row highlight, an armed indicator.
     public static let quick = Animation.snappy(duration: 0.15)
-    /// A strip tab's content leaving ahead of its shape: a tab closed fades its title, tile and
-    /// plate out in this time while its width narrows in the list's update (about 0.3 s), so it
-    /// never shows as a cramped outlined remnant (design review). Linear, about a third of the
-    /// move.
-    public static let tabContentLeave: TimeInterval = 0.1
     /// The private cover and the locked screen leaving once the private tabs may show: a short
     /// fade, no movement, so the page appears where it was (Safari's blur clears the same way).
     public static let privateUncover = Animation.easeOut(duration: 0.25)
@@ -138,7 +133,11 @@ public enum Motion {
     /// The sidebar springing to Hidden, Rail or Expanded (M3): the tab switch's spring, with bounce
     /// only when a flick released it.
     public static func sidebarSettle(flicked: Bool) -> Animation {
-        .spring(duration: 0.35, bounce: flicked ? 0.12 : 0)
+        .spring(sidebarSettleSpring(flicked: flicked))
+    }
+    /// The sidebar and side pane's settle as a `Spring`, for frame-driven and Core Animation springs.
+    public static func sidebarSettleSpring(flicked: Bool) -> Spring {
+        Spring(duration: 0.35, bounce: flicked ? 0.12 : 0)
     }
     /// The sidebar's edge under the finger: tracks 1:1 and hands its velocity to the settle.
     public static let sidebarTrack = Animation.interactiveSpring
@@ -216,8 +215,53 @@ public enum Motion {
             UIView.performWithoutAnimation(changes)
             completion?()
         } else {
+            #if DEBUG
+            // Frame strips and still-finger tests (`-PlainAnimationSpeed`): UIKit steps a SwiftUI
+            // animation on its own clock, which the window layer's speed does not slow (a send's
+            // rise was over 1.5 s after the tap at a tenth of the speed, at 9cefa5801).
+            let animation = SpringDriver.debugTimeScale == 1 ? animation : animation.speed(SpringDriver.debugTimeScale)
+            #endif
             UIView.animate(animation, changes: changes, completion: completion)
         }
+    }
+
+    /// Runs `changes` on `spring` as a Core Animation spring (`UIView.animate(springDuration:bounce:)`,
+    /// the same curve): the render server draws every frame of it at the screen's rate from the
+    /// commit, where UIKit steps a SwiftUI `Animation` itself on the main thread (60 Hz on a 120 Hz
+    /// phone for about its first second: docs/research/tab-gallery-feel.md). For a tap's move. It
+    /// starts from what is on screen and lets touches through. Reduce Motion: as `animate`.
+    public static func animate(
+        spring: Spring,
+        crossfading view: UIView? = nil,
+        changes: @escaping () -> Void,
+        completion: (() -> Void)? = nil
+    ) {
+        if prefersCrossfade, let view {
+            crossfade(view, changes: changes, completion: completion)
+        } else if prefersCrossfade {
+            UIView.performWithoutAnimation(changes)
+            completion?()
+        } else {
+            UIView.animate(
+                springDuration: spring.duration, bounce: spring.bounce, initialSpringVelocity: 0, delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction], animations: changes, completion: { _ in completion?() }
+            )
+        }
+    }
+
+    /// When a move on `spring` from rest (`animate(spring:)`) first covers `fraction` of its way,
+    /// in seconds from its start: a part that must wait for a moving edge to pass it starts then.
+    /// 0 or less: at once; 1 or more: the spring's settling duration.
+    public static func time(of spring: Spring, toReach fraction: Double) -> TimeInterval {
+        guard fraction > 0 else { return 0 }
+        var low = 0.0, high = spring.settlingDuration
+        guard fraction < 1 else { return high }
+        // Bisection: a spring with no bounce never goes back, so the first crossing is the only one.
+        for _ in 0..<30 {
+            let mid = (low + high) / 2
+            if spring.value(target: 1.0, time: mid) < fraction { low = mid } else { high = mid }
+        }
+        return high
     }
 
     /// A change of mode (into private or out of it): the whole screen turns Night to paper or
@@ -252,6 +296,29 @@ public enum Motion {
             animations: changes,
             completion: { _ in completion?() }
         )
+    }
+
+    #if DEBUG
+    /// `-PlainTabCloseAfter <seconds>`: Debug builds only; delays user tab-close actions for the
+    /// tab-close frame strips.
+    private static let debugTabCloseAfter: TimeInterval? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainTabCloseAfter"), index + 1 < arguments.count,
+              let value = Double(arguments[index + 1]), value > 0 else { return nil }
+        return value
+    }()
+    #endif
+
+    /// Debug only, for the tab-close frame strips: XCUITest's tap waits for the app to go idle, so
+    /// the close must start after the tap returns.
+    public static func afterDebugCloseDelay(_ action: @escaping @MainActor () -> Void) {
+        #if DEBUG
+        if let delay = debugTabCloseAfter {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { action() }
+            return
+        }
+        #endif
+        action()
     }
 }
 #endif

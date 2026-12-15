@@ -113,6 +113,33 @@ final class TabSearchTests: XCTestCase {
         XCTAssertEqual(cardCount(app), 2, "no tab was added")
     }
 
+    /// Typing an already-open page's address in a fresh New Tab and picking "Switch to Tab" shows
+    /// that page, closes the untouched empty tab, and moves the switcher's selection to it.
+    func testSwitchToAnOpenTabFromANewTabMovesTheSelection() throws {
+        let app = try launch()
+        go(app, to: "/a", heading: "Page A")
+        tabsMenu(app, pick: "New Tab")
+        let searchField = field(app)
+        let focused = NSPredicate { _, _ in searchField.exists && searchField.hasKeyboardFocus }
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: focused, object: nil)], timeout: 3), .completed,
+                       "the new tab's field has the keyboard")
+        searchField.waitForStableFrame()
+        searchField.typeText(server.address("/a"))
+        let row = app.buttons["suggestion.tab.0"]
+        XCTAssertTrue(row.waitFor(timeout: 3), "a Switch to Tab row shows")
+        XCTAssertEqual(row.label, "Plain Test A")
+        XCTAssertTrue((row.value as? String)?.hasPrefix("Switch to Tab") == true)
+        mark("switch row tap")
+        row.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 5), "page A's tab shows")
+        let gallery = openGallery(app)
+        XCTAssertEqual(cardCount(app), 1, "the empty New Tab closed")
+        let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Plain Test A")).firstMatch
+        XCTAssertTrue(card.waitFor(timeout: 3), "page A's card shows")
+        XCTAssertTrue(card.isSelected, "page A's card is selected")
+    }
+
     /// Private tabs never show in a regular field, and a private field offers only private tabs.
     func testPrivateAndRegularTabsNeverMeetInTheAddressBar() throws {
         let app = try launch()

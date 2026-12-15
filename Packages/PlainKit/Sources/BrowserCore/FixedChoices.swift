@@ -49,6 +49,12 @@ public enum FixedChoices {
     public static let motionFollowsReduceMotion = true
     /// Page zoom and desktop/mobile site are remembered per site, automatically.
     public static let perSiteChoicesRemembered = true
+    /// A seal error CryptoKit cannot explain when preparing Messages' `history_out` leftovers for
+    /// Sign Out is retried at the next activations in case it was passing, but a row that fails the
+    /// same way this many activations in a row will not seal, and Sign Out must not wait forever on
+    /// a row that can never be sent; it is then dropped like any unsendable row with a content-free
+    /// log line.
+    public static let unsendableHistoryRowSealAttempts = 3
 
     // MARK: Haptics (docs/ui-reference.md, "Haptics"; docs/research/haptics.md)
 
@@ -572,6 +578,17 @@ public enum FixedChoices {
     /// scroll or touch, checked at most this many milliseconds apart (and once more after a
     /// burst): a few microseconds of work twice a second at most, back before a line is read.
     public static let darkPagesSheetCheckInterval = 500
+    /// Cached CSS value rewrites kept per page (`scanCache` for plain values and `varScanCache`
+    /// for values with `var()`, cleared when `kindsVersion` advances or the cap is reached). Sites
+    /// repeat the same few hundred colors and tokens across tens of thousands of rules; 20,000
+    /// covers large style sheets without letting dynamic pages grow memory without bound.
+    public static let darkPagesScanCacheLimit = 20_000
+    /// Longest CSS value (UTF-16 code units) and most unknown variable names a `var()` scan cache
+    /// entry may retain. Only outermost `var()` scans under both limits are cached, keeping
+    /// per-entry memory bounded and preventing deeply nested fallbacks from retaining quadratic
+    /// copies.
+    public static let darkPagesVarScanCacheMaxLength = 512
+    public static let darkPagesVarScanCacheMaxUnknowns = 16
 
     // MARK: Page appearance, toward light (docs/research/notes.md, "Page appearance, both ways")
 
@@ -905,6 +922,10 @@ public enum FixedChoices {
     public static let faviconMemoryBytes = 4 * 1024 * 1024
     /// Private tabs' icons live in memory only, for this many sites at most.
     public static let faviconPrivateSites = 64
+    /// Hosts bound per `IN (?, ...)` lookup when batch-reading cached favicons: well below
+    /// SQLite's parameter limit (999 on older builds, 32,766 on iOS) while reading thousands of
+    /// imported favorites' hosts in a handful of queries inside one read transaction.
+    public static let faviconHostQueryChunkSize = 500
     /// Daily maintenance (pruning, FTS and SQLite `optimize`) runs at most this often.
     public static let maintenanceInterval: TimeInterval = 24 * 3600
     /// After a clear, compaction (VACUUM) waits this long, so Clear History and Data (history,
@@ -982,6 +1003,11 @@ public enum FixedChoices {
     /// to spin while the disk stays full, short enough that a freed disk keeps it before most
     /// people quit.
     public static let storeWriteRetryDelay = Duration.seconds(15)
+    /// A launch read of what the person keeps (per-site choices, the settings, the Downloads list)
+    /// that failed goes again after this rest, until it works (`LaunchRead`): the store stays
+    /// unloaded meanwhile, never "nothing chosen". Shorter than a write's rest, since what was
+    /// chosen does not apply until the read works; long enough not to spin on a broken database.
+    public static let storeReadRetryDelay = Duration.seconds(5)
     /// How long a tab stays in the archive before it clears itself, with its state file; the page
     /// stays in History. One archive that tidies itself, not a second place for stale tabs to
     /// learn (docs/decisions.md, "The archive clears itself after 30 days"). With the day
@@ -1163,6 +1189,12 @@ public enum FixedChoices {
     /// was cut at the window's edge and the card scrolled. Closer rows keep every item in view at
     /// once (a menu that scrolls hides what it holds); 4 pt still parts the cards.
     public static let pageSheetTightSpacing: (top: Double, bottom: Double, minimumRows: Double) = (16, 12, 4)
+    /// The most a content-sized sheet takes of its room on a phone on its side (compact height),
+    /// as a share of the most UIKit allows there: the page stays visible above the sheet, so it
+    /// reads as a sheet over the page, not a screen of its own, and a tap there closes it (lead,
+    /// 2026-12-11). The page sheet on a page is about as tall as the whole window then, so it
+    /// would otherwise fill it; its rows scroll inside the sheet instead. Upright it is not used.
+    public static let compactHeightSheetFraction: Double = 0.8
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560
@@ -1452,6 +1484,11 @@ public enum FixedChoices {
     /// burst instead of one per load, and time for a Content Security Policy report about the
     /// same load to arrive first (a load the page's own policy refused is not Plain's to count).
     public static let blockedLoadBatchDelay: Duration = .milliseconds(500)
+    /// Compiled path-rule regular expressions kept in memory by `TrackerIndex`. The bundled index
+    /// holds several thousand path rules, while a browsing session hits a small working set; 256
+    /// avoids recompiling hot rules without letting compiled expressions stay resident for every
+    /// rule in the index.
+    public static let trackerRuleRegexCacheLimit = 256
 
     // MARK: Search sheet, find bar and tips
 
@@ -1492,6 +1529,11 @@ public enum FixedChoices {
     /// ellipsis: about two characters, so the fade reads as the text going on, and what is left
     /// of the name stays sharp. Brave uses 20 pt, Firefox 40 pt on wider bars.
     public static let pillHostFadeWidth: Double = 18
+    /// The width of a strip of the small pill's host as its head is revealed at the glass's leading
+    /// edge through the widening (`HostReveal`, points): the fade above moves with the glass in
+    /// steps this wide, a thirty-sixth of it at most off a smooth ramp, well below what the eye
+    /// sees on moving text; a strip is a layer, and a point keeps a long host's head under 200.
+    public static let pillHostRevealStrip: Double = 1
     /// The phone bar keeps Forward in its row only from this window width (points): narrower (the
     /// SE and the mini, 375 pt), Back, the pill, Messages, Tabs and More already fill it, and with
     /// Forward too the pill was about 119 pt, a host cut to a few letters. There Forward is in
@@ -1743,6 +1785,12 @@ public enum FixedChoices {
     /// never competes with the first frame or the first page load. Favorites rarely change; a
     /// few seconds late costs nothing.
     public static let systemSyncLaunchDelay = Duration.seconds(5)
+    /// Simultaneous network icon fetches across `SystemSync` for never-visited favorites: six
+    /// keeps imports responsive without saturating the network or spawning unbounded task groups.
+    public static let favoriteIconFetchConcurrency = 6
+    /// Fetched favorite icons persisted per SQLite write and shared-file refresh: commits progress
+    /// incrementally and bounds in-memory PNG retention even for 5,000 imported favorites.
+    public static let favoriteIconSaveBatchSize = 16
 
     // MARK: Gestures and keys (docs/research/gestures.md)
 
@@ -1979,6 +2027,10 @@ public enum FixedChoices {
     /// with an import's thousands a one-letter input would otherwise read them all. Far above
     /// what the bar shows, so variants of one page collapsing in the merge never empty it.
     public static let favoriteMatchLimit = 64
+    /// Most typed ASCII words whose favorites-search SQL shape is kept in SQLite's statement
+    /// cache: almost every address-bar query is one to four words, so four covers normal typing
+    /// without letting rare multi-word queries grow the cache with one-off shapes.
+    public static let favoriteSearchCachedWordLimit = 4
     /// A page's visit count from another browser is held to this: past it, the number means
     /// nothing more (the weight is capped at `importVisitWeightCap` anyway) and sums stay safe.
     public static let importMaxVisitCount = 1_000_000
@@ -2006,9 +2058,44 @@ public enum FixedChoices {
     public static let deviceTabsPublishInterval: TimeInterval = 60
     /// The most recent regular tabs a device shares; more would never be read from a menu.
     public static let deviceTabsLimit = 100
-    /// A device that has not sent its tabs for this long is no longer shown (an old phone, a
-    /// device signed out): Chrome hides devices idle for two weeks too.
+    /// A device that has not sent its tabs for this long is hidden (an old phone, a device signed
+    /// out): Chrome hides devices idle for two weeks too. No phone deletes another phone's record
+    /// from iCloud; a record nothing refreshes stays there unseen (a few KB, never shown), and its
+    /// local cache row is pruned once it is past this lifetime.
     public static let otherDeviceLifetime: TimeInterval = 14 * 24 * 3600
+    /// A device in use sends its record at least this often, even with no tab changed, so
+    /// `otherDeviceLifetime` only ever hides a device that is gone (an install deleted from its
+    /// phone never sends again). Daily: one small save per day of use.
+    public static let otherDeviceRefreshInterval: TimeInterval = 24 * 3600
+    /// Caps how far past the last confirmed server time this phone's clock may count when hiding
+    /// other devices, so a fast clock hides nothing early. Two days covers a day of use between
+    /// refreshes plus clock drift.
+    public static let otherDeviceClockMargin: TimeInterval = 2 * 24 * 3600
+    /// A record from a build before each install kept its record across reinstalls (every
+    /// reinstall added a device) is hidden after this: those builds never refresh it, so most
+    /// such entries are deleted installs, and a device still on such a build shows again when it
+    /// next sends its tabs. No phone deletes another phone's record from iCloud; a record nothing
+    /// refreshes stays there unseen (a few KB, never shown). Two days: an old entry is gone from
+    /// the menu soon after the update, and a device used every day or two never blinks out.
+    ///
+    /// A pre-fix entry is recognised by `OtherDevice.isPreFixDeviceRecordName` (an uppercase
+    /// record name, as shipped builds made with `UUID().uuidString`; new installs use lowercase).
+    /// Record-name case is used instead of a new field because adding a field would require a
+    /// CloudKit Production schema change, and a TestFlight build must never depend on a console
+    /// step.
+    public static let legacyOtherDeviceLifetime: TimeInterval = 2 * 24 * 3600
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300
+
+    // MARK: Messages
+
+    /// Measured gallery header and status heights kept in memory: about 2 widths x 2 categories x 60 months, enough for one screen's life, small in memory.
+    public static let messagesGalleryHeightCacheLimit = 256
+    /// Idle main-run-loop slices that warm up `MediaViewerController`'s first-use UIKit caches
+    /// (glyphs, button configuration, fonts, paper backdrop, viewer collection view and page cell)
+    /// once per Info visit so the first viewer open stays under a frame.
+    public static let messagesViewerWarmUpSlices = 5
+    /// Main-thread CPU budget per idle viewer warm-up slice: a quarter of a 120 Hz frame (8.3 ms),
+    /// so running at most one slice per idle turn never contends with scrolling or taps.
+    public static let messagesViewerWarmUpSliceBudget: Duration = .milliseconds(2)
 }

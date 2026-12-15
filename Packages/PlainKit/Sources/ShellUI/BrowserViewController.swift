@@ -43,6 +43,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let panes = PanesController()
     /// The Duo layout: panes, sidebar, the chrome's lane, folds (`+Panes`, `+SideTabs`).
     let duo = DuoUIState()
+    #if DEBUG
+    /// `-PlainChromeProbe`'s probe (`+ChromeProbe`): told of every glass place the bar sets.
+    weak var chromeProbe: ChromeProbe?
+    #endif
     /// The side pane beside the page on a wide screen (`+SidePane`).
     let sidePaneUI = SidePaneUIState()
     /// The keyboard shortcuts' focus, the system's undo for a close, the pinch to the overview
@@ -89,6 +93,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     var fullPageProbe: FullPageProbe?
     /// The Messages phase 0 proofs (`-PlainProofs`, isolated runs only; `Proofs/`).
     var proofs: ProofsController?
+    /// Unit tests only: invoked at the end of `tabSwitchStateDidChange()`.
+    var onMenusRefreshedForTests: (() -> Void)?
     #endif
     /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
     let messagesUI = MessagesShellState()
@@ -117,8 +123,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The open `pageSheet.show` interval: More's tap to the sheet at rest.
     private var pageSheetShow: OSSignpostIntervalState?
     /// Show Tabs asked for before the saved tabs were in (a cold launch from Siri); it runs once
-    /// they are (`+System`).
+    /// they are (`+System`), using the side-pane ticket captured when the command arrived.
     var showTabsAwaitingSession = false
+    var showTabsTicket: IntentGate.Ticket?
     /// docs/state-rules.md for the state last applied (`updateButtons`), for hot paths such as
     /// pull to refresh that must not walk the tab list on every scroll callback.
     var rules = ControlRules(ChromeState())
@@ -254,12 +261,18 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
+        tabsUI.toast.placementChanged = { [weak self] in self?.placeLowToast() }
         verticalBarGround.isHidden = true
         view.insertSubview(verticalBarGround, belowSubview: panes.view)
         barRow.frame = chromeGlass.contentView.bounds
         barRow.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         barRow.buttonBar = buttonBar
         barRow.pill = pill
+        // A lane left set without a running driver never holds the bar.
+        barRow.isSliding = { [weak self] in
+            guard let self else { return false }
+            return self.sidePaneUI.slideLane != nil && self.sidePaneUI.slideDriver.isRunning
+        }
         chromeGlass.contentView.addSubview(barRow)
         for subview in [buttonBar, pill] as [UIView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
@@ -306,7 +319,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self?.currentTab?.stopLoading()
         }
         // Messages, opposite Reload (owner, 2026-12-07; docs/decisions.md, "Messages, easy to find").
-        pill.onMessages = { [weak self] in self?.messagesEntryTapped(source: "pill") }
+        pill.onMessages = { [weak self] in self?.messagesEntryTapped(source: "pill", cause: .user) }
         pill.onComments = { [weak self] in self?.siteCommentsPillTapped() }
         pill.onReloadFromOrigin = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill from origin")
@@ -320,6 +333,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         sheet.onBrowse = { [weak self] query in self?.browseForMe(query) }
         sheet.onDismiss = { [weak self] how in self?.dismissSearchSheet(how) }
         sheet.onPan = { [weak self] pan in self?.searchSheetPanned(pan) }
+        sheet.onMessages = { [weak self] in
+            guard let self else { return }
+            self.dismissSearchSheet(.messages)
+            self.messagesEntryTapped(source: "search", cause: .user)
+        }
+        sheet.passesTouch = { [weak self] point in
+            self?.searchSheetPassesTouchToSidePane(at: point) ?? false
+        }
         installSearchSheetGestures()
         sheet.onEditFavorites = { [weak self] in self?.showFavoritesEditor(editing: true) }
         // A favorite shows its site's icon, from the window's profile's stored ones.
@@ -335,8 +356,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         )
 
         buildButtons()
-        // The bar's Messages button follows Messages' full-screen surface coming and going.
-        messagesUI.onSurfaceChange = { [weak self] in self?.updateButtons() }
+        // What is open at the side is one state: the bar's Messages button and Messages'
+        // full-screen surface are drawn from it whenever it changes.
+        sidePaneUI.onChange = { [weak self] in self?.sideRequestDidChange() }
+        // A mention row's tap waiting for the window takes its mark in the turn it is ready.
+        messagesUI.onZoomEnd = { [weak self] in self?.noteCommentMentionReadiness() }
         installGestures()
         updateButtons()
         layOut()
@@ -362,8 +386,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.openerSwipe.install(on: view, browser: self)
         tabsUI.sidebarSwipe.install(on: view, browser: self)
         session.tabs.onChange = { [weak self] in self?.tabsDidChange() }
+        session.tabs.onSessionLoadedLate = { [weak self] in self?.noteCommentMentionReadiness() }
         // Another window's "Switch to Tab" picked one of this window's tabs.
-        session.tabs.onShowRequest = { [weak self] id in self?.showRequestedTab(id) ?? false }
+        session.tabs.onShowRequest = { [weak self] id in self?.showRequestedTab(id, cause: .user) ?? false }
         // Another window's tab loaded a page or got its title: this window's search follows.
         session.tabs.onPagesChangedElsewhere = { [weak self] in self?.openTabsChanged() }
         // A site's icon arrived: the lists that show it read their tabs again (once per turn).
@@ -389,6 +414,23 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         NotificationCenter.default.addObserver(
             self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil
         )
+        // Left mid-way, Messages' surface is put where the state says before the app returns.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(settleMessagesSurface), name: UIApplication.didEnterBackgroundNotification, object: nil
+        )
+        // Left mid-way, this window's side pane is put where the state says before its scene returns.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(sidePaneSceneDidEnterBackground(_:)),
+            name: UIScene.didEnterBackgroundNotification, object: nil
+        )
+        // The window's undo can bring a page back, whichever way it was asked (`browserUndoDidAct`).
+        let undo = gestureUI.closeUndo
+        for name in [NSNotification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(browserUndoWillAct), name: name, object: undo)
+        }
+        for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(browserUndoDidAct), name: name, object: undo)
+        }
         // A page's form taking the keyboard brings the whole bar back, so it is there when the
         // keyboard leaves (state rules §7, item 8).
         NotificationCenter.default.addObserver(
@@ -594,8 +636,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             case .messages:
                 // Messages, beside the page where the side pane can show, full screen elsewhere
                 // (the Passport signed out); while it is on screen, back to the page.
-                let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
-                    self?.messagesEntryTapped(source: "bar")
+                let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self, weak button] _ in
+                    guard let self else { return }
+                    self.barRow.armedStarter = button
+                    defer { self.barRow.armedStarter = nil }
+                    self.messagesEntryTapped(source: "bar", cause: .user)
                 }
                 button.addAction(action, for: .primaryActionTriggered)
                 item = UIBarButtonItem(primaryAction: action)
@@ -705,7 +750,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             NSLayoutConstraint.activate(pillInSingleRow)
         } else if !pillOnTop {
             pillOnRowLeading.isActive = true
-            if beside, !open { pillBesideBar.isActive = true } else { pillSpansRow.isActive = true }
+            if beside, !open {
+                pillBesideBar.isActive = true
+            } else {
+                pillSpansRow.constant = open && sheetUI.showsMessages ? -SearchSheet.messagesRoom : 0
+                pillSpansRow.isActive = true
+            }
         }
         if hasBar, !onTop {
             NSLayoutConstraint.activate(buttonBarConstraints.filter { $0 !== barSpansRow })
@@ -732,8 +782,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        // Every Duo state comes from the bounds, size classes and the fold's regions here.
-        updateDuoLayout()
+        // The pane's slide moves only the pane and the bar's lane on its frames, so the root's
+        // Duo pass is not run per frame. A window that changes size mid-slide settles first so
+        // the new size gets the state's layout at once.
+        if sidePaneUI.slideLane != nil, view.bounds.size != sidePaneUI.slideBoundsSize {
+            settleSidePane()
+        }
+        if sidePaneUI.slideLane == nil {
+            // Every Duo state comes from the bounds, size classes and the fold's regions here.
+            updateDuoLayout()
+        }
         // The open sheet's field, before the pass that places it.
         let fieldTop = searchFieldTop
         if pillOpenTop.constant != fieldTop { pillOpenTop.constant = fieldTop }
@@ -742,6 +800,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         placeVerticalBarGround()
+        layoutMessagesSurface()
         layoutPostViewer()
         updateWindowControlsInset()
         let next = ChromeGeometry(
@@ -850,6 +909,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         hideDarkPagesSuggestion()
         removeDarkPagesFades()
         dropModeCrossfades()
+        tabsUI.closeCovers.removeAll()
         // The bar is laid out again for the new size: no push for a change the resize makes.
         duo.top.pushReading = nil
         // A new size is laid out with the status items showing: they come back first.
@@ -860,7 +920,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         windowWillResize(to: size, with: coordinator)
     }
 
-    /// UIKit re-runs this when the fold's reserved regions change (book pose on and off).
+    /// UIKit re-runs this when any reserved region changes (the fold's, and the status items'
+    /// occlusion region, which grows for a call or a Live Activity and shrinks back), and the
+    /// layout pass it asks for re-reads the status corner (`readStatusCorner`).
     override public func updateViewConstraints() {
         super.updateViewConstraints()
         view.setNeedsLayout()
@@ -886,6 +948,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         super.viewDidAppear(animated)
         // The screenshot editor's Full Page for this window's scene.
         claimScreenshotService()
+        // What the person starts in the window, for a mention row's tap waiting meanwhile.
+        watchPersonActivity()
+        noteCommentMentionReadiness()
         guard !didWarmUp else { return }
         didWarmUp = true
         // A dispatch to the main queue can run before Core Animation commits the first frame.
@@ -920,6 +985,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func pillTapped() {
         // Locked private tabs open nothing until they are unlocked (⌘L comes here too).
         guard !isPrivateLocked else { return }
+        notePersonAction()
         // A collapsed bar first comes back, as Safari's does; the next tap edits. A bar already
         // springing back out takes the tap as an edit.
         let restingProgress = snap.isRunning ? snap.target : collapse.progress
@@ -1054,6 +1120,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // A pasted or typed address loads without its click identifiers (`LinkTracking`); a
         // search is the engine's own address and stays as it is.
         let destination = typed == nil ? url : LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
+        // A post beside the chat sits in the page area under the bar: a new address for the
+        // page replaces it, as another tab does (`show`; Codex round 38). Full Width stays: the
+        // bar acts on the page the pane serves (state rules).
+        dismissPostViewer()
         load(destination, kind: .typed, typed: typed)
         signposter.endInterval(Signposts.addressSubmit, state, "loaded")
         return false
@@ -1233,6 +1303,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if currentTab?.isPrivate != true {
             data.suggestionPicked(input: completion.typed, url: completion.url)
         }
+        dismissPostViewer()
         load(completion.url, kind: .typed)
     }
 
@@ -1252,6 +1323,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         guard let url else { return }
         let state = Signposts.signposter.beginInterval(Signposts.addressSubmit)
+        dismissPostViewer()
         load(url, kind: .typed)
         Signposts.signposter.endInterval(Signposts.addressSubmit, state, "picked")
     }
@@ -1291,14 +1363,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     @objc private func openLocationPressed() {
-        guard canOpenLocation else { return }
+        // The browser's keys' one gate and path (`allowsShortcut`, `perform`): Messages over the
+        // window gives way to it first (Codex round 41: this key went round it).
+        guard canOpenLocation, allowsShortcut(.openLocation) else { return }
         // A collapsed bar comes back at once: the key asked for the field, not for the bar.
         if collapse.progress > 0 || snap.isRunning { settleCollapse(at: 0, animated: false) }
-        pillTapped()
+        perform(.openLocation)
     }
 
     /// Closes the search sheet: it shrinks back into the pill while the keyboard leaves.
     func endEditing() {
+        clearPendingPaneTouch()
         applyEditingLayout(false, animated: true)
         pill.textField.resignFirstResponder()
     }
@@ -1311,6 +1386,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Opens the search sheet with the field focused (a new tab, the last tab closed).
     func beginAddressEditing() {
+        #if DEBUG
+        focusUI.debugBeginAddressEditingCount += 1
+        #endif
         // Locked private tabs open nothing until they are unlocked.
         guard !isPrivateLocked else { return }
         // The user took the tab: it no longer closes for an app, and a late app answer is dropped.
@@ -1382,6 +1460,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// address: if its site can't be found, Plain corrects it, offers sites or searches
     /// (`+DidYouMean`).
     func load(_ url: URL, kind: VisitKind = .link, typed: String? = nil) {
+        // Navigating the page under the user's action drops any running tab slide and its queue.
+        tabsUI.swipe.cancel()
         // A new address replaces the page the launch picture shows.
         dropLaunchCover(animated: true)
         let tab = tabForSubmittedAddress()
@@ -1519,6 +1599,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Places the pill and button bar for collapse `progress` with transform and alpha only.
     func applyCollapse(_ progress: CGFloat) {
+        #if DEBUG
+        defer { noteChromeSet() }
+        #endif
         // The suggestion sits by the whole bar; a bar on its way down takes it away.
         if progress > 0 { hideDarkPagesSuggestion() }
         // While the search sheet holds the pill and the bar, their place is its progress.
@@ -2067,13 +2150,19 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     func goBack() {
         guard canGoBack else { return Haptic.nothingThere.play() }
+        // Going back under the user's action drops any running tab slide and its queued presses.
+        tabsUI.swipe.cancel()
         Signposts.signposter.emitEvent(Signposts.navBack)
+        notePersonAction()
         performBack()
     }
 
     func goForward() {
         guard let tab = currentTab, !isShowingReader, tab.canGoForward else { return Haptic.nothingThere.play() }
+        // Going forward under the user's action drops any running tab slide and its queued presses.
+        tabsUI.swipe.cancel()
         Signposts.signposter.emitEvent(Signposts.navForward)
+        notePersonAction()
         dropLaunchCover(animated: true)
         tab.goForward()
     }
@@ -2177,13 +2266,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         } else {
             controller.modalPresentationStyle = .pageSheet
             if let sheet = controller.sheetPresentationController {
-                sheet.prefersGrabberVisible = true
                 sheet.preferredCornerRadius = Radius.large * 2
-                sheet.detents = [.custom(identifier: .init("fitted")) { [weak controller] context in
-                    guard let controller else { return context.maximumDetentValue }
-                    return min(controller.fittingHeight(width: controller.view.bounds.width), context.maximumDetentValue)
-                }]
-                sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+                // Sized to its content, on the bottom edge on a phone on its side too (`fitContent`).
+                sheet.fitContent { [weak controller] in
+                    controller.map { $0.fittingHeight(width: $0.view.bounds.width) }
+                }
             }
         }
         controller.onDismissed = { [weak self] in self?.sheetDidClose() }
@@ -2284,7 +2371,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         var tiles: [UIAction] = []
         if rules.findOnPage {
             let find = UIAction(title: "Find on Page", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in
-                self?.findOnPage()
+                self?.findOnPage(cause: .user)
             }
             find.accessibilityIdentifier = "menu.find"
             tiles.append(find)
@@ -2347,7 +2434,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// every screen. They dim only while the database opens (the first moments after launch).
     private func placesForMore() -> [UIAction] {
         let history = UIAction(title: "History", image: UIImage(systemName: "clock")) { [weak self] _ in
-            self?.showHistory()
+            self?.showHistory(cause: .user)
         }
         history.accessibilityIdentifier = "menu.history"
         let readingList = readingListMenuItem()
@@ -2447,9 +2534,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         })
     }
 
-    func showHistory() {
+    func showHistory(cause: PaneCause) {
         // Beside the page where the side pane can show; a sheet elsewhere.
-        if currentRules().historyInSidePane { return openSidePane(.history) }
+        if currentRules().historyInSidePane {
+            openSidePane(.history, cause: cause)
+            return
+        }
         let history = sheets.history(
             onOpen: { [weak self] url in
                 self?.closeSheet { self?.load(url) }
@@ -2545,8 +2635,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Print and Save as PDF live here, where Safari and Chrome keep them (state rules §4).
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
-            guard completed, let type, let sheet else { return }
-            self?.runExportActivity(type, after: sheet)
+            if completed, let type, let sheet { self?.runExportActivity(type, after: sheet) }
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)

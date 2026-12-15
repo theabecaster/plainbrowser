@@ -172,6 +172,15 @@ func (s *Service) setMute(w http.ResponseWriter, r *http.Request, until *int64) 
 		if (m.Muted == nil) == (until == nil) && (until == nil || *m.Muted == *until) {
 			return nil
 		}
+		// Lock 5 on the account's queues, then affected countdowns rows in
+		// ascending key order (§13.5 "The start's fence"), before mutating
+		// mute state.
+		if err := lockQueues(ctx, tx, sess.Account); err != nil {
+			return err
+		}
+		if err := lockTargetCountdownsForConversationAccounts(ctx, tx, c.ID, []ids.ID{sess.Account}); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE conversation_members SET muted_until = $3 WHERE conversation_id = $1 AND account_id = $2`,
 			c.ID, sess.Account, until); err != nil {
 			return err

@@ -141,7 +141,7 @@ extension BrowserViewController {
         // A post tab on its first page zooms back into its card (after Reader, the page's own
         // history and a summary's source, as the chain below orders them).
         if !isShowingReader, !tab.canGoBack, summaryUI.returnTab !== tab, postReturnsToConversation(tab) {
-            return postBackToConversation(tab)
+            return postBackToConversation(tab, cause: .user)
         }
         if isShowingReader {
             closeReader(animated: true)
@@ -149,7 +149,7 @@ extension BrowserViewController {
             tab.goBack()
         } else if summaryUI.returnTab === tab {
             // A source opened from a summary: Back closes it and the summary comes back.
-            closeTab(tab, offer: .undoOnly)
+            closeTab(tab, offer: .undoOnly, animatesPage: false)
             reopenSummary()
         } else if returnsToOpener(tab) {
             closeReturningToOpener(tab)
@@ -165,9 +165,9 @@ extension BrowserViewController {
         let clip = pageClip
         let page = webContainer
         guard view.window != nil, let cover = page.snapshotView(afterScreenUpdates: false) else {
-            return closeTab(tab, offer: .undoOnly)
+            return closeTab(tab, offer: .undoOnly, animatesPage: false)
         }
-        closeTab(tab, offer: .undoOnly)
+        closeTab(tab, offer: .undoOnly, animatesPage: false)
         // The opener (or the tab chosen in its place) holds the same pane; anything else (the
         // search field, the other pane of a split) gets no motion.
         guard currentTab != nil, !isEditingAddress, pageClip === clip, webContainer === page else { return }
@@ -269,7 +269,7 @@ extension BrowserViewController {
             // page has already left, so the close takes no motion of its own.
             let toSummary = summaryUI.returnTab === tab
             dropLaunchCover(animated: false)
-            closeTab(tab, offer: .undoOnly)
+            closeTab(tab, offer: .undoOnly, animatesPage: false)
             webContainer.transform = .identity
             if toSummary { reopenSummary() }
             return
@@ -278,7 +278,7 @@ extension BrowserViewController {
         dropLaunchCover(animated: false)
         let page = webContainer
         let clip = pageClip
-        closeTab(tab, offer: .undoOnly)
+        closeTab(tab, offer: .undoOnly, animatesPage: false)
         let landed = currentTab === underlay.opener && webContainer === page && pageClip === clip
         // Elsewhere on screen now (a split's other pane came back): it stays attached there.
         if underlay.isLive, !landed, underlay.opener !== currentTab, !isShownInOtherPane(underlay.opener.id) {
@@ -324,6 +324,8 @@ extension BrowserViewController {
             self.launchSessionRestored(restored ?? landed)
             // From here a spare gallery may be built at idle: never inside the launch.
             self.tabsUI.isLaunchDone = true
+            // A mention row's tap waiting for the window takes its mark now, in this turn.
+            self.noteCommentMentionReadiness()
             self.tabsDidChange()
             self.sessionDidLoadForCommands()
             self.tabsUI.tip.start(in: self)
@@ -379,19 +381,37 @@ extension BrowserViewController {
     ///   the window may move to that profile. Every other way to a tab stays in the window's
     ///   profile: a regular tab of another one is refused (F14 of the tab model, "The window's
     ///   profile changes only by an explicit pick").
-    func show(_ tab: Tab, pickingProfile: Bool = false) {
+    /// - Parameter keepingPostViewer: the layout changed the focused pane (`focusPane`), so a
+    ///   post open beside the chat stays.
+    /// - Parameter keepingSwipeQueue: handoff from a finished swipe, so queued tab-switch presses stay.
+    func show(_ tab: Tab, pickingProfile: Bool = false, keepingPostViewer: Bool = false, keepingSwipeQueue: Bool = false) {
         guard self.currentTab !== tab else { return }
         // Another tab takes the screen (a link from outside, a tab picked beside the chat): the
         // post viewer does not stay over it. "Open as Tab" has already let go of its page here.
-        dismissPostViewer()
+        if !keepingPostViewer {
+            dismissPostViewer()
+        }
         guard pickingProfile || !session.tabs.isOfOtherProfile(tab) else {
             Signposts.signposter.emitEvent(Signposts.profileKept)
             return Haptic.nothingThere.play(in: view)
         }
-        tabsUI.swipe.cancel()
+        if keepingSwipeQueue {
+            // Handoff from a finished swipe: end any visual slide while keeping queued presses.
+            tabsUI.swipe.cancelSlide(resume: false)
+        } else {
+            // Direct tab switch under user or browser action: drop the slide and any queued presses.
+            tabsUI.swipe.cancel()
+        }
         // Into private or out of it: the page area's picture as it is now, crossfading into the
         // other mode once the tab is on screen (`endModeCrossfade`).
-        let modeCover = tab.isPrivate != showsPrivateMode ? beginModeCrossfade() : nil
+        let modeCover: UIView?
+        if tab.isPrivate != showsPrivateMode {
+            // A cover from the other mode must never stay over this one.
+            tabsUI.closeCovers.removeAll()
+            modeCover = beginModeCrossfade()
+        } else {
+            modeCover = nil
+        }
         defer { if let modeCover { endModeCrossfade(modeCover) } }
         // The tab left stays, an empty one too: it is a tab (state rules, principle 7).
         // One window, one mode: a tab of the other kind shows alone and the split stays an entry
@@ -510,6 +530,7 @@ extension BrowserViewController {
     /// Takes the page off screen with no tab in its place (the tab on screen is closing, or the
     /// pane shows the start page). A tab still shown in a split's other pane stays attached there.
     func clearPage() {
+        // The shown page is leaving the screen (tab closed or pane cleared): drop slide and queue.
         tabsUI.swipe.cancel()
         dropLaunchCover(animated: false)
         if let current = currentTab {
@@ -546,28 +567,52 @@ extension BrowserViewController {
     ///   exactly that batch, and `offer` says how the close offers it besides.
     /// - The last tab of its list leaves the list's fallback, an empty tab of the same mode, with
     ///   the search field: a private window stays private (docs/state-rules.md, principle 1).
-    func closeTab(_ tab: Tab, offer: CloseOffer) {
-        closeTabs([tab], offer: offer)
+    func closeTab(_ tab: Tab, offer: CloseOffer, animatesPage: Bool = true) {
+        closeTabs([tab], offer: offer, animatesPage: animatesPage)
     }
 
     /// Closes a split entry, both tabs as one close (the switcher's split card, docs/research/
     /// tab-model-2026-11-30.md, section 5 "Close a split entry"): one batch, which Reopen and ⌘Z
     /// bring back as the split; the toast only when it holds a regular page.
-    func closeSplit(_ id: UUID, offer: CloseOffer) {
+    func closeSplit(_ id: UUID, offer: CloseOffer, animatesPage: Bool = true) {
         guard let split = (session.tabs.splits(private: false) + session.tabs.splits(private: true)).first(where: { $0.id == id })
         else { return }
-        closeTabs(split.tabs.map { session.tabs.tab($0) }, offer: offer)
+        closeTabs(split.tabs.map { session.tabs.tab($0) }, offer: offer, animatesPage: animatesPage)
     }
 
     /// `closeTab` for one tab or a split's two, as one close.
-    private func closeTabs(_ closing: [Tab], offer: CloseOffer) {
+    private func closeTabs(_ closing: [Tab], offer: CloseOffer, animatesPage: Bool = true) {
         guard let tab = closing.first(where: { $0 === self.currentTab }) ?? closing.first else { return }
         let collapse = beginPaneCollapse()
+        let wasSplit = duo.layout?.splitShown == true
         let wasShown = closing.contains { $0 === self.currentTab }
+        let leaving: (cover: UIView, clip: UIView, page: UIView, pending: PageCloseCovers.Pending)?
         // The field belongs to the page that goes: its text must never load into the next tab.
         if wasShown {
             if isEditingAddress { endAddressEditing() }
+            // Skip the cover while a bar swipe owns the page's motion: capturing before
+            // `clearPage()` cancels the swipe would install the cover at rest under the finger.
+            if animatesPage, offer != .gallery, view.window != nil,
+               tabsUI.gallery == nil, tabsUI.galleryTransition == nil,
+               !tabsUI.swipe.isActive {
+                let pending = tabsUI.closeCovers.begin()
+                if let cover = webContainer.snapshotView(afterScreenUpdates: false) {
+                    leaving = (cover, pageClip, webContainer, pending)
+                } else {
+                    pending.skip()
+                    leaving = nil
+                }
+            } else {
+                leaving = nil
+            }
             clearPage()
+        } else {
+            leaving = nil
+            if let target = tabsUI.swipe.targetTabID, closing.contains(where: { $0.id == target }) {
+                // The in-flight swipe's destination is closing: end the visual slide now so settlement
+                // cannot hand over to the closed tab, while keeping queued presses for remaining tabs.
+                tabsUI.swipe.cancelSlide()
+            }
         }
         for closed in closing {
             engineUI.crashedTabs.remove(closed.id)
@@ -599,6 +644,26 @@ extension BrowserViewController {
         defer {
             settlePanesWithStore()
             collapse?()
+            // A mode change crossfades the whole screen on its own (`beginModeCrossfade` in
+            // `show`); drop any cover from the old mode so a private snapshot never stays over
+            // a regular pane.
+            if wasShown, currentTab?.isPrivate != tab.isPrivate {
+                tabsUI.closeCovers.removeAll()
+            }
+            if let leaving {
+                if let shown = currentTab, shown.isPrivate == tab.isPrivate, !isEditingAddress,
+                   pageClip === leaving.clip, webContainer === leaving.page,
+                   wasSplit == (duo.layout?.splitShown == true) {
+                    // The swap's own layout (the pill's text, the buttons) lands now, unanimated, so
+                    // only the leaving page moves.
+                    UIView.performWithoutAnimation { view.layoutIfNeeded() }
+                    leaving.cover.frame = leaving.page.frame
+                    leaving.cover.isUserInteractionEnabled = false
+                    tabsUI.closeCovers.play(leaving.cover, in: leaving.clip, pending: leaving.pending)
+                } else {
+                    leaving.pending.skip()
+                }
+            }
         }
         guard wasShown else { return updateButtons() }
         if let next = session.tabs.selected {
@@ -633,6 +698,10 @@ extension BrowserViewController {
         if closesShown {
             if isEditingAddress { endAddressEditing() }
             clearPage()
+        } else if let target = tabsUI.swipe.targetTabID, closing.contains(target) {
+            // The in-flight swipe's destination is closing: end the visual slide while keeping
+            // queued presses to resolve against the remaining tabs.
+            tabsUI.swipe.cancelSlide()
         }
         for id in closing {
             engineUI.crashedTabs.remove(id)
@@ -968,7 +1037,11 @@ extension BrowserViewController {
                         action: { [weak self, weak tab] in
                             Signposts.signposter.emitEvent(Signposts.pageStateAction, "go back")
                             guard let tab else { return }
-                            if tab.pageUnderFailedLoad != nil { tab.leaveFailedLoad() } else { self?.performBack() }
+                            if tab.pageUnderFailedLoad != nil {
+                                tab.leaveFailedLoad()
+                            } else {
+                                self?.performBack()
+                            }
                         },
                         secondary: ("Open Anyway", openAnyway)
                     ))
@@ -1087,9 +1160,12 @@ extension BrowserViewController {
 
     /// Find on Page: in the reader while it shows, else on the page (`Tab.beginFind`, which emits
     /// the signpost itself).
-    func findOnPage() {
+    func findOnPage(cause: PaneCause) {
         // A list of matches beside the page where the side pane can show.
-        if currentRules().findInSidePane { return openSidePane(.find, focus: true) }
+        if currentRules().findInSidePane {
+            openSidePane(.find, focus: true, cause: cause)
+            return
+        }
         if let reader = engineUI.reader.webView {
             Signposts.signposter.emitEvent(Signposts.findOnPage)
             reader.findInteraction?.presentFindNavigator(showingReplace: false)

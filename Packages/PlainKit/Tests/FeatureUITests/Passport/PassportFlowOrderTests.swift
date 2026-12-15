@@ -84,19 +84,39 @@ import Testing
         #expect(flow.nameText == "Abraham Gonzalez")
     }
 
-    /// A returning account whose event lands after the wait: straight in all the same, once.
+    /// A returning account whose event lands after the wait: straight in all the same, once,
+    /// keeping the delivery ticket prepared when authentication started.
     @Test func aReturningAccountPastTheWaitIsSignedInOnce() async {
         service.script.existingHandle = "abe"
         service.script.accountDelay = .milliseconds(200)
         let flow = flow(sessionWait: .milliseconds(40))
-        var signedIn = 0
-        flow.onSignedIn = { signedIn += 1 }
+        var gate = IntentGate()
+        var prepareCount = 0
+        var deliveredCount = 0
+        var appliedPane = false
+        var fallbackSignedIn = 0
+        flow.prepareSignedIn = {
+            prepareCount += 1
+            let ticket = gate.ticket()
+            return {
+                deliveredCount += 1
+                if gate.isCurrent(ticket) { appliedPane = true }
+            }
+        }
+        flow.onSignedIn = { fallbackSignedIn += 1 }
         await flow.continueWithApple()
-        #expect(signedIn == 0)
-        await settle { service.account.isReady }
+        #expect(prepareCount == 1)
+        #expect(deliveredCount == 0)
+        #expect(fallbackSignedIn == 0)
+        // Pane choice changes after authentication starts and while waiting past `sessionWait`.
+        gate.request()
+        await settle { service.account.isReady && deliveredCount == 1 }
         try? await Task.sleep(for: .milliseconds(40))
         #expect(flow.stage == .home)
-        #expect(signedIn == 1)
+        #expect(prepareCount == 1)
+        #expect(deliveredCount == 1)
+        #expect(fallbackSignedIn == 0)
+        #expect(!appliedPane)
     }
 
     /// An email sign-in whose event lands after the wait: the code part closes when it does.
@@ -110,7 +130,7 @@ import Testing
         await settle { flow.stage == .handle }
         #expect(flow.emailStep == .address)
         #expect(flow.codeText.isEmpty)
-        await service.signOut()
+        try? await service.signOut()
         await settle { flow.stage != .handle }
         #expect(flow.stage == .offer)
     }
@@ -217,7 +237,7 @@ import Testing
         let flow = flow()
         await flow.continueWithApple()
         flow.setHandleText("abe2")
-        await service.signOut()
+        try? await service.signOut()
         await settle { flow.stage == .offer }
         service.script.accountID = "00000000-0000-7000-8000-000000000002"
         flow.startEmail()

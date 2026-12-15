@@ -40,10 +40,8 @@ final class PrivateLockTests: XCTestCase {
         return app
     }
 
-    private func leaveAndReturn(_ app: XCUIApplication) {
-        XCUIApplication.leaveForAnotherApp()
-        app.waitForBackground()
-        app.activate()
+    private func leaveAndReturn(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        leaveAppAndReturn(app, file: file, line: line)
     }
 
     private func unlockButton(_ app: XCUIApplication) -> XCUIElement { app.buttons["privateLock.unlock"] }
@@ -204,10 +202,8 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(play.waitFor(timeout: 10), "the audio page")
         play.tap()
         XCTAssertTrue(app.webViews.staticTexts["Audio playing"].waitFor(timeout: 10), "the audio plays")
-        XCUIApplication.leaveForAnotherApp()
         // The tail is four seconds: it ends while Plain is away.
-        pause(8)
-        app.activate()
+        leaveAppAndReturn(app, away: 8)
         XCTAssertTrue(unlockButton(app).waitFor(timeout: 5), "nothing plays any more: locked on return")
     }
 
@@ -390,9 +386,7 @@ final class PrivateLockTests: XCTestCase {
                     .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.7)))
                 pause(1)
                 attachEveryScreen("lock-1-cover-control-center")
-                XCUIApplication.leaveForAnotherApp()
-                app.waitForBackground()
-                app.activate()
+                leaveAppAndReturn(app)
             } else {
                 leaveAndReturn(app)
             }
@@ -400,11 +394,13 @@ final class PrivateLockTests: XCTestCase {
             pause(0.5)
             attachEveryScreen("lock-2-locked-\(biometry)")
             if biometry == "faceID" {
-                XCUIDevice.shared.orientation = .landscapeLeft
-                pause(1)
-                attachEveryScreen("lock-2-locked-landscape")
-                XCUIDevice.shared.orientation = .portrait
-                pause(1)
+                if !isDuoDevice {
+                    XCUIDevice.shared.orientation = .landscapeLeft
+                    pause(1)
+                    attachEveryScreen("lock-2-locked-landscape")
+                    XCUIDevice.shared.orientation = .portrait
+                    pause(1)
+                }
                 tapUnlock(app)
                 pause(0.12)
                 attachEveryScreen("lock-3-unlocking-fade")

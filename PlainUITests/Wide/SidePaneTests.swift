@@ -199,24 +199,29 @@ final class SidePaneTests: XCTestCase {
         }
         let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
-        row.swipeRight()
+        app.swipeRow(row, towardTrailing: true)
         RunLoop.current.run(until: Date().addingTimeInterval(1))
-        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open")
+        XCTAssertTrue(app.showsInWindow(list), "the pane stays open")
         // Its leading actions: Pin or Unpin, Mark Read or Mark Unread.
         let leading = app.buttons.matching(NSPredicate(format: "label IN %@", ["Pin", "Unpin", "Mark Read", "Mark Unread"])).firstMatch
-        XCTAssertTrue(leading.waitForExistence(timeout: 3) && leading.isHittable, "the row's leading actions show")
+        XCTAssertTrue(leading.waitForExistence(timeout: 3) && app.showsInWindow(leading), "the row's leading actions show")
         // The capture's order: the other way, a tap that puts the actions away, then this way again.
         app.putRowActionsAway(row, in: list, leading: true)
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        row.swipeLeft()
+        app.swipeRow(row, towardTrailing: false)
         RunLoop.current.run(until: Date().addingTimeInterval(1))
-        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the trailing swipe")
+        XCTAssertTrue(app.showsInWindow(list), "the pane stays open after the trailing swipe")
         app.putRowActionsAway(row, in: list, leading: false)
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the tap")
-        row.swipeRight()
+        XCTAssertTrue(app.showsInWindow(list), "the pane stays open after the tap")
+        app.swipeRow(row, towardTrailing: true)
         RunLoop.current.run(until: Date().addingTimeInterval(1))
-        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the second leading swipe")
-        XCTAssertTrue(leading.waitForExistence(timeout: 3) && leading.isHittable, "the row's leading actions show again")
+        XCTAssertTrue(app.showsInWindow(list), "the pane stays open after the second leading swipe")
+        XCTAssertTrue(leading.waitForExistence(timeout: 3) && app.showsInWindow(leading), "the row's leading actions show again")
+        // The check can fail: closed, the pane's list is gone from the window.
+        app.putRowActionsAway(row, in: list, leading: true)
+        app.tapMiddle(of: app.buttons["bar.messages"].firstMatch)
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !app.showsInWindow(list) }, object: nil)
+        XCTAssertEqual(fastWait(for: [closed], timeout: 5), .completed, "closed, the pane's list no longer shows")
     }
 }

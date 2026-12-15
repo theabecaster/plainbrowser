@@ -80,12 +80,16 @@ type Hub struct {
 	readyOnce sync.Once
 	// pushWake wakes the push worker; one slot, never blocking.
 	pushWake chan struct{}
+	// countdownWake wakes the countdown worker (countdowns.go) on the same
+	// NOTIFY; one slot, never blocking.
+	countdownWake chan struct{}
 }
 
 // NewHub returns a hub that is not listening yet; Run starts it.
 func NewHub(connect func(ctx context.Context) (*pgx.Conn, error), log *slog.Logger) *Hub {
 	return &Hub{Connect: connect, Log: log, byDevice: map[ids.ID]map[*stream]struct{}{},
-		bySession: map[ids.ID]map[*stream]struct{}{}, ready: make(chan struct{}), pushWake: make(chan struct{}, 1)}
+		bySession: map[ids.ID]map[*stream]struct{}{}, ready: make(chan struct{}), pushWake: make(chan struct{}, 1),
+		countdownWake: make(chan struct{}, 1)}
 }
 
 // Ready is closed after the first successful LISTEN.
@@ -159,6 +163,10 @@ func (h *Hub) dispatch(channel, payload string) {
 		case h.pushWake <- struct{}{}:
 		default:
 		}
+		select {
+		case h.countdownWake <- struct{}{}:
+		default:
+		}
 		return
 	}
 	h.mu.Lock()
@@ -192,7 +200,7 @@ func (h *Hub) dispatch(channel, payload string) {
 		dev, rest, ok := strings.Cut(payload, " ")
 		name, data, ok2 := strings.Cut(rest, " ")
 		id, err := ids.Parse(dev)
-		if !ok || !ok2 || err != nil || (name != "typing" && name != "read" && name != "history" && name != "settings" && name != "profile") {
+		if !ok || !ok2 || err != nil || (name != "typing" && name != "read" && name != "history" && name != "settings" && name != "profile" && name != "join" && name != "join_ended") {
 			return
 		}
 		for st := range h.byDevice[id] {

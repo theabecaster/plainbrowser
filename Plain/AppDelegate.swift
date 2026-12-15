@@ -1,4 +1,5 @@
 import Messages
+import PlainShared
 import ShellUI
 import UIKit
 
@@ -15,7 +16,17 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MessagesEntry.isOffered = true
         MessagesEntry.makeService = { _ = AppServices.shared.startMessages() }
         MessagesBackgroundRefresh.register()
+        // A countdown card's button can launch Plain in the background: its intent starts
+        // Messages if nothing has (chat-timer-plan §5.2).
+        CountdownActivityActions.answer = { key, answer, accountTag in
+            _ = AppServices.shared.startMessages()
+            await CountdownActivities.answer(key: key, raw: answer, accountTag: accountTag)
+        }
         #if DEBUG
+        AppServices.shared.startTestCommentMentionTapIfRequested()
+        // Fallback if the pre-launch install in `main.swift` missed (idempotent when already
+        // installed); a late install suppresses synthetic stops for the whole run.
+        TestAnimationIdle.balanceFreedStatesIfTesting()
         IdleProbe.startIfRequested()
         TestKeyboard.keepSoftwareKeyboardIfTesting()
         #endif

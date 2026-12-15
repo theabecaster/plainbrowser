@@ -406,3 +406,22 @@ func TestStartNeedsAWordList(t *testing.T) {
 		t.Fatal("the log names an entry")
 	}
 }
+
+func TestStartCountdownPublishConcurrencyValidation(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.DBMaxConns = 4
+	cfg.CountdownPublishConcurrency = 3
+	if a, err := app.Start(context.Background(), cfg, app.Deps{Log: slog.New(slog.NewJSONHandler(io.Discard, nil))}); err == nil {
+		_ = a.Close(context.Background())
+		t.Fatal("started with publish concurrency exceeding pool headroom")
+	} else if !strings.Contains(err.Error(), "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY") ||
+		!strings.Contains(err.Error(), "PLAIN_DB_MAX_CONNS") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	cfg.CountdownPublishConcurrency = 2
+	a := start(t, cfg, nil)
+	if a.Devs.CountdownPublishConcurrency != 2 {
+		t.Fatalf("publish cap: %d, want 2", a.Devs.CountdownPublishConcurrency)
+	}
+}

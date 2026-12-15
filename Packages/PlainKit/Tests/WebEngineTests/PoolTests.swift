@@ -26,8 +26,11 @@ struct PoolTests {
         try await harness.load("/b", in: tab)
         try await waitUntil("title B") { tab.title == "B" }
         #expect(tab.canGoBack)
+        // Loads the shell started are not Back or Forward (Codex code round 3, item 2).
+        #expect(harness.pool.historyNavigations == 0)
         tab.goBack()
         try await waitUntil("back to A") { tab.title == "A" && tab.canGoForward }
+        #expect(harness.pool.historyNavigations == 1, "Back in a page on screen counts")
     }
 
     @Test func warmWebViewGoesToFirstTabWithoutABlankBackItem() async throws {

@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import Messages
+import MessagesCore
 import Nearby
 import PerfSignposts
 import SwiftUI
@@ -77,18 +78,76 @@ private final class IntroPassportMusic: PassportMusic {
 public final class PassportHost {
     public static let shared = PassportHost()
 
+    /// Scene identity and active state of a controller's window, used to decide whether an
+    /// already-presented Passport can be reused in place or must move to the requesting front
+    /// scene (reviews 134-4, 135-4).
+    struct ScenePlacement: Equatable {
+        var id: ObjectIdentifier
+        var isActive: Bool
+
+        static func of(_ controller: UIViewController) -> ScenePlacement? {
+            guard let scene = controller.viewIfLoaded?.window?.windowScene else { return nil }
+            return ScenePlacement(id: ObjectIdentifier(scene), isActive: scene.activationState == .foregroundActive)
+        }
+
+        /// Reuse an existing presentation only when it lives in the same `.foregroundActive` scene
+        /// as the requesting presenter.
+        static func canReuse(existing: ScenePlacement?, requesting: ScenePlacement?) -> Bool {
+            guard let existing, let requesting else { return false }
+            return existing.isActive && existing.id == requesting.id
+        }
+    }
+
+    init() {}
+
+    /// Tests only: overrides UIKit scene lookup and modal presentation/dismissal where unit tests
+    /// have no `UIWindowScene` hierarchy. Production uses the UIKit defaults.
+    var scenePlacement: @MainActor (UIViewController) -> ScenePlacement? = ScenePlacement.of
+    var presenterOf: @MainActor (UIViewController) -> UIViewController? = { $0.presentingViewController }
+    var presentSheet: @MainActor (UIViewController, UIViewController, Bool, (@MainActor () -> Void)?) -> Void = { presenter, sheet, animated, completion in
+        presenter.present(sheet, animated: animated, completion: completion)
+    }
+    var dismissSheet: @MainActor (UIViewController, Bool, (@MainActor () -> Void)?) -> Void = { presenter, animated, completion in
+        presenter.dismiss(animated: animated, completion: completion)
+    }
+
     /// A conversation to open (Add, Message, Accept). The
     /// Passport has closed by the time this runs.
     public var onOpenConversation: ((String) -> Void)?
+    /// Synchronous capture hook run at the person's action, BEFORE any async work (such as
+    /// accepting a request or creating a conversation) and BEFORE Passport dismissal, receiving
+    /// the presenting view controller and returning the delivery closure invoked after dismissal
+    /// with the conversation ID (captures originating browser and its side-pane ticket; F5, B3).
+    /// Takes precedence over `onOpenConversation` when set.
+    public var prepareOpenConversation: ((_ presenter: UIViewController?) -> (@MainActor (_ conversationID: String) -> Void))?
+    /// A web page to open in a tab (Notices' support line and Rules). The Passport has closed by
+    /// the time this runs. Nil: the system opens it.
+    public var onOpenURL: ((URL) -> Void)?
+    /// Synchronous capture hook run at the person's tap on a Notices link, BEFORE Passport
+    /// dismissal, receiving the presenting view controller and returning the delivery closure
+    /// invoked after dismissal with the URL (captures originating browser and its side-pane
+    /// ticket). Takes precedence over `onOpenURL` when set.
+    public var prepareOpenURL: ((_ presenter: UIViewController?) -> (@MainActor (_ url: URL) -> Void))?
     /// A new account finished its print. When set, the Passport closes first (the host lands
     /// in Messages); otherwise it stays on the card.
     public var onSignedUp: (() -> Void)?
+    /// Synchronous capture hook run when sign-up starts (BEFORE async handle save, print hold,
+    /// notification permission, and Passport dismissal). Takes precedence over `onSignedUp` when
+    /// set; return nil to leave the Passport on the card.
+    public var prepareSignedUp: (() -> (@MainActor () -> Void)?)?
     /// An existing account signed in: the Passport has closed, and the host shows its
     /// conversations.
     public var onSignedIn: (() -> Void)?
+    /// Synchronous capture hook run when sign-in starts (BEFORE async authentication, readiness
+    /// wait, notification permission, and Passport dismissal). Takes precedence over `onSignedIn`
+    /// when set.
+    public var prepareSignedIn: (() -> (@MainActor () -> Void)?)?
     /// Messages' privacy rows (blocked people, who can add me, read receipts), read each time
     /// the Passport opens.
     public var entries: () -> [PassportEntry] = { [] }
+    /// The account's Notices (mod-notices), when the app has them: the Passport's row, the
+    /// screen and the banned Passport's appeal.
+    public var notices: NoticesCenter?
 
     private var service: (any PassportService)?
     /// Makes People Nearby's drop-down for a presented Passport; nil leaves the row out.
@@ -131,7 +190,9 @@ public final class PassportHost {
         self.service = service
         self.authorizer = authorizer
         self.presenter = presenter
-        PassportLinkCenter.shared.handler = { [weak self] link in self?.present(link: link) }
+        if self === Self.shared {
+            PassportLinkCenter.shared.handler = { [weak self] link in self?.present(link: link) }
+        }
     }
 
     /// Shows the Passport: signed out, the offer; signed in, the card. With a link, its found
@@ -140,34 +201,91 @@ public final class PassportHost {
     /// - Parameter onClosed: the caller's own way on (Site Comments' sheet under it): called once
     ///   the Passport has gone, signed in or not. A finished sign-in then closes the Passport and
     ///   goes back to the caller; `onSignedUp` and `onSignedIn` are not called.
-    /// - Parameter route: a screen to open on the signed-in Passport (Add a Friend, Requests).
+    /// - Parameter route: a screen to open on the signed-in Passport (Add a Friend, Requests,
+    ///   Notices).
+    /// - Parameter from: the requesting scene's presenter (e.g. a toast's own window in Split
+    ///   View); nil asks the installed front-window presenter.
     @discardableResult
     public func present(
-        link: PassportLink? = nil, route: PassportRoute? = nil, onClosed: (@MainActor () -> Void)? = nil
+        link: PassportLink? = nil, route: PassportRoute? = nil,
+        onClosed: (@MainActor () -> Void)? = nil, from: UIViewController? = nil
     ) -> PassportCoordinator? {
-        if let coordinator, presented?.presentingViewController != nil {
-            if let link { coordinator.receive(link) }
-            if let route { coordinator.open(route) }
-            return coordinator
+        if let existingCoordinator = coordinator, let existing = presented,
+           let existingPresenting = presenterOf(existing) {
+            let target = from ?? presenter?()
+            let existingScene = scenePlacement(existing) ?? scenePlacement(existingPresenting)
+            let targetScene = target.flatMap(scenePlacement)
+            if !existing.isBeingDismissed, ScenePlacement.canReuse(existing: existingScene, requesting: targetScene) {
+                if let link { existingCoordinator.receive(link) }
+                if let route { existingCoordinator.open(route) }
+                return existingCoordinator
+            }
+            // Existing presentation is in another scene or not `.foregroundActive`: dismiss it
+            // without animation and present fresh in the requesting front scene (134-4, 135-4).
+            guard let service, let authorizer, let target else { return nil }
+            emailDraft = existingCoordinator.flow.emailDraft ?? emailDraft
+            existingCoordinator.flow.closing()
+            existingCoordinator.home.closing()
+            self.coordinator = nil
+            self.presented = nil
+            let next = makeCoordinator(service: service, authorizer: authorizer, link: link, route: route)
+            let sameScene = (existingScene != nil && existingScene?.id == targetScene?.id) || existingPresenting === target
+            if sameScene {
+                self.coordinator = next
+                dismissSheet(existingPresenting, false) { [weak self, weak target] in
+                    guard let self, self.coordinator === next, let target else { return }
+                    let top = Self.topPresenter(from: target)
+                    (authorizer as? PassportAuthorizer)?.anchor = top.viewIfLoaded?.window
+                    top.viewIfLoaded?.window?.endEditing(true)
+                    self.show(next, over: top, onClosed: onClosed)
+                }
+                return next
+            }
+            dismissSheet(existingPresenting, false, nil)
+            let top = Self.topPresenter(from: target)
+            (authorizer as? PassportAuthorizer)?.anchor = top.viewIfLoaded?.window
+            top.viewIfLoaded?.window?.endEditing(true)
+            show(next, over: top, onClosed: onClosed)
+            return next
         }
-        guard let service, let authorizer, var top = presenter?() else { return nil }
+        guard let service, let authorizer, let target = from ?? presenter?() else { return nil }
+        if let pending = coordinator {
+            emailDraft = pending.flow.emailDraft ?? emailDraft
+            pending.flow.closing()
+            pending.home.closing()
+            coordinator = nil
+        }
+        let top = Self.topPresenter(from: target)
+        (authorizer as? PassportAuthorizer)?.anchor = top.viewIfLoaded?.window
+        let coordinator = makeCoordinator(service: service, authorizer: authorizer, link: link, route: route)
+        // A field left focused under it (the address field, up at a cold launch into search)
+        // would keep its keyboard over the sheet on a wide screen: it lets go first (design
+        // review, 2026-12-07: the keyboard covered Name and Photo on the Duo's inner screen).
+        top.viewIfLoaded?.window?.endEditing(true)
+        show(coordinator, over: top, onClosed: onClosed)
+        return coordinator
+    }
+
+    private static func topPresenter(from root: UIViewController) -> UIViewController {
+        var top = root
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-        (authorizer as? PassportAuthorizer)?.anchor = top.view.window
+        return top
+    }
+
+    private func makeCoordinator(
+        service: any PassportService, authorizer: any PassportAuthorizing, link: PassportLink?, route: PassportRoute?
+    ) -> PassportCoordinator {
         // No music: it plays only in the intros, and in a sign-up an intro leads to (owner,
         // 2026-12-05, "keep to intros, not any other screen"). The intros run this flow in place on
         // their own Messages step and never open this sheet, so every sheet here is reached from
         // the browser (the page sheet, Messages, a link).
         let coordinator = PassportCoordinator(service: service, authorizer: authorizer, music: nil, entries: entries())
         coordinator.nearby = nearby?(service)
+        coordinator.notices = notices
         if let emailDraft { coordinator.flow.restore(emailDraft) }
         emailDraft = nil
         if let link { coordinator.receive(link) }
         if let route { coordinator.open(route) }
-        // A field left focused under it (the address field, up at a cold launch into search)
-        // would keep its keyboard over the sheet on a wide screen: it lets go first (design
-        // review, 2026-12-07: the keyboard covered Name and Photo on the Duo's inner screen).
-        top.view.window?.endEditing(true)
-        show(coordinator, over: top, onClosed: onClosed)
         return coordinator
     }
 
@@ -189,14 +307,51 @@ public final class PassportHost {
     private func show(_ coordinator: PassportCoordinator, over top: UIViewController, onClosed: (@MainActor () -> Void)?) {
         let interval = Signposts.signposter.beginInterval(Signposts.passportOpen)
         self.coordinator = coordinator
-        coordinator.onOpenConversation = { [weak self] id in
-            self?.dismiss { self?.onOpenConversation?(id) }
+        coordinator.prepareOpenConversation = { [weak self, weak top] in
+            if let prepare = self?.prepareOpenConversation { return prepare(top) }
+            return { [weak self] id in self?.onOpenConversation?(id) }
+        }
+        coordinator.onDeliverPreparedConversation = { [weak self] id, deliver in
+            self?.dismiss { deliver(id) }
+        }
+        coordinator.onOpenConversation = { [weak self, weak top] id in
+            guard let self else { return }
+            let deliver = self.prepareOpenConversation?(top) ?? { [weak self] id in self?.onOpenConversation?(id) }
+            self.dismiss { deliver(id) }
+        }
+        if onClosed == nil {
+            coordinator.prepareSignedUp = { [weak self] in
+                guard let self else { return nil }
+                if let prepare = self.prepareSignedUp { return prepare() }
+                guard self.onSignedUp != nil else { return nil }
+                return { [weak self] in self?.onSignedUp?() }
+            }
+            coordinator.onDeliverPreparedSignedUp = { [weak self] deliver in
+                self?.dismiss { deliver() }
+            }
+            coordinator.prepareSignedIn = { [weak self] in
+                guard let self else { return nil }
+                if let prepare = self.prepareSignedIn { return prepare() }
+                guard self.onSignedIn != nil else { return nil }
+                return { [weak self] in self?.onSignedIn?() }
+            }
+            coordinator.onDeliverPreparedSignedIn = { [weak self] deliver in
+                self?.dismiss { deliver() }
+            }
+        }
+        if prepareOpenURL != nil || onOpenURL != nil {
+            coordinator.onOpenURL = { [weak self, weak top] url in
+                guard let self else { return }
+                Signposts.signposter.emitEvent(Signposts.passportLink, "page")
+                let deliver = self.prepareOpenURL?(top) ?? { [weak self] url in self?.onOpenURL?(url) }
+                self.dismiss { deliver(url) }
+            }
         }
         coordinator.onSignedUp = { [weak self] in
             guard let self else { return }
             if onClosed != nil { return self.dismiss() }
-            guard let onSignedUp = self.onSignedUp else { return }
-            self.dismiss { onSignedUp() }
+            guard self.onSignedUp != nil else { return }
+            self.dismiss { self.onSignedUp?() }
         }
         coordinator.onSignedIn = { [weak self] in
             guard let self else { return }
@@ -215,19 +370,25 @@ public final class PassportHost {
         }
         let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
-        host.onGone = { [weak self, weak coordinator] in
+        host.onGone = { [weak self, weak coordinator, weak host] in
             coordinator?.home.closing()
-            if let self, let coordinator {
+            if let self, let coordinator, self.coordinator === coordinator {
                 self.emailDraft = coordinator.flow.emailDraft
-                if self.coordinator === coordinator { self.coordinator = nil }
+                self.coordinator = nil
+                if self.presented === host { self.presented = nil }
             }
             onClosed?()
         }
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "passportSheet"
         presented = host
-        top.present(host, animated: true) {
+        presentSheet(top, host, true) { [weak host] in
             Signposts.signposter.endInterval(Signposts.passportOpen, interval)
+            #if DEBUG
+            // UI tests tap a field only once the sheet is up: UIKit drops a touch that lands while
+            // a presentation is still running (a first tap on Add Friends' field missed that way).
+            host?.view.accessibilityValue = "presented"
+            #endif
         }
     }
 
@@ -260,7 +421,7 @@ public final class PassportHost {
 
     /// What is on top of the Passport's sheet now: where a request's report or block shows.
     private func topOfPassport() -> UIViewController? {
-        guard var top = presented, top.presentingViewController != nil else { return nil }
+        guard var top = presented, presenterOf(top) != nil else { return nil }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         return top
     }
@@ -270,16 +431,21 @@ public final class PassportHost {
         Friend(id: request.from.id, handle: request.from.handle, name: request.from.name, conversationID: request.id)
     }
 
-    public func dismiss(completion: (() -> Void)? = nil) {
-        guard let presented, presented.presentingViewController != nil else {
+    public func dismiss(completion: (@MainActor () -> Void)? = nil) {
+        if let coordinator {
+            emailDraft = coordinator.flow.emailDraft ?? emailDraft
+            coordinator.flow.closing()
+            coordinator.home.closing()
+            self.coordinator = nil
+        }
+        guard let presented, let presenting = presenterOf(presented) else {
+            self.presented = nil
             completion?()
             return
         }
-        coordinator?.flow.closing()
-        coordinator?.home.closing()
-        coordinator = nil
+        self.presented = nil
         // The sheets over the Passport (a found card, the scanner) go with it.
-        (presented.presentingViewController ?? presented).dismiss(animated: true, completion: completion)
+        dismissSheet(presenting, true, completion)
     }
 
     // MARK: Debug
@@ -301,7 +467,11 @@ public final class PassportHost {
     /// Review account: no email, its fixed code 731942), `delete-apple`, `delete-slow` (every call
     /// takes 5 s), `delete-offline` (the code can't be sent). `setup-list`: a phone without the
     /// account key, installed but not shown, for the Messages list's Start Fresh to open.
+    /// Your Name in Comments on a scripted list: `names` (the list open), `names-empty`,
+    /// `names-banned` (the ban notice's row). A row's tap goes to `debugOpenComment`.
     public static let debugArgument = "-PlainPassport"
+    /// The shell's open for a Your Name in Comments row in the debug scenarios.
+    public var debugOpenComment: @MainActor (CommentMentionTarget) -> Void = { _ in }
     public static let listDebugScenario = "setup-list"
 
     public static var debugScenario: String? {
@@ -321,8 +491,8 @@ public final class PassportHost {
         let argument = parts.count > 1 ? parts[1] : "ben"
         let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "email-late", "email-retry",
                          "handle", "handle-taken", "print",
-                         "again-replaced", "again-email", "deleted", "switch", "motion-in", "motion-return"].contains(name)
-        let service = name == "banned" ? PassportFixtureService.banned()
+                         "again-replaced", "again-email", "deleted", "switch", "motion-in", "motion-return", "signin-keychain"].contains(name)
+        let service = name == "banned" || name == "names-banned" ? PassportFixtureService.banned()
             : signedOut ? PassportFixtureService() : name == "comments" ? Self.debugCommenters() : PassportFixtureService.signedIn()
         // `-PlainFixturePhotos`: friends' made-up photos, and the user's own.
         FixturePhotos.installIfRequested()
@@ -331,7 +501,11 @@ public final class PassportHost {
         if let account = service.account.account, name.hasPrefix("setup-") {
             service.show(.settingUp(account), setup: Self.debugSetup(name))
         }
+        Self.debugJoin(name, service: service)
         switch name {
+        // A new install whose old session the Keychain would not let it hand over yet (auth §7.8):
+        // the first sign-in fails as the engine's does ("keychain"), the next one works.
+        case "signin-keychain": service.script.failOn["signInWithApple"] = .server(code: "keychain")
         case "update": service.show(.updateRequired)
         case "again-replaced": service.show(.signInAgain, end: .replaced, method: .apple)
         case "again-email", "switch": service.show(.signInAgain, method: .email)
@@ -348,9 +522,26 @@ public final class PassportHost {
             default: break
             }
         }
+        // Your Name in Comments, scripted: the Passport's row, and the ban notice's.
+        if name.hasPrefix("names") {
+            let source = CommentNamesFixtureSource(empty: name == "names-empty")
+            let open = debugOpenComment
+            entries = {
+                let entry = MessagesSafety.namesEntry(messages: source, openComment: open)
+                return [PassportEntry(
+                    id: entry.id, title: entry.title, systemImage: entry.systemImage, value: entry.value, isShown: entry.isShown,
+                    makeViewController: entry.makeViewController
+                )]
+            }
+        }
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
+        // `-PlainNotices <scenario>`: the account's Notices on the made-up server, read as at an open.
+        if let fixture = NoticesCenter.fixture() {
+            notices = fixture
+            Task { await fixture.becameActive() }
+        }
         // Add Friends' scenes show People Nearby as a first-time person meets it (Turn On), the
         // live scene with people around.
         if name.hasPrefix("nearby-") || name.hasPrefix("add") || name.hasPrefix("find") {
@@ -376,6 +567,14 @@ public final class PassportHost {
                 try? await Task.sleep(for: .seconds(1.5))
                 service.simulateScan(by: "leo")
             case "add": coordinator.open(.addFriends)
+            case "notices-motion":
+                // Notices opening from the Passport and closing, on their own: a test's tap waits
+                // until the motion is over, so a frame strip could not see it (NoticesCaptureTests).
+                // The push waits 7 s: on a loaded simulator the strip has started 6.5 s after launch.
+                try? await Task.sleep(for: .seconds(7))
+                coordinator.path = [.notices]
+                try? await Task.sleep(for: .seconds(4))
+                coordinator.path = []
             case "add-pushed": coordinator.path = [.addFriends]
             case "add-live":
                 // Requests, someone asked earlier, and three people nearby.
@@ -402,6 +601,8 @@ public final class PassportHost {
             case "add-setup":
                 if let account = service.account.account { service.show(.settingUp(account), setup: .waitingForKey) }
                 coordinator.open(.addFriends)
+            case "names", "names-empty":
+                if let entry = coordinator.entries.first(where: { $0.id == "messages.names" }) { coordinator.entry = entry }
             case "find": coordinator.open(.find(argument))
             case "find-typing":
                 coordinator.open(.addFriends)
@@ -426,6 +627,15 @@ public final class PassportHost {
                 try? await Task.sleep(for: .seconds(1))
                 await coordinator.home.accept(request)
             case "scanner", "camera-off": coordinator.scanTapped()
+            case "join-code", "join-lands", "join-code-update", "join-code-failed", "join-code-offline": coordinator.showsJoinCode = true
+            case "join-allow": coordinator.joinAllow = JoinAllowSheet(phase: .ask(JoinRequest(joinID: "fixture", isPad: false, text: DeviceJoinSample.text)))
+            case "join-refused": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.expired))
+            case "join-other": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.otherAccount))
+            case "join-unfinished": coordinator.joinAllow = JoinAllowSheet(phase: .notFinished(isPad: false))
+            case "join-unconfirmed": coordinator.joinAllow = JoinAllowSheet(phase: .unconfirmed(isPad: false))
+            case "join-stopped": coordinator.joinAllow = JoinAllowSheet(phase: .stopped(isPad: false))
+            case "join-failed": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.failed, retry: .check(DeviceJoinSample.text)))
+            case "join-full": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.tooManyDevices))
             case _ where name.hasPrefix("nearby-"):
                 coordinator.open(.addFriends)
             case "found": coordinator.showFound(PassportCode(handle: argument, k: PassportFixtureService.fingerprint), source: .scan)
@@ -580,7 +790,7 @@ public final class PassportHost {
             // the card goes and the signed-out page arrives.
             try? await Task.sleep(for: .seconds(2.5))
             if name == "motion-out" {
-                await service.signOut()
+                try? await service.signOut()
             } else {
                 service.show(.signInAgain, end: .removed, method: .apple)
             }
@@ -613,9 +823,33 @@ public final class PassportHost {
         switch name {
         case "setup-publishing": .publishing
         case "setup-waiting": .waitingForKey
-        case "setup-many": .tooManyDevices
+        case "setup-many", "setup-many-offline": .tooManyDevices
         default: .keyMissing
         }
+    }
+
+    /// Use Another Device's scenes (key-recovery-design §4): `setup-join` (a scan can work),
+    /// `setup-join-update` (the other device must update), `setup-offline`, `setup-unreachable`,
+    /// `setup-many-offline`, the new device's code (`join-code`, `join-code-update`,
+    /// `join-code-failed`, `join-code-offline`, `join-lands`: the scan lands, and then the key is set
+    /// up, each when the test says so (`JoinLandingTrigger`)), the old
+    /// device's row (`join-row`) and its question (`join-allow`, `join-refused`, `join-other`,
+    /// `join-unfinished`, `join-stopped`, `join-unconfirmed`, `join-failed`, `join-full`).
+    static func debugJoin(_ name: String, service: PassportFixtureService) {
+        switch name {
+        case "setup-join", "join-code", "join-code-failed", "join-code-offline", "join-lands": service.joinAvailability = .ready
+        case "setup-join-update", "join-code-update": service.joinAvailability = .update
+        case "setup-offline", "setup-many-offline": service.setupProblem = .offline
+        case "setup-unreachable": service.setupProblem = .unreachable
+        case "join-row": service.pendingJoins = [PendingJoin(id: "fixture", isPad: false, expiresAt: Date().addingTimeInterval(600))]
+        default: break
+        }
+        if name.hasPrefix("join-code") || name == "join-lands", let account = service.account.account {
+            service.show(.settingUp(account), setup: .keyMissing)
+        }
+        if name == "join-lands" { JoinLandingTrigger.install(service) }
+        if name == "join-code-failed" { service.joinCodeScript = .code(text: DeviceJoinSample.text, generation: 2, didFail: true) }
+        if name == "join-code-offline" { service.joinCodeScript = .offline }
     }
 
     private func debugIntroFlow(_ scenario: String, music: @escaping () -> IntroMusicRun?) -> PassportFlow {
@@ -624,6 +858,7 @@ public final class PassportHost {
         if let account = service.account.account, scenario.hasPrefix("setup-") {
             service.show(.settingUp(account), setup: Self.debugSetup(scenario))
         }
+        Self.debugJoin(scenario, service: service)
         if scenario == "update" { service.show(.updateRequired) }
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
@@ -637,4 +872,39 @@ public final class PassportHost {
     }
     #endif
 }
+#if DEBUG
+/// UI tests and captures only (`join-lands`): the other phone's answer, then the key set up, land
+/// when the test posts a Darwin notification for each, never on a timer, so a loaded simulator
+/// can never pass a state before the test has seen it.
+@MainActor
+final class JoinLandingTrigger {
+    static let lands = "dev.plain.join.lands"
+    static let ready = "dev.plain.join.ready"
+    private static var installed: JoinLandingTrigger?
+    private let service: PassportFixtureService
+
+    private init(_ service: PassportFixtureService) { self.service = service }
+
+    static func install(_ service: PassportFixtureService) {
+        let trigger = JoinLandingTrigger(service)
+        installed = trigger
+        let observer = Unmanaged.passUnretained(trigger).toOpaque()
+        for name in [lands, ready] {
+            CFNotificationCenterAddObserver(
+                CFNotificationCenterGetDarwinNotifyCenter(), observer, { _, observer, name, _, _ in
+                    guard let observer, let name else { return }
+                    nonisolated(unsafe) let pointer = observer
+                    let landing = name.rawValue as String == JoinLandingTrigger.lands
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            let trigger = Unmanaged<JoinLandingTrigger>.fromOpaque(pointer).takeUnretainedValue()
+                            if landing { trigger.service.landJoin() } else { trigger.service.finishLandedJoin() }
+                        }
+                    }
+                }, name as CFString, nil, .deliverImmediately
+            )
+        }
+    }
+}
+#endif
 #endif

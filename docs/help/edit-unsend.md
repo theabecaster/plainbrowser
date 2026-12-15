@@ -12,5 +12,7 @@ changed: {}
 Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves "You unsent a message." in its place.
 
 An edited message says Edited under it. Tap Edited to see the earlier versions above it, and tap Hide Edits to put them away.
+
+Delete for Me, in a message's menu (in the chat or its gallery), removes it from your devices only; the others still have it.
 <!-- es -->
 Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos. Un mensaje editado dice Edited debajo. Tócalo para ver las versiones anteriores.

@@ -1041,8 +1041,8 @@
   "id": "G12",
   "q": "take me to the More menu",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
    "more-menu"
   ]

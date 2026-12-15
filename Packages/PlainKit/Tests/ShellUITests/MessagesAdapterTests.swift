@@ -12,6 +12,8 @@ import Testing
 @MainActor
 struct MessagesAdapterTests {
     private final class Flag { var value = false }
+    /// A flag set from a main-actor task (main-actor isolated, so a `@Sendable` closure may hold it).
+    @MainActor private final class MainFlag { var value = false }
 
     private func until(_ condition: @MainActor () -> Bool) async {
         for _ in 0..<300 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
@@ -162,7 +164,7 @@ struct MessagesAdapterTests {
         await backend.setRunningCountdownEndForTests(Date().addingTimeInterval(0.25), in: chatID)
         await until { !model.canStartCountdown(in: chat) }
         #expect(model.canStartCountdown(in: chat) == false)
-        let woke = Flag()
+        let woke = MainFlag()
         withObservationTracking {
             _ = model.canStartCountdown(in: chat)
         } onChange: {

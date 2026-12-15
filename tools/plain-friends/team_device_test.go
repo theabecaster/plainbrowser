@@ -15,13 +15,15 @@ import (
 func TestParseDevice(t *testing.T) {
 	id := proto.NewV4().String()
 	share := func(extra string) string {
-		return fmt.Sprintf(`{"t":"team_device","v":1,"in_reply_to":%q,"version":"1.3","build":2612091530,"ios":"27.2","model":"iPhone 17 Pro","device":"phone-large","lang":"en"%s}`, id, extra)
+		return fmt.Sprintf(`{"t":"team_device","v":1,"in_reply_to":%q,"version":"1.3","build":2612091530,"ios":"27.2","model":"iPhone 17 Pro","lang":"en"%s}`, id, extra)
 	}
 	cases := []struct {
 		name, body string
 		ok         bool
 	}{
 		{"Share", share(""), true},
+		{"Share from a build before 2026-12-15, with the kind of device", share(`,"device":"phone-large"`), true},
+		{"the kind of device in a Not Now", fmt.Sprintf(`{"t":"team_device","v":1,"in_reply_to":%q,"declined":true,"device":"tablet"}`, id), false},
 		{"Not Now", fmt.Sprintf(`{"t":"team_device","v":1,"in_reply_to":%q,"declined":true}`, id), true},
 		{"a member it does not know", share(`,"imei":"123"`), false},
 		{"declined with details", share(`,"declined":true`), false},
@@ -36,10 +38,14 @@ func TestParseDevice(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
+	// An older build's kind of device is read past, never kept: it is not a row of the card.
+	if d, err := parseDevice([]byte(share(`,"device":"phone-large"`))); err != nil || d.Device != nil {
+		t.Fatalf("the kind of device was kept: %v", err)
+	}
 }
 
 // deviceFixture is the fixture with a real assistant, device details on.
-func deviceFixture(t *testing.T, on bool) (*teamFixture, *evalAnswerer, *assist.Service) {
+func deviceFixture(t *testing.T) (*teamFixture, *evalAnswerer, *assist.Service) {
 	t.Helper()
 	fx := newTeamFixture(t)
 	fx.clock.set(time.Now())
@@ -48,7 +54,7 @@ func deviceFixture(t *testing.T, on bool) (*teamFixture, *evalAnswerer, *assist.
 		t.Fatal(err)
 	}
 	ans := &evalAnswerer{}
-	s, err := assist.New(fx.team.db, assist.Config{Answerer: ans, Help: assist.SeedSource{H: h}, DeviceAsk: on,
+	s, err := assist.New(fx.team.db, assist.Config{Answerer: ans, Help: assist.SeedSource{H: h},
 		PerPersonMinute: 100, PerPersonDay: 100, Logf: func(string, ...any) {}}, fx.clock.now)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +77,7 @@ func deviceAsk(t *testing.T, fx *teamFixture, p *testPerson, text string) string
 }
 
 func shareBody(id, model string) string {
-	return fmt.Sprintf(`{"t":"team_device","v":1,"in_reply_to":%q,"version":"1.3","build":2612091530,"ios":"27.2","model":%q,"device":"phone-large","lang":"en"}`, id, model)
+	return fmt.Sprintf(`{"t":"team_device","v":1,"in_reply_to":%q,"version":"1.3","build":2612091530,"ios":"27.2","model":%q,"lang":"en"}`, id, model)
 }
 
 func (fx *teamFixture) sendOutbox() {
@@ -79,7 +85,7 @@ func (fx *teamFixture) sendOutbox() {
 }
 
 func TestTeamDeviceAskThenShare(t *testing.T) {
-	fx, ans, s := deviceFixture(t, true)
+	fx, ans, s := deviceFixture(t)
 	p, other := fx.fs.person(), fx.fs.person()
 	fx.deliver(p, consentYes)
 	fx.deliver(other, consentYes)
@@ -135,19 +141,3 @@ func TestTeamDeviceAskThenShare(t *testing.T) {
 	}
 }
 
-func TestTeamDeviceOff(t *testing.T) {
-	fx, ans, _ := deviceFixture(t, false)
-	p := fx.fs.person()
-	fx.deliver(p, consentYes)
-	ans.reply = assist.Reply{Kind: assist.KindDevice, Reason: assist.ReasonVersion, Text: "x"}
-	id := deviceAsk(t, fx, p, "does picture in picture work on my version")
-	rows := outboxRows(t, fx)
-	if len(rows) == 1 && rows[0].body["kind"] == "device" {
-		t.Fatal("off, an ask went")
-	}
-	fx.sendOutbox()
-	fx.deliver(p, shareBody(id, "iPhone 17 Pro"))
-	if fx.count(`SELECT count(*) FROM questions WHERE follow != ''`) != 0 {
-		t.Fatal("off, a choice was taken")
-	}
-}

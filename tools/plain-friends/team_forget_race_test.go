@@ -78,7 +78,7 @@ func forgetRaceFixture(t *testing.T) (*teamFixture, *forgetAnswerer, *forgetHelp
 	}
 	ans := &forgetAnswerer{reply: assist.Reply{Kind: assist.KindAnswer, Text: "That's Settings › Search Engine."}}
 	help := &forgetHelp{SeedSource: assist.SeedSource{H: h}}
-	s, err := assist.New(fx.team.db, assist.Config{Answerer: ans, Help: help, DeviceAsk: true,
+	s, err := assist.New(fx.team.db, assist.Config{Answerer: ans, Help: help,
 		PerPersonMinute: 100, PerPersonDay: 100, Logf: func(string, ...any) {}}, fx.clock.now)
 	if err != nil {
 		t.Fatal(err)

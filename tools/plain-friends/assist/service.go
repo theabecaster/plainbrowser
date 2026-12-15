@@ -52,10 +52,6 @@ type Config struct {
 
 	// ModerationOff is PLAIN_TEAM_AI_MODERATION=off (moderation.go).
 	ModerationOff bool
-	// DeviceAsk is PLAIN_TEAM_DEVICE_ASK=on (device.go): the model may ask
-	// for the device details. Unset or anything else is off, and off the
-	// prompt and the schema are exactly as before.
-	DeviceAsk bool
 	// SafetyKey derives each account's safety identifier (openai.go): the
 	// bot derives it from its own secret (team_assist_real.go); nil sends none.
 	SafetyKey []byte
@@ -127,7 +123,6 @@ func ConfigFromEnv() Config {
 		}
 	}
 	c.ModerationOff = strings.EqualFold(strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_MODERATION")), "off")
-	c.DeviceAsk = strings.EqualFold(strings.TrimSpace(os.Getenv("PLAIN_TEAM_DEVICE_ASK")), "on")
 	for _, a := range strings.Split(os.Getenv("PLAIN_TEAM_EVAL_ACCOUNTS"), ",") {
 		if a = strings.TrimSpace(a); a != "" {
 			c.EvalAccounts = append(c.EvalAccounts, a)
@@ -171,8 +166,8 @@ func (c Config) String() string {
 	if c.Key != "" {
 		key = "set"
 	}
-	return fmt.Sprintf("provider=%q model=%q key=%s off=%v help=%q daily=$%.2f monthly=$%.2f device_ask=%v",
-		c.Provider, c.Model, key, c.Off, c.HelpDir, c.DailyUSD, c.MonthlyUSD, c.DeviceAsk)
+	return fmt.Sprintf("provider=%q model=%q key=%s off=%v help=%q daily=$%.2f monthly=$%.2f",
+		c.Provider, c.Model, key, c.Off, c.HelpDir, c.DailyUSD, c.MonthlyUSD)
 }
 
 func (c *Config) fill() {
@@ -550,11 +545,7 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		return s.handle(ctx, q, nil, nil)
 	}
 	wall := time.Now()
-	hash := PromptHash()
-	if s.cfg.DeviceAsk {
-		hash = PromptHashDevice()
-	}
-	tr := &Trace{Run: ev.Run, PromptHash: hash, Articles: []string{}, Places: []string{}}
+	tr := &Trace{Run: ev.Run, PromptHash: PromptHash(), Articles: []string{}, Places: []string{}}
 	if s.ans != nil {
 		tr.Provider, tr.Model = s.ans.Provider(), s.ans.Model()
 	}
@@ -592,10 +583,6 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	var followThread []Turn
 	followBlock := ""
 	if q.FollowUp != "" {
-		if !s.cfg.DeviceAsk {
-			tr.at(StageOff, "device")
-			return Outcome{}, nil
-		}
 		text, thread, block, ok, err := s.followUp(ctx, q, start)
 		if err != nil {
 			return Outcome{}, err
@@ -715,7 +702,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	req.Abe = ownerTurns(maskAll(abe))
 	req.SafetyID = s.safetyID(q.Account)
 	req.Releases = s.releasesFor(h, q.Build, fixture, req.Articles)
-	if s.cfg.DeviceAsk {
+	// Device details on request (device.go; owner, 2026-12-15: the card is part of the chat,
+	// no switch): the instructions carry its section; the kind is offered while this app can
+	// show the card and the account is under the caps.
+	{
 		req.DeviceOn = true
 		switch {
 		case q.FollowUp != "":

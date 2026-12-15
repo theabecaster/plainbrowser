@@ -17811,3 +17811,9 @@ person has already set a countdown".
     milliseconds, as before this lane; a change in the end's own millisecond is a sub-millisecond
     race, left for a follow-up.
 
+
+## The device card is part of Plain Team's chat; Share sends the card's rows alone (owner, 2026-12-15, team-friend-design)
+
+**The decision.** The owner approved the device card with its three lines as written (2026-12-15). `PLAIN_TEAM_DEVICE_ASK` is gone: the bot always gives the model the device section and offers kind `device` to a build that can show the card, under the caps (`assist/device.go`: at most two asks in a day's thread, never two in a row, after Not Now one more at most and only two questions later). The prompt hash (`assist.PromptHash`) is now the prompt every question gets, device section included, so the recorded dev evals must be made again with the device rows (deploy step 4).
+
+**What Share sends.** Checked field by field against the approved privacy sentence ("your Plain and iOS versions, your iPhone or iPad model and your language", kept with that day's questions and sent to the provider with the question): Share sent one more field, the kind of device (`phone-small`, `phone-large`, `tablet`), which is neither a row of the card nor in the policy. It no longer goes: `TeamBodies.device` sends version, build, iOS, model and language; the bot reads past an older build's `device`, never keeps it and never puts it in the model's `<device>` block. The model says the screen class anyway. The build number is part of the card's version row ("Plain 1.3 (2612101200)"). Send to Abe's card still shows and sends the kind of device, as its own sentence says.

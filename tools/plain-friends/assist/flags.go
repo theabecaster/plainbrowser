@@ -36,9 +36,6 @@ type FlagMeta struct {
 // categories, if any.
 func (s *Service) flagMeta(q Question, lang string, req Request, cats []string) *FlagMeta {
 	m := &FlagMeta{Articles: []string{}, Build: q.Build, Lang: lang, Prompt: PromptHash()}
-	if s.cfg.DeviceAsk {
-		m.Prompt = PromptHashDevice()
-	}
 	for _, a := range req.Articles {
 		m.Articles = append(m.Articles, a.ID)
 	}

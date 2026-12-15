@@ -156,7 +156,7 @@ type DeviceChoice struct {
 	Account, Device, AskID string
 	Declined               bool
 	Version, IOS, Model    string
-	DeviceClass, Lang      string
+	Lang                   string
 	Build                  int64
 }
 
@@ -435,6 +435,8 @@ type teamDeviceBody struct {
 	Build     *int64  `json:"build"`
 	IOS       *string `json:"ios"`
 	Model     *string `json:"model"`
+	// Device: the kind of device, which builds before 2026-12-15 sent. Read so their Share
+	// still parses, then dropped: it is not a row of the card nor in the policy.
 	Device    *string `json:"device"`
 	Lang      *string `json:"lang"`
 }
@@ -449,7 +451,7 @@ func parseDevice(raw []byte) (*teamDeviceBody, error) {
 	if err := dec.Decode(&d); err != nil || dec.More() {
 		return nil, errors.New("json")
 	}
-	details := []bool{d.Version != nil, d.Build != nil, d.IOS != nil, d.Model != nil, d.Device != nil, d.Lang != nil}
+	details := []bool{d.Version != nil, d.Build != nil, d.IOS != nil, d.Model != nil, d.Lang != nil}
 	all, none := true, true
 	for _, has := range details {
 		all, none = all && has, none && !has
@@ -459,7 +461,7 @@ func parseDevice(raw []byte) (*teamDeviceBody, error) {
 		return nil, errors.New("v")
 	case !isUUID(d.InReplyTo):
 		return nil, errors.New("in_reply_to")
-	case d.Declined != nil && (!*d.Declined || !none):
+	case d.Declined != nil && (!*d.Declined || !none || d.Device != nil):
 		return nil, errors.New("declined")
 	case d.Declined == nil && !all:
 		return nil, errors.New("details")
@@ -469,6 +471,7 @@ func parseDevice(raw []byte) (*teamDeviceBody, error) {
 			return nil, errors.New("details")
 		}
 	}
+	d.Device = nil // never kept, never passed on
 	return &d, nil
 }
 
@@ -646,7 +649,7 @@ func (t *Team) onDevice(ctx context.Context, f *Friend, in *Incoming) error {
 	}
 	c := DeviceChoice{Account: account, Device: in.Header.SenderDevice.String(), AskID: d.InReplyTo, Declined: d.Declined != nil}
 	if !c.Declined {
-		c.Version, c.Build, c.IOS, c.Model, c.DeviceClass, c.Lang = *d.Version, *d.Build, *d.IOS, *d.Model, *d.Device, *d.Lang
+		c.Version, c.Build, c.IOS, c.Model, c.Lang = *d.Version, *d.Build, *d.IOS, *d.Model, *d.Lang
 	}
 	asked, err := dev.ChooseDevice(ctx, c)
 	switch {

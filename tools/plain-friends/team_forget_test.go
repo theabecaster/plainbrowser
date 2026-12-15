@@ -77,7 +77,7 @@ func sameHeld(a, b map[string]int64) bool { return fmt.Sprint(a) == fmt.Sprint(b
 // audit and the notice stay; another account loses nothing; nothing is said in
 // the chat; a repeat is harmless.
 func TestTeamForgetDeletesThatAccountsChat(t *testing.T) {
-	fx, ans, s := deviceFixture(t, true)
+	fx, ans, s := deviceFixture(t)
 	p, q := fx.fs.person(), fx.fs.person()
 	forgetHeld(t, fx, ans, p)
 	forgetHeld(t, fx, ans, q)
@@ -138,7 +138,7 @@ func TestTeamForgetDeletesThatAccountsChat(t *testing.T) {
 // a header that does not match its DM, or a body that does not read deletes
 // nothing.
 func TestTeamForgetForeignOrForged(t *testing.T) {
-	fx, ans, s := deviceFixture(t, true)
+	fx, ans, s := deviceFixture(t)
 	p, q := fx.fs.person(), fx.fs.person()
 	forgetHeld(t, fx, ans, p)
 	forgetHeld(t, fx, ans, q)

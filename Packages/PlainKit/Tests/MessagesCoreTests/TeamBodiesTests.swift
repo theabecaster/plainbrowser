@@ -87,10 +87,11 @@ import Testing
         let details = TeamDeviceDetails(version: "1.3", build: 2612101200, ios: "27.2", model: "iPhone 17 Pro", device: "phone-large", lang: "es")
         #expect(details.rows == ["Plain 1.3 (2612101200)", "iOS 27.2", "iPhone 17 Pro", "Spanish"])
         let shared = try #require(try JSONSerialization.jsonObject(with: TeamBodies.device(details, inReplyTo: "q1")) as? [String: Any])
-        #expect(Set(shared.keys) == ["t", "v", "in_reply_to", "version", "build", "ios", "model", "device", "lang"])
+        // The card's rows and nothing else: the kind of device is not one (policy, Plain Team).
+        #expect(Set(shared.keys) == ["t", "v", "in_reply_to", "version", "build", "ios", "model", "lang"])
         #expect(shared["t"] as? String == "team_device" && shared["v"] as? Int == 1 && shared["in_reply_to"] as? String == "q1")
         #expect(shared["version"] as? String == "1.3" && shared["build"] as? Int == 2612101200 && shared["ios"] as? String == "27.2")
-        #expect(shared["model"] as? String == "iPhone 17 Pro" && shared["device"] as? String == "phone-large" && shared["lang"] as? String == "es")
+        #expect(shared["model"] as? String == "iPhone 17 Pro" && shared["device"] == nil && shared["lang"] as? String == "es")
         let declined = try #require(try JSONSerialization.jsonObject(with: TeamBodies.deviceDeclined(inReplyTo: "q1")) as? [String: Any])
         #expect(Set(declined.keys) == ["t", "v", "in_reply_to", "declined"])
         #expect(declined["declined"] as? Bool == true)

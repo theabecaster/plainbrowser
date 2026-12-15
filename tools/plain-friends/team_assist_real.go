@@ -179,7 +179,7 @@ func (a assistAdapter) SetConsent(ctx context.Context, account string, c AssistC
 // ChooseDevice records Share or Not Now on a device ask (assist.Choose).
 func (a assistAdapter) ChooseDevice(ctx context.Context, c DeviceChoice) (DeviceAsked, error) {
 	asked, err := a.s.Choose(ctx, assist.DeviceChoice{Account: c.Account, Device: c.Device, AskID: c.AskID, Declined: c.Declined,
-		Details: assist.DeviceDetails{Version: c.Version, Build: c.Build, IOS: c.IOS, Model: c.Model, Device: c.DeviceClass, Lang: c.Lang}})
+		Details: assist.DeviceDetails{Version: c.Version, Build: c.Build, IOS: c.IOS, Model: c.Model, Lang: c.Lang}})
 	switch {
 	case errors.Is(err, assist.ErrNoAsk), errors.Is(err, assist.ErrBadDevice):
 		return DeviceAsked{}, errDeviceRefused

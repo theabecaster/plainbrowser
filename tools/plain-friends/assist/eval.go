@@ -143,7 +143,7 @@ func (e *Eval) Validate() error {
 	}
 	for _, t := range e.Turns {
 		if !evalRoles[t.Role] || utf8.RuneCountInString(t.Text) > MaxEvalHistoryText || len(t.Reason) > 16 ||
-			len(t.Details.Version)+len(t.Details.IOS)+len(t.Details.Model)+len(t.Details.Device)+len(t.Details.Lang) > 200 {
+			len(t.Details.Version)+len(t.Details.IOS)+len(t.Details.Model)+len(t.Details.Lang) > 200 {
 			return errors.New("history")
 		}
 	}
@@ -251,17 +251,12 @@ func (t *Trace) raw(r Reply) {
 	}
 }
 
-// PromptHash is the sha256 of Instructions and the reply schema's text, the
-// prompt_hash every trace reports. The schema is taken with no places (its
-// place enum is then just "none"), so the hash names the prompt, not one
-// question's articles.
+// PromptHash is the sha256 of the instructions and the reply schema's text,
+// the prompt_hash every trace reports: as every question is asked, with the
+// device section and kind device offered (device.go). The schema is taken
+// with no places (its place enum is then just "none"), so the hash names the
+// prompt, not one question's articles.
 var PromptHash = sync.OnceValue(func() string {
-	return HashBytes([]byte(Instructions + "\n" + SchemaText(nil)))
-})
-
-// PromptHashDevice is PromptHash while device details on request are on: the
-// instructions with their device section and the schema with kind device.
-var PromptHashDevice = sync.OnceValue(func() string {
 	req := Request{DeviceOn: true, DeviceAsk: true}
 	return HashBytes([]byte(InstructionsFor(req) + "\n" + SchemaTextFor(req)))
 })

@@ -237,11 +237,13 @@ public enum TeamBodies {
         return json(body)
     }
 
-    /// The device card's Share: exactly the details it showed, for the ask of question `inReplyTo`.
+    /// The device card's Share: exactly the rows it showed (Plain's version and build, iOS, the
+    /// model, the language), for the ask of question `inReplyTo`. The kind of device is not a
+    /// row, so it does not go (the policy names these four; the model says it anyway).
     public static func device(_ d: TeamDeviceDetails, inReplyTo: String) -> Data {
         json([
             "t": "team_device", "v": 1, "in_reply_to": inReplyTo, "version": d.version, "build": d.build, "ios": d.ios, "model": d.model,
-            "device": d.device, "lang": d.lang,
+            "lang": d.lang,
         ])
     }
 

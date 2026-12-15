@@ -7,8 +7,8 @@ package assist
 // card's words are the fixed lines below, never AI-marked. What Share sends is
 // checked field by field against closed formats, kept only with the thread (24
 // hours, the same purge as the turns) and shown to the model as one tagged,
-// escaped block. Off unless PLAIN_TEAM_DEVICE_ASK=on; off, the kind is not in
-// the schema and the prompt is byte-for-byte what it was.
+// escaped block. Always on (owner, 2026-12-15: the card is part of the chat,
+// its three lines approved as written; no switch).
 
 import (
 	"context"
@@ -23,8 +23,8 @@ import (
 )
 
 // KindDevice is the ask for the device details. It is in the schema only when
-// the feature is on, the asking build can show the card, and the cap allows an
-// ask now (deviceAllowed).
+// the asking build can show the card and the cap allows an ask now
+// (deviceAllowed).
 const KindDevice = "device"
 
 // Why the model asks; one fixed line each (deviceAskLines).
@@ -72,14 +72,15 @@ func DeviceAskLine(reason, lang string) string {
 // ValidReason reports whether r is one of DeviceReasons.
 func ValidReason(r string) bool { return contains(DeviceReasons, r) }
 
-// DeviceDetails is what Share sends: the build, iOS, the exact model, the kind
-// of device and the language, exactly the rows the card showed.
+// DeviceDetails is what Share sends: Plain's version and build, iOS, the exact
+// model and the language, exactly the rows the card showed and the policy
+// names. The kind of device is not one (builds before 2026-12-15 sent it; the
+// bot core drops it, parseDevice); a stored record that has it is read without.
 type DeviceDetails struct {
 	Version string `json:"version"`
 	Build   int64  `json:"build"`
 	IOS     string `json:"ios"`
 	Model   string `json:"model"`
-	Device  string `json:"device"`
 	Lang    string `json:"lang"`
 }
 
@@ -88,9 +89,6 @@ var (
 	reIOS           = regexp.MustCompile(`^\d{2}\.\d{1,2}(\.\d{1,2})?$`)
 	reIdentifier    = regexp.MustCompile(`^(iPhone|iPad)\d{1,2},\d{1,2}$`)
 )
-
-// The device classes a card can say (the same as a report's).
-var deviceClasses = map[string]bool{"phone-small": true, "phone-large": true, "tablet": true}
 
 // ValidateDevice checks details against the closed formats: anything else is
 // a field a client made up. newestBuild bounds the build (0: no bound).
@@ -104,8 +102,6 @@ func ValidateDevice(d DeviceDetails, newestBuild int64) error {
 		return errors.New("ios")
 	case !knownModel(d.Model):
 		return errors.New("model")
-	case !deviceClasses[d.Device]:
-		return errors.New("device")
 	case d.Lang != "en" && d.Lang != "es":
 		return errors.New("lang")
 	}
@@ -222,8 +218,8 @@ var deviceModelNames = func() map[string]bool {
 // block is the details as the model sees them: one tag, every value escaped.
 func (d DeviceDetails) block() string {
 	e := html.EscapeString
-	return fmt.Sprintf(`<device version="%s" build="%d" ios="%s" model="%s" device="%s" lang="%s"/>`,
-		e(d.Version), d.Build, e(d.IOS), e(d.Model), e(d.Device), e(d.Lang))
+	return fmt.Sprintf(`<device version="%s" build="%d" ios="%s" model="%s" lang="%s"/>`,
+		e(d.Version), d.Build, e(d.IOS), e(d.Model), e(d.Lang))
 }
 
 // declinedBlock tells the model the person said Not Now.
@@ -610,7 +606,8 @@ func EvalHistory(h [][]string) ([]EvalTurn, [][2]string, error) {
 			if err != nil {
 				b = -1 // kept as sent: the validator drops it
 			}
-			t.Details = DeviceDetails{Version: e[1], Build: b, IOS: e[3], Model: e[4], Device: e[5], Lang: e[6]}
+			// e[5], the kind of device, is the old form's: read past, never sent (DeviceDetails).
+			t.Details = DeviceDetails{Version: e[1], Build: b, IOS: e[3], Model: e[4], Lang: e[6]}
 		default:
 			return nil, nil, errors.New("history")
 		}

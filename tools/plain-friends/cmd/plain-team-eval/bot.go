@@ -320,9 +320,7 @@ func newDryBot(help *assist.Help, reply dryReplyFunc, grade dryGradeFunc, ceilin
 		reply = dryReply
 	}
 	cfg := assist.Config{Dev: true, EvalAccounts: []string{dryAccount}, Answerer: dryAnswerer{reply}, Grader: dryGrader{grade},
-		Help: assist.SeedSource{H: help}, SafetyKey: []byte("dry"), Logf: func(string, ...any) {},
-		// PLAIN_TEAM_DEVICE_ASK=on runs the device rows (eval/cases/device.jsonl) as the dev bot would.
-		DeviceAsk: assist.ConfigFromEnv().DeviceAsk}
+		Help: assist.SeedSource{H: help}, SafetyKey: []byte("dry"), Logf: func(string, ...any) {}}
 	if ceilings != nil {
 		ceilings(&cfg)
 	}

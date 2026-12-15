@@ -268,6 +268,21 @@ the old build changed is answered 409 `moved` until the backfill decides again, 
 reversal whose ban was given again asks for no toast. Its `reports close` moves the report's `rev` (the trigger), so a close typed on the new
 build against an older revision is refused.
 
+**0044 (tombstones keyed by tag and account) during the overlap.** One transaction: the
+tag-only primary key goes and `(tag, account_id)` takes its place, with an index on
+`account_id`; the exclusive lock on `tombstones` (a small table) lasts while the key's index
+builds, its wait capped at 3 seconds and retried like 0018. Sign-up and link look a tag
+up alone (`EXISTS ... WHERE tag = $1`): the new key's leading column, true while any banned
+account holds it, on both builds. Every per-account read (the ban counts, `status`,
+`reconcile_bans`, reports) and the old build's unban (`DELETE ... WHERE account_id = $1`) work
+unchanged. The old build's two inserts name `ON CONFLICT (tag)`, which matches no unique index
+now, so each is refused (42P10) and rolls back before it writes the row or the bucket: its `ban`
+(step 6: no moderation command during the overlap) and its restore step, which runs only at a
+start, after the migrations, and the old build cannot start on this schema
+(`TestUpgradeFromProduction` checks each). Rows a second ban of a shared tag lost before 0044
+come back with the new build's first `reconcile_bans` run (hourly) for a live banned account; a
+deleted one's do not (docs/feedback.md). The old build's run writes none.
+
 ### Fix forward
 
 Once a deploy has migrated, the old build cannot start again (`db.ErrSchemaAhead`). So:
@@ -310,12 +325,10 @@ cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev
 # 6. During the overlap (from the push until the old deployment stops), run no moderation command
 #    (ban, unban, comments, reports, appeals, invite, moderators) on either build. A second guard
 #    beside 0031's triggers, which keep what the old build does consistent anyway.
-# 7. At promotion, read-only, on production's database: the bans the old build logged with a
-#    note (free text this build no longer writes). The lead decides what to do with any rows.
-#    SELECT count(*) FROM ops_log WHERE command = 'ban' AND note IS NOT NULL;
-#    Plan it before the promotion: production's database has no public proxy, so the query
-#    needs a way in (for example a read-only `plain-server` subcommand run with `railway run`).
-#    It was skipped at the 2026-12-11 promotion (server-prod d3d25e5e3) for that reason.
+# 7. Read-only, on production's database: the bans older builds logged with a free-text note
+#    (this build writes only `account` or `comments`). The lead decides what to do with any rows.
+#    plain-server ban-notes   (read only; production's own build must have the command, so run it
+#    after the first promotion that brings it, inside the production service where the database is reachable)
 ```
 
 The tests pin production's schema (`prodVersion` and `productionSums` in

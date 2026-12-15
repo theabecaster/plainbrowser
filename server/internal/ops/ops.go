@@ -117,6 +117,7 @@ const Usage = `plain-server [serve]
 plain-server check-config   (also prints which word list would run: source, count, hash)
 plain-server words encode < list.txt > value   (PLAIN_BLOCKED_WORDS from a word list; no configuration, no database)
 plain-server status [--database <url>]
+plain-server ban-notes [--database <url>]   (read only: the bans older builds logged with a free-text note)
 plain-server capabilities [--json]   (what this build offers to a client of the --json contract)
 plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports; show, close and hold take --kind message|comment|ai when an id names two kinds)
 plain-server reports close <id> --outcome no_action|banned --rev <n> [--note <text>]   (--rev: the report's revision as read; the same outcome again: no change)
@@ -166,7 +167,7 @@ func ReadOnlyCommand(args []string) bool {
 		sub = args[1]
 	}
 	switch args[0] {
-	case "status", "log", "capabilities":
+	case "status", "ban-notes", "log", "capabilities":
 		return true
 	case "reports":
 		return sub == "list" || sub == "show" || sub == "summary"
@@ -253,7 +254,7 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return errors.New("no command")
 	}
 	if e.ReadOnly && !ReadOnlyCommand(pos) {
-		return errors.New("--database is for the commands that only read (status, capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history, log)")
+		return errors.New("--database is for the commands that only read (status, ban-notes, capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history, log)")
 	}
 	if _, ok := flags["op"]; ok && pos[0] != "log" && writeCommand(pos) != "ops cancel" {
 		return errors.New("--op is for a write with --json (" + jsonWrites + "), log and ops cancel")
@@ -267,7 +268,7 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return errors.New("--dry-run is only with --json on " + jsonWrites)
 	}
 	e.JSON = flags["json"] == "1"
-	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status") {
+	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status" || pos[0] == "ban-notes") {
 		return errors.New("--json is for capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history, log, ops cancel and the writes " + jsonWrites)
 	}
 	return e.dispatch(ctx, pos, flags)
@@ -287,6 +288,12 @@ func (e *Env) dispatch(ctx context.Context, pos []string, flags map[string]strin
 	switch pos[0] {
 	case "status":
 		return e.status(ctx)
+	case "ban-notes":
+		// It takes no flag: one it ignored (--limit) would print what was
+		// not asked for.
+		if len(pos) == 1 && len(flags) == 0 {
+			return e.banNotes(ctx)
+		}
 	case "capabilities":
 		if len(pos) == 1 {
 			return e.capabilities()
@@ -1531,6 +1538,17 @@ func (e *Env) status(ctx context.Context) error {
 			problems++
 			e.printf("  banned/ object without a ban: %s (run ban again)\n", id)
 		}
+		if !exists && stones > 0 {
+			// A deleted ban's object holding a tag its tombstones lack: rows
+			// the tag-only key lost before migration 0044, or a stale object
+			// of an earlier ban. Shown only; the owner settles it.
+			if missing, err := e.objectTagsMissing(ctx, o.Key, id); err != nil {
+				return err
+			} else if missing > 0 {
+				problems++
+				e.printf("  deleted ban's object holds %d tags its tombstones lack: %s (the owner decides)\n", missing, id)
+			}
+		}
 	}
 	rows, err = e.Pool.Query(ctx, `SELECT id FROM accounts WHERE banned_at IS NOT NULL UNION SELECT account_id FROM tombstones`)
 	if err != nil {
@@ -1559,6 +1577,84 @@ func (e *Env) status(ctx context.Context) error {
 		e.printf("decisions: %d banned accounts without a ban decision, %d ban decisions not the account's ban as it stands (run notices backfill)\n", noEvent, stale)
 	} else {
 		e.printf("decisions: every ban has its decision\n")
+	}
+	return nil
+}
+
+// objectTagsMissing counts the tags of a banned/ object that the account's
+// tombstones lack; an object that does not answer or parse counts none.
+func (e *Env) objectTagsMissing(ctx context.Context, key string, id ids.ID) (int, error) {
+	body, err := e.Bucket.Get(ctx, key)
+	var obj auth.BannedObject
+	if err != nil || json.Unmarshal(body, &obj) != nil {
+		return 0, nil
+	}
+	missing := 0
+	for _, t := range obj.Tags {
+		var has bool
+		if err := e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tombstones WHERE tag = $1 AND account_id = $2)`, []byte(t), id).Scan(&has); err != nil {
+			return 0, err
+		}
+		if !has {
+			missing++
+		}
+	}
+	return missing, nil
+}
+
+// banNotes is `ban-notes`: counts and lists the free-text notes older builds
+// logged with bans in ops_log. Read only: one read-only transaction,
+// rolled back, no log row, no bucket.
+func (e *Env) banNotes(ctx context.Context) error {
+	tx, err := e.Pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// The read-only promise is checked, not assumed.
+	var readOnly string
+	if err := tx.QueryRow(ctx, `SHOW transaction_read_only`).Scan(&readOnly); err != nil {
+		return err
+	}
+	if readOnly != "on" {
+		return errors.New("ban-notes: the transaction is not read only; nothing was read")
+	}
+	rows, err := tx.Query(ctx, `SELECT id, at, account_id, rule, note FROM ops_log WHERE command = 'ban' AND note IS NOT NULL ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	type banNote struct {
+		id      int64
+		at      time.Time
+		account *ids.ID
+		rule    *int
+		note    string
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (banNote, error) {
+		var r banNote
+		err := row.Scan(&r.id, &r.at, &r.account, &r.rule, &r.note)
+		return r, err
+	})
+	if err != nil {
+		return err
+	}
+	var free []banNote
+	for _, r := range list {
+		if r.note != "account" && r.note != "comments" {
+			free = append(free, r)
+		}
+	}
+	e.printf("ban notes: %d ban rows with a note, %d of them free text (not account or comments)\n", len(list), len(free))
+	for _, r := range free {
+		acct := "-"
+		if r.account != nil {
+			acct = r.account.String()
+		}
+		rule := "-"
+		if r.rule != nil {
+			rule = strconv.Itoa(*r.rule)
+		}
+		e.printf("  %d  %s  %s  rule %s  %q\n", r.id, r.at.UTC().Format(time.RFC3339), acct, rule, r.note)
 	}
 	return nil
 }

@@ -5063,11 +5063,18 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 // As Undo Send leaves: the whole message goes, so every item of it leaves the tabs.
                 let element = UIAction(title: MessagesWording.deleteForMe, image: UIImage(glyph: .delete), attributes: .destructive, handler: live { controller, item in
                     Signposts.signposter.emitEvent(Signposts.messagesDeleteForMe, "gallery")
-                    let revisionBefore = controller.model.galleryRevision(of: controller.conversation)
-                    controller.model.deleteForMe(item.message, in: controller.conversation)
-                    controller.ingestRemovals(revoke: true)
-                    if !controller.goneSinceApplied.contains(item.id) {
-                        controller.markGone(items: [item.id], messages: [item.message], mark: .local(revision: revisionBefore))
+                    let account = controller.model.removalAccount
+                    let conversation = controller.conversation
+                    let revisionBefore = controller.model.galleryRevision(of: conversation)
+                    // Marked gone only once the deletion committed: one that failed leaves the item
+                    // as it was, usable (Codex code-1).
+                    Task { [weak controller] in
+                        guard let controller, await controller.model.deleteForMe(item.message, in: conversation, as: account),
+                              controller.conversation == conversation else { return }
+                        controller.ingestRemovals(revoke: true)
+                        if !controller.goneSinceApplied.contains(item.id) {
+                            controller.markGone(items: [item.id], messages: [item.message], mark: .local(revision: revisionBefore))
+                        }
                     }
                 })
                 element.accessibilityIdentifier = "chat.gallery.deleteForMe"

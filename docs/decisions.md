@@ -17102,6 +17102,11 @@ shipped first; this lane gives it its menu items.
   actions that affect a lot). Not chosen: an Undo toast. The engine's deletion record goes to the
   account's other phones at the next upload, and the words leave the history log; an Undo would
   need a second record kind that shipped builds cannot read.
+- **Bound to the account of the tap.** The menu reads the signed-in account in the tap's own turn
+  and the engine deletes only while that account is still signed in (as Remove My Name does), so
+  a menu chosen before an account switch never deletes the same message from the next account.
+  By ids, not the loaded thread, so a gallery item older than the chat's window goes too. The
+  gallery marks the tile gone only after the deletion committed.
 - **Nothing new can fail on screen.** The deletion is one local transaction; offline its record
   waits in `history_out`. If the write itself fails the message simply stays, as the person sees
   it, so no new error line was added.

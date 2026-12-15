@@ -690,10 +690,12 @@ final class MessagesServiceModel: MessagesUIModel {
         if let item = item(message, in: conversation) { service.deleteLocally(item) }
     }
 
-    /// The same engine call as a discard: a message that left takes the durable path (its
-    /// deletion record goes to the account's other phones; offline, at the next upload).
-    func deleteForMe(_ message: UUID, in conversation: UUID) {
-        if let item = item(message, in: conversation) { service.deleteLocally(item) }
+    /// By its ids (an older gallery item is not in the loaded thread): the durable path, its
+    /// deletion record going to the account's other phones (offline, at the next upload).
+    func deleteForMe(_ message: UUID, in conversation: UUID, as account: UUID) async -> Bool {
+        await service.deleteForMe(
+            messageID: Self.string(message), conversationID: Self.string(conversation), account: account.uuidString.lowercased()
+        )
     }
 
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {

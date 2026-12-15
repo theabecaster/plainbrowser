@@ -129,7 +129,7 @@ final class MessageHoldTests: XCTestCase {
             app.descendants(matching: .any)["chat.messages"].firstMatch.swipeDown(velocity: .slow)
             pause(0.8)
         }
-        XCTAssertTrue(sent.waitForStableFrame(timeout: 5))
+        XCTAssertTrue(sent.waitForStableFrame(timeout: 5) && sent.isHittable, "the new message is on screen, at rest")
         hold(sent, at: CGVector(dx: sent.frame.width - 44, dy: min(20, sent.frame.height / 2)), in: app, showing: "chat.menu.deleteForMe")
         let undo = app.descendants(matching: .any)["chat.menu.unsend"].firstMatch
         let delete = app.descendants(matching: .any)["chat.menu.deleteForMe"].firstMatch

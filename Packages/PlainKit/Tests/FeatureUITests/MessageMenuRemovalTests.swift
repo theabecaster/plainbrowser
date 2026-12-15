@@ -59,12 +59,12 @@ import Testing
 
     /// Delete for Me in the made-up world, as the service does it: the message leaves the chat,
     /// a reply to it quotes it as gone, and the list's row shows the message before it.
-    @MainActor @Test func deleteForMeLeavesAGoneQuoteAndANewPreview() throws {
+    @MainActor @Test func deleteForMeLeavesAGoneQuoteAndANewPreview() async throws {
         let model = MessagesFixtureModel(.standard)
         let ana = MessagesFixtureModel.Conversation.ana
         let reply = try #require(model.messages(in: ana).first { $0.quote?.text != nil })
         let original = try #require(reply.quote?.messageID)
-        model.deleteForMe(original, in: ana)
+        #expect(await model.deleteForMe(original, in: ana, as: model.removalAccount))
         #expect(!model.messages(in: ana).contains { $0.id == original })
         let quote = try #require(model.messages(in: ana).first { $0.id == reply.id }?.quote)
         #expect(quote.text == nil)
@@ -72,8 +72,10 @@ import Testing
         // The last message goes: the row's preview and time are the one before it.
         let last = try #require(model.messages(in: ana).last { $0.kind != .notice })
         let previous = try #require(model.messages(in: ana).last { $0.kind != .notice && $0.id != last.id })
-        model.deleteForMe(last.id, in: ana)
+        #expect(await model.deleteForMe(last.id, in: ana, as: model.removalAccount))
         #expect(model.messages(in: ana).last { $0.kind != .notice }?.id == previous.id)
-        #expect(model.summary(ana)?.date == previous.date)
+        let summary = try #require(model.summary(ana))
+        #expect(summary.preview == MessagesFixtureModel.preview(previous, inGroup: summary.isGroup, hidesMedia: summary.hidesMedia))
+        #expect(summary.date == previous.date)
     }
 }

@@ -136,10 +136,12 @@ import UIKit
         let crew = MessagesFixtureModel.GalleryConversation.crew
         let first = try #require(await model.galleryPage(.media, in: crew, after: nil, includeHidden: false).items.first)
         let revision = model.galleryRevision(of: crew)
-        model.deleteForMe(first.message, in: crew)
+        #expect(await model.deleteForMe(first.message, in: crew, as: model.removalAccount))
         #expect(model.galleryRevision(of: crew) != revision)
         let after = await model.galleryPage(.media, in: crew, after: nil, includeHidden: false).items
         #expect(!after.contains { $0.message == first.message })
+        // The gallery hears it as a removal, as it hears an Undo Send's.
+        #expect(model.galleryRemoved(in: crew, since: 0).messages.contains(first.message))
     }
 
     // MARK: The made-up world's gallery

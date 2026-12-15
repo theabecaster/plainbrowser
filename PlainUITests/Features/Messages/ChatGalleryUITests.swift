@@ -136,8 +136,9 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertTrue(delete.waitFor(timeout: 5), "the menu offers Delete for Me")
         XCTAssertFalse(app.buttons["Undo Send"].exists, "someone else's item has no Undo Send")
         delete.tap()
-        let one = NSPredicate { _, _ in videos.count == 1 }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: one, object: nil)], timeout: 5), .completed, "the tile leaves the gallery")
+        // The one left is the other video, still on the server: the held one went.
+        let one = NSPredicate { _, _ in videos.count == 1 && (videos.firstMatch.value as? String ?? "").contains("Tap to load") }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: one, object: nil)], timeout: 5), .completed, "the held tile leaves the gallery, the other stays")
         XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].exists, "Info stays open")
     }
 

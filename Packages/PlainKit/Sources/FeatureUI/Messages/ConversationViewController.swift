@@ -3995,6 +3995,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composer.textView.becomeFirstResponder()
     }
 
+    /// A reply to `message` or an edit of it under way has nothing left to point at once it is
+    /// deleted (Delete for Me, from the chat's menu or the gallery's).
+    func endContext(about message: UUID) {
+        if replyingTo?.id == message || editingMessage?.id == message { cancelContext() }
+    }
+
     func cancelContext() {
         let wasEditing = editingMessage != nil
         replyingTo = nil
@@ -4278,8 +4284,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     let id = message.id
                     Task { [weak self] in
                         guard let self, await self.model.deleteForMe(id, in: self.conversationID, as: account) else { return }
-                        // A reply to it or an edit of it under way has nothing left to point at.
-                        if self.replyingTo?.id == id || self.editingMessage?.id == id { self.cancelContext() }
+                        self.endContext(about: id)
                     }
                 }
                 delete.accessibilityIdentifier = "chat.menu.deleteForMe"

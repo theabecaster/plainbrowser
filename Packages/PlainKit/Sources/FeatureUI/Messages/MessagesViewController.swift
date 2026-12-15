@@ -555,6 +555,8 @@ final class ChatGalleryBridge: ChatGalleryHost {
         }
     }
 
+    func galleryDeleted(_ message: UUID) { conversation?.endContext(about: message) }
+
     func galleryTakeOpener() -> MessagesLateOpener {
         messages?.makeLateOpener() ?? MessagesLateOpener(openLink: { _ in }, openPost: { _ in })
     }

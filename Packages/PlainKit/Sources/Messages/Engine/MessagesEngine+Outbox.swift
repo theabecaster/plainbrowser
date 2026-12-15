@@ -594,11 +594,12 @@ extension MessagesEngine {
         guard let s = scope, let token = s.token else { return .stop }
         // An item with no answer yet resends the identical stored bundle (the reseal rule).
         var bundle: Wire.BundleRequest? = item.state == .sealed ? item.bundle.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) } : nil
-        // Plain Team takes no messages, on any try (Codex r37): a message (text, photo, video or
-        // file) queued in its DM before this app knew the DM as Plain Team's, sealed or not, or
-        // sent again with Retry, never goes to it. Only its control bodies go (design §2.1, §18).
-        // A store that cannot be read is tried again later, as when offline.
-        if item.kind == .message, let team = config.plainTeam {
+        // Plain Team takes no messages, on any try (Codex r37, r38): a message (text, photo, video
+        // or file), an edit or a reaction queued in its DM before this app knew the DM as Plain
+        // Team's, sealed or not, or sent again with Retry, never goes to it. Only its control
+        // bodies go (design §2.1, §18); an unsend carries ids alone. A store that cannot be read
+        // is tried again later, as when offline.
+        if [.message, .edit, .reaction].contains(item.kind), let team = config.plainTeam {
             let row = item.conversationRow
             guard let isTeam = try? await store?.read({ db in try Self.isTeamChat(row, team: team, in: db) }) else {
                 return .retry(after: nil)

@@ -1942,6 +1942,33 @@ func TestCountdownOneRunningPerConversation(t *testing.T) {
 		}
 	})
 
+	// Phones read the accept time in whole milliseconds (queue rows carry
+	// at.UnixMilli()), so a start in the same millisecond as the running
+	// countdown's end is after it on every phone: the server must agree.
+	t.Run("millisecond_precision_matches_phones", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		conv, memHash := e.createGroup(alice, bob)
+		base := e.clock.Now().Truncate(time.Millisecond)
+		e.clock.Set(base.Add(900 * time.Microsecond))
+		k1, r1 := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r1.Status != http.StatusOK || r1.Body["countdown"] != "accepted" {
+			t.Fatalf("first start: %d %s", r1.Status, r1.Raw)
+		}
+		// 100 µs before the end in microseconds, the end's own millisecond.
+		e.clock.Set(base.Add(600*time.Second + 100*time.Microsecond))
+		k2, r2 := e.sendCountdownBundle(conv, memHash, bob, []*cdUser{alice}, 600)
+		if r2.Status != http.StatusOK {
+			t.Fatalf("second start: %d %s", r2.Status, r2.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, k2); n != 1 {
+			t.Fatalf("second start in the end's millisecond has %d rows, want 1 (phones see the first as ended)", n)
+		}
+		if st := e.str(`SELECT state FROM countdowns WHERE key = $1`, k1); st != "running" {
+			t.Fatalf("first countdown state = %s, want running (nothing ends it early)", st)
+		}
+	})
+
 	t.Run("hourly_cap_still_skips_fifth", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob := e.user("alice"), e.user("bob")

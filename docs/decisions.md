@@ -15544,6 +15544,20 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
     sends a second countdown while one is running, b68–b70 may render it as a countdown (or
     replace the same sender's earlier one), while updated builds and the server treat it as an
     ordinary message showing its compatibility `⏱` line.
+  - **Server (lane countdown-activity-v2, needs a server-prod promote):** a start while any
+    countdown in the conversation runs is skipped: no row, no push-to-start, the message goes as
+    an ordinary one with its normal push. The daily cap, the 2-card running cap and the channel
+    breaker only decide whether the server starts cards, so a start they stop still gets a
+    card-less row: a later start in that chat then sees it running, as every phone does. Both the
+    running check and the hourly cap compare in whole milliseconds, because phones read the
+    accept time as `at.UnixMilli()`; at microseconds a start in the end's own millisecond would be
+    blocked on the server and real on every phone.
+  - **Accepted for old builds:** a sender still on b68–b70 who starts a second countdown while
+    their own first one runs: old phones fold it as a replacement and stop showing the first,
+    but the server no longer ends the first, so an old phone may keep (or, if the first's start
+    push was still queued, receive) the first's card until Plain runs there and ends it
+    (`CardKept` fails). New phones and the server keep the first and show the second as text.
+    No old build is otherwise broken: its second start is simply skipped on the server.
 
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 

@@ -608,11 +608,18 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	if exists {
 		return skip()
 	}
+	// Phones see the accept time in whole milliseconds (queue rows carry
+	// at.UnixMilli()), and their fold decides which countdowns are real at
+	// that precision. So both checks below compare at milliseconds too, or a
+	// start within the same millisecond as an end would be judged one way here
+	// and the other way on every phone.
+	nowMs := now.Truncate(time.Millisecond)
 	// The phones' own per-chat cap (§13.1, R12): a fifth countdown in an hour
 	// is void everywhere (still bounds start/Cancel/start loops).
 	var inChat int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM countdown_starts WHERE sender = $1 AND conversation_id = $2 AND at > $3`,
-		sender, c.ID, now.Add(-time.Hour)).Scan(&inChat); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM countdown_starts WHERE sender = $1 AND conversation_id = $2
+		AND date_trunc('milliseconds', at) > $3`,
+		sender, c.ID, nowMs.Add(-time.Hour)).Scan(&inChat); err != nil {
 		return nil, "", err
 	}
 	if inChat >= countdowns.StartsPerChatHour {
@@ -620,12 +627,13 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	}
 	// One running countdown per conversation (owner, 2026-12-14; supersedes
 	// §13.1 / §14.3 L1 replacement): while any countdown in this chat is still
-	// running (any sender, ends_at > now), a newer start is skipped rather than
-	// replacing or coexisting with it. Lock the conversation's running rows in
-	// ascending key order (lock order step 5) so concurrent starts in one chat
-	// cannot both pass.
-	rows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE conversation_id = $1 AND state = 'running' AND ends_at > $2
-		ORDER BY key FOR UPDATE`, c.ID, now)
+	// running (any sender, ends_at > now, in milliseconds as the phones see
+	// it), a newer start is skipped rather than replacing or coexisting with
+	// it. Two starts in one chat cannot both pass: the bundle already holds the
+	// conversation's lock (bundles.go), which serializes them. FOR UPDATE then
+	// keeps a running row from changing under this check (lock order step 5).
+	rows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE conversation_id = $1 AND state = 'running'
+		AND date_trunc('milliseconds', ends_at) > $2 ORDER BY key FOR UPDATE`, c.ID, nowMs)
 	if err != nil {
 		return nil, "", err
 	}

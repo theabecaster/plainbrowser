@@ -17327,10 +17327,13 @@ running with the new values".
   A local card (the sender's, or a recipient's started in the foreground): Plain moves it with one
   update of the SAME activity (`cardRetarget`, rule `13.4.retarget`) to B's end, zero off and
   `k = B`, written after B's record, with a fresh verification stamp; then the card's tracking (seen,
-  verified) moves from A to B. A pushed card: Plain keeps it and writes B's record, and the server
-  moves it (one update naming B) or ends it (its fallback); Plain never writes a pushed card's
+  verified) moves from A to B. A pushed card: Plain keeps it, writes B's record, and while the card
+  still shows A, A's record shows B (B's words, tap and buttons; only the time waits); the server
+  moves it (one update naming B) or ends it (its fallback). Plain never writes a pushed card's
   stamp, so no phone stamp can rise above the server's, and a fallback end is never read as the
-  person swiping B's card away. B never starts a card while it inherits one, and the core's
+  person swiping B's card away. The wait is bounded (`CountdownChoices.handoffWaitMs`, 2 minutes
+  from B's start): a card no push moved by then ends as before. Of several cards in a chain of
+  replaces read at once, the nearest to B is kept (its channel is the one a server moves). B never starts a card while it inherits one, and the core's
   start-reuse matches the shown key, so a replace never asks the system for a card.
 - **Server.** A start that replaces the sender's own running A hands A's channels to B (rows' key,
   A's targets that may hold the card, A's stamp floor + 1, so a chain of replaces stays above every
@@ -17361,7 +17364,9 @@ running with the new values".
   device flag (old builds would show the wrong message); sending `"k"` on every channel push (more
   churn in byte-identical retry payloads and purges, for nothing an old build reads).
 - **Deploy overlap:** while the previous server build still serves next to this one, a job of a
-  moved countdown that the old build runs sends no `"k"`; the card then shows the replaced message
-  with the new time until the next push of this build or Plain's next run (minutes, during a
-  deploy only).
+  moved countdown that the old build runs sends no `"k"`, and the card points at the replaced
+  countdown again. Where Plain runs, A's record shows B within the wait above, so words, tap and
+  buttons stay B's; past it, or where Plain does not run, the card shows the replaced message with
+  the new time until B's next push. Deploy-time only; not gated, since nothing tells the server
+  which build runs a job.
 

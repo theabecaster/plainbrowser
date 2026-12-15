@@ -140,6 +140,14 @@ scripts/matrix.sh --full                                        # every row, bef
   (`SearchSheetIdleTests`; see the polish backlog). The full run, with every capture test,
   takes more than an hour.
 
+## Phone smoke (before a Messages feature's first TestFlight)
+
+Not part of the device pass: a 3-minute run on the spare test iPhone whenever a lane changes
+Messages' notifications or countdowns, before that work's first TestFlight build.
+`scripts/phone-smoke.sh` through the queue's `device` host; what it proves and what it cannot see
+are in `docs/testing.md`, "Phone smoke". It changes nothing on the phone but terminating Plain Dev
+(launched again at the end if it was running); never on the owner's Duo.
+
 ## Device pass (once, at the end)
 
 Device tests come last. Lanes use simulators (the perf A/B, `scripts/perf-ab.sh perf-baseline`,

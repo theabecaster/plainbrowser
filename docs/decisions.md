@@ -8165,6 +8165,17 @@ them is sealed and signed by protocol v1, the same as between two phones. Dev on
   removal. It accepts a device key from any list it ever accepted. A friend accepts an identity
   change or a fork by itself, as a person tapping Accept would, and logs it.
 
+
+## Phone smoke sender (2026-12-15, device-smoke-tooling lane)
+
+`scripts/phone-smoke.sh` needs a sender that scripts can drive. Chosen: a `smoke` mode of
+`tools/plain-friends` (the same Go client of the protocol), not new commands in the running bot
+and not a simulator. The bot runs as a LaunchAgent on test Mac 1 and one state may be served by one
+instance only (a second one stops the first), so commands sent into it would need a control
+channel; a simulator would take a queue slot for minutes. The smoke mode is one short run per
+command on this Mac, its own dev account (`smoke_phone`, handle `@phonesmoke`, taken by itself:
+handles starting with `plain` are the testers command's) and its own state outside the repo. It
+adds the bundle's countdown members (`countdown`, `countdown_change`), which the friends never set.
 ## Messages: safety in the app (2026-12-05, msg-safety lane)
 
 Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §12, §14. Rules:

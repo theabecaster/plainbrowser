@@ -104,36 +104,52 @@ type Send struct {
 	To         func(account proto.ID) bool // nil: every member
 	Reply      *proto.Reply
 	RetractSeq *int64
+	// Countdown and CountdownChange ride on the bundle, outside its hash
+	// (api.Bundle); nil for every message but the phone smoke's.
+	Countdown, CountdownChange map[string]any
+	// Result, when set, gets the server's answer to the accepted bundle.
+	Result *api.SendResult
 }
 
 // send seals and posts one bundle, resealing with the same client id
 // after a refusal that proves nothing was accepted (messages-api §14).
 func (f *Friend) send(ctx context.Context, s Send) (proto.ID, int64, error) {
-	cs := f.conv(s.Conv)
 	client := proto.NewV7(time.Now())
+	seq, err := f.sendAs(ctx, client, s)
+	return client, seq, err
+}
+
+// sendAs is send with the client id chosen by the caller (a countdown's
+// key names it, smoke.go).
+func (f *Friend) sendAs(ctx context.Context, client proto.ID, s Send) (int64, error) {
+	cs := f.conv(s.Conv)
 	var last error
 	for attempt := 0; attempt < 4; attempt++ {
 		b, err := f.seal(ctx, cs, client, s)
 		if err != nil {
-			return client, 0, err
+			return 0, err
 		}
+		b.Countdown, b.CountdownChange = s.Countdown, s.CountdownChange
 		res, err := f.c.SendBundle(ctx, b)
 		if err == nil {
-			return client, res.Seq, nil
+			if s.Result != nil {
+				*s.Result = *res
+			}
+			return res.Seq, nil
 		}
 		last = err
 		switch api.Code(err) {
 		case "membership_stale":
 			if err := f.catchUp(ctx, s.Conv, err); err != nil {
-				return client, 0, err
+				return 0, err
 			}
 		case "devices_changed", "prekey_stale":
 			// recipients() fetches the current lists and prekeys again
 		default:
-			return client, 0, err
+			return 0, err
 		}
 	}
-	return client, 0, last
+	return 0, last
 }
 
 // catchUp applies the commits a 409 membership_stale carries.
@@ -289,6 +305,10 @@ func (f *Friend) createDM(ctx context.Context, other proto.ID) (proto.ID, error)
 	cs := f.conv(id)
 	cs.Chain, cs.Seqs, cs.Kind, cs.Members = []proto.State{*next}, []int64{0}, next.Kind, next.Members
 	seq, err := f.c.PostCommit(ctx, id, cb, sig, nil)
+	if err != nil {
+		delete(f.st.Convs, id) // never keep a chain the server did not take
+		return id, err
+	}
 	cs.Seqs[0] = seq
-	return id, err
+	return id, nil
 }

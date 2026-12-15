@@ -194,6 +194,28 @@ and what replaced them (lane flaky-load):
 - **A sleep is fine only for "nothing happens".** A check that something did not happen may wait a
   short while first: a slow Mac makes it pass, never fail. Say so in a comment.
 - **Polls stay bounded and say what they waited for**, so a failure names the step.
+- **A hang guard on a long pipeline times a stall, not the whole.** The countdown fakes count their
+  calls (`FakeProgress`, per test), and `awaitBounded` fails only when none came for its bound: a
+  pass with failing stores took over 10 s in a full parallel run while every step went on
+  (2026-12-15). Any call of the test's fakes counts, a background one or another case's of the
+  same parameterized test too, so a stall that such work hides ends at the suite's time limit
+  instead, which cancels the wait and names it.
+- **Hold a hook until the work before it has ended.** A test hook installed while an earlier
+  publication was still reading ran in that read, and the subscriber the test then waited for
+  read too and waited on the hook: the run hung (CommentMentionsEngineTests, 2026-12-15). Wait
+  for the earlier work (`commentsDeletingUnderWay == 0`) first, and give a test's own waits a way
+  out on cancellation so its time limit can end them.
+- **A product timer under test runs on the test's clock.** A countdown that ends "in a quarter
+  second" had ended before a loaded Mac looked; `MessagesServiceModel.countdownNow` and
+  `countdownWait` let the test move the clock. Where the product gathers for a fixed time
+  (`NoticesCenter.askDelay`), the test holds the gathering (`askGatherForTests`) until its read
+  has landed.
+- **A step that must land mid-animation holds the drawn time still.** `layer.speed = 0` (with
+  `timeOffset` at the moment held) from the sample to the step, then on again: a loaded Mac let a
+  move run on for more frames than the check allowed (HiddenRevealCaptionTests).
+- **A cost compared across sizes counts instructions, not CPU time.** CPU time of the same work
+  moves 2-3x on a loaded Mac (clock speed, efficiency cores, caches); the instructions a thread
+  retired (`thread_selfcounts`) stay within about 2% (`ConversationStateCostTests.work()`).
 - **Give site-setting stores and `LiveBrowsingDataClearer` a private `NotificationCenter()`** (`scripts/lib/test_notices.py` enforces this): sharing `NotificationCenter.default` lets a clear in one test empty stores in a parallel test.
 
 `scripts/check.sh --lint` counts the sleeps in each test file against
@@ -239,6 +261,52 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
   the edit rule `edit.deliveredRowGoes` (the model has no edits, so it never triggers on model
   states).
 
+## Phone smoke
+
+A short real-phone check of Messages before a new Messages feature's **first TestFlight** (owner,
+2026-12-15, after countdowns shipped broken): the notification extension and countdowns on the
+spare test iPhone, which a simulator cannot show (no APNs, no Live Activity pushes). It never holds
+a build that does not touch Messages, and it does not replace the tiers.
+
+```sh
+~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in]'
+```
+
+- **Setup.** Plain Dev (Release, `scripts/install-duo.sh` through the `device` host) on the test
+  iPhone, signed in to the dev-server account named by `PLAIN_SMOKE_TO` in `scripts/local.env`,
+  notifications allowed. The sender is `plain-friends smoke` (`tools/plain-friends/smoke.go`): an
+  account of its own on the dev server (`@phonesmoke`, dev sign-in `smoke_phone`), built and run on
+  this Mac, its keys in `~/Library/Application Support/plain-phone-smoke` (never in the repo). It
+  writes only in its DM with that account; the dev sign-in secret comes from the Keychain.
+- **Needs the owner once.** The first run stops with "NEEDS THE OWNER ONCE": on the phone, Plain
+  Dev > Messages, the request from Phone Smoke, Accept. The DM stays accepted after that.
+- **What it proves**, each step PASS, FAIL or NOT OBSERVABLE, evidence in
+  `build/phone-smoke/<time>/` (`summary.txt`); exit 1 on any FAIL, about 3 minutes:
+  A, with Plain Dev terminated, a message's banner shows its decrypted words (the extension ran; a
+  screenshot read with Vision, `scripts/lib/ocr.swift`); B, a 2-minute countdown is taken by the
+  server and Plain holds exactly one Live Activity card for it; D, a second countdown while it
+  runs is skipped (one running countdown per chat) and there is still one card (both read from
+  Plain's database: NOT OBSERVABLE while Plain has not stored the countdown, then the screenshot
+  is the evidence); C, with Plain Dev terminated, the cancel reaches the extension (a decrypted
+  banner or a new extension process; iOS reuses one extension process across pushes, so a
+  process that was already there proves nothing: NOT OBSERVABLE);
+  E, no crash log of Plain Dev or its extensions since the start. D and C run only when B started;
+  a step whose Plain Dev cannot be confirmed terminated is a FAIL.
+- **`--tap-in`** (one tap per run: "I'm In" on the countdown when the script asks; the countdown
+  is then 4 minutes): R, Plain's record shows the reminder armed and its verification record
+  written; C2, past the end Plain's record holds no reminder (armed or rung is a FAIL). Whether a
+  banner rang is seen only on the screenshot (`C-after-end.png`). Without it both are NOT OBSERVABLE: a recipient gets a reminder
+  only after answering In or Late, which no script can do for the phone's account.
+- **What it cannot see.** The App Group: on iOS 27, devicectl reads only `Library/` of an App
+  Group container, so `countdowns.json`, `countdowns/nse/marks/` and `nse/verify/` are out of reach;
+  the script reads Plain Dev's own database instead (copied, its countdown tables written to the
+  evidence, the copy deleted), which shows the cards and reminders Plain itself holds. The system's
+  own list of Live Activities and of pending or delivered notifications (no tool lists them);
+  device logs (`log collect --device` needs root on this Mac), so ActivityKit's start and end
+  lines are not read.
+- **Limits.** The server allows 4 countdowns an hour per sender and chat and 12 a day per sender:
+  a run starts one. A run cut short can leave B running; start the next one after its 2 minutes.
+
 ## CI
 
 No test runs on GitHub Actions. The owner stopped all Actions use for tests on 2026-12-11: every
@@ -273,7 +341,8 @@ build, test and matrix job runs on the test Macs through the job queue ("Waiting
 
   In both package phases (`--swift` and `--package-ios`), `scripts/test.sh` runs every cost suite
   (`*CostTests` under `Packages/PlainKit/Tests/<Target>/`) in its own invocation after the rest.
-  Those tests measure main-thread CPU (`CLOCK_THREAD_CPUTIME_ID`), and `@Suite(.serialized)` orders
+  Those tests measure the main thread's own work (its CPU time, `CLOCK_THREAD_CPUTIME_ID`, or in
+  `ConversationStateCostTests` the instructions it retired), and `@Suite(.serialized)` orders
   only inside one suite, so other suites' parallel main-actor tests would be counted in the
   measured window (`ShellUITests/ConversationStateCostTests/aMessageComingIn` went FLAKY in tier 1
   on 2026-12-13 for this reason). The cost invocation itself runs its tests one at a time

@@ -22,19 +22,37 @@ import Testing
         func add() { value += 1 }
     }
 
+    /// Holds whoever waits until opened. A wait gives way when its task is cancelled (the test's
+    /// time limit), so a gate never opened fails the test, naming the gate, instead of hanging
+    /// the run (two hangs on test Mac 1, 2026-12-14 and 12-15).
     actor Gate {
+        private let name: String
         private var opened = false
-        private var waiters: [CheckedContinuation<Void, Never>] = []
+        private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+        init(_ name: String = "a gate") { self.name = name }
 
         func wait() async {
             if opened { return }
-            await withCheckedContinuation { waiters.append($0) }
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    if opened || Task.isCancelled { continuation.resume() } else { waiters[id] = continuation }
+                }
+            } onCancel: {
+                Task { await self.giveWay(id) }
+            }
+            if !opened { Issue.record("cancelled while waiting for \(name) to open") }
+        }
+
+        private func giveWay(_ id: UUID) {
+            waiters.removeValue(forKey: id)?.resume()
         }
 
         func open() {
             opened = true
-            for waiter in waiters { waiter.resume() }
-            waiters = []
+            for waiter in waiters.values { waiter.resume() }
+            waiters = [:]
         }
     }
 
@@ -1406,7 +1424,7 @@ import Testing
     /// marker emitted after `body`.
     private func pendingDeletesHeard(_ engine: MessagesEngine, during body: () async throws -> Void) async rethrows -> [Set<UUID>] {
         let marker: Set<UUID> = [UUID()]
-        let subscribed = Gate()
+        let subscribed = Gate("the subscriber's first account event")
         let heard = Task {
             var all: [Set<UUID>] = []
             var ready = false
@@ -1424,18 +1442,23 @@ import Testing
         await subscribed.wait()
         try await body()
         await engine.emit(.commentsDeleting(marker))
-        return await heard.value
+        // A marker never heard ends with the test's time limit, never as a hang.
+        return await withTaskCancellationHandler { await heard.value } onCancel: { heard.cancel() }
     }
 
     /// Review I4 item 2: a publication of the pending Deletes read before a Sign Out was emitted
     /// after it, so Cara's sheet hid Ana's comment. A publication begun before a switch of
     /// account is dropped.
-    @Test func test52b5_i4_2_aPublicationReadBeforeASwitchOfAccountIsDropped() async throws {
+    @Test(.timeLimit(.minutes(1))) func test52b5_i4_2_aPublicationReadBeforeASwitchOfAccountIsDropped() async throws {
         let (ana, friends, remote, id) = try await delivered()
         remote.script(deletes: [.unknown])
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
         let engine = ana.engine
-        let read = Gate(), hold = Gate()
+        // The Delete's own publication ends first: still reading, it would run the hook below,
+        // and a subscriber with no last word yet would read too and wait on `hold` before its
+        // first account event, which the test waits for (the hang of 2026-12-14 and 12-15).
+        try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
+        let read = Gate("the older publication's read"), hold = Gate("the hold on the older publication")
         await engine.setCommentsDeletingAfterRead {
             await read.open()
             await hold.wait()
@@ -1455,13 +1478,17 @@ import Testing
     /// Review I4 item 2: two publications of the pending Deletes, the older one's read coming back
     /// last, put the older state back: a comment whose Delete was confirmed stayed hidden. The
     /// older one is dropped.
-    @Test func test52b6_i4_2_anOlderPublicationThatComesBackLastIsDropped() async throws {
+    @Test(.timeLimit(.minutes(1))) func test52b6_i4_2_anOlderPublicationThatComesBackLastIsDropped() async throws {
         let (ana, friends, remote, id) = try await delivered()
         let ben = friends[0]
         remote.script(deletes: [.unknown])
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
         let engine = ana.engine
-        let read = Gate(), hold = Gate()
+        // The Delete's own publication ends first: still reading, it would run the hook below,
+        // and a subscriber with no last word yet would read too and wait on `hold` before its
+        // first account event, which the test waits for (the hang of 2026-12-14 and 12-15).
+        try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
+        let read = Gate("the older publication's read"), hold = Gate("the hold on the older publication")
         await engine.setCommentsDeletingAfterRead {
             await read.open()
             await hold.wait()

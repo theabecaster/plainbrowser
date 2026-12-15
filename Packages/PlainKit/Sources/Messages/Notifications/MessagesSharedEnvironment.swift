@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import MessagesCore
+import PlainShared
 import Synchronization
 
 /// What the app and its two extensions agree on (docs/research/messages.md §8, "The app"): the
@@ -8,6 +9,46 @@ import Synchronization
 /// Info.plist, which project.yml fills for the app, `PlainNotifications` and `PlainShare` alike, so
 /// Plain and Plain Dev never share a group, a Keychain item or a server.
 public struct MessagesSharedEnvironment: Sendable {
+    /// Dependencies for the Notification Service Extension's countdown reminder removal
+    /// (`CountdownNSERemoval.remove`), injectable for end-to-end tests of
+    /// `NotificationPresenter.process`.
+    public struct CountdownRemoval: Sendable {
+        public let nseFiles: any CountdownNSEFilesLike
+        public let lock: CountdownEffectLock
+        public let remover: any CountdownPendingReminderRemoving
+        public let wallNowMs: @Sendable () -> UInt64
+
+        public init(
+            nseFiles: any CountdownNSEFilesLike,
+            lock: CountdownEffectLock,
+            remover: any CountdownPendingReminderRemoving,
+            wallNowMs: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+        ) {
+            self.nseFiles = nseFiles
+            self.lock = lock
+            self.remover = remover
+            self.wallNowMs = wallNowMs
+        }
+
+        #if os(iOS)
+        /// Live extension dependencies over the App Group `countdowns/` directory and
+        /// `UNUserNotificationCenter.current()`.
+        public static func live() -> CountdownRemoval {
+            let countdownsDirectory = CountdownIntakeJournal.directoryURL(
+                fromRecordsFileURL: CountdownActivityRecords.fileURL
+            )
+            return CountdownRemoval(
+                nseFiles: CountdownNSEFiles(directory: countdownsDirectory),
+                lock: CountdownEffectLock(
+                    lockDirectory: countdownsDirectory?.appending(path: "locks", directoryHint: .isDirectory)
+                ),
+                remover: SystemCountdownPendingReminderRemover(),
+                wallNowMs: { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+            )
+        }
+        #endif
+    }
+
     public let keychain: KeychainConfiguration
     /// The App Group's `Messages/` folder (docs/messages-storage.md §3).
     public let files: MessagesSharedFiles
@@ -15,12 +56,21 @@ public struct MessagesSharedEnvironment: Sendable {
     public let api: URL
     /// `<bundle-prefix>`: the app's bundle id, which the extensions' ids extend.
     public let bundlePrefix: String
+    /// Countdown NSE removal dependencies; `nil` builds the live App Group / system defaults on demand.
+    public let countdownRemoval: CountdownRemoval?
 
-    public init(keychain: KeychainConfiguration, files: MessagesSharedFiles, api: URL, bundlePrefix: String) {
+    public init(
+        keychain: KeychainConfiguration,
+        files: MessagesSharedFiles,
+        api: URL,
+        bundlePrefix: String,
+        countdownRemoval: CountdownRemoval? = nil
+    ) {
         self.keychain = keychain
         self.files = files
         self.api = api
         self.bundlePrefix = bundlePrefix
+        self.countdownRemoval = countdownRemoval
     }
 
     /// Info.plist keys. `PlainAppGroup` and `PlainKeychainGroup` are in the app's and both

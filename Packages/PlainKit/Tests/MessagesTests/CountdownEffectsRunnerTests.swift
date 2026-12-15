@@ -5298,6 +5298,190 @@ import Testing
         #expect(localAfterRearm.rem == .armed)
         await relaunched.stop()
     }
+
+    /// Regression pin for non-stop card end ownership race in `executeCardEndUnderLock`:
+    /// when `sessionEpoch` changes between `executeCardEndUnderLock`'s first snapshot and its
+    /// `endingCardIDs` intent recording, the intent write returns `nil`. The runner must NOT end
+    /// the card without an intent recorded (which would cause the next reconcile to mark
+    /// `goneBoot = bootSession`); instead it marks itself dirty and returns so the rerun ends the
+    /// card under the new ownership with `endingCardIDs` recorded and then cleared, leaving
+    /// `goneBoot == nil` and clearing `seenCardIDs` through the normal path.
+    @Test func nonStopCardEndEpochChangeBeforeIntentDefersAndPreservesGoneBootNil() async throws {
+        struct EndObservation: Sendable {
+            let cardID: String
+            let epoch: Int
+            let endingCardIDs: [String]
+            let seenCardIDs: [String]
+            let goneBoot: Int64?
+        }
+
+        final class TraceBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var hookFired = false
+            private var endRecords: [EndObservation] = []
+            private var recordedIntent = false
+            private var clearedTrackingAfterEnd = false
+            private var sawGoneBootSaved = false
+            private var events: [String] = []
+
+            func recordEpochBump() {
+                lock.lock(); defer { lock.unlock() }
+                hookFired = true
+                events.append("epochBumped")
+            }
+
+            func recordSave(_ local: CountdownLocalState, targetCardID: String) {
+                lock.lock(); defer { lock.unlock() }
+                if local.goneBoot != nil {
+                    sawGoneBootSaved = true
+                    events.append("goneBootSaved")
+                }
+                if local.endingCardIDs.contains(targetCardID) {
+                    if !recordedIntent {
+                        recordedIntent = true
+                        events.append("intentSaved")
+                    }
+                } else if !endRecords.isEmpty && local.endingCardIDs.isEmpty && local.seenCardIDs.isEmpty && local.goneBoot == nil {
+                    if !clearedTrackingAfterEnd {
+                        clearedTrackingAfterEnd = true
+                        events.append("trackingCleared")
+                    }
+                }
+            }
+
+            func recordEnd(_ obs: EndObservation) {
+                lock.lock(); defer { lock.unlock() }
+                endRecords.append(obs)
+                events.append("cardEnd")
+            }
+
+            func snapshot() -> (
+                hookFired: Bool,
+                endRecords: [EndObservation],
+                recordedIntent: Bool,
+                clearedTrackingAfterEnd: Bool,
+                sawGoneBootSaved: Bool,
+                events: [String]
+            ) {
+                lock.lock(); defer { lock.unlock() }
+                return (hookFired, endRecords, recordedIntent, clearedTrackingAfterEnd, sawGoneBootSaved, events)
+            }
+        }
+
+        let key = "k2"
+        let runningFold = Self.sampleFold(key: key, conversationID: "c2", label: "Ended pushed card", answer: nil)
+        let env = Self.makeEnv(fold: runningFold)
+        let pushed = env.activityKit.deliverPushToStart(
+            accountTag: Self.account,
+            key: key,
+            content: CountdownCardContent(endServerMs: runningFold.endServerMs, zero: false, stamp: 10),
+            staleWallMs: runningFold.endServerMs
+        )
+        let cardID = pushed.id
+
+        // Initial pass: reconcile sights the pushed card (`seenCardIDs == [cardID]`, `seenBoot == 1`)
+        // and sweeps orphans for epoch 0 so the target pass has deterministic snapshot ordering.
+        let setupDone = try await awaitBounded("card-end epoch race: setup pass settles") {
+            await env.runner.runPassAndWait()
+        }
+        if setupDone == nil {
+            await env.runner.stop()
+            try #require(setupDone != nil)
+            return
+        }
+
+        let liveBefore = env.activityKit.liveSnapshot()
+        let localBefore = env.facts.localState(for: key)
+        try #require(liveBefore.count == 1)
+        #expect(liveBefore[0].id == cardID)
+        #expect(localBefore.seenCardIDs == [cardID])
+        #expect(localBefore.seenBoot == env.clock.bootSession)
+        #expect(localBefore.endingCardIDs.isEmpty)
+        #expect(localBefore.goneBoot == nil)
+
+        // Mark the held countdown ended (cancelled) so the next pass issues a non-stop `.cardEnd`
+        // (`13.4#7`) for `pushed`.
+        var endedFold = runningFold
+        endedFold.state = .cancelled
+        env.facts.setFold(endedFold)
+        env.clearRulesHit()
+
+        let trace = TraceBox()
+        let factsRef = env.facts
+        env.facts.setOnSaveLocalHook { local, savedKey, _ in
+            guard savedKey == key else { return }
+            trace.recordSave(local, targetCardID: cardID)
+        }
+        env.activityKit.setBeforeEndHook { endedID in
+            guard endedID == cardID else { return }
+            let snap = factsRef.currentSnapshot()
+            let local = factsRef.localState(for: key)
+            trace.recordEnd(EndObservation(
+                cardID: endedID,
+                epoch: snap.sessionEpoch,
+                endingCardIDs: local.endingCardIDs,
+                seenCardIDs: local.seenCardIDs,
+                goneBoot: local.goneBoot
+            ))
+        }
+        defer {
+            env.facts.setOneShotSnapshotHook(nil)
+            env.facts.setOnSaveLocalHook(nil)
+            env.activityKit.setBeforeEndHook(nil)
+        }
+
+        // Snapshot #1: `runOnePass()` Step 2 `captureSnapshot()` (epoch 0).
+        // Snapshot #2: `executeCardEndUnderLock()` first `captureSnapshot()` (epoch 0, matches ownership).
+        // Snapshot #3: `mutateLocalState()` inside `executeCardEndUnderLock()` recording `endingCardIDs`
+        // -> bump `sessionEpoch` right here so intent recording returns `nil`.
+        env.facts.setOneShotSnapshotHook(onCall: 3) { snapshot in
+            snapshot.sessionEpoch += 1
+            trace.recordEpochBump()
+        }
+
+        let passesBefore = await env.runner.passesRunCount
+        let passDone = try await awaitBounded("card-end epoch race: end pass and rerun settle") {
+            await env.runner.runPassAndWait()
+        }
+        if passDone == nil {
+            await env.runner.stop()
+            try #require(passDone != nil)
+            return
+        }
+
+        let passesAfter = await env.runner.passesRunCount
+        let obs = trace.snapshot()
+        let liveAfter = env.activityKit.liveSnapshot()
+        let localAfter = env.facts.localState(for: key)
+        let rulesAfter = env.rulesHit
+        var cardNotKeptCount = 0
+        for rule in rulesAfter where rule == CountdownEffectsRule.cardNotKept {
+            cardNotKeptCount += 1
+        }
+        let hitGoneBootRule = rulesAfter.contains(CountdownEffectsRule.cardGoneForBoot)
+
+        #expect(obs.hookFired == true)
+        #expect(obs.recordedIntent == true)
+        #expect(obs.clearedTrackingAfterEnd == true)
+        #expect(obs.sawGoneBootSaved == false)
+        #expect(obs.events == ["epochBumped", "intentSaved", "cardEnd", "trackingCleared"])
+        try #require(obs.endRecords.count == 1)
+        let endRecord = obs.endRecords[0]
+        #expect(endRecord.cardID == cardID)
+        #expect(endRecord.epoch == 1)
+        #expect(endRecord.endingCardIDs == [cardID])
+        #expect(endRecord.seenCardIDs == [cardID])
+        #expect(endRecord.goneBoot == nil)
+        #expect(cardNotKeptCount == 1)
+        #expect(hitGoneBootRule == false)
+        #expect(liveAfter.isEmpty)
+        #expect(localAfter.endingCardIDs.isEmpty)
+        #expect(localAfter.seenCardIDs.isEmpty)
+        #expect(localAfter.goneBoot == nil)
+        #expect(passesAfter - passesBefore >= 2)
+
+        await env.runner.stop()
+    }
 }
 
 private final class DeliveredCleanupOneShot: @unchecked Sendable {

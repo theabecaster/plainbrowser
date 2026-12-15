@@ -268,6 +268,20 @@ the old build changed is answered 409 `moved` until the backfill decides again, 
 reversal whose ban was given again asks for no toast. Its `reports close` moves the report's `rev` (the trigger), so a close typed on the new
 build against an older revision is refused.
 
+**0044 (tombstones keyed by tag and account) during the overlap.** One transaction: the
+tag-only primary key goes and `(tag, account_id)` takes its place, with an index on
+`account_id`; the exclusive lock on `tombstones` (a small table) lasts while the key's index
+builds, its wait capped at 3 seconds and retried like 0018. Sign-up, sign-in and link look a tag
+up alone (`EXISTS ... WHERE tag = $1`): the new key's leading column, true while any banned
+account holds it, on both builds. Every per-account read (the ban counts, `status`,
+`reconcile_bans`, reports) and the old build's unban (`DELETE ... WHERE account_id = $1`) work
+unchanged. The old build's two inserts name `ON CONFLICT (tag)`, which matches no unique index
+now, so each is refused (42P10) and rolls back before it writes the row or the bucket: its `ban`
+(step 6: no moderation command during the overlap) and its restore step, which runs only at a
+start, after the migrations, and the old build cannot start on this schema
+(`TestUpgradeFromProduction` checks each). Rows a second ban of a shared tag lost before 0044
+are not brought back by it (docs/feedback.md).
+
 ### Fix forward
 
 Once a deploy has migrated, the old build cannot start again (`db.ErrSchemaAhead`). So:

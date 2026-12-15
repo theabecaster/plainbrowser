@@ -8901,8 +8901,8 @@ import Testing
     }
 
     /// Owner, 2026-12-15: "you should be able to replace your own countdowns". The sender's
-    /// second countdown while their first runs replaces it on every phone: the first's card and
-    /// reminder end, the second's start, so one card and one reminder stay, the second's. Fails
+    /// second countdown while their first runs replaces it: on the sender's phone the first's card
+    /// and reminder end and the second's start, so one card and one reminder stay, the second's. Fails
     /// on the 2026-12-14 code, which voided the second and kept the first's card.
     @Test func ownReplaceEndsTheOldCardAndReminderAndStartsTheNew() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appending(
@@ -8997,25 +8997,18 @@ import Testing
             let queued = await server.queuedEnvelopes("ana")
             return !fold.provisional && fold.seq > 0 && queued == 0
         }
-        try await eventually("Ben has both") {
-            let items = await ben.engine.messages(conversationID: conversationID, limit: 200).items
-            return items.contains { $0.id == secondID } && items.contains { $0.id == firstID }
-        }
         let delivery = await ana.engine.countdownDeliveryTask
         await delivery?.value
         await runner.runPassAndWait()
         let settled = await runner.waitUntilSettled(within: 10)
         #expect(settled == true)
 
-        // Every phone: the first replaced, the second running.
+        // The first replaced, the second running (Ben's phone folds the same:
+        // `CountdownEngineTests.newerReplacesOlder`).
         let anaFirst = await countdown(ana, firstID, in: conversationID)?.phase
         let anaSecond = await countdown(ana, secondID, in: conversationID)?.phase
-        let benFirst = await countdown(ben, firstID, in: conversationID)?.phase
-        let benSecond = await countdown(ben, secondID, in: conversationID)?.phase
         #expect(anaFirst == .replaced)
         #expect(anaSecond == .running)
-        #expect(benFirst == .replaced)
-        #expect(benSecond == .running)
 
         // The sender's phone: one card and one reminder, the second's.
         #expect(activityKit.liveSnapshot().map(\.key) == [secondKey])

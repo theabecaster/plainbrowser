@@ -81,9 +81,11 @@ extension MessagesEngine {
     /// Logs one content-free line for a damaged-ledger recovery step (file constant, step name,
     /// and outcome constant only — no account ids, keys, or file contents).
     nonisolated static func logLedgerRecovery(file: StaticString, step: StaticString, outcome: StaticString) {
+        let line = "messages.ledgerRecovery file=\(file) step=\(step) outcome=\(outcome)"
         log.error(
             "messages.ledgerRecovery file=\(file, privacy: .public) step=\(step, privacy: .public) outcome=\(outcome, privacy: .public)"
         )
+        ledgerRecoveryLog?(line)
     }
 
     // MARK: Strict and readable-entry parsers
@@ -400,6 +402,7 @@ extension MessagesEngine {
         case nothing
         case captured(SignOutLeftovers?)
         case storeMismatch
+        case unprovenToken
         case failed
     }
 
@@ -440,7 +443,7 @@ extension MessagesEngine {
               tokenID == expectedTokenID
         else {
             Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_token_mismatch")
-            return .failed
+            return .unprovenToken
         }
         let deviceKey: DeviceKey
         do {
@@ -593,7 +596,7 @@ extension MessagesEngine {
     /// Erases local Messages data (`messages.sqlite`, `-wal`, `-shm`, `Attachments`,
     /// `profile-photo.jpg`, `scratch`, `Transfers`, and shared trust caches) while keeping
     /// `session.json`, Keychain `.session`, Keychain account keys, sealed leftovers files
-    /// (`signout-*.json`), and any remembered Sign Out intent intact. Callers durably capture
+    /// (`signout-*.json`, `later-*.json`), and any remembered Sign Out intent intact. Callers durably capture
     /// unsent account data into leftovers before calling this (except when the store cannot be
     /// attributed to this phone's session and device key). Resets `stored.enrolled` to `false`
     /// (preserving `deviceID`, `tokenID`, and join checkpoints) so Messages reloads from the
@@ -846,6 +849,12 @@ extension MessagesEngine {
             Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "skipped_store_mismatch")
             capturedLeftovers = nil
             hasCaptured = false
+        case .unprovenToken:
+            // Keychain `.session` cannot be proven to be `session.json`'s token: skip capture,
+            // keep any existing leftovers file untouched, and continue to the erase.
+            Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "skipped_unproven_token")
+            capturedLeftovers = nil
+            hasCaptured = false
         case .failed:
             Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_failed")
             return
@@ -917,31 +926,37 @@ extension MessagesEngine {
                 Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
                 return
             }
-            let liveTokenID: ID16
+            let liveTokenID: ID16?
             switch config.secrets.readThreeWay(.session) {
             case .present(let raw):
-                guard let tokenID = AccountLifecycle.tokenID(of: raw),
-                      let expectedTokenID = current.stored?.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
-                      tokenID == expectedTokenID
-                else {
+                if let tokenID = AccountLifecycle.tokenID(of: raw),
+                   let expectedTokenID = current.stored?.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
+                   tokenID == expectedTokenID
+                {
+                    liveTokenID = tokenID
+                } else if capturedLeftovers == nil {
+                    Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "skipped_unproven_token")
+                    liveTokenID = nil
+                } else {
                     Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
                     return
                 }
-                liveTokenID = tokenID
             case .absent, .unreadable:
                 Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
                 return
             }
-            var liveLeftovers = capturedLeftovers
-            if liveLeftovers != nil {
-                liveLeftovers?.liveOwned = true
-            }
-            do {
-                try saveLeftovers(merging: liveLeftovers, id: liveTokenID, expectedAccount: storedAccount)
-            } catch {
-                Self.logFailure("messages.ledgerRecovery", error)
-                Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
-                return
+            if let liveTokenID {
+                var liveLeftovers = capturedLeftovers
+                if liveLeftovers != nil {
+                    liveLeftovers?.liveOwned = true
+                }
+                do {
+                    try saveLeftovers(merging: liveLeftovers, id: liveTokenID, expectedAccount: storedAccount)
+                } catch {
+                    Self.logFailure("messages.ledgerRecovery", error)
+                    Self.logLedgerRecovery(file: file.logName, step: "capture_leftovers", outcome: "deferred_capture_save_failed")
+                    return
+                }
             }
         }
 

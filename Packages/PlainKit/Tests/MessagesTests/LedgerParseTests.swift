@@ -2249,9 +2249,20 @@ struct LedgerParseTests {
             try await boot.closeForTest()
         }
 
+        final class LogCapture: Sendable {
+            private let lines = Mutex<[String]>([])
+            func append(_ line: String) { lines.withLock { $0.append(line) } }
+            func snapshot() -> [String] { lines.withLock { $0 } }
+            func clear() { lines.withLock { $0.removeAll() } }
+        }
+        let capturedLogs = LogCapture()
+        MessagesEngine.ledgerRecoveryLog = { line in capturedLogs.append(line) }
+        defer { MessagesEngine.ledgerRecoveryLog = nil }
+
         let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot3.boot()
 
+        #expect(capturedLogs.snapshot().filter { $0.contains("skipped_unproven_token") }.count == 1)
         #expect(await boot3.pendingDeletesUnreadable == false)
         #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
         #expect(await boot3.readLedgerDamageCounts().isEmpty)
@@ -2272,12 +2283,15 @@ struct LedgerParseTests {
 
         // A subsequent boot on the same directory must not run recovery again and must still
         // upload nothing.
+        capturedLogs.clear()
         let recoveryRanAgain = Mutex(false)
         let boot4 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot4.setLedgerRecoveryBeforeEraseForTest {
             recoveryRanAgain.withLock { $0 = true }
         }
         await boot4.boot()
+
+        #expect(capturedLogs.snapshot().filter { $0.contains("skipped_unproven_token") }.isEmpty)
 
         #expect(recoveryRanAgain.withLock { $0 } == false)
         #expect(await boot4.pendingDeletesUnreadable == false)

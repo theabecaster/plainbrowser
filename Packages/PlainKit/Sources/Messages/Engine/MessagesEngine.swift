@@ -206,6 +206,19 @@ actor MessagesEngine: MessagesBackend {
         set { switchSkippedLeftoversLogBox.hook.withLock { $0 = newValue } }
     }
 
+    private final class LedgerRecoveryLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let ledgerRecoveryLogBox = LedgerRecoveryLogBox()
+
+    /// Test seam: receives the exact line logged by `logLedgerRecovery(file:step:outcome:)`.
+    /// Nil in production. // test seam
+    nonisolated static var ledgerRecoveryLog: (@Sendable (String) -> Void)? {
+        get { ledgerRecoveryLogBox.hook.withLock { $0 } }
+        set { ledgerRecoveryLogBox.hook.withLock { $0 = newValue } }
+    }
+
     #if DEBUG
     private final class HistoryRecordSealerOverrideBox: Sendable {
         let hook = Mutex<(@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))?>(nil)
@@ -1363,6 +1376,9 @@ actor MessagesEngine: MessagesBackend {
     var ledgerDamageCountUnreadableThisBoot = false
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
+    /// Per-account sealed history/forgets kept for the account's next bound session (`later-<hex>.json`)
+    /// when there is no folder (tests).
+    var memoryLaterLeftovers: [String: Data] = [:]
     /// Live-session leftovers flush in progress, so at most one pass runs at a time.
     var flushingSessionLeftovers = false
     var blockChanges: Int {

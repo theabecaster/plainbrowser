@@ -164,7 +164,8 @@ extension MessagesEngine {
         let expectedDraft = draftRevision
         let beforeClaim = admissionWriteBeforeClaimForTest
         let afterClaim = admissionWriteAfterClaimForTest
-        enum Stored: Sendable { case unknownConversation, exists, cancelled, new(Int64) }
+        let plainTeam = config.plainTeam
+        enum Stored: Sendable { case unknownConversation, declined, exists, cancelled, new(Int64) }
         // Not stored: `.failed`, and the composer keeps the picks.
         admissionWriteSubmittedForTest?()
         let stored: Stored
@@ -172,6 +173,10 @@ extension MessagesEngine {
             stored = try await writeStore.write { db -> Stored in
                 if admission?.isCancelled == true { return .cancelled }
                 guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
+                // Plain Team takes no photos, videos or files, in the transaction that would store
+                // them (Codex r36, as the text path's r33/r34 guard): a share import or a chat the
+                // stream made Plain Team's meanwhile is refused here too.
+                if try Self.isTeamChat(conversationRow, team: plainTeam, in: db) { return .declined }
                 let me = try db.contactID(own.account, nowMs: now)
                 if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
                     || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil
@@ -255,7 +260,7 @@ extension MessagesEngine {
             return .failed
         }
         switch stored {
-        case .unknownConversation:
+        case .unknownConversation, .declined:
             removeStaged()
             return .failed
         case .exists:

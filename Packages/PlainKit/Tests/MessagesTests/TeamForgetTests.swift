@@ -154,6 +154,27 @@ import Testing
         await stop(p, p.ana)
     }
 
+    /// Plain Team takes no photos, videos or files, even by the store path a share import or a
+    /// notification takes (it skips the send's own check): the storing transaction refuses them
+    /// and leaves no message, attachment or outbox row (Codex r36). Ben's chat takes the same file.
+    @Test func plainTeamsChatStoresNoFile() async throws {
+        let p = try await phones()
+        let url = FileManager.default.temporaryDirectory.appending(path: "plain-forget-file-\(UUID().uuidString).txt")
+        try Data("hello".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = OutgoingMessage(text: "", attachments: [OutgoingAttachment(kind: .file, file: url, name: "notes.txt")])
+        let messages = await count(p.ana, "SELECT count(*) FROM message")
+        let teamID = Identifiers.makeClientID(nowMs: await p.ana.engine.nowMs).uuidString
+        #expect(await p.ana.engine.storeOutcome(file, id: teamID, conversationID: p.teamChat) == .failed)
+        #expect(await count(p.ana, "SELECT count(*) FROM message") == messages)
+        #expect(await count(p.ana, "SELECT count(*) FROM attachment") == 0)
+        #expect(await count(p.ana, "SELECT count(*) FROM outbox WHERE kind = 0") == 0)
+        let benID = Identifiers.makeClientID(nowMs: await p.ana.engine.nowMs).uuidString
+        #expect(await p.ana.engine.storeOutcome(file, id: benID, conversationID: p.benChat) == .stored)
+        #expect(await count(p.ana, "SELECT count(*) FROM attachment") == 1)
+        await stop(p, p.ana)
+    }
+
     /// Ana's second phone deletes the chat: that phone tells Plain Team. Her first phone learns of
     /// the delete from its sync and sends nothing.
     @Test func theDeletingPhoneTellsAndHerOtherPhoneDoesNot() async throws {

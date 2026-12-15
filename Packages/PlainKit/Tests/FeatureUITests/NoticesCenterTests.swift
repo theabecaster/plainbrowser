@@ -2138,10 +2138,16 @@ import Testing
         let (server, center) = Self.make()
         await server.add(Self.removed())
         await center.becameActive()
+        // The read lands while the placeholder's rows gather: the gathering waits for the test,
+        // not 50 ms (a loaded Mac took longer than that to read, and the placeholder asked for
+        // revision 1 first: FLAKY in the merge gate of 2026-12-15).
+        let gathering = GatherGate()
+        center.askGatherForTests = { await gathering.wait() }
         center.entryAppeared(try #require(center.notice("r1")))
         await server.operatorChanges("r1") { $0.state = .reversed; $0.restored = true }
         await center.refresh(force: true)
         #expect(center.notice("r1")?.rev == 2)
+        gathering.open()
         await center.settled()
         #expect(await server.acknowledged == [.init(id: "r1", rev: 2)])
         #expect(center.shown.map(\.id) == ["r1"])
@@ -4029,5 +4035,23 @@ private final class CountingDefaults: UserDefaults {
             await settle()
         }
         await settle()
+    }
+}
+
+/// Holds the placeholder's gathering until the test opens it.
+@MainActor
+private final class GatherGate {
+    private var opened = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func open() {
+        opened = true
+        for continuation in waiting { continuation.resume() }
+        waiting = []
     }
 }

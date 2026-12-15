@@ -75,6 +75,9 @@ public final class NoticesCenter {
     var keptToasts: [Toast] { kept }
     /// How long rows coming on screen gather before one acknowledgment goes for them (tests: none).
     @ObservationIgnored var askDelay: Duration = .milliseconds(50)
+    /// Tests: what the gathering waits for instead of `askDelay`, so what lands while rows gather
+    /// is ordered by the test, never by how long a loaded Mac takes.
+    @ObservationIgnored var askGatherForTests: (@MainActor () async -> Void)?
     /// The first page was read in this open, and the last read of it did not fail: the list is
     /// evidence of what stands now. A failed read leaves an older list, which is not.
     @ObservationIgnored private var listFresh = false
@@ -835,7 +838,11 @@ public final class NoticesCenter {
         let mine = askingID
         asking = Task { [weak self] in
             // One frame's worth of rows arrive together; one call for them.
-            try? await Task.sleep(for: self?.askDelay ?? .zero)
+            if let gather = self?.askGatherForTests {
+                await gather()
+            } else {
+                try? await Task.sleep(for: self?.askDelay ?? .zero)
+            }
             guard let self, !Task.isCancelled else { return }
             let ids = self.asked
             self.asked = []

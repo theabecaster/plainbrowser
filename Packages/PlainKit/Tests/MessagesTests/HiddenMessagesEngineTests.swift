@@ -294,17 +294,19 @@ import Testing
                 try db.execute(sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 0)", arguments: [c, marked])
             }
         }
-        await pair.ben.engine.setPinned(true, conversationID: c)
-        _ = await pair.ben.engine.syncSettings()
+        // A pending pin to write, noted without the sync a change starts by itself.
+        try await store.write { db in try MessagesEngine.keepSettings([.pin(c, true)], in: db) }
+        #expect(await pair.ben.engine.syncSettings() == false, "the older write is refused")
         await pair.ben.engine.setKnownSettingsReadForTests(nil)
         #expect(await once.values == [true], "the sync read the older record")
         let after = try #require(try await store.read { db in try db.engineValue("settings.record") })
         #expect(MessagesEngine.generation(MessagesEngine.settingsJSON(after)) >= 1_000_000, "the newer stored record stays")
         #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [marked]) } == 1)
-        #expect(!(await pair.ben.engine.pendingSettings().isEmpty), "nothing written left the list")
+        let pendingAfter = try await store.read { db in try db.engineValue("settings.pending") }
+        #expect(try JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: try #require(pendingAfter)) == [.pin(c, true)], "nothing written left the list")
         // The next sync builds on the newer record: the pin is written and leaves the list.
         #expect(await pair.ben.engine.syncSettings())
-        #expect(await pair.ben.engine.pendingSettings().isEmpty)
+        #expect(try await store.read { db in try db.engineValue("settings.pending") } == nil)
         #expect(await pair.ben.engine.knownGenerationForTests() > 1_000_000)
         await pair.stop()
     }

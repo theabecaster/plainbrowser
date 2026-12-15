@@ -553,12 +553,14 @@ extension MessagesEngine {
                     try db.setEngineValue("settings.record", written)
                     return true
                 }
-                if stored == false {
-                    // The cache is read again from the newer stored record (Codex rounds 2-3 on B2).
+                guard stored == true else {
+                    // A newer stored record, or the transaction failed: nothing is adopted, what was
+                    // written stays pending, and the cache is read again from the stored record
+                    // (Codex rounds 2-4 on B2). The next sync writes on top of it.
                     if scope === s { s.lastSettings = nil }
                     return false
                 }
-                if stored == true, scope === s, Self.generation(s.lastSettings ?? [:]) <= writtenGeneration { s.lastSettings = record }
+                if scope === s, Self.generation(s.lastSettings ?? [:]) <= writtenGeneration { s.lastSettings = record }
                 #if DEBUG
                 await afterSettingsWrittenForTests?()
                 #endif

@@ -691,12 +691,12 @@ final class MessagesStore: Sendable {
                 )
             }
         }
-        m.registerMigration("m18.gallery") { db in
+        m.registerMigration("m20.gallery") { db in
             // A chat's gallery (docs/research/chat-gallery-design.md §4.1): an index per kind, the
             // addresses found in its messages, and the user's pins.
             try db.execute(sql: MessagesEngine.gallerySchema)
         }
-        m.registerMigration("m19.gallery-pin-time") { db in
+        m.registerMigration("m21.gallery-pin-time") { db in
             // When each gallery pin was pinned (milliseconds since 1970; NULL = unknown, older
             // than any known time), so synced and phone-only pins stay in cross-device
             // chronological order.

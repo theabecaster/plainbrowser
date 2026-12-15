@@ -82,7 +82,7 @@ extension MessagesEngine {
 
     // MARK: Schema
 
-    /// The gallery migration (design §4.1; `m18.gallery`). One partial index per kind: SQLite uses a partial
+    /// The gallery migration (design §4.1; `m20.gallery`). One partial index per kind: SQLite uses a partial
     /// index only for a query that repeats its term, so `kind IN (1, 6)` would serve neither tab.
     nonisolated static let gallerySchema = """
         CREATE INDEX message_on_media ON message(conversation_id, sort_key) WHERE kind = 1;
@@ -587,13 +587,16 @@ extension MessagesEngine {
     /// a new pin is kept on this phone only (`local_only`), as a hidden mark is.
     @discardableResult
     func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool {
-        guard let conversation = ID16(uuidString: conversationID), Self.galleryMessage(ofKey: key) != nil, let store else { return false }
+        await withSession(orElse: false) { await performSetGalleryPinned(pinned, key: key, conversationID: conversationID) }
+    }
+
+    private func performSetGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool {
+        guard let conversation = ID16(uuidString: conversationID), let message = Self.galleryMessage(ofKey: key), let store else { return false }
         let chat = conversation.uuidString
         // A pin on this phone names a message here: one gone meanwhile (a menu chosen as it went,
         // a history cleared) takes no place (review, code-8). Read again inside each write that
         // keeps the pin, so nothing between this first look and the write can leave one behind
         // (code-9); once kept, the store's triggers note a later removal (`gallery_pin_gone`).
-        guard let message = Self.galleryMessage(ofKey: key) else { return false }
         let stillHere: @Sendable (Database) throws -> Bool = { db in try Self.galleryPinStillHere(chat: chat, message: message, key: key, in: db) }
         var pinAt: UInt64?
         if pinned {
@@ -635,6 +638,9 @@ extension MessagesEngine {
             let localOnly = (try? await store.read { db in
                 try db.int("SELECT local_only FROM gallery_pin WHERE conversation = ? AND item = ?", [chat, key])
             }) ?? nil
+            #if DEBUG
+            if let hook = galleryPinAfterLookupForTest { await hook() }
+            #endif
             if localOnly == 1 {
                 let removed = await store.attempt("messages.galleryUnpinLocalOnly") { db -> Void in
                     try db.execute(sql: "DELETE FROM gallery_pin WHERE conversation = ? AND item = ?", arguments: [chat, key])

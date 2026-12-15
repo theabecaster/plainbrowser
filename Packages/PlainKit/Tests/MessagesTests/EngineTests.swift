@@ -19,7 +19,7 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "perf_message_indexes", "m18.countdowns", "m19.countdown-effects", "countdown-journal", "m18.gallery", "m19.gallery-pin-time"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "perf_message_indexes", "m18.countdowns", "m19.countdown-effects", "countdown-journal", "m20.gallery", "m21.gallery-pin-time"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
@@ -73,8 +73,8 @@ import Testing
         #expect(try db.bootstrapRead { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM sqlite_master WHERE name = 'comment_mention_on_recipient'") } == 1)
     }
 
-    /// Upgrading from dev's last migration (`countdown-journal`) applies `m18.gallery` and
-    /// `m19.gallery-pin-time` once, creates `gallery_pin` with `pinned_at`, and preserves
+    /// Upgrading from dev's last migration (`countdown-journal`) applies `m20.gallery` and
+    /// `m21.gallery-pin-time` once, creates `gallery_pin` with `pinned_at`, and preserves
     /// pre-existing rows.
     @Test func upgradesFromDevsLastMigrationToTheGalleryOnes() throws {
         let db = try InMemoryDatabase(label: "Plain.Messages") { db in
@@ -83,7 +83,7 @@ import Testing
         try MessagesStore.migrator.migrate(db, upTo: "countdown-journal")
         let before = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
         #expect(before.last == "countdown-journal")
-        #expect(!before.contains("m18.gallery") && !before.contains("m19.gallery-pin-time"))
+        #expect(!before.contains("m20.gallery") && !before.contains("m21.gallery-pin-time"))
         let conversation = ID16.random().uuidString
         try db.bootstrapWrite { db in
             try db.execute(
@@ -93,7 +93,7 @@ import Testing
         }
         try MessagesStore.migrator.migrate(db)
         let after = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(after == before + ["m18.gallery", "m19.gallery-pin-time"])
+        #expect(after == before + ["m20.gallery", "m21.gallery-pin-time"])
         // Running the full migrator again changes nothing: the gallery migrations apply once.
         try MessagesStore.migrator.migrate(db)
         #expect(try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) } == after)
@@ -128,6 +128,12 @@ import Testing
         #expect(kept?.kind == 0 && kept?.state == 0 && kept?.lastActivityAt == 123 && kept?.createdAt == 456)
     }
 
+    @Test func migrationsEndWithTheGalleryOnes() async throws {
+        let store = try MessagesStore.inMemory()
+        let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(Array(applied.suffix(2)) == ["m20.gallery", "m21.gallery-pin-time"])
+    }
+
     /// Lead ruling 2026-12-11 (3): a store at the last messages migration without countdowns takes
     /// `m18.countdowns` and ends in a fresh store's schema.
     @Test func aStoreAtM17TakesCountdownsAndMatchesAFreshStore() throws {
@@ -159,7 +165,8 @@ import Testing
         let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
         #expect(applied.contains("m18.countdowns"))
         #expect(applied.contains("countdown-journal"))
-        #expect(applied.last == "m19.gallery-pin-time")
+        #expect(applied.contains("m20.gallery"))
+        #expect(applied.contains("m21.gallery-pin-time"))
 
         let kept = try db.bootstrapRead { db in
             try Row.fetchAll(

@@ -970,6 +970,96 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
+    private actor GalleryPinHookGate {
+        private var entered: CheckedContinuation<Void, Never>?
+        private var hasEntered = false
+        private var release: CheckedContinuation<Void, Never>?
+        private var released = false
+
+        func arrive() async {
+            hasEntered = true
+            entered?.resume()
+            entered = nil
+            guard !released else { return }
+            await withCheckedContinuation { release = $0 }
+        }
+
+        func waitUntilEntered() async {
+            guard !hasEntered else { return }
+            await withCheckedContinuation { entered = $0 }
+        }
+
+        func open() {
+            released = true
+            release?.resume()
+            release = nil
+        }
+    }
+
+    /// Account A pins an item, starts unpinning it, and pauses right after its local-only lookup;
+    /// while paused, A signs out and account B signs in on the same engine. When A's unpin
+    /// resumes, the session fence rejects it (`false`) and leaves B's pending settings and
+    /// settings record free of any gallery pin op or key for A's chat.
+    @Test func galleryUnpinPausedAcrossAccountSwitchDoesNotLeakIntoNextAccount() async throws {
+        let phone = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(phone, with: "ben")
+        let fileMsg = try await sendFile("pinned.txt", from: phone, in: chat)
+        let key = try galleryKey(fileMsg)
+        #expect(await phone.engine.setGalleryPinned(true, key: key, conversationID: chat))
+        try await eventually("ana pinned it") {
+            let pending = await settingsPending(phone)
+            let pins = await galleryPins(phone)
+            return !pending && pins == [key: 0]
+        }
+
+        let gate = GalleryPinHookGate()
+        await phone.engine.setGalleryPinAfterLookupForTest { await gate.arrive() }
+        let unpin = Task { await phone.engine.setGalleryPinned(false, key: key, conversationID: chat) }
+        await gate.waitUntilEntered()
+        await phone.engine.setGalleryPinAfterLookupForTest(nil)
+
+        try await phone.engine.signOut()
+        await phone.engine.leavingTask?.value
+        try await eventually("ana signed out") { await phone.probe.account == .signedOut }
+        await phone.engine.setActive(false)
+        try await phone.signUp(name: "zoe", handle: "zoe")
+        try await online(phone)
+        try await eventually("zoe settings settled") {
+            let syncing = await phone.engine.settingsSyncing
+            let pending = await settingsPending(phone)
+            return !syncing && !pending
+        }
+
+        await server.hold("/v1/account/settings")
+        await gate.open()
+        let unpinned = await unpin.value
+        let pendingForB = await phone.engine.pendingSettings()
+        await server.release("/v1/account/settings")
+
+        #expect(unpinned == false)
+        #expect(!pendingForB.contains { op in
+            if case .galleryPin = op { return true } else { return false }
+        }, "B's pending settings must not hold a gallery pin op from A: \(pendingForB)")
+
+        try await eventually("zoe settings idle") { await phone.engine.settingsSyncing == false }
+        await phone.engine.syncSettings()
+        let pendingAfter = await phone.engine.pendingSettings()
+        #expect(!pendingAfter.contains { op in
+            if case .galleryPin = op { return true } else { return false }
+        }, "B's pending settings must stay free of gallery pin ops: \(pendingAfter)")
+
+        let recordPinsB = try await recordGalleryPins(phone, account: "zoe")
+        #expect(recordPinsB[chat] == nil, "B's settings record must not contain A's chat")
+        #expect(!recordPinsB.values.joined().contains(key), "B's settings record must not contain A's key")
+        if let json = try await settingsRecordData(phone, account: "zoe") {
+            let recordB = MessagesEngine.settingsJSON(json)
+            #expect(MessagesEngine.galleryPinTimes(in: recordB)[key] == nil)
+        }
+        #expect(await galleryPins(phone).isEmpty)
+        await stop(phone, ben)
+    }
+
     @Test func aDeleteThatArrivesBeforeTheRecordHidesTheChat() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")

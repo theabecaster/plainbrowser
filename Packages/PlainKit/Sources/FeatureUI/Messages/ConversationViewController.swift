@@ -352,6 +352,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var measureQueuedForTests: Bool { measureQueued }
     /// Tests: counts changes of what rows are laid out for (width, text size).
     var layoutEpochForTests: Int { layoutEpoch }
+    /// Tests: whether an earlier-page search (`findEarlier`) is currently running.
+    var isSearchingForTests: Bool { searching > 0 }
     /// Tests: diagnostic lines recorded each time `checkFollow(_:)` counts a break.
     private(set) var followBreakLogForTests: [String] = []
     /// Tests: typing-bubble animations on this screen run immediately without UIKit animations,
@@ -3659,21 +3661,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // In the history but not laid out yet (its rows are being measured): the jump waits
         // for them, as a found quote's does (review, indep-5).
         if model.messages(in: conversationID).contains(where: { $0.id == message }) {
+            intents += 1
             pending = .jump(message, flash: flash)
             then?()
             finally?()
-            return
-        }
-        guard !loadingEarlier else {
-            // A page already on its way (a scroll to the top): go once it lands, bounded.
-            Task { [weak self] in
-                for _ in 0..<FixedChoices.messagesGalleryRevealWaits {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard let self else { return }
-                    if !self.loadingEarlier { return self.reveal(fromGallery: message, flash: flash, then: then, finally: finally) }
-                }
-                finally?()
-            }
             return
         }
         findEarlier(pages: .max, flash: flash, where: { $0.id == message }) { [weak self] in
@@ -3740,7 +3731,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.loadingEarlier = true
             // What is loaded first (an older search's pages may hold it), then a page at a time.
             var found = self.shownMessages().last(where: matches)?.id
-            for _ in 0..<pages where found == nil {
+            for _ in 0..<pages {
+                if found != nil { break }
                 guard !superseded, self.model.hasEarlier(in: self.conversationID) else { break }
                 await self.model.loadEarlier(in: self.conversationID)
                 self.galleryHistoryCache = nil
@@ -4681,6 +4673,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func openStackForTests(_ id: UUID) { openStack(id) }
     func openViewerForTests(message: ChatMessage, index: Int) { openViewer(message: message, index: index) }
     func jumpForTests(to message: UUID) { scroll(to: message, flash: false) }
+    func findEarlierForTests(_ message: UUID) { findEarlier(message) }
     /// A message's menu open: the rows wait under it, as from a press.
     func holdRowsForTests() { menuPhase = .shown }
     func toggleEditsForTests(_ id: UUID) {

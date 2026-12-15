@@ -174,6 +174,17 @@ public final class MessagesFixtureModel: MessagesUIModel {
         heldGalleryItemReadsForTest = []
         for continuation in waiting { continuation.resume() }
     }
+    /// Tests: while true, `loadEarlier` waits before reading the page; false releases all waiters.
+    @ObservationIgnored public var holdsEarlierReadsForTest = false {
+        didSet {
+            guard !holdsEarlierReadsForTest else { return }
+            let waiting = heldEarlierReadsForTest
+            heldEarlierReadsForTest = []
+            for continuation in waiting { continuation.resume() }
+        }
+    }
+    @ObservationIgnored var heldEarlierReadsForTest: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored var earlierReadHeldForTest: (() -> Void)?
     #endif
     /// Tests: told when a one-item read is held (`holdsGalleryReads`).
     @ObservationIgnored var itemReadHeld: (() -> Void)?
@@ -547,6 +558,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// moment later, the window 60 larger. With `-PlainMessagesPaged`, paged histories grow by
     /// `pageSize`.
     public func loadEarlier(in conversation: UUID) async {
+        #if DEBUG
+        if holdsEarlierReadsForTest {
+            await withCheckedContinuation { continuation in
+                heldEarlierReadsForTest.append(continuation)
+                earlierReadHeldForTest?()
+            }
+        }
+        #endif
         if let limit = windows[conversation], limit < (history[conversation]?.count ?? 0) {
             try? await Task.sleep(for: .milliseconds(15))
             setWindow(limit + Self.windowPage, for: conversation)

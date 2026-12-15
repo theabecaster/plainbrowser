@@ -1221,6 +1221,11 @@ actor MessagesEngine: MessagesBackend {
     }
     /// Monotonic unix milliseconds for gallery pins made on this device (`nextGalleryPinMs`).
     var lastGalleryPinMs: UInt64 = 0
+    #if DEBUG
+    /// Test seam: runs in `setGalleryPinned` right after the unpin's local-only lookup. // test seam
+    var galleryPinAfterLookupForTest: (@Sendable () async -> Void)? // test seam
+    func setGalleryPinAfterLookupForTest(_ work: (@Sendable () async -> Void)?) { galleryPinAfterLookupForTest = work } // test seam
+    #endif
     var trustReconciled: Set<String> {
         get { scope?.trustReconciled ?? [] }
         set { scope?.trustReconciled = newValue }

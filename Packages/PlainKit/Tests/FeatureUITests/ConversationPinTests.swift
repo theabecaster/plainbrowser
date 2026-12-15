@@ -3076,6 +3076,120 @@ import UIKit
             "indexByMessage count \(controller.indexByMessage.count) disagreed with message count \(expectedMessageIDs.count)"
         )
     }
+
+    /// `reveal(fromGallery:)` for a message only in an earlier page loads pages until it arrives,
+    /// stops at the first match (never spinning `0..<.max` after `found != nil`), runs `then` and
+    /// `finally` once each, and lands with the message on screen.
+    @Test(.timeLimit(.minutes(1)))
+    func revealFromGalleryLoadsEarlierPageAndStopsAtMatch() async throws {
+        let chat = MessagesFixtureModel.Conversation.longGroup
+        let page = MessagesFixtureModel.windowPage
+        let all = history(page * 4)
+        let screen = try await open(Array(all.suffix(page)), in: chat, scenario: .scroll)
+        defer { screen.model.setVisible(false, conversation: chat) }
+        screen.model.replaceHistory(all, in: chat)
+        try await settle(screen) { !$0.controller.measureInFlight }
+
+        let target = all[all.count - page * 2 + page / 2].id
+        try #require(!screen.model.messages(in: chat).contains { $0.id == target }, "target starts unloaded")
+        try #require(screen.controller.indexByMessage[target] == nil, "target starts off screen")
+        try #require(screen.model.hasEarlier(in: chat), "earlier pages exist")
+
+        var thenCount = 0
+        var finallyCount = 0
+        screen.controller.reveal(fromGallery: target, flash: false, then: {
+            thenCount += 1
+        }, finally: {
+            finallyCount += 1
+        })
+
+        try await settle(screen) { screen in
+            finallyCount > 0
+                && !screen.controller.isSearchingForTests
+                && screen.controller.indexByMessage[target] != nil
+                && !screen.controller.measureInFlight
+                && !screen.controller.measureQueuedForTests
+        }
+        landGlide(screen)
+        try await settle(screen) { !$0.controller.scrollAnimates }
+
+        #expect(thenCount == 1, "expected then to run once, ran \(thenCount) times")
+        #expect(finallyCount == 1, "expected finally to run once, ran \(finallyCount) times")
+        #expect(shows(screen, target), "revealed message from an earlier page is not on screen: \(describe(screen))")
+        #expect(screen.model.hasEarlier(in: chat), "findEarlier kept loading pages past the first match")
+    }
+
+    /// A quote search waiting on an earlier page gives way when `reveal(fromGallery:)` is called
+    /// for a loaded message (even while its rows are still being measured): the view ends on the
+    /// gallery's message (the newest intent), and `finally` runs once.
+    @Test(.timeLimit(.minutes(1)))
+    func revealFromGalleryForLoadedMessageSupersedesWaitingQuoteSearch() async throws {
+        let chat = MessagesFixtureModel.Conversation.longGroup
+        let page = MessagesFixtureModel.windowPage
+        let all = history(page * 4)
+        let screen = try await open(Array(all.suffix(page)), in: chat, scenario: .scroll)
+        let controller = screen.controller
+        let measureGate = MeasureGate()
+        defer {
+            measureGate.release()
+            controller.measureBarrierForTests = nil
+            screen.model.earlierReadHeldForTest = nil
+            screen.model.holdsEarlierReadsForTest = false
+            screen.model.setVisible(false, conversation: chat)
+        }
+        screen.model.replaceHistory(all, in: chat)
+        try await settle(screen) { !$0.controller.measureInFlight }
+
+        let quoteTarget = all[all.count - page * 2 + 5].id
+        try #require(!screen.model.messages(in: chat).contains { $0.id == quoteTarget }, "quote target starts unloaded")
+        var earlierReadHeld = false
+        screen.model.earlierReadHeldForTest = { earlierReadHeld = true }
+        screen.model.holdsEarlierReadsForTest = true
+        controller.findEarlierForTests(quoteTarget)
+        try await settle(screen) { _ in earlierReadHeld }
+        try #require(controller.isSearchingForTests, "quote search is waiting on the held earlier-page read")
+
+        let galleryTarget = MessagesFixtureModel.id(79_900)
+        let galleryIndex = all.count - page + 5
+        var updated = all
+        updated[galleryIndex] = ChatMessage(
+            id: galleryTarget, sender: sam, isOwn: false, text: "Gallery target in loaded window",
+            date: all[galleryIndex].date
+        )
+        controller.measureBarrierForTests = { await measureGate.hold() }
+        screen.model.replaceHistory(updated, in: chat)
+        await measureGate.untilReached()
+        try #require(screen.model.messages(in: chat).contains { $0.id == galleryTarget }, "gallery target is loaded in the model")
+        try #require(controller.indexByMessage[galleryTarget] == nil, "gallery target is not laid out yet")
+
+        var thenCount = 0
+        var finallyCount = 0
+        controller.reveal(fromGallery: galleryTarget, flash: false, then: {
+            thenCount += 1
+        }, finally: {
+            finallyCount += 1
+        })
+        #expect(thenCount == 1, "expected then to run once, ran \(thenCount) times")
+        #expect(finallyCount == 1, "expected finally to run once, ran \(finallyCount) times")
+
+        screen.model.holdsEarlierReadsForTest = false
+        try await settle(screen) { !$0.controller.isSearchingForTests }
+
+        controller.measureBarrierForTests = nil
+        measureGate.release()
+        try await settle(screen) { screen in
+            !screen.controller.measureInFlight
+                && !screen.controller.measureQueuedForTests
+                && screen.controller.indexByMessage[galleryTarget] != nil
+                && screen.controller.indexByMessage[quoteTarget] != nil
+        }
+        landGlide(screen)
+        try await settle(screen) { !$0.controller.scrollAnimates }
+
+        #expect(finallyCount == 1, "expected finally to run once, ran \(finallyCount) times")
+        #expect(shows(screen, galleryTarget), "the view did not end on the gallery's message: \(describe(screen))")
+        #expect(!shows(screen, quoteTarget), "the superseded quote search took the view instead of the gallery's message: \(describe(screen))")
+    }
 }
 
 @MainActor

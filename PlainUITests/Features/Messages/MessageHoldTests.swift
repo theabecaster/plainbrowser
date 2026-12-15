@@ -124,12 +124,10 @@ final class MessageHoldTests: XCTestCase {
             NSPredicate(format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "Delete me later")
         ).firstMatch
         XCTAssertTrue(sent.waitFor(timeout: 5), "the new message shows")
-        pause(1.5)
-        if app.keyboards.firstMatch.exists {
-            app.descendants(matching: .any)["chat.messages"].firstMatch.swipeDown(velocity: .slow)
-            pause(0.8)
-        }
-        XCTAssertTrue(sent.waitForStableFrame(timeout: 5) && sent.isHittable, "the new message is on screen, at rest")
+        // Held with the keyboard up: the history keeps the newest message whole above the
+        // composer (a swipe to put the keyboard away scrolled it off screen, tier 1 092ac6eb7).
+        XCTAssertTrue(sent.waitForStableFrame(timeout: 5), "the new message is at rest")
+        XCTAssertTrue(sent.isHittable, "the new message is on screen")
         hold(sent, at: CGVector(dx: sent.frame.width - 44, dy: min(20, sent.frame.height / 2)), in: app, showing: "chat.menu.deleteForMe")
         let undo = app.descendants(matching: .any)["chat.menu.unsend"].firstMatch
         let delete = app.descendants(matching: .any)["chat.menu.deleteForMe"].firstMatch

@@ -387,6 +387,9 @@ public struct SiteCommentPerson: Identifiable {
     /// The post on its way: its words (each name as `@handle`) go back to the draft if the sheet
     /// closes before the answer.
     @ObservationIgnored private var pendingText: String?
+    /// Whose words the draft is: another account signing in clears it. The shell keeps it with
+    /// the draft when the sheet closes.
+    @ObservationIgnored public private(set) var draftOwner: SiteCommentDraftOwner
     /// Report… on a commenter's card: the comment's report sheet opens once the card has gone.
     @ObservationIgnored private var reportAfterCard: SiteComment?
     /// The comment field: made with the composer, kept for the sheet's life.
@@ -451,13 +454,15 @@ public struct SiteCommentPerson: Identifiable {
     ///   - openAt: the comment a Messages card named; the sheet opens at it.
     ///   - startAt: the comment a link was opened from; the thread comes back at it.
     ///   - draft: this host's draft, kept in memory while the app runs.
+    ///   - draftOwner: whose words `draft` is; nil: the account's own.
     public init(
         host: String, account: SiteCommentsAccount, client: any SiteCommentsClient, openAt: UUID? = nil, startAt: UUID? = nil,
-        draft: String = "", tintHold: Duration = FixedChoices.commentSharedTintHold,
+        draft: String = "", draftOwner: SiteCommentDraftOwner? = nil, tintHold: Duration = FixedChoices.commentSharedTintHold,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.host = host
         self.account = account
+        self.draftOwner = draftOwner ?? SiteCommentDraftOwner(account)
         self.client = client
         self.openAt = openAt
         self.startAt = startAt
@@ -650,6 +655,8 @@ public struct SiteCommentPerson: Identifiable {
     public func accountChanged(_ account: SiteCommentsAccount) {
         guard account != self.account else { return }
         let identityChanged = !SiteCommentsWindow.sameAccountIdentity(self.account, account)
+        // The draft was the previous account's: the next one never sees its words.
+        let draftGoes = draftOwner.follow(account)
         var droppedOwnIDs: Set<UUID> = []
         var droppedSnapshotIDs: Set<UUID> = []
         // Clear in-flight like state only on an identity change, not for `hasConversations` (Codex round 54, item 2).
@@ -665,6 +672,12 @@ public struct SiteCommentPerson: Identifiable {
         withAnimation(SiteCommentsMotion.quick) {
             self.account = account
             if !isSignedIn { replyTarget = nil }
+            if draftGoes {
+                setDraft("")
+                pendingText = nil
+                pageRemoved = false
+                replyTarget = nil
+            }
             if identityChanged {
                 (postFailure, limitEnds) = (nil, nil)
                 // Remove account-local rows synchronously so the next account never sees the
@@ -1158,7 +1171,8 @@ public struct SiteCommentPerson: Identifiable {
         Task { @MainActor in
             let counts = await self.mentionCounts(accounts, own)
             // Another account (or none) since the tap: the draft was that account's, so nothing
-            // is sent. The field still holds it, its names as the new account's friends allow.
+            // is sent. The field still holds it, its names as the new account's friends allow,
+            // unless another account signing in cleared it (`draftOwner`).
             guard self.accountKey == asker else {
                 self.isPosting = false
                 return
@@ -1313,6 +1327,7 @@ public struct SiteCommentPerson: Identifiable {
         }
         scroll(to: pending.id, atTop: target == nil)
         let asker = accountKey
+        let writer = draftOwner
         run { [weak self] in
             guard let self else { return }
             let result: Result<SiteComment, SiteCommentsPostFailure>
@@ -1367,7 +1382,9 @@ public struct SiteCommentPerson: Identifiable {
                 withAnimation(SiteCommentsMotion.reflow) {
                     if self.comment(pending.id)?.isPending == true { self.remove(pending.id) }
                     self.isPosting = false
-                    self.setDraft(text)
+                    // Only while the draft is still the writer's: another account never gets the
+                    // old account's words back.
+                    if self.draftOwner == writer { self.setDraft(text) }
                 }
                 self.refreshWindow()
             case .failure(let failure):
@@ -1389,8 +1406,10 @@ public struct SiteCommentPerson: Identifiable {
                     // The draft comes back with its remaining names and over-limit friends as
                     // spaced `@handle` words so an unchanged retry matches `failedPost` (design
                     // §1.6; Codex round 46, item 3).
-                    self.setDraft(draft.text, tokens: draft.tokens)
-                    self.replyTarget = target
+                    if self.draftOwner == writer {
+                        self.setDraft(draft.text, tokens: draft.tokens)
+                        self.replyTarget = target
+                    }
                     // A changed thread or account is shown in the composer's place, not as a line.
                     if case .changed = failure {} else { self.postFailure = failure }
                 }

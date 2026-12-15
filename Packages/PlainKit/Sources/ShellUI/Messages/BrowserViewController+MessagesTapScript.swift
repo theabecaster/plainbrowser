@@ -63,6 +63,7 @@ import WebEngine
 //           run (settle waits up to 10 s for started checks to answer).
 //   frames: the run's frames on the main thread, how many came later than one and a half frame
 //           times, and the longest wait in ms (the toggle's hitches, as the simulator shows them).
+//   uncommitted: surface samples skipped while `plain.messagesSurface.offset` was still uncommitted (`beginTime == 0`).
 extension BrowserViewController {
     public func debugMessagesTaps(_ script: String?) {
         guard let script, !script.isEmpty else { return }
@@ -124,6 +125,7 @@ extension BrowserViewController {
                 var done = "-"
                 var sawF = false
                 var frame = 0
+                var uncommitted = 0
                 var cut = 0
                 var awayFlight = -1
                 var sawW = false
@@ -143,13 +145,23 @@ extension BrowserViewController {
                     if tapping, view.bounds.size != startSize { cut = 1 }
                     frame += 1
                     let root = view.layer.presentation()
-                    let surface = debugDrawn(messagesUI.surface?.view, in: root)
-                    surfaceMotion.add(time, surface, fade: debugFade(messagesUI.surface?.view), travel: root?.bounds.height ?? 0, frame: frame)
                     if let begin = messagesUI.surface?.view.layer.animation(forKey: "opacity")?.beginTime {
                         messagesUI.debugFades?.began(at: begin)
                     }
-                    if let surface, let layer = messagesUI.surface?.view.layer {
-                        messagesUI.debugFades?.drawn(surface.opacity, at: layer.convertTime(time.read, from: nil))
+                    // The open ran outside an update (the script's Task, or late work) after the
+                    // last commit and was still uncommitted when the next update sampled it: the
+                    // surface read unhidden with its offset hold at beginTime 0, at rest, a state
+                    // the render server never draws (testALinkAnsweredLateLeavesMessagesAsLastAsked,
+                    // pops=2 surface:in d402, 2026-12-14). Not flushed: that would change the timing
+                    // being measured (Codex).
+                    if messagesUI.surface?.view.layer.animation(forKey: "plain.messagesSurface.offset")?.beginTime == 0 {
+                        uncommitted += 1
+                    } else {
+                        let surface = debugDrawn(messagesUI.surface?.view, in: root)
+                        surfaceMotion.add(time, surface, fade: debugFade(messagesUI.surface?.view), travel: root?.bounds.height ?? 0, frame: frame)
+                        if let surface, let layer = messagesUI.surface?.view.layer {
+                            messagesUI.debugFades?.drawn(surface.opacity, at: layer.convertTime(time.read, from: nil))
+                        }
                     }
                     messagesUI.debugFades?.frame(wanted: isMessagesSurfaceOpen)
                     let paneView = sidePaneUI.controller?.view
@@ -340,7 +352,7 @@ extension BrowserViewController {
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
                         + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) unseen=\(unseen) cut=\(cut) away=\(awayFlight < 0 ? "-" : String(awayFlight)) w=\(w) full=\(full) section=\(section) links=\(startedLinks)/\(answeredLinks) done=\(done) "
                         + "tabs=\(session.tabs.userTabCount(private: false)) form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
-                        + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())),wide\(wide) view=\(debugMessagesViewState)"
+                        + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())),wide\(wide) uncommitted=\(uncommitted) view=\(debugMessagesViewState)"
                 )
                 report.accessibilityValue = lines.joined(separator: "\n")
                 if isMessagesOpen || debugMessagesShown {
@@ -576,12 +588,6 @@ private final class DebugFrameWatch: NSObject {
                     worst = max(worst, waited)
                 }
                 last = pending.model
-                // Commit any implicit transaction left open after the last update's commit (a tap
-                // step or Task continuation) so the sample reads only committed state. Without it,
-                // an unhidden surface whose `plain.messagesSurface.offset` hold still had
-                // `beginTime` 0 presented at rest instead of below the window
-                // (testALinkAnsweredLateLeavesMessagesAsLastAsked, 2026-12-14).
-                CATransaction.flush()
                 each(DebugFrameTime(began: pending.began, model: pending.model, committed: pending.committed, read: now))
             }
             pending = nil

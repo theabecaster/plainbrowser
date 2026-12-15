@@ -32,7 +32,12 @@ final class CountdownActivityShotsTests: XCTestCase {
                 settle(2)
                 shot("\(style)-\(mode)-island")
                 // The expanded island: a long press on it, near the top centre.
-                springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).press(forDuration: 1.2)
+                // On a wide, short screen (the Duo's outer one) the island stands upright at the
+                // top right; elsewhere it lies at the top centre.
+                let frame = springboard.frame
+                let upright = frame.width / max(frame.height, 1) > 0.6
+                let island = upright ? CGVector(dx: 0.9, dy: 0.12) : CGVector(dx: 0.5, dy: 0.03)
+                springboard.coordinate(withNormalizedOffset: island).press(forDuration: 1.2)
                 settle(1.5)
                 shot("\(style)-\(mode)-expanded")
                 XCUIDevice.shared.press(.home)

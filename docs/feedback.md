@@ -551,6 +551,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - **`server/internal/flowtest` X1 log secret check (NOTE):**
     does not register the signed Apple notification payloads (JWTs) built in `apple_flow_test.go`
     (around lines 315 and 350), so logging one would not be caught. Owed: register them as secrets.
+    DONE 2026-12-15 (lane `server-followups`): the notice payloads, the tampered one and the
+    future-dated one pass through `e.secret`.
 
 - **reset-extra: review findings left open at merge (lead, 2026-12-12):**
   the lead accepted these non-blocking review findings as follow-ups (lane `account-session-object` for the lifecycle ones):

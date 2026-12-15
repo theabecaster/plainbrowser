@@ -423,6 +423,15 @@ log and the sanctions (ids, rule, date): they count commands, outlive the decisi
 what `Repeat` shows. After Delete Account only the bans and unbans still count: the log's
 comment and appeal rows no longer name the account.
 
+## `ban-notes` (new)
+
+Reads the `ops_log` rows for `ban` that carry a note. Older builds' `ban --reason <text>` logged
+free text as the row's note, while `ban` now writes only `account`, `comments` or nothing, so any
+other note counts as free text. It prints a count line first, then one line per free-text row
+(id, time, account or `-`, rule or `-`, the note quoted with `%q`). It takes no argument and no
+flag, and has no `--json` form. It is read only (one transaction that it checks is read only, no
+log row, no bucket), so it also runs with `--database`.
+
 ## Commands that change state
 
 They keep a one-line human output: a client runs them, reads the exit status and the line, then

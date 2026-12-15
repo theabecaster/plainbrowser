@@ -1,19 +1,25 @@
 package flowtest_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/protocol"
 )
 
@@ -820,4 +826,82 @@ func TestRestoreStep(t *testing.T) {
 func dbHost(t *testing.T, e *env) string {
 	t.Helper()
 	return e.app.Pool.Config().ConnConfig.Host
+}
+
+// ban-notes: the count of ban rows with a note, then one line per free-text
+// note, read in one read-only transaction that writes nothing anywhere.
+func TestBanNotes(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.Now()
+	const acc = "00000000-0000-7000-8000-000000000001"
+	e.exec(`INSERT INTO ops_log (at, command, account_id, rule, note) VALUES
+		($1, 'ban', $2::uuid, 3, 'spam ring'),
+		($1, 'ban', NULL, NULL, $3),
+		($1, 'ban', $2::uuid, 3, 'account'),
+		($1, 'ban', $2::uuid, 3, 'comments'),
+		($1, 'ban', $2::uuid, 3, NULL),
+		($1, 'unban', $2::uuid, NULL, 'free words'),
+		($1, 'comments host off', NULL, NULL, 'x')`,
+		now, acc, "line one\nline two")
+	var spam, lines2 int64
+	if err := e.app.Pool.QueryRow(context.Background(), `SELECT
+		(SELECT id FROM ops_log WHERE note = 'spam ring'), (SELECT id FROM ops_log WHERE note LIKE 'line one%')`).Scan(&spam, &lines2); err != nil {
+		t.Fatal(err)
+	}
+	at := now.UTC().Format(time.RFC3339)
+	want := "ban notes: 4 ban rows with a note, 2 of them free text (not account or comments)\n" +
+		fmt.Sprintf("  %d  %s  %s  rule 3  \"spam ring\"\n", spam, at, acc) +
+		fmt.Sprintf("  %d  %s  -  rule -  \"line one\\nline two\"\n", lines2, at)
+
+	// Any bucket call fails the command, and is counted.
+	var bucketCalls atomic.Int32
+	e.bucket.Fail = func(op, key string) error {
+		bucketCalls.Add(1)
+		return errors.New("ban-notes touched the bucket")
+	}
+	defer func() { e.bucket.Fail = nil }()
+	state := func() string {
+		var s string
+		if err := e.app.Pool.QueryRow(context.Background(), `SELECT count(*)::text || ':' ||
+			coalesce(md5(jsonb_agg(to_jsonb(l) ORDER BY l.id)::text), '') FROM ops_log l`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := state()
+	if out := e.mustOps("ban-notes"); out != want {
+		t.Fatalf("output:\n%s\nwant:\n%s", out, want)
+	}
+	// With --database (another database, read only): the same answer.
+	var roOut bytes.Buffer
+	ro := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &roOut, Warn: io.Discard, ReadOnly: true, ServerEnv: "prod"}
+	if err := ro.Run(context.Background(), []string{"ban-notes"}); err != nil || roOut.String() != want {
+		t.Fatalf("read-only ban-notes: %v\n%s", err, roOut.String())
+	}
+	if after := state(); after != before {
+		t.Fatalf("ops_log changed: %s -> %s", before, after)
+	}
+
+	// It takes no argument and no flag.
+	for _, args := range [][]string{{"ban-notes", "--json"}, {"ban-notes", "extra"}, {"ban-notes", "--limit", "1"}, {"ban-notes", "--silent"}} {
+		if out, err := e.ops(args...); err == nil {
+			t.Fatalf("%v was accepted:\n%s", args, out)
+		}
+	}
+	if after := state(); after != before {
+		t.Fatal("a refused ban-notes wrote")
+	}
+
+	e.exec(`DELETE FROM ops_log WHERE command = 'ban' AND note IS NOT NULL`)
+	before = state()
+	if out := e.mustOps("ban-notes"); out != "ban notes: 0 ban rows with a note, 0 of them free text (not account or comments)\n" {
+		t.Fatalf("empty output: %q", out)
+	}
+	if after := state(); after != before {
+		t.Fatal("ban-notes with no notes wrote")
+	}
+	// No run, refused ones included, touched the bucket.
+	if n := bucketCalls.Load(); n != 0 {
+		t.Fatalf("%d bucket calls", n)
+	}
 }

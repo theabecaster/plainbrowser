@@ -323,8 +323,8 @@ func modNoticesAt(t *testing.T, ms []db.Migration) int {
 }
 
 // prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
-// server-prod = f42fad961 (2026-12-13; checked against its migrations folder). Move it, and productionSums, after each promotion.
-const prodVersion = 38
+// server-prod = c24829876 (2026-12-15; checked against its migrations folder). Move it, and productionSums, after each promotion.
+const prodVersion = 43
 
 // The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
 // (migrations 1 to 15, the same files, checksums enforced), every later migration applies; the
@@ -578,8 +578,8 @@ func checkModNoticesBackfill(t *testing.T, pool *pgxpool.Pool, banned, author, h
 	}
 }
 
-// productionSums are the checksums of migrations 1 to 38 as production applied them
-// (server-prod = f42fad961). The dry run above builds production's state from this tree's files;
+// productionSums are the checksums of migrations 1 to 43 as production applied them
+// (server-prod = c24829876). The dry run above builds production's state from this tree's files;
 // this pins those files to what production ran, so an edited applied migration (which
 // production would refuse at start) fails here first.
 var productionSums = map[int]string{
@@ -621,6 +621,11 @@ var productionSums = map[int]string{
 	36: "cb9779d4d13016f3da8f147c7648cda357dbd5af978dee3cbdcbc085823e71aa",
 	37: "ab5e07219774c6fb80d1cf041b839a6b5f5173fd56b5a17c050e0acbd5eae2cd",
 	38: "85b8cc647909dd0b12dff703d36113fdc2dca1cdd845233bf7410ad127824637",
+	39: "ed4d90fbed9cb71393d332c144b3a0fbf1e303ee6f5b9871974cc378b443fd2b",
+	40: "10e4a781b5084e75bc094b53dfb2a06f49df1e1a90c8ecdb7c8ab51e588d3f30",
+	41: "3536abe950ffb7685a6da39f79798dd0b24cf0586979eebf22d80627bf641baa",
+	42: "94d71c91e6e7a06eac3f3cf90fccdda0dcf80d234bda86beceae12d15685f163",
+	43: "c3198899ca26c6cd1ec09abb2ffcd2dd4925baae5f26b37bba3ac246c2d8e30f",
 }
 
 func TestProductionMigrationsUnchanged(t *testing.T) {

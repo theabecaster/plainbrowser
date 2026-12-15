@@ -174,13 +174,15 @@ struct TestDevice: Sendable {
         now: (@Sendable () -> UInt64)? = nil,
         shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4,
         enrollRetry: TimeInterval? = nil, bootHold: (@Sendable () async -> Void)? = nil,
+        serverTime: ServerTime = ServerTime(),
         signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait
     ) async -> TestDevice {
         // With `cloud`, the account key lives in a store the person's devices share (iCloud
         // Keychain); everything else stays in `secrets`.
         let store: any SecretStore = cloud.map { SyncedSecretStore(local: secrets, cloud: $0) } ?? secrets
         var config = MessagesEngineConfiguration(
-            server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: store, transport: transport, devAuthSecret: secret
+            server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: store, transport: transport, devAuthSecret: secret,
+            serverTime: serverTime
         )
         config.accountKeyWait = keyWait
         config.accountKeyPoll = 0.05

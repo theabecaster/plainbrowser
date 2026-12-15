@@ -520,6 +520,22 @@ func (s *Service) HandleBlock(w http.ResponseWriter, r *http.Request) error {
 		if !exists {
 			return httpx.ErrNotFound
 		}
+		var already bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM blocks WHERE blocker = $1 AND blocked = $2)`, sess.Account, other).Scan(&already); err != nil {
+			return err
+		}
+		if already {
+			return nil // already blocked
+		}
+		// Lock 5 on both accounts' queues, then affected countdowns rows in
+		// ascending key order (§13.5 "The start's fence"), before inserting
+		// the block row.
+		if err := lockQueues(ctx, tx, sess.Account, other); err != nil {
+			return err
+		}
+		if err := lockTargetCountdownsBetweenAccounts(ctx, tx, sess.Account, other); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `INSERT INTO blocks (blocker, blocked, at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, sess.Account, other, now)
 		if err != nil {
 			return err
@@ -529,10 +545,6 @@ func (s *Service) HandleBlock(w http.ResponseWriter, r *http.Request) error {
 		}
 		// Site Comments mentions between the two go for good.
 		if err := comments.DropMentionsBetween(ctx, tx, sess.Account, other); err != nil {
-			return err
-		}
-		// Lock 5 on both accounts' queues before their rows change.
-		if err := lockQueues(ctx, tx, sess.Account, other); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE queue_rows SET kind = 'void', body = '{}'::jsonb, conversation_id = NULL, seq = NULL, sender_account = NULL

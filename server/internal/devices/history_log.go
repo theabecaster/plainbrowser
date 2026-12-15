@@ -2,8 +2,6 @@ package devices
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"net/http"
 	"time"
@@ -184,10 +182,8 @@ func (s *Service) historyCaps() (account, total int64) {
 
 // leafLock is an advisory lock taken last in its transaction, for state no other lock covers (an
 // account's settings row before it exists, its history head).
-func leafLock(ctx context.Context, tx pgx.Tx, what string, account ids.ID) error {
-	sum := sha256.Sum256(append([]byte(what+"\x00"), account[:]...))
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(binary.BigEndian.Uint64(sum[:8])))
-	return err
+func leafLock(ctx context.Context, tx pgx.Tx, prefix string, account ids.ID) error {
+	return db.XactLockKey(ctx, tx, db.AdvisoryKey(prefix, account[:]))
 }
 
 // accountTx runs fn for a bound session's account under its lock 3 (shared) and a live session
@@ -241,7 +237,7 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 	var stored int
 	err = s.accountTx(ctx, sess, func(tx pgx.Tx, now time.Time) error {
 		head, floor, stored = 0, 0, 0
-		if err := leafLock(ctx, tx, "history", sess.Account); err != nil {
+		if err := leafLock(ctx, tx, db.AdvisoryPrefixHistory, sess.Account); err != nil {
 			return err
 		}
 		var bytes int64
@@ -455,7 +451,7 @@ func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	err = s.accountTx(ctx, sess, func(tx pgx.Tx, now time.Time) error {
-		if err := leafLock(ctx, tx, "history", sess.Account); err != nil {
+		if err := leafLock(ctx, tx, db.AdvisoryPrefixHistory, sess.Account); err != nil {
 			return err
 		}
 		// Forgotten ids are bounded per account: they cost rows without storing history.
@@ -575,7 +571,7 @@ func (s *Service) HandleSettingsPut(w http.ResponseWriter, r *http.Request) erro
 	}
 	var revision int64
 	err = s.accountTx(ctx, sess, func(tx pgx.Tx, now time.Time) error {
-		if err := leafLock(ctx, tx, "settings", sess.Account); err != nil {
+		if err := leafLock(ctx, tx, db.AdvisoryPrefixSettings, sess.Account); err != nil {
 			return err
 		}
 		var current int64

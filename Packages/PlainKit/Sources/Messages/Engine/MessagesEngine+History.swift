@@ -980,6 +980,7 @@ extension MessagesEngine {
             var committedThrough = cursor
             var savedCursor = cursor
             let canBatch = applyAfterCommit == nil && applyAfterWrite == nil
+            let batchCountdownAccountTag = s.own.flatMap { CountdownAccountTag.make(account: $0.account, readingFrom: config.secrets) }
 
             func flushBatch(_ ops: [BatchOp], upTo targetCursor: UInt64) async throws -> Set<ID16> {
                 guard !ops.isEmpty else { return [] }
@@ -1016,7 +1017,8 @@ extension MessagesEngine {
                             if !parked.isEmpty, let own = parkedOwn {
                                 let ctx = ApplyContext(
                                     own: own, ownShownName: parkedShownName, now: parkedNow,
-                                    visible: parkedActive && parkedVisibleConv == conv, waits: parkedWaits, keys: keys
+                                    visible: parkedActive && parkedVisibleConv == conv, waits: parkedWaits, keys: keys,
+                                    countdownAccountTag: batchCountdownAccountTag
                                 )
                                 for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: conv, context: ctx, in: db) {
                                     out.append(.envelope(parkedPrepared, parkedResult, conv))
@@ -1030,7 +1032,8 @@ extension MessagesEngine {
                             if let parked, !parked.isEmpty, let own = parkedOwn {
                                 let ctx = ApplyContext(
                                     own: own, ownShownName: parkedShownName, now: now,
-                                    visible: parkedActive && parkedVisibleConv == snap.conversation, waits: parkedWaits, keys: snapKeys
+                                    visible: parkedActive && parkedVisibleConv == snap.conversation, waits: parkedWaits, keys: snapKeys,
+                                    countdownAccountTag: batchCountdownAccountTag
                                 )
                                 for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: snap.conversation, context: ctx, in: db) {
                                     out.append(.envelope(parkedPrepared, parkedResult, snap.conversation))
@@ -1109,7 +1112,10 @@ extension MessagesEngine {
                                                 mentionRanges: MessageMentions.ranges(inBody: bodyJSON)
                                             )
                                             let fields = Wire.EnvelopeFields(q: 0, seq: e.seq, at: e.at, conversationID: e.conversation, header: e.header)
-                                            if let prepared = prepareApplyBody(opened, fields: fields, heldID: nil, history: HistoryApply(recordID: stored.id.data), keys: keys) {
+                                            if let prepared = prepareApplyBody(
+                                                opened, fields: fields, heldID: nil, history: HistoryApply(recordID: stored.id.data),
+                                                keys: keys, countdownAccountTag: batchCountdownAccountTag
+                                            ) {
                                                 batch.append(.envelope(prepared, conversation: e.conversation))
                                                 handledInBatch = true
                                             }
@@ -1285,6 +1291,7 @@ extension MessagesEngine {
         await takeBackLateMentionCards()
         await publishAll()
         for c in touched { emit(.messagesChanged(conversationID: c.uuidString)) }
+        notifyCountdownDrained()
     }
 
     /// Restored messages count as unread past the account's read position, the same rule and the

@@ -47,6 +47,12 @@ struct MessagesEngineConfiguration: Sendable {
     /// Typing's own waits (a signal's gap, a bubble's end): real time, apart from `sleep`, whose
     /// test double jumps the clock. Tests make it a short poll and move the clock themselves.
     var typingWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// Optional App Group countdowns folder backing `CountdownIntakeJournal` (tests/app wiring;
+    /// `nil` leaves no journal attached until `attachCountdownIntakeJournal(_:)` is called).
+    var countdownJournalDirectory: URL? = nil
+    /// Server-time sampler used by this engine (tests inject an isolated instance so unsampled
+    /// clock tests never race with `ServerTime.shared`).
+    var serverTime: ServerTime = .shared
     /// How long Sign Out waits for its best-effort pre-erase flush (`FixedChoices`); tests shorten it.
     var signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait
 }
@@ -315,6 +321,20 @@ actor MessagesEngine: MessagesBackend {
     nonisolated let apiBaseURL: URL
     nonisolated let engineID: UUID
     nonisolated let clientHeader: String
+    nonisolated let countdownEffectsStore: CountdownAccountEffectsStore
+    /// Durable App Group intake journal attached by the app (`Plain/AppMessages.swift`) or tests.
+    var countdownIntakeJournal: CountdownIntakeJournal?
+    func attachCountdownIntakeJournal(_ journal: CountdownIntakeJournal?) {
+        countdownIntakeJournal = journal
+        if let journal {
+            for (tag, nextLc) in countdownNextLcByAccount {
+                journal.raiseLcFloor(to: nextLc, for: tag)
+            }
+            if !countdownWorkLive, journal.hasJournalFileOnDisk {
+                countdownWorkLive = true
+            }
+        }
+    }
 
     enum Replacement {
         case adoptSameAccount, adoptOtherAccount, erase, ended, startFresh
@@ -322,6 +342,13 @@ actor MessagesEngine: MessagesBackend {
 
     var current: AccountSession
     private var generations: UInt64 = 0
+    /// Additional monotonic bumps for in-place countdown session-epoch transitions (ban/unban)
+    /// that do not call `replaceSession`.
+    var countdownEpochBumps: UInt64 = 0
+    /// Monotonic session epoch incremented on every session replacement, erase, ban, or unban.
+    var sessionEpoch: Int { Int(truncatingIfNeeded: current.key.generation &+ countdownEpochBumps) }
+    /// Effective session epoch for countdown journal fencing and orphan sweeps.
+    var currentBatchEpoch: Int { sessionEpoch }
     @TaskLocal static var bound: SessionKey?
     /// Explicit, narrow bypass set only by the foreground Sign Out retry (`performPendingSignOutIntent`)
     /// so its flush and leftovers pass through session-work admission while `signOutQuarantined` is true.
@@ -646,6 +673,29 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.outboxWake } else { var scratch: AsyncStream<Void>.Continuation? = nil; yield &scratch }
         }
     }
+    /// Observer registered on `config.serverTime` only while a queued countdown action waits on an
+    /// unsampled clock (§14 G2), waking the outbox off the main thread when the first sample arrives.
+    var serverTimeObserverID: UUID?
+    /// Set when a write failure prevented resetting an `.inFlight` countdown action to `.queued`;
+    /// cleared ONLY after a successful `resetInFlightToQueued` write, retried with bounded backoff
+    /// and again at the next activation or store-ready event (F16).
+    var needsCountdownInFlightReset = false
+    /// Number of consecutive failed `.inFlight -> .queued` reset retries since the last trigger.
+    var countdownInFlightResetAttempts = 0
+    /// Bounded-backoff retry task for `needsCountdownInFlightReset`.
+    var countdownInFlightResetTask: Task<Void, Never>?
+    #if DEBUG
+    /// Invoked after each `attemptCountdownInFlightReset` write attempt (`true` = succeeded,
+    /// `false` = failed) for deterministic write-failure recovery tests (F16).
+    var onCountdownInFlightResetAttempt: (@Sendable (Bool) -> Void)?
+    /// Invoked by `markCountdownTapsLostBestEffortSync`'s async lock-timeout retry loop before
+    /// each retry attempt `(retiringEpoch, attempt)` so tests can deterministically interleave
+    /// re-adoption and new-tap appends during backoff.
+    var onCountdownTapRetirementRetry: (@Sendable (Int, Int) async -> Void)?
+    /// Forces the next `n` calls to `markCountdownActionInFlight` to fail as a transient SQLite
+    /// write failure so automatic countdown hold-retry wakes can be pinned.
+    var countdownMarkInFlightFailuresRemaining = 0
+    #endif
     var flushingReports: Bool {
         get { scope?.flushingReports ?? false }
         set { scope?.flushingReports = newValue }
@@ -676,6 +726,79 @@ actor MessagesEngine: MessagesBackend {
     }
     var connection: MessagesConnection = .offline
     var pushToken: (token: Data, sandbox: Bool)?
+    /// The Live Activities push-to-start token as the app last read it (countdowns tier B): nil
+    /// until read, `.clear` while Live Activities are off.
+    var activityToken: Wire.PushRegistration.ActivityToken?
+    /// Queue reads in progress: countdown reminders wait for them (§14.8 R2).
+    var queueDrains = 0
+    /// The queue was read to its end at least once since launch: before that, a pushed card's
+    /// message may still be on its way (§14 L9).
+    var queueCaughtUpOnce = false
+    /// Queue reads that reached the end, counted.
+    var queueDrainsCompleted = 0
+    /// True once the signed-in account has any live countdown work (a countdown fold or event row
+    /// in SQLite, a non-terminal `countdown_action`, local countdown/card state, an unrepaired
+    /// leave cut, a durable effects entry, a journal bucket, a live Live Activity card, or a
+    /// pending/delivered countdown reminder). While `false`, only the countdown effects runner
+    /// (ordinary non-stop triggers `.drained`, `.schedulePass`, `.chatOpen`, `.plainReaction` and
+    /// passive runner lifecycle triggers) and intake-journal access (`drainQueue` skipping
+    /// `allocateCountdownLc` / `recordQueueReadCompletion`, `messages` skipping `journal.entries`,
+    /// and leave/block journal cuts) stay idle; SQLite store reads and writes that keep data
+    /// correct always run. Reset on account change and recomputed from one cheap indexed read at
+    /// store open and session adoption.
+    var countdownWorkLive = false
+    /// Process-wide countdown effects runner (weakly held on the engine actor — no main-thread lock
+    /// and no retain cycle through `EngineCountdownFacts`).
+    weak var countdownEffectsRunner: CountdownEffectsRunner?
+    var countdownEffects: CountdownEffectsRunner? { countdownEffectsRunner }
+    /// Ordered countdown triggers buffered while no runner is attached or while attach replay /
+    /// serial delivery is in flight (L2 r1 #15).
+    var pendingCountdownEffects: [PendingCountdownEffect] = []
+    #if DEBUG
+    /// Hard total cap on `pendingCountdownEffects` before lossless overflow compaction triggers;
+    /// injectable for tests (defaults to `CountdownChoices.maxBufferedEffectsBeforeAttach`).
+    var countdownEffectsBufferLimit: Int = CountdownChoices.maxBufferedEffectsBeforeAttach
+    #endif
+    /// Set when `pendingCountdownEffects` overflows `countdownEffectsBufferLimit`; survives detach
+    /// and runner replacement, and clears only after `handleFullReconcile()` completes on an
+    /// attached runner with no newer overflow (L2 r2 part G follow-up 2).
+    var needsFullReconcile = false
+    /// Monotonic epoch bumped whenever `needsFullReconcile` is set or a full-reconcile-derivable
+    /// event is dropped in overflow mode, preventing an in-flight reconcile from clearing a newer
+    /// overflow.
+    var countdownReconcileEpoch: UInt64 = 0
+    /// Single serial task delivering buffered/replayed countdown triggers in order on the attached
+    /// runner so live events never overtake replay or each other.
+    var countdownDeliveryTask: Task<Void, Never>?
+    /// Monotonic generation bumped when the attached runner changes so a superseded delivery task
+    /// stops cleanly without disturbing a newer attach.
+    var countdownAttachGeneration: UInt64 = 0
+    /// In-flight sign-out fast-path task kicked off by `performEraseLocal` / session end (or
+    /// replayed on attach) so `signOut()`, `deleteAccount()`, and `confirmAccountSwitch()` can
+    /// await `handleSignOut`. Cleared only when the task finishes (if still current), never while
+    /// a sign-out (live or replayed) is still pending in `pendingCountdownEffects` or in flight.
+    var lastCountdownSignOutTask: Task<Void, Never>?
+    /// Number of `.signOut` deliveries currently in flight on any runner (including a superseded
+    /// runner that already popped `.signOut` before replacement or detach).
+    var countdownSignOutsInFlight = 0
+    /// Monotonic generation identifying the current `lastCountdownSignOutTask` so an earlier task
+    /// finishing never clears a newer task's handle.
+    var countdownSignOutTaskGeneration: UInt64 = 0
+    /// Continuation backing the currently active `lastCountdownSignOutTask`; finished only once
+    /// every pending and in-flight sign-out has been applied by a runner (or in `deinit`).
+    var countdownSignOutContinuation: AsyncStream<Void>.Continuation?
+    /// Lock-free counter of non-nil `attachCountdownEffects` hops currently in progress from
+    /// `MessagesService` before entering `attachCountdownEffects(_:fromServiceHop:)` (I1 #2).
+    nonisolated let countdownAttachesInProgress = CountdownAttachCounter()
+    /// Callers of `signOut()`, `deleteAccount()`, and `confirmAccountSwitch()` waiting for a
+    /// queued countdown sign-out ONLY while a runner is attached or an attach is in progress (I1 #2).
+    var countdownSignOutCallers: [CheckedContinuation<Void, Never>] = []
+    /// Per-account next local order number (`lc`) used when no `CountdownIntakeJournal` is
+    /// attached; seeded monotonically above SQLite's durable `countdown_account_meta`,
+    /// `countdown_action`, `countdown_cut`, `countdown_local`, and `countdown_card_local` values.
+    var countdownNextLcByAccount: [String: Int64] = [:]
+    var pushRegistering = false
+    var pushRegisterAgain = false
     var snapshotInputs: SnapshotInputs? {
         get { scope?.snapshotInputs }
         set { scope?.snapshotInputs = newValue }
@@ -981,6 +1104,9 @@ actor MessagesEngine: MessagesBackend {
     var applyAfterWrite: (@Sendable () async -> Void)?
     func setApplyAfterWrite(_ hook: (@Sendable () async -> Void)?) { applyAfterWrite = hook }
     #if DEBUG
+    /// Tests only: called in `removeStoreFiles` right before removing store files on disk (L2 r1 #5).
+    var beforeRemoveStoreFiles: (@Sendable () -> Void)?
+    func setBeforeRemoveStoreFiles(_ hook: (@Sendable () -> Void)?) { beforeRemoveStoreFiles = hook }
     /// Tests only: called inside a batched `store.write` transaction in `MessagesEngine+History`
     /// right before writing `history.cursor` (throwing rolls back the batch transaction).
     /// Unlike `applyAfterCommit` and `applyAfterWrite`, this does not disable batching.
@@ -1788,6 +1914,9 @@ actor MessagesEngine: MessagesBackend {
     }
 
     deinit {
+        if let observerID = serverTimeObserverID {
+            config.serverTime.removeSampleObserver(observerID)
+        }
         // A listener never holds the engine; the engine ends its listeners.
         let taken = listeners.withLock { state -> Listeners in
             defer { state = Listeners() }
@@ -1797,6 +1926,8 @@ actor MessagesEngine: MessagesBackend {
         for c in taken.quarantine.values { c.finish() }
         for c in taken.scans.values { c.finish() }
         for c in taken.accepts.values { c.finish() }
+        for waiter in countdownSignOutCallers { waiter.resume() }
+        countdownSignOutContinuation?.finish()
         try? FileManager.default.removeItem(at: scratchFolder)
     }
 
@@ -1818,12 +1949,15 @@ actor MessagesEngine: MessagesBackend {
             baseURL: config.baseURL ?? config.server.apiBaseURL,
             clientHeader: config.clientHeader,
             transport: config.transport,
+            serverTime: config.serverTime,
             refusesToken: {
                 let engine = engineBox.ref.withLock { $0.engine }
                 guard let engine else { return true }
                 return await engine.refusesAuthenticatedRequest()
             }
         )
+        countdownEffectsStore = CountdownAccountEffectsStore(storeDirectory: config.directory)
+        countdownIntakeJournal = config.countdownJournalDirectory.map { CountdownIntakeJournal(directory: $0) }
         current = AccountSession(key: SessionKey(engine: id, generation: 0))
         engineBox.ref.withLock { $0.engine = self }
     }
@@ -2474,6 +2608,10 @@ actor MessagesEngine: MessagesBackend {
             if wasUnreadable, current.key == startKey, current.live {
                 Self.$bound.withValue(current.key) { emitAccount() }
             }
+            _ = await sweepOrphanCountdownJournalBuckets(
+                expectedIdentity: .signedOut,
+                expectedSessionEpoch: currentBatchEpoch
+            )
             return
         }
         // Read apart from a failure: only a token that is surely gone says the session is over.
@@ -2504,6 +2642,10 @@ actor MessagesEngine: MessagesBackend {
             if wasUnreadable, current.key == startKey, current.live {
                 Self.$bound.withValue(current.key) { emitAccount() }
             }
+            _ = await sweepOrphanCountdownJournalBuckets(
+                expectedIdentity: .signedOut,
+                expectedSessionEpoch: currentBatchEpoch
+            )
             return
         }
         switch read {
@@ -2580,9 +2722,15 @@ actor MessagesEngine: MessagesBackend {
                 // An erase the vault cannot back yet (or whose folder-erase marker could not be
                 // written) erases nothing (review rx-code16, C4/A4): the session counts as ended,
                 // so its token is never used again, and the next start, sign-in or Sign Out finishes.
-                if !runLifecycleSync(.signOut) || current.stored != nil {
+                let erased = await runLocalLifecycleWithAsyncLockRetry(.signOut)
+                if !erased || current.stored != nil {
                     current.stored?.invalid = true
                     Self.$bound.withValue(current.key) { saveSession() }
+                } else {
+                    _ = await sweepOrphanCountdownJournalBuckets(
+                        expectedIdentity: .signedOut,
+                        expectedSessionEpoch: currentBatchEpoch
+                    )
                 }
                 return
             }
@@ -2637,6 +2785,12 @@ actor MessagesEngine: MessagesBackend {
                 }
             }
         }
+        let bootIdentity = currentCountdownAccountIdentity(ensureSecret: false)
+        let bootEpoch = currentBatchEpoch
+        _ = await sweepOrphanCountdownJournalBuckets(
+            expectedIdentity: bootIdentity,
+            expectedSessionEpoch: bootEpoch
+        )
     }
 
     /// Opens the store of an enrolled device and checks that it belongs to the keys in the
@@ -2705,6 +2859,29 @@ actor MessagesEngine: MessagesBackend {
                 own = OwnIdentity(account: account, device: device, handle: stored.handle)
                 if !signOutQuarantined {
                     writeSessionFile(signedIn: true)
+                }
+            }
+            if !signOutQuarantined {
+                // Ensure `.countdownTagKey` exists for already-enrolled installs regardless of Live
+                // Activities settings so notification decoration always has a tag once unlocked (F5).
+                let tag = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
+                await Self.$bound.withValue(bootKey) {
+                    await refreshCountdownWorkLive(in: raw, account: account, accountTag: tag)
+                    guard current.key == bootKey, current.live, current.store?.base === raw else { return }
+                    if countdownWorkLive, let tag, !tag.isEmpty {
+                        _ = try? await CountdownActionStore.adoptLegacyActions(to: tag, in: raw)
+                        guard current.key == bootKey, current.live, current.store?.base === raw else { return }
+                        needsCountdownInFlightReset = true
+                        _ = await attemptCountdownInFlightReset(
+                            resetBackoff: true,
+                            scheduleRetryOnFailure: true,
+                            wakeOutboxOnSuccess: false
+                        )
+                        guard current.key == bootKey, current.live, current.store?.base === raw else { return }
+                        if let sampledNow = sampledServerNowMs {
+                            _ = await runCountdownRetentionMaintenance(for: tag, sampledNowMs: sampledNow)
+                        }
+                    }
                 }
             }
         } catch {
@@ -2784,6 +2961,9 @@ actor MessagesEngine: MessagesBackend {
     @discardableResult
     func removeStoreFiles(expected: SessionKey) -> Bool {
         guard current.key == expected else { return false }
+        #if DEBUG
+        beforeRemoveStoreFiles?()
+        #endif
         guard let directory = config.directory else { return true }
         let urls = Self.storeFileNames.map { directory.appending(path: $0) }
         if storeFileRemoveFails {
@@ -2864,6 +3044,9 @@ actor MessagesEngine: MessagesBackend {
                 visibleTask = nil
                 setConnection(.offline)
             }
+            disarmServerTimeObserverForOutbox()
+            cancelCountdownInFlightResetRetry(clearObligation: false)
+            cancelCountdownHoldRetry(resetAttempts: false)
         }
     }
 
@@ -2930,6 +3113,13 @@ actor MessagesEngine: MessagesBackend {
         // was away, and a write that failed, are settled (review N9, sync minors). The settings
         // go first: a new phone knows the account's trust before its queue meets a contact.
         syncAccountData()
+        if needsCountdownInFlightReset {
+            _ = await attemptCountdownInFlightReset(
+                resetBackoff: true,
+                scheduleRetryOnFailure: true,
+                wakeOutboxOnSuccess: false
+            )
+        }
         startLoops()
     }
 
@@ -2999,11 +3189,22 @@ actor MessagesEngine: MessagesBackend {
                 let deleting = s.deletingAccount
                 if let account = s.stored.flatMap({ ID16(uuidString: $0.accountID) }) {
                     let askedGeneration = Int(truncatingIfNeeded: s.key.generation)
-                    MessagesEngine.$bound.withValue(nil) {
-                        _ = runLifecycleSync(
-                            .deleteAccount(account: account, askedGeneration: askedGeneration),
-                            notice: deleting ? nil : .accountDeleted
-                        )
+                    let deleteNotice: MessagesSessionEnd? = deleting ? nil : .accountDeleted
+                    let deleteEvent: AccountLifecycle.Event = .deleteAccount(account: account, askedGeneration: askedGeneration)
+                    let outcome = MessagesEngine.$bound.withValue(nil) {
+                        runLifecycleSyncResult(deleteEvent, notice: deleteNotice)
+                    }
+                    if outcome.lockTimedOut {
+                        // `.recordPendingDelete` is already durable on disk; retry cooperatively
+                        // via the async lock path so account deletion is never dropped on transient
+                        // countdown lock contention (and next `.start` also finishes it if killed).
+                        MessagesEngine.$bound.withValue(nil) {
+                            LifecycleGateContext.$heldEngines.withValue([]) {
+                                _ = Task {
+                                    _ = await self.runLocalLifecycleWithAsyncLockRetry(deleteEvent, notice: deleteNotice)
+                                }
+                            }
+                        }
                     }
                 }
                 return
@@ -3015,6 +3216,11 @@ actor MessagesEngine: MessagesBackend {
             if reason == .replaced, let account = session.flatMap({ ID16(uuidString: $0.accountID) }) {
                 try? config.secrets.dropSettledLocalCopy(account)
             }
+            let computedTag = session.flatMap { ID16(uuidString: $0.accountID) }
+                .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
+            let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
+            persistCountdownSignOutBestEffortSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
+            countdownWorkLive = false
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
@@ -3044,6 +3250,7 @@ actor MessagesEngine: MessagesBackend {
                 stopLoops()
                 emitAccount()
             }
+            notifyCountdownSignOut(accountTag: signOutTag)
         case "account_banned":
             // A fact newer than any status ask under way, each time the server says it: their
             // answers say nothing now.
@@ -3062,10 +3269,17 @@ actor MessagesEngine: MessagesBackend {
                 }
                 return
             }
+            let computedTag = session.flatMap { ID16(uuidString: $0.accountID) }
+                .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
+            let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
+            persistCountdownSignOutBestEffortSync(for: signOutTag, retiringEpoch: currentBatchEpoch)
+            countdownWorkLive = false
+            countdownEpochBumps &+= 1
             session?.banned = true
             saveSession()
             stopLoops()
             emitAccount()
+            notifyCountdownSignOut(accountTag: signOutTag)
             if asksRule {
                 LifecycleGateContext.$heldEngines.withValue([]) {
                     _ = Task { _ = try? await self.banRule() }
@@ -3154,6 +3368,9 @@ actor MessagesEngine: MessagesBackend {
         outboxTask = nil
         outboxWake?.finish()
         outboxWake = nil
+        disarmServerTimeObserverForOutbox()
+        cancelCountdownInFlightResetRetry(clearObligation: token == nil)
+        cancelCountdownHoldRetry(resetAttempts: token == nil)
         visibleTask?.cancel()
         visibleTask = nil
         setConnection(.offline)
@@ -3304,6 +3521,15 @@ enum SendReadStage: Sendable { case conversation, draft, store }
 /// Whether the running task is inside a round of `publishAll`.
 enum PublishRound {
     @TaskLocal static var inside = false
+}
+
+/// Lock-free counter of non-nil `attachCountdownEffects` hops in flight from `MessagesService`,
+/// so the main thread takes no lock while `MessagesEngine` knows an attach is in progress (I1 #2).
+final class CountdownAttachCounter: Sendable {
+    private let count = Atomic<Int>(0)
+    func increment() { _ = count.wrappingAdd(1, ordering: .acquiringAndReleasing) }
+    func decrement() { _ = count.wrappingSubtract(1, ordering: .acquiringAndReleasing) }
+    var isNonZero: Bool { count.load(ordering: .acquiring) > 0 }
 }
 
 /// Engine gate IDs currently held by the running task, so nested lifecycle runs on the same

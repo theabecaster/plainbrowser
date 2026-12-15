@@ -1505,41 +1505,443 @@ public final class TabStore {
     /// as it was before any of them closed, so reopening rebuilds the same order.
     @discardableResult
     private func closeTabs(_ ids: [TabID]) -> Set<TabID> {
-        var batch: [ClosedTab] = []
-        var targets: [(id: TabID, window: WindowID)] = []
-        for id in ids where !targets.contains(where: { $0.id == id }) {
-            guard let windowID = windowOfTab[id], let window = window(windowID), let entry = tabs[id] else { continue }
-            targets.append((id, windowID))
-            // An empty tab closes like any tab, but has nothing to reopen: it joins no batch, so
-            // a close of empty tabs alone offers no Reopen (docs/state-rules.md, principle 7).
+        guard !ids.isEmpty else { return [] }
+        // Single-tab fast path: avoid batch lookup and linked-list allocations on ordinary close.
+        if ids.count == 1 {
+            let id = ids[0]
+            guard let windowID = windowOfTab[id], let index = windowIndex(windowID), let entry = tabs[id] else {
+                return []
+            }
+            let window = windows[index]
+            var batch: [ClosedTab] = []
             if !entry.isPrivate, entry.url != nil, let position = window.tabIDs.firstIndex(of: id) {
-                // A split closed whole comes back a split. A half closed without its partner comes
-                // back a tab of its own: back in its pane it would pair with whatever shows then.
-                // An empty half has nothing to reopen, so its page comes back alone.
                 let split = window.split(of: id)
-                let whole = split.map { $0.tabs.allSatisfy { ids.contains($0) && tabs[$0]?.url != nil } } ?? false
                 batch.append(ClosedTab(
                     entry: entry, windowID: windowID, index: position,
                     previousTabID: position > 0 ? window.tabIDs[position - 1] : nil,
-                    pane: split != nil && !whole ? nil : window.panes.firstIndex(of: id),
+                    pane: split != nil ? nil : window.panes.firstIndex(of: id),
                     wasFocused: window.selectedTabID == id,
-                    splitID: whole ? split?.id : nil, splitSide: whole ? split?.tabs.firstIndex(of: id) : nil,
-                    splitFocused: whole && split.map { $0.tabs.firstIndex(of: id) == $0.focused } == true
+                    splitID: nil, splitSide: nil, splitFocused: false
                 ))
+            }
+            remove(id, windowIndex: index)
+            let closed: Set<TabID> = [id]
+            clearOpeners(of: closed)
+            pushClosed(batch)
+            return closed
+        }
+
+        let windowIndexByID = Dictionary(uniqueKeysWithValues: windows.enumerated().map { ($1.id, $0) })
+        let requested = Set(ids)
+        var seen = Set<TabID>(minimumCapacity: ids.count)
+        var regularPositionsByWindow: [Int: [TabID: Int]] = [:]
+        var splitByTabByWindow: [Int: [TabID: TabSplit]] = [:]
+        var batch: [ClosedTab] = []
+        var targets: [(id: TabID, windowIndex: Int)] = []
+        targets.reserveCapacity(ids.count)
+
+        for id in ids where seen.insert(id).inserted {
+            guard let windowID = windowOfTab[id], let wi = windowIndexByID[windowID], let entry = tabs[id] else {
+                continue
+            }
+            targets.append((id, wi))
+            // An empty tab closes like any tab, but has nothing to reopen: it joins no batch, so
+            // a close of empty tabs alone offers no Reopen (docs/state-rules.md, principle 7).
+            if !entry.isPrivate, entry.url != nil {
+                let window = windows[wi]
+                let positions: [TabID: Int]
+                if let cached = regularPositionsByWindow[wi] {
+                    positions = cached
+                } else {
+                    var built: [TabID: Int] = [:]
+                    built.reserveCapacity(window.tabIDs.count)
+                    for (pos, tabID) in window.tabIDs.enumerated() where built[tabID] == nil {
+                        built[tabID] = pos
+                    }
+                    regularPositionsByWindow[wi] = built
+                    positions = built
+                }
+                if let position = positions[id] {
+                    let splitMap: [TabID: TabSplit]
+                    if let cached = splitByTabByWindow[wi] {
+                        splitMap = cached
+                    } else {
+                        var built: [TabID: TabSplit] = [:]
+                        built.reserveCapacity(window.splits.count * 2)
+                        for split in window.splits {
+                            for member in split.tabs where built[member] == nil {
+                                built[member] = split
+                            }
+                        }
+                        splitByTabByWindow[wi] = built
+                        splitMap = built
+                    }
+                    // A split closed whole comes back a split. A half closed without its partner comes
+                    // back a tab of its own: back in its pane it would pair with whatever shows then.
+                    // An empty half has nothing to reopen, so its page comes back alone.
+                    let split = splitMap[id]
+                    let whole = split.map { $0.tabs.allSatisfy { requested.contains($0) && tabs[$0]?.url != nil } } ?? false
+                    batch.append(ClosedTab(
+                        entry: entry, windowID: windowID, index: position,
+                        previousTabID: position > 0 ? window.tabIDs[position - 1] : nil,
+                        pane: split != nil && !whole ? nil : window.panes.firstIndex(of: id),
+                        wasFocused: window.selectedTabID == id,
+                        splitID: whole ? split?.id : nil, splitSide: whole ? split?.tabs.firstIndex(of: id) : nil,
+                        splitFocused: whole && split.map { $0.tabs.firstIndex(of: id) == $0.focused } == true
+                    ))
+                }
             }
         }
         guard !targets.isEmpty else { return [] }
-        for target in targets {
-            guard let index = windowIndex(target.window) else { continue }
-            remove(target.id, windowIndex: index)
+
+        var touchedWindowIndices: [Int] = []
+        var touchedWindowSet = Set<Int>()
+        for target in targets where touchedWindowSet.insert(target.windowIndex).inserted {
+            touchedWindowIndices.append(target.windowIndex)
         }
+
+        removeBatch(targets, touchedWindows: touchedWindowIndices, regularPositionsByWindow: &regularPositionsByWindow)
+
         let closed = Set(targets.map(\.id))
         clearOpeners(of: closed)
         // Window order, so each tab's predecessor is back before it.
-        let order = Dictionary(uniqueKeysWithValues: windows.enumerated().map { ($1.id, $0) })
-        batch.sort { (order[$0.windowID] ?? 0, $0.index) < (order[$1.windowID] ?? 0, $1.index) }
+        batch.sort { (windowIndexByID[$0.windowID] ?? 0, $0.index) < (windowIndexByID[$1.windowID] ?? 0, $1.index) }
         pushClosed(batch)
         return closed
+    }
+
+    /// Per-window O(1)-unlink working state used by `removeBatch(_:touchedWindows:regularPositionsByWindow:)`.
+    /// Regular tabs are linked within each profile bucket and private tabs in their own list, so
+    /// finding a closing pane's next/previous same-profile replacement is O(1) worst-case.
+    /// Reference type to avoid Copy-on-Write array copies when mutating through the per-window map.
+    private final class BatchRemoveState {
+        var window: TabWindow
+        var nodeIDs: [TabID]
+        var prevNode: [Int]
+        var nextNode: [Int]
+        var nodeOfTab: [TabID: Int]
+        var liveSplitByTab: [TabID: TabSplit]
+        /// Tabs belonging to a valid split that is not currently adjacent in its list (e.g. after
+        /// opening a background child tab inside a split or moving a tab). As long as none of these
+        /// tabs is shown or promoted onto screen during the batch, `seat` never runs and the O(N)
+        /// pass stays bit-for-bit identical; if one does enter `panes`, this window flushes its
+        /// removals so far and delegates remaining targets in this window to sequential `remove`.
+        var unseatedSplitTabs: Set<TabID>
+        var closed: Set<TabID> = []
+        var fellBackToSequential = false
+
+        init(
+            window: TabWindow, nodeIDs: [TabID], prevNode: [Int], nextNode: [Int],
+            nodeOfTab: [TabID: Int], liveSplitByTab: [TabID: TabSplit],
+            unseatedSplitTabs: Set<TabID>
+        ) {
+            self.window = window
+            self.nodeIDs = nodeIDs
+            self.prevNode = prevNode
+            self.nextNode = nextNode
+            self.nodeOfTab = nodeOfTab
+            self.liveSplitByTab = liveSplitByTab
+            self.unseatedSplitTabs = unseatedSplitTabs
+        }
+    }
+
+    /// Removes `targets` in order in O(N + K) time while preserving exact per-step pane refill,
+    /// opener fallback, two-pane collapse, and split-promotion semantics. Per-window fallback to
+    /// sequential `remove` handles malformed duplicate list entries or an unseated split that
+    /// actually needs `seat` on screen mid-batch, without penalizing other windows or parked splits.
+    private func removeBatch(
+        _ targets: [(id: TabID, windowIndex: Int)],
+        touchedWindows: [Int],
+        regularPositionsByWindow: inout [Int: [TabID: Int]]
+    ) {
+        var states: [Int: BatchRemoveState] = [:]
+        states.reserveCapacity(touchedWindows.count)
+
+        for wi in touchedWindows {
+            let window = windows[wi]
+            let total = window.tabIDs.count + window.privateTabIDs.count
+            var nodeIDs: [TabID] = []
+            var prevNode: [Int] = []
+            var nextNode: [Int] = []
+            var nodeOfTab: [TabID: Int] = [:]
+            nodeIDs.reserveCapacity(total)
+            prevNode.reserveCapacity(total)
+            nextNode.reserveCapacity(total)
+            nodeOfTab.reserveCapacity(total)
+
+            var hasDuplicateInList = false
+            var lastByProfile: [ProfileID: Int] = [:]
+            for tabID in window.tabIDs {
+                if nodeOfTab[tabID] != nil || windowOfTab[tabID] != window.id {
+                    hasDuplicateInList = true
+                    break
+                }
+                guard let profile = tabs[tabID]?.profileID else { continue }
+                let node = nodeIDs.count
+                let prev = lastByProfile[profile] ?? -1
+                nodeIDs.append(tabID)
+                prevNode.append(prev)
+                nextNode.append(-1)
+                if prev >= 0 { nextNode[prev] = node }
+                lastByProfile[profile] = node
+                nodeOfTab[tabID] = node
+            }
+
+            if !hasDuplicateInList {
+                var lastPrivate = -1
+                for tabID in window.privateTabIDs {
+                    if nodeOfTab[tabID] != nil || windowOfTab[tabID] != window.id {
+                        hasDuplicateInList = true
+                        break
+                    }
+                    let node = nodeIDs.count
+                    nodeIDs.append(tabID)
+                    prevNode.append(lastPrivate)
+                    nextNode.append(-1)
+                    if lastPrivate >= 0 { nextNode[lastPrivate] = node }
+                    lastPrivate = node
+                    nodeOfTab[tabID] = node
+                }
+            }
+
+            if hasDuplicateInList {
+                // Malformed duplicate list membership: delegate only this window to sequential `remove`.
+                continue
+            }
+
+            var liveSplitByTab: [TabID: TabSplit] = [:]
+            var unseatedSplitTabs = Set<TabID>()
+            if !window.splits.isEmpty {
+                var used = Set<TabID>()
+                var splitIDs = Set<UUID>()
+                var privatePositions: [TabID: Int]?
+                liveSplitByTab.reserveCapacity(window.splits.count * 2)
+                for split in window.splits {
+                    guard split.tabs.count == 2, canPair(split.tabs[0], split.tabs[1], in: window.id),
+                          !used.contains(split.tabs[0]), !used.contains(split.tabs[1]),
+                          splitIDs.insert(split.id).inserted
+                    else { continue }
+                    used.formUnion(split.tabs)
+                    liveSplitByTab[split.tabs[0]] = split
+                    liveSplitByTab[split.tabs[1]] = split
+
+                    if let left = tabs[split.tabs[0]], let right = tabs[split.tabs[1]],
+                       left.isPinned == right.isPinned {
+                        let first: Int?
+                        let second: Int?
+                        if left.isPrivate {
+                            let map: [TabID: Int]
+                            if let cached = privatePositions {
+                                map = cached
+                            } else {
+                                var built: [TabID: Int] = [:]
+                                built.reserveCapacity(window.privateTabIDs.count)
+                                for (pos, tabID) in window.privateTabIDs.enumerated() where built[tabID] == nil {
+                                    built[tabID] = pos
+                                }
+                                privatePositions = built
+                                map = built
+                            }
+                            first = map[left.id]
+                            second = map[right.id]
+                        } else {
+                            let map: [TabID: Int]
+                            if let cached = regularPositionsByWindow[wi] {
+                                map = cached
+                            } else {
+                                var built: [TabID: Int] = [:]
+                                built.reserveCapacity(window.tabIDs.count)
+                                for (pos, tabID) in window.tabIDs.enumerated() where built[tabID] == nil {
+                                    built[tabID] = pos
+                                }
+                                regularPositionsByWindow[wi] = built
+                                map = built
+                            }
+                            first = map[left.id]
+                            second = map[right.id]
+                        }
+                        if let first, let second, second != first + 1 {
+                            unseatedSplitTabs.insert(left.id)
+                            unseatedSplitTabs.insert(right.id)
+                        }
+                    }
+                }
+            }
+
+            // If an unseated split is already shown on screen at batch entry, the very first
+            // `settleSplits` would reseat it; delegate only this window to sequential `remove`.
+            if !unseatedSplitTabs.isEmpty,
+               window.panes.compactMap({ $0 }).contains(where: { unseatedSplitTabs.contains($0) }) {
+                continue
+            }
+
+            states[wi] = BatchRemoveState(
+                window: window,
+                nodeIDs: nodeIDs,
+                prevNode: prevNode,
+                nextNode: nextNode,
+                nodeOfTab: nodeOfTab,
+                liveSplitByTab: liveSplitByTab,
+                unseatedSplitTabs: unseatedSplitTabs
+            )
+        }
+
+        func flushBatchWindow(_ wi: Int, _ state: BatchRemoveState) {
+            guard !state.closed.isEmpty else { return }
+            state.window.tabIDs.removeAll { state.closed.contains($0) }
+            state.window.privateTabIDs.removeAll { state.closed.contains($0) }
+            state.closed.removeAll(keepingCapacity: true)
+            windows[wi] = state.window
+            settleSplits(wi)
+        }
+
+        for target in targets {
+            let id = target.id
+            let wi = target.windowIndex
+            guard let state = states[wi], !state.fellBackToSequential else {
+                remove(id, windowIndex: wi)
+                continue
+            }
+            guard let entry = tabs[id] else { continue }
+
+            // If closing this on-screen tab would promote an unseated split onto screen (which
+            // invokes `seat` and reorders the physical list), flush prior removals for this window
+            // and let sequential `remove` handle this target and any remaining targets in this window.
+            if !state.unseatedSplitTabs.isEmpty,
+               let pane = state.window.panes.firstIndex(of: id) {
+                let willRefill = !(state.window.panes.count == 2 && state.window.panes[1 - pane] != nil)
+                if willRefill {
+                    let node = state.nodeOfTab[id]
+                    let beforeNode = node.map { state.prevNode[$0] } ?? -1
+                    let afterNode = node.map { state.nextNode[$0] } ?? -1
+                    let candidate = batchReplacement(
+                        after: afterNode, before: beforeNode, in: state, opener: entry.openerID,
+                        isPrivate: entry.isPrivate, profile: entry.profileID
+                    )
+                    if let candidate, state.unseatedSplitTabs.contains(candidate) {
+                        state.fellBackToSequential = true
+                        flushBatchWindow(wi, state)
+                        remove(id, windowIndex: wi)
+                        continue
+                    }
+                }
+            }
+
+            fallbackTabIDs.remove(id)
+            emptyHalfTabIDs.remove(id)
+            state.closed.insert(id)
+
+            var beforeNode = -1
+            var afterNode = -1
+            if let node = state.nodeOfTab.removeValue(forKey: id) {
+                beforeNode = state.prevNode[node]
+                afterNode = state.nextNode[node]
+                if beforeNode >= 0 { state.nextNode[beforeNode] = afterNode }
+                if afterNode >= 0 { state.prevNode[afterNode] = beforeNode }
+                state.prevNode[node] = -1
+                state.nextNode[node] = -1
+            }
+
+            tabs[id] = nil
+            windowOfTab[id] = nil
+            if let dead = state.liveSplitByTab.removeValue(forKey: id) {
+                for member in dead.tabs {
+                    state.liveSplitByTab.removeValue(forKey: member)
+                    state.unseatedSplitTabs.remove(member)
+                }
+            }
+
+            if let pane = state.window.panes.firstIndex(of: id) {
+                if state.window.panes.count == 2, let other = state.window.panes[1 - pane] {
+                    state.window.panes = [other]
+                    state.window.focusedPane = 0
+                    if let otherEntry = tabs[other], !otherEntry.isPrivate {
+                        state.window.profileID = otherEntry.profileID
+                    }
+                } else {
+                    state.window.panes[pane] = nil
+                    state.window.panes[pane] = batchReplacement(
+                        after: afterNode, before: beforeNode, in: state, opener: entry.openerID,
+                        isPrivate: entry.isPrivate, profile: entry.profileID
+                    )
+                }
+
+                // Apply `settleSplits`'s pane rules in O(1) so subsequent targets in the same
+                // batch see the exact same on-screen panes and splits as sequential `remove`.
+                if state.window.panes.count == 2, let left = state.window.panes[0], let right = state.window.panes[1] {
+                    if !canPair(left, right, in: state.window.id) {
+                        state.window.panes = [state.window.panes[state.window.focusedPane]]
+                        state.window.focusedPane = 0
+                    } else if var existing = state.liveSplitByTab[left], Set(existing.tabs) == [left, right] {
+                        existing.tabs = [left, right]
+                        existing.focused = state.window.focusedPane
+                        state.liveSplitByTab[left] = existing
+                        state.liveSplitByTab[right] = existing
+                    } else {
+                        if let old = state.liveSplitByTab.removeValue(forKey: left) {
+                            for member in old.tabs { state.liveSplitByTab.removeValue(forKey: member) }
+                        }
+                        if let old = state.liveSplitByTab.removeValue(forKey: right) {
+                            for member in old.tabs { state.liveSplitByTab.removeValue(forKey: member) }
+                        }
+                        let split = TabSplit(tabs: [left, right], focused: state.window.focusedPane)
+                        state.liveSplitByTab[left] = split
+                        state.liveSplitByTab[right] = split
+                    }
+                }
+                if state.window.panes.count == 2, state.window.panes.allSatisfy({ $0 == nil }) {
+                    state.window.panes = [nil]
+                    state.window.focusedPane = 0
+                }
+                let hasShownSplit = state.window.panes.count == 2
+                    && state.window.panes[0] != nil && state.window.panes[1] != nil
+                if !hasShownSplit {
+                    let onScreen = ([state.window.panes[state.window.focusedPane]] + state.window.panes).compactMap { $0 }
+                    if let shownID = onScreen.first(where: { state.liveSplitByTab[$0] != nil }),
+                       var split = state.liveSplitByTab[shownID] {
+                        let focused = split.tabs.firstIndex(of: shownID) ?? 0
+                        split.focused = focused
+                        state.liveSplitByTab[split.tabs[0]] = split
+                        state.liveSplitByTab[split.tabs[1]] = split
+                        state.window.panes = split.tabs
+                        state.window.focusedPane = focused
+                    }
+                }
+            }
+        }
+
+        for wi in touchedWindows {
+            guard let state = states[wi], !state.fellBackToSequential, !state.closed.isEmpty else { continue }
+            flushBatchWindow(wi, state)
+        }
+    }
+
+    private func batchReplacement(
+        after afterNode: Int, before beforeNode: Int, in state: BatchRemoveState,
+        opener: TabID?, isPrivate: Bool, profile: ProfileID
+    ) -> TabID? {
+        if FixedChoices.closingChildSelectsOpener,
+           let opener,
+           state.nodeOfTab[opener] != nil,
+           let openerEntry = tabs[opener],
+           openerEntry.isPrivate == isPrivate,
+           isPrivate || openerEntry.profileID == profile,
+           !state.window.panes.contains(opener) {
+            return opener
+        }
+        var cur = afterNode
+        while cur >= 0 {
+            let candidate = state.nodeIDs[cur]
+            if !state.window.panes.contains(candidate) { return candidate }
+            cur = state.nextNode[cur]
+        }
+        cur = beforeNode
+        while cur >= 0 {
+            let candidate = state.nodeIDs[cur]
+            if !state.window.panes.contains(candidate) { return candidate }
+            cur = state.prevNode[cur]
+        }
+        return nil
     }
 
     private func recordClosed(_ ids: [TabID], from window: TabWindow) {

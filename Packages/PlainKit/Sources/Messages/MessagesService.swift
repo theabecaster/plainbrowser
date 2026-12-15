@@ -107,6 +107,10 @@ public final class MessagesService {
     public private(set) var isSignOutQuarantined = false
 
     @ObservationIgnored let backend: any MessagesBackend
+    /// Process-wide countdown effects runner attached at app startup (nil for preview/unit fixtures).
+    @ObservationIgnored public private(set) var countdownEffects: CountdownEffectsRunner?
+    /// Process-wide countdown intake journal attached at app startup (nil for preview/unit fixtures).
+    @ObservationIgnored public private(set) var countdownIntakeJournal: CountdownIntakeJournal?
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     /// How many times each conversation's messages changed (`messagesCommitted` and
     /// `messagesChanged`), by lowercase id.
@@ -231,6 +235,33 @@ public final class MessagesService {
 
     // MARK: Lifecycle
 
+    /// Attaches the process-wide `CountdownIntakeJournal` to both the service and its engine.
+    /// Engine installation hops to the engine's actor executor so the main thread takes no lock.
+    public func attachCountdownIntakeJournal(_ journal: CountdownIntakeJournal?) {
+        countdownIntakeJournal = journal
+        guard let engine = backend as? MessagesEngine else { return }
+        Task { await engine.attachCountdownIntakeJournal(journal) }
+    }
+
+    /// Attaches the process-wide `CountdownEffectsRunner` to both the service and its engine.
+    /// Engine installation hops to the engine's actor executor so the main thread takes no lock.
+    public func attachCountdownEffects(_ runner: CountdownEffectsRunner?) {
+        countdownEffects = runner
+        guard let engine = backend as? MessagesEngine else { return }
+        if let runner {
+            engine.beginCountdownEffectsAttach()
+            Task { await engine.attachCountdownEffects(runner, fromServiceHop: true) }
+        } else {
+            Task { await engine.attachCountdownEffects(nil) }
+        }
+    }
+
+    /// Returns the signed-in account's opaque countdown tag off the main thread, or nil when
+    /// signed out or when the per-install secret is unreadable.
+    public func countdownAccountTag() async -> String? {
+        await (backend as? MessagesEngine)?.countdownAccountTag()
+    }
+
     /// Call when the app becomes active and when it leaves the foreground. The event stream is
     /// held only while active (docs/messages-api.md §6, client rule 1). Nothing runs at launch
     /// before this.
@@ -353,7 +384,9 @@ public final class MessagesService {
 
     public func accept(_ request: FriendRequest) async throws { try await backend.accept(requestID: request.id) }
     public func delete(_ request: FriendRequest) async throws { try await backend.delete(requestID: request.id) }
-    public func block(accountID: String) async throws { try await backend.setBlocked(true, accountID: accountID) }
+    public func block(accountID: String) async throws {
+        try await backend.setBlocked(true, accountID: accountID)
+    }
     public func unblock(accountID: String) async throws { try await backend.setBlocked(false, accountID: accountID) }
 
     /// The device's block list with handles resolved, `isBlocked` true on each.
@@ -464,14 +497,26 @@ public final class MessagesService {
         let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
         if let me = account.account {
             let thread = threads[conversationID]?.thread
-            thread?.insertOptimistic(
-                MessageItem(
-                    id: id, conversationID: conversationID,
-                    sender: .init(accountID: me.id, handle: me.handle, isMe: true), sentAt: now,
-                    content: Self.optimisticContent(message),
-                    reply: message.replyTo.flatMap { target in thread?.quote(of: target) }, delivery: .sending
-                )
+            var item = MessageItem(
+                id: id, conversationID: conversationID,
+                sender: .init(accountID: me.id, handle: me.handle, isMe: true), sentAt: now,
+                content: Self.optimisticContent(message),
+                reply: message.replyTo.flatMap { target in thread?.quote(of: target) }, delivery: .sending
             )
+            // The ring is there from the tap, provisional until the server answers
+            // (chat-timer-plan §14 P1): no pop when the stored copy replaces it.
+            if let c = message.countdown, message.attachments.isEmpty {
+                item.countdown = MessageCountdown(
+                    key: "", phase: .running, end: now.addingTimeInterval(TimeInterval(c.durationS)), durationS: c.durationS, extensions: 0,
+                    answers: [], myAnswer: nil, isMine: true, isProvisional: true
+                )
+                // Nothing typed: the words say it, beside a link's card when there is one, as the
+                // stored copy will (Neon review B #8).
+                if message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if case .card(let card, _) = item.content { item.content = .card(card, text: c.emptyText) } else { item.content = .text(c.emptyText) }
+                }
+            }
+            thread?.insertOptimistic(item)
         }
         return (id, now)
     }
@@ -545,6 +590,68 @@ public final class MessagesService {
         try await backend.react(emoji: emoji, messageID: message.id, conversationID: message.conversationID)
     }
 
+    /// Answers a countdown (In, Late, Can't; nil takes the answer back) (chat-timer-plan §13.2).
+    /// When `countdownEffects` is attached, routes through the runner first so Can't / In / Late
+    /// fast paths run at once before awaiting network work (l2-design-plan §5.2 items 5–6).
+    public func answerCountdown(_ answer: CountdownAnswer?, to message: MessageItem) async throws {
+        if let runner = countdownEffects, let key = message.countdown?.key, !key.isEmpty {
+            if answer == .out {
+                await runner.handleCant(key: key, fromRow: false)
+            } else {
+                await runner.handleAnswer(answer, for: key, fromRow: false)
+            }
+            return
+        }
+        try await backend.answerCountdown(answer, messageID: message.id, conversationID: message.conversationID)
+    }
+
+    /// The sender's +5 Min or Cancel Countdown (chat-timer-plan §13.1); `words` is what the change
+    /// message says ("+5 min", "Cancelled the countdown").
+    public func changeCountdown(_ change: CountdownChange, of message: MessageItem, words: String) async throws {
+        try await backend.changeCountdown(messageID: message.id, conversationID: message.conversationID, change: change, words: words)
+    }
+
+    /// An answer from a notification's button (chat-timer-plan §5.2): by ids, Plain may have just
+    /// been launched in the background.
+    public func answerCountdown(_ answer: CountdownAnswer, messageID: String, conversationID: String) async throws {
+        if let runner = countdownEffects,
+           let key = await backend.countdownKey(messageID: messageID, conversationID: conversationID),
+           !key.isEmpty
+        {
+            if answer == .out {
+                await runner.handleCant(key: key, fromRow: false)
+            } else {
+                await runner.handleAnswer(answer, for: key, fromRow: false)
+            }
+            return
+        }
+        try await backend.answerCountdown(answer, messageID: messageID, conversationID: conversationID)
+    }
+
+    public func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) {
+        await backend.ownCountdownCounts(conversationID: conversationID)
+    }
+
+    /// Every open conversation reads again: a wall-clock change moves where a countdown's end
+    /// falls on this phone's clock.
+    public func reloadOpenThreads() {
+        for entry in threads.values { entry.thread?.reload() }
+    }
+
+    /// Whether the engine is reading the queue now: reminders wait for it (§14.8 R2).
+    public func countdownCatchingUp() async -> Bool { await backend.countdownCatchingUp() }
+    public func countdownDrainsCompleted() async -> Int { await backend.countdownDrainsCompleted() }
+    public func countdownCatchUp() async { await backend.countdownCatchUp() }
+
+    /// The Live Activities push-to-start token, nil while they are off (countdowns tier B).
+    public func registerActivityToken(_ token: Data?) {
+        Task { await backend.registerActivityToken(token) }
+    }
+
+    public func countdownNudgeHandles(key: String, conversationID: String) async -> [String] {
+        await backend.countdownNudgeHandles(key: key, conversationID: conversationID)
+    }
+
     /// Removes a message from this device only. For an in-flight optimistic send, waits for the
     /// backend to confirm cancellation or durable deletion before removing the bubble (C6).
     public func deleteLocally(_ message: MessageItem) {
@@ -578,8 +685,16 @@ public final class MessagesService {
     /// Call when a conversation comes on screen and when it leaves. While visible, what arrives
     /// is read at once and the server holds its pushes.
     public func setVisible(_ visible: Bool, conversationID: String) {
+        if visible { visibleConversationID = conversationID } else if visibleConversationID == conversationID { visibleConversationID = nil }
         Task { await backend.setVisible(visible, conversationID: conversationID) }
     }
+
+    /// Moves with every change of messages: the countdowns' reminder pass observes it.
+    public private(set) var countdownRevision = 0
+
+    /// The conversation on screen now, if any: a countdown's reminder is not shown over its own chat
+    /// (chat-timer-plan §5.2), where the bubble's "Now" says it.
+    @ObservationIgnored public private(set) var visibleConversationID: String?
 
     /// The composer's text changed and is not empty (true, on every change), or the field was
     /// cleared (false). Sending a message and leaving the conversation end it by themselves.
@@ -818,21 +933,6 @@ public final class MessagesThread {
     /// The highest conversation `seq` this device had processed when `messages` was last read.
     /// A report sheet keeps the value it opened with and passes it as `seenThroughSeq`.
     public private(set) var latestSeq: Int64 = 0
-
-    /// Every account this one blocked, not only friends.
-    public private(set) var blockedAccountIDs: Set<String> = []
-    /// The rule the ban names (docs/messages-moderation.md §7.4), when `account` is `.banned`
-    /// and the server said which.
-    public private(set) var bannedRule: Int?
-
-    /// How this device signed in; nil signed out.
-    public private(set) var signInMethod: SignInMethod?
-    public private(set) var profile = MessagesProfile()
-    /// Own messages not delivered to the server yet: Sign Out says they will be lost.
-    public private(set) var unsentCount = 0
-    /// 22 base64url characters of this account's key fingerprint (protocol §13), for the code's
-    /// `k`. Nil until the device has its keys.
-    public private(set) var codeFingerprint: String?
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var limit = MessagesThread.pageSize

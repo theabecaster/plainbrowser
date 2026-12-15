@@ -62,10 +62,31 @@ extension MessagesEngine {
 
     private func endAccountDataSync() { accountDataSyncs -= 1 }
 
-    /// What `pushSentKey` holds for a token: the device, the token and its environment.
+    /// What `pushSentKey` holds for a token: the account, device, token, environment, activity
+    /// token, and account tag. Read-only (never creates `.countdownTagKey`); fails closed if the
+    /// tag secret is missing or unreadable so `didConnect` retries once it is available.
     func pushKey(_ token: Data, sandbox: Bool) -> String? {
+        let activity = resolvedActivityRegistration(ensureSecret: false)
+        return pushKey(token, sandbox: sandbox, activityToken: activity.token, activityTag: activity.tag)
+    }
+
+    func pushKey(
+        _ token: Data, sandbox: Bool,
+        activityToken: Wire.PushRegistration.ActivityToken?,
+        activityTag: Wire.PushRegistration.ActivityToken?
+    ) -> String? {
         guard let own else { return nil }
-        return "\(own.device.uuidString):\(Hex.encode(token)):\(sandbox)"
+        let activity: String = switch activityToken {
+        case nil: "-"
+        case .clear: "off"
+        case .set(let hex): hex
+        }
+        let tag: String = switch activityTag {
+        case nil: "-"
+        case .clear: "off"
+        case .set(let value): value
+        }
+        return "\(own.account.uuidString):\(own.device.uuidString):\(Hex.encode(token)):\(sandbox):\(activity):\(tag)"
     }
 
     /// Read positions the server has not confirmed (a read while offline, a failed send) go again.

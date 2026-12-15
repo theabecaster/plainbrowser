@@ -6,6 +6,125 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 - **Evaluate `UIView.LayoutRegion.bar(onEdge: .top)` for the Duo inner top bar** (fix-duo-field, 2026-12-14): the system's layout guide for a bar beside the status items could replace Plain's own status-corner reading (`StatusCorner`) and its fixed fallbacks. Not for the hotfix: it would move today's spacing; evaluate the guide's numbers on Device Hub and the device first.
 
+- **A countdown on a message (owner, 2026-12-09):** "in a group chat or in a one-to-one chat I can
+  send some sort of timer … like a Live Activity"; "attach it to a message … I'm on … 10 minutes …
+  playful, annoying, but within the guidelines." Built on branch `chat-timer-plan` (step B, the
+  phone-only version) with the server's "Go for everyone" part on `chat-timer-server` (step C); not
+  merged. Hold Send or + › Countdown; In, Late, Can't from the bubble or the notification; a Time
+  Sensitive reminder at zero for who said In or Late; +5 Min, Cancel, Nudge; a Live Activity.
+  docs/decisions.md, "Messages: countdowns".
+  - **Stale ring accepted (owner, 2026-12-10, through the lead):** "Accept the rare stale ring."
+    The reminder stays a local notification with removals made first and recorded after (option
+    A); no server ring and no wait on Apple's filtering entitlement. The residual R1 is accepted
+    with the exact window in the plan, §13.9: one "Now" for a countdown that was changed, only
+    when the removal reached iOS after the fire moment, or when the process that had to act was
+    killed or suspended before it could and no Plain process ran again before the fire moment.
+    Model round 4 added residual R5 (a local card started after Plain died, under a stop, until
+    Plain next runs); it is not yet shown to the owner.
+- **Countdown reminder from the server once Apple grants the filtering entitlement (owner,
+  2026-12-10):** "we can set up the server once we get the entitlement, write a note in the
+  appropriate doc so we remember to fix it". Open until Apple grants
+  `com.apple.developer.usernotifications.filtering` (requested, pending). Then build option B of
+  the countdown plan (§13.9, "Follow-up: option B"): the server sends the zero reminder as a push,
+  the notification extension drops it unless this account still answered In or Late, and residual
+  R1 closes.
+- **Countdowns push (L2.5) review notes, 2026-12-13:** Codex round 1 flagged a rolling-deploy
+  overlap where an old server build claims countdown jobs or clears push tokens without clearing
+  `activity_tag`. Not fixed now: production stands at migration 0038 (`origin/server-prod`
+  f42fad961, checked against its migrations folder), and that build has no countdown code or
+  `activity_token` column, so no old countdown worker exists; the first deploy of `0040` + `0041` ships both together (the countdown migrations moved
+  from 0039-0042 to 0040-0043 after perf-batch's `0039_perf_indexes`, 2026-12-14). Revisit only if
+  a build with `0040` but not `0041` ever reaches production. The stale start stamp Codex round 2
+  found is not a note here: it is item 3 of step 7a in the plan's build table (chat-timer-plan.md §8),
+  with its failing test.
+- **Synced consumed countdown state across Sign Out (owner option, 2026-12-13):** Sign Out leaves
+  nothing of the account on the device (docs/decisions.md, "Sign Out leaves nothing of the
+  account"), with the accepted consequence that a reminder whose moment has not passed may ring
+  once more after the same account signs in again. Option (not a plan step): consumed countdown
+  state could follow the account in its synced data so a re-sign-in never rings a consumed reminder
+  again.
+- **Messages: a link card can go without its picture when the upload is slow (PRE-EXISTING, found
+  in countdowns-journal, 2026-12-14):** a card with a picture is queued with its pictureless body
+  and a `messagesCardUploadWait` (60 s) hold (`MessagesEngine+Actions.swift` ~632-638). The upload
+  then replaces the body (~682-707). If a drain runs once the hold has passed but before the
+  upload finishes, `storeBundle` (`MessagesEngine+Outbox.swift` ~597) seals the pictureless body.
+  It never checks that the content is still the one it read, and the picture update only matches
+  state 1. The friend then keeps a card without its picture. In tests, the test clock's sleep
+  jumps through the 60 s hold, so a busy run hits it. Codex found this, and an experiment that
+  stopped the jump made the card tests pass. Fix: seal only when the outbox row's content is
+  unchanged since it was read, and let the picture update win over a pending seal. Test: a slow
+  upload that crosses the hold still delivers the picture.
+- **Countdowns: synchronous retirement does disk work on the engine actor (PRE-EXISTING in the
+  lane, Codex review of the pool fix, 2026-12-14):** the three engine steps that stay synchronous
+  to keep one actor turn (the erase local prefix, `applyAdoptedSession`, `handleSessionError`)
+  call the journal's synchronous path (`MessagesEngine+Account.swift` ~4735, `CountdownIntakeJournal`
+  `withJournalLock` ~1667). Even uncontended, it reads, writes and `fsync`s `journal.json` on the
+  engine's executor, and `MessagesSharedEnvironment.swift` ~447 does the same. It never waits on a
+  lock, but a slow disk holds a shared thread. Fix: record the retirement in the actor turn as
+  an in-memory intent, and write it from the journal's queue before the next journal read. Test:
+  stall the journal's file writes across engines, and require an unrelated task to finish promptly.
+- **Countdowns: `CountdownTimeline.overCap` still voids the 5th countdown in an hour (open ruling,
+  2026-12-13):** `CountdownTimeline.overCap` still voids the 5th countdown in an hour
+  (`MessagesEngine+Countdown.swift` ~188–192), but plan §13.1 says no count of earlier countdowns
+  makes a countdown void. Open ruling for the lead; L3b does not change it.
+- **Countdowns model note — sticky `requestDropped` (Part B, minor, no product effect, 2026-12-13):**
+  `requestDropped` in `Packages/PlainKit/Tests/CountdownModelTests/Model/Reducer.swift` (~609, 992)
+  and `Properties.swift` (~775–777) is sticky across later successful adds and could excuse an
+  unrelated consumed transition; scope it to the request generation with a mutation test in the
+  next model round.
+- **Countdowns effects runner, L2 review round 2 leftovers (not stop-rule class, lead 2026-12-13):**
+  - Catch-up reads run inside the serial pass and the activity event consumer, so a slow network
+    can delay later card ends (they still happen). Move the catch-up off the pass.
+  - Row 8 sighting takes a drain generation from a later snapshot, and drains outside the two
+    notifying callers do not trigger reconciliation; a stray card can end one drain late.
+  - A key deferred on its lock stops the continuation pass for other unfinished keys until the
+    next trigger.
+  - A redraw echo that arrives before the update call returns can mark the card redraw-pending
+    again before `lastDrawn` is recorded: one extra redraw, no wrong content.
+  - Every touched receive batch sends the countdown trigger twice (after commit and after the
+    network work). Harmless, the runner coalesces; drop the second one.
+- **Countdowns: a held countdown whose fold ages out keeps its pushed card until a read (lead,
+  2026-12-13, not a new rule):** a fold this phone held can disappear without Delete or Block,
+  when the countdown passes the 6-hour lookup horizon in `EngineCountdownFacts`. The model has no
+  rule that ends the card at that moment, so the product does not either: the pushed card stays
+  until the next qualifying queue read, then ends under row 8 (`13.4#8end`). Worst case, with no
+  qualifying read at all (Plain never runs), the card stays until the system ends it: a Live
+  Activity is active for at most 8 hours from its start, then stays on the Lock Screen for at
+  most 4 more (ActivityKit, "Displaying live data with Live Activities", read 2026-12-13), so 12
+  hours at most. By then the server's zero update (`"z": 1`) has already turned it to Ended with
+  no buttons. If this ever needs to end sooner, it is a model change first: a §13.4 row (for
+  example `8evicted`), state for "previously held", a reducer action that evicts the fold, and
+  explorer and differential coverage.
+- **Countdowns server: durable repairs for unknown channel outcomes (lead, 2026-12-13, blocks the
+  countdowns merge):** the publisher stores no per-channel send intent before an APNs call, and
+  records acceptance only for ends. An update that times out is retried as an ordinary job, with no
+  durable repair (§13.5, publisher step 2). If the old request reaches APNs after a newer update
+  succeeded, the older payload can become the channel's stored message, and no repair is due to fix
+  it. Fix in its own small lane right after L3, before countdowns lands. Persist the per-channel
+  intent (stamp) before the call, record acceptance against that stamp, keep repairs due for
+  unresolved intents, and preserve them through account teardown (row 9). Codex L3a round 1,
+  finding 12.
+  The same lane also covers refused ends (Codex L3a round 2, finding E; present since L2.5). Repro:
+  a start was accepted and its channel is live. The end broadcast then gets HTTP 403 with a reason
+  outside the three provider-token reasons in `apns/apns.go`, such as `TopicDisallowed`. The
+  ordinary end path closes the job as `sent` without marking the channel ended. The purge path sets
+  `ended_at` and deletes the channel anyway. If the configuration is fixed before expiry, nothing is
+  left to deliver the end, so the card stays until ActivityKit's own limit. Fix: an end is complete
+  only when it is accepted or the channel is confirmed gone. Keep any other refused end retryable
+  until its delivery deadline. Never delete a live purge channel after an end that was not
+  accepted. Test: a 403, then a successful response.
+- **Countdowns server, minor publisher notes (Codex L3a round 1, 2026-12-13, not stop-rule):**
+  (1) rotating a device's activity token between target discovery and the start fence marks the
+  device ineligible for that countdown; it should use the current token, and restart channel
+  preparation if the environment changed (update the test that expects rejection). (2) A target's
+  message push is made passive at once, with no 10 s disposition hold; a delayed start can still
+  run minutes later. Add the durable hold, and check both deadlines in the start transaction
+  (§13.5). (3) An ordinary retract without countdown metadata never reaches the countdown change
+  handler. Resolve the countdown by conversation, sender and retracted `seq` in the bundle
+  transaction. (4) Admission does not take the specified sender and device advisory locks before
+  counting quotas, so two starts in different chats can both take the last place. Take the ordered
+  locks first, and skip admission when no device qualifies.
+
 - **Dev regression: the banned notice's Sign Out and Delete Account popover is not beside its control on the iPad in portrait (fix-sheet-pane-tap tier 1, lead, 2026-12-14):** `PlainUITests/PassportDialogAnchorTests/testBannedSignOutAndDeleteAskFromTheirButtons` fails on origin/dev 8fb2d1fe7 on the `ipad-pro` row (portrait, window 1032x1376, no sheet). It fails at `PassportDialogAnchorTests.swift:102`: "XCTAssertLessThanOrEqual failed: ("69.0") is greater than ("64.0") - the popover is not beside its control: dialog (387.5, 546.5, 256.0, 130.0), control (441.5, 745.5, 149.0, 44.0)". The lane head 904587e4c fails with the same numbers, alone and in the tier 1 Wide run (failed twice). Logs: `build/fix-sheet-pane-tap-proof/passport-ipad-pro-dev-8fb2d1fe7.log`, `build/fix-sheet-pane-tap-proof/passport-ipad-pro-head-904587e4c.log`. The lead will start a lane for it.
 
 - **Side pane: a drag on the divider with the search sheet up only closes the sheet (fix-sheet-pane-tap Codex review round 1, polish, 2026-12-14):** the divider's handle sits outside the pane's view, so the sheet's pass-through does not cover it: a touch there is the sheet's outside tap, and the divider takes a drag only from the next touch (`sidePaneDividerMayAct` refuses while the field is open). Fix, if wanted: let the sheet pass through over the divider's handle too and close the sheet at the touch's start, as on the pane.

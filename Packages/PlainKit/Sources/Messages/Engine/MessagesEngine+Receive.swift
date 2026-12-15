@@ -25,6 +25,11 @@ extension MessagesEngine {
                 }
             }
             wake.yield()
+        } else {
+            if s.draining, s.countdownHoldRetryOwed {
+                s.drainAgain = true
+            }
+            wakeOutbox()
         }
         if streamTask == nil {
             streamRun += 1
@@ -69,6 +74,9 @@ extension MessagesEngine {
             setConnection(.connecting)
             // What the stream missed while it was down comes from the queue first.
             let caughtUp = await drainQueue()
+            if caughtUp {
+                notifyCountdownDrained()
+            }
             if Task.isCancelled { break }
             guard caughtUp else {
                 failures += 1
@@ -104,6 +112,9 @@ extension MessagesEngine {
             var statusChecked = false
             do {
                 let (response, chunks) = try await config.transport.stream(for: request)
+                if config.serverTime !== ServerTime.shared {
+                    config.serverTime.observe(response)
+                }
                 if response.statusCode == 200 {
                     guard !Task.isCancelled, let s = scope, s.live, s.streamRun == run, s.token == token else { break }
                     openedAt = nowMs
@@ -325,9 +336,34 @@ extension MessagesEngine {
     }
 
     /// Pages the queue to its head. False when the server could not be reached.
-    func drainQueue() async -> Bool {
+    /// When `preallocatedReadLc` is supplied (tap-triggered bounded catch-up), uses that `lc`
+    /// instead of allocating a fresh one. Reaching head raises both `read_lc` and `full_read_lc`;
+    /// a transport error or incomplete read (while still on the same session/store) raises
+    /// `read_lc` only so pending taps can settle without falsely satisfying Row 8 (`full_read_lc`).
+    func drainQueue(preallocatedReadLc: (accountTag: String, readLc: Int64)? = nil) async -> Bool {
         await withSession(orElse: false) {
             guard let s = scope, let token = s.token, let startStore = s.store else { return false }
+            let drainAccountTag: String?
+            let drainReadLc: Int64?
+            if let pre = preallocatedReadLc {
+                drainAccountTag = pre.accountTag
+                drainReadLc = pre.readLc
+            } else if countdownWorkLive {
+                let canTag = s.stored?.enrolled == true && s.stored?.invalid == false && s.stored?.banned == false
+                let tag = canTag ? s.own.flatMap { CountdownAccountTag.make(account: $0.account, ensuringIn: config.secrets) } : nil
+                drainAccountTag = tag
+                if let tag, !tag.isEmpty {
+                    drainReadLc = await allocateCountdownLc(for: tag, in: startStore.base)
+                } else {
+                    drainReadLc = nil
+                }
+            } else {
+                drainAccountTag = nil
+                drainReadLc = nil
+            }
+            guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+            queueDrains += 1
+            defer { queueDrains -= 1 }
             while !Task.isCancelled {
                 let cursor = await committedQueue()
                 // Stop before fetching if the session changed while reading the cursor.
@@ -342,6 +378,9 @@ extension MessagesEngine {
                         // An ack_ahead for an older session never resets another account's cursor.
                         if error.code == "ack_ahead", s.live, s.token == token, startStore.sameLease(s.store) { await resetQueueCursor() }
                     }
+                    if !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) {
+                        await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: false, in: startStore.base)
+                    }
                     return false
                 }
                 // A page fetched as one account is never written into another's store.
@@ -355,11 +394,30 @@ extension MessagesEngine {
                     guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
                 }
                 let applied = await process(page.rows, expecting: (token: token, store: startStore))
-                guard applied else { return false }
+                guard applied else {
+                    if !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) {
+                        await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: false, in: startStore.base)
+                    }
+                    return false
+                }
                 if page.rows.isEmpty || (page.rows.last?.q ?? 0) >= page.head { break }
             }
+            guard !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+            await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: true, in: startStore.base)
+            queueCaughtUpOnce = true
+            queueDrainsCompleted += 1
             return true
         }
+    }
+
+    private func recordQueueReadCompletion(accountTag: String?, readLc: Int64?, reachedHead: Bool, in store: MessagesStore) async {
+        guard let accountTag, !accountTag.isEmpty, let readLc else { return }
+        _ = try? await CountdownActionStore.recordQueueReadCompletion(
+            accountTag: accountTag,
+            readLc: readLc,
+            reachedHead: reachedHead,
+            in: store
+        )
     }
 
     /// Rows up to `expiredThrough` are gone (api §6 rule 3): the cursor moves past them. Blocks
@@ -526,6 +584,7 @@ extension MessagesEngine {
             // mutated before commit, so abandonment or rollback leaves concurrent updates intact.
             var stagedChains: [ID16: MembershipChain] = [:]
             let batchKeys = accountDataKeys()
+            let batchCountdownAccountTag = s.own.flatMap { CountdownAccountTag.make(account: $0.account, readingFrom: config.secrets) }
             var stagedThrough = cursor
 
             func flushBatch(
@@ -561,7 +620,8 @@ extension MessagesEngine {
                             if !parked.isEmpty, let own = parkedOwn {
                                 let ctx = ApplyContext(
                                     own: own, ownShownName: parkedShownName, now: parkedNow,
-                                    visible: parkedActive && parkedVisibleConv == conversation, waits: parkedWaits, keys: batchKeys
+                                    visible: parkedActive && parkedVisibleConv == conversation, waits: parkedWaits, keys: batchKeys,
+                                    countdownAccountTag: batchCountdownAccountTag
                                 )
                                 for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: conversation, context: ctx, in: db) {
                                     applied.append((parkedPrepared, parkedResult, conversation, parkedPrepared.fields.senderAccount, false))
@@ -665,7 +725,10 @@ extension MessagesEngine {
                                 default: false
                                 }
                                 if !deferToSingle,
-                                   let prepared = prepareApplyBody(opened, fields: Wire.EnvelopeFields(e), heldID: nil, keys: batchKeys) {
+                                   let prepared = prepareApplyBody(
+                                       opened, fields: Wire.EnvelopeFields(e), heldID: nil, keys: batchKeys,
+                                       countdownAccountTag: batchCountdownAccountTag
+                                   ) {
                                     if let candidateChain {
                                         stagedChains[e.conversationID] = candidateChain
                                     }
@@ -764,6 +827,12 @@ extension MessagesEngine {
             // `flushBatch` are omitted so they are not emitted twice.
             emit(.messagesCommitted(conversationIDs: unnotifiedCommitted.map(\.uuidString)))
         }
+        if !touched.isEmpty {
+            // Trigger countdown effects immediately after store commit, before ackCommitted,
+            // flushReceipts, and publishAll, so a committed cancel/extend/answer acts even when
+            // network acks stall (L2 r1 #10).
+            notifyCountdownDrained()
+        }
         // A batch whose session changed leaves everything after the loop to the new account's own work.
         guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
         await ackCommitted(through: cursor)
@@ -780,6 +849,7 @@ extension MessagesEngine {
             await publishAll()
             guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
             for conversation in touched { emit(.messagesChanged(conversationID: conversation.uuidString)) }
+            notifyCountdownDrained()
             wakeOutbox()
         } else {
             // A device list or a deleted account changes what the extensions trust, with no
@@ -928,6 +998,7 @@ extension MessagesEngine {
             guard s.live else { return nil }
             if !forget.isEmpty { Task { await self.flushHistory() } }
             if state == .deleted {
+                notifyCountdownDeleteConversation()
                 // Deleted on another phone: its photo's file goes here now, not at some later sweep.
                 await sweepAttachmentFiles()
             } else if state == .active {
@@ -940,10 +1011,29 @@ extension MessagesEngine {
             return r.conversationID
         case .block(let r):
             s.blockChanges += 1
-            let affectedDMs = try await startStore.write { db -> [String] in
+            let preparedCut: PreparedBlockCut?
+            if r.blocked {
+                preparedCut = await prepareBlockCut(for: r.accountID.uuidString)
+            } else {
+                preparedCut = nil
+            }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
+            let sampledNow = sampledServerNowMs
+            let (affectedDMs, appliedCutLc) = try await writeStore.write { db -> ([String], Int64?) in
+                var cutLc: Int64? = nil
                 if r.blocked {
                     try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [r.accountID.uuidString, Int64(now)])
                     try Self.dropOwedAccepts(of: r.accountID.uuidString, in: db)
+                    if let preparedCut {
+                        cutLc = try Self.applyBlockCutInTransaction(
+                            accountTag: preparedCut.accountTag,
+                            senderAccountID: r.accountID.uuidString,
+                            preallocatedCutLc: preparedCut.cutLc,
+                            nowMs: now,
+                            sampledNowMs: sampledNow,
+                            in: db
+                        )
+                    }
                 } else {
                     try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [r.accountID.uuidString])
                 }
@@ -956,7 +1046,10 @@ extension MessagesEngine {
                     arguments: [r.accountID.uuidString]
                 )
                 try self.commitQueue(r.q, in: db)
-                return dms
+                return (dms, cutLc)
+            }
+            if let preparedCut, let appliedCutLc {
+                finishBlockCutJournalSync(accountTag: preparedCut.accountTag, cutLc: appliedCutLc)
             }
             if !affectedDMs.isEmpty {
                 // Invalidate the affected DM immediately after the block commits, before any
@@ -967,7 +1060,20 @@ extension MessagesEngine {
             }
             guard s.live else { return nil }
             // Blocked on another of the account's devices: their bubble leaves here too.
-            if r.blocked { await typingEnded(byBlocked: r.accountID) }
+            if r.blocked {
+                await typingEnded(byBlocked: r.accountID)
+                if let preparedCut, let appliedCutLc {
+                    await appendJournalBlockCutIfNeeded(
+                        accountTag: preparedCut.accountTag,
+                        senderAccountID: r.accountID.uuidString,
+                        cutLc: appliedCutLc,
+                        nowMs: now
+                    )
+                }
+                notifyCountdownBlock()
+            } else {
+                notifyCountdownDrained()
+            }
             return own.account
         case .void(let r):
             try await startStore.write { db in try self.commitQueue(r.q, in: db) }
@@ -1495,12 +1601,12 @@ extension MessagesEngine {
             ) != nil
             if !repeated { try db.execute(
                 sql: """
-                    INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, server_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     Int64(row.q), Int64(row.seq), row.conversationID.uuidString, row.senderAccount.uuidString, row.senderDevice.uuidString,
-                    row.clientID.bytes, reason, bytes, Int64(now),
+                    row.clientID.bytes, reason, bytes, Int64(now), Int64(row.at),
                 ]
             ) }
             try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
@@ -1722,7 +1828,10 @@ extension MessagesEngine {
         }
         if !moved.isEmpty, s.live {
             await publishAll()
-            if s.live { for c in moved { emit(.messagesChanged(conversationID: c.uuidString)) } }
+            if s.live {
+                for c in moved { emit(.messagesChanged(conversationID: c.uuidString)) }
+                notifyCountdownDrained()
+            }
         }
         return moved
     }
@@ -1752,12 +1861,12 @@ extension MessagesEngine {
         let rows = (try? await startStore.read { db in
             try Row.fetchAll(
                 db,
-                sql: "SELECT id, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, plaintext FROM held_envelope WHERE \(filter) ORDER BY queue_number",
+                sql: "SELECT id, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, plaintext, server_at FROM held_envelope WHERE \(filter) ORDER BY queue_number",
                 arguments: StatementArguments(arguments)
             ).map { r in
                 (id: r["id"] as Int64, q: UInt64(r["queue_number"] as Int64), seq: UInt64(r["seq"] as Int64),
                  conversation: r["conversation_server_id"] as String, sender: r["sender_account"] as String, device: r["sender_device"] as String,
-                 client: r["client_id"] as Data, plaintext: r["plaintext"] as Data)
+                 client: r["client_id"] as Data, plaintext: r["plaintext"] as Data, serverAt: (r["server_at"] as Int64?).map { UInt64($0) })
             }
         }) ?? []
         var touched = Set<ID16>()
@@ -1820,7 +1929,9 @@ extension MessagesEngine {
                 }
                 continue
             }
-            let fields = Wire.EnvelopeFields(q: held.q, seq: held.seq, at: h.senderTs, conversationID: conversation, header: h)
+            // The server's time when it took it (a countdown counts from it, §14 G2); rows held
+            // before it was kept have only the sender's.
+            let fields = Wire.EnvelopeFields(q: held.q, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
             // Its removal commits with its effect: a failed write keeps it held for the next re-check.
             do { try await applyBody(opened, fields: fields, heldID: held.id) } catch {
                 WriteFailures.note("messages.applyHeldEnvelope", error)
@@ -1830,7 +1941,10 @@ extension MessagesEngine {
         }
         if !touched.isEmpty, s.live {
             await publishAll()
-            if s.live { for c in touched { emit(.messagesChanged(conversationID: c.uuidString)) } }
+            if s.live {
+                for c in touched { emit(.messagesChanged(conversationID: c.uuidString)) }
+                notifyCountdownDrained()
+            }
         }
     }
 }

@@ -107,6 +107,12 @@ public enum SecretItem: Hashable, Sendable {
     case session
     case pushSecret
     case snapshotKey
+    /// Per-install 32-byte random secret keying the countdown `accountTag` (HMAC-SHA256 of the
+    /// domain prefix and account ID), so Apple cannot link one account's devices through
+    /// push-to-start `attributes.a`. Shared with `PlainNotifications`,
+    /// `afterFirstUnlockThisDeviceOnly`, never synced, and deleted by Sign Out
+    /// (`deleteDeviceItems`).
+    case countdownTagKey
     /// A new account key this device made to set Messages up again (protocol §6), held on this
     /// device only until the server takes it; then it becomes `accountKey` and syncs. Written
     /// to iCloud first, a refused replacement would overwrite the real key on the person's
@@ -167,6 +173,7 @@ public enum SecretItem: Hashable, Sendable {
         case .session: "session"
         case .pushSecret: "push-secret"
         case .snapshotKey: "snapshot-key"
+        case .countdownTagKey: "countdown-tag-key"
         case .pendingAccountKey(let id): "pending-account-key.\(id.hex)"
         case .pendingReplacedKey(let id): "pending-replaced-key.\(id.hex)"
         case .signOutToken(let id): "sign-out-token.\(id.hex)"

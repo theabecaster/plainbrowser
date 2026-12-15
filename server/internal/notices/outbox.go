@@ -13,6 +13,7 @@ import (
 
 	"plainbrowser.com/server/internal/apns"
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/modevents"
@@ -275,10 +276,11 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 		return err
 	})
 	// A token APNs called gone is forgotten after the commit, only if it is
-	// still the one used (no device lock while the decision is held).
+	// still the one used (no device lock while the decision is held). Route
+	// through devices.ClearGonePushToken so affected countdowns rows are locked
+	// in ascending key order before modifying devices (§13.5 "The start's fence").
 	for _, g := range tokensGone {
-		if _, err := s.Pool.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false
-			WHERE device_id = $1 AND push_token = $2`, g.device, g.token); err != nil {
+		if err := devices.ClearGonePushToken(ctx, s.Pool, g.device, g.token); err != nil {
 			s.Log.Error("mod notices", slog.String("kind", "token_gone"))
 		}
 	}

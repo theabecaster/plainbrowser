@@ -3,7 +3,9 @@ import BrowserCore
 import FeatureUI
 import Foundation
 import Messages
+import MessagesCore
 import Observation
+import PerfSignposts
 import UniformTypeIdentifiers
 
 /// `MessagesService` as the Messages interface reads it (`FeatureUI.MessagesUIModel`): the one
@@ -41,6 +43,11 @@ final class MessagesServiceModel: MessagesUIModel {
     private var memberLists: [UUID: [ChatMember]] = [:]
     @ObservationIgnored private var memberLoads: Set<UUID> = []
     @ObservationIgnored private var drafts: [UUID: String] = [:]
+    /// Countdowns this account sent in the last day (the sender's cap, chat-timer-plan §14.8 R20),
+    /// read when a conversation opens and after each one sent.
+    private var countdownCounts: [UUID: (hour: Int, day: Int)] = [:]
+    /// When the store was last asked for a chat's caps from the composer (at most once a minute).
+    @ObservationIgnored private var countdownCountsAsked: [UUID: Date] = [:]
     @ObservationIgnored private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     private(set) var failure: ChatFailure?
 
@@ -237,6 +244,7 @@ final class MessagesServiceModel: MessagesUIModel {
             service.setVisible(true, conversationID: Self.string(conversation))
             service.markRead(Self.string(conversation))
             loadMembers(of: conversation)
+            Task { self.countdownCounts[conversation] = await self.service.ownCountdownCounts(conversationID: Self.string(conversation)) }
         } else if !visible, before > 0, screens == 0 {
             service.setVisible(false, conversationID: Self.string(conversation))
             // Off screen, nothing is being written here (the engine ends it too).
@@ -559,6 +567,61 @@ final class MessagesServiceModel: MessagesUIModel {
         return UUID(uuidString: id) ?? UUID()
     }
 
+    func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
+        _ = thread(conversation)
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownSend, "\(countdown / 60)")
+        let outgoing = OutgoingMessage(
+            text: text,
+            card: card.map {
+                MessageCard(
+                    url: $0.url, title: $0.title, caption: $0.caption, authorName: $0.authorName, handle: $0.handle,
+                    isVideo: $0.isVideo, durationSeconds: $0.durationSeconds, imageAspect: $0.imageAspect
+                )
+            },
+            cardImage: card?.imageData, replyTo: replyingTo.map(Self.string), mentions: mentions.map(Self.outgoing),
+            countdown: OutgoingCountdown(durationS: countdown, words: CountdownWording.duration(countdown), emptyText: CountdownWording.emptyText(countdown))
+        )
+        let id = service.send(outgoing, in: Self.string(conversation))
+        let counts = countdownCounts[conversation] ?? (0, 0)
+        countdownCounts[conversation] = (counts.hour + 1, counts.day + 1)
+        return UUID(uuidString: id) ?? UUID()
+    }
+
+    /// The sender's caps (chat-timer-plan §14.8 R20): 4 an hour in this chat, from what this
+    /// phone shows of it.
+    func canStartCountdown(in conversation: UUID) -> Bool {
+        let counts = countdownCounts[conversation] ?? (0, 0)
+        // At the cap, ask the store again (the hour may have passed, code review B2 #16); the
+        // next look at the composer sees the answer.
+        if counts.hour >= MessagesRules.countdownsPerHour || counts.day >= FixedChoices.messagesCountdownsPerDay,
+           Date().timeIntervalSince(countdownCountsAsked[conversation] ?? .distantPast) > 60 {
+            countdownCountsAsked[conversation] = Date()
+            Task {
+                let fresh = await self.service.ownCountdownCounts(conversationID: Self.string(conversation))
+                if self.countdownCounts[conversation].map({ $0 != fresh }) ?? true { self.countdownCounts[conversation] = fresh }
+            }
+        }
+        return counts.hour < MessagesRules.countdownsPerHour && counts.day < FixedChoices.messagesCountdownsPerDay
+    }
+
+    func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
+        guard let item = item(message, in: conversation) else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "bubble")
+        run { try await self.service.answerCountdown(answer, to: item) }
+    }
+
+    func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {
+        guard let item = item(message, in: conversation) else { return }
+        switch change {
+        case .extend:
+            Signposts.signposter.emitEvent(Signposts.messagesCountdownExtend)
+            run { try await self.service.changeCountdown(.extend, of: item, words: CountdownWording.addedFive) }
+        case .cancel:
+            Signposts.signposter.emitEvent(Signposts.messagesCountdownCancel)
+            run { try await self.service.changeCountdown(.cancel, of: item, words: CountdownWording.cancelled) }
+        }
+    }
+
     /// Photos and videos go as one message (the text its caption); each document as its own
     /// message, the text with the first one when there are no photos.
     @discardableResult
@@ -821,6 +884,27 @@ final class MessagesServiceModel: MessagesUIModel {
         message.seenBy = item.seenBy.map(person)
         message.editHistory = item.editHistory
         message.isHidden = item.isHidden
+        if let c = item.countdown {
+            let phase: ChatCountdown.Phase = switch c.phase {
+            case .running: .running
+            case .ended: .ended
+            case .cancelled: .cancelled
+            case .replaced: .replaced
+            }
+            let span = TimeInterval(c.durationS + c.extensions * Int(MessagesRules.countdownExtendSeconds))
+            message.countdown = ChatCountdown(
+                key: c.key, phase: phase, start: c.end.addingTimeInterval(-span), end: c.end, extensions: c.extensions,
+                answers: c.answers.map { .init(person: person($0.person), answer: $0.answer) }, myAnswer: c.myAnswer, isMine: c.isMine,
+                nudgeHandles: c.nudgeHandles
+            )
+        }
+        // A countdown's +5 or cancel: a centered line, as every new build draws it (chat-timer-plan §5.1).
+        if let change = item.countdownChange {
+            message.kind = .notice
+            let who = item.sender.isMe ? String(localized: "You") : sender.name
+            message.text = change == .extend ? String(localized: "\(who) added 5 min") : String(localized: "\(who) cancelled the countdown")
+            return message
+        }
         message.mentions = item.mentions.compactMap { m in
             UUID(uuidString: m.accountID).map {
                 ChatMention(

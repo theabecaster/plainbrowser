@@ -257,6 +257,17 @@ protocol MessagesBackend: Sendable {
     @discardableResult
     func unsendOutcome(messageID: String, conversationID: String) async throws -> Bool
     func react(emoji: String?, messageID: String, conversationID: String) async throws
+    /// Countdowns (docs/research/chat-timer-plan.md §13): an answer (nil takes it back), and the
+    /// sender's +5 Min or Cancel Countdown, whose message says `words`.
+    func answerCountdown(_ answer: CountdownAnswer?, messageID: String, conversationID: String) async throws
+    func changeCountdown(messageID: String, conversationID: String, change: CountdownChange, words: String) async throws
+    func countdownNudgeHandles(key: String, conversationID: String) async -> [String]
+    func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int)
+    func registerActivityToken(_ token: Data?) async
+    func countdownCatchingUp() async -> Bool
+    func countdownDrainsCompleted() async -> Int
+    func countdownCatchUp() async
+    func countdownKey(messageID: String, conversationID: String) async -> String?
     func deleteLocally(messageID: String, conversationID: String) async
     /// Removes a stored message from this device or cancels an in-flight admission before commit.
     /// Returns true only when cancellation or durable deletion succeeded.
@@ -286,6 +297,20 @@ protocol MessagesBackend: Sendable {
     @discardableResult func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async -> Bool
 }
 
+/// Backends without countdowns (the preview) refuse them.
+extension MessagesBackend {
+    func answerCountdown(_ answer: CountdownAnswer?, messageID: String, conversationID: String) async throws { throw MessagesError.notAllowed }
+    func changeCountdown(messageID: String, conversationID: String, change: CountdownChange, words: String) async throws {
+        throw MessagesError.notAllowed
+    }
+    func countdownNudgeHandles(key: String, conversationID: String) async -> [String] { [] }
+    func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) { (0, 0) }
+    func registerActivityToken(_ token: Data?) async {}
+    func countdownCatchingUp() async -> Bool { false }
+    func countdownDrainsCompleted() async -> Int { 0 }
+    func countdownCatchUp() async {}
+    func countdownKey(messageID: String, conversationID: String) async -> String? { nil }
+}
 extension MessagesBackend {
     func signOutQuarantinedStream() -> AsyncStream<Bool> {
         AsyncStream { $0.finish() }

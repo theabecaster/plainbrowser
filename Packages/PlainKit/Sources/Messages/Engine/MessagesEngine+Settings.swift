@@ -222,7 +222,16 @@ extension MessagesEngine {
         await withSession(orElse: false) {
             // The ids' one spelling (`ID16.uuidString`), as the store and the record keep them.
             guard let conversation = ID16(uuidString: conversationID) else { return false }
-            return await noteSettings([.hideMedia(conversation.uuidString, on)])
+            let kept = await noteSettings([.hideMedia(conversation.uuidString, on)])
+            if kept {
+                if on {
+                    let hiddenKeys = await hiddenCountdownKeys(in: [conversation.uuidString])
+                    for key in hiddenKeys { notifyCountdownHide(key: key) }
+                } else {
+                    notifyCountdownSchedulePass()
+                }
+            }
+            return kept
         }
     }
 
@@ -248,6 +257,10 @@ extension MessagesEngine {
                 } != nil
                 emit(.messagesChanged(conversationID: conversationID))
                 await publishAll()
+                if kept {
+                    let key = await countdownKey(messageID: messageID, conversationID: conversationID)
+                    if let key { notifyCountdownHide(key: key) }
+                }
                 return kept
             }
         } else {
@@ -264,7 +277,18 @@ extension MessagesEngine {
                 guard removed else { return false }
             }
         }
-        return await noteSettings([.hideMessage(conversationID, messageID, hidden)])
+        let kept = await noteSettings([.hideMessage(conversationID, messageID, hidden)])
+        if kept {
+            let key = await countdownKey(messageID: messageID, conversationID: conversationID)
+            if let key {
+                if hidden {
+                    notifyCountdownHide(key: key)
+                } else {
+                    notifyCountdownSchedulePass()
+                }
+            }
+        }
+        return kept
     }
 
     func setPinned(_ pinned: Bool, conversationID: String) async {
@@ -577,6 +601,14 @@ extension MessagesEngine {
         // thread reads its messages again, and a mention row's tap waiting on it looks its card
         // up again (design §3 step 3).
         for conversation in (applied?.hidden ?? []).union(applied?.deleted ?? []) { emit(.messagesChanged(conversationID: conversation)) }
+        if let hiddenConversations = applied?.hidden, !hiddenConversations.isEmpty {
+            let hiddenKeys = await hiddenCountdownKeys(in: hiddenConversations)
+            for key in hiddenKeys { notifyCountdownHide(key: key) }
+            notifyCountdownSchedulePass()
+        }
+        if let deletedConversations = applied?.deleted, !deletedConversations.isEmpty {
+            notifyCountdownDeleteConversation()
+        }
         if applied?.cleared ?? !((record["cleared"] as? [String: Any]) ?? [:]).isEmpty {
             await cancelOrphanedUploads()
             await pruneGroupPhotoUploads()

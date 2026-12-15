@@ -847,6 +847,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         var onSaveLocalHook: OnSaveLocalHook? = nil
         var oneShotSnapshotHook: SnapshotMutationHook? = nil
         var oneShotSnapshotHookCountdown: Int = 0
+        var failedReadsLeft: Int = 0
         var customCatchUpHandler: CatchUpHandler? = nil
         var beforeCatchUpHook: BeforeCatchUpHook? = nil
         var beforeTapCatchUpHook: BeforeTapCatchUpHook? = nil
@@ -1035,8 +1036,22 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
             return snap
         }
         journal.raiseLcFloor(to: snap.nextLc, for: tag)
-        return snap
+        let failThisRead = state.withLock { s -> Bool in
+            guard s.failedReadsLeft > 0 else { return false }
+            s.failedReadsLeft -= 1
+            return true
+        }
+        guard failThisRead else { return snap }
+        // A failed store read, as `EngineCountdownFacts` reports it: no local rows, flagged.
+        var failed = snap
+        failed.localByKey = [:]
+        failed.storeReadFailed = true
+        return failed
     }
+
+    /// The next `count` `snapshot()` calls report a failed store read (no local rows,
+    /// `storeReadFailed`) without changing the live state.
+    func failNextSnapshotReads(_ count: Int) { state.withLock { $0.failedReadsLeft = max(0, count) } }
 
     func saveLocalState(
         _ local: CountdownLocalState,

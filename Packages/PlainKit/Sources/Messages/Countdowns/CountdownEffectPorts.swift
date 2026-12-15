@@ -260,11 +260,11 @@ public protocol CountdownNSEFilesLike: Sendable {
     func delete(accountTag: String, key: String)
     func deleteAll(accountTag: String)
     func deleteAll(exceptAccountTag: String?)
-    func deleteAllTempFiles()
+    func deleteAll(exceptAccountTag: String?, olderThanMs: UInt64?)
     func sweep(accountTag: String, keeping: Set<String>)
 }
 
 public extension CountdownNSEFilesLike {
     func deleteAll(exceptAccountTag: String?) {}
-    func deleteAllTempFiles() {}
+    func deleteAll(exceptAccountTag: String?, olderThanMs: UInt64?) {}
 }

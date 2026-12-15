@@ -122,12 +122,61 @@ private final class Locked<Value>: @unchecked Sendable {
             base.deleteAll(exceptAccountTag: exceptAccountTag)
         }
 
-        func deleteAllTempFiles() {
-            base.deleteAllTempFiles()
+        func deleteAll(exceptAccountTag: String?, olderThanMs: UInt64?) {
+            base.deleteAll(exceptAccountTag: exceptAccountTag, olderThanMs: olderThanMs)
         }
 
         func sweep(accountTag: String, keeping: Set<String>) {
             base.sweep(accountTag: accountTag, keeping: keeping)
+        }
+    }
+
+    /// Forwards to a real store and runs a test closure right after `sweep`, the moment a pass has
+    /// swept the signed-in account's files and is about to sweep other accounts' files.
+    private final class SweepHookNSEFiles: CountdownNSEFilesLike, @unchecked Sendable {
+        private let base: CountdownNSEFiles
+        private let onSweep = Locked<(@Sendable () -> Void)?>(nil)
+        private let sweeps = Locked(0)
+        private let verificationReads = Locked(0)
+        private let onWriteVerification = Locked<(@Sendable () -> Void)?>(nil)
+
+        init(base: CountdownNSEFiles) { self.base = base }
+
+        /// Runs `hook` once, right after the next verification record is written.
+        func setOnNextWriteVerification(_ hook: @escaping @Sendable () -> Void) { onWriteVerification.withLock { $0 = hook } }
+
+        var sweepCount: Int { sweeps.withLock { $0 } }
+        var verificationReadCount: Int { verificationReads.withLock { $0 } }
+        func setOnSweep(_ hook: @escaping @Sendable () -> Void) { onSweep.withLock { $0 = hook } }
+
+        func writeVerification(_ record: CountdownVerificationRecord) throws {
+            try base.writeVerification(record)
+            let hook = onWriteVerification.withLock { h -> (@Sendable () -> Void)? in
+                let current = h
+                h = nil
+                return current
+            }
+            hook?()
+        }
+        func readVerifications(accountTag: String) -> [CountdownVerificationRecord] { base.readVerifications(accountTag: accountTag) }
+        func verification(accountTag: String, key: String) -> CountdownVerificationRecord? {
+            verificationReads.withLock { $0 += 1 }
+            return base.verification(accountTag: accountTag, key: key)
+        }
+        func writeMark(accountTag: String, key: String) throws { try base.writeMark(accountTag: accountTag, key: key) }
+        func hasMark(accountTag: String, key: String) -> Bool { base.hasMark(accountTag: accountTag, key: key) }
+        func markedKeys(accountTag: String) -> Set<String> { base.markedKeys(accountTag: accountTag) }
+        func delete(accountTag: String, key: String) { base.delete(accountTag: accountTag, key: key) }
+        func deleteAll(accountTag: String) { base.deleteAll(accountTag: accountTag) }
+        func deleteAll(exceptAccountTag: String?) { base.deleteAll(exceptAccountTag: exceptAccountTag) }
+        func deleteAll(exceptAccountTag: String?, olderThanMs: UInt64?) {
+            base.deleteAll(exceptAccountTag: exceptAccountTag, olderThanMs: olderThanMs)
+        }
+        func sweep(accountTag: String, keeping: Set<String>) {
+            base.sweep(accountTag: accountTag, keeping: keeping)
+            sweeps.withLock { $0 += 1 }
+            let hook = onSweep.withLock { $0 }
+            hook?()
         }
     }
 
@@ -603,6 +652,15 @@ private final class Locked<Value>: @unchecked Sendable {
             try nseFiles.writeMark(accountTag: Self.accountA, key: "kStale")
             try nseFiles.writeVerification(otherAccountRecord)
             try nseFiles.writeMark(accountTag: Self.accountB, key: "kOther")
+            // Another account's leftovers are deleted once older than nseForeignFileMinAgeMs.
+            let oldDate = Date().addingTimeInterval(-(Double(CountdownChoices.nseForeignFileMinAgeMs) / 1_000.0) - 60.0)
+            let nseDir = tempDir.appending(path: "nse", directoryHint: .isDirectory)
+            try FileManager.default.setAttributes(
+                [.modificationDate: oldDate], ofItemAtPath: nseDir.appending(path: "verify/\(Self.accountB).kOther.json").path
+            )
+            try FileManager.default.setAttributes(
+                [.modificationDate: oldDate], ofItemAtPath: nseDir.appending(path: "marks/\(Self.accountB).kOther").path
+            )
         }
 
         let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: nseFiles)
@@ -856,7 +914,65 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(finalState.nseMark == true)
     }
 
-    @Test func retentionSweepDeletesFilesOfOtherAccountTags() async throws {
+    /// The backfill reads a key's verification record once: after it is known on disk, later
+    /// passes do not read it again.
+    @Test func backfillReadsAKnownRecordOnlyOnce() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let counted = SweepHookNSEFiles(base: CountdownNSEFiles(directory: tempDir))
+        let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: counted)
+        env.facts.setFold(Self.sampleFold(key: "kOnce"))
+
+        await env.runner.runPassAndWait()
+        let armed = env.facts.localState(for: "kOnce").rem
+        #expect(armed == .armed)
+        await env.runner.runPassAndWait()
+        let readsAfterSecond = counted.verificationReadCount
+        await env.runner.runPassAndWait()
+        await env.runner.runPassAndWait()
+        let readsAfterFourth = counted.verificationReadCount
+
+        #expect(readsAfterFourth == readsAfterSecond)
+    }
+
+    /// The backfill writes a missing record, then saves the key's verification end. When that
+    /// save's store read fails (no rows), it saves nothing instead of a default state over the
+    /// key's real one.
+    @Test func backfillSavesNothingWhenItsStoreReadFails() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let lockDir = tempDir.appending(path: "locks", directoryHint: .isDirectory)
+        let hooked = SweepHookNSEFiles(base: CountdownNSEFiles(directory: tempDir))
+        let env = FakeCountdownEnvironment(
+            accountTag: Self.accountA, serverNowMs: Self.nowMs, lockDirectory: lockDir, nseFiles: hooked
+        )
+        env.facts.setFold(Self.sampleFold(key: "kRead"))
+        await env.runner.runPassAndWait()
+        let armed = env.facts.localState(for: "kRead").rem
+        #expect(armed == .armed)
+
+        // An armed reminder without a record (as after an update): the next launch backfills it.
+        await CountdownNSEFiles.offMain { hooked.delete(accountTag: Self.accountA, key: "kRead") }
+        let facts = env.facts
+        let badSaves = Locked(0)
+        facts.setOnSaveLocalHook { local, key, _ in
+            if key == "kRead", local.rem != .armed { badSaves.withLock { $0 += 1 } }
+        }
+        hooked.setOnNextWriteVerification { facts.failNextSnapshotReads(1) }
+        await env.simulateProcessRelaunch(lockDirectory: lockDir)
+        await env.runner.runPassAndWait()
+
+        let backfilled = await CountdownNSEFiles.offMain { hooked.verification(accountTag: Self.accountA, key: "kRead") }
+        #expect(backfilled != nil)
+        let badSaveCount = badSaves.withLock { $0 }
+        #expect(badSaveCount == 0)
+        let after = env.facts.localState(for: "kRead").rem
+        #expect(after == .armed)
+    }
+
+    /// Another account's files left by a Sign Out that raced the extension go at the next sweep
+    /// once older than `nseForeignFileMinAgeMs`; fresh ones stay (an account that just signed in).
+    @Test func retentionSweepDeletesOldFilesOfOtherAccountTagsAndKeepsFreshOnes() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let nseFiles = CountdownNSEFiles(directory: tempDir)
@@ -869,12 +985,27 @@ private final class Locked<Value>: @unchecked Sendable {
             accountTag: Self.accountB, key: "kSignedOut", conversationID: "c2", senderID: "s2",
             seq: 2, fireServerMs: Self.nowMs + 100_000, endServerMs: Self.nowMs + 100_000, serverMinusWallMs: 0
         )
+        let freshOtherRecord = CountdownVerificationRecord(
+            accountTag: Self.accountB, key: "kFresh", conversationID: "c3", senderID: "s3",
+            seq: 3, fireServerMs: Self.nowMs + 100_000, endServerMs: Self.nowMs + 100_000, serverMinusWallMs: 0
+        )
+        let oldDate = Date().addingTimeInterval(-(Double(CountdownChoices.nseForeignFileMinAgeMs) / 1_000.0) - 60.0)
+        let verifyDir = tempDir.appending(path: "nse/verify", directoryHint: .isDirectory)
+        let marksDir = tempDir.appending(path: "nse/marks", directoryHint: .isDirectory)
 
         try await CountdownNSEFiles.offMainThrowing {
             try nseFiles.writeVerification(keepRecord)
             try nseFiles.writeMark(accountTag: Self.accountA, key: "kKeep")
             try nseFiles.writeVerification(otherRecord)
             try nseFiles.writeMark(accountTag: Self.accountB, key: "kSignedOut")
+            try nseFiles.writeVerification(freshOtherRecord)
+            try nseFiles.writeMark(accountTag: Self.accountB, key: "kFresh")
+            try FileManager.default.setAttributes(
+                [.modificationDate: oldDate], ofItemAtPath: verifyDir.appending(path: "\(Self.accountB).kSignedOut.json").path
+            )
+            try FileManager.default.setAttributes(
+                [.modificationDate: oldDate], ofItemAtPath: marksDir.appending(path: "\(Self.accountB).kSignedOut").path
+            )
         }
 
         let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: nseFiles)
@@ -894,14 +1025,63 @@ private final class Locked<Value>: @unchecked Sendable {
         let otherMark = await CountdownNSEFiles.offMain {
             nseFiles.hasMark(accountTag: Self.accountB, key: "kSignedOut")
         }
+        let freshVerify = await CountdownNSEFiles.offMain {
+            nseFiles.verification(accountTag: Self.accountB, key: "kFresh")
+        }
+        let freshMark = await CountdownNSEFiles.offMain {
+            nseFiles.hasMark(accountTag: Self.accountB, key: "kFresh")
+        }
 
         #expect(keepVerify == keepRecord)
         #expect(keepMark == true)
         #expect(otherVerify == nil)
         #expect(otherMark == false)
+        #expect(freshVerify == freshOtherRecord)
+        #expect(freshMark == true)
     }
 
-    @Test func sweepDeletesOldTempFilesKeepsFreshAndSignOutDeletesBoth() async throws {
+    /// The other-account sweep runs only while the latest facts still show the same account signed
+    /// in: when the account changed during the pass, no other account's file is deleted.
+    @Test func otherAccountSweepSkipsWhenTheSignedInAccountChanged() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+        let otherRecord = CountdownVerificationRecord(
+            accountTag: Self.accountB, key: "kB", conversationID: "c2", senderID: "s2",
+            seq: 2, fireServerMs: Self.nowMs + 100_000, endServerMs: Self.nowMs + 100_000, serverMinusWallMs: 0
+        )
+        let oldDate = Date().addingTimeInterval(-(Double(CountdownChoices.nseForeignFileMinAgeMs) / 1_000.0) - 60.0)
+        let verifyDir = tempDir.appending(path: "nse/verify", directoryHint: .isDirectory)
+        try await CountdownNSEFiles.offMainThrowing {
+            try nseFiles.writeVerification(otherRecord)
+            try FileManager.default.setAttributes(
+                [.modificationDate: oldDate], ofItemAtPath: verifyDir.appending(path: "\(Self.accountB).kB.json").path
+            )
+        }
+
+        let sweepHooked = SweepHookNSEFiles(base: nseFiles)
+        let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: sweepHooked)
+        env.facts.setLocalState(CountdownLocalState(rem: .consumed), for: "kKeep")
+        // Account B signs in while the pass sweeps A's files: the facts read right after the sweep
+        // (before the other-account delete) shows B, not the pass's A.
+        let facts = env.facts
+        sweepHooked.setOnSweep {
+            facts.setOneShotSnapshotHook(onCall: 1) { snapshot in
+                snapshot.signedInAccountTag = Self.accountB
+            }
+        }
+
+        await env.runner.runPassAndWait()
+        let sweeps = sweepHooked.sweepCount
+        #expect(sweeps == 1)
+
+        let otherVerify = await CountdownNSEFiles.offMain {
+            nseFiles.verification(accountTag: Self.accountB, key: "kB")
+        }
+        #expect(otherVerify == otherRecord)
+    }
+
+    @Test func sweepAndSignOutDeleteOldTempFilesAndKeepFreshOnes() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let nseFiles = CountdownNSEFiles(directory: tempDir)
@@ -976,8 +1156,8 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(afterDeleteAllAccount.freshVerify == true)
         #expect(afterDeleteAllAccount.freshMark == true)
 
-        // Recreate old temp files alongside the fresh ones, then Sign Out: Sign Out removes both
-        // old and fresh temp files immediately.
+        // Recreate old temp files alongside the fresh ones, then Sign Out: Sign Out removes the old
+        // ones and keeps the fresh ones.
         try await CountdownNSEFiles.offMainThrowing {
             try Data("old".utf8).write(to: oldVerifyTmp)
             try Data().write(to: oldMarkTmp)
@@ -998,8 +1178,10 @@ private final class Locked<Value>: @unchecked Sendable {
         }
         #expect(signOutResult.oldVerify == false)
         #expect(signOutResult.oldMark == false)
-        #expect(signOutResult.freshVerify == false)
-        #expect(signOutResult.freshMark == false)
+        // A fresh temp file may be the extension's write in flight: Sign Out leaves it, and a later
+        // sweep removes it once it is stale.
+        #expect(signOutResult.freshVerify == true)
+        #expect(signOutResult.freshMark == true)
     }
 }
 
@@ -1113,8 +1295,8 @@ private final class Locked<Value>: @unchecked Sendable {
             base.deleteAll(exceptAccountTag: exceptAccountTag)
         }
 
-        func deleteAllTempFiles() {
-            base.deleteAllTempFiles()
+        func deleteAll(exceptAccountTag: String?, olderThanMs: UInt64?) {
+            base.deleteAll(exceptAccountTag: exceptAccountTag, olderThanMs: olderThanMs)
         }
 
         func sweep(accountTag: String, keeping: Set<String>) {
@@ -1888,7 +2070,9 @@ private final class Locked<Value>: @unchecked Sendable {
         }
         #expect(beforeBackfill == nil)
 
-        // Pass 2: the runner backfills the missing verification record without re-adding.
+        // Pass 2, after an update relaunches Plain: the runner backfills the missing verification
+        // record without re-adding.
+        await env.simulateProcessRelaunch(lockDirectory: lockDir)
         await env.runner.runPassAndWait()
 
         let backfilled = await CountdownNSEFiles.offMain {

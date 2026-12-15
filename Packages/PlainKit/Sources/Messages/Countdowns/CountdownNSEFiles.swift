@@ -261,6 +261,12 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
     }
 
     public func deleteAll(exceptAccountTag: String?) {
+        deleteAll(exceptAccountTag: exceptAccountTag, olderThanMs: nil)
+    }
+
+    /// Deletes the records and marks of every account tag but `exceptAccountTag`; with
+    /// `olderThanMs`, only files whose last write is older than that. Stale temp files go too.
+    public func deleteAll(exceptAccountTag: String?, olderThanMs minAgeMs: UInt64?) {
         Self.assertOffMainThread()
         guard let directory else { return }
         let nowMs = Self.currentWallMs()
@@ -274,6 +280,7 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
                 }
                 guard let parsed = Self.parseVerifyFileName(name) else { continue }
                 if let keep = exceptAccountTag, parsed.accountTag == keep { continue }
+                if let minAgeMs, !Self.isOlder(name: name, in: verifyDir, thanMs: minAgeMs, nowMs: nowMs) { continue }
                 Self.removeIfPresent(at: verifyDir.appending(path: name))
             }
         }
@@ -286,20 +293,8 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
                 }
                 guard let parsed = Self.parseMarkFileName(name) else { continue }
                 if let keep = exceptAccountTag, parsed.accountTag == keep { continue }
+                if let minAgeMs, !Self.isOlder(name: name, in: marksDir, thanMs: minAgeMs, nowMs: nowMs) { continue }
                 Self.removeIfPresent(at: marksDir.appending(path: name))
-            }
-        }
-    }
-
-    public func deleteAllTempFiles() {
-        Self.assertOffMainThread()
-        guard let directory else { return }
-        for dir in [Self.verifyDirectoryURL(in: directory), Self.marksDirectoryURL(in: directory)] {
-            guard let entries = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else {
-                continue
-            }
-            for name in entries where Self.isTempFileName(name) {
-                Self.removeIfPresent(at: dir.appending(path: name))
             }
         }
     }
@@ -408,6 +403,11 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
         let nsecMs = nsec > 0 ? UInt64(nsec) / 1_000_000 : 0
         let total = secMs.partialValue.addingReportingOverflow(nsecMs)
         return total.overflow ? UInt64.max : total.partialValue
+    }
+
+    private static func isOlder(name: String, in directory: URL, thanMs minAgeMs: UInt64, nowMs: UInt64) -> Bool {
+        guard let mtimeMs = fileModTimeMs(atPath: directory.appending(path: name).path) else { return false }
+        return (nowMs > mtimeMs ? nowMs - mtimeMs : 0) > minAgeMs
     }
 
     private static func removeStaleTempFileIfEligible(

@@ -2892,8 +2892,13 @@ public enum CountdownChoices {
     /// Minimum age (ms) before a leftover `.tmp.*` file in `nse/verify/` or `nse/marks/` is treated
     /// as orphaned by a crash and deleted during sweep or scoped cleanup: 60 s is far longer than a
     /// single atomic write-and-rename while still reclaiming crashed writes promptly. Sign Out
-    /// deletes every temp file immediately regardless of age.
+    /// uses the same age, so it never unlinks a write the extension has in flight.
     public static let nseTempFileMaxAgeMs: UInt64 = 60_000
+    /// How old another account's NSE record or mark must be before the sweep deletes it. Such files
+    /// are left when the extension writes a mark just after a Sign Out; an account that signed in
+    /// during the sweep writes fresh ones, and a minute is far longer than that race while still
+    /// clearing the leftovers at the next pass.
+    public static let nseForeignFileMinAgeMs: UInt64 = 60_000
 }
 
 /// Result of draining one head entry from `CountdownIntakeJournal` into SQLite.

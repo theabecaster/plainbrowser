@@ -1409,6 +1409,7 @@ extension MessagesEngine {
         s.offered = [:]
         s.dataKeys = nil
         s.lastSettings = nil
+        lastGalleryPinMs = 0
         // The own account's pin: the list this device just signed or found.
         if let pin = try? ContactTrust(firstContact: chain[0]) {
             s.trust[account] = pin
@@ -3408,7 +3409,7 @@ extension MessagesEngine {
             let known = left.settingsKnown.map { Self.settingsJSON($0) }
             var settled = false
             rounds: for _ in 0..<3 {
-                switch await settingsRound(pending: left.settings, known: known, keys: keys, token: token, receiptsOff: false) {
+                switch await settingsRound(pending: left.settings, known: known, keys: keys, token: token, receiptsOff: false, mayEvictPins: false) {
                 case .conflict: continue
                 case .failed(let error) where isSessionEnded(error): return .sessionEnded
                 case .failed(let error) where isUnbound(error): return .unbound
@@ -5754,6 +5755,7 @@ extension MessagesEngine {
                 } catch {}
             }
         }
+        lastGalleryPinMs = 0
         signupTicket = nil
         pendingSwitch = nil
         endNotice = notice

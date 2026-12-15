@@ -58,6 +58,9 @@ public final class MessagesService {
     /// Who is typing now, by conversation id, the first to start first. A conversation nobody
     /// types in has no entry. Never stored, and gone with the connection.
     public private(set) var typing: [String: [Friend]] = [:]
+    /// Bumped, by lowercased conversation id, whenever a chat's messages or gallery pins change:
+    /// an open gallery reads what it has loaded again.
+    public private(set) var galleryRevisions: [String: Int] = [:]
     /// Comments whose Delete Messages is still repeating for want of a definite answer (comment
     /// mentions, design §2.2 step 5): an open or reopened thread keeps them hidden.
     public internal(set) var commentsDeleting: Set<UUID> = []
@@ -115,6 +118,16 @@ public final class MessagesService {
     /// How many times each conversation's messages changed (`messagesCommitted` and
     /// `messagesChanged`), by lowercase id.
     @ObservationIgnored private var messageChanges: [String: Int] = [:]
+    /// Maximum number of removal entries retained per conversation in `galleryRemovals`.
+    nonisolated static let galleryRemovalLogLimit = 256
+    private struct GalleryRemovalEntry {
+        var seq: Int
+        var messages: [UUID]
+    }
+    /// Monotonic removal sequence per lowercased conversation id (`galleryRemoved(in:since:)`).
+    @ObservationIgnored private var galleryRemovalSeq: [String: Int] = [:]
+    /// Bounded per-conversation removal log, ascending by `seq`.
+    @ObservationIgnored private var galleryRemovals: [String: [GalleryRemovalEntry]] = [:]
     /// Lists received so far: a hide set ahead ends only with a list received after it (`settle`).
     @ObservationIgnored private var listGeneration = 0
     /// The change that set each value ahead ("media:" or "mark:" and the id): only it ends it.
@@ -150,7 +163,10 @@ public final class MessagesService {
     func apply(_ event: MessagesBackendEvent) {
         switch event {
         case .account(let state):
-            if account != state { account = state }
+            if account != state {
+                account = state
+                if case .signedOut = state { galleryRemovals.removeAll() }
+            }
         case .connection(let state):
             if connection != state { connection = state }
         case .conversations(let list):
@@ -188,13 +204,31 @@ public final class MessagesService {
             if setupStep != step { setupStep = step }
         case .sessionEnd(let end):
             if sessionEnd != end { sessionEnd = end }
-        case .messagesCommitted(let ids):
+        case .messagesCommitted(let ids, let removedMessages):
             // Mark the committed batch before the network acknowledgement returns (Codex round 46,
-            // item 1); the thread reload still waits for `.messagesChanged`.
-            for id in ids { messageChanges[id.lowercased(), default: 0] += 1 }
+            // item 1); record removed message ids before bumping `galleryRevisions` so open
+            // galleries and their gate see an unsend, delete or link-removing edit right away,
+            // while the thread reload still waits for `.messagesChanged`.
+            recordGalleryRemovals(removedMessages)
+            var bumped = Set<String>()
+            for id in ids {
+                let key = id.lowercased()
+                if bumped.insert(key).inserted {
+                    messageChanges[key, default: 0] += 1
+                    galleryRevisions[key, default: 0] += 1
+                }
+            }
+            for (id, messages) in removedMessages where !messages.isEmpty {
+                let key = id.lowercased()
+                if bumped.insert(key).inserted {
+                    messageChanges[key, default: 0] += 1
+                    galleryRevisions[key, default: 0] += 1
+                }
+            }
         case .messagesChanged(let id):
             messageChanges[id.lowercased(), default: 0] += 1
             threads[id]?.thread?.reload()
+            galleryRevisions[id.lowercased(), default: 0] += 1
         case .transfer(_, let message, let fraction):
             if transfers[message] != fraction { transfers[message] = fraction }
         case .typing(let id, let people):
@@ -578,11 +612,84 @@ public final class MessagesService {
         Task { await backend.loadAttachment(messageID: message.id, index: index, conversationID: message.conversationID) }
     }
 
+    /// Loads an attachment by its message's ids: the gallery's items are not in a loaded thread.
+    public func loadAttachment(messageID: String, index: Int, conversationID: String) {
+        Task { await backend.loadAttachment(messageID: messageID, index: index, conversationID: conversationID) }
+    }
+
+    // MARK: Gallery (docs/research/chat-gallery-design.md)
+
+    public func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) async -> GalleryPage {
+        await backend.galleryPage(tab, conversationID: conversationID, after: cursor, includeHidden: includeHidden)
+    }
+
+    public func galleryPinned(_ tab: GalleryTab, conversationID: String, includeHidden: Bool) async -> [GalleryItem] {
+        await backend.galleryPinned(tab, conversationID: conversationID, includeHidden: includeHidden)
+    }
+
+    /// One item as the store has it now, nil when it is gone: the gallery's gate asks this for
+    /// the item an action names, one message read whatever the gallery has loaded.
+    public func galleryItem(key: String, conversationID: String) async -> GalleryItem? {
+        await backend.galleryItem(key: key, conversationID: conversationID)
+    }
+
+    /// Pins or unpins an item for the user, on every device of the account. The gallery reads
+    /// again once the store has it.
+    public func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool {
+        let stored = await backend.setGalleryPinned(pinned, key: key, conversationID: conversationID)
+        galleryRevisions[conversationID.lowercased(), default: 0] += 1
+        return stored
+    }
+
+    /// Messages known to have been removed (unsent, deleted/discarded, or edited to drop a link)
+    /// in `conversationID` since `cursor` (`nil` reads only the current cursor). O(delta) on main.
+    public func galleryRemoved(in conversationID: String, since cursor: Int?) -> GalleryRemoved {
+        let key = conversationID.lowercased()
+        let current = galleryRemovalSeq[key] ?? 0
+        guard let cursor, cursor < current else {
+            return GalleryRemoved(cursor: current)
+        }
+        guard let log = galleryRemovals[key], let oldest = log.first?.seq else {
+            return GalleryRemoved(cursor: current, overflowed: true)
+        }
+        let overflowed = oldest > cursor + 1
+        var messages = Set<UUID>()
+        for entry in log.reversed() {
+            guard entry.seq > cursor else { break }
+            messages.formUnion(entry.messages)
+        }
+        return GalleryRemoved(cursor: current, messages: messages, overflowed: overflowed)
+    }
+
+    /// Number of entries currently retained in `conversationID`'s removal log (for tests).
+    func galleryRemovalLogCount(for conversationID: String) -> Int {
+        galleryRemovals[conversationID.lowercased()]?.count ?? 0
+    }
+
+    private func recordGalleryRemovals(_ removed: [String: [UUID]]) {
+        for (conversationID, messages) in removed where !messages.isEmpty {
+            let key = conversationID.lowercased()
+            let seq = (galleryRemovalSeq[key] ?? 0) + 1
+            galleryRemovalSeq[key] = seq
+            var log = galleryRemovals[key] ?? []
+            log.append(GalleryRemovalEntry(seq: seq, messages: messages))
+            if log.count > Self.galleryRemovalLogLimit {
+                log.removeFirst(log.count - Self.galleryRemovalLogLimit)
+            }
+            galleryRemovals[key] = log
+        }
+    }
+
     /// Throws `.tooLate` after 2 minutes (`MessagesRules.unsendWindowMs`).
     public func unsend(_ message: MessageItem) async throws {
         if try await backend.unsendOutcome(messageID: message.id, conversationID: message.conversationID) {
             threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
         }
+    }
+
+    /// Undo Send by ids, for a message no thread has loaded (the gallery's).
+    public func unsend(messageID: String, conversationID: String) async throws {
+        try await backend.unsend(messageID: messageID, conversationID: conversationID)
     }
 
     /// Sets this account's reaction on a message; nil removes it. One reaction per person.
@@ -656,7 +763,12 @@ public final class MessagesService {
     /// backend to confirm cancellation or durable deletion before removing the bubble (C6).
     public func deleteLocally(_ message: MessageItem) {
         if let thread = threads[message.conversationID]?.thread, thread.takeUnsaved(message.id) != nil {
-            return thread.dropOptimistic(message.id)
+            thread.dropOptimistic(message.id)
+            if let uuid = UUID(uuidString: message.id) {
+                recordGalleryRemovals([message.conversationID: [uuid]])
+                galleryRevisions[message.conversationID.lowercased(), default: 0] += 1
+            }
+            return
         }
         Task {
             if await backend.deleteLocallyOutcome(messageID: message.id, conversationID: message.conversationID) {
@@ -1397,6 +1509,22 @@ public final class MessagesThread {
         newestPage = page.newestPage
         if !isLoaded { isLoaded = true }
         return true
+    }
+}
+
+/// Messages known to have been removed (unsent, deleted/discarded, or edited to drop a link) in
+/// a conversation since an earlier removal cursor (`MessagesService.galleryRemoved(in:since:)`).
+public struct GalleryRemoved: Equatable, Sendable {
+    public var cursor: Int
+    public var messages: Set<UUID>
+    /// True when removals since the caller's cursor exceeded the bounded removal log so older
+    /// removed message ids were evicted before the caller read them.
+    public var overflowed: Bool
+
+    public init(cursor: Int = 0, messages: Set<UUID> = [], overflowed: Bool = false) {
+        self.cursor = cursor
+        self.messages = messages
+        self.overflowed = overflowed
     }
 }
 

@@ -20,6 +20,7 @@ extension ConversationViewController {
     /// The model moved: the visit catches up (a Hide or Unhide arrived, the last hidden message
     /// went), Hide Again follows, and the history to show comes back.
     func hiddenModelChanged() -> [ChatMessage] {
+        galleryHistoryCache = nil
         let raw = model.messages(in: conversationID)
         // Nothing hidden here, nothing shown or covered before (most chats): as it is.
         // The model may know from its read that the history holds nothing hidden: then only the
@@ -217,6 +218,9 @@ extension ConversationViewController {
         let raw = model.messages(in: conversationID)
         // Those loaded here are the history's own to judge (`coverRehidden`).
         let loaded = Set(raw.lazy.map(\.id))
+        if isViewLoaded {
+            galleryHistoryCache = (loaded: loaded, quoted: Set(raw.lazy.compactMap { $0.quote?.messageID }))
+        }
         let knewHidden = hiddenVisit.hiddenElsewhere
         let covering = hiddenVisit.noteElsewhere(
             items.filter { !loaded.contains($0.id) }.map { ($0.id, $0.isHidden, hides && $0.carriesMedia) }, loadedHere: loaded
@@ -231,6 +235,66 @@ extension ConversationViewController {
         }
         if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hides) }
         updateHiddenHeader(raw)
+    }
+
+    /// Cached ids of messages loaded in this conversation and the message ids they quote; built
+    /// lazily once per history change so incremental gallery notes never scan the whole history.
+    private func currentGalleryHistoryCache() -> (loaded: Set<UUID>, quoted: Set<UUID>) {
+        if let cache = galleryHistoryCache, isViewLoaded { return cache }
+        let raw = model.messages(in: conversationID)
+        let cache = (loaded: Set(raw.lazy.map(\.id)), quoted: Set(raw.lazy.compactMap { $0.quote?.messageID }))
+        if isViewLoaded { galleryHistoryCache = cache }
+        return cache
+    }
+
+    /// Incremental form of `noteGalleryItems`: updates `galleryHidden` and the visit only for
+    /// items added, changed or removed since the last note, so main-thread work is proportional
+    /// to what changed even with Hide Media on over a large gallery.
+    func noteGalleryItems(changed: [(id: UUID, isHidden: Bool, carriesMedia: Bool)], removed: Set<UUID>) {
+        guard !changed.isEmpty || !removed.isEmpty else { return }
+        let hides = hidesMedia
+        for id in removed { galleryHidden.removeValue(forKey: id) }
+        for item in changed {
+            let byChat = hides && item.carriesMedia
+            if item.isHidden || byChat {
+                galleryHidden[item.id] = (marked: item.isHidden, byChat: byChat)
+            } else {
+                galleryHidden.removeValue(forKey: item.id)
+            }
+        }
+        let cache = currentGalleryHistoryCache()
+        let couldAffectShowing = !hiddenVisit.grantedElsewhere.isEmpty && (
+            changed.contains { hiddenVisit.grantedElsewhere.contains($0.id) }
+            || removed.contains { hiddenVisit.grantedElsewhere.contains($0) }
+        )
+        var wasHidden = Set<UUID>()
+        if !cache.quoted.isEmpty {
+            for item in changed where cache.quoted.contains(item.id) && !cache.loaded.contains(item.id) {
+                if hiddenVisit.markedElsewhere.contains(item.id) || hiddenVisit.mediaElsewhere.contains(item.id) {
+                    wasHidden.insert(item.id)
+                }
+            }
+        }
+        let covering = hiddenVisit.noteElsewhereChanges(
+            changed: changed.map { ($0.id, $0.isHidden, hides && $0.carriesMedia) },
+            removed: removed,
+            isLoadedHere: cache.loaded.contains
+        )
+        let affectsOpened = !openedHidden.isEmpty && !openedHidden.isDisjoint(with: covering)
+        let affectsCoveredQuotes = !cache.quoted.isEmpty && !cache.quoted.isDisjoint(with: covering)
+        if affectsOpened || affectsCoveredQuotes {
+            // Quotes of them here read "Hidden message" now, and anything open of them closes.
+            revoke(covering, quoting: covering, animated: isShowing && view.window != nil)
+            measure(shownMessages(), width: columnWidth)
+        } else if !wasHidden.isEmpty, wasHidden.contains(where: { !hiddenVisit.markedElsewhere.contains($0) && !hiddenVisit.mediaElsewhere.contains($0) }) {
+            // One told unhidden whose quote is loaded here: its quotes read again (Codex round 51).
+            measure(shownMessages(), width: columnWidth)
+        }
+        if couldAffectShowing {
+            let raw = model.messages(in: conversationID)
+            if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hides) }
+            updateHiddenHeader(raw)
+        }
     }
 
     /// Hide: covered at once, here and on the account's other devices. No ask: covering never

@@ -767,7 +767,8 @@ extension MessagesEngine {
             let known = serverAt != 0
             let at = known ? serverAt : now
             // Marked sent only with everything that follows from the answer, in one transaction.
-            guard await store.attempt("messages.settleSent", { db -> Void in
+            guard let removedEdit = await store.attempt("messages.settleSent", { db -> ID16? in
+                var removedLinkClient: ID16?
                 let message = try item.message(in: db)
                 if let message, item.kind == .message {
                     if item.content.audience == .account, let to = item.content.toAccount.flatMap(ID16.init(uuidString:)) {
@@ -808,9 +809,14 @@ extension MessagesEngine {
                 // An edit from another phone of the account that came in meanwhile with a lower
                 // place set its words: this one is newer, and its words come back (sync minors).
                 if let message, item.kind == .edit, seq > 0 {
-                    let effect = try db.int("SELECT last_effect_seq FROM message WHERE id = ? AND state != ?", [message, StoredMessageState.unsent.rawValue])
+                    let existing = try Row.fetchOne(
+                        db, sql: "SELECT last_effect_seq, body, client_id FROM message WHERE id = ? AND state != ?",
+                        arguments: [message, StoredMessageState.unsent.rawValue]
+                    )
+                    let effect: Int64? = existing?["last_effect_seq"]
                     if let effect, item.content.audience != .account, Int64(seq) > effect, try !Self.laterOwnEdit(message: message, after: item.createdAt, in: db),
                        case .editText(_, let text)? = try? Body.parse(item.content.body) {
+                        let oldBody: String? = existing?["body"]
                         // The ranges keep the version they were checked at when the edit was made: the
                         // edit's own (a remote edit since may have replaced the row's). Without it (an
                         // edit queued before the field existed: only unreleased builds of this branch
@@ -827,6 +833,9 @@ extension MessagesEngine {
                                 message,
                             ]
                         )
+                        if Self.editRemovedLink(from: oldBody, to: text), let client = ID16(blob: existing?["client_id"] as Data?) {
+                            removedLinkClient = client
+                        }
                     } else {
                         try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(seq), message])
                     }
@@ -887,7 +896,14 @@ extension MessagesEngine {
                     )
                 }
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
-            }) != nil else { return false }
+                return removedLinkClient
+            }) else { return false }
+            if let removed = removedEdit {
+                emit(.messagesCommitted(
+                    conversationIDs: [item.conversation.uuidString],
+                    removedMessages: Self.removedMessageUUIDs([item.conversation: [removed]])
+                ))
+            }
             // The first message of a new DM is the request the other side sees.
         case .retry(let after):
             let age = Double(now - min(now, item.createdAt)) / 1000

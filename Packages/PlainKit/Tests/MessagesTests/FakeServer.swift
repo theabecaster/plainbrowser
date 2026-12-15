@@ -207,6 +207,8 @@ actor FakeServer: MessagesTransport {
     private var forgotten: [String: Set<Data>] = [:]
     private var historyFloors: [String: UInt64] = [:]
     private var settingsHistory: [String: [Data]] = [:]
+    /// Settings writes answered 409 (a stale base), by account name: a conflict test's proof.
+    private(set) var settingsConflicts: [String: Int] = [:]
     /// Every list each account published, in order (api §4 `devices/history`), by account name.
     private var lists: [String: [[String: Any]]] = [:]
     /// Account keys a replacement retired: as the server (devices.go), a retired key signs
@@ -244,7 +246,7 @@ actor FakeServer: MessagesTransport {
     var rawAnswers: [String: Data] = [:]
     func answerRaw(_ path: String, _ body: Data) { rawAnswers[path] = body }
     var timeouts: [String: Int] = [:]
-    /// Requests whose path contains the key are applied, then their answer is lost.
+    /// Requests whose method and path contain the key are applied, then their answer is lost.
     var lostAnswers: [String: Int] = [:]
     /// Requests whose method and path contain the key answer this status with this error code, this many times.
     var refusals: [String: (count: Int, status: Int, code: String)] = [:]
@@ -813,7 +815,7 @@ actor FakeServer: MessagesTransport {
             lies[key] = nil
             return respond(request, lieStatus, ["error": lieCode, "message": lieCode])
         }
-        for (key, left) in lostAnswers where left > 0 && path.contains(key) {
+        for (key, left) in lostAnswers where left > 0 && "\(method) \(path)".contains(key) {
             lostAnswers[key] = left - 1
             throw URLError(.timedOut)
         }
@@ -1155,6 +1157,7 @@ actor FakeServer: MessagesTransport {
             let current = settings[session.name]?.revision ?? 0
             guard base == current else {
                 if base + 1 == current, settings[session.name]?.blob == blob { return (200, ["revision": current]) }
+                settingsConflicts[session.name, default: 0] += 1
                 return (409, ["error": "revision_conflict", "message": "", "revision": current])
             }
             if let old = settings[session.name] { settingsHistory[session.name, default: []].append(old.blob) }

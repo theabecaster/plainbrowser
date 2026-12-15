@@ -582,6 +582,7 @@ extension MessagesEngine {
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                     if Int64(fields.seq) > (message["last_effect_seq"] as Int64),
                        try !Self.laterOwnEdit(message: id, after: header.senderTs, in: db) {
+                        let oldBody = message["body"] as String?
                         try db.execute(
                             sql: "UPDATE message SET body = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
                             arguments: [
@@ -589,6 +590,9 @@ extension MessagesEngine {
                                 try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, version: header.membershipVersion, in: db), id,
                             ]
                         )
+                        if Self.editRemovedLink(from: oldBody, to: text) {
+                            result.removed[fields.conversationID, default: []].append(targetClient)
+                        }
                         result.changed = true
                     } else {
                         try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(fields.seq), id])
@@ -605,9 +609,10 @@ extension MessagesEngine {
                 else { return result }
                 // A text edit below one already applied changes no text and still counts (S6.6).
                 if Int64(fields.seq) > (message["last_effect_seq"] as Int64) {
+                    let oldBody = message["body"] as String?
                     try db.execute(
                         sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, ?)",
-                        arguments: [id, count, message["body"] as String?, Int64(header.senderTs), Int64(fields.seq)]
+                        arguments: [id, count, oldBody, Int64(header.senderTs), Int64(fields.seq)]
                     )
                     // The new text's ranges replace the old (none sent: none, design §4.1).
                     try db.execute(
@@ -617,6 +622,9 @@ extension MessagesEngine {
                             try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, version: header.membershipVersion, in: db), id,
                         ]
                     )
+                    if Self.editRemovedLink(from: oldBody, to: text) {
+                        result.removed[fields.conversationID, default: []].append(targetClient)
+                    }
                 } else {
                     try db.execute(sql: "UPDATE message SET edit_count = edit_count + 1 WHERE id = ?", arguments: [id])
                 }
@@ -694,12 +702,14 @@ extension MessagesEngine {
                 }
                 let sentAt = UInt64(message["sent_at"] as Int64)
                 guard header.senderTs - min(header.senderTs, sentAt) <= MessagesRules.unsendAcceptWindowMs else { return result }
+                let wasUnsent = (message["state"] as Int64) == StoredMessageState.unsent.rawValue
                 // Its words leave the account's history log too (§4.3a).
                 result.forget.append(ForgetTarget(
                     conversation: fields.conversationID, seq: (message["seq"] as Int64?).map { UInt64($0) }, author: fields.senderAccount,
                     device: (message["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: targetClient
                 ))
                 try Self.eraseMessage(message["id"], in: db)
+                if !wasUnsent { result.removed[fields.conversationID, default: []].append(targetClient) }
                 result.erased = true
                 try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                 try Self.recountUnread(conversationID, in: db)
@@ -893,7 +903,10 @@ extension MessagesEngine {
                     }
                 case .deleteConversation(let target, let throughSeq):
                     if let id = try db.conversationRowID(target) {
-                        result.forget += try Self.applyClear(id, server: target, through: throughSeq, in: db)
+                        let cleared = try Self.applyClear(id, server: target, through: throughSeq, in: db)
+                        result.forget += cleared
+                        let removed = cleared.filter { $0.seq != nil }.map(\.client)
+                        if !removed.isEmpty { result.removed[target, default: []] += removed }
                         result.erased = true
                     }
                 case .markUnread(let target, let unread):
@@ -927,7 +940,7 @@ extension MessagesEngine {
             if case .sync(.deleteConversation(let target, _)) = body, target != fields.conversationID {
                 committed.append(target.uuidString)
             }
-            emit(.messagesCommitted(conversationIDs: committed))
+            emit(.messagesCommitted(conversationIDs: committed, removedMessages: Self.removedMessageUUIDs(result.removed)))
             if let hook = applyAfterCommit { await hook() }
         }
 
@@ -1187,8 +1200,35 @@ extension MessagesEngine {
         var ownName: String?
         /// The DM's other member, whose message ended this account's wait for their accept.
         var acceptedBy: ID16?
+        /// Message ids removed (unsent, cleared, or edited to drop a link), per conversation.
+        var removed: [ID16: [ID16]] = [:]
         /// True when this apply stored a `countdown` row or a `countdown_event` row.
         var countdownTouched = false
+    }
+
+    /// Converts per-conversation removed `ID16` message ids to `[String: [UUID]]` off the main
+    /// thread for `.messagesCommitted`.
+    nonisolated static func removedMessageUUIDs(_ removed: [ID16: [ID16]]) -> [String: [UUID]] {
+        var out: [String: [UUID]] = [:]
+        for (conversation, clients) in removed {
+            let ids = clients.compactMap { UUID(uuidString: $0.uuidString) }
+            if !ids.isEmpty { out[conversation.uuidString] = ids }
+        }
+        return out
+    }
+
+    /// Whether changing a message's text from `oldBody` to `newBody` removed any web address that
+    /// could have been indexed in the gallery's Links tab.
+    nonisolated static func editRemovedLink(from oldBody: String?, to newBody: String?) -> Bool {
+        guard let oldBody, !oldBody.isEmpty else { return false }
+        let oldLinks = Set(MessageMentions.links(in: oldBody).map(\.url.absoluteString))
+        guard !oldLinks.isEmpty else { return false }
+        let newLinks: Set<String> = if let newBody, !newBody.isEmpty {
+            Set(MessageMentions.links(in: newBody).map(\.url.absoluteString))
+        } else {
+            []
+        }
+        return !oldLinks.isSubset(of: newLinks)
     }
 
     /// A conversation's time in the list, and its order there (docs/state-rules.md, "Messages:
@@ -1335,6 +1375,7 @@ extension MessagesEngine {
         // The deleted words leave this device's log uploads and the server's copy too.
         let forget = try forgetTargets(id, server: server, through: through, in: db)
         try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
+        try unpinCleared(id, server: server, through: through, in: db)
         try retireDeletions(server, through: through, in: db)
         // The group's name and photo given up to there go, whether or not the chat itself
         // stays (a newer message, or something unsent here, keeps the chat; a name or photo

@@ -199,11 +199,11 @@ extension MessagesEngine {
             // The server took the commit: sends see it at once, as before. A failed write drops
             // the cache back to the stored chain, and the commit's own queue row moves it.
             if decision == .reseal { s.chains[conversation] = moved }
-            let title: String?
-            do { title = try await writeStore.write("messages.changeGroup") { db -> String? in
+            let outcome: (title: String?, removed: [ID16])
+            do { outcome = try await writeStore.write("messages.changeGroup") { db -> (title: String?, removed: [ID16]) in
                 if decision == .reseal { try self.saveChain(moved, in: db, nowMs: now, own: account, keys: keys, sessionKey: sessionKey) }
-                guard let row = try db.conversationRowID(conversation) else { return nil }
-                guard left else { return try String.fetchOne(db, sql: "SELECT title FROM conversation WHERE id = ?", arguments: [row]) }
+                guard let row = try db.conversationRowID(conversation) else { return (nil, []) }
+                guard left else { return (try String.fetchOne(db, sql: "SELECT title FROM conversation WHERE id = ?", arguments: [row]), []) }
                 if decision != .reseal, let leaveAccountTag, !leaveAccountTag.isEmpty {
                     try CountdownActionStore.recordChatLeaveSeen(
                         accountTag: leaveAccountTag,
@@ -217,16 +217,19 @@ extension MessagesEngine {
                 try Self.clearConversation(row, in: db)
                 try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ?", arguments: [row])
                 try Self.noteForget(forget, keys: keys, in: db)
-                return nil
+                return (nil, forget.map(\.client))
             } } catch {
                 if s.live { s.chains[conversation] = nil }
                 throw surfaced(error)
             }
             try s.checkLive()
+            if left, !outcome.removed.isEmpty {
+                emit(.messagesCommitted(conversationIDs: [conversationID], removedMessages: Self.removedMessageUUIDs([conversation: outcome.removed])))
+            }
             // People just added see the group's name, not a list of handles (M25): it goes to
             // them, like the photo, when this add comes back in the queue (`handleCommit`), so a
             // name another member gave just before the add is the one they get.
-            _ = title
+            _ = outcome.title
             // And this account's name and photo (the commit's own row does it on the other
             // devices, `handleCommit`).
             if op == .add, decision == .reseal { await resendProfile(to: conversation) }

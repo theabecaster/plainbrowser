@@ -181,6 +181,20 @@ struct HiddenVoiceOverTests {
         #expect(heard.posts.allSatisfy { $0.1 === word }, "nothing else is announced")
     }
 
+    @Test func aDoubleTapOnTheUsersOwnCoverShowsIt() async throws {
+        let (controller, window, _) = try await open()
+        defer { withExtendedLifetime(window) {} }
+        controller.hiddenVisit.confirm()
+        let cover = try #require(covered(controller).first { $0.message?.isOwn == true }, "a covered own message in the fixture")
+        let id = try #require(cover.message?.id)
+        let bubble = try #require(cover.focusView)
+        let point = cover.accessibilityActivationPoint
+        let bubbleFrame = UIAccessibility.convertToScreenCoordinates(bubble.bounds, in: bubble)
+        #expect(bubbleFrame.contains(point), "activation point \(point) lies inside bubble \(bubbleFrame)")
+        #expect(cover.accessibilityActivate())
+        try await until("the message shows") { cell(id, in: controller)?.message?.isCovered == false }
+    }
+
     /// VoiceOver may keep a shown message's actions: after Hide Again none of them runs.
     @Test func aShownMessagesActionsDoNothingOnceItIsCovered() async throws {
         let (controller, window, _) = try await open()

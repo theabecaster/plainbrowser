@@ -788,7 +788,7 @@ without asking. Messages that are not hidden behave exactly as before.
 | Unhide (a hidden message's menu, `eye`) | A marked message outside Hide Media's reach. Always asks, then removes the mark on every device of the account | A message hidden only by Hide Media |
 | A cover's menu | Show All, Unhide (marked), then Retry, Delete or Undo Send as the message allows | Reactions, Reply, Copy, Save, Open, Copy Link, Edit, Report, Block |
 | Hide Again (the header's trailing word, in Show All's place) | Anything hidden shows. Covers every one at once and ends the visit: the next show asks. The word crossfades in place with Show All (`Motion.crossfadeDuration`) | Otherwise. A chat left with no hidden message, or with none showing, closes by itself |
-| Hide Media (Info, under Mute; a switch) | Always. On: covers at once, no ask. Off: always asks; an answer after the sheet closed or the app went to the background is dropped | A switch in Settings |
+| Hide Media (Info, under Mute; a switch, no line under it) | Always. On: covers at once, no ask. Off: always asks; an answer after the sheet closed or the app went to the background is dropped | A switch in Settings; a footer |
 | The chat list's line for a hidden last message | "Hidden message" for a marked one; "Photo", "Video", "File" or "Link" in a Hide Media chat (no count). After a Hide on this device, until the published list and the open chat show it (checked every `messagesHiddenAheadSeconds`), the line is empty; a Hide the store did not take stays covered | Text, a caption, a count, a file's name, a card's title; search finds only what the line says |
 | A notification in a Hide Media chat | "Photo", "Video", "File" or "Link", no picture attached. Every row is judged again just before it shows: a media row made before Hide Media went on falls back to "New message". A delivered row that shows what its chat hides now (a media row from before Hide Media, a message from before its Hide, here or synced) goes at the next sweep: when Plain sees the change, when it becomes active, and at every run of the extension. A push of a marked message says "Hidden message" (the sender's name stays), whether it was hidden before the push or while it was being opened (then "New message"). An unsend in a chat with Hide Media or a hidden message removes its row without rebuilding it from the previous message, also when the change lands during the unsend | A picture, a caption, a count |
 | Report | Hidden messages are left out: never a choice, never among the nearby messages sent with a report; one hidden while the sheet is open leaves it (a Hide made on this device at once), Send judges again, and the store leaves hidden messages out of what goes whatever the sheet held. Unhide one first to report it | Their text, caption, file name, card or edits in the sheet |
@@ -894,6 +894,35 @@ Code: `MentionSuggestions`, `ChatComposerView+Mentions`, `ComposerMentionList`, 
 
 Signposts: `messages.mention.suggest` (interval), `messages.mention.pick`, `messages.mention.open`
 (events).
+
+### Messages: a chat's Info and its gallery (2026-12-10, chat-gallery lane)
+
+Rules: docs/research/chat-gallery-design.md. Code: `ChatInfoViewController`, `ChatInfoRows`,
+`ChatGalleryRules`, `MessagesEngine+Gallery`.
+
+| What | Shows when | Never |
+|---|---|---|
+| Info (a tap on the header's picture or name) | Every chat, DM or group, every state | |
+| The bar's ••• (opposite Done) | A chat: Report…, Block (a DM), then Leave Group (a group, where groups can change) or Delete Conversation (a DM), red and last, with their confirmations | |
+| A group's Group Name row and Members row | A group (the name: any current member); Members opens every member, Add People (admins) and Remove (admins, by a swipe or a hold) | A DM |
+| Mute, Hide Media | Always, with no line under them | A footer explaining Hide Media |
+| The tabs (Media, Links, Files) | Always; under the sheet's bar once the list scrolls past them | A count or a badge |
+| A tab's items | Everything of its kind the chat would show: pinned first ("Pinned"), then by month, newest first; a page at a time | Unsent, deleted or cleared messages; notices |
+| Empty tab | Its symbol and one line: "No photos or videos", "No links", "No files" | In a Hide Media chat before Show All |
+| An item the chat's visit covers (marked, or Hide Media and it carries media; not shown in this visit) | Absent | A blurred or covered tile, a count, a name; a decode or prefetch |
+| Show All row (`eye.slash`, Show All) | At the top of a tab while something loaded in it is covered, or while Hide Media is on; it fills the tab when nothing shows. Show All shows what is loaded at the tap (the chat's history and the gallery's items), asking once per visit; pages read later come covered | A count, a picture, an empty line |
+| Hide Media on with some of the chat's media shown (a tap on a cover, or Show All before a new arrival) | The shown items are listed; the Show All row stays above them (lead, 2026-12-10) | The row hidden while something of the chat is still covered or Show All has not run |
+| An item's menu (a hold) | Pin or Unpin, Show in Chat, then Save (media here), Copy Link (links), Share (here), Undo Send (own, in its 2 minutes) | Delete (the chat's menu has none for a delivered message) |
+| The pin's mark | On a pinned tile (top-trailing, on a scrim) and row (trailing) | |
+| A tap | Media: the viewer, paging the gallery's order; not here: the download. Link: Info closes and the chat opens it as its bubble does (a card: Post View; else a tab). File: Quick Look; not here: the download | |
+| An action on an item (a tap, the menu's, Save, the viewer's Save and Share) | Through one gate: at once on the item as listed when Info has the chat as it is; while a change it has not taken in, or a read again, is due, the gate reads that one item from the model (its message alone, off the main thread, so the wait never grows with what is loaded; signpost `messages.gallery.gateHold`) and runs the action on it as it is now; a change the model publishes during that read reads it again (three at most, then refused). Gone, covered, or Info closed by then: nothing happens (review code-10, code-11, lead) | An action on an item already unsent, deleted or covered |
+| Share's sheet | Anchored to the item's cell where it is when the sheet opens (brought on screen if it scrolled away); its row gone, nothing opens | An anchor taken when the menu opened |
+| The chat going while Info shows it (deleted, left) | One teardown: the hold menu, what is open over Info, every decode and page read, the held actions; the list empties (independent review 7) | Anything of the chat still open, decoding or acting |
+
+Signposts: `messages.gallery.open`, `messages.gallery.page`, `messages.gallery.decode`,
+`messages.gallery.scroll`, `messages.gallery.links` (intervals); `messages.gallery.tab`,
+`messages.gallery.pin`, `messages.gallery.unpin`, `messages.gallery.openItem`,
+`messages.gallery.showInChat`, `messages.gallery.showAll` (events).
 
 ### Messages: group photos (2026-12-09, group-photo lane)
 

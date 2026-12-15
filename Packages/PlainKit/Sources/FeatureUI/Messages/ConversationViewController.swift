@@ -352,6 +352,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var measureQueuedForTests: Bool { measureQueued }
     /// Tests: counts changes of what rows are laid out for (width, text size).
     var layoutEpochForTests: Int { layoutEpoch }
+    /// Tests: whether an earlier-page search (`findEarlier`) is currently running.
+    var isSearchingForTests: Bool { searching > 0 }
     /// Tests: diagnostic lines recorded each time `checkFollow(_:)` counts a break.
     private(set) var followBreakLogForTests: [String] = []
     /// Tests: typing-bubble animations on this screen run immediately without UIKit animations,
@@ -456,8 +458,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// in `hiddenState`, which others read, and voids the measures under way (`inputsVersion`).
     var hiddenVisit = HiddenVisit() {
         didSet {
-            guard hiddenVisit != oldValue else { return }
-            inputsVersion &+= 1
+            if hiddenVisit != oldValue { inputsVersion &+= 1 }
             hiddenState.record(hiddenVisit, hidesMedia: hidesMedia, end: endingVisit)
         }
     }
@@ -467,6 +468,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The hidden items the chat's gallery last told it has loaded (`noteGalleryItems`), and how
     /// each was hidden: what a Show All from there may show when its ask is answered.
     var galleryHidden: [UUID: (marked: Bool, byChat: Bool)] = [:]
+    /// Cached message and quote ids of the loaded history, invalidated on every model change,
+    /// so incremental gallery notes judge `loadedHere` and quote impact via O(1) lookups instead
+    /// of building `Set(model.messages(in:))` on every landing.
+    var galleryHistoryCache: (loaded: Set<UUID>, quoted: Set<UUID>)?
     /// Why the visit is ending, while `endHiddenVisit` ends it.
     var endingVisit: HiddenVisitState.End?
     /// The device's owner is being asked: a second tap waits for that answer.
@@ -3477,6 +3482,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             Task { [weak self] in
                 guard let self else { return Signposts.signposter.endInterval(Signposts.messagesLoadEarlier, interval) }
                 await self.model.loadEarlier(in: self.conversationID)
+                self.galleryHistoryCache = nil
                 self.loadingEarlier = false
                 // The page's rows show once measured (`apply` ends the interval then); a page that
                 // brought nothing, or whose rows are already in, ends it now.
@@ -3642,6 +3648,53 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
+    /// The gallery's Show in Chat (chat-gallery design §6.1): the message comes on screen, earlier
+    /// pages read until it is there, and flashes. `then` runs once it is in the history.
+    /// `finally` runs once whatever happened (found, gone, or a search already under way).
+    func reveal(fromGallery message: UUID, flash: Bool = true, then: (() -> Void)? = nil, finally: (() -> Void)? = nil) {
+        if indexByMessage[message] != nil {
+            scroll(to: message, flash: flash)
+            then?()
+            finally?()
+            return
+        }
+        // In the history but not laid out yet (its rows are being measured): the jump waits
+        // for them, as a found quote's does (review, indep-5).
+        if model.messages(in: conversationID).contains(where: { $0.id == message }) {
+            intents += 1
+            pending = .jump(message, flash: flash)
+            then?()
+            finally?()
+            return
+        }
+        findEarlier(pages: .max, flash: flash, where: { $0.id == message }) { [weak self] in
+            defer { finally?() }
+            guard let self else { return }
+            self.host?.conversation(self, say: MessagesWording.originalGone)
+        } found: {
+            then?()
+            finally?()
+        } superseded: {
+            finally?()
+        }
+    }
+
+    /// An address from the gallery, as its tap in the bubble opens it: a post card's Post View out
+    /// of its card (on screen first), any other link in a tab, through `opener` captured at the tap.
+    func open(fromGallery link: ChatGalleryLink, message id: UUID, opener: MessagesLateOpener, finally: (() -> Void)? = nil) {
+        guard link.isCard else {
+            opener.openLink(link.url)
+            finally?()
+            return
+        }
+        reveal(fromGallery: id, flash: false, then: { [weak self] in
+            // Covered while earlier pages came in (a Hide, the visit's end): nothing opens.
+            guard let self, let message = self.message(id), !self.hiddenState.isCovered(message), let card = message.card else { return }
+            self.noteOpened(message)
+            opener.openPost(MessagesPost(conversation: self.conversationID, message: message.id, card: card))
+        }, finally: finally)
+    }
+
     /// A quote of a message older than what is loaded: earlier pages come in until it is there
     /// (a bounded number), then the view goes to it as for any quote.
     private func findEarlier(_ message: UUID) {
@@ -3653,7 +3706,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// Earlier pages come in until a message `matches` (at most `pages` of them), then the view
     /// goes to it; `notFound` when the history ends first.
-    private func findEarlier(pages: Int, flash: Bool, where matches: @escaping (ChatMessage) -> Bool, notFound: @escaping () -> Void) {
+    private func findEarlier(
+        pages: Int, flash: Bool, where matches: @escaping (ChatMessage) -> Bool, notFound: @escaping () -> Void, found foundThen: (() -> Void)? = nil,
+        superseded supersededThen: (() -> Void)? = nil
+    ) {
         // This tap is the newest wish: a search still under way stops at its next step, and a move
         // still waiting for its rows (an older quote found, a grid) gives way.
         intents += 1
@@ -3663,7 +3719,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         searching += 1
         search = Task { [weak self] in
             await previous?.value
-            guard let self else { return }
+            guard let self else { supersededThen?(); return }
             defer { self.searching -= 1 }
             // The person scrolled, sent or jumped since the tap (or tapped another quote): that is
             // where they are now. The search stops reading pages then, and neither jumps nor says
@@ -3671,20 +3727,23 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             var superseded: Bool { self.intents != intentsAtTap }
             // A page the scroll asked for is still being read: this search reads after it.
             while self.loadingEarlier, !superseded { try? await Task.sleep(for: FixedChoices.messagesSearchWaitStep) }
-            guard !superseded else { return }
+            guard !superseded else { supersededThen?(); return }
             self.loadingEarlier = true
             // What is loaded first (an older search's pages may hold it), then a page at a time.
             var found = self.shownMessages().last(where: matches)?.id
-            for _ in 0..<pages where found == nil {
+            for _ in 0..<pages {
+                if found != nil { break }
                 guard !superseded, self.model.hasEarlier(in: self.conversationID) else { break }
                 await self.model.loadEarlier(in: self.conversationID)
+                self.galleryHistoryCache = nil
                 found = self.shownMessages().last(where: matches)?.id
             }
             self.loadingEarlier = false
-            guard !superseded else { return }
+            guard !superseded else { supersededThen?(); return }
             guard let found else { return notFound() }
             // The rows are measured off the main thread: the jump lands once they are in.
             if self.indexByMessage[found] != nil { self.scroll(to: found, flash: flash) } else { self.pending = .jump(found, flash: flash) }
+            foundThen?()
         }
     }
 
@@ -4614,6 +4673,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func openStackForTests(_ id: UUID) { openStack(id) }
     func openViewerForTests(message: ChatMessage, index: Int) { openViewer(message: message, index: index) }
     func jumpForTests(to message: UUID) { scroll(to: message, flash: false) }
+    func findEarlierForTests(_ message: UUID) { findEarlier(message) }
     /// A message's menu open: the rows wait under it, as from a press.
     func holdRowsForTests() { menuPhase = .shown }
     func toggleEditsForTests(_ id: UUID) {

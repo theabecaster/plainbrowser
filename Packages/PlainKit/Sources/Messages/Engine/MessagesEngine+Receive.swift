@@ -649,15 +649,19 @@ extension MessagesEngine {
                 var notified = Set<ID16>()
                 if !results.isEmpty {
                     var committed = Set<String>()
-                    for (prepared, _, conversation, _, _) in results {
+                    var removed: [ID16: [ID16]] = [:]
+                    for (prepared, result, conversation, _, _) in results {
                         notified.insert(conversation)
                         committed.insert(conversation.uuidString)
                         if case .sync(.deleteConversation(let target, _)) = prepared.body {
                             notified.insert(target)
                             committed.insert(target.uuidString)
                         }
+                        for (cid, ids) in result.removed {
+                            removed[cid, default: []].append(contentsOf: ids)
+                        }
                     }
-                    emit(.messagesCommitted(conversationIDs: Array(committed)))
+                    emit(.messagesCommitted(conversationIDs: Array(committed), removedMessages: Self.removedMessageUUIDs(removed)))
                 }
                 for (prepared, result, conversation, sender, endTyping) in results {
                     batchTouched.insert(conversation)
@@ -994,6 +998,12 @@ extension MessagesEngine {
                 }
                 try self.commitQueue(r.q, in: db)
                 return forget
+            }
+            if !forget.isEmpty {
+                emit(.messagesCommitted(
+                    conversationIDs: [r.conversationID.uuidString],
+                    removedMessages: Self.removedMessageUUIDs([r.conversationID: forget.map(\.client)])
+                ))
             }
             guard s.live else { return nil }
             if !forget.isEmpty { Task { await self.flushHistory() } }

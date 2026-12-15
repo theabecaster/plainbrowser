@@ -310,6 +310,7 @@ struct Pair {
     let conversation: String
     let sleeps: Sleeps
     let clock: TestClock
+    let sleep: @Sendable (TimeInterval) async -> Void
 
     static let base = URL(string: "https://fake.invalid")!
 
@@ -339,7 +340,7 @@ struct Pair {
         }
         let friend = try await ana.engine.lookUp(handle: "ben")
         let conversation = try await ana.engine.openConversation(withAccount: friend.id)
-        return Pair(server: server, ana: ana, ben: ben, conversation: conversation, sleeps: sleeps, clock: clock)
+        return Pair(server: server, ana: ana, ben: ben, conversation: conversation, sleeps: sleeps, clock: clock, sleep: sleep)
     }
 
     /// What a stalled test needs to see.

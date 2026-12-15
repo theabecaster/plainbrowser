@@ -97,7 +97,7 @@ import Testing
     /// one, so the record is not rewritten on every pass; a new photo is a change.
     @Test func photoMatchesByIdOnly() {
         let ctx = Self.context(always: true, whenUnlocked: false)
-        let computed = CountdownEffects.computeRecord(Self.fold(photo: .init(id: "abc", source: URL(fileURLWithPath: "/tmp/x.jpg"))), ctx, rev: 1)
+        let computed = CountdownEffects.computeRecord(Self.fold(photo: .init(id: "abc", source: "/tmp/x.jpg")), ctx, rev: 1)
         let readBack = CountdownEffects.computeRecord(Self.fold(photo: .init(id: "abc")), ctx, rev: 2)
         #expect(computed.matchesIgnoringRev(readBack))
         let changed = CountdownEffects.computeRecord(Self.fold(photo: .init(id: "new")), ctx, rev: 2)
@@ -178,7 +178,7 @@ import Testing
         let store = SystemCountdownRecordStore(url: url)
         let photos = try #require(store.photosURL)
         let first = try Self.sourcePhoto(in: dir, name: "first")
-        try await store.write(revCounter: 1, records: ["k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "one", source: first))])
+        try await store.write(revCounter: 1, records: ["k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "one", source: first.path))])
         let thumb = try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: "one"))
         #expect(FileManager.default.fileExists(atPath: thumb.path))
         let source = try #require(CGImageSourceCreateWithURL(thumb as CFURL, nil))
@@ -187,7 +187,7 @@ import Testing
         #expect(props[kCGImagePropertyPixelHeight] as? Int == 120)
 
         let second = try Self.sourcePhoto(in: dir, name: "second")
-        try await store.write(revCounter: 2, records: ["k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "two", source: second))])
+        try await store.write(revCounter: 2, records: ["k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "two", source: second.path))])
         #expect(!FileManager.default.fileExists(atPath: thumb.path))
         #expect(FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: "two")).path))
     }
@@ -199,10 +199,10 @@ import Testing
         let photos = try #require(store.photosURL)
         let src = try Self.sourcePhoto(in: dir, name: "p")
         try await store.write(revCounter: 1, records: [
-            "k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "one", source: src)),
-            "k2": Self.content(tag: "tagA", key: "k2", photo: .init(id: "two", source: src)),
+            "k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "one", source: src.path)),
+            "k2": Self.content(tag: "tagA", key: "k2", photo: .init(id: "two", source: src.path)),
         ])
-        try await store.write(revCounter: 2, records: ["k2": Self.content(tag: "tagA", key: "k2", photo: .init(id: "two", source: src))])
+        try await store.write(revCounter: 2, records: ["k2": Self.content(tag: "tagA", key: "k2", photo: .init(id: "two", source: src.path))])
         #expect(!FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: "one")).path))
         #expect(FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: "two")).path))
         try await store.write(revCounter: 3, records: [:])
@@ -218,8 +218,8 @@ import Testing
         let photos = try #require(store.photosURL)
         let src = try Self.sourcePhoto(in: dir, name: "p")
         try await store.write(revCounter: 1, records: [
-            "k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "one", source: src)),
-            "k2": Self.content(tag: "tagB", key: "k2", photo: .init(id: "two", source: src)),
+            "k1": Self.content(tag: "tagA", key: "k1", photo: .init(id: "one", source: src.path)),
+            "k2": Self.content(tag: "tagB", key: "k2", photo: .init(id: "two", source: src.path)),
         ])
         try await store.removeRecordsForSignOut(signOutTag: "tagA", keepingAccountTag: "tagB")
         #expect(!FileManager.default.fileExists(atPath: photos.appending(path: "tagA").path))

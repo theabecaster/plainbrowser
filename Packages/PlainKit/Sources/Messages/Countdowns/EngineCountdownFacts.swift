@@ -228,7 +228,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         var foldsByKey = storeResult.foldsByKey
         for (key, fold) in foldsByKey {
             if let file = engineCtx.photos[fold.senderAccountID.lowercased()] {
-                foldsByKey[key]?.senderPhoto = CountdownPhotoRef(id: file.id, source: file.url)
+                foldsByKey[key]?.senderPhoto = CountdownPhotoRef(id: file.id, source: file.url.path)
             }
         }
         if !storeResult.shortLabelRequests.isEmpty {

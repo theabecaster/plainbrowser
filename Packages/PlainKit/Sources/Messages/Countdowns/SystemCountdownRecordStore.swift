@@ -672,7 +672,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             else { continue }
             keep.insert(CountdownCardPhotoName(accountTag: content.accountTag, photo: photo.id))
             if !FileManager.default.fileExists(atPath: file.path), let source = photo.source {
-                CountdownCardThumbnail.write(from: source, to: file)
+                CountdownCardThumbnail.write(from: URL(fileURLWithPath: source), to: file)
             }
         }
         CountdownCardPhotos.prune(in: photosURL, keeping: keep)

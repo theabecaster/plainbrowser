@@ -172,14 +172,14 @@ public struct CountdownRecordContent: Hashable, Sendable {
 }
 
 /// A card photo's source: `id` names the photo (its SHA-256, hex, as `ProfilePhotoFile.id`) and
-/// `source` is where this phone holds it, for the record writer to make the card's thumbnail.
+/// `source` is the path of the file where this phone holds it, for the record writer to make the card's thumbnail.
 /// Equal by `id` only: a record read back from the App Group has no source, and the same photo
 /// must not look changed (that would rewrite the record on every pass).
 public struct CountdownPhotoRef: Hashable, Sendable {
     public var id: String
-    public var source: URL?
+    public var source: String?
 
-    public init(id: String, source: URL? = nil) {
+    public init(id: String, source: String? = nil) {
         self.id = id
         self.source = source
     }

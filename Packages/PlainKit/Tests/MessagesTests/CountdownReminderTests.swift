@@ -299,6 +299,61 @@ import Testing
         #expect(payload?.subtitle == "Now · Leo in")
     }
 
+    /// Sender reminders prefix the body with "You: " in both DMs and groups, while recipients stay unchanged.
+    @Test func senderReminderReadsAsYours() {
+        let dmMine = Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil, mine: true, group: false)))
+        #expect(dmMine?.body == "You: I'm on")
+
+        let groupMine = Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil, mine: true, group: true)))
+        #expect(groupMine?.body == "You: I'm on")
+
+        let dmMineRedacted = Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil, mine: true, hidden: true, group: false)))
+        #expect(dmMineRedacted?.body == "You: Countdown")
+
+        let groupMineRedacted = Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil, mine: true, hidden: true, group: true)))
+        #expect(groupMineRedacted?.body == "You: Countdown")
+
+        let groupRecipient = Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(group: true)))
+        #expect(groupRecipient?.body == "Ana: I'm on")
+
+        let dmRecipient = Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(group: false)))
+        #expect(dmRecipient?.body == "I'm on")
+    }
+
+    /// The sender's zero reminder is added once: firing consumes it and later passes never re-arm it.
+    @Test func senderReminderFiresOnce() {
+        let past = Self.fold(answer: nil, mine: true, endIn: -1_000)
+        var armedLocal = CountdownLocalState()
+        armedLocal.rem = .armed
+        armedLocal.remFireServerMs = past.endServerMs
+        let fired = CountdownKeyInput(
+            key: "k1",
+            fold: past,
+            local: armedLocal,
+            pendingRequest: nil,
+            deliveredRow: Self.delivered()
+        )
+        let reconciled = CountdownEffects.reconciled(fired, Self.ctx())
+        #expect(reconciled.local.rem == .consumed)
+
+        let afterReconcile = CountdownKeyInput(
+            key: "k1",
+            fold: past,
+            local: reconciled.local,
+            pendingRequest: nil,
+            deliveredRow: Self.delivered()
+        )
+        #expect(Self.remAddPayload(for: afterReconcile) == nil)
+        #expect(CountdownEffects.desired(afterReconcile, Self.ctx(), totalLiveCards: 0, Self.cfg).add == false)
+
+        let future = Self.fold(answer: nil, mine: true, endIn: 300_000)
+        var consumedLocal = CountdownLocalState()
+        consumedLocal.rem = .consumed
+        let futureConsumed = CountdownKeyInput(key: "k1", fold: future, local: consumedLocal)
+        #expect(Self.remAddPayload(for: futureConsumed) == nil)
+        #expect(CountdownEffects.desired(futureConsumed, Self.ctx(), totalLiveCards: 0, Self.cfg).add == false)
+    }
+
     /// T17, R16: unsent or cancelled: the pending one and a delivered one go.
     @Test func unsendRemoves() {
         let f = Self.fold(state: .unsent)

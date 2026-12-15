@@ -26,6 +26,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Left for later (Codex, 2026-12-15, polish): `PhoneBarGrabberTests` checks the bar log's
   lift/rest pairing, not the page's drawn transform; `PillGrabberTests` sets the grabber's fade
   itself instead of driving it through the bar's collapse.
+  Owed capture (2026-12-15): matrix row `ipad-pro-third` (the compact iPad window that keeps the
+  phone bar and the grabber) did not capture on test Mac 1, on B or on dev: "the window is
+  (1376.0, 1032.0), not the matrix row's (440.0, 980.0): its shots would show another layout"
+  (IsolatedApplication.swift:250; the resize to 440x980 did not take). Rerun
+  `scripts/matrix.sh --rows ipad-pro-third` with `CaptureTests` and `GrabberCaptureTests` once the
+  window resize works. Row `duo-inner` captured on both sides: the Duo's bar is dev's.
 
 - **Countdown replace: the Live Activity should change in place (owner, 2026-12-15; split out of
   lane `fix-countdown-blocked-state`):** "if you send a new message with a countdown and you had

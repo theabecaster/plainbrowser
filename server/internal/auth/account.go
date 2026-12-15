@@ -63,9 +63,9 @@ func (s *Service) HandleAccountStatus(w http.ResponseWriter, r *http.Request) er
 			return nil
 		}
 	}
-	// team_assist is Plain Team's kill switch (team.go); the app reads it
-	// when the help chat opens (TeamAssistFor). team_ai_provider is the
-	// provider's id, only while team_assist is on: the app ties the person's
+	// team_assist is "on" wherever there is a Plain Team (team.go); the app
+	// reads it when the help chat opens (TeamAssistFor). team_ai_provider is
+	// the provider's id: the app ties the person's
 	// yes to it, so a new provider asks again, and never shows it.
 	// team_ai_processor is the company the consent card names in its one
 	// "Processed by <name>." line (owner, 2026-12-10), also only while on.

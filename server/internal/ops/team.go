@@ -4,13 +4,10 @@ package ops
 // §13.2): Plain Team, everyone's first friend.
 //
 //	plain-server team status
-//	plain-server team assist on --provider openai|anthropic|gemini
-//	plain-server team assist articles
 //	plain-server team backfill [--dry-run] [--account <id>]
 //
-// assist is the kill switch the app reads from GET /v1/account/status:
-// "articles" keeps answers to the help on the phone, "on" allows cloud
-// answers from the provider its consent card names. backfill makes the
+// No switch for cloud answers (lead ruling 2026-12-15): they follow the
+// configuration (PLAIN_TEAM_AI_PROVIDER and its processor name). backfill makes the
 // friendship and a greeting for existing accounts, at most 200 a UTC day;
 // --account limits it to one (the staff-only rollout).
 
@@ -18,17 +15,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
-	"plainbrowser.com/server/internal/auth"
-	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
 )
 
-const teamUsage = "plain-server team status | team assist on --provider openai|anthropic|gemini | team assist articles | team backfill [--dry-run] [--account <id>]"
+const teamUsage = "plain-server team status | team backfill [--dry-run] [--account <id>]"
 
 func (e *Env) teamRun(ctx context.Context, pos []string, flags map[string]string) error {
 	arg := func(i int) string {
@@ -41,10 +35,6 @@ func (e *Env) teamRun(ctx context.Context, pos []string, flags map[string]string
 	case "status":
 		if len(pos) == 2 {
 			return e.teamStatus(ctx)
-		}
-	case "assist":
-		if len(pos) == 3 {
-			return e.teamAssist(ctx, arg(2), flags["provider"])
 		}
 	case "backfill":
 		if len(pos) == 2 {
@@ -61,47 +51,8 @@ func (e *Env) teamAccount() ids.ID {
 	return e.Auth.Cfg.TeamAccount
 }
 
-// teamProcessor is the processor's name for provider, "" when none.
-func (e *Env) teamProcessor(provider string) string {
-	if e.Auth == nil {
-		return ""
-	}
-	return e.Auth.Cfg.TeamProcessors[provider]
-}
-
-// teamAssist sets the kill switch, logged.
-func (e *Env) teamAssist(ctx context.Context, value, provider string) error {
-	switch value {
-	case "on":
-		if !slices.Contains(auth.TeamProviders, provider) {
-			return errors.New("team assist on needs --provider " + strings.Join(auth.TeamProviders, "|"))
-		}
-		// The consent card names who processes the questions: with no name
-		// the app would get articles anyway (auth.TeamAssistFor), so say so.
-		if e.teamProcessor(provider) == "" {
-			return errors.New("team assist on --provider " + provider + " needs " + config.ProcessorVar(provider) +
-				" (the processor's name the consent card shows)")
-		}
-		if _, err := e.Pool.Exec(ctx, `UPDATE team_state SET assist = 'on', provider = $1`, provider); err != nil {
-			return err
-		}
-		e.printf("team assist: on (%s)\n", provider)
-		return e.logRow(ctx, "team assist", nil, nil, nil, "on "+provider)
-	case "articles":
-		if provider != "" {
-			return errors.New("team assist articles takes no --provider")
-		}
-		if _, err := e.Pool.Exec(ctx, `UPDATE team_state SET assist = 'articles', provider = NULL`); err != nil {
-			return err
-		}
-		e.printf("team assist: articles\n")
-		return e.logRow(ctx, "team assist", nil, nil, nil, "articles")
-	}
-	return errors.New(teamUsage)
-}
-
 // teamStatus prints Plain Team's state from the database: the account, the
-// switch, its devices and oldest unread row, the greetings, the watchdog.
+// provider, its devices and oldest unread row, the greetings, the watchdog.
 func (e *Env) teamStatus(ctx context.Context) error {
 	team := e.teamAccount()
 	if team == ids.Nil {
@@ -109,15 +60,13 @@ func (e *Env) teamStatus(ctx context.Context) error {
 	} else {
 		e.printf("account   %s  %s\n", team, e.handleOf(ctx, team))
 	}
-	assist, provider := auth.TeamAssist(ctx, e.Pool)
-	if provider != "" {
-		if e.teamProcessor(provider) == "" {
-			assist += " (" + provider + "), but " + config.ProcessorVar(provider) + " is unset: the app gets articles"
-		} else {
+	if e.Auth != nil {
+		assist, provider, _ := e.Auth.TeamAssistFor(ctx)
+		if provider != "" {
 			assist += " (" + provider + ")"
 		}
+		e.printf("assist    %s\n", assist)
 	}
-	e.printf("assist    %s\n", assist)
 	now := e.Clock.Now()
 	if team != ids.Nil {
 		var devs int

@@ -148,7 +148,7 @@ plain-server log --op <token> [--json] [--database <url>]   (whether an op ran: 
 plain-server ops cancel --op <token> [--json]   (takes the token, so a write sent with it never runs; an op that ran or is pending is said, not changed)
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
-plain-server team status [--database <url>] | team assist on --provider openai|anthropic|gemini | team assist articles
+plain-server team status [--database <url>]
 plain-server team backfill [--dry-run] [--account <id>]   (Plain Team for existing accounts: 200 a day)
 Free text may be given as --note-b64 or --reason-b64 <base64url of UTF-8> (with --json, text that starts with "--" must be).
 reports close, comments hold|remove|restore, ban, unban and appeals uphold|reverse take

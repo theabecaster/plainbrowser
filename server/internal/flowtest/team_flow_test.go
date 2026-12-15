@@ -29,7 +29,8 @@ func teamEnv(t *testing.T, signup bool, edit ...func(*config.Config)) (*env, *pe
 	td := team.first(ttok)
 	e.secret(b(teamSecret))
 	e.restart(func(c *config.Config) {
-		c.Team = config.Team{Account: team.account, Signup: signup, Secret: teamSecret}
+		c.Team = config.Team{Account: team.account, Signup: signup, Secret: teamSecret, Provider: "anthropic",
+			Processors: map[string]string{"anthropic": "Example Co."}}
 		for _, f := range edit {
 			f(c)
 		}
@@ -62,7 +63,7 @@ func TestTeamSignupFriendship(t *testing.T) {
 	if e.friendsWithTeam(team, ana) {
 		t.Fatal("staff-only rollout: no friendship with PLAIN_TEAM_SIGNUP off")
 	}
-	e.restart(func(c *config.Config) { c.Team = config.Team{Account: team.account, Signup: true} })
+	e.restart(func(c *config.Config) { c.Team = config.Team{Account: team.account, Signup: true, Provider: "anthropic", Processors: map[string]string{"anthropic": "Example Co."}} })
 	ben, _, _ := e.signUp("ben")
 	if !e.friendsWithTeam(team, ben) {
 		t.Fatal("no friendship at sign-up")
@@ -124,7 +125,7 @@ func TestTeamGreetingFirstIdentityOnly(t *testing.T) {
 		t.Fatal("a second greeting")
 	}
 	// Not friends (sign-up off): no greeting.
-	e.restart(func(c *config.Config) { c.Team = config.Team{Account: team.account} })
+	e.restart(func(c *config.Config) { c.Team = config.Team{Account: team.account, Provider: "anthropic", Processors: map[string]string{"anthropic": "Example Co."}} })
 	ben, _, btok := e.signUp("ben")
 	ben.first(btok)
 	if st, _ := e.greeting(ben); st != "" {
@@ -388,62 +389,26 @@ func TestTeamSignIn(t *testing.T) {
 		t.Fatal("team sign-ins are not logged")
 	}
 	// No secret set: no route.
-	e.restart(func(c *config.Config) { c.Team = config.Team{Account: team.account} })
+	e.restart(func(c *config.Config) { c.Team = config.Team{Account: team.account, Provider: "anthropic", Processors: map[string]string{"anthropic": "Example Co."}} })
 	e.want(call("", team.account, td.id, secret), 404, "not_found")
 }
 
-// The kill switch: articles by default, on only with a provider that has a
-// processor name, logged.
-func TestTeamAssist(t *testing.T) {
-	e, _, _ := teamEnv(t, true, func(c *config.Config) {
-		c.Team.Processors = map[string]string{"anthropic": "Example Co."}
-	})
-	ana, _, atok := e.signUp("ana")
-	ana.first(atok)
-	status := func() resp { return e.want(e.call("GET", "/v1/account/status", atok, nil), 200, "") }
-	if r := status(); r.str("team_assist") != "articles" || r.Body["team_ai_provider"] != nil || r.Body["team_ai_processor"] != nil {
-		t.Fatalf("%v", r.Body)
-	}
-	if _, err := e.ops("team", "assist", "on"); err == nil {
-		t.Fatal("on without a provider")
-	}
-	if _, err := e.ops("team", "assist", "on", "--provider", "other"); err == nil {
-		t.Fatal("an unknown provider")
-	}
-	// A provider with no processor name: refused, the consent card could not name it.
-	if _, err := e.ops("team", "assist", "on", "--provider", "openai"); err == nil || !strings.Contains(err.Error(), "PLAIN_TEAM_AI_PROCESSOR_OPENAI") {
-		t.Fatalf("on with no processor name: %v", err)
-	}
-	e.mustOps("team", "assist", "on", "--provider", "anthropic")
-	if r := status(); r.str("team_assist") != "on" || r.str("team_ai_provider") != "anthropic" || r.str("team_ai_processor") != "Example Co." {
-		t.Fatalf("%v", r.Body)
-	}
-	e.mustOps("team", "assist", "articles")
-	if r := status(); r.str("team_assist") != "articles" || r.Body["team_ai_provider"] != nil || r.Body["team_ai_processor"] != nil {
-		t.Fatalf("%v", r.Body)
-	}
-	if e.count(`SELECT count(*) FROM ops_log WHERE command = 'team assist'`) != 2 {
-		t.Fatal("not logged")
-	}
-	if out := e.mustOps("team", "status"); !strings.Contains(out, "assist    articles") || !strings.Contains(out, "1 pending") {
-		t.Fatalf("status:\n%s", out)
-	}
-}
-
-// Fail closed: the switch on for a provider whose processor name is gone
-// (the variable removed after `team assist on`) answers articles, and
-// `team status` says why.
-func TestTeamAssistNeedsAProcessorName(t *testing.T) {
+// No switch (lead ruling 2026-12-15): with a Plain Team the app is told
+// "on", the provider and the processor its consent card names; the old
+// switch command is gone; `team status` says the same.
+func TestTeamAssistFollowsTheConfiguration(t *testing.T) {
 	e, _, _ := teamEnv(t, true)
 	ana, _, atok := e.signUp("ana")
 	ana.first(atok)
-	e.exec(`UPDATE team_state SET assist = 'on', provider = 'anthropic'`)
 	r := e.want(e.call("GET", "/v1/account/status", atok, nil), 200, "")
-	if r.str("team_assist") != "articles" || r.Body["team_ai_provider"] != nil || r.Body["team_ai_processor"] != nil {
-		t.Fatalf("no processor name: %v", r.Body)
+	if r.str("team_assist") != "on" || r.str("team_ai_provider") != "anthropic" || r.str("team_ai_processor") != "Example Co." {
+		t.Fatalf("%v", r.Body)
 	}
-	if out := e.mustOps("team", "status"); !strings.Contains(out, "PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC is unset") {
-		t.Fatalf("status does not flag it:\n%s", out)
+	if _, err := e.ops("team", "assist", "articles"); err == nil {
+		t.Fatal("the switch command still runs")
+	}
+	if out := e.mustOps("team", "status"); !strings.Contains(out, "assist    on (anthropic)") || !strings.Contains(out, "1 pending") {
+		t.Fatalf("status:\n%s", out)
 	}
 }
 

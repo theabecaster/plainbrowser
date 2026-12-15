@@ -2,17 +2,19 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
 // Plain Team's cloud answers (docs/research/team-friend-design.md §10.7):
-// who processes the questions, by provider. It fails closed: a provider
-// with no name gets no cloud answers.
+// the provider and who processes the questions. No switch (lead ruling
+// 2026-12-15): with a Plain Team account both are required, and a server
+// without them refuses to start.
 
-// TeamProviders are the cloud providers `team assist on --provider` takes
-// (the bot's PLAIN_TEAM_AI_PROVIDER values). Each has its own processor
+// TeamProviders are the cloud providers PLAIN_TEAM_AI_PROVIDER takes (the
+// bot's values). Each has its own processor
 // name variable, PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>.
 var TeamProviders = []string{"openai", "anthropic", "gemini"}
 
@@ -43,27 +45,25 @@ func loadTeamAI(get Getenv, t *Team) []string {
 		}
 		t.Processors[p] = name
 	}
+	t.Provider = strings.TrimSpace(get("PLAIN_TEAM_AI_PROVIDER"))
+	switch {
+	case t.Account == [16]byte{}:
+		if t.Provider != "" && !slices.Contains(TeamProviders, t.Provider) {
+			errs = append(errs, "PLAIN_TEAM_AI_PROVIDER must be "+strings.Join(TeamProviders, ", ")+" or "+"unset")
+		}
+	case t.Provider == "":
+		errs = append(errs, "PLAIN_TEAM_ACCOUNT needs PLAIN_TEAM_AI_PROVIDER ("+strings.Join(TeamProviders, ", ")+")")
+	case !slices.Contains(TeamProviders, t.Provider):
+		errs = append(errs, "PLAIN_TEAM_AI_PROVIDER must be "+strings.Join(TeamProviders, ", "))
+	case t.Processors[t.Provider] == "":
+		errs = append(errs, "PLAIN_TEAM_AI_PROVIDER needs "+ProcessorVar(t.Provider)+" (the processor's name the consent card shows)")
+	}
 	return errs
 }
 
 // AISummary is the line check-config prints for Plain Team's cloud
-// answers: which providers have a processor name and which do not (their
-// cloud answers stay off). Names of companies stay out of it, as values do.
+// answers: the provider and that its processor has a name (Load refuses a
+// Plain Team without both). Names of companies stay out of it, as values do.
 func (t Team) AISummary() string {
-	var named, unnamed []string
-	for _, p := range TeamProviders {
-		if t.Processors[p] != "" {
-			named = append(named, p)
-		} else {
-			unnamed = append(unnamed, p)
-		}
-	}
-	if len(named) == 0 {
-		return "plain team: warning: no processor name (PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>), cloud answers stay off"
-	}
-	out := "plain team: processor names: " + strings.Join(named, ", ")
-	if len(unnamed) > 0 {
-		out += "; no name (cloud answers off): " + strings.Join(unnamed, ", ")
-	}
-	return out
+	return "plain team: provider " + t.Provider + ", processor name set"
 }

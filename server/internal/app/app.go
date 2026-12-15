@@ -470,7 +470,7 @@ func (a *App) buildAuth() error {
 			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey, DevAuthSecret: cfg.DevAuthSecret,
 			MailDomain: mailDomain(cfg), MailDailyBudget: cfg.MailDailyBudget, Review: reviewSignIns(cfg),
 			TeamAccount: cfg.Team.Account, TeamSignup: cfg.Team.Signup, TeamSecretHash: auth.TeamSecretHash(cfg.Team.Secret),
-			TeamProcessors: cfg.Team.Processors},
+			TeamProvider: cfg.Team.Provider, TeamProcessors: cfg.Team.Processors},
 		Keys: apple.NewKeyCache(deps.AppleKeys, deps.Clock.Now), Apple: deps.Apple,
 		Bucket: deps.Bucket, Hooks: deps.Hooks, Mail: deps.Mail,
 		Sleep: func(ctx context.Context, d time.Duration) {

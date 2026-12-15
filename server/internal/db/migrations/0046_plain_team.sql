@@ -29,13 +29,10 @@ CREATE TABLE team_dms (
     first_at        timestamptz NOT NULL
 );
 
--- One row: the kill switch the app reads from GET /v1/account/status (§8.6), and the watchdog's
--- state (§8.4).
+-- One row: the watchdog's state (§8.4). No switch: cloud answers follow the configuration
+-- (PLAIN_TEAM_AI_PROVIDER and its processor name; lead ruling 2026-12-15).
 CREATE TABLE team_state (
     one           boolean PRIMARY KEY DEFAULT true CHECK (one),
-    assist        text NOT NULL DEFAULT 'articles' CHECK (assist IN ('on', 'articles')),
-    -- The cloud provider the consent card names; set with "on", never "on" without one.
-    provider      text CHECK (provider IN ('openai', 'anthropic', 'gemini')),
     failing_since timestamptz,              -- the first watchdog run of the current failure
     problems      text[] NOT NULL DEFAULT '{}',
     alerted_at    timestamptz,              -- the failure's one email went; the clear mail is owed
@@ -45,7 +42,6 @@ CREATE TABLE team_state (
     mail_to       text,
     mail_subject  text,
     mail_text     text,
-    mail_key      text,
-    CHECK (assist = 'articles' OR provider IS NOT NULL)
+    mail_key      text
 );
 INSERT INTO team_state DEFAULT VALUES;

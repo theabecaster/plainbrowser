@@ -177,8 +177,13 @@ type Team struct {
 	// Processors are PLAIN_TEAM_AI_PROCESSOR_<PROVIDER> (team_ai.go): the
 	// company that processes the questions for each cloud provider, as the
 	// consent card says it ("Processed by <name>.", App Review 5.1.2(i)).
-	// A provider with no name never gets cloud answers.
+	// Processors[Provider] is required with an account.
 	Processors map[string]string
+	// Provider is PLAIN_TEAM_AI_PROVIDER: the cloud provider Plain Team's
+	// answers come from, the same value as the bot's. Required with an
+	// account: there is no switch that keeps answers to the phone's help
+	// (lead ruling 2026-12-15), so a missing one is a configuration error.
+	Provider string
 }
 
 // ReviewSignIn is one review address and its fixed code. Role is

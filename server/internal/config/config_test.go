@@ -540,6 +540,10 @@ func TestTeamSettings(t *testing.T) {
 		for k, v := range m {
 			out[k] = v
 		}
+		// A Plain Team account needs its provider and processor (team_ai_test.go).
+		if out["PLAIN_TEAM_ACCOUNT"] != "" {
+			out["PLAIN_TEAM_AI_PROVIDER"], out["PLAIN_TEAM_AI_PROCESSOR_OPENAI"] = "openai", "Example Co."
+		}
 		return out
 	}
 	c, err := Load(env(base(nil)))

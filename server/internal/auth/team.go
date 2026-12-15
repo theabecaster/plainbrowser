@@ -27,8 +27,8 @@ import (
 //     transaction;
 //   - the bot's sign-in, POST /v1/auth/team, with a 256-bit secret the
 //     server keeps only hashed;
-//   - the kill switch team_assist in GET /v1/account/status, with the
-//     processor's name (TeamAssistFor).
+//   - team_assist in GET /v1/account/status, with the provider and the
+//     processor's name (TeamAssistFor); no switch.
 
 // Team is Plain Team's account id; ids.Nil when there is none.
 func (s *Service) Team() ids.ID { return s.Cfg.TeamAccount }
@@ -80,39 +80,19 @@ func CancelTeamGreeting(ctx context.Context, q db.Querier, team, account ids.ID,
 	return err
 }
 
-// TeamAssist is the kill switch (§8.6): "on" lets the help chat use cloud
-// answers, "articles" keeps it to the help on the phone. Anything else,
-// or no row, is "articles": a missing value never turns answers on.
-// provider is the cloud provider the consent card names ("openai",
-// "anthropic", "gemini"), and "" unless assist is "on".
-func TeamAssist(ctx context.Context, q db.Querier) (assist, provider string) {
-	var v string
-	var p *string
-	if err := q.QueryRow(ctx, `SELECT assist, provider FROM team_state`).Scan(&v, &p); err != nil || v != "on" || p == nil {
-		return "articles", ""
-	}
-	return v, *p
-}
-
-// TeamProviders are the cloud providers `team assist on --provider` takes
-// (the build contract's PLAIN_TEAM_AI_PROVIDER values, §18).
+// TeamProviders are the cloud providers PLAIN_TEAM_AI_PROVIDER takes (§18).
 var TeamProviders = config.TeamProviders
 
-// TeamAssistFor is what GET /v1/account/status says to the app: the kill
-// switch, closed further when the provider has no processor name. The
-// consent card could not say who processes the questions (App Review
-// 5.1.2(i)), so there is no card and no cloud answers: "articles", with no
-// provider and no processor (fail closed).
+// TeamAssistFor is what GET /v1/account/status says to the app: "on" with
+// the provider and the processor the consent card names whenever there is a
+// Plain Team (config requires both; no switch, lead ruling 2026-12-15), and
+// "articles" only on a server with no Plain Team at all.
 func (s *Service) TeamAssistFor(ctx context.Context) (assist, provider, processor string) {
-	assist, provider = TeamAssist(ctx, s.Pool)
-	if assist != "on" {
+	processor = s.Cfg.TeamProcessors[s.Cfg.TeamProvider]
+	if s.Cfg.TeamAccount == ids.Nil || s.Cfg.TeamProvider == "" || processor == "" {
 		return "articles", "", ""
 	}
-	processor = s.Cfg.TeamProcessors[provider]
-	if processor == "" {
-		return "articles", "", ""
-	}
-	return assist, provider, processor
+	return "on", s.Cfg.TeamProvider, processor
 }
 
 var errTeamSecretWrong = httpx.E(http.StatusUnauthorized, "team_secret_wrong", "the team sign-in was refused")

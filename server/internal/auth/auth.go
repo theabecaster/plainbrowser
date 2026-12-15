@@ -57,8 +57,10 @@ type Config struct {
 	// TeamSecretHash is the SHA-256 of the bot's 32-byte secret, the only
 	// form the server keeps. Nil: POST /v1/auth/team answers 404.
 	TeamSecretHash []byte
-	// TeamProcessors is the processor's name per cloud provider (config
-	// Team.Processors). A provider with none never gets cloud answers.
+	// TeamProvider is Plain Team's cloud provider and TeamProcessors the
+	// processor's name per provider (config Team). Load requires both with
+	// a Plain Team account.
+	TeamProvider   string
 	TeamProcessors map[string]string
 }
 

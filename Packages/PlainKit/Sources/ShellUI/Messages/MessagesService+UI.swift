@@ -268,6 +268,8 @@ final class MessagesServiceModel: MessagesUIModel {
             service.setTyping(false, conversationID: Self.string(conversation))
             countdownEndTimers.removeValue(forKey: conversation)?.cancel()
             countdownEndTimerDates.removeValue(forKey: conversation)
+            // A store read still on its way for this chat must not set the timer again offscreen.
+            countdownStateGeneration[conversation, default: 0] += 1
         }
     }
 
@@ -407,7 +409,8 @@ final class MessagesServiceModel: MessagesUIModel {
     nonisolated static func runningCountdownEnd(in messages: [ChatMessage]) -> Date? {
         var latest: Date?
         for m in messages {
-            guard let c = m.countdown, c.phase == .running else { continue }
+            // A send the server refused never started a countdown anywhere.
+            guard let c = m.countdown, c.phase == .running, m.delivery != .failed else { continue }
             if latest.map({ c.end > $0 }) ?? true { latest = c.end }
         }
         return latest

@@ -2766,10 +2766,10 @@ extension MessagesEngine {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return nil }
         let serverNow = serverNowMs
         let wallNow = nowMs
-        let skewMs: UInt64 = serverNow >= wallNow ? serverNow - wallNow : wallNow - serverNow
-        let shift = skewMs > CountdownChoices.dueWindowMs
+        // Whether a countdown may start is the server's question, so the end goes to the wall
+        // clock by the exact offset: never the bubbles' 2 s display tolerance, which would let
+        // a phone a second ahead offer Countdown while the server still holds one running.
         let wall: @Sendable (UInt64) -> UInt64 = { serverMs in
-            guard shift else { return serverMs }
             if serverMs >= serverNow { return wallNow + (serverMs - serverNow) }
             return wallNow - min(wallNow, serverNow - serverMs)
         }

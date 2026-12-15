@@ -3761,9 +3761,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             for _ in 0..<pages {
                 if found != nil { break }
                 guard !superseded, self.model.hasEarlier(in: self.conversationID) else { break }
+                let before = self.model.messages(in: self.conversationID).count
                 await self.model.loadEarlier(in: self.conversationID)
                 self.galleryHistoryCache = nil
                 found = self.shownMessages().last(where: matches)?.id
+                // A page that brought nothing (the window is at its cap while the store still
+                // has more): reading on would never end, so the search stops here.
+                if found == nil, self.model.messages(in: self.conversationID).count <= before { break }
             }
             self.loadingEarlier = false
             guard !superseded else { supersededThen?(); return }

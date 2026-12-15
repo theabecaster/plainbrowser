@@ -174,6 +174,33 @@ struct CountdownViewTests {
         #expect(model.messagesReadCounts[conversation, default: 0] == readsBeforeShow)
     }
 
+    /// A link to a message that is not in the chat (gone, or past the window's cap) ends its
+    /// search when a page brings nothing, instead of reading forever on the main actor (Codex
+    /// review, countdown-activity-v2 r1). Fails on the old code: `finally` never runs.
+    @Test(.timeLimit(.minutes(1))) func revealOfMissingMessageStopsWhenPagingStalls() async {
+        let model = CountingCountdownModel(.countdown)
+        let conversation = MessagesFixtureModel.Conversation.gameNight
+        let host = CountdownTestHost()
+        let controller = ConversationViewController(conversation: conversation, model: model, host: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.isHidden = false
+        defer {
+            controller.isSurfaceShown = false
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.view.layoutIfNeeded()
+        controller.isSurfaceShown = true
+        await waitUntil("the first rows", on: controller) { !model.messages(in: conversation).isEmpty }
+        model.earlierStuck = true
+        var ended = false
+        controller.reveal(fromGallery: UUID(), flash: false, announceIfGone: false, finally: { ended = true })
+        await waitUntil("the search ends", on: controller) { ended }
+        #expect(ended)
+        #expect(model.earlierLoads <= 2)
+    }
+
     /// Owner, 2026-12-14: the composer disables Hold Send presets and `+ › Countdown` while any
     /// countdown is running in the chat, and re-enables them when that countdown is cancelled.
     @Test(.timeLimit(.minutes(1))) func composerHidesCountdownOptionsWhileOneRuns() async {
@@ -331,8 +358,16 @@ private final class CountingCountdownModel: MessagesUIModel {
     var failure: ChatFailure? { base.failure }
     func clearFailure() { base.clearFailure() }
     func setVisible(_ visible: Bool, conversation: UUID) { base.setVisible(visible, conversation: conversation) }
-    func hasEarlier(in conversation: UUID) -> Bool { base.hasEarlier(in: conversation) }
-    func loadEarlier(in conversation: UUID) async { await base.loadEarlier(in: conversation) }
+    /// The window at its cap while the store still has more: `hasEarlier` stays true and a load
+    /// brings nothing (the real model stops at `capacity`).
+    var earlierStuck = false
+    private(set) var earlierLoads = 0
+    func hasEarlier(in conversation: UUID) -> Bool { earlierStuck || base.hasEarlier(in: conversation) }
+    func loadEarlier(in conversation: UUID) async {
+        earlierLoads += 1
+        if earlierStuck { return }
+        await base.loadEarlier(in: conversation)
+    }
     func dropEarlier(in conversation: UUID, screen: UUID) { base.dropEarlier(in: conversation, screen: screen) }
     func setLease(in conversation: UUID, screen: UUID, anchors: [UUID]) {
         base.setLease(in: conversation, screen: screen, anchors: anchors)

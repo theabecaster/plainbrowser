@@ -263,6 +263,22 @@ import Testing
         #expect(CountdownTimeline.voided(entries) == [2, 3, 4, 12])
     }
 
+    /// The server stamps `at` before it takes the conversation's lock, so an earlier `seq` can
+    /// carry a later `at`; the server counts every start logged since the cutoff. A start with
+    /// an earlier seq and a later `at` therefore counts toward the fifth's hour (Codex review,
+    /// countdown-activity-v2 r1). Fails on the old code, which skipped it as `at > C.at`.
+    @Test func earlierSeqWithLaterAtCountsTowardHourlyCap() {
+        let entries = [
+            entry(1, at: 100_000, durationS: 600, sender: sender, events: [e(2, 101_000, sender, .cancel)]),
+            entry(3, at: 110_000, durationS: 600, sender: sender, events: [e(4, 111_000, sender, .cancel)]),
+            entry(5, at: 120_000, durationS: 600, sender: sender, events: [e(6, 121_000, sender, .cancel)]),
+            // Fourth by seq, its `at` a hair after the fifth's.
+            entry(7, at: 130_002, durationS: 600, sender: sender, events: [e(8, 130_003, sender, .cancel)]),
+            entry(9, at: 130_001, durationS: 600, sender: sender),
+        ]
+        #expect(CountdownTimeline.voided(entries) == [9])
+    }
+
     /// Owner, 2026-12-14: an unsend with `seq < second.seq` ends P and allows the second; an
     /// unsend with `seq > second.seq` keeps the second void; a legacy unsent row with no stored
     /// `unsent_seq` counts as unsent before the second (not blocking) while still counting toward

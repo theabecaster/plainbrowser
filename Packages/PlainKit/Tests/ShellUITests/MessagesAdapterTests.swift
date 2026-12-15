@@ -119,6 +119,19 @@ struct MessagesAdapterTests {
         #expect(typingAfterBothClosed.contains { !$0.typing }, "closing the last screen did not clear typing")
     }
 
+    /// A send the server refused never started a countdown: its bubble's provisional ring does
+    /// not keep Countdown off the composer (Codex review, countdown-activity-v2 r1). Fails on the
+    /// old code, which counted it.
+    @Test func failedSendsCountdownDoesNotBlockTheComposer() {
+        let me = ChatPerson(id: UUID(), name: "Me", handle: "me")
+        var failed = ChatMessage(id: UUID(), sender: me, isOwn: true, text: "On in 4 hours", date: Date(), delivery: .failed)
+        failed.countdown = ChatCountdown(key: "f", phase: .running, start: Date(), end: Date().addingTimeInterval(14_400), isMine: true)
+        #expect(MessagesServiceModel.runningCountdownEnd(in: [failed]) == nil)
+        var sent = failed
+        sent.delivery = .sent
+        #expect(MessagesServiceModel.runningCountdownEnd(in: [sent]) == sent.countdown?.end)
+    }
+
     /// Owner, 2026-12-14: `canStartCountdown(in:)` is false while any countdown runs in that chat
     /// (including an own provisional send) and flips back to true when the countdown is cancelled
     /// or ends by time.

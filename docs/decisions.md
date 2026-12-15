@@ -15558,6 +15558,19 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
     push was still queued, receive) the first's card until Plain runs there and ends it
     (`CardKept` fails). New phones and the server keep the first and show the second as text.
     No old build is otherwise broken: its second start is simply skipped on the server.
+  - **Accepted for a phone restored from the account's history:** an unsent message's words
+    leave the history log (§4.3a), so a phone that restores a chat whose first countdown was
+    unsent never learns it was a countdown, and a second one started while the first ran shows
+    there as a countdown although the server skipped it. Restores happen long after: such a
+    countdown is over by then and shows only its ended record, with no card and no reminder. The
+    one way to close it, keeping countdown facts of unsent messages in the log, would keep words'
+    metadata Unsend promises to drop.
+  - **Clocks:** whether Countdown is offered converts the end with the exact server-to-wall offset,
+    never the bubbles' 2 s display tolerance, so a phone a second ahead never offers it while the
+    server still holds one running. A send the server refused never blocks the composer.
+  - **Hourly cap and order:** the server stamps `at` before it takes the conversation's lock, so
+    an earlier `seq` can carry a later `at`; every earlier-seq start since the cutoff counts, on
+    the server and in the fold alike.
 
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 

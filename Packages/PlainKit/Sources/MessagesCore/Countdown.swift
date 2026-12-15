@@ -434,7 +434,11 @@ public enum CountdownTimeline {
                 }
             }
             let from = c.at >= MessagesRules.countdownCapWindowMs ? c.at - MessagesRules.countdownCapWindowMs : 0
-            let inWindow = (keptBySender[c.sender] ?? []).filter { $0 > from && $0 <= c.at }.count
+            // Every earlier-seq start inside the hour counts, even one whose `at` is later than
+            // C's: the server stamps `at` before it takes the conversation's lock, so `seq` and
+            // `at` can disagree by a hair, and the server counts every logged start since the
+            // cutoff with no upper bound.
+            let inWindow = (keptBySender[c.sender] ?? []).filter { $0 > from }.count
             let overHourCap = inWindow >= MessagesRules.countdownsPerHour
             if blockedByRunning || overHourCap {
                 void.insert(c.seq)

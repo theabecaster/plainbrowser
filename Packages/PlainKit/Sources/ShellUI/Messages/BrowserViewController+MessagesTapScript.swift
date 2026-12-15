@@ -576,6 +576,12 @@ private final class DebugFrameWatch: NSObject {
                     worst = max(worst, waited)
                 }
                 last = pending.model
+                // Commit any implicit transaction left open after the last update's commit (a tap
+                // step or Task continuation) so the sample reads only committed state. Without it,
+                // an unhidden surface whose `plain.messagesSurface.offset` hold still had
+                // `beginTime` 0 presented at rest instead of below the window
+                // (testALinkAnsweredLateLeavesMessagesAsLastAsked, 2026-12-14).
+                CATransaction.flush()
                 each(DebugFrameTime(began: pending.began, model: pending.model, committed: pending.committed, read: now))
             }
             pending = nil

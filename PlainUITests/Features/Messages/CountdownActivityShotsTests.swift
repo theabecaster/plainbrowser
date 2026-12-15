@@ -29,7 +29,8 @@ final class CountdownActivityShotsTests: XCTestCase {
                 // Away from Plain (its own card hides in the island while it is in front).
                 let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
                 springboard.activate()
-                settle(2)
+                // The island takes the card a moment after Plain leaves.
+                settle(4)
                 shot("\(style)-\(mode)-island")
                 // The expanded island: a long press on it, near the top centre.
                 // On a wide, short screen (the Duo's outer one) the island stands upright at the

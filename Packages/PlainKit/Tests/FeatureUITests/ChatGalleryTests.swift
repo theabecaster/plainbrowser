@@ -293,6 +293,16 @@ import UIKit
                 #expect(cover.covers(item) == state.isCovered(m))
                 #expect(state.isCovered(id: m.id, isHidden: m.isHidden, carriesMedia: HiddenMessages.carriesMedia(m)) == state.isCovered(m))
             }
+            // The chat's index (`HiddenIndex`) judges the same history the same way, from the visit
+            // as it stands after catching up with it.
+            var indexed = visit
+            var index = HiddenIndex()
+            let outcome = index.update(
+                messages, visit: &indexed, hidesMedia: hidesMedia, asking: true, storeHidden: [], lastCovered: [], whole: true
+            )
+            let caughtUp = HiddenVisitState()
+            caughtUp.record(indexed, hidesMedia: hidesMedia)
+            #expect(outcome.newlyCovered == Set(messages.filter { caughtUp.isCovered($0) }.map(\.id)))
             covered += chatCovers.count
             open += messages.count - chatCovers.count
         }

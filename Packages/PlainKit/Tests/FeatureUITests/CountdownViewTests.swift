@@ -259,8 +259,8 @@ private final class CountdownComposerWaiter {
     private let controller: ConversationViewController
     private let what: String
     private let condition: @MainActor () -> Bool
-    private let previousShown: (@MainActor (ConversationViewController) -> Void)?
-    private let previousSettled: (@MainActor () -> Void)?
+    private let previousShown: (@MainActor @Sendable (ConversationViewController) -> Void)?
+    private let previousSettled: (@MainActor @Sendable () -> Void)?
 
     init(
         what: String,

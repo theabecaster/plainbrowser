@@ -16569,6 +16569,12 @@ the iPad.
   while the bar collapses (its margins keep it centred), it is not part of the host's drawing or
   its crossover, and no spring of its own runs (docs/decisions.md, "The bar's collapse follows the
   finger").
+- **A compact iPad window keeps the phone bar, with the grabber** (lead ruling, 2026-12-15, on
+  Codex's question whether "the iPad unchanged" meant every iPad window). Layout comes from the size
+  class and the bounds, never from the device (AGENTS.md): a compact window (Slide Over, a narrow
+  split, Stage Manager at phone width) is a phone-width window, and it already had the phone bar
+  before B (`ControlRules.usesPhoneBar`). So it takes B's bar as a phone does. Regular iPad windows,
+  the top bar and the sidebar keep the Tabs button. The matrix shows it on the `ipad-pro-third` row.
 - **Rejected: a tip or a label under the grabber.** Words to explain a form; the owner wants plain.
 - Signposts: `bar.preLift`, `tab.switcherHint`, `tab.switcherHintSkip`; `gallery.open` with
   "sheet" and "hint".

@@ -216,6 +216,8 @@ and what replaced them (lane flaky-load):
 - **A cost compared across sizes counts instructions, not CPU time.** CPU time of the same work
   moves 2-3x on a loaded Mac (clock speed, efficiency cores, caches); the instructions a thread
   retired (`thread_selfcounts`) stay within about 2% (`ConversationStateCostTests.work()`).
+  An absolute frame budget is read in instructions at a fixed rate (`GalleryWorkClock`, 4.5 a
+  nanosecond: the 8.3 ms frame is 37 million instructions).
 - **Give site-setting stores and `LiveBrowsingDataClearer` a private `NotificationCenter()`** (`scripts/lib/test_notices.py` enforces this): sharing `NotificationCenter.default` lets a clear in one test empty stores in a parallel test.
 
 `scripts/check.sh --lint` counts the sleeps in each test file against

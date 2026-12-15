@@ -29,6 +29,15 @@ struct HiddenRevealCaptionTests {
         controller.hiddenVisit.confirm()
         // A tenth of the speed: many drawn frames of the 0.32 s opening.
         window.layer.speed = 0.1
+        // The main thread stays busy for half a second after each caption hold, before the
+        // transaction commits, as a loaded phone or test Mac may: the words still wait for the
+        // outline, whose spring starts at the commit (FLAKY in tier 1 of ci-green-2, 2026-12-15).
+        // Each hold: a row is held again in the passes that follow, and the last one counts.
+        ChatMessageCell.afterCaptionHoldForTests = {
+            let clock = ContinuousClock(), end = clock.now.advanced(by: .milliseconds(500))
+            while clock.now < end {}
+        }
+        defer { ChatMessageCell.afterCaptionHoldForTests = nil }
         controller.showHidden(photo.id)
 
         var outlines: Set<String> = [], cut: [String] = [], seenWhileOpening = 0

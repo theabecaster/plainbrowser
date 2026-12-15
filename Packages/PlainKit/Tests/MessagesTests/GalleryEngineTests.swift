@@ -3,6 +3,7 @@ import Foundation
 @testable import Messages
 @testable import MessagesCore
 import PlainSQLite
+import PlainTestSupport
 import Testing
 
 /// A chat's gallery in the store (docs/research/chat-gallery-design.md §4, §7): pages by kind,
@@ -84,6 +85,29 @@ import Testing
                 try MessagesEngine.galleryPage(
                     tab, conversation: chat, after: after, includeHidden: includeHidden, me: me.uuidString, nowMs: 1_800_000_000_000, directory: nil, in: db
                 )
+            }
+        }
+
+        /// A page as `page` reads it, with the instructions the read took on the store's thread
+        /// (nil on a host that does not count them).
+        func pageCost(_ tab: GalleryTab, after: GalleryCursor? = nil) async throws -> (page: GalleryPage, instructions: Double?) {
+            let chat = chat, me = me
+            return try await store.read { db in
+                try ThreadInstructions.measure {
+                    try MessagesEngine.galleryPage(
+                        tab, conversation: chat, after: after, includeHidden: false, me: me.uuidString, nowMs: 1_800_000_000_000, directory: nil, in: db
+                    )
+                }
+            }
+        }
+
+        /// One item as `item` reads it, with the instructions the read took on the store's thread.
+        func itemCost(_ key: String) async throws -> (item: GalleryItem?, instructions: Double?) {
+            let chat = chat, me = me
+            return try await store.read { db in
+                try ThreadInstructions.measure {
+                    try MessagesEngine.galleryItem(key: key, conversation: chat, me: me.uuidString, nowMs: 1_800_000_000_000, directory: nil, in: db)
+                }
             }
         }
 
@@ -761,12 +785,14 @@ import Testing
         try await world.findLinks()
         let linkPass = clock.now - started
         var times = [Duration]()
+        var pageWork = [Double]()
         var count = 0
         var cursor: GalleryCursor?
         repeat {
             let t0 = clock.now
-            let page = try await world.page(.media, after: cursor)
+            let (page, work) = try await world.pageCost(.media, after: cursor)
             times.append(clock.now - t0)
+            if let work { pageWork.append(work) }
             count += page.items.count
             cursor = page.next
         } while cursor != nil
@@ -775,19 +801,26 @@ import Testing
         print("gallery 3000: \(times.count) media pages, slowest \(slowest), link finder first pass over 7,400 messages \(linkPass)")
         #expect(slowest < .milliseconds(150), "a page: \(slowest)")
         // The gate reads one item, whatever is loaded: each tab's, from the newest to the oldest.
+        // Its cost is the instructions of the read itself, against a page's: wall time measured
+        // the store's queue on a loaded Mac (8.6 to 16.7 ms against an 8 ms bound in 3 of 12 full
+        // runs, 2026-12-15). One item that read like a page would be a pass over the tab.
         var itemTimes = [Duration]()
+        var itemWork = [Double]()
         for tab in [GalleryTab.media, .links, .files] {
             let items = try await world.all(tab)
             for item in stride(from: 0, to: items.count, by: max(1, items.count / 20)).map({ items[$0] }) {
                 let t0 = clock.now
-                let read = try await world.item(item.key)
+                let (read, work) = try await world.itemCost(item.key)
                 itemTimes.append(clock.now - t0)
+                if let work { itemWork.append(work) }
                 #expect(read?.key == item.key)
             }
         }
         let slowestItem = itemTimes.max() ?? .zero
-        print("gallery 3000 gate: \(itemTimes.count) single-item reads, slowest \(slowestItem)")
-        #expect(slowestItem < .milliseconds(8), "one item: \(slowestItem)")
+        try #require(!pageWork.isEmpty && pageWork.count == times.count && itemWork.count == itemTimes.count, "this host counts a thread's instructions")
+        let pageMedian = pageWork.sorted()[pageWork.count / 2], heaviestItem = itemWork.max() ?? .infinity
+        print("gallery 3000 gate: \(itemTimes.count) single-item reads, slowest \(slowestItem); work: heaviest item \(heaviestItem)M instructions, median page \(pageMedian)M")
+        #expect(heaviestItem * 10 < pageMedian, "one item: \(heaviestItem)M instructions against \(pageMedian)M for a page of the tab")
         #expect(try await world.all(.links).count == 400)
         #expect(try await world.all(.files).count == 200)
     }

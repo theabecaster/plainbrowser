@@ -1,0 +1,289 @@
+#!/bin/zsh
+# Phone smoke: a short real-phone check of Messages' notification extension and countdowns before
+# a new Messages feature's first TestFlight (docs/testing.md, "Phone smoke"). The spare test iPhone
+# is the receiver only: Plain Dev on it, signed in to the dev-server account PLAIN_SMOKE_TO. The
+# sender is `plain-friends smoke` (tools/plain-friends/smoke.go), an account of its own on the dev
+# server, run here. The phone is read with devicectl only: processes, Plain Dev's own database
+# (copied, queried, deleted), screenshots and crash logs. Nothing on the phone is changed except
+# that Plain Dev is terminated (and launched again at the end if it was running).
+#
+# Run it through the queue's device host, never by hand:
+#   ~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in] [--out <dir>]'
+#
+# Steps (each PASS, FAIL or NOT OBSERVABLE, with evidence in <out>):
+#   A  Plain Dev terminated, a message: the extension (PlainNotifications) runs.
+#   B  A 2-minute countdown: the server takes it, Plain holds exactly one Live Activity card for it;
+#      the verification record and pending reminder exist only after an In answer (--tap-in).
+#   D  The sender starts another while it runs: one running countdown per chat (owner, 2026-12-14),
+#      so the server skips it, the phones hold it void, and Plain still holds exactly one card, B's.
+#   C  Plain Dev terminated, the sender cancels B: the extension runs; past B's end, no reminder.
+#   E  No crash log of Plain Dev or its extensions since the run began.
+# A run starts one countdown (the server allows 4 an hour per sender and chat, 12 a day).
+#
+# --tap-in: one tap per run. After D the script asks for "I'm In" on B's countdown (notification
+#   button or the Live Activity) and waits 90 s for it; then the reminder and its verification
+#   record are checked (R), and C checks that the cancel removed it (C2).
+# --out <dir>: where the evidence goes (default build/phone-smoke/<UTC time>).
+# Exit: 0 every step PASS or NOT OBSERVABLE; 1 a FAIL; 2 usage or no phone; 3 needs the owner once.
+set -uo pipefail
+source "${0:A:h}/lib/common.zsh"
+# The environment wins over scripts/local.env.
+env_to=${PLAIN_SMOKE_TO:-}
+[[ -f scripts/local.env ]] && source scripts/local.env
+PLAIN_SMOKE_TO=${env_to:-${PLAIN_SMOKE_TO:-}}
+require_device
+
+TAP_IN=0 OUT="" MIN=2
+while (( $# )); do
+  case $1 in
+    --tap-in) TAP_IN=1 ;;
+    --out) OUT=${2:?--out needs a folder}; shift ;;
+    *) print -u2 "usage: scripts/phone-smoke.sh [--tap-in] [--out <dir>]"; exit 2 ;;
+  esac
+  shift
+done
+if [[ ${PLAIN_PHONE:-} == duo || ( -n ${PLAIN_DUO_DEVICE:-} && $PLAIN_DEVICE == $PLAIN_DUO_DEVICE ) ]]; then
+  print -u2 "phone-smoke: refused, never on the owner's Duo"; exit 2
+fi
+if [[ ${PLAIN_ON_DEVICE:-} != 1 ]]; then
+  print -u2 "phone-smoke: run it through the queue: ~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh'"
+  exit 2
+fi
+[[ -n ${PLAIN_SMOKE_TO:-} ]] || { print -u2 "phone-smoke: set PLAIN_SMOKE_TO (the phone's dev-server handle) in scripts/local.env"; exit 2; }
+
+APP=dev.abrahamgonzalez.plainbrowser.dev
+DB_DIR="Library/Application Support/Messages.dev"
+OUT=${OUT:-build/phone-smoke/$(date -u +%Y%m%d-%H%M%S)}
+mkdir -p $OUT
+OUT=${OUT:A}
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/phone-smoke.XXXXXX")
+APP_WAS_RUNNING=0
+cleanup() {
+  if (( APP_WAS_RUNNING )) && [[ -z $(app_pids main) ]]; then
+    xcrun devicectl device process launch --device $PLAIN_DEVICE --timeout 60 -q $APP >/dev/null 2>&1
+  fi
+  rm -rf $TMP
+}
+trap cleanup EXIT
+START=$(date +%s)
+log() { print -r -- "$(date +%H:%M:%S) $*" | tee -a $OUT/run.log; }
+
+# --- The sender ---------------------------------------------------------------------------------
+BIN=$TMP/plain-friends
+( cd tools/plain-friends && go build -o $BIN . ) 2>$OUT/build.log || { print -u2 "phone-smoke: the sender does not build (see $OUT/build.log)"; exit 2; }
+# Reads banners off screenshots; without it the banner checks fall back to processes only.
+OCR=$TMP/ocr
+xcrun swiftc -O -o $OCR scripts/lib/ocr.swift 2>>$OUT/build.log || OCR=""
+# One JSON line per command on stdout; its log on stderr goes to sender.log.
+send() { $BIN smoke -to $PLAIN_SMOKE_TO "$@" 2>>$OUT/sender.log | tee -a $OUT/sender.jsonl; }
+jget() { jq -r ".$1 // empty" <<<"$2"; }
+
+# --- Reading the phone (read-only) --------------------------------------------------------------
+dcj() { # devicectl <words...> with this phone; the JSON result on stdout
+  local f=$TMP/dc.json
+  xcrun devicectl "$@" --device $PLAIN_DEVICE --timeout 30 -q -j $f >/dev/null 2>&1 || return 1
+  cat $f
+}
+APPURL=""
+# Running processes of Plain Dev: "<pid> main|nse|widgets|share" (paths are never printed).
+app_procs() {
+  dcj device info processes | jq -r --arg u "$APPURL" '.result.runningProcesses[]
+    | select(.executable | startswith($u))
+    | [.processIdentifier, (if (.executable|test("PlainNotifications.appex")) then "nse"
+        elif (.executable|test("PlainWidgets.appex")) then "widgets"
+        elif (.executable|test("PlainShare.appex")) then "share" else "main" end)] | @tsv'
+}
+app_pids() { app_procs | awk -v k=$1 '$2 == k { print $1 }'; }
+# Polls the processes for <seconds>; prints each "<kind>:<pid>" seen; writes <name>-procs.txt.
+watch_procs() {
+  local name=$1 until=$(( $(date +%s) + $2 )) seen="" now p k
+  while (( $(date +%s) < until )); do
+    now=$(( $(date +%s) - START ))
+    p=$(app_procs | awk '{print $2 ":" $1}' | sort -u | tr '\n' ' ')
+    print -r -- "t+${now}s ${p:-none}" >>$OUT/$name-procs.txt
+    for k in ${=p}; do [[ " $seen " == *" $k "* ]] || seen="$seen $k"; done
+  done
+  print -r -- ${seen# }
+}
+# 0 when <seen> (watch_procs) holds an extension process that was not running before (<before>: pids).
+new_nse() {
+  local k
+  for k in ${=1}; do [[ $k == nse:* && " $2 " != *" ${k#nse:} "* ]] && return 0; done
+  return 1
+}
+# 0 when the screenshot <name>.png shows <text> (Vision OCR; its text goes to <name>.txt).
+shows() {
+  [[ -n $OCR && -s $OUT/$1.png ]] || return 1
+  $OCR $OUT/$1.png >$OUT/$1.txt 2>/dev/null && grep -qiF -- "$2" $OUT/$1.txt
+}
+# Two screenshots while a banner shows; 0 when either shows <text>.
+banner() {
+  sleep 2; shot $1-1; sleep 2; shot $1-2
+  shows $1-1 "$2" || shows $1-2 "$2"
+}
+terminate_app() {
+  local pid
+  for pid in $(app_pids main); do
+    xcrun devicectl device process terminate --device $PLAIN_DEVICE --timeout 30 -q --pid $pid >/dev/null 2>&1
+  done
+  sleep 2
+  [[ -z $(app_pids main) ]]
+}
+shot() { xcrun devicectl device capture screenshot --device $PLAIN_DEVICE --timeout 30 -q --destination $OUT/$1.png >/dev/null 2>&1 || print -u2 "screenshot $1 failed"; }
+# Copies Plain Dev's Messages database, writes the countdown tables to <name>-db.txt, deletes the copy.
+db_snap() {
+  local name=$1 d=$TMP/db f
+  rm -rf $d; mkdir -p $d
+  for f in messages.sqlite messages.sqlite-wal messages.sqlite-shm; do
+    xcrun devicectl device copy from --device $PLAIN_DEVICE --timeout 60 -q --domain-type appDataContainer \
+      --domain-identifier $APP --source "$DB_DIR/$f" --destination $d/$f >/dev/null 2>&1
+  done
+  [[ -s $d/messages.sqlite ]] || { rm -rf $d; return 1; }
+  {
+    print "# countdown_local: key rem_state(0 none,1 arming,2 armed,3 removing,4 consumed) rem_fire_ms verification_end_ms stop_mark fired"
+    sqlite3 -readonly -separator ' ' $d/messages.sqlite "select key, rem_state, ifnull(rem_fire_ms,'-'), ifnull(verification_end_ms,'-'), stop_mark, fired from countdown_local order by key"
+    print "# countdown_card_local: key is_local seen verified ending"
+    sqlite3 -readonly -separator ' ' $d/messages.sqlite "select key, is_local, seen, verified, ending from countdown_card_local order by key"
+    print "# countdown: client duration_s void unsent_seq"
+    sqlite3 -readonly -separator ' ' $d/messages.sqlite "select lower(hex(client_id)), duration_s, void, ifnull(unsent_seq,'-') from countdown order by message_id desc limit 10"
+  } >$OUT/$name-db.txt 2>&1
+  rm -rf $d
+}
+# Live cards Plain holds for <key> (or every key with "*").
+cards() { awk -v k=$2 '/^# countdown_card_local/{on=1;next} /^#/{on=0} on && ($1==k || k=="*") && $5==0 {n++} END{print n+0}' $OUT/$1-db.txt; }
+local_field() { awk -v k=$2 -v c=$3 '/^# countdown_local/{on=1;next} /^#/{on=0} on && $1==k {print $c}' $OUT/$1-db.txt; }
+crash_list() { # crash logs of Plain Dev and its extensions newer than START: "<name>"
+  dcj device info files --domain-type systemCrashLogs | jq -r --argjson s $START '.result.files[]?
+    | select(.relativePath | split("/") | last | test("^(Plain|PlainNotifications|PlainWidgets|PlainShare)[-_.]"))
+    | select((.metadata.lastModDate | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) >= $s) | .relativePath'
+}
+
+typeset -A RES EVID
+result() { RES[$1]=$2 EVID[$1]=$3; log "$1 $2: $3"; }
+
+# --- Preflight ----------------------------------------------------------------------------------
+lock=$(dcj device info lockState) || { print -u2 "phone-smoke: the phone is not reachable"; exit 2; }
+APPURL=$(dcj device info apps --bundle-id $APP | jq -r '.result.apps[0].url // empty')
+BUILD=$(dcj device info apps --bundle-id $APP | jq -r '.result.apps[0].bundleVersion // empty')
+[[ -n $APPURL ]] || { print -u2 "phone-smoke: Plain Dev is not installed (scripts/install-duo.sh)"; exit 2; }
+setup=$(send setup); rc=$?
+if (( rc == 3 )); then
+  print ""
+  print "NEEDS THE OWNER ONCE: on the test iPhone, open Plain Dev > Messages, open the request from"
+  print "  $(jget sender "$setup") (Phone Smoke) and tap Accept. Once accepted it stays; run this again."
+  exit 3
+fi
+(( rc == 0 )) || { print -u2 "phone-smoke: the sender is not ready: $(jget error "$setup")"; exit 2; }
+(( TAP_IN )) && print "NEEDS THE OWNER THIS RUN (--tap-in): when asked, tap \"I'm In\" on the countdown on the test iPhone."
+log "Plain Dev build $BUILD; sender $(jget sender "$setup") -> @$PLAIN_SMOKE_TO; locked=$(jq -r .result.passcodeRequired <<<$lock); out $OUT"
+[[ -n $(app_pids main) ]] && APP_WAS_RUNNING=1
+send poll >/dev/null
+
+# --- A: a message to a terminated Plain Dev ------------------------------------------------------
+terminate_app || log "Plain Dev did not terminate"
+stamp=$(date +%H:%M:%S)
+before=$(app_pids nse | tr '\n' ' ')
+a=$(send say -text "Phone smoke A $stamp")
+if [[ $(jget ok "$a") != true ]]; then
+  result A FAIL "the sender could not send: $(jget error "$a")"
+else
+  # The extension decrypts the push: the banner shows the words. Without it (or when it fails) the
+  # banner is the generic one, which never holds them.
+  banner A-banner "$stamp"; shown=$?
+  seen=$(watch_procs A 12)
+  if (( shown == 0 )); then result A PASS "the banner shows the decrypted words (A-banner-*.png/.txt; processes: $seen)"
+  elif new_nse "$seen" "$before"; then result A "NOT OBSERVABLE" "the extension ran (new PlainNotifications process) but no banner was captured (A-banner-*.png, A-procs.txt)"
+  else result A FAIL "no decrypted banner and no new PlainNotifications process (A-banner-*.png, A-procs.txt)"; fi
+fi
+
+# --- B: a countdown -------------------------------------------------------------------------------
+b=$(send countdown -min $MIN -text "Phone smoke B")
+KB=$(jget key "$b") BAT=$(jget at_ms "$b")
+if [[ $(jget countdown "$b") != accepted ]]; then
+  result B FAIL "the server did not take the countdown (countdown=$(jget countdown "$b") $(jget error "$b"))"
+else
+  seen=$(watch_procs B 20); shot B-activity
+  db_snap B || log "B: no database copy"
+  n=$(cards B $KB); all=$(cards B '*')
+  if [[ $n == 1 && $all == 1 ]]; then result B PASS "one Live Activity card for $KB (B-db.txt, B-activity.png; processes: $seen)"
+  else result B FAIL "$n cards for the countdown, $all live in all (B-db.txt, B-activity.png; processes: $seen)"; fi
+fi
+
+# --- D: a second countdown while B runs --------------------------------------------------------------
+d=$(send countdown -min $MIN -text "Phone smoke D")
+KD=$(jget key "$d")
+if [[ -z $KB || $(jget ok "$d") != true ]]; then
+  result D FAIL "the second countdown was not sent ($(jget error "$d"))"
+elif [[ $(jget countdown "$d") != skipped ]]; then
+  result D FAIL "the server took a second countdown while B runs (countdown=$(jget countdown "$d"))"
+else
+  seen=$(watch_procs D 15); shot D-activity
+  db_snap D || log "D: no database copy"
+  n=$(cards D $KB) new=$(cards D $KD) all=$(cards D '*')
+  if [[ $n == 1 && $new == 0 && $all == 1 ]]; then result D PASS "server skipped it; still one card, B's (D-db.txt, D-activity.png)"
+  else result D FAIL "$n cards for B, $new for the second, $all live in all (D-db.txt, D-activity.png)"; fi
+fi
+
+# --- B': the reminder and its verification record (an In answer only) --------------------------------
+ARMED=0
+if (( TAP_IN )) && [[ -n $KB ]]; then
+  print "NOW: on the test iPhone, tap \"I'm In\" on \"Phone smoke B\" (the notification's button or the Live Activity)."
+  w=$(send wait-answer -timeout 90)
+  if [[ $(jget answer "$w") == in || $(jget answer "$w") == late ]]; then
+    sleep 5; db_snap R
+    st=$(local_field R $KB 2) ve=$(local_field R $KB 4)
+    if [[ $st == 2 && $ve != - && -n $ve ]]; then ARMED=1; result R PASS "In answered; reminder armed and verification record written (R-db.txt)"
+    else result R FAIL "In answered but rem_state=${st:-none} verification_end_ms=${ve:-none} (R-db.txt)"; fi
+  else
+    result R "NOT OBSERVABLE" "no In answer within 90 s"
+  fi
+else
+  result R "NOT OBSERVABLE" "a recipient's reminder and verification record exist only after an In answer, a tap (--tap-in)"
+fi
+
+# --- C: the sender cancels while Plain Dev is terminated ----------------------------------------------
+terminate_app || log "Plain Dev did not terminate"
+before=$(app_pids nse | tr '\n' ' ')
+cstamp=$(date +%H:%M:%S)
+c=$(send cancel -text "Countdown cancelled $cstamp")
+if [[ $(jget countdown "$c") != accepted ]]; then
+  result C FAIL "the server did not take the cancel (countdown=$(jget countdown "$c") $(jget error "$c"))"
+else
+  banner C-banner "$cstamp"; shown=$?
+  seen=$(watch_procs C 12)
+  if (( shown == 0 )) || new_nse "$seen" "$before"; then result C PASS "the extension ran for the cancel (C-banner-*.png/.txt, C-procs.txt)"
+  else result C FAIL "no banner and no new PlainNotifications process after the cancel (C-banner-*.png, C-procs.txt)"; fi
+  # Wait past B's end (when its reminder would have rung) and look.
+  if [[ -n $BAT ]]; then
+    wait_s=$(( (BAT + MIN * 60000) / 1000 + 8 - $(date +%s) ))
+    (( wait_s > 0 )) && { log "waiting ${wait_s}s past the end"; sleep $wait_s; }
+  fi
+  shot C-after-end
+  if (( ARMED )); then
+    db_snap C
+    st=$(local_field C $KB 2) fired=$(local_field C $KB 6)
+    if [[ $st != 2 && $fired != 1 ]]; then result C2 PASS "the reminder is gone and did not ring (rem_state=$st; C-db.txt, C-after-end.png)"
+    else result C2 FAIL "rem_state=$st fired=$fired after the cancel (C-db.txt, C-after-end.png)"; fi
+  else
+    result C2 "NOT OBSERVABLE" "no reminder was armed (no In answer), so none could ring; the NSE mark is in the App Group root, outside devicectl's access"
+  fi
+fi
+
+# --- E: crash logs ------------------------------------------------------------------------------------
+crashes=$(crash_list); rc=$?
+if (( rc != 0 )); then result E "NOT OBSERVABLE" "the crash log list could not be read"
+elif [[ -z $crashes ]]; then result E PASS "no crash log of Plain Dev or its extensions since the start"
+else
+  mkdir -p $OUT/crashes
+  for f in ${(f)crashes}; do
+    xcrun devicectl device copy from --device $PLAIN_DEVICE --timeout 60 -q --domain-type systemCrashLogs --source "$f" --destination "$OUT/crashes/${f:t}" >/dev/null 2>&1
+  done
+  result E FAIL "$(print -r -- $crashes | wc -l | tr -d ' ') crash logs (crashes/)"
+fi
+
+# --- Summary --------------------------------------------------------------------------------------------
+print ""
+print "Phone smoke, Plain Dev $BUILD, $(( $(date +%s) - START )) s, evidence in $OUT"
+for k in A B D R C C2 E; do [[ -n ${RES[$k]:-} ]] && printf "  %-3s %-15s %s\n" $k "${RES[$k]}" "${EVID[$k]}"; done | tee $OUT/summary.txt
+for k in ${(k)RES}; do [[ ${RES[$k]} == FAIL ]] && exit 1; done
+exit 0

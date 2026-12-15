@@ -44,6 +44,7 @@ type ConvState struct {
 	LastSeq  int64
 	Mine     []SentMessage // our recent messages, newest last
 	Names    map[string]string
+	Smoke    *SmokeConv `json:",omitempty"` // the phone smoke's sender (smoke.go)
 }
 
 // SentMessage is one of our messages, for an edit or an unsend.

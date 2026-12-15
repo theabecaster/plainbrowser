@@ -391,12 +391,20 @@ type Bundle struct {
 	RetractSeq        *int64         `json:"retract_seq"`
 	Hash              proto.B64      `json:"hash"`
 	Envelopes         []WireEnvelope `json:"envelopes"`
+	// Countdown and CountdownChange are the bundle's countdown members
+	// (messages-api §5 "Countdowns (tier B)"): beside the envelopes and
+	// outside the hash. Only the phone smoke's sender sets them (smoke.go).
+	Countdown       map[string]any `json:"countdown,omitempty"`
+	CountdownChange map[string]any `json:"countdown_change,omitempty"`
 }
 
 // SendResult is the 200 answer of POST /v1/bundles.
 type SendResult struct {
 	Seq       int64 `json:"seq"`
 	Duplicate bool  `json:"duplicate"`
+	// Countdown is "accepted" or "skipped" when the bundle carried a
+	// countdown member, else "".
+	Countdown string `json:"countdown"`
 }
 
 func (c *Client) SendBundle(ctx context.Context, b *Bundle) (*SendResult, error) {
@@ -552,6 +560,22 @@ func (c *Client) PostComment(ctx context.Context, host, parent, body string) (st
 	var out Comment
 	err := c.do(ctx, "POST", "/v1/comments", in, &out, false)
 	return out.ID, err
+}
+
+// ConversationMember is one member of GET /v1/conversations/{id}.
+type ConversationMember struct {
+	AccountID proto.ID `json:"account_id"`
+	State     string   `json:"state"`
+}
+
+// Conversation is GET /v1/conversations/{id}: each member's state (a DM's
+// other member is "request" until they accept).
+func (c *Client) Conversation(ctx context.Context, id proto.ID) ([]ConversationMember, error) {
+	var out struct {
+		Members []ConversationMember `json:"members"`
+	}
+	err := c.do(ctx, "GET", "/v1/conversations/"+id.String(), nil, &out, false)
+	return out.Members, err
 }
 
 // ConversationStates is GET /v1/conversations: each conversation's state

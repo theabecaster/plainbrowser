@@ -251,6 +251,47 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
   the edit rule `edit.deliveredRowGoes` (the model has no edits, so it never triggers on model
   states).
 
+## Phone smoke
+
+A short real-phone check of Messages before a new Messages feature's **first TestFlight** (owner,
+2026-12-15, after countdowns shipped broken): the notification extension and countdowns on the
+spare test iPhone, which a simulator cannot show (no APNs, no Live Activity pushes). It never holds
+a build that does not touch Messages, and it does not replace the tiers.
+
+```sh
+~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in]'
+```
+
+- **Setup.** Plain Dev (Release, `scripts/install-duo.sh` through the `device` host) on the test
+  iPhone, signed in to the dev-server account named by `PLAIN_SMOKE_TO` in `scripts/local.env`,
+  notifications allowed. The sender is `plain-friends smoke` (`tools/plain-friends/smoke.go`): an
+  account of its own on the dev server (`@phonesmoke`, dev sign-in `smoke_phone`), built and run on
+  this Mac, its keys in `~/Library/Application Support/plain-phone-smoke` (never in the repo). It
+  writes only in its DM with that account; the dev sign-in secret comes from the Keychain.
+- **Needs the owner once.** The first run stops with "NEEDS THE OWNER ONCE": on the phone, Plain
+  Dev > Messages, the request from Phone Smoke, Accept. The DM stays accepted after that.
+- **What it proves**, each step PASS, FAIL or NOT OBSERVABLE, evidence in
+  `build/phone-smoke/<time>/` (`summary.txt`); exit 1 on any FAIL, about 3 minutes:
+  A, with Plain Dev terminated, a message's banner shows its decrypted words (the extension ran; a
+  screenshot read with Vision, `scripts/lib/ocr.swift`); B, a 2-minute countdown is taken by the
+  server and Plain holds exactly one Live Activity card for it; D, a second countdown while it
+  runs is skipped (one running countdown per chat) and there is still one card; C, with Plain Dev
+  terminated, the cancel reaches the extension (a decrypted banner or a new extension process);
+  E, no crash log of Plain Dev or its extensions since the start.
+- **`--tap-in`** (one tap per run: "I'm In" on the countdown when the script asks): R, the
+  reminder is armed and its verification record written; C2, after the cancel the reminder is gone
+  and has not rung past the end. Without it both are NOT OBSERVABLE: a recipient gets a reminder
+  only after answering In or Late, which no script can do for the phone's account.
+- **What it cannot see.** The App Group: on iOS 27, devicectl reads only `Library/` of an App
+  Group container, so `countdowns.json`, `countdowns/nse/marks/` and `nse/verify/` are out of reach;
+  the script reads Plain Dev's own database instead (copied, its countdown tables written to the
+  evidence, the copy deleted), which shows the cards and reminders Plain itself holds. The system's
+  own list of Live Activities and of pending or delivered notifications (no tool lists them);
+  device logs (`log collect --device` needs root on this Mac), so ActivityKit's start and end
+  lines are not read.
+- **Limits.** The server allows 4 countdowns an hour per sender and chat and 12 a day per sender:
+  a run starts one. A run cut short can leave B running; start the next one after its 2 minutes.
+
 ## CI
 
 No test runs on GitHub Actions. The owner stopped all Actions use for tests on 2026-12-11: every

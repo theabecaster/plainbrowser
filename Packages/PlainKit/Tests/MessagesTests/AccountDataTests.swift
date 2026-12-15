@@ -305,14 +305,17 @@ import Testing
         }
         let ka = try galleryKey(a), kb = try galleryKey(b)
 
-        await server.hold("/v1/account/settings")
+        // The writes alone are held: each phone reads the record first, and a held read counted
+        // as a waiting write let one phone write after the other had landed, with no conflict
+        // (FLAKY in the merge gate of 2026-12-15).
+        await server.hold("PUT /v1/account/settings")
         #expect(await ana1.engine.setGalleryPinned(true, key: ka, conversationID: chat))
         #expect(await ana2.engine.setGalleryPinned(true, key: kb, conversationID: chat))
         // Both phones' writes are under way on the same record (review indep-8): one of them
         // loses the race when they go.
-        try await eventually("both writes wait at the server") { await server.waitingCount("/v1/account/settings") == 2 }
+        try await eventually("both writes wait at the server") { await server.waitingCount("PUT /v1/account/settings") == 2 }
         let conflictsBefore = await server.settingsConflicts["ana"] ?? 0
-        await server.release("/v1/account/settings")
+        await server.release("PUT /v1/account/settings")
         try await eventually("both pins on both phones") {
             let one = await galleryPins(ana1), two = await galleryPins(ana2)
             let pendingOne = await settingsPending(ana1), pendingTwo = await settingsPending(ana2)

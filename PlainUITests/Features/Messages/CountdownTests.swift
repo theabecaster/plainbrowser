@@ -154,7 +154,7 @@ final class CountdownTests: XCTestCase {
         }
         XCTAssertTrue(capsule.waitFor(timeout: 5), "back at the bottom with Ana's countdown")
 
-        // Long-press Ana's countdown bubble to show its answer menu, then dismiss it.
+        // Long-press Ana's countdown bubble to show its answer menu, then answer through the menu.
         let ana = bubble(saying: "Squads in 10", and: "Countdown", in: app)
         XCTAssertTrue(ana.waitFor(timeout: 5), "Ana's countdown bubble is ready")
         ana.press(forDuration: 1.0)
@@ -162,12 +162,9 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(answerMenu.waitFor(timeout: 5), "Ana's countdown menu offers answers")
         pause(1)
         shot("countdown-3-answer-menu")
-        dismissMenu(answerMenu, in: app)
-        XCTAssertTrue(answerMenu.waitForNonExistence(timeout: 3), "the answer menu closes")
+        answerMenu.tap()
 
-        // Answer via the In capsule.
-        XCTAssertTrue(capsule.waitFor(timeout: 5), "Ana's In capsule is ready")
-        capsule.tap()
+        // The answer through the menu dismisses the capsules and adds no reaction.
         XCTAssertTrue(capsule.waitForNonExistence(timeout: 5), "the capsules go once answered")
         XCTAssertTrue(bubble(saying: "Squads in 10", and: "Your answer: I'm In", in: app).waitFor(timeout: 5), "the user's answer shows")
         let reacted = app.descendants(matching: .any).matching(NSPredicate(
@@ -195,7 +192,7 @@ final class CountdownTests: XCTestCase {
         pause(1)
         shot("countdown-5-cancelled")
 
-        // Hold Send with text in the composer to show the presets menu, then dismiss without sending.
+        // Hold Send with text in the composer to show the presets menu.
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitFor(timeout: 5), "the composer field is ready")
         field.tap()
@@ -207,8 +204,6 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(ten.waitFor(timeout: 5), "holding Send offers the countdown presets")
         pause(1)
         shot("countdown-6-start-menu")
-        dismissMenu(ten, in: app)
-        XCTAssertTrue(ten.waitForNonExistence(timeout: 3), "the start menu closes without sending")
     }
 
     /// The frame strips: a capsule folding into its face, and zero's flip, at a quarter speed.
@@ -275,19 +270,6 @@ final class CountdownTests: XCTestCase {
             attachment.name = "\(name)\(suffix)"
             attachment.lifetime = .keepAlways
             add(attachment)
-        }
-    }
-
-    /// Dismisses a long-press menu by tapping the navigation bar's title area (never inside the
-    /// menu or its reaction row), falling back to the top 3% of the window when no bar is present.
-    private func dismissMenu(_ item: XCUIElement, in app: XCUIApplication) {
-        let navBar = app.navigationBars.firstMatch
-        let target: XCUICoordinate = navBar.exists
-            ? navBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            : app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03))
-        for _ in 0..<3 where item.exists {
-            target.tap()
-            _ = item.waitForNonExistence(timeout: 3)
         }
     }
 

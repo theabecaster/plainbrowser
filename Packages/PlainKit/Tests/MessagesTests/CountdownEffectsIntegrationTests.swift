@@ -8423,8 +8423,11 @@ import Testing
         let benStoreOpt = await ben.engine.store
         let benStore = try #require(benStoreOpt)
 
-        // Keep outbox paused so the first drain's reaction and outbox rows stay inspectable.
-        await ben.engine.setActive(false)
+        // Keep the outbox stopped so the first drain's reaction and outbox rows stay inspectable.
+        // Inactive alone leaves the outbox loop running, and the drain wakes it: it sent the row
+        // and removed it before the check (1 of 30 runs under load, 2026-12-15). Closed, its loops
+        // have ended (docs/testing.md, "Stop what the test does not test").
+        try await ben.engine.closeForTest()
         let nowMs = await ben.engine.serverNowMs
         let entry = try await journal.appendTap(
             accountTag: benTag,

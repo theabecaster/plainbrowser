@@ -447,7 +447,8 @@ names the rule, not the report. In a three-person group the reporter is easy to 
   tag matches any row (`account_banned`). Each ban owns its own rows: two banned accounts can
   hold one tag (two email aliases with one canonical form, auth §4A), each in a row of its own,
   so lifting one ban leaves the other's block (migration 0044; before it the tag alone was the
-  key and an unban could take another ban's tag). They outlive Delete Account and are deleted
+  key and an unban could take another ban's tag; `reconcile_bans` writes such a lost row again,
+  operations 5.4). They outlive Delete Account and are deleted
   only by `unban` (that account's rows) and a restore (7.4).
 - **Pending case.** When an account that is named in `reported_account_ids` of an `open`
   report deletes itself, auth §8 step 1 writes `pending_cases(account_id, tags, handle)` in the

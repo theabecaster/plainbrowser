@@ -7,7 +7,7 @@
 -- that account deleted the tag while the other ban still stood
 -- (docs/feedback.md, "one tombstone tag shared by two banned accounts").
 --
--- A lookup by tag alone (sign-up, sign-in and link: EXISTS ... WHERE tag = $1)
+-- A lookup by tag alone (sign-up and link: EXISTS ... WHERE tag = $1)
 -- is still one index probe, on the new key's leading column, and is true while
 -- any banned account holds the tag. Every per-account read and delete (unban,
 -- the restore step, reconcile_bans, the ban counts) gets an index of its own.

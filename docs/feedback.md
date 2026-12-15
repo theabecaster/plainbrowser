@@ -583,17 +583,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   second ban stood); `TestUpgradeFromProduction` checks production's rows, the previous build's
   reads and unban on the new key, its two inserts refused (42P10, nothing written), and both
   lookups' indexes.
-- **OPEN: shared-tag rows production lost before 0044 (lane `tombstone-key`, 2026-12-15):**
-  0044 cannot bring back a second ban's row of a shared tag that the tag-only key dropped: the tags
-  are HMACs under `TOMBSTONE_KEY`, out of SQL's reach, and no path writes them again for a live
-  ban (a repeated `ban` rewrites only a missing object; `reconcile_bans` writes objects only). Both
-  `banned/` objects hold the tag, so a restore rebuilds it. Exposure: two banned accounts whose
-  addresses share a canonical form, then an unban of the one holding the row. Read-only check on
-  production, live accounts only (a deleted account's address is gone):
-  `WITH e AS (SELECT i.account_id, CASE WHEN split_part(i.email,'@',2) IN ('gmail.com','googlemail.com') THEN replace(split_part(split_part(i.email,'@',1),'+',1),'.','') || '@gmail.com' ELSE split_part(split_part(i.email,'@',1),'+',1) || '@' || split_part(i.email,'@',2) END AS canon FROM email_identities i JOIN accounts a ON a.id = i.account_id WHERE a.banned_at IS NOT NULL) SELECT canon, count(*) FROM e GROUP BY canon HAVING count(*) > 1;`
-  No rows: nothing to do. Any row: unban neither of that pair until a repair writes the missing
-  row (a lane: the repeated `ban` inserts its methods' tags `ON CONFLICT DO NOTHING`).
-
+- **Shared-tag rows production lost before 0044 (Codex r1, lane `tombstone-key`, 2026-12-15):**
+  0044 cannot bring back a second ban's row of a shared tag that the tag-only key dropped (the tags
+  are HMACs under `TOMBSTONE_KEY`, out of SQL's reach), and before this lane no path wrote it again
+  for a standing ban. DONE the same day: `reconcile_bans` writes a ban's missing rows (a banned
+  account's methods' tags; a deleted account's object's tags while it has tombstones), never
+  removing one, so the first hourly run after the promotion repairs production.
 - **`reconcile_bans`: the job's own bucket write can stall (Codex, lane `server-followups`, 2026-12-15):**
   the job decides under the ban's locks, but its DELETE or PUT of `banned/<id>.json` can stall past
   its 3 s timeout and land after the transaction let go of the locks, after a later `ban` or `unban`

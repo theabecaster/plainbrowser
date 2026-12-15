@@ -271,7 +271,7 @@ build against an older revision is refused.
 **0044 (tombstones keyed by tag and account) during the overlap.** One transaction: the
 tag-only primary key goes and `(tag, account_id)` takes its place, with an index on
 `account_id`; the exclusive lock on `tombstones` (a small table) lasts while the key's index
-builds, its wait capped at 3 seconds and retried like 0018. Sign-up, sign-in and link look a tag
+builds, its wait capped at 3 seconds and retried like 0018. Sign-up and link look a tag
 up alone (`EXISTS ... WHERE tag = $1`): the new key's leading column, true while any banned
 account holds it, on both builds. Every per-account read (the ban counts, `status`,
 `reconcile_bans`, reports) and the old build's unban (`DELETE ... WHERE account_id = $1`) work
@@ -280,7 +280,8 @@ now, so each is refused (42P10) and rolls back before it writes the row or the b
 (step 6: no moderation command during the overlap) and its restore step, which runs only at a
 start, after the migrations, and the old build cannot start on this schema
 (`TestUpgradeFromProduction` checks each). Rows a second ban of a shared tag lost before 0044
-are not brought back by it (docs/feedback.md).
+come back with the new build's first `reconcile_bans` run (hourly), which writes a ban's missing
+rows; the old build's run writes none and needs none.
 
 ### Fix forward
 

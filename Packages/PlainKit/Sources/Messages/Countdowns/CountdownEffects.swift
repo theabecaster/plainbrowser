@@ -549,6 +549,12 @@ public enum CountdownEffects {
         if pushed.count > 1 {
             appendEnd(pushed[1].id, CountdownEffectsRule.cardSecondPushed)
         }
+        // One local card per countdown: end any extra a start storm left behind.
+        if pushed.isEmpty, local.count > 1 {
+            for extra in local.dropFirst() {
+                appendEnd(extra.id, CountdownEffectsRule.cardSecondLocal)
+            }
+        }
 
         // Row 7: CardKept fails (unmatched pushed cards belong to row 8; held cards, deleted or
         // blocked unheld pushed cards, and all local cards need CardKept, matching

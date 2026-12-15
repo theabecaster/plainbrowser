@@ -594,7 +594,8 @@ the command prints and behaves exactly as above.
   `reconcile_bans` job (hourly, docs/messages-operations.md §5.4) puts it right at its next
   successful run where the database records the ban: a live account's object is written again
   from its ban, or removed when it is not banned; a deleted account with tombstones gets a lost
-  object written again. A deleted account with no tombstones is left as it is, because its object
+  object written again, and any object gets the tombstone tags it lacks (a restore rebuilds the
+  tombstones from the objects). A deleted account with no tombstones is left as it is, because its object
   may be its ban's only record. There a stale object after an unban stays, and `plain-server
   status` shows it (`banned/ object without a ban`); `unban` again removes it. A lost object of a
   deleted account banned with no sign-in method to tag cannot be recovered: `status` sees nothing

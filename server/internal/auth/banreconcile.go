@@ -25,15 +25,23 @@ import (
 //
 // The rule, per account:
 //   - The account exists and is banned: its object exists, with the ban's
-//     time (banned_at) and rule. A missing, unreadable or different one is
-//     written again from the database, as rewriteBanObject builds it. Handle
-//     and tags are not compared, so nothing churns.
+//     time (banned_at) and rule, and holds every tombstone tag of the account
+//     (a restore makes the tombstones equal to the object's tags, so a tag
+//     missing from the object would be lost at the next restore). A missing,
+//     unreadable or different one is written again from the database: its
+//     time, rule and handle, and as tags its tombstones with its sign-in
+//     methods' tags (a restore can bring back a ban's tombstones without the
+//     method a tag came from). Extra tags and the handle are not compared, so
+//     nothing churns.
 //   - The account exists and is not banned: an object is stale and goes.
 //   - The account is deleted and has tombstones (its ban: unban deletes them,
-//     and a restore makes them equal to the objects): an object is left as it
-//     is; a missing one is written from the tombstones, with the rule and time
-//     of its latest ban sanction (the restore reads only a deleted account's
-//     tags). With no ban sanction left there is nothing to write it from.
+//     and a restore makes them equal to the objects): an object that holds
+//     every tombstone tag is left as it is. One that lacks a tag gets the
+//     missing tags added, its other fields kept. A missing or unreadable one
+//     is written from the tombstones, with the rule and time of its last ban
+//     sanction, or, with none left (a restore records none for a deleted
+//     account), rule 0 and its oldest tombstone's time: the restore reads
+//     only a deleted account's tags.
 //   - The account is deleted and has no tombstones: the object, present or
 //     missing, is left as it is. The database cannot tell: a ban with no
 //     method to tag has no tombstones and its object may be its only record;
@@ -58,9 +66,6 @@ const (
 	banLeave banAction = iota
 	banPut
 	banDelete
-	// banUnrecorded: a deleted account's ban (tombstones) whose object is
-	// missing and whose ban sanction is gone; nothing to rebuild it from.
-	banUnrecorded
 )
 
 // banState is the database's side of one account's ban.
@@ -68,14 +73,28 @@ type banState struct {
 	exists   bool
 	bannedAt *time.Time
 	rule     int
-	stones   int
+	tombs    [][]byte  // its tombstone tags, in tag order
+	tombAt   time.Time // its oldest tombstone's time
 }
 
-// banObjectState is the bucket's side.
+// banObjectState is the bucket's side; obj is set when it parses.
 type banObjectState struct {
-	present, parses bool
-	at              int64
-	rule            int
+	present bool
+	obj     *BannedObject
+}
+
+// holdsTags reports whether the object holds every one of tags.
+func (o banObjectState) holdsTags(tags [][]byte) bool {
+	has := map[string]bool{}
+	for _, t := range o.obj.Tags {
+		has[string(t)] = true
+	}
+	for _, t := range tags {
+		if !has[string(t)] {
+			return false
+		}
+	}
+	return true
 }
 
 // decideBan is the rule above.
@@ -87,15 +106,33 @@ func decideBan(st banState, o banObjectState) banAction {
 		}
 		return banLeave
 	case st.exists:
-		if o.parses && o.at == st.bannedAt.UnixMilli() && o.rule == st.rule {
+		if o.obj != nil && o.obj.At == st.bannedAt.UnixMilli() && o.obj.Rule == st.rule && o.holdsTags(st.tombs) {
 			return banLeave
 		}
 		return banPut
-	case st.stones > 0 && !o.present:
+	case len(st.tombs) > 0:
+		if o.obj != nil && o.holdsTags(st.tombs) {
+			return banLeave
+		}
 		return banPut
 	default:
 		return banLeave
 	}
+}
+
+// unionTags is a and b without repeats, in a's order then b's.
+func unionTags(a, b [][]byte) []B64 {
+	out := []B64{}
+	seen := map[string]bool{}
+	for _, list := range [][][]byte{a, b} {
+		for _, t := range list {
+			if !seen[string(t)] {
+				seen[string(t)] = true
+				out = append(out, t)
+			}
+		}
+	}
+	return out
 }
 
 // ReconcileBans makes every banned/ object agree with the database.
@@ -132,13 +169,13 @@ func (s *Service) ReconcileBans(ctx context.Context) error {
 		return err
 	}
 	var errs []error
-	written, deleted, unrecorded, bucketFailures := 0, 0, 0, 0
+	written, deleted, bucketFailures := 0, 0, 0
 	for _, id := range candidates {
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, err)
 			break
 		}
-		if st := states[id]; !st.exists && st.stones == 0 {
+		if st := states[id]; !st.exists && len(st.tombs) == 0 {
 			continue // a deleted account with no tombstones: left as it is
 		}
 		o, err := s.readBanObject(ctx, id, present[id])
@@ -150,8 +187,6 @@ func (s *Service) ReconcileBans(ctx context.Context) error {
 					written++
 				case banDelete:
 					deleted++
-				case banUnrecorded:
-					unrecorded++
 				}
 			}
 		}
@@ -168,8 +203,8 @@ func (s *Service) ReconcileBans(ctx context.Context) error {
 		}
 		bucketFailures = 0
 	}
-	if written+deleted+unrecorded > 0 {
-		s.Log.Info("reconcile_bans", slog.Int("written", written), slog.Int("deleted", deleted), slog.Int("unrecorded", unrecorded))
+	if written+deleted > 0 {
+		s.Log.Info("reconcile_bans", slog.Int("written", written), slog.Int("deleted", deleted))
 	}
 	return errors.Join(errs...)
 }
@@ -197,19 +232,23 @@ func readBanStates(ctx context.Context, q db.Querier, list []ids.ID) (map[ids.ID
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = q.Query(ctx, `SELECT account_id, count(*) FROM tombstones WHERE account_id = ANY($1) GROUP BY account_id`, list)
+	rows, err = q.Query(ctx, `SELECT account_id, tag, created_at FROM tombstones WHERE account_id = ANY($1) ORDER BY account_id, tag`, list)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var id ids.ID
-		var n int
-		if err := rows.Scan(&id, &n); err != nil {
+		var tag []byte
+		var at time.Time
+		if err := rows.Scan(&id, &tag, &at); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		st := out[id]
-		st.stones = n
+		if len(st.tombs) == 0 || at.Before(st.tombAt) {
+			st.tombAt = at
+		}
+		st.tombs = append(st.tombs, tag)
 		out[id] = st
 	}
 	if err := rows.Err(); err != nil {
@@ -235,7 +274,7 @@ func (s *Service) readBanObject(ctx context.Context, id ids.ID, present bool) (b
 	o := banObjectState{present: true}
 	var obj BannedObject
 	if json.Unmarshal(body, &obj) == nil && obj.AccountID == id {
-		o.parses, o.at, o.rule = true, obj.At, obj.Rule
+		o.obj = &obj
 	}
 	return o, nil
 }
@@ -266,13 +305,9 @@ func (s *Service) repairBan(ctx context.Context, id ids.ID) (banAction, error) {
 				return errors.Join(errBucket, err)
 			}
 		case banPut:
-			obj, ok, err := s.buildBanObject(ctx, tx, id, st)
+			obj, err := s.buildBanObject(ctx, tx, id, st, o)
 			if err != nil {
 				return err
-			}
-			if !ok {
-				act = banUnrecorded
-				return nil
 			}
 			return s.putObject(ctx, bannedKey(id), obj)
 		}
@@ -281,50 +316,50 @@ func (s *Service) repairBan(ctx context.Context, id ids.ID) (banAction, error) {
 	return act, err
 }
 
-// buildBanObject is the object the database says a banned account has; ok
-// is false for a deleted account's ban with no ban sanction left.
-func (s *Service) buildBanObject(ctx context.Context, tx pgx.Tx, id ids.ID, st banState) (*BannedObject, bool, error) {
-	obj := &BannedObject{V: 1, AccountID: id, Tags: []B64{}}
-	var tags [][]byte
+// buildBanObject is the object the database says a banned account has (o:
+// the object read under the locks).
+func (s *Service) buildBanObject(ctx context.Context, tx pgx.Tx, id ids.ID, st banState, o banObjectState) (*BannedObject, error) {
 	if st.exists {
+		obj := &BannedObject{V: 1, AccountID: id, At: st.bannedAt.UnixMilli(), Rule: st.rule}
 		var handle *string
 		if err := tx.QueryRow(ctx, `SELECT handle FROM accounts WHERE id = $1`, id).Scan(&handle); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		if handle != nil {
 			obj.Handle = *handle
 		}
-		obj.At, obj.Rule = st.bannedAt.UnixMilli(), st.rule
-		var err error
-		if tags, _, err = s.methodTags(ctx, tx, id); err != nil {
-			return nil, false, err
-		}
-	} else {
-		var rule *int
-		var at time.Time
-		err := tx.QueryRow(ctx, `SELECT rule, at FROM sanctions WHERE account_id = $1 AND kind = 'ban' ORDER BY id DESC LIMIT 1`, id).Scan(&rule, &at)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, false, nil
-		}
+		methods, _, err := s.methodTags(ctx, tx, id)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
+		obj.Tags = unionTags(st.tombs, methods)
+		return obj, nil
+	}
+	if o.obj != nil {
+		// A deleted account's object missing a tombstone tag: the tags are
+		// added, everything else it holds is kept.
+		obj := *o.obj
+		have := make([][]byte, 0, len(obj.Tags))
+		for _, t := range obj.Tags {
+			have = append(have, t)
+		}
+		obj.Tags = unionTags(have, st.tombs)
+		return &obj, nil
+	}
+	obj := &BannedObject{V: 1, AccountID: id, At: st.tombAt.UnixMilli(), Tags: unionTags(st.tombs, nil)}
+	var rule *int
+	var at time.Time
+	err := tx.QueryRow(ctx, `SELECT rule, at FROM sanctions WHERE account_id = $1 AND kind = 'ban' ORDER BY id DESC LIMIT 1`, id).Scan(&rule, &at)
+	switch {
+	case err == nil:
 		obj.At = at.UnixMilli()
 		if rule != nil {
 			obj.Rule = *rule
 		}
-		rows, err := tx.Query(ctx, `SELECT tag FROM tombstones WHERE account_id = $1 ORDER BY tag`, id)
-		if err != nil {
-			return nil, false, err
-		}
-		if tags, err = pgx.CollectRows(rows, pgx.RowTo[[]byte]); err != nil {
-			return nil, false, err
-		}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, err
 	}
-	for _, t := range tags {
-		obj.Tags = append(obj.Tags, t)
-	}
-	return obj, true, nil
+	return obj, nil
 }
 
 // bannedID is the account a banned/ key names.

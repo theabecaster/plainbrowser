@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1038,6 +1039,21 @@ func TestBanObjectsReconcile(t *testing.T) {
 	if c := changes(); len(c) != 0 {
 		t.Fatalf("a correct object was written: %v", c)
 	}
+	// A restore brought back a tombstone whose method the account lost: the
+	// object must keep its tag (the next restore rebuilds the tombstones
+	// from it), so it is written with it, and the method tags stay.
+	extra := bytes.Repeat([]byte{0x3C}, 32)
+	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, now())`, extra, ana.account)
+	methods := decode(get(ana.account)).Tags
+	if c := changes(); len(c) != 1 {
+		t.Fatalf("an object without a tombstone's tag: %v", c)
+	}
+	if o := decode(get(ana.account)); !slices.Contains(o.Tags, b(extra)) || len(o.Tags) != len(methods)+1 || o.Rule != 5 {
+		t.Fatalf("object %+v after a restored tombstone", o)
+	}
+	if c := changes(); len(c) != 0 {
+		t.Fatalf("the repaired object was written again: %v", c)
+	}
 
 	// 5. Deleted accounts (no accounts row), built in SQL.
 	t1, t2 := e.clock.Now().Add(-2*time.Hour), e.clock.Now().Add(-time.Hour)
@@ -1091,9 +1107,18 @@ func TestBanObjectsReconcile(t *testing.T) {
 	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3)`, tag, stoned, t1)
 	sanction(stoned, "ban", 9, t2)
 	sanction(stoned, "ban", 4, t1)
-	// i. Tombstones and no sanction, no object: nothing to rebuild it from.
+	// i. Tombstones and no sanction (a restore records none for a deleted
+	// account), no object: written from the tombstones, rule 0, their time.
 	unrecorded := newID()
-	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3)`, bytes.Repeat([]byte{0x6B}, 32), unrecorded, t1)
+	unrecordedTag := bytes.Repeat([]byte{0x6B}, 32)
+	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3)`, unrecordedTag, unrecorded, t1)
+	// k. An object that lacks one of the tombstones' tags (a stalled earlier
+	// ban's PUT): the tag is added, everything else it holds is kept.
+	partial := newID()
+	tagA, tagB := bytes.Repeat([]byte{0x11}, 32), bytes.Repeat([]byte{0x22}, 32)
+	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $3, $4), ($2, $3, $4)`, tagA, tagB, partial, t1)
+	sanction(partial, "ban", 7, t2)
+	_ = e.bucket.Put(ctx, key(partial), encode(object{V: 1, AccountID: partial.String(), At: t1.UnixMilli(), Rule: 3, Handle: "kept", Tags: []string{b(tagA)}}))
 	// j. A ban sanction alone, no tombstones, the object lost (or an unban of
 	// a missing object that recorded nothing): never written.
 	lost := newID()
@@ -1108,8 +1133,15 @@ func TestBanObjectsReconcile(t *testing.T) {
 	if o := decode(get(stoned)); o.At != t1.UnixMilli() || o.Rule != 4 || o.Handle != "" || len(o.Tags) != 1 || o.Tags[0] != b(tag) {
 		t.Fatalf("rebuilt object %+v", o)
 	}
-	if e.bucket.Has(key(unrecorded)) || e.bucket.Has(key(lost)) {
-		t.Fatal("an object was made up for a deleted account")
+	if o := decode(get(unrecorded)); o.At != t1.UnixMilli() || o.Rule != 0 || len(o.Tags) != 1 || o.Tags[0] != b(unrecordedTag) {
+		t.Fatalf("object of a ban with no sanction %+v", o)
+	}
+	if o := decode(get(partial)); o.At != t1.UnixMilli() || o.Rule != 3 || o.Handle != "kept" || len(o.Tags) != 2 ||
+		!slices.Contains(o.Tags, b(tagA)) || !slices.Contains(o.Tags, b(tagB)) {
+		t.Fatalf("object missing a tag, after: %+v", o)
+	}
+	if e.bucket.Has(key(lost)) {
+		t.Fatal("an object was made up for a deleted account with no tombstones")
 	}
 	if record() != before {
 		t.Fatal("the reconcile changed the database")

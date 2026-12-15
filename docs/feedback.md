@@ -20,7 +20,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Chat Info gallery — covered viewer video page leaves Play available (NEW IN BRANCH, Codex round 3 on lane `chat-gallery`, not fixed):** a viewer video page covered in the live visit while shown clears its picture, but the Play control stays visible/available without a live visit check (`MediaViewerController.swift`). Fix: stop playback, hide Play when covered, and ask the live visit before creating the player.
 
 - **Chat Info:** a group rename by another member while Info is open can be overwritten on close by the untouched initial name (`ChatInfoRows.swift:44–49`, `MessagesSheets.swift:80`); track whether the field was edited before submitting. Found by Codex review indep-14, pre-existing.
-||||||| c839e5ec4
 - **A notification of my own countdown (owner, 2026-12-14, TestFlight 2612142007):** "I keep
   getting a notification of the message from myself." The server never pushes a countdown, a change
   or an answer to the sender's own devices (`server/internal/devices/bundles.go` push targets skip
@@ -553,6 +552,56 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - **`server/internal/flowtest` X1 log secret check (NOTE):**
     does not register the signed Apple notification payloads (JWTs) built in `apple_flow_test.go`
     (around lines 315 and 350), so logging one would not be caught. Owed: register them as secrets.
+    DONE 2026-12-15 (lane `server-followups`): the notice payloads, the tampered one and the
+    future-dated one pass through `e.secret`.
+
+- **One tombstone tag shared by two banned accounts (Codex, lane `server-followups`, 2026-12-15; own lane, needs a migration):**
+  `tombstones` has `tag` as its primary key (0002_auth.sql), so a tag belongs to one account. Two
+  accounts can carry the same tag: email aliases that canonicalize to one address give one email
+  tag (`auth/email.go` ~202-207). Ban both: each `banned/` object lists the tag, but the second
+  ban's `INSERT ... ON CONFLICT (tag) DO NOTHING` (`auth/moderation.go` ~288) leaves the row with
+  the first. After a restore, `ApplyBanObject`'s `ON CONFLICT (tag) DO UPDATE SET account_id`
+  (~744) gives it to whichever object came last. An `unban` of that account
+  (`DELETE FROM tombstones WHERE account_id = $1`) then removes the tag while the other ban
+  stands, and `reconcile_bans` never writes tombstones, so the banned address can sign up again.
+  Proposed fix: key tombstones by `(tag, account_id)`. Sign-in checks already read
+  `EXISTS (... WHERE tag = $1)` (`auth/methods.go` ~70) and unban deletes by account, so both keep
+  working with several rows per tag; add an index on `account_id` (today every per-account read
+  scans). Deploy overlap: the old build's two `ON CONFLICT (tag)` inserts need a unique constraint
+  on `tag` alone and error without one, and a new `ON CONFLICT (tag, account_id)` errors while the
+  primary key on `tag` still stands, so the switch is one migration and one build: drop the
+  primary key on `tag`, add `PRIMARY KEY (tag, account_id)` and the `account_id` index; the new
+  build writes `ON CONFLICT (tag, account_id) DO NOTHING` in both places (ApplyBanObject then
+  stops moving a tag between accounts). Only the old build's ban (an owner command) and restore
+  step use those inserts: §9 step 6 already forbids moderation commands during the overlap, and a
+  restore never runs then, so the old build never meets the new key. Sign-in's tag check works on
+  both schemas. Index-only on a small table. Test: two accounts sharing a tag,
+  both banned, a restore step, unban one: the tag still blocks sign-up.
+  DONE 2026-12-15 (lane `tombstone-key`): migration 0044 (`tombstone_owner_key`; renumber to
+  the next free number if another lands first) keys tombstones by `(tag, account_id)` and adds
+  `tombstones_account`; the ban and the restore step insert `ON CONFLICT (tag, account_id) DO
+  NOTHING`. `TestSharedTombstoneTag` (red on the old key: the shared address signed up while the
+  second ban stood); `TestUpgradeFromProduction` checks production's rows, the previous build's
+  reads and unban on the new key, its two inserts refused (42P10, nothing written), and both
+  lookups' indexes.
+- **Shared-tag rows production lost before 0044 (Codex r1, lane `tombstone-key`, 2026-12-15):**
+  0044 cannot bring back a second ban's row of a shared tag that the tag-only key dropped (the tags
+  are HMACs under `TOMBSTONE_KEY`, out of SQL's reach), and before this lane no path wrote it again
+  for a standing ban. DONE the same day for live bans: `reconcile_bans` writes a banned account's
+  missing rows (its methods' tags), never removing one, so the first hourly run after the
+  promotion repairs them. OPEN for deleted ones: a deleted banned account that lost its row of a
+  shared tag before 0044 gets it back only at a restore (its `banned/` object holds it); the job
+  does not write it from the object, which may be a stale one of an earlier ban (Codex r2). Only
+  reachable when two accounts with one canonical address were both banned before 0044 and the
+  second was then deleted. `plain-server status` lists each such ban ("deleted ban's object holds
+  n tags its tombstones lack"); the owner decides (a restore would write the object's tags).
+- **`reconcile_bans`: the job's own bucket write can stall (Codex, lane `server-followups`, 2026-12-15):**
+  the job decides under the ban's locks, but its DELETE or PUT of `banned/<id>.json` can stall past
+  its 3 s timeout and land after the transaction let go of the locks, after a later `ban` or `unban`
+  wrote the object. The next hourly run repairs it from the database, so the exposure is a restore
+  run inside that hour (the restore then follows the stale object). The same race already exists
+  for `ban`, `unban` and `appeals reverse` (moderation-cli "Known residual"). Owed: conditional
+  writes (If-Match on the object's ETag read under the locks), which `bucket.Store` does not offer.
 
 - **reset-extra: review findings left open at merge (lead, 2026-12-12):**
   the lead accepted these non-blocking review findings as follow-ups (lane `account-session-object` for the lifecycle ones):

@@ -423,6 +423,15 @@ log and the sanctions (ids, rule, date): they count commands, outlive the decisi
 what `Repeat` shows. After Delete Account only the bans and unbans still count: the log's
 comment and appeal rows no longer name the account.
 
+## `ban-notes` (new)
+
+Reads the `ops_log` rows for `ban` that carry a note. Older builds' `ban --reason <text>` logged
+free text as the row's note, while `ban` now writes only `account`, `comments` or nothing, so any
+other note counts as free text. It prints a count line first, then one line per free-text row
+(id, time, account or `-`, rule or `-`, the note quoted with `%q`). It takes no argument and no
+flag, and has no `--json` form. It is read only (one transaction that it checks is read only, no
+log row, no bucket), so it also runs with `--database`.
+
 ## Commands that change state
 
 They keep a one-line human output: a client runs them, reads the exit status and the line, then
@@ -581,11 +590,18 @@ the command prints and behaves exactly as above.
   op, and later writes can follow; the stalled attempt's bucket write (a PUT or a DELETE of the
   `banned/` object) can still land after them, for example bringing back a `banned/` object
   after an unban. Its database transaction fails, and `log --op` keeps the committed result.
-  The same race exists for these commands without `--json`; this mode does not widen it.
-- Planned follow-up: the database becomes the only source of truth for `banned/` objects. Every
-  ban or unban rebuilds the account's `banned/` object from the database's state, and a periodic
-  sweep does so for every account, which corrects a stale PUT or DELETE whatever conditional
-  writes the bucket supports.
+  The same race exists for these commands without `--json`; this mode does not widen it. The
+  `reconcile_bans` job (hourly, docs/messages-operations.md §5.4) puts it right at its next
+  successful run where the database records the ban: a live account's object is written again
+  from its ban, or removed when it is not banned; a deleted account with tombstones gets a lost
+  object written again, and any object gets the tombstone tags it lacks (a restore rebuilds the
+  tombstones from the objects). A deleted account with no tombstones is left as it is, because its object
+  may be its ban's only record. There a stale object after an unban stays, and `plain-server
+  status` shows it (`banned/ object without a ban`); `unban` again removes it. A lost object of a
+  deleted account banned with no sign-in method to tag cannot be recovered: `status` sees nothing
+  missing, and `ban` answers that nothing is left to ban.
+- Outside a restore the database is the source of truth for `banned/` objects as far as it
+  records a ban; the `reconcile_bans` job is the sweep that keeps them so.
 - A write that changes nothing in the database (a comment held already, an account banned already
   or not banned, the same close again) still records its token, on a row of its own, in its own
   transaction, so `log_id` is never null on success. Its `changed` is false, unless the repeat

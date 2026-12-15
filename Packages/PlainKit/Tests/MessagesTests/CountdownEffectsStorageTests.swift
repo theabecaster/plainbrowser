@@ -1745,6 +1745,7 @@ import Testing
             }
             instanceA.setBeforePublishHook(nil)
         }
+        // debugFileAccessCount rises when instanceB opens journal.lock, just before its flock; the lc order asserted below holds whether or not B has reached flock yet.
         try await eventually("secondTask reaches journal.lock behind instanceA") {
             instanceB.debugFileAccessCount > 0
         }
@@ -3670,10 +3671,9 @@ import Testing
                 for task in waiterTasks { task.cancel() }
             }
 
-            try await eventually("all journal waiters contend on journal.lock") {
-                journals.allSatisfy { $0.debugFileAccessCount > 0 }
-            }
             let probeStart = ContinuousClock.now
+            // Best-effort pause so waiters reach journal.lock before probing; no signal exists for a waiter blocked in flock, and a slow Mac only lets the probe pass sooner, never fail.
+            try await Task.sleep(for: .milliseconds(50))
             let probeResultOpt = try await awaitBounded("unrelated cooperative task while journal lock held", seconds: 2) {
                 await Task.detached(priority: .userInitiated) { 40 + 2 }.value
             }

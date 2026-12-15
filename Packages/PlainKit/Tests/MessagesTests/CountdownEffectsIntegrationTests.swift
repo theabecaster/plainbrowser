@@ -3481,8 +3481,8 @@ import Testing
         releaseHide.finish()
         try await within("runner1's superseded delivery loop exits after hide(k2)") {
             await delivery1.value
+            await runner1.waitUntilIdle()
         }
-        await runner1.waitUntilIdle()
         #expect(recordStore.record(for: "k2")?.words == .redacted)
 
         let bufferedWhileDetached = await ben.engine.pendingCountdownEffects

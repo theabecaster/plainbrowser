@@ -3399,10 +3399,11 @@ public actor CountdownEffectsRunner {
                 let markedNow: Bool
                 if latestFacts.nseMarksLoaded {
                     markedNow = current.nseMark
-                } else if let nseFiles, let tag = latestFacts.signedInAccountTag, !tag.isEmpty {
-                    markedNow = current.nseMark || (await CountdownNSEFiles.offMain {
+                } else if !current.nseMark, let nseFiles, let tag = latestFacts.signedInAccountTag, !tag.isEmpty {
+                    let hasMarkOnDisk = await CountdownNSEFiles.offMain {
                         nseFiles.hasMark(accountTag: tag, key: key)
-                    })
+                    }
+                    markedNow = hasMarkOnDisk
                 } else {
                     markedNow = current.nseMark
                 }

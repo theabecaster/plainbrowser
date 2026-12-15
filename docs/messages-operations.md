@@ -158,6 +158,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `attachments` | 60 s | Section 8.1 |
 | `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
 | `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` (until 2026-12-05 the fan-out ran inside the delete transaction and `notified_at` stayed null) |
+| `reconcile_bans` | 1 h | Nothing in the database. Makes each `banned/` object agree with the database (the truth outside a restore): writes a banned account's missing or stale object again, removes the object of an account that is not banned, and removes a deleted account's object only when an unban newer than it stands, since it may be the ban's only record (`auth/banreconcile.go`; moderation-cli "Known residual") |
 | `expire_queue` | 10 min | Unacknowledged queue rows after 30 days, by the wire's contiguous-prefix rule (wire §6) |
 | `expire_push` | 1 h | `push_jobs` done more than 24 hours ago; `visible` past `expires_at` |
 | `expire_auth` | 1 h | Auth's expired sessions, challenges, nonces, signup tickets, held handles, 30-day `pending_handle` accounts (auth) |

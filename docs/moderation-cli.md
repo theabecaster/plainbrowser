@@ -590,11 +590,12 @@ the command prints and behaves exactly as above.
   op, and later writes can follow; the stalled attempt's bucket write (a PUT or a DELETE of the
   `banned/` object) can still land after them, for example bringing back a `banned/` object
   after an unban. Its database transaction fails, and `log --op` keeps the committed result.
-  The same race exists for these commands without `--json`; this mode does not widen it.
-- Planned follow-up: the database becomes the only source of truth for `banned/` objects. Every
-  ban or unban rebuilds the account's `banned/` object from the database's state, and a periodic
-  sweep does so for every account, which corrects a stale PUT or DELETE whatever conditional
-  writes the bucket supports.
+  The same race exists for these commands without `--json`; this mode does not widen it. The
+  hourly `reconcile_bans` job puts it right from the database within the hour: a banned
+  account's missing or stale object is written again, an account that is not banned loses its
+  object, and a deleted account's object goes only when an unban newer than it stands.
+- The database is the only source of truth for `banned/` objects outside a restore: the
+  `reconcile_bans` job (docs/messages-operations.md §5.4) is the sweep that keeps them so.
 - A write that changes nothing in the database (a comment held already, an account banned already
   or not banned, the same close again) still records its token, on a row of its own, in its own
   transaction, so `log_id` is never null on success. Its `changed` is false, unless the repeat

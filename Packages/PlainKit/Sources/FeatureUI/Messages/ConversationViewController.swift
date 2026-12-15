@@ -2550,6 +2550,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             case .jump: flags += "pjump"
             case .reveal: flags += "preveal"
             case .newest: flags += "pnewest"
+            case .find: flags += "pfind"
             }
         }
         if let keys = collectionView.layer.animationKeys(), !keys.isEmpty {

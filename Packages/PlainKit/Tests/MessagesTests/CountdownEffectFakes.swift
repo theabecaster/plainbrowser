@@ -18,10 +18,52 @@ private extension Array {
 private final class Locked<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value
+    /// The fakes' calls of the test that made this one (`awaitBounded` reads them).
+    private let progress = FakeProgress.forCurrentTest()
     init(_ value: Value) { self.value = value }
     func withLock<R>(_ body: (inout Value) throws -> R) rethrows -> R {
+        progress?.tick()
         lock.lock(); defer { lock.unlock() }
         return try body(&value)
+    }
+}
+
+/// How many times the countdown fakes made by one test were called: the runner's work going on.
+/// `awaitBounded` fails a wait only when its operation stalls (no fake was called for its bound),
+/// never because a loaded Mac makes a long operation take longer: a pass with failing stores took
+/// over 10 s in a full parallel run (FLAKY in the merge gates of 2026-12-15) while every step went on.
+final class FakeProgress: @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var byTest: [String: FakeProgress] = [:]
+    private let lock = NSLock()
+    private var calls = 0
+
+    /// The current test's (shared by its parameterized cases), made on first use; nil outside a test.
+    static func forCurrentTest() -> FakeProgress? {
+        guard let test = Test.current else { return nil }
+        let key = "\(test.id)"
+        lock.lock(); defer { lock.unlock() }
+        if let existing = byTest[key] { return existing }
+        let made = FakeProgress()
+        byTest[key] = made
+        return made
+    }
+
+    /// The current test's, only if its fakes were made already.
+    static func existingForCurrentTest() -> FakeProgress? {
+        guard let test = Test.current else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return byTest["\(test.id)"]
+    }
+
+    func tick() {
+        lock.lock(); defer { lock.unlock() }
+        calls &+= 1
+    }
+
+    var count: Int {
+        lock.lock(); defer { lock.unlock() }
+        return calls
     }
 }
 
@@ -1770,11 +1812,13 @@ private final class BoundedAwaitGate<T: Sendable>: @unchecked Sendable {
     }
 }
 
-/// Awaits `operation` with a hard time bound by racing two unstructured tasks (`operation` and a
+/// Awaits `operation` with a hang guard by racing two unstructured tasks (`operation` and a
 /// timer) against a single shared continuation (`BoundedAwaitGate`), cancelling whichever side
-/// loses without waiting for an operation that ignores cancellation. If the bound expires, reports
-/// a timeout naming `label` (recording a test failure via `Issue.record` unless `onTimeout` is
-/// supplied) and returns `nil` instead of hanging.
+/// loses without waiting for an operation that ignores cancellation. If the operation stalls for
+/// the bound, reports a timeout naming `label` (recording a test failure via `Issue.record` unless
+/// `onTimeout` is supplied) and returns `nil` instead of hanging. A stall is time with no call to
+/// this test's countdown fakes (`FakeProgress`); a test that made none has a plain deadline. A
+/// spin that keeps calling them meets the suite's time limit, which cancels the wait.
 @discardableResult
 func awaitBounded<T: Sendable>(
     _ label: String,
@@ -1796,11 +1840,27 @@ func awaitBounded<T: Sendable>(
             gate.finish(.failure(error))
         }
     }
+    let progress = FakeProgress.existingForCurrentTest()
     let timerTask = Task {
+        let bound = Duration.seconds(seconds)
+        var seen = progress?.count
+        var quietSince = ContinuousClock.now
         do {
-            // Hard deadline timer guarding against a hang (not a timing guess).
-            try await Task.sleep(for: .seconds(seconds))
-            gate.finish(.timedOut)
+            while true {
+                // The hang guard's look (not a timing guess): with no fakes, one look at the bound;
+                // with them, a look a quarter-bound apart, the bound restarting at each call seen.
+                let now = ContinuousClock.now
+                let remaining = bound - quietSince.duration(to: now)
+                if remaining <= .zero {
+                    gate.finish(.timedOut)
+                    return
+                }
+                try await Task.sleep(for: progress == nil ? remaining : min(remaining, bound / 4))
+                if let progress, progress.count != seen {
+                    seen = progress.count
+                    quietSince = ContinuousClock.now
+                }
+            }
         } catch {
             // Cancelled before the bound elapsed.
         }
@@ -1820,7 +1880,8 @@ func awaitBounded<T: Sendable>(
     case .failure(let error):
         throw error
     case .timedOut:
-        let message = "Timed out after \(seconds)s waiting for \(label) (\(fileID):\(line))"
+        let stalled = progress == nil ? "" : " with no countdown fake called"
+        let message = "Timed out after \(seconds)s\(stalled) waiting for \(label) (\(fileID):\(line))"
         if let onTimeout {
             onTimeout(message)
         } else {
@@ -1828,6 +1889,8 @@ func awaitBounded<T: Sendable>(
         }
         return nil
     case .cancelled:
+        // The suite's time limit, most likely: name the wait it ended.
+        Issue.record("Cancelled while waiting for \(label) (\(fileID):\(line))")
         throw CancellationError()
     }
 }

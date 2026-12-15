@@ -15,6 +15,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   lane `fix-countdown-blocked-state`, 2026-12-15, not a blocker):** a change in the end's own
   millisecond can be taken by the server and refused by the phones. Compare in whole
   milliseconds in `applyCountdownChange`, as the start does.
+- **A group read with a position can be lost on a new phone (lane `fix-queue-receipt-waits`, Codex round 1, 2026-12-15, pre-existing):** a positioned group `read` never parks for a message that is not here yet (`MessagesEngine+Apply.swift`, receipt case: `!positioned`); it relies on the reader's position to mark the message read when it comes (`markCoveredRead`). If the reader leaves the group before the message reaches a new phone from the log, the position no longer counts, the receipt's log copy is already seen, and the message can stay on Delivered there. Fix: keep the reader's last position after they leave, or park a positioned read for named messages too. Also polish from the same review: a phone offline past `messagesParkedEffectLife` (61 days) expires parked receipts before its history catch-up, and receipts for cleared messages stay parked (up to 100 copies of the evidence each) until that expiry.
 
 - **Countdowns after TestFlight b70 (owner, 2026-12-14, lane `countdown-activity-v2`):** "tapping
   the live activity should open the messages with that thread open; if you have multiple ones set

@@ -63,6 +63,11 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var countdownEndTimerDates: [UUID: Date] = [:]
     /// Last expired `runningCountdowns` end we already kicked a store refresh for.
     @ObservationIgnored private var countdownExpiredRefreshed: [UUID: Date] = [:]
+    /// The wall clock the countdown start state reads, and the wait of its end timer. Tests move
+    /// both themselves: a countdown that ends "in a quarter second" ended before a loaded Mac
+    /// looked (FLAKY in the merge gate of 2026-12-15).
+    @ObservationIgnored var countdownNow: @MainActor () -> Date = { Date() }
+    @ObservationIgnored var countdownWait: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     @ObservationIgnored private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     private(set) var failure: ChatFailure?
 
@@ -638,7 +643,7 @@ final class MessagesServiceModel: MessagesUIModel {
         let id = service.send(outgoing, in: Self.string(conversation))
         // This provisional one is the chat's running countdown at once (own: a next one replaces
         // it, owner 2026-12-15); the engine's acked server end refines it once stored.
-        let optimisticEnd = Date().addingTimeInterval(TimeInterval(countdown))
+        let optimisticEnd = countdownNow().addingTimeInterval(TimeInterval(countdown))
         countdownStateGeneration[conversation, default: 0] += 1
         runningCountdowns[conversation] = RunningInWindow(end: optimisticEnd, isMine: true, name: me.name, sender: me.id)
         countdownStateSettled.insert(conversation)
@@ -659,7 +664,7 @@ final class MessagesServiceModel: MessagesUIModel {
             let fresh = await self.service.runningCountdown(conversationID: chat)
             guard self.countdownStateGeneration[conversation] == generation else { return }
             let live = fresh.flatMap { running -> RunningInWindow? in
-                guard running.end > Date() else { return nil }
+                guard running.end > self.countdownNow() else { return nil }
                 let sender = UUID(uuidString: running.sender)
                 return RunningInWindow(end: running.end, isMine: sender != nil && sender == self.me.id, name: "", sender: sender)
             }
@@ -676,15 +681,16 @@ final class MessagesServiceModel: MessagesUIModel {
     private func scheduleCountdownEndTimer(for conversation: UUID, end: Date?) {
         countdownEndTimers.removeValue(forKey: conversation)?.cancel()
         countdownEndTimerDates.removeValue(forKey: conversation)
-        guard let end, end > Date() else { return }
+        guard let end, end > countdownNow() else { return }
         countdownEndTimerDates[conversation] = end
-        let delay = max(0.05, end.timeIntervalSinceNow + 0.05)
+        let delay = max(0.05, end.timeIntervalSince(countdownNow()) + 0.05)
+        let wait = countdownWait
         countdownEndTimers[conversation] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            await wait(delay)
             guard !Task.isCancelled, let self else { return }
             self.countdownEndTimers.removeValue(forKey: conversation)
             self.countdownEndTimerDates.removeValue(forKey: conversation)
-            if let current = self.runningCountdowns[conversation], current.end <= Date() {
+            if let current = self.runningCountdowns[conversation], current.end <= self.countdownNow() {
                 self.runningCountdowns[conversation] = nil
             }
             self.countdownClockTick &+= 1
@@ -713,7 +719,7 @@ final class MessagesServiceModel: MessagesUIModel {
     /// No hourly or daily cap (owner, 2026-12-15).
     func countdownStart(in conversation: UUID) -> CountdownStart {
         _ = countdownClockTick
-        let now = Date()
+        let now = countdownNow()
         let chat = Self.string(conversation)
         let changeCount = service.messageChangeCount(for: chat)
         if countdownRefreshChanges[conversation] != changeCount {

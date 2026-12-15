@@ -3394,6 +3394,7 @@ import Testing
         for _ in 0..<10 {
             await Task.yield()
         }
+        // Negative-check pause: prove the stalled sign-out task does not finish early (slow load only makes it pass).
         try? await Task.sleep(for: .milliseconds(20))
         #expect(done1.isFinished() == false)
         #expect(baseFacts.signOutCompletions.isEmpty)
@@ -3471,15 +3472,18 @@ import Testing
         // Detach runner1 mid-replay while signOut(acctB) is still in `pendingCountdownEffects`,
         // hold runner1 passes so it cannot race runner2's record-store hook, and release hide(k2)
         // so runner1's superseded delivery loop exits.
+        let delivery1Raw = await ben.engine.countdownDeliveryTask
+        let delivery1 = try #require(delivery1Raw)
         await ben.engine.attachCountdownEffects(nil)
         await runner1.setPassesHeld(true)
         hideReleased = true
         releaseHide.yield()
         releaseHide.finish()
-        try await eventually("runner1 finished hide(k2)") {
-            recordStore.record(for: "k2")?.words == .redacted
+        try await within("runner1's superseded delivery loop exits after hide(k2)") {
+            await delivery1.value
+            await runner1.waitUntilIdle()
         }
-        try? await Task.sleep(for: .milliseconds(20))
+        #expect(recordStore.record(for: "k2")?.words == .redacted)
 
         let bufferedWhileDetached = await ben.engine.pendingCountdownEffects
         #expect(bufferedWhileDetached == [.signOut(accountTag: "acctB")])
@@ -3518,6 +3522,7 @@ import Testing
         for _ in 0..<10 {
             await Task.yield()
         }
+        // Negative-check pause: prove the sign-out task stays pending while runner2 is stalled (slow load only makes it pass).
         try? await Task.sleep(for: .milliseconds(20))
         let taskWhileRunner2Stalled = await ben.engine.lastCountdownSignOutTask
         #expect(taskWhileRunner2Stalled != nil)
@@ -4590,17 +4595,16 @@ import Testing
         }
 
         let cySignOutTask = Task { try await cyEngine.signOut() }
-        let queuedSignOut = try await awaitBounded("Cy sign-out queued behind stalled hide") { () async throws -> Bool in
-            while true {
+        do {
+            try await eventually("Cy sign-out queued behind stalled hide") {
                 let pending = await cyEngine.pendingCountdownEffects
-                if pending.contains(where: \.isSignOut) { return true }
-                try await Task.sleep(for: .milliseconds(5))
+                return pending.contains(where: \.isSignOut)
             }
-        }
-        guard queuedSignOut != nil else {
+        } catch {
+            cySignOutTask.cancel()
             await cyRunner1.stop()
             await cyRunner2.stop()
-            return
+            throw error
         }
 
         // Detach `cyRunner1`: `cy.engine.signOut()` MUST return promptly instead of hanging.
@@ -4770,26 +4774,22 @@ import Testing
 
         // First attach ALONE (no `handleLaunch()`) must clean up from the durable intent and clear it.
         await ben2.engine.attachCountdownEffects(runner2)
-        let relaunchCleaned = try await awaitBounded("first attach after relaunch cleans durable sign-out intent") { () async throws -> Bool in
-            while true {
+        do {
+            try await eventually("first attach after relaunch cleans durable sign-out intent") {
                 let openTag = await effectsStore2.openSignOutAccountTag()
                 let recordsNow = await recordStore2.readAll()
                 let cardsNow = activityKit.liveSnapshot()
                 let pendingNow = notifications.pendingSnapshot()
                 let deliveredNow = notifications.deliveredSnapshot()
-                if openTag == nil && recordsNow.records.isEmpty && cardsNow.isEmpty
+                return openTag == nil && recordsNow.records.isEmpty && cardsNow.isEmpty
                     && pendingNow.isEmpty && deliveredNow.isEmpty
-                {
-                    return true
-                }
-                try await Task.sleep(for: .milliseconds(5))
             }
-        }
-        guard let relaunchCleaned else {
+        } catch {
             await runner2.stop()
-            return
+            await ben2.engine.setActive(false)
+            await ana.engine.setActive(false)
+            throw error
         }
-        #expect(relaunchCleaned == true)
 
         let hasBenAfterRelaunch = await effectsStore2.hasEntry(for: benTag)
         let openAfterRelaunch = await effectsStore2.openSignOutAccountTag()
@@ -7890,6 +7890,7 @@ import Testing
         let laterAction = heldActionsBlocked[0]
         #expect(laterAction.action.lc > unreadStored[0].action.lc)
         #expect(laterAction.action.sentState == .queued)
+        // Negative-check pause: give the outbox a beat to prove the later action stays blocked behind the unread barrier (slow load only makes it pass).
         try await Task.sleep(for: .milliseconds(120))
         let postedWhileBlocked = await server.postedBundleClientIDs
         #expect(!postedWhileBlocked.contains(laterAction.clientID))
@@ -7971,7 +7972,7 @@ import Testing
             shared: nil,
             trustNotification: nil,
             devAuthSecret: "x",
-            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) },
+            sleep: CountdownEngineTests.fastSleep,
             countdownJournalDirectory: benJournalDir,
             serverTime: coldServerTime
         )

@@ -96,6 +96,13 @@ New items go under "Open" or "New".
   there (an unlocked GUI session and Accessibility access for the runner, then a check), and make
   the resizable stand-in draw the app. Until then, run duo-inner rows on this Mac's simulator slot
   (`matrix.sh --host local --rows duo-inner`).
+- **`IPadCaptureTests.shot(_:)` captures the Duo's closed outer display when open (2026-12-14,
+  perf-batch).** `PlainUITests/Capture/IPadCaptureTests.swift` calls `attachMainScreen`, which
+  reads `XCUIScreen.main.screenshot()`. On an open iPhone Duo simulator (`duo-inner`),
+  `XCUIScreen.main` is the powered-off outer display (`2034x1398`), so `focus-20-intro` and
+  `focus-21-launch-splash` come back solid black on `duo-inner` (verified identical on `dev`
+  `cc4b76d27` and `perf-batch` `00853f1e3`). Fix: pick the largest screen from `XCUIScreen.screens`
+  (or use `attachScreens` like the other Duo-aware capture suites).
 
 ### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
 

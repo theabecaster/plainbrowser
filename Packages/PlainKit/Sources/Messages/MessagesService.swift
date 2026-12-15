@@ -781,6 +781,15 @@ public final class MessagesService {
         }
     }
 
+    /// Delete for Me (delete-for-me-menus): a message that left goes from every phone of the
+    /// account, by its ids, so a gallery item older than the loaded thread goes too. `account`
+    /// is the tap's: nothing happens once another account is signed in. True when it committed.
+    public func deleteForMe(messageID: String, conversationID: String, account: String) async -> Bool {
+        let done = await backend.deleteForMe(messageID: messageID, conversationID: conversationID, account: account)
+        if done { threads[conversationID]?.thread?.dropOptimisticIfPending(messageID) }
+        return done
+    }
+
     /// Accept on a key change row ("Ana's identity changed."): her new key is trusted, what
     /// she sent meanwhile shows, and what waited for her goes. Every device of the account
     /// follows.

@@ -700,6 +700,11 @@ public protocol MessagesUIModel: ChatGalleryModel {
     /// False when the edit was refused (`failure` says why): the caller keeps the new text.
     func edit(_ message: UUID, text: String, mentions: [ChatComposerMention], in conversation: UUID) async -> Bool
     func unsend(_ message: UUID, in conversation: UUID)
+    /// Delete for Me: a message that left goes from every phone of this account, never from
+    /// anyone else's. Quotes of it read "Original message not available". `account` is the
+    /// tap's (`removalAccount`, read in the menu action's own turn): another account signed in
+    /// since deletes nothing. True when the deletion committed.
+    func deleteForMe(_ message: UUID, in conversation: UUID, as account: UUID) async -> Bool
 
     func markRead(_ conversation: UUID)
     func markUnread(_ conversation: UUID)

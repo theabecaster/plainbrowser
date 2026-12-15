@@ -151,6 +151,9 @@ nonisolated enum MessagesWording {
     /// iMessage's word for it: a message can be taken back for 2 minutes.
     static let unsend = String(localized: "Undo Send")
     static let delete = String(localized: "Delete")
+    /// A message that left: gone from this account's phones only; Undo Send is the one that
+    /// takes it back from everyone (owner, 2026-12-11).
+    static let deleteForMe = String(localized: "Delete for Me")
     static let cancel = String(localized: "Cancel")
     static let open = String(localized: "Open")
     static let pin = String(localized: "Pin")

@@ -4051,6 +4051,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composer.textView.becomeFirstResponder()
     }
 
+    /// A reply to `message` or an edit of it under way has nothing left to point at once it is
+    /// deleted (Delete for Me, from the chat's menu or the gallery's).
+    func endContext(about message: UUID) {
+        if replyingTo?.id == message || editingMessage?.id == message { cancelContext() }
+    }
+
     func cancelContext() {
         let wasEditing = editingMessage != nil
         replyingTo = nil
@@ -4271,10 +4277,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let remove = removeMyNameAction(for: message) { actions.append(remove) }
         sections.append(UIMenu(options: .displayInline, children: actions))
         sections += countdownMenuItems(for: message)
-        if let send = sendActions(for: message) { sections.append(send) }
         if !message.isOwn, let more = host?.conversation(self, menuItemsFor: message), !more.isEmpty {
             sections.append(UIMenu(options: .displayInline, children: more))
         }
+        // What takes the message away is last, after Report (destructive last, docs/ui-reference.md).
+        if let send = sendActions(for: message) { sections.append(send) }
         return UIMenu(children: sections)
     }
 
@@ -4303,32 +4310,44 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         return action
     }
 
-    /// Retry's Delete, a held message's Delete, or Undo Send, as the message's send allows.
+    /// The menu's last section, what takes the message away (`ChatMessageMenuRules.removals`):
+    /// Delete on one that never left; Undo Send and Delete for Me on one that did.
     func sendActions(for message: ChatMessage) -> UIMenu? {
-        let failed = message.delivery == .failed
-        // Held until the other person accepts the request: it has not left, so it can be taken
-        // back for as long as it waits (Undo Send's two minutes are for a message that went).
-        let held = message.isOwn && message.delivery == .waitingForAccept && message.notDeliveredTo.isEmpty
-        if failed || held {
-            return UIMenu(options: .displayInline, children: [
-                UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
+        let children: [UIMenuElement] = ChatMessageMenuRules.removals(for: message).map { removal in
+            switch removal {
+            case .delete:
+                return UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
                     guard let self else { return }
                     Signposts.signposter.emitEvent(Signposts.messagesDiscard)
                     self.model.discard(message.id, in: self.conversationID)
-                },
-            ])
-        } else if message.canUnsend, message.isOwn, Date().timeIntervalSince(message.date) < FixedChoices.messagesUnsendWindow {
-            let unsend = UIAction(
-                title: MessagesWording.unsend, subtitle: nil, image: UIImage(glyph: .unsend), attributes: .destructive
-            ) { [weak self] _ in
-                guard let self else { return }
-                Signposts.signposter.emitEvent(Signposts.messagesUnsend)
-                self.model.unsend(message.id, in: self.conversationID)
+                }
+            case .undoSend:
+                let unsend = UIAction(
+                    title: MessagesWording.unsend, subtitle: nil, image: UIImage(glyph: .unsend), attributes: .destructive
+                ) { [weak self] _ in
+                    guard let self else { return }
+                    Signposts.signposter.emitEvent(Signposts.messagesUnsend)
+                    self.model.unsend(message.id, in: self.conversationID)
+                }
+                unsend.accessibilityIdentifier = "chat.menu.unsend"
+                return unsend
+            case .deleteForMe:
+                let delete = UIAction(title: MessagesWording.deleteForMe, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
+                    guard let self else { return }
+                    Signposts.signposter.emitEvent(Signposts.messagesDeleteForMe, "chat")
+                    // The account signed in at the tap, read in this turn: a switch meanwhile deletes nothing.
+                    let account = self.model.removalAccount
+                    let id = message.id
+                    Task { [weak self] in
+                        guard let self, await self.model.deleteForMe(id, in: self.conversationID, as: account) else { return }
+                        self.endContext(about: id)
+                    }
+                }
+                delete.accessibilityIdentifier = "chat.menu.deleteForMe"
+                return delete
             }
-            unsend.accessibilityIdentifier = "chat.menu.unsend"
-            return UIMenu(options: .displayInline, children: [unsend])
         }
-        return nil
+        return children.isEmpty ? nil : UIMenu(options: .displayInline, children: children)
     }
 
     /// Save on one photo or video that is here (a stack saves from the viewer, one at a time).

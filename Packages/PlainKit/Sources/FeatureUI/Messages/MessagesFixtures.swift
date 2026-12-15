@@ -906,6 +906,30 @@ public final class MessagesFixtureModel: MessagesUIModel {
         refreshSummary(conversation)
     }
 
+    /// As the service does it: the message goes, and a reply to it quotes it as gone
+    /// ("Original message not available", the engine's quote with no sender and no text).
+    public func deleteForMe(_ message: UUID, in conversation: UUID, as account: UUID) async -> Bool {
+        deleteForMeNow(message, in: conversation)
+        return true
+    }
+
+    func deleteForMeNow(_ message: UUID, in conversation: UUID) {
+        discard(message, in: conversation)
+        // Trail Crew's items live in its gallery only: they go there too.
+        if var only = galleryOnly[conversation], only.contains(where: { $0.message == message }) {
+            let gone = only.filter { $0.message == message }.map(\.id)
+            only.removeAll { $0.message == message }
+            galleryOnly[conversation] = only
+            galleryOnlyPlaces[conversation] = Dictionary(uniqueKeysWithValues: only.enumerated().map { ($0.element.id, $0.offset) })
+            recordGalleryRemoval(messages: [message], items: gone, in: conversation)
+            galleryRevisions[conversation, default: 0] += 1
+        }
+        guard let replies = history[conversation]?.filter({ $0.quote?.messageID == message }).map(\.id), !replies.isEmpty else { return }
+        for reply in replies {
+            change(reply, in: conversation) { $0.quote = ChatQuote(messageID: message, author: "", text: nil) }
+        }
+    }
+
     public func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
         change(message, in: conversation) { message in
             // One reaction per person: a new one replaces the user's old one.

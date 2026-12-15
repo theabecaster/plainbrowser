@@ -35,7 +35,7 @@ final class CountdownTests: XCTestCase {
     /// Hold Send: the presets; a pick sends the message with that countdown.
     func testHoldSendSendsWithACountdown() throws {
         let app = launch()
-        // Run club: no countdown runs there (Game night has one, so it offers none).
+        // Run club: no countdown runs there (Game night has Ana's, so its presets are dimmed).
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
         let field = app.textViews["chat.composer.field"]
         XCTAssertTrue(field.waitFor(timeout: 5))
@@ -74,9 +74,10 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(bubble(saying: "On in 20 min", and: "Countdown", in: app).waitFor(timeout: 5), "an empty message says it")
     }
 
-    /// Owner, 2026-12-14: while a countdown runs in a chat, nobody starts another there. Holding
-    /// Send offers no presets and + has no Countdown; Send still sends the words.
-    func testNoSecondCountdownWhileOneRuns() throws {
+    /// Owner, 2026-12-15: while someone else's countdown runs in a chat (Ana's in Game night),
+    /// Countdown stays, dimmed, saying whose and the time left: holding Send shows the presets
+    /// dimmed under that line, and + has a dimmed Countdown row with it. Send still sends the words.
+    func testCountdownDimmedWhileSomeoneElsesRuns() throws {
         let app = launch()
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
         let field = app.textViews["chat.composer.field"]
@@ -86,16 +87,28 @@ final class CountdownTests: XCTestCase {
         let send = app.buttons["chat.composer.send"]
         XCTAssertTrue(send.waitFor(timeout: 5))
         send.press(forDuration: 1.0)
+        let ten = app.buttons["chat.countdown.preset.600"].firstMatch
+        XCTAssertTrue(ten.waitFor(timeout: 5), "the hold shows the presets while Ana's runs")
+        XCTAssertFalse(ten.isEnabled, "the presets are dimmed while Ana's runs")
+        let line = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Ana · ", " left")).firstMatch
+        XCTAssertTrue(line.waitFor(timeout: 5), "the hold says whose countdown runs and its time left")
         pause(0.5)
         shot("countdown-hold-blocked")
-        XCTAssertFalse(app.buttons["chat.countdown.preset.600"].firstMatch.exists, "no presets while one runs")
+        // Dismiss the menu with a tap on the field below it (the menu covers the upper half on
+        // the smaller phones).
+        field.tap()
+        XCTAssertTrue(ten.waitForNonExistence(timeout: 5), "the hold menu closes")
+        pause(0.5)
         let plus = app.buttons["chat.composer.attach"]
-        if plus.waitFor(timeout: 3) {
-            plus.tap()
-            pause(0.5)
-            shot("countdown-plus-blocked")
-            XCTAssertFalse(app.buttons["Countdown"].firstMatch.exists, "+ has no Countdown while one runs")
-        }
+        XCTAssertTrue(plus.waitFor(timeout: 5))
+        plus.tap()
+        let countdown = app.buttons["chat.attach.countdown"].firstMatch
+        XCTAssertTrue(countdown.waitFor(timeout: 5), "+ keeps Countdown while Ana's runs")
+        XCTAssertFalse(countdown.isEnabled, "+ › Countdown is dimmed while Ana's runs")
+        let plusLine = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Ana · ", " left")).firstMatch
+        XCTAssertTrue(plusLine.waitFor(timeout: 5), "+ › Countdown says whose countdown runs and its time left")
+        pause(0.5)
+        shot("countdown-plus-blocked")
     }
 
     /// The list (owner, 2026-12-14: "show the countdowns in the thread list"): Leo's chat, whose
@@ -260,7 +273,7 @@ final class CountdownTests: XCTestCase {
         shot("countdown-5-cancelled")
 
         // Hold Send with text in the composer to show the presets menu: in Run club, where no
-        // countdown runs (Ana's still runs in Game night, so it offers none there).
+        // countdown runs (Ana's still runs in Game night, so they are dimmed there).
         app.terminate()
         let again = launch()
         XCTAssertTrue(open("Run club", in: again), "Run club opens")

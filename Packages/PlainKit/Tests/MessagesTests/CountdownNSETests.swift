@@ -1645,9 +1645,14 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(negMark == true)
     }
 
-    // MARK: (c) Newer Countdown Removes Nothing and Reads No Verification Record
+    // MARK: (c) A Newer Countdown Replaces Its Sender's Own: Their Reminders Go
 
-    @Test func newerCountdownRemovesNothing() async throws {
+    /// Owner, 2026-12-15: a sender replaces their own running countdown. A push for the sender's
+    /// newer countdown in the chat marks and removes the reminder of each of that sender's
+    /// countdowns there with a lower seq that still runs by the record's clock; another sender's,
+    /// another chat's, an ended one and a higher seq are left alone. Fails on the 2026-12-15
+    /// morning code, which returned at once for a `.countdown` push.
+    @Test func newerCountdownRemovesItsSendersReplacedReminders() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let realFiles = CountdownNSEFiles(directory: tempDir)
@@ -1656,16 +1661,15 @@ private final class Locked<Value>: @unchecked Sendable {
         let lock = CountdownEffectLock(lockDirectory: tempDir.appending(path: "locks", directoryHint: .isDirectory))
         let remover = RecordingRemover()
 
-        let old1 = Self.makeRecord(key: "kOld1", conversation: Self.convA, sender: Self.senderA, seq: 5, endServerMs: Self.nowMs + 60_000)
-        let old2 = Self.makeRecord(key: "kOld2", conversation: Self.convA, sender: Self.senderA, seq: 8, endServerMs: Self.nowMs + 90_000)
-
+        let replaced = Self.makeRecord(key: "kOld", conversation: Self.convA, sender: Self.senderA, seq: 8, endServerMs: Self.nowMs + 90_000)
+        let otherSender = Self.makeRecord(key: "kB", conversation: Self.convA, sender: Self.senderB, seq: 6, endServerMs: Self.nowMs + 90_000)
+        let otherChat = Self.makeRecord(key: "kC", conversation: Self.convB, sender: Self.senderA, seq: 7, endServerMs: Self.nowMs + 90_000)
+        let ended = Self.makeRecord(key: "kEnded", conversation: Self.convA, sender: Self.senderA, seq: 5, endServerMs: Self.nowMs - 1)
+        let later = Self.makeRecord(key: "kLater", conversation: Self.convA, sender: Self.senderA, seq: 20, endServerMs: Self.nowMs + 90_000)
         try await CountdownNSEFiles.offMainThrowing {
-            try realFiles.writeVerification(old1)
-            try realFiles.writeVerification(old2)
+            for r in [replaced, otherSender, otherChat, ended, later] { try realFiles.writeVerification(r) }
         }
 
-        // A newer countdown by the same sender in the same chat at a higher seq before the end
-        // writes no mark, removes nothing, and returns early before reading any verification file.
         let newerPlan = Self.makePlan(
             conversation: Self.convA,
             countdown: .countdown(key: "kNew", durationS: 600, senderTs: Self.nowMs, sender: Self.senderA, seq: 12)
@@ -1680,14 +1684,34 @@ private final class Locked<Value>: @unchecked Sendable {
             deadline: ContinuousClock.now + .seconds(5)
         )
 
+        let expectedID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kOld")
         let marks = await CountdownNSEFiles.offMain { realFiles.markedKeys(accountTag: Self.accountA) }
-        let recordedEvents = events.withLock { $0 }
-        let removerCalls = remover.calls
-        let readCount = recordingFiles.verificationReadCount
+        let removed = remover.calls.map(\.identifiers)
+        #expect(marks == ["kOld"])
+        #expect(removed == [[expectedID], [expectedID]])
+        #expect(events.withLock { $0 }.first == .writeMark(accountTag: Self.accountA, key: "kOld"))
+    }
+
+    /// A newer countdown's own record (the same key) is never removed by its own push.
+    @Test func newerCountdownNeverRemovesItsOwnReminder() async throws {
+        let tempDir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let realFiles = CountdownNSEFiles(directory: tempDir)
+        let lock = CountdownEffectLock(lockDirectory: tempDir.appending(path: "locks", directoryHint: .isDirectory))
+        let remover = RecordingRemover()
+        let own = Self.makeRecord(key: "kNew", conversation: Self.convA, sender: Self.senderA, seq: 3, endServerMs: Self.nowMs + 90_000)
+        try await CountdownNSEFiles.offMainThrowing { try realFiles.writeVerification(own) }
+        let plan = Self.makePlan(
+            conversation: Self.convA,
+            countdown: .countdown(key: "kNew", durationS: 600, senderTs: Self.nowMs, sender: Self.senderA, seq: 12)
+        )
+        await CountdownNSERemoval.remove(
+            for: plan, accountTag: Self.accountA, nseFiles: realFiles, lock: lock, remover: remover,
+            wallNowMs: Self.nowMs, deadline: ContinuousClock.now + .seconds(5)
+        )
+        #expect(remover.calls.isEmpty)
+        let marks = await CountdownNSEFiles.offMain { realFiles.markedKeys(accountTag: Self.accountA) }
         #expect(marks.isEmpty)
-        #expect(recordedEvents.isEmpty)
-        #expect(removerCalls.isEmpty)
-        #expect(readCount == 0)
     }
 
     // MARK: (d) Shared Effect Lock Contention: Wait-Then-Locked vs Deadline Fallback

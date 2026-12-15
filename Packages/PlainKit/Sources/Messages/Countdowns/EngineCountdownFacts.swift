@@ -948,6 +948,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                     let baseNow = sampledServerNow ?? wallNowMs
                     let at = baseNow > age ? baseNow - age : 0
                     folded = CountdownTimeline.fold(.init(seq: 0, at: at, durationS: read.durationS, sender: ownAccount), events: [])
+                    // A later own send on its way replaces it (owner, 2026-12-15): no card, no reminder.
+                    if read.provisionalReplaced { folded?.terminal = .replaced }
                     provisional = true
                 }
                 guard let state = folded else { continue }

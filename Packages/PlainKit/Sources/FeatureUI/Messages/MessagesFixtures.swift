@@ -694,6 +694,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
                      in conversation: UUID) -> UUID {
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && card == nil
         let words = empty ? CountdownWording.emptyText(seconds) : text
+        // The user's own running one is replaced by the new one (owner, 2026-12-15).
+        let replaced = (history[conversation] ?? []).filter { $0.countdown?.isMine == true && $0.countdown?.isRunning(at: Date()) == true }
+        for old in replaced { change(old.id, in: conversation) { $0.countdown?.phase = .replaced } }
         let id = send(text: words, mentions: empty ? [] : mentions, card: card, replyingTo: replyingTo, in: conversation)
         let start = Date()
         change(id, in: conversation) {
@@ -702,10 +705,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
         return id
     }
 
-    public func canStartCountdown(in conversation: UUID) -> Bool {
-        guard summary(conversation)?.isReadOnly != true else { return false }
+    public func countdownStart(in conversation: UUID) -> CountdownStart {
+        guard summary(conversation)?.isReadOnly != true else { return .unavailable }
         let now = Date()
-        return !(history[conversation] ?? []).contains { $0.countdown?.isRunning(at: now) == true }
+        // A new own one replaces the user's own running one (owner, 2026-12-15); someone else's
+        // blocks (Game night's made-up history holds both: Ana's decides).
+        let others = (history[conversation] ?? []).filter { $0.countdown?.isRunning(at: now) == true && $0.countdown?.isMine == false }
+        guard let latest = others.max(by: { $0.countdown!.end < $1.countdown!.end }), let c = latest.countdown else { return .allowed }
+        return .othersRunning(until: c.end, name: latest.sender.name)
     }
 
     public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {

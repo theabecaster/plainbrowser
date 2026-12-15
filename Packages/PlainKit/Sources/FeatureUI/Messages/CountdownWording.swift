@@ -43,6 +43,15 @@ nonisolated public enum CountdownWording {
         }
     }
 
+    /// Why Countdown is dimmed in the composer, as its menu's second line (owner, 2026-12-15):
+    /// whose countdown runs here and its time left, "Ana · 18:32 left" (their first name), or
+    /// "18:32 left" when the name is not known yet.
+    public static func othersRunning(name: String, remaining: TimeInterval) -> String {
+        let time = clock(remaining)
+        let first = name.split(separator: " ").first.map(String.init) ?? ""
+        return first.isEmpty ? String(localized: "\(time) left") : String(localized: "\(first) · \(time) left")
+    }
+
     /// The time left on the bubble: "18:42", "1:05:00" above an hour.
     public static func clock(_ remaining: TimeInterval) -> String {
         let total = max(0, Int(remaining.rounded(.up)))

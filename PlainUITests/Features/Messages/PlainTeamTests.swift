@@ -161,7 +161,7 @@ final class PlainTeamTests: XCTestCase {
         let send = app.buttons["team.report.send"].firstMatch
         XCTAssertTrue(send.waitFor(timeout: 3), "the report card")
         tapOnceStill(send, in: app)
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "can't be reached safely")).firstMatch.waitFor(timeout: 3),
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "reach Plain Team safely")).firstMatch.waitFor(timeout: 3),
                       "it says so")
         shot("team-untrusted")
     }

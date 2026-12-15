@@ -1538,8 +1538,12 @@ import Testing
         }
         #expect(await ana2.texts(in: chat).isEmpty)
         // One receipt, parked once for each message it names.
+        let store1 = try #require(await ana1.engine.store)
+        let sent = try await store1.read { db in
+            try Data.fetchAll(db, sql: "SELECT client_id FROM message WHERE body IN (?, ?)", arguments: ["a1: hi Ben", "a2: still there?"])
+        }
         let parkedTargets = try await store2.read { db in try Data.fetchAll(db, sql: "SELECT target_client_id FROM pending_effect") }
-        #expect(parkedTargets.count == 2 && Set(parkedTargets).count == 2)
+        #expect(sent.count == 2 && parkedTargets.count == 2 && Set(parkedTargets) == Set(sent))
 
         // The log opens: a1 comes, and the log's copy of the receipt (ana1's upload) after it.
         await server.release("/v1/history/records")

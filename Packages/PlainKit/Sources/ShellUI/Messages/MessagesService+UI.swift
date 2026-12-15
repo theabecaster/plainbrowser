@@ -692,12 +692,9 @@ final class MessagesServiceModel: MessagesUIModel {
         let derivedEnd = (threads[conversation]?.derived?.output as? Converted)?.runningCountdownEnd
             ?? converted[conversation]?.runningCountdownEnd
         let storedEnd = runningCountdownEnds[conversation]
-        let activeEnd: Date? = switch (storedEnd, derivedEnd) {
-        case let (a?, b?): max(a, b)
-        case let (a?, nil): a
-        case let (nil, b?): b
-        case (nil, nil): nil
-        }
+        // The store's answer, by the exact server offset, decides once it is in; the loaded
+        // window's (display clock, 2 s tolerance) only covers the moment before that read lands.
+        let activeEnd: Date? = storedEnd ?? derivedEnd
         if let activeEnd, activeEnd > now {
             if countdownEndTimerDates[conversation] != activeEnd {
                 scheduleCountdownEndTimer(for: conversation, end: activeEnd)

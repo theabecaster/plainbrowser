@@ -3762,13 +3762,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             for _ in 0..<pages {
                 if found != nil { break }
                 guard !superseded, self.model.hasEarlier(in: self.conversationID) else { break }
-                let before = self.model.messages(in: self.conversationID).count
+                let before = self.model.messages(in: self.conversationID)
                 await self.model.loadEarlier(in: self.conversationID)
                 self.galleryHistoryCache = nil
                 found = self.shownMessages().last(where: matches)?.id
                 // A page that brought nothing (the window is at its cap while the store still
-                // has more): reading on would never end, so the search stops here.
-                if found == nil, self.model.messages(in: self.conversationID).count <= before { break }
+                // has more): reading on would never end, so the search stops here. Nothing means
+                // the same oldest message and no more of them (a page of edits or of photos
+                // folded into one bubble still moves the oldest one back).
+                let after = self.model.messages(in: self.conversationID)
+                if found == nil, after.count <= before.count, after.first?.id == before.first?.id { break }
             }
             self.loadingEarlier = false
             guard !superseded else { supersededThen?(); return }

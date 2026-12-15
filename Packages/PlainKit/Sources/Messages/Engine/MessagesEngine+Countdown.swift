@@ -2732,8 +2732,9 @@ extension MessagesEngine {
         return (try? await store.read { db -> (Int, Int) in
             let me = own.account.uuidString
             let day = try db.int(
-                "SELECT count(*) FROM countdown d JOIN message m ON m.id = d.message_id WHERE d.sender_account = ? AND d.void = 0 AND m.sent_at > ?",
-                [me, Int64(wallNow) - Int64(MessagesRules.dayMs)]
+                "SELECT count(*) FROM countdown d JOIN message m ON m.id = d.message_id WHERE d.sender_account = ? AND d.void = 0 AND m.sent_at > ? AND m.state != ?",
+                // A send the server refused started nothing: it never uses up the day.
+                [me, Int64(wallNow) - Int64(MessagesRules.dayMs), StoredMessageState.failed.rawValue]
             ) ?? 0
             guard let row = try db.conversationRowID(conversation) else { return (0, Int(day)) }
             let ids = try Int64.fetchAll(

@@ -3,7 +3,7 @@
 -- countdowns_sender leads with sender and does not cover a conversation-only
 -- lookup.
 --
--- NUMBER 0044, the next free number after 0043_countdown_end_tuple.
+-- NUMBER 0045, the next free number after 0044_tombstone_owner_key (server lane tombstone-key).
 --
 -- Additive only: the old build never depends on this index.
 

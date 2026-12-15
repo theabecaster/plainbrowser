@@ -404,8 +404,8 @@ public enum CountdownTimeline {
     /// 1. any earlier non-void countdown `P` in the same chat is still running at `C.at`, judged by
     ///    `P`'s fold over only `P`'s events with `seq < C.seq` (`terminal == nil && C.at < P.end`);
     ///    or
-    /// 2. `C.sender` already has `countdownsPerHour` non-void countdowns in this chat with `at` in
-    ///    `(C.at - countdownCapWindowMs, C.at]`.
+    /// 2. `C.sender` already has `countdownsPerHour` earlier-seq non-void countdowns in this chat
+    ///    with `at` after `C.at - countdownCapWindowMs` (no upper bound: see the body).
     ///
     /// A countdown void by either rule counts toward neither rule afterwards: void countdowns never
     /// block later ones and never count toward the hourly cap.
